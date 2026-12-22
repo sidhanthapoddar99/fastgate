@@ -372,13 +372,13 @@ pub(super) fn run(
         unmatched: verdict.unmatched,
         tool: pass.tool,
         filterable: pass.filterable,
-        build_mode: pass.build_mode,
-        shared_build: pass.shared_build,
-        binaries: pass.binaries,
-        stale_guard: pass.stale_guard,
+        build_mode: pass.built.mode,
+        shared_build: pass.built.shared,
+        binaries: pass.built.binaries,
+        stale_guard: pass.built.stale_guard,
         in_run_queue_ms: None,
         broker_wait_ms: broker.since(),
-        compiled_inputs: pass.compiled_inputs,
+        compiled_inputs: pass.built.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -451,11 +451,7 @@ pub(super) struct Pass {
     pub first_failed: Option<CaseId>,
     tool: Option<String>,
     filterable: bool,
-    build_mode: Option<&'static str>,
-    shared_build: Option<crate::contract::SharedBuild>,
-    binaries: Vec<crate::contract::BuiltBinary>,
-    stale_guard: Option<fastgate_diag::StaleBuildGuard>,
-    compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
+    built: crate::contract::Built,
     skip_list: SkipList,
     pub peak_bytes: Option<u64>,
     /// The CPU and the memory its processes used.
@@ -522,11 +518,7 @@ pub(super) fn judged(
         first_failed,
         tool: driven.tool,
         filterable: driven.filterable,
-        build_mode: driven.build_mode,
-        shared_build: driven.shared_build,
-        binaries: driven.binaries,
-        stale_guard: driven.stale_guard,
-        compiled_inputs: driven.compiled_inputs,
+        built: driven.built,
         skip_list: driven.skip_list,
         peak_bytes: finished.peak_bytes,
         used,
@@ -569,23 +561,23 @@ fn launcher(
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
-    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
-    let mut redactor = super::run_redactor(req.config, req.filter);
-    if let Some(workers) = &mut workers
-        && !workers.secrets.is_empty()
-    {
+    let mut redactor = req.redactor.clone();
+    if let Some(workers) = &mut workers {
         redactor = redactor.with_values(std::mem::take(&mut workers.secrets));
     }
-    let launcher = super::environment::equipped(
-        launcher,
-        (req.config, req.languages),
+    let launcher = Launcher::new(
+        cwd,
+        &t.run.wrap,
+        &env,
+        (t.dir, log_name),
+        slice,
         t.share,
-        redactor,
-        &t.run.env,
-        req.config.strict_env,
-    )?
-    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit());
+        &redactor,
+    )?;
+    let launcher =
+        super::environment::equipped(launcher, (req.config, req.languages), t.share, &t.run.env)?
+            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+            .with_lease_slice(t.share.unit());
     let launcher = if let Some(workers) = workers {
         if workers
             .exports
@@ -657,11 +649,7 @@ fn drive(
             evidence: Evidence::stopped(ctx.target, d),
             tool: None,
             filterable: false,
-            build_mode: None,
-            shared_build: None,
-            binaries: Vec::new(),
-            stale_guard: None,
-            compiled_inputs: None,
+            built: Default::default(),
             skip_list: SkipList::default(),
         }
     }

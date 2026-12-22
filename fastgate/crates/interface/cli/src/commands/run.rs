@@ -690,6 +690,7 @@ fn run_targets(
             .job
             .map_or(work.run_id, |job| job.coordinator.run.as_str()),
         filter,
+        redactor: session::run_redactor(config, filter),
         priorities: &priorities,
         changed: &picked.changed,
         machine: run.machine,
@@ -861,6 +862,7 @@ fn shared_steps(
             .job
             .map_or(work.run_id, |job| job.coordinator.run.as_str()),
         filter: work.filter,
+        redactor: session::run_redactor(&work.loaded.config, work.filter),
         priorities: &Default::default(),
         changed: &work.picked.changed,
         machine: run.machine,

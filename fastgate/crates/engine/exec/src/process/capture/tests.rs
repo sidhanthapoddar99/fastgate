@@ -384,33 +384,36 @@ fn record(scratch: &Scratch, pid: i32) {
     std::fs::write(scratch.path().join(format!("group-{pid}")), b"").expect("record");
 }
 
-/// The retirement proof is never set while retirement runs, nor when it could not tell or failed
-/// before it showed anything.
+/// The retirement proof is never given when retirement could not tell, or failed before it showed
+/// anything.
 #[test]
 fn the_retirement_proof_is_set_only_after_the_tree_is_shown_gone() {
     let root = tempfile::tempdir().expect("temp");
     let scratch = proof_scratch(root.path());
-    let proved = std::cell::Cell::new(false);
-    let mut seen_during = None;
     record(&scratch, 1);
-    let unknown = settle(&scratch, 1, &proved, || {
-        seen_during = Some(proved.get());
+    let (proof, unknown) = settle(&scratch, 1, || {
         Ok((Retire::Unknown, Some("the census could not be read".into())))
     });
-    assert_eq!(seen_during, Some(false), "set before retirement ran");
     assert!(
         matches!(unknown, Err(Failed::Incomplete(ref why)) if why.contains("census")),
         "{unknown:?}"
     );
-    assert!(!proved.get(), "an unknown retirement proved nothing");
+    assert_eq!(
+        proof,
+        Retired::Unproved,
+        "an unknown retirement proved nothing"
+    );
     assert!(scratch.retained(), "an unproved tree keeps its scratch");
 
-    let proved = std::cell::Cell::new(false);
-    let before = settle(&scratch, 2, &proved, || {
+    let (proof, before) = settle(&scratch, 2, || {
         Err(Failed::Incomplete("the leader could not be reaped".into()))
     });
     assert!(matches!(before, Err(Failed::Incomplete(_))), "{before:?}");
-    assert!(!proved.get(), "a fault before retirement proved nothing");
+    assert_eq!(
+        proof,
+        Retired::Unproved,
+        "a fault before retirement proved nothing"
+    );
 }
 
 /// A tree shown gone keeps its proof even when a fault follows it.
@@ -419,22 +422,22 @@ fn a_fault_after_the_tree_is_shown_gone_keeps_the_proof() {
     let root = tempfile::tempdir().expect("temp");
     let scratch = proof_scratch(root.path());
     for retired in [Retire::Clean, Retire::Killed] {
-        let proved = std::cell::Cell::new(false);
         record(&scratch, 3);
-        let after = settle(&scratch, 3, &proved, || {
+        let (proof, after) = settle(&scratch, 3, || {
             Ok((retired, Some("a stream was not read".into())))
         });
         assert!(matches!(after, Err(Failed::Incomplete(_))), "{after:?}");
-        assert!(
-            proved.get(),
+        assert_eq!(
+            proof,
+            Retired::Proved,
             "{retired:?}: a fault after the proof keeps it"
         );
         // No record is left to remove, so this fault too comes after the proof.
-        let proved = std::cell::Cell::new(false);
-        let missing = settle(&scratch, 3, &proved, || Ok((retired, None)));
+        let (proof, missing) = settle(&scratch, 3, || Ok((retired, None)));
         assert!(matches!(missing, Err(Failed::Incomplete(_))), "{missing:?}");
-        assert!(
-            proved.get(),
+        assert_eq!(
+            proof,
+            Retired::Proved,
             "{retired:?}: a missing record comes after the proof"
         );
     }

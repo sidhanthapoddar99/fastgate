@@ -13,8 +13,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
-use fastgate_reuse::compiled::CompiledInputs;
-use fastgate_run::contract::{Executed, RunCtx, SharedBuild};
+use fastgate_run::contract::{Built, RunCtx};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
 use fastgate_run::process::{Apart, Captured, Launcher};
@@ -268,25 +267,8 @@ pub(super) struct GuardedBuild {
 /// The target's built binaries, or why they did not build, and what the result says of the build.
 pub(super) struct BuiltTarget {
     pub build: Build,
-    pub proof: Proof,
-}
-
-/// What a target's result says of its build: the features its tests were built with, whether it
-/// used another target's build, any stale-build guard report, and the observed compiled inputs.
-pub(super) struct Proof {
-    pub features: &'static str,
-    pub shared_build: Option<SharedBuild>,
-    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
-    pub compiled_inputs: Option<CompiledInputs>,
-}
-
-impl Proof {
-    pub(super) fn add_to(self, executed: &mut Executed) {
-        executed.build_mode = Some(self.features);
-        executed.shared_build = self.shared_build;
-        executed.stale_guard = self.stale_guard;
-        executed.compiled_inputs = self.compiled_inputs;
-    }
+    /// All that the result says of the build but its test programs.
+    pub built: Built,
 }
 
 /// The target's test binaries and the features they were built with: from its group's one build
@@ -359,11 +341,11 @@ fn alone(
     let observed = guarded.observed_inputs;
     Ok(BuiltTarget {
         build,
-        proof: Proof {
-            features: ALONE,
-            shared_build: None,
+        built: Built {
+            mode: Some(ALONE),
             stale_guard: guarded.stale_guard,
             compiled_inputs: observed.map(|read| read.into_compiled_inputs(&BTreeSet::new())),
+            ..Built::default()
         },
     })
 }
@@ -852,7 +834,8 @@ pub(super) fn capture(
     let env = asking_only(env);
     let result = super::lock_wait::watched(ctx, |watch| {
         let left = remaining(ctx, deadline)?;
-        ctx.launcher.run_bounded(args, &env, left, bytes, watch)
+        ctx.launcher
+            .run_bounded(args, &env, left, bytes, watch, None)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, LEFT));

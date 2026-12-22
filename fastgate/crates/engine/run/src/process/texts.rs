@@ -9,7 +9,6 @@ pub(crate) const NO_EXECUTABLE: &str = "the child has no executable";
 pub(crate) const LEFT_BEHIND: &str =
     "processes the child left behind held its output past the grace, and were killed";
 pub(crate) const STARTUP_CAP: &str = "the time cap expired before workload exec could be confirmed";
-pub(crate) const BAD_ISOLATED_NAME: &str = producer::BAD_ISOLATED_NAME;
 pub(crate) const NO_TMPDIR: &str = "the queue's TMPDIR could not be carried";
 pub(crate) const NATIVE_NEEDS_ALLOCATION: &str = producer::NATIVE_NEEDS_ALLOCATION;
 pub(crate) const CASES_UNPROVEN: &str = "the case backend cannot prove process-tree retirement";

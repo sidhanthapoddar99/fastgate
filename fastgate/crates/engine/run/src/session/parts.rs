@@ -114,10 +114,10 @@ pub(super) fn run(
         req.root,
         &[],
         &BTreeMap::new(),
-        req.dir,
-        &log_name,
+        (req.dir, &log_name),
         None,
         parent.share,
+        &req.redactor,
     ) {
         Ok(logger) => logger,
         Err(d) => return faulted(parent.name, log, *d),

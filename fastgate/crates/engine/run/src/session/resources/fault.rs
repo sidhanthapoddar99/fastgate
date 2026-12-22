@@ -2,7 +2,7 @@
 //! command's output is kept only while it runs, and read only when it failed.
 use crate::process::redact::Redactor;
 use crate::session::{
-    Request, StopReason, faulted, run_redactor,
+    Request, StopReason, faulted,
     target::{In, Leaf, Outcome},
 };
 use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
@@ -269,9 +269,8 @@ pub(super) fn diagnostic(
     t: &In<'_>,
     why: ResourceFault,
 ) -> (Diagnostic, String) {
-    let secrets = run_redactor(req.config, req.filter);
     let needs = t.run.resources.join(", ");
-    let error = why.hide(&secrets).error(&CANNOT_START, |why| {
+    let error = why.hide(&req.redactor).error(&CANNOT_START, |why| {
         format!("target {} needs resources {needs}: {why}", t.name)
     });
     let mut lines = format!("{error}\n");

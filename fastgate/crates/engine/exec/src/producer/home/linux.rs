@@ -3,16 +3,19 @@
 //! which reaps their trees as their subreaper. Both place a producer with the startup shell: it
 //! blocks on its gate, and leaves a marker just before the workload's exec.
 
-use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_placed, start_fault};
+use super::super::texts::{
+    BAD_ISOLATED_NAME, SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_placed, start_fault,
+};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
-use super::{ComposeFault, Composed, HomeOs, Settled};
+use super::{Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
 use crate::process::owned::{self, WorkPhase};
-use crate::process::{Retire, writes::Window};
+use crate::process::{Retire, guard, writes::Window};
 use fastgate_base::sync::lock;
+use fastgate_diag::{Diagnostic, codes::run as code};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -86,7 +89,7 @@ impl LinuxHome {
             .map(Path::to_path_buf)
     }
 
-    pub(crate) fn compose(&self, spec: &Spec<'_>) -> Result<Composed, ComposeFault> {
+    pub(crate) fn compose(&self, spec: &Spec<'_>) -> fastgate_diag::Result<Composed> {
         let mut env = spec.env.clone();
         // A tool's generated names may contain hyphens. Pass these variables through env after
         // the guard instead of asking bash to export an invalid identifier.
@@ -110,14 +113,19 @@ impl LinuxHome {
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
         if spec.isolated && !env.is_empty() {
-            return Err(ComposeFault::InvalidIsolatedName);
+            return Err(Diagnostic::error(&code::CANNOT_START, BAD_ISOLATED_NAME).boxed());
         }
         let environment = scope::Environment {
             isolated: spec.isolated,
             removed: spec.removed,
         };
-        let mut words = scope::startup_prefix(slice, &spec.marker, &names, environment)
-            .map_err(ComposeFault::Prefix)?;
+        let mut words =
+            scope::startup_prefix(slice, &spec.marker, &names, environment).map_err(|why| {
+                match slice {
+                    Some(_) => guard::unavailable(&why),
+                    None => Diagnostic::error(&code::CANNOT_START, why).boxed(),
+                }
+            })?;
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
         // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));

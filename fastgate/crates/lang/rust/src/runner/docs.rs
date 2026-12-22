@@ -393,8 +393,8 @@ fn run_call(
         }
     }
     let mut executed = evidence(rows, end.exit, end.killed, fault);
-    executed.stale_guard = stale_guard;
-    executed.compiled_inputs = compiled_inputs;
+    executed.built.stale_guard = stale_guard;
+    executed.built.compiled_inputs = compiled_inputs;
     if let Some(why) = retirement {
         executed.faults.push(why);
     }
@@ -427,9 +427,8 @@ fn run_doc_once(
             )
         })?;
     let run = |launcher: &Launcher| {
-        super::lock_wait::watched(ctx, |watch| match stop {
-            Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
-            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch),
+        super::lock_wait::watched(ctx, |watch| {
+            launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch, stop)
         })
     };
     let until = super::clock::real(step.deadline);
@@ -533,8 +532,9 @@ fn evidence(
 pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed) {
     native.faults.append(&mut docs.faults);
     native.warnings.append(&mut docs.warnings);
-    merge_guard(&mut native.stale_guard, docs.stale_guard);
-    merge_compiled_inputs(&mut native.compiled_inputs, docs.compiled_inputs);
+    let (tests, docs_built) = (&mut native.built, docs.built);
+    merge_guard(&mut tests.stale_guard, docs_built.stale_guard);
+    merge_compiled_inputs(&mut tests.compiled_inputs, docs_built.compiled_inputs);
     let Listing::Cases(mut ids) = docs.inventory else {
         match docs.inventory {
             Listing::Unknown(why) | Listing::Unbuilt(why) | Listing::Missed(why) => {

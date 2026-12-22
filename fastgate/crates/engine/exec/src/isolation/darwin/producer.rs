@@ -9,13 +9,13 @@ use super::watch::ForkEvents;
 use crate::isolation::stop::StopStep;
 use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
-use crate::producer::{Ending, Gate, Retired, Spec};
+use crate::producer::{Composed, Ending, Gate, Retired};
 use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -69,10 +69,11 @@ impl Groups {
     /// leader's ID goes to the gate's `placed`; a failure there ends the group again.
     pub(crate) fn start(
         &self,
-        spec: &Spec<'_>,
+        composed: &Composed,
+        cwd: &Path,
         gate: &mut Gate<'_>,
     ) -> fastgate_diag::Result<Started> {
-        let mut command = command(spec)?;
+        let mut command = command(composed, cwd)?;
         refuse_if_stopped(gate.deadline)?;
         if let Some(check) = gate.check {
             check(WorkPhase::Preflight, gate.deadline, &mut || Ok(()))?;
@@ -86,7 +87,7 @@ impl Groups {
                 if let Some(unread) = e.get_ref().and_then(|e| e.downcast_ref::<Unread>()) {
                     self.unprove(&unread.0);
                 }
-                crate::producer::texts::start_fault(&spec.argv[0], &e)
+                crate::producer::texts::start_fault(&composed.words[0], &e)
             })?;
             started = Some(group);
             Ok(())
@@ -402,11 +403,11 @@ fn refuse_if_stopped(deadline: Option<Instant>) -> fastgate_diag::Result<()> {
 /// piped. No startup shell runs, so a variable whose name a shell cannot export reaches it as it
 /// is. An isolated producer gets only its named variables, its program found on fastgate's own
 /// `PATH` first, so the cleared environment cannot change which program runs.
-fn command(spec: &Spec<'_>) -> fastgate_diag::Result<Command> {
-    let Some((program, args)) = spec.argv.split_first() else {
+fn command(composed: &Composed, cwd: &Path) -> fastgate_diag::Result<Command> {
+    let Some((program, args)) = composed.words.split_first() else {
         return Err(Diagnostic::error(&code::CANNOT_START, "the child has no executable").boxed());
     };
-    let program = if spec.isolated {
+    let program = if composed.isolated {
         resolve(program, std::env::var_os("PATH"))
     } else {
         PathBuf::from(program)
@@ -414,18 +415,23 @@ fn command(spec: &Spec<'_>) -> fastgate_diag::Result<Command> {
     let mut command = Command::new(program);
     command
         .args(args)
-        .current_dir(spec.cwd)
+        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if spec.isolated {
+    if composed.isolated {
         command.env_clear();
     } else {
-        for name in spec.removed {
+        for name in &composed.removed {
             command.env_remove(name);
         }
     }
-    command.envs(spec.env.iter().map(|(name, value)| (name, value)));
+    command.envs(
+        composed
+            .environment
+            .iter()
+            .map(|(name, value)| (name, value)),
+    );
     Ok(command)
 }
 

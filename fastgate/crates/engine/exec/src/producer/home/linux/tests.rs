@@ -1,5 +1,5 @@
 use super::super::super::{Gate, Spec};
-use super::{ComposeFault, LinuxHome, confirm_reaped};
+use super::{LinuxHome, confirm_reaped};
 use crate::isolation::systemd::scope::{RunSlice, Slice};
 use crate::process::{Retire, drain};
 use fastgate_fake_systemd::{FakeSystemd, Rule};
@@ -88,14 +88,13 @@ fn a_start_composes_the_prefix_then_the_unexported_variables_then_the_argv() {
 #[test]
 fn a_name_no_shell_can_bind_is_refused_where_it_would_pass_the_guard() {
     let argv = ["runner".to_owned()];
-    assert_eq!(
-        home(None).compose(&spec(&argv, true, true)),
-        Err(ComposeFault::InvalidIsolatedName)
-    );
-    assert!(matches!(
-        home(Some(slice())).compose(&spec(&argv, false, true)),
-        Err(ComposeFault::Prefix(_))
-    ));
+    let refused = |home: LinuxHome, isolated| {
+        let fault = home.compose(&spec(&argv, isolated, true));
+        fault.expect_err("a name no shell can bind")
+    };
+    assert_eq!(refused(home(None), true).cause, super::BAD_ISOLATED_NAME);
+    let scoped = refused(home(Some(slice())), false);
+    assert_eq!(scoped.code.id, super::guard::unavailable("").code.id);
     assert!(
         home(Some(slice()))
             .compose(&spec(&argv, true, false))

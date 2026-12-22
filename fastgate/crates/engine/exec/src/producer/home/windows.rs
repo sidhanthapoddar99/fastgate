@@ -6,8 +6,8 @@
 
 mod start;
 
-use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
-use super::HomeOs;
+use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing};
+use super::{Composed, HomeOs};
 use crate::isolation::job::Driver;
 use crate::isolation::job::producer::{census, telemetry::Watch};
 use crate::isolation::spec::{Level, UnitSpec};
@@ -15,6 +15,7 @@ use crate::isolation::stop::StopStep;
 use crate::isolation::{Backend, Unit};
 use crate::process::{Retire, owned};
 use fastgate_base::sync::lock;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -209,13 +210,21 @@ impl JobHome {
 
     pub(super) fn start(
         &self,
-        spec: &Spec<'_>,
+        composed: &Composed,
+        cwd: &Path,
         gate: &mut Gate<'_>,
     ) -> fastgate_diag::Result<Producer> {
         let unit = self.unit().map_err(|why| {
             fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, why).boxed()
         })?;
-        start::start(unit, self.outer.as_deref(), spec, gate, self.watch.clone())
+        start::start(
+            unit,
+            self.outer.as_deref(),
+            composed,
+            cwd,
+            gate,
+            self.watch.clone(),
+        )
     }
 
     pub(super) fn kill(&self) -> Result<(), String> {

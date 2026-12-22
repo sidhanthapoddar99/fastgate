@@ -2,16 +2,14 @@
 //! order, here over a target's slice: the slice it measures, the words a start composes, and a
 //! retirement split around the run's own charges. Every platform offers the same calls.
 
-use super::super::super::texts::BAD_ISOLATED_NAME;
 use super::super::super::{Cpu, Exited, Gate, Producer, Retired, Sharing, Spec};
-use super::super::{ComposeFault, Composed, Home, HomeOs, Settled};
+use super::super::{Composed, Home, HomeOs, Settled};
 use super::LinuxHome;
 use crate::capabilities::Kind;
 use crate::isolation::HoldEvidence;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::process::owned;
 use crate::process::{Retire, writes::Window};
-use fastgate_diag::{Diagnostic, codes::run as code};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -73,7 +71,7 @@ impl Home {
 
     /// The words and settings a producer starts with, in this order: the startup prefix, the
     /// variables a shell cannot export passed through `env`, then the wrap and the runner's argv.
-    pub fn compose(&self, spec: &Spec<'_>) -> Result<Composed, ComposeFault> {
+    pub fn compose(&self, spec: &Spec<'_>) -> fastgate_diag::Result<Composed> {
         match &self.os {
             HomeOs::Linux(home) => home.compose(spec),
             #[cfg(any(test, feature = "test-isolation"))]
@@ -81,25 +79,8 @@ impl Home {
         }
     }
 
-    /// Starts one producer, placed in this home before its workload runs.
-    pub fn start(&self, spec: &Spec<'_>, gate: &mut Gate<'_>) -> fastgate_diag::Result<Producer> {
-        fastgate_base::trace::observe_words(spec.argv);
-        let composed = self.compose(spec).map_err(|fault| {
-            let why = match fault {
-                ComposeFault::InvalidIsolatedName => BAD_ISOLATED_NAME.to_owned(),
-                ComposeFault::Prefix(why) => why,
-            };
-            if self.scoped() {
-                crate::process::guard::unavailable(&why)
-            } else {
-                Diagnostic::error(&code::CANNOT_START, why).boxed()
-            }
-        })?;
-        self.start_composed(&composed, spec.cwd, gate, None)
-    }
-
     /// Starts a producer from words already composed for it, its units holding their evidence
-    /// through `hold` when given.
+    /// through `hold` when given. Its caller counts the start.
     pub fn start_composed(
         &self,
         composed: &Composed,

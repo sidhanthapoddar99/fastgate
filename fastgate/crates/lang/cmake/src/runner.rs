@@ -59,7 +59,7 @@ impl Runner for CmakeRunner<'_> {
             Ok(executed) => executed,
             Err(fault) => Executed::stopped(*fault),
         };
-        executed.compiled_inputs = Some(built.compiled);
+        executed.built.compiled_inputs = Some(built.compiled);
         executed.tool = ToolObservation::Read(format!("cmake {}", built.version));
         executed
     }

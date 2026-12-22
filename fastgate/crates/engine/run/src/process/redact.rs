@@ -67,15 +67,10 @@ impl Redactor {
         )
     }
 
-    /// The secrets in this process's environment and in `extra`. The environment is read as OS
+    /// The secrets in this process's environment and in `extra`, which may name one variable
+    /// more than once, as the targets and steps of one run can. The environment is read as OS
     /// strings, because a variable that is not UTF-8 is legal; such a value is matched in its lossy
     /// form, which is how it would show in text.
-    pub fn from_process(extra: &std::collections::BTreeMap<String, String>) -> Self {
-        Self::from_process_and(extra.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-    }
-
-    /// The secrets in this process's environment and in `extra`, which may name one variable
-    /// more than once, as the targets and steps of one run can.
     pub fn from_process_and<'a>(extra: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let env: Vec<(String, String)> = std::env::vars_os()
             .map(|(k, v)| {

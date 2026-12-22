@@ -7,7 +7,7 @@
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::HomeOs;
 use super::linux::LinuxHome;
-use super::{ComposeFault, Composed, Settled};
+use super::{Composed, Settled};
 use crate::capabilities::Measure;
 use crate::isolation::fake::log::{self, Call};
 use crate::isolation::fake::unit::ESCAPE_ONE;
@@ -149,7 +149,7 @@ impl FakeHome {
     /// The startup shell's words, with the escape fault's wrapper before the workload when the
     /// fake shows it. A producer the imitated platform does not mark leaves its marker in the
     /// unit's own folder, which goes with the unit.
-    pub(super) fn compose(&self, spec: &Spec<'_>) -> Result<Composed, ComposeFault> {
+    pub(super) fn compose(&self, spec: &Spec<'_>) -> fastgate_diag::Result<Composed> {
         let mut argv: Vec<String> = Vec::new();
         if self.driver.shows(Fault::EscapeOne) {
             argv.extend(ESCAPE_ONE.iter().map(|word| (*word).to_owned()));
@@ -158,7 +158,10 @@ impl FakeHome {
         let marker = match self.placement() {
             Placement::Marker => spec.marker.clone(),
             Placement::Suspended | Placement::Atomic => state::dir(self.id)
-                .map_err(|e| ComposeFault::Prefix(format!("fake: the unit's folder: {e}")))?
+                .map_err(|e| {
+                    let why = format!("fake: the unit's folder: {e}");
+                    Diagnostic::error(&code::CANNOT_START, why).boxed()
+                })?
                 .join(format!(
                     "marker{}",
                     self.starts.fetch_add(1, Ordering::Relaxed)

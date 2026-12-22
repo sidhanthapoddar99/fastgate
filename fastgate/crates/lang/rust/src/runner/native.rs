@@ -30,19 +30,19 @@ impl RustRunner<'_> {
         let libdir = cargo::runtime_libdir(ctx, deadline)?;
         let runtime = cargo::runtime(ctx, metadata)?;
         let (build, funding) = (&self.settings.build, self.funding.as_ref());
-        let cargo::BuiltTarget { build, proof } =
+        let cargo::BuiltTarget { build, mut built } =
             cargo::build(ctx, build, planned, &libdir, funding)?;
         let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => {
                 let mut unbuilt = unbuilt(why);
-                proof.add_to(&mut unbuilt);
+                unbuilt.built = built;
                 self.doctests(ctx, filter, phase, sink, planned, &mut unbuilt, None);
                 return Ok(unbuilt);
             }
         };
         // Pinned before the case width joins each binary's variables, as the build left them.
-        let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
+        built.binaries = binaries.iter().map(super::pinned).collect();
         let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
         let part = part.min(planned.width);
         let binaries = configured(binaries, &runtime, part);
@@ -68,8 +68,7 @@ impl RustRunner<'_> {
             edited: &edited,
         };
         let mut native = self.run_cases(&pool, filter, phase, sink, inventory);
-        proof.add_to(&mut native);
-        native.binaries = tested;
+        native.built = built;
         let begun = beside.and_then(docs::beside::Doctests::into_begun);
         self.doctests(ctx, filter, phase, sink, planned, &mut native, begun);
         Ok(native)

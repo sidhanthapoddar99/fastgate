@@ -175,7 +175,7 @@ impl Unit {
         outer: Option<&Unit>,
         plan: &Plan<'_>,
         inherit: bool,
-        removed: &[&str],
+        removed: &[String],
     ) -> io::Result<JobChild> {
         let unit = self.job_unit();
         match outer {

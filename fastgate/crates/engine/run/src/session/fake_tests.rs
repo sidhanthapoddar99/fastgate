@@ -36,6 +36,7 @@ fn each(name: &str, selections: &[&str]) {
             .args(["--exact", name, "--nocapture", "--test-threads", "1"])
             .env("FG_TEST_RUNTIME", runtime.path())
             .env(CHILD_ENV, "1")
+            .env("PROCESS_TOKEN", "sealed-by-process")
             .env(SELECT_ENV, selection)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -94,6 +95,19 @@ fn run_in(
     targets: &[&str],
     file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
 ) -> Report {
+    let alone = (&Languages::new(), &Alone as &dyn Machine);
+    run_with(driver, root, config, targets, file_cases, alone).0
+}
+
+/// [`run_in`] with these languages on this machine, and the folder that holds the run's logs.
+fn run_with(
+    driver: &Driver,
+    root: &Path,
+    config: &str,
+    targets: &[&str],
+    file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
+    (languages, machine): (&Languages<'_>, &dyn Machine),
+) -> (Report, tempfile::TempDir) {
     let text = format!("[boundary.suite]\npaths = ['**']\n{config}");
     fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), text)
         .expect("the config");
@@ -108,7 +122,6 @@ fn run_in(
     let mut warnings = Vec::new();
     let scratch = fastgate_exec::scratch::Scratch::start(root, &run_id, &mut warnings)
         .expect("the run's scratch");
-    let languages = Languages::new();
     let targets: Vec<String> = targets.iter().map(|name| (*name).to_owned()).collect();
     let guard = match driver.profile() {
         Profile::LinuxGroup => Guard::Off,
@@ -121,15 +134,16 @@ fn run_in(
         part: None,
         file_cases,
         scoped: &BTreeMap::new(),
-        languages: &languages,
+        languages,
         dir: &dir,
         invocation_folder: &dir,
         run_id: &run_id,
         invocation: &run_id,
         filter: None,
+        redactor: run_redactor(&config, None),
         priorities: &BTreeMap::new(),
         changed: &[],
-        machine: &Alone,
+        machine,
         case_key: &|_| None,
         scratch: &scratch,
         build_cache: &crate::placement::Placement::Disk("a scenario keeps no build cache".into()),
@@ -141,7 +155,8 @@ fn run_in(
         prepared: None,
         shares_passes: false,
     };
-    run(&req, &mut |_| {}, None).expect("the run reports")
+    let report = run(&req, &mut |_| {}, None).expect("the run reports");
+    (report, runs)
 }
 
 fn one_target(script: &str) -> String {
@@ -301,4 +316,139 @@ fn each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit(
         assert_eq!(chain[..2], chains[0][..2], "one target unit: {chains:?}");
     }
     assert_ne!(chains[0][2], chains[1][2], "a unit per case: {chains:?}");
+}
+
+/// A share whose lease, and a language whose two hooks, each add a secret to a launch.
+struct Adds([(String, String); 1]);
+
+impl Machine for Adds {
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
+        Ok(Box::new(Adds(self.0.clone())))
+    }
+}
+
+impl Share for Adds {
+    fn width(&self) -> u32 {
+        1
+    }
+    fn lease_env(&self) -> &[(String, String)] {
+        &self.0
+    }
+    fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
+        Ok(None)
+    }
+}
+
+impl crate::language::Language for Adds {
+    fn runs(&self, _: &fastgate_workspace::config::Run) -> bool {
+        true
+    }
+    fn runner<'a>(
+        &'a self,
+        _: &'a fastgate_workspace::config::Run,
+        _: crate::contract::Schedule<'a>,
+    ) -> Option<Box<dyn crate::contract::Runner + 'a>> {
+        None
+    }
+    fn limit_env(&self, _: &dyn Share, _: bool, env: &mut BTreeMap<String, String>) {
+        env.insert("LIMIT_TOKEN".into(), "sealed-by-limit".into());
+    }
+    fn prepare_env(
+        &self,
+        _: &fastgate_workspace::config::Run,
+        env: &mut BTreeMap<String, String>,
+    ) -> fastgate_diag::Result<()> {
+        env.insert("PREPARE_TOKEN".into(), "sealed-by-prepare".into());
+        Ok(())
+    }
+}
+
+/// Each child prints the secrets of the process, of a step, of its own and another target and of
+/// an argument, and those that only its own launch was given. The parts are named as two of the
+/// secrets, because the log of their parent holds their names.
+#[test]
+fn every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch() {
+    let name = "session::fake_tests::every_log_hides_the_secrets_of_the_run_and_those_added_to_its_own_launch";
+    let Some(driver) = selected() else {
+        return each(name, &["fake:linux-systemd"]);
+    };
+    let root = tempfile::tempdir().expect("a project");
+    let of_run = ["process", "step", "target", "other", "url"];
+    let known = of_run.map(|by| format!("{by}: sealed-by-{by}\n")).concat();
+    for (file, text) in [("known", known.as_str()), ("a.spec", "")] {
+        std::fs::write(root.path().join(file), text).expect("a file");
+    }
+    let config = r#"
+        [step.make]
+        command = ['/bin/sh', '-c', 'SHOW']
+        env = { STEP_TOKEN = 'sealed-by-step' }
+        [target.one]
+        boundary = 'suite'
+        needs = ['make']
+        runner = 'command'
+        command = ['/bin/sh', '-c', 'SHOW']
+        env = { ONE_TOKEN = 'sealed-by-target' }
+        [target.sealed-by-process]
+        selection = 'opt-in'
+        boundary = 'suite'
+        runner = 'command'
+        command = ['/bin/sh', '-c', 'SHOW']
+        env = { PART_TOKEN = 'sealed-by-other' }
+        [target.sealed-by-target]
+        selection = 'opt-in'
+        boundary = 'suite'
+        runner = 'command'
+        command = ['/bin/sh', '-c', 'SHOW; : https://u:sealed-by-url@h.invalid']
+        [target.parent]
+        boundary = 'suite'
+        runner = 'parts'
+        parts = ['sealed-by-process', 'sealed-by-target']
+        [target.files]
+        boundary = 'suite'
+        runner = 'command'
+        per-file = { files = ['*.spec'], command = ['/bin/sh', '-c', 'SHOW', 'case', '{file}'] }
+    "#
+    .replace(
+        "SHOW",
+        r#"cat known; echo "lease: $LEASE_TOKEN"; echo "limit: $LIMIT_TOKEN"; echo "prepare: $PREPARE_TOKEN""#,
+    );
+    let plan = crate::command::per_file::Plan {
+        files: vec!["a.spec".into()],
+    };
+    let file_cases = BTreeMap::from([("files".to_owned(), plan)]);
+    let adds = Adds([("LEASE_TOKEN".into(), "sealed-by-lease".into())]);
+    let languages = Languages::new().with(&adds);
+    let targets = ["one", "parent", "files"];
+    let on = (&languages, &adds as &dyn Machine);
+    let (_, runs) = run_with(
+        &driver,
+        root.path(),
+        &config,
+        &targets,
+        Some(&file_cases),
+        on,
+    );
+    let log = |name: &str| {
+        let text = std::fs::read_to_string(runs.path().join("run").join(name)).expect(name);
+        assert!(!text.contains("sealed-by-"), "{name}: {text}");
+        text
+    };
+    let hidden = |name: &str, of_launch: &[&str]| {
+        let text = log(name);
+        for by in of_run.iter().chain(of_launch) {
+            let line = format!("{by}: [redacted]\n");
+            assert!(text.contains(&line), "{line} is not in {name}: {text}");
+        }
+    };
+    hidden("step.make.log", &["lease"]);
+    hidden("files.log", &["lease", "limit"]);
+    hidden("one.log", &["lease", "limit", "prepare"]);
+    for part in ["sealed-by-process", "sealed-by-target"] {
+        hidden(
+            &format!("parent/{part}.log"),
+            &["lease", "limit", "prepare"],
+        );
+    }
+    let parts = "part [redacted]: passed\n".repeat(2);
+    assert_eq!(log("parent.log"), parts);
 }
