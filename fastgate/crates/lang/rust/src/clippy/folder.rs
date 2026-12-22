@@ -79,6 +79,23 @@ pub fn of_tests<'a>(
     usable
 }
 
+/// What says where a Clippy unit builds: the same for units that wait for each other's builds. It
+/// is the folder of its workspace's tests in `folders`, else the workspace. `None` for another tool
+/// and for a workspace that cannot be found.
+pub fn builds_in(
+    root: &Path,
+    unit: &Unit,
+    folders: &BTreeMap<PathBuf, PathBuf>,
+) -> Option<PathBuf> {
+    if unit.tool != Tool::Clippy {
+        return None;
+    }
+    let manifest = unit.cwd(root).join("Cargo.toml");
+    let workspace = crate::builds::workspace::root_of(root, manifest.to_str()?).ok()?;
+    let workspace = canonical(&workspace).ok()?;
+    Some(folders.get(&workspace).cloned().unwrap_or(workspace))
+}
+
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
 /// of `run`. `None` when no unit is there. What cannot be read is not the same, and neither is a
 /// test build under a `wrap`, which can set anything.

@@ -13,7 +13,7 @@ use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named, invoke};
 use fastgate_workspace::check::{Tool, Unit};
-pub use folder::of_tests;
+pub use folder::{builds_in, of_tests};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
