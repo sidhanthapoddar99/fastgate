@@ -344,8 +344,8 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether the one answer says that `path` is an output that no read of the config lifts. A
-    /// read that spells the folder out lifts a name or a tag, and a closer name lifts an excluded
-    /// one. Nothing lifts what a step writes.
+    /// read that spells the folder out lifts a name or a tag, and one that names an
+    /// excluded folder lifts that. Nothing lifts what a step writes.
     pub(super) fn output(&self, path: &str) -> bool {
         self.proof(path, true).is_some()
     }
@@ -356,7 +356,7 @@ impl<'a> Walk<'a> {
         let proof = if dir && self.look.exclude.skips(path.as_ref(), true) {
             Proof::Excluded
         } else {
-            self.outputs.ignored_last(Path::new(path))?
+            self.outputs.ignored_last(Path::new(path), dir)?
         };
         // A link leads elsewhere, so its name says nothing of the folder it leads to: that
         // folder's own files decide, as they did before names made outputs.
@@ -370,7 +370,7 @@ impl<'a> Walk<'a> {
     fn lifted(&self, path: &str, dir: bool, proof: Proof) -> bool {
         match proof {
             Proof::Made => false,
-            Proof::Excluded => self.globs.lifts(path, dir),
+            Proof::Excluded => self.globs.lifts(path, dir, &self.look.exclude),
             Proof::Cache => {
                 self.globs.opens_cache(path) || self.look.exclude.may_keep_below(path.as_ref())
             }

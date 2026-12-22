@@ -3,6 +3,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::gate::{GateRung, WithoutPathsSection};
+use crate::select::braces::{MAX_ALTERNATIVES, alternatives};
 use crate::select::matcher::PatternSet;
 use crate::select::{Model, Pattern};
 use fastgate_diag::{Diagnostic, codes};
@@ -197,54 +198,3 @@ fn is_drive(first: &str) -> bool {
 /// The characters that make a path component a pattern rather than a name. A class is refused
 /// before this is read.
 const GLOB_CHARACTERS: &[char] = &['*', '?', '{', '}'];
-
-/// Past this many brace alternatives a waiver is refused, because a list that long is a mistake
-/// and expanding it costs more than it is worth.
-const MAX_ALTERNATIVES: usize = 256;
-
-/// Every string a glob's braces stand for, nested braces included, or `None` past
-/// [`MAX_ALTERNATIVES`]. A `{` with no matching `}` stays literal, as the glob compiler then
-/// refuses it.
-fn alternatives(glob: &str) -> Option<Vec<String>> {
-    let mut done = Vec::new();
-    let mut todo = vec![glob.to_owned()];
-    while let Some(one) = todo.pop() {
-        let Some((open, close, parts)) = outer_braces(&one) else {
-            done.push(one);
-            continue;
-        };
-        // Every string still to expand yields at least one alternative, so the count is known
-        // before any copy is made.
-        if done.len() + todo.len() + parts.len() > MAX_ALTERNATIVES {
-            return None;
-        }
-        for part in parts {
-            todo.push(format!("{}{part}{}", &one[..open], &one[close + 1..]));
-        }
-    }
-    Some(done)
-}
-
-/// The first balanced brace group: where it opens and closes, and its top-level alternatives.
-fn outer_braces(glob: &str) -> Option<(usize, usize, Vec<&str>)> {
-    let open = glob.find('{')?;
-    let (mut depth, mut start, mut parts) = (0usize, open + 1, Vec::new());
-    for (at, c) in glob.char_indices().skip_while(|(at, _)| *at < open) {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    parts.push(&glob[start..at]);
-                    return Some((open, at, parts));
-                }
-            }
-            ',' if depth == 1 => {
-                parts.push(&glob[start..at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    None
-}

@@ -100,21 +100,88 @@ fn an_explicit_read_glob_reaches_only_matching_paths_in_a_project_exclusion() {
     fixture.exclude = ["reports".into()].into();
     assert!(!sees(&fixture, &all(), "out/reports/x.json"));
     assert!(sees(&fixture, &all(), "out/x.json"));
-    for (glob, seen) in [
-        ("**/*.json", true),
-        ("out/reports/*.json", true),
-        ("**/other/*.json", false),
+    for (reads, seen) in [
+        (&["out/reports/*.json"][..], true),
+        (&["out/reports/x.json"], true),
+        (&["out/reports"], true),
+        (&["out/reports/deep/*.json"], false),
+        (&["**/reports/x.json"], true),
+        (&["**/{reports,logs}/*.json"], true),
+        (&["*/reports/**"], true),
+        (&["out/{reports/x,other}.json"], true),
+        (&["**/{*.json,*.md}"], false),
+        (&["out/{rep*,other}/*.json"], false),
+        // None of these says that it means the folder that the line leaves out.
+        (&["**"], false),
+        (&["**/*.json"], false),
+        (&["out/**"], false),
+        (&["**/other/*.json"], false),
+        // A read that names one file there does not open the folder to a wide one.
+        (&["**", "out/reports/other.json"], false),
     ] {
+        let reading = Wanted {
+            reads: globs(reads),
+            ..all()
+        };
+        assert_eq!(
+            sees(&fixture, &reading, "out/reports/x.json"),
+            seen,
+            "{reads:?}"
+        );
+        let writing = Wanted {
+            also: globs(reads),
+            ..all()
+        };
+        assert_eq!(
+            sees(&fixture, &writing, "out/reports/x.json"),
+            seen,
+            "rewrites {reads:?}"
+        );
+    }
+}
+
+/// `/out/logs/*` names no file and all of them, so the folder's own name takes them back.
+#[test]
+fn a_read_of_a_folder_lifts_a_line_that_leaves_out_all_it_holds() {
+    let mut fixture = ignoring("/out/\n");
+    fixture.write("out/logs/x.txt", "one");
+    fixture.exclude = ["/out/logs/*".into(), "!/out/logs/.keep".into()].into();
+    for (glob, seen) in [("**", false), ("out/**", false), ("out/logs/**", true)] {
         let wanted = Wanted {
             reads: globs(&[glob]),
             ..all()
         };
-        assert_eq!(
-            sees(&fixture, &wanted, "out/reports/x.json"),
-            seen,
-            "{glob}"
-        );
+        assert_eq!(sees(&fixture, &wanted, "out/logs/x.txt"), seen, "{glob}");
     }
+}
+
+/// A `!` line that ends in a slash holds for a folder alone.
+#[test]
+fn a_line_that_keeps_a_folder_keeps_an_ignored_one() {
+    let mut fixture = ignoring("/vendor/kept/\n");
+    fixture.write("vendor/kept/a.in", "one");
+    fixture.exclude = ["/vendor/*".into(), "!/vendor/kept/".into()].into();
+    assert!(sees(&fixture, &all(), "vendor/kept/a.in"));
+}
+
+/// A line may close the files themselves, and an ignored folder may be a link to one elsewhere.
+#[test]
+fn a_wide_read_lifts_neither_an_excluded_file_nor_an_excluded_link() {
+    let mut fixture = ignoring("/out/\n/logs\n");
+    fixture.exclude = ["*.log".into(), "/logs/".into()].into();
+    let elsewhere = tempfile::tempdir().expect("a folder");
+    fs::write(elsewhere.path().join("run.txt"), "one").expect("a log");
+    link(elsewhere.path(), fixture.root.join("logs"));
+    fixture.write("out/run.log", "one");
+    let reading = |glob: &str| Wanted {
+        reads: globs(&[glob]),
+        ..all()
+    };
+    assert!(!sees(&fixture, &reading("**"), "out/run.log"));
+    assert!(sees(&fixture, &reading("out/run.log"), "out/run.log"));
+    let wide = ignored(&fixture, &reading("**"));
+    fs::write(elsewhere.path().join("run.txt"), "another").expect("a log");
+    assert_eq!(ignored(&fixture, &reading("**")).files(), wide.files());
 }
 
 /// Agents keep worktrees inside the checkout. One has its own tests, so it is no input. Another

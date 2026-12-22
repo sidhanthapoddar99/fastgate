@@ -211,13 +211,13 @@ impl Walk<'_> {
 
     fn keep_now(&mut self, path: &str, child: &mut Child) -> Result<bool, Stop> {
         let at = format!("{path}/{}", child.name);
-        let declared = child.link && self.globs.declared(&at, true);
-        if !declared
-            && self.look.exclude.skips(at.as_ref(), child.folder)
-            && !self.globs.lifts(&at, child.folder)
+        let rules = &self.look.exclude;
+        if rules.skips(at.as_ref(), child.folder)
+            && !self.globs.lifts(&at, child.folder || child.link, rules)
         {
             return Ok(false);
         }
+        let declared = child.link && self.globs.declared(&at, true);
         if child.link {
             child.folder_link = match fs::metadata(self.look.root.join(&at)) {
                 Ok(target) => target.is_dir(),
