@@ -34,7 +34,7 @@ impl From<io::Error> for Trouble {
 /// What the supervisor said about its case, once it said all of it or ended.
 enum Reply {
     Done(Outcome),
-    Refused(String),
+    Refused(wire::Refusal),
     Gone,
 }
 
@@ -112,7 +112,9 @@ impl Exchange {
     /// answers, why it gave the case up. Then it reaps the supervisor and tells the failure in the
     /// words a supervisor started for this case alone gives: its exit status, then its standard
     /// error, which is the case's own followed by the supervisor's reason.
-    pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> io::Error {
+    /// Stops the case, waits for the supervisor's answer and retires it. Apart from the error,
+    /// whether its processes are shown gone: only its answer that it retired them shows it.
+    pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> (io::Error, bool) {
         supervisor.stop();
         let end = Instant::now() + CLEANUP;
         while self.reply.is_none() || !self.closed() {
@@ -123,20 +125,25 @@ impl Exchange {
         }
         let status = match supervisor.retire() {
             Ok(Some(status)) => status,
-            Ok(None) => return io::Error::other("the case supervisor was already retired"),
+            Ok(None) => {
+                let why = "the case supervisor was already retired";
+                return (io::Error::other(why), false);
+            }
             Err(why) => {
                 owned::block_launches();
-                return io::Error::other(why);
+                return (io::Error::other(why), false);
             }
         };
         if self.lost[1] {
             self.captured[1].clear();
         }
-        if let Some(Reply::Refused(why)) = &self.reply {
-            let line = format!("{SUPERVISION_FAILED}{why}\n");
+        let mut retired = false;
+        if let Some(Reply::Refused(refusal)) = &self.reply {
+            retired = refusal.retired;
+            let line = format!("{SUPERVISION_FAILED}{}\n", refusal.why);
             self.captured[1].extend_from_slice(line.as_bytes());
         }
-        supervisor_failed(status, &self.captured[1])
+        (supervisor_failed(status, &self.captured[1]), retired)
     }
 
     /// Waits up to `wait` and reads whatever became ready. False when a pipe's output broke its

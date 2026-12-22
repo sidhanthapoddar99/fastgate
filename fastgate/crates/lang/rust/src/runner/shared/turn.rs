@@ -24,6 +24,9 @@ const WORTH_A_NOTE: Duration = Duration::from_secs(1);
 pub(in crate::runner) struct Funded {
     jobs: Option<u32>,
     grant: Option<Grant>,
+    /// Set once the call may have started a process, after which only [`Funded::settle`] gives
+    /// the grant back.
+    launched: bool,
 }
 
 /// The jobs of a build: the run's whole width, or fewer when the target's own variables ask for
@@ -35,18 +38,26 @@ pub(in crate::runner) fn whole_run(ctx: &RunCtx<'_>) -> impl FnOnce(&Funding) ->
 impl Funded {
     /// A call that no other build of the run goes on beside.
     pub(in crate::runner) fn own() -> Self {
+        Self::of(None, None)
+    }
+
+    fn of(jobs: Option<u32>, grant: Option<Grant>) -> Self {
         Self {
-            jobs: None,
-            grant: None,
+            jobs,
+            grant,
+            launched: false,
         }
     }
 
     /// A call of one compiler job on the memory of `grant`, which is no build's turn.
     pub(in crate::runner) fn one_job(grant: Option<Grant>) -> Self {
-        Self {
-            jobs: Some(1),
-            grant,
-        }
+        Self::of(Some(1), grant)
+    }
+
+    /// The call is about to start its processes. From now on a drop, also in a panic, leaves the
+    /// grant charged and stops the run, because nothing shows that they are gone.
+    pub(in crate::runner) fn launching(&mut self) {
+        self.launched = true;
     }
 
     pub(in crate::runner) fn jobs(&self) -> Option<u32> {
@@ -75,10 +86,13 @@ impl Funded {
     }
 }
 
-/// A call that never started gives back what it was funded with.
+/// A call that never started gives back what it was funded with. One that may have started leaves
+/// it to the grant's own drop, which keeps it charged.
 impl Drop for Funded {
     fn drop(&mut self) {
-        if let Some(grant) = self.grant.take() {
+        if let Some(grant) = self.grant.take()
+            && !self.launched
+        {
             // A failed return stops the run inside `end`, and this call has nothing left to say.
             let _ = grant.end();
         }
@@ -95,10 +109,7 @@ pub(in crate::runner) fn fund(
     deadline: Instant,
 ) -> fastgate_diag::Result<Funded> {
     let Some((funding, allowance)) = funding.and_then(|f| Some((f, f.allowance?))) else {
-        return Ok(Funded {
-            jobs: funding.map(width),
-            grant: None,
-        });
+        return Ok(Funded::of(funding.map(width), None));
     };
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
@@ -124,8 +135,45 @@ pub(in crate::runner) fn fund(
             waited.as_secs_f64()
         ));
     }
-    Ok(Funded {
-        jobs: grant.jobs(),
-        grant: Some(grant),
-    })
+    Ok(Funded::of(grant.jobs(), Some(grant)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_base::fs::claimed::Claimed;
+    use fastgate_run::machine::Allowance;
+
+    const GIB: u64 = 1 << 30;
+
+    /// A call that never started gives its memory back. One dropped after its launch, here in a
+    /// panic of its exit hook, keeps it and stops the run, because nothing shows its processes
+    /// gone.
+    #[test]
+    fn a_call_dropped_after_its_launch_keeps_its_memory() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let run = Claimed::claim(&dir.path().join("run")).expect("the run's folder");
+        let allowance = Allowance {
+            memory: 4 * GIB,
+            most: None,
+        };
+        let turns = Turns::open(&run, allowance).expect("the table");
+        drop(Funded::one_job(turns.launch("a", GIB).unwrap()));
+        let all = turns
+            .launch("b", 4 * GIB)
+            .unwrap()
+            .expect("all of it came back");
+        all.end().unwrap();
+        let mut call = Funded::one_job(turns.launch("a", GIB).unwrap());
+        call.launching();
+        let hook = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _call = call;
+            panic!("the exit hook failed");
+        }));
+        assert!(hook.is_err());
+        let why = turns
+            .launch("b", GIB)
+            .expect_err("nothing of the run starts");
+        assert!(why.contains("dropped without proof"), "{why}");
+    }
 }

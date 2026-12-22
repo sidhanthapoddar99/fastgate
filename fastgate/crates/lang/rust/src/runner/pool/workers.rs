@@ -44,12 +44,17 @@ pub(super) fn home<'s, 'e: 's>(
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
                 // Without its memory the call does not run here, and runs after the cases.
                 let stop = || queue.stopped();
-                if let Ok(Some(memory)) = pool.member.memory(JOB_BYTES, &stop) {
-                    let _runs = clock::running();
-                    if let Some(why) = doctests.run(memory, &stop) {
-                        lock(&counts.faults).push(why);
-                        queue.stop();
+                let fault = match pool.member.memory(JOB_BYTES, &stop) {
+                    Ok(Some(memory)) => {
+                        let _runs = clock::running();
+                        doctests.run(memory, &stop)
                     }
+                    Ok(None) => None,
+                    Err(why) => Some(*incomplete(pool.ctx, why)),
+                };
+                if let Some(why) = fault {
+                    lock(&counts.faults).push(why);
+                    queue.stop();
                 }
             }
             // Counted before the first claim, so a claimed case is never missed.

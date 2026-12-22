@@ -272,8 +272,8 @@ fn list(
         stop: Some(stop),
         pooled: false,
     });
-    ended.add(Ended::launched());
-    let output = output?;
+    ended.add(Ended::of(&output));
+    let output = output.finished?;
     let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         Err(format!("{} did not finish listing its tests", binary.id))
     } else {
@@ -435,8 +435,8 @@ impl Case {
                 pooled: true,
             },
         );
-        ended.add(Ended::launched());
-        let output = output?;
+        ended.add(Ended::of(&output));
+        let output = output.finished?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
             end: fastgate_run::process::Ended {

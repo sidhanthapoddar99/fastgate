@@ -485,6 +485,14 @@ impl Driver<'_, '_> {
             }
         }
         ready.retain(|id, _| !waits.contains(id));
+        // A refusal written while the wave took its memory stops the whole wave, and what it took
+        // goes back: no leaf of it starts, a Rust one included.
+        if batch.suites.closed().map_err(fault)? {
+            for id in ready.keys() {
+                batch.suites.end(runs[id].as_str(), None).map_err(fault)?;
+            }
+            return Ok(());
+        }
         // All pending leaves compete in the first plan, and those that need the shared steps in
         // the first plan after them. Later waves waited for width or for the single supervisor on
         // a host without parallel retirement.
@@ -976,6 +984,9 @@ impl Batch {
             Some(State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
                 "not started, because the run was interrupted".into(),
             ))),
+            Some(State::Ready) if let Some(why) = self.suites.refusal() => Ok(Some(
+                Settled::NotRun(format!("not started, because the run stopped: {why}")),
+            )),
             Some(State::Ready) if let Some(why) = self.stranded() => {
                 Ok(Some(Settled::NotRun(format!(
                     "a started target's processes could not be shown retired, so its width was \

@@ -974,7 +974,7 @@ pub(super) fn run_build(
     ctx: &RunCtx<'_>,
     args: &[String],
     extra_env: &[(String, String)],
-    funded: Funded,
+    mut funded: Funded,
     deadline: Instant,
     stream: Option<&Stream<'_>>,
     on_exit: Option<&dyn Fn(&Captured)>,
@@ -1003,6 +1003,7 @@ pub(super) fn run_build(
     let mut closed = None;
     let alone = || closed = stream.map(|stream| stream.quiet.close(deadline));
     let until = super::clock::real(deadline);
+    funded.launching();
     let Apart { ran, retired } = ctx.launcher.apart(until, run, alone);
     drop(closed);
     if let Err(why) = funded.settle(&retired) {

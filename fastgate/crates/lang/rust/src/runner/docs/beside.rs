@@ -71,11 +71,16 @@ impl<'p, 'c> Doctests<'p, 'c> {
             take: &|| Ok(Funded::one_job(None)),
         };
         let step = step(self.settings, self.planned, &[], one);
-        let turn = Funded::one_job(memory.into_grant());
+        let grant = memory.into_grant();
+        let turns = grant.as_ref().map(|grant| grant.turns.clone());
+        let turn = Funded::one_job(grant);
         let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(stop)));
+        // Processes that may live on, or memory this process left charged, stop the target now.
+        let faulted =
+            || owned::launches_blocked() || turns.as_ref().is_some_and(|t| t.kept().is_some());
         let begun = match begun {
             Ok(begun) => self.whole(begun, stop),
-            Err(why) if owned::launches_blocked() => return Some(*why),
+            Err(why) if faulted() => return Some(*why),
             Err(_) => None,
         };
         if begun.is_none() && !stop() {

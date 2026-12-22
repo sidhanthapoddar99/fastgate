@@ -10,7 +10,7 @@ pub mod busy;
 mod charges;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
-pub use file_launch::{NativeCase, finish_case_group};
+pub use file_launch::{NativeCase, NativeRan, finish_case_group};
 mod launch;
 mod on;
 use fastgate_base::sync::lock;
@@ -570,8 +570,10 @@ impl Launcher {
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, producer) = self.start_producer(argv, binding, deadline)?;
+        // Marked before the start: a start can fail after its process began, so the freeze checks
+        // the home rather than trusting that nothing ran.
         self.launched.store(true, Ordering::Relaxed);
+        let (args, producer) = self.start_producer(argv, binding, deadline)?;
         let pid = producer.id();
         let mut kill = || {
             let workload_exec = self.home.workload_observed(pid, &args.marker);
@@ -629,8 +631,13 @@ impl Launcher {
                 return Err(Diagnostic::error(&code::CANNOT_START, failed.why).boxed());
             }
         };
-        if let Some(child) = drained.child.take() {
-            lock(&self.exited).push(child);
+        match drained.child.take() {
+            Some(child) => lock(&self.exited).push(child),
+            // Its leader was never handed back, so nothing can show that it ended.
+            None => {
+                self.unproven.store(true, Ordering::Relaxed);
+                self.note("fastgate: the command's leader process was not handed back");
+            }
         }
         if drained.abandoned || drained.unseen.is_some() {
             lock(&self.charges).retired(None, false);

@@ -78,17 +78,19 @@ impl Ready {
         cap: Duration,
         copy: Option<&fastgate_run::database::Copy>,
     ) -> Done {
-        let ended = launcher.native_case(NativeCase {
-            cwd,
-            folder: &launcher.native_case_folder(folder, "pytest")?,
-            argv: &self.argv,
-            extra_env: &self.env,
-            copy,
-            cap,
-            bytes: MAX_OUTPUT,
-            stop: None,
-            pooled: false,
-        })?;
+        let ended = launcher
+            .native_case(NativeCase {
+                cwd,
+                folder: &launcher.native_case_folder(folder, "pytest")?,
+                argv: &self.argv,
+                extra_env: &self.env,
+                copy,
+                cap,
+                bytes: MAX_OUTPUT,
+                stop: None,
+                pooled: false,
+            })
+            .finished?;
         // A line that a crash cut off must not run into the first one of the other stream.
         let output = [&ended.stdout, &ended.stderr]
             .map(|text| String::from_utf8_lossy(text))

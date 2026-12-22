@@ -106,6 +106,9 @@ impl Launcher {
         if own.forced.load(Ordering::Relaxed) {
             self.forced.store(true, Ordering::Relaxed);
         }
+        if own.unproven.load(Ordering::Relaxed) {
+            self.unproven.store(true, Ordering::Relaxed);
+        }
         if own.log_failed.load(Ordering::SeqCst) {
             self.log_failed.store(true, Ordering::SeqCst);
         }

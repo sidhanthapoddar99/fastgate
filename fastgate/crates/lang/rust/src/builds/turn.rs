@@ -53,7 +53,7 @@ pub(crate) use rule::waits as holds_none;
 /// some path gave no proof.
 #[derive(Debug)]
 pub(crate) struct Grant {
-    turns: Turns,
+    pub(crate) turns: Turns,
     member: String,
     held: Held,
     _holds: rule::Holding,
@@ -178,6 +178,12 @@ impl Turns {
             Some(why) => Err(why.clone()),
             None => Ok(()),
         }
+    }
+
+    /// Why this process left memory of this table charged, once it did. A fault of another
+    /// process reaches it through the table's refusal instead.
+    pub(crate) fn kept(&self) -> Option<String> {
+        lock(&KEPT).get(self.folder.path()).cloned()
     }
 
     /// Stops the run because the memory of `member` stays charged, as `why` says: this process at

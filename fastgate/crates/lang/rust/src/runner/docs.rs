@@ -395,7 +395,7 @@ fn run_doc_once(
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
     step: &Step<'_>,
-    turn: Funded,
+    mut turn: Funded,
     stop: Option<Stop<'_>>,
 ) -> fastgate_diag::Result<(Captured, fastgate_diag::Result<Retire>)> {
     let _runs = super::clock::running();
@@ -421,6 +421,7 @@ fn run_doc_once(
     };
     let until = super::clock::real(step.deadline);
     // Nothing else of the target runs beside a call that could not be shown gone apart.
+    turn.launching();
     let apart = || ctx.launcher.apart(until, run, || {});
     let Apart { ran, retired } = ctx.launcher.testing(apart);
     if let Err(why) = turn.settle(&retired) {

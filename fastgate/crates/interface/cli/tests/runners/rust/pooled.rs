@@ -108,6 +108,8 @@ fn a_case_over_its_output_bound_fails_with_the_supervisors_status_and_reason() {
     );
 }
 
+/// The case outlives the supervisor it killed, so nothing shows its processes gone: its memory
+/// stays charged and the run stops, with the supervisor's signal as the proof that failed.
 #[test]
 fn a_supervisor_its_case_killed_fails_with_its_signal() {
     let sample = project(
@@ -124,7 +126,11 @@ fn a_supervisor_its_case_killed_fails_with_its_signal() {
     let report = run_with(&sample, 3, &[]);
     let reason = reason(&report);
     assert!(
-        reason.starts_with("the case supervisor did not prove retirement (signal: 9 (SIGKILL)): "),
+        reason.contains("stays charged: its supervisor did not show its processes gone: "),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("the case supervisor did not prove retirement (signal: 9 (SIGKILL)): "),
         "{reason}"
     );
 }

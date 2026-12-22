@@ -10,8 +10,8 @@ use fastgate_run::machine::Allowance;
 pub(super) struct Suites {
     /// `None` until the run's memory is known, just before its first target starts.
     turns: Option<Turns>,
-    /// A target's processes were not shown gone, so nothing of the run may start any more.
-    lost: bool,
+    /// Why nothing of the run may start any more: a target's processes were not shown gone.
+    lost: Option<String>,
 }
 
 impl Suites {
@@ -44,19 +44,26 @@ impl Suites {
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the
     /// coordinator saw or a worker wrote into the table.
     pub(super) fn closed(&mut self) -> Result<bool, String> {
-        if !self.lost
+        if self.lost.is_none()
             && let Some(turns) = &self.turns
         {
-            self.lost = turns.refusal()?.is_some();
+            self.lost = turns.refusal()?;
         }
-        Ok(self.lost)
+        Ok(self.lost.is_some())
+    }
+
+    /// Why nothing of the run may start any more, once that is so.
+    pub(super) fn refusal(&self) -> Option<&str> {
+        self.lost.as_deref()
     }
 
     /// The worker whose run was `run` ended. All it held is free again once its processes are shown
     /// gone. `unretired` says why that could not be shown: they may still take that memory, so
     /// nothing more of the run starts.
     pub(super) fn end(&mut self, run: &str, unretired: Option<&str>) -> Result<(), String> {
-        self.lost |= unretired.is_some();
+        if self.lost.is_none() {
+            self.lost = unretired.map(str::to_owned);
+        }
         match &self.turns {
             Some(turns) => turns.settle(run, unretired),
             None => Ok(()),
@@ -138,6 +145,7 @@ mod tests {
             .settle("a", Some("the memory of `a` stays charged"))
             .expect("written");
         assert_eq!(suites.closed(), Ok(true));
+        assert_eq!(suites.refusal(), Some("the memory of `a` stays charged"));
         assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
     }
 }
