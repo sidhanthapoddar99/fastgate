@@ -113,9 +113,14 @@ fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
         fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
         fs::write(root.join(path), text).unwrap();
     };
-    let moves: [(&str, &dyn Fn()); 6] = [
+    let moves: [(&str, &dyn Fn()); 8] = [
         ("an ignored file", &|| write("private/list.txt", "two\n")),
         ("a new ignored file", &|| write("private/deep/new.txt", "")),
+        // No other target's key holds these two.
+        ("an ignored log", &|| write("private/run.log", "a line\n")),
+        ("a program in Cargo's folder", &|| {
+            write("target/debug/helper", "#!/bin/sh\n")
+        }),
         ("a file no unit names", &|| write("unread.txt", "text\n")),
         ("Git's attributes", &|| {
             write(".git/info/attributes", "*.rs -diff\n")
