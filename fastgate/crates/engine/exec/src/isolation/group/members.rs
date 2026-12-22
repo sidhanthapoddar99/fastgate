@@ -3,7 +3,7 @@
 
 use super::table::{self, Task};
 use fastgate_base::bounded_io;
-use fastgate_base::proc::stat_path;
+use fastgate_base::proc::{self, Seen, stat_path};
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 mod ancestry;
 mod tree;
 
-use ancestry::{below, climb, grouped, led_by};
+use ancestry::{climb, grouped, led_by, runs_below};
 pub use tree::{presence, sweep};
 
 pub fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
@@ -33,7 +33,7 @@ pub fn within(group: Option<(u32, u64)>) -> Result<bool, String> {
     let Some((leader, started)) = group else {
         return Ok(false);
     };
-    climb(std::process::id(), task_of, led_by(leader, started))
+    climb(std::process::id(), look, led_by(leader, started))
 }
 
 pub fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
@@ -81,7 +81,7 @@ pub fn descendants() -> Result<std::collections::BTreeSet<u32>, String> {
 /// group `group`: what a group unit holds, the processes that run in its group and the trees they
 /// start, even those that left it for a group of their own.
 pub fn in_group_tree(pid: u32, group: u32) -> Result<bool, String> {
-    climb(pid, task_of, grouped(group))
+    climb(pid, look, grouped(group))
 }
 
 /// A group whose every process has ended has stopped working.
@@ -143,7 +143,7 @@ pub fn signal_descendants_best_effort(
     let me = std::process::id();
     signal_candidates(candidates, me, |pid| {
         signal_pinned(pid, sig, "cannot be signalled", |_| {
-            climb(pid, task_of, below(me))
+            runs_below(pid, me, look)
         })
     })
 }
@@ -190,6 +190,11 @@ fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
             entry => entry,
         })
         .collect()
+}
+
+fn look(pid: u32) -> Result<Seen<Task>, String> {
+    let read = |path: &_| bounded_io::text(path).map(String::into_bytes);
+    proc::look(pid, read, Task::parse)
 }
 
 fn task_of(pid: u32) -> Result<Option<Task>, String> {

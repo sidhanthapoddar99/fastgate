@@ -50,6 +50,8 @@ pub enum Hold {
 pub struct Unlockable {
     pub path: PathBuf,
     pub error: io::Error,
+    /// Only who holds the lock could not be told, which the next run can tell.
+    pub passing: bool,
 }
 
 /// Shares the checkout with other standalone runs. When a gate holds it, and no process this one
@@ -59,6 +61,7 @@ pub fn share(git_dir: &Path, waiting: impl FnOnce()) -> Result<Hold, Unlockable>
     let unlockable = |error| Unlockable {
         path: path.clone(),
         error,
+        passing: false,
     };
     match open_lock(&path, false, false) {
         Ok(lock) => return Ok(Hold::Shared { _lock: lock }),
@@ -66,7 +69,10 @@ pub fn share(git_dir: &Path, waiting: impl FnOnce()) -> Result<Hold, Unlockable>
         Err(why) => return Err(unlockable(why)),
     }
     #[cfg(target_os = "linux")]
-    if enclosing::holds(&path).map_err(unlockable)? {
+    if enclosing::holds(&path).map_err(|error| Unlockable {
+        passing: true,
+        ..unlockable(error)
+    })? {
         return Ok(Hold::Enclosed);
     }
     waiting();

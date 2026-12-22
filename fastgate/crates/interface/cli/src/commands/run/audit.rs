@@ -5,7 +5,7 @@
 use super::{checkout, gate::coordinator, machine, reuse};
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::{self, Picked};
+use crate::runview::{self, Picked, stopped::with_targets};
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -46,7 +46,8 @@ pub(in crate::commands) fn run(
     // The audit always launches a reporting worker. Select run admission here and let
     // the launcher recheck any inherited grant before reserving external memory.
     let _ = queue.enclosing_for_run(false)?;
-    let _hold = checkout::hold(&opened)?;
+    let rerun = "fastgate check --reads";
+    let _hold = checkout::hold(&opened, || with_targets(rerun.into(), &picked.targets))?;
     let command = words(args, &picked.targets, folder.path());
     let run = RunId::generate();
     let work = machine::Work {
@@ -59,7 +60,7 @@ pub(in crate::commands) fn run(
         run_id: run.as_str(),
         started: SystemTime::now(),
         commit: None,
-        rerun: "fastgate check --reads",
+        rerun,
         fail_fast: false,
         explain_cache: false,
         worker_command: Some(&command),

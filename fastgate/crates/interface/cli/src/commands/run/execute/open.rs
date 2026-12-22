@@ -38,7 +38,7 @@ impl<'a> Plan<'a> {
             }
             let _hold = {
                 let _setup = fastgate_base::trace::span("run_setup");
-                checkout::hold(self.work.checkout)?
+                checkout::hold(self.work.checkout, || self.work.again(self.work.selection))?
             };
             return machine::launch(self.ctx, self.home, &queue, &self.work, tracked).map(Break);
         };
