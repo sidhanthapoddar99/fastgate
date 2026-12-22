@@ -57,7 +57,7 @@ These rules decide every trade-off in a change to fastgate. They come before how
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target or typecheck, Clippy or rustfmt unit answers from its last pass. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target, lint, format or typecheck unit answers from its last pass. |
 | App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/`, gate target `fastgate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-analytics` |

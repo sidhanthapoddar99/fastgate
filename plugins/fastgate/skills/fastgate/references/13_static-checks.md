@@ -25,7 +25,7 @@ Filled units to copy: `templates/apps-stack/` holds the dead-code, security, sec
 
 An opt-in unit runs only when named, as `fastgate run knip gitleaks`, so the gate stays fast on every change. Run the opt-in checks by name when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the default gate.
 
-Give a scanner of your own whose answer depends on a database outside the repository, such as `govulncheck`, `cache-inputs = "never"`: an advisory database changes without a commit, so a stored pass could hide a new advisory. A dead-code census and a clone count depend only on the files, so they keep their pass.
+Give a scanner of your own whose answer depends on a database outside the repository, such as `govulncheck`, `cache-inputs = "never"`: an advisory database changes without a commit, so a stored pass could hide a new advisory. From 0.6.0 a gate with nothing else to run still answers from the scanner's green run in a gate of the last 24 hours, so run the scanner by name before a release (`04_reuse.md` § A gate with nothing else to run). A dead-code census and a clone count depend only on the files, so they keep their pass.
 
 ## Known vulnerabilities
 

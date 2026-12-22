@@ -21,7 +21,7 @@ Copy the files of the nearest recipe from this skill's `recipes/` folder into th
 | a server program without Docker | the example below | | § A resource file |
 | a prepared file, such as a SQLite database | the example below | | § Prepare once |
 
-Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is stored before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
+Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is reused before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
 
 ## A resource file
 

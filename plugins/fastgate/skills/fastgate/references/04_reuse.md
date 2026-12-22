@@ -9,7 +9,8 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 - What counts as a change
 - The reads table (`.fastgate/reads.toml`)
 - Targets that always run
-- Typecheck units
+- Lint, format and typecheck units
+- A gate with nothing else to run
 - What fastgate does not see
 - How fastgate checks itself
 - Runs over a change: Rust and Go packages
@@ -35,7 +36,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does. Until then the target runs every time, and other targets that need the same steps go on |
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
-   | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result. A whole gate can still answer for it, § Targets that always run |
+   | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result. A whole gate can still answer for it, § A gate with nothing else to run |
    | the project driver selects its own test inputs | Leave it. A `launcher` that ends in `{args}` picks its own files, so the target runs each time |
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
@@ -61,15 +62,15 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
-| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Typecheck, Clippy and rustfmt units) |
-| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Typecheck, Clippy and rustfmt units) |
+| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Lint, format and typecheck units) |
+| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Lint, format and typecheck units) |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
 | To turn reuse off for | Use |
 |---|---|
 | one run | `--no-cache`, which also saves no pass for the next run |
-| one target or unit | `cache-inputs = "never"` |
+| one target or unit | `cache-inputs = "never"`. From 0.6.0 a gate can still answer for a target (§ A gate with nothing else to run) |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
 | the packages of a Rust target, but not whole targets | `[cache] reuse = "whole"` |
 
@@ -377,7 +378,7 @@ fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when 
 
 Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
-## Typecheck, Clippy and rustfmt units
+## Lint, format and typecheck units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
@@ -411,11 +412,11 @@ Trap: a warning is a finding, also when it does not fail the unit. A unit that a
 
 For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ignore = true` leaves nothing out.
 
-## Targets that always run
+## A gate with nothing else to run
 
-A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the run that made it. So a gate on an unchanged tree ends at once.
+A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the gate that ran it. A green `fastgate run` of the target keeps no such result. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
 
-The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. Run `fastgate gate --all --no-cache` when that matters, such as before a release.
+The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
 
 The commands may call `git`, `docker`, `kubectl`, `ssh` or a database session: Git's state counts, and the rest may be up to 24 hours old. Trap: a command or a script it calls that holds an option such as `pytest --lf` or `--failed` runs every time, because a green run of only the tests that failed last says nothing about the others.
 
@@ -437,7 +438,7 @@ cache-inputs = "never"   # its answer depends on the whole Git history
 
 Traps:
 
-- A target that writes into the checkout during its run, an ignored cache included, keeps no such result, and nor do the targets that ran beside it. `fastgate why <target>` names what moved. Name a cache that no check reads in `.fastignore`.
+- A target that writes into the checkout during its run, an ignored cache included, keeps no such result, and nor do the targets that ran beside it. `fastgate why <target>` names what moved. Name a cache that no check reads in `.fastignore`. That holds for a tool you run by hand too: a `.ruff_cache/` that your editor's Ruff writes makes the next gate run these targets again.
 - A gate that built something moved ignored files. Its next gate runs these targets once more, and the one after ends at once.
 - `[cache] reuse = false`, `gate --test-all` and `gate --test-target` neither use nor keep such a result. Nor does a unit of a lint or type tool with the key, such as Clippy: it runs each time.
 
@@ -546,7 +547,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 
 | Shared | How |
 |---|---|
-| Passes | A pass answers in every worktree whose files, tools, packages and variables are the same. Set `path-independent = false` on a target whose result depends on the checkout's own path |
+| Passes | A pass answers in every worktree whose files, tools, packages and variables are the same, for a test target, a command unit and a lint or type unit alike. Set `path-independent = false` on a target whose result depends on the checkout's own path |
 | The project's limits | `[share]` caps what all worktrees hold at once (`06_queue-and-status.md`) |
 | Rust builds | Linked worktrees take turns on build folders in fastgate's home, so a new one compiles no outside crate again (`02_config.md` § Rust targets) |
 | Go builds | The build cache lies at `cache/<project>/go` in the home. `trimpath = false` or your own `GOCACHE` changes this |
@@ -554,7 +555,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 | Not shared | Why |
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
-| Native lint and format results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
+| The result a gate keeps for a target with `cache-inputs = "never"` | It counts everything in its own checkout, so the first gate in a new worktree runs the target |
 | CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |
