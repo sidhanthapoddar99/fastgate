@@ -9,6 +9,7 @@ Gate
 
 Runs
 
+- Services of `share: run` that do not all fit in a run's memory now start one after another, so that the run keeps enough for a build job and a test case. Before, they could leave it as little as 256 MiB, and every Rust target stopped with "the run's memory cannot fund one Rust case". A resource that no selected target uses no longer changes that split.
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
 
