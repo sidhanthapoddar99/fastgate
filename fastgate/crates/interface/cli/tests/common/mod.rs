@@ -176,7 +176,11 @@ impl Sample {
     }
 
     pub(crate) fn with_home(home: tempfile::TempDir) -> Self {
-        let sample = Self::at(tempfile::tempdir().expect("temp"), home);
+        Self::with_home_and_checkout_in(home, &std::env::temp_dir())
+    }
+
+    pub(crate) fn with_home_and_checkout_in(home: tempfile::TempDir, parent: &Path) -> Self {
+        let sample = Self::at(tempfile::tempdir_in(parent).expect("temp"), home);
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
     }

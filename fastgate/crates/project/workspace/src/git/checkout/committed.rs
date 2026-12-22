@@ -16,6 +16,21 @@ impl Repo {
             .iter()
             .map(|name| self.declaration_path(name))
             .collect::<Result<Vec<_>, _>>()?;
+        let blobs = self.regular_blobs("HEAD", &names)?.into_iter();
+        let own = |(path, id): (String, String)| {
+            let own = path.strip_prefix(&self.prefix)?;
+            Some((own.to_owned(), id))
+        };
+        Ok(blobs.filter_map(own).collect())
+    }
+
+    /// Object IDs of the regular files among `names` in `tree`, by their paths in the checkout.
+    /// Missing paths, links and directories have no ID.
+    fn regular_blobs(
+        &self,
+        tree: &str,
+        names: &[String],
+    ) -> Result<BTreeMap<String, String>, String> {
         if names.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -24,7 +39,7 @@ impl Repo {
             "--literal-pathspecs",
             "ls-tree",
             "-z",
-            "HEAD",
+            tree,
             "--",
         ];
         args.extend(names.iter().map(String::as_str));
@@ -33,10 +48,9 @@ impl Repo {
         let mut blobs = BTreeMap::new();
         for line in text.split_terminator('\0') {
             if let Some((path, id)) = regular_blob(line)
-                && let Some(own) = path.strip_prefix(&self.prefix)
-                && paths.iter().any(|name| name == own)
+                && names.iter().any(|name| name == path)
             {
-                blobs.insert(own.to_owned(), id.to_owned());
+                blobs.insert(path.to_owned(), id.to_owned());
             }
         }
         Ok(blobs)
@@ -48,33 +62,32 @@ impl Repo {
         if paths.is_empty() || !valid_id(base) {
             return None;
         }
-        let mut input = String::new();
-        for path in paths {
-            input.push_str(&format!("{base}:{}\0", self.declaration_path(path).ok()?));
-        }
+        let names = paths
+            .iter()
+            .map(|path| self.declaration_path(path))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let blobs = self.regular_blobs(base, &names).ok()?;
+        let ids: Vec<&String> = names
+            .iter()
+            .map(|name| blobs.get(name))
+            .collect::<Option<_>>()?;
+        let input: String = ids.iter().map(|id| format!("{id}\n")).collect();
         // Keep the complete request within a pipe before Git starts returning large files.
         if input.len() > 4096 {
             return None;
         }
-        let args = [
-            "--no-replace-objects",
-            "cat-file",
-            "--batch=%(objectmode) %(objecttype) %(objectname)\t%(objectsize)",
-            "-Z",
-        ];
+        // Git's own format and line ends, because an older Git stops at a word it does not know.
+        let args = ["--no-replace-objects", "cat-file", "--batch"];
         let answer = git_input(&self.top, &args, &[], input.as_bytes()).ok()?;
-        let mut records = answer.stdout.split(|&b| b == 0);
-        let mut result = Vec::with_capacity(paths.len());
-        for _ in paths {
-            let head = std::str::from_utf8(records.next()?).ok()?;
-            let (len, _) = regular_blob(head)?;
-            let body = records.next()?;
-            if len.parse::<usize>().ok()? != body.len() {
-                return None;
-            }
+        let mut left = answer.stdout.as_slice();
+        let mut result = Vec::with_capacity(ids.len());
+        for id in ids {
+            let (body, rest) = batched_blob(left, id)?;
             result.push(std::str::from_utf8(body).ok()?.to_owned());
+            left = rest;
         }
-        (records.next() == Some(&[][..]) && records.next().is_none()).then_some(result)
+        left.is_empty().then_some(result)
     }
 
     fn declaration_path(&self, relative: &str) -> Result<String, String> {
@@ -133,6 +146,20 @@ impl Repo {
         }
         Ok(matched)
     }
+}
+
+/// The contents of the blob `id`, which `answer` of `git cat-file --batch` starts with, and the rest
+/// of the answer.
+fn batched_blob<'a>(answer: &'a [u8], id: &str) -> Option<(&'a [u8], &'a [u8])> {
+    let end = answer.iter().position(|&byte| byte == b'\n')?;
+    let head = std::str::from_utf8(&answer[..end]).ok()?;
+    let size: usize = head
+        .strip_prefix(id)?
+        .strip_prefix(" blob ")?
+        .parse()
+        .ok()?;
+    let (body, rest) = answer[end + 1..].split_at_checked(size)?;
+    Some((body, rest.strip_prefix(b"\n")?))
 }
 
 fn regular_blob(line: &str) -> Option<(&str, &str)> {

@@ -4,10 +4,15 @@
 use super::project::{CONFIG, CXX_LISTS, Project, passes};
 use crate::common::commit;
 use std::fs;
+use std::path::Path;
 
 /// A project whose test program holds the value that `read` gives `VALUE`.
 fn project(read: &str) -> Option<Project> {
-    let project = Project::cxx()?;
+    project_in(&std::env::temp_dir(), read)
+}
+
+fn project_in(parent: &Path, read: &str) -> Option<Project> {
+    let project = Project::cxx_in(parent)?;
     let lists =
         format!(
         "{}{read}\nfile(WRITE \"${{CMAKE_BINARY_DIR}}/value.h\" \"#define VALUE ${{VALUE}}\\n\")
@@ -56,6 +61,17 @@ fn a_file_whose_lines_the_project_reads_counts() {
         };
         sees(&project, name, "10", "11");
     }
+}
+
+/// The RAM disk lies in the folder of the devices, and its files are ordinary ones.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_of_a_checkout_on_the_ram_disk_counts() {
+    let read = "file(STRINGS value.local VALUE)";
+    let Some(project) = project_in(Path::new("/dev/shm"), read) else {
+        return;
+    };
+    sees(&project, "value.local", "10", "11");
 }
 
 /// The text that reads the file stands in one folder, and the file beside the project that uses it.
