@@ -125,11 +125,11 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
         .collect();
     let words: Vec<&[u8]> = argv.iter().skip(1).map(|a| a.as_encoded_bytes()).collect();
     secrets.extend(of_arguments(&words));
-    tidy(secrets)
+    secrets
 }
 
 /// The secrets a command's words hold: the value of a flag or a label whose name marks a secret,
-/// and a request header's credentials, as `fastgate_base::secret` names them. Longest first.
+/// and a request header's credentials, as `fastgate_base::secret` names them.
 pub(in crate::commands) fn of_arguments(words: &[&[u8]]) -> Vec<Vec<u8>> {
     let mut secrets = Vec::new();
     let mut flag_before: Option<&[u8]> = None;
@@ -157,13 +157,6 @@ pub(in crate::commands) fn of_arguments(words: &[&[u8]]) -> Vec<Vec<u8>> {
             header_values(&mut secrets, key, value);
         }
     }
-    tidy(secrets)
-}
-
-fn tidy(mut secrets: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    secrets.retain(|value| !value.is_empty());
-    secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    secrets.dedup();
     secrets
 }
 

@@ -5,7 +5,7 @@
 //! reaches the log. When a hook fails, the last lines it wrote in this run come back as notes.
 
 use crate::spec::Urls;
-use fastgate_base::env;
+use fastgate_base::{env, secret::Masker};
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -118,11 +118,10 @@ fn capture(
     cmd.stdout(writer.try_clone()?).stderr(writer);
     let mut child = fastgate_base::launch::spawn(&mut cmd)?;
     drop(cmd);
-    let secrets: Vec<String> = secrets.iter().map(|s| (*s).to_owned()).collect();
+    let masker = masker(secrets);
     let (sent, captured) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        let _ = sent.send(redact_output(reader, log, &secrets));
+        let _ = sent.send(masker.copy(reader, log));
     });
     let late = |what: &str| io::Error::new(io::ErrorKind::TimedOut, what.to_owned());
     let status = match until {
@@ -221,9 +220,6 @@ fn secrets(cmd: &Command, base: Base<'_>, given: &[&str]) -> Vec<String> {
             .into_iter()
             .map(str::to_owned),
     );
-    // Where two secrets start at one place, the longer one is masked whole.
-    found.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    found.dedup();
     found
 }
 
@@ -248,66 +244,18 @@ fn tail(log: &Path, start: u64) -> Vec<String> {
         .collect()
 }
 
-fn redact_output(
-    mut source: impl Read,
-    mut output: impl Write,
-    secrets: &[&str],
-) -> io::Result<()> {
-    let mut chunk = [0; 8192];
-    let overlap = secrets
-        .iter()
-        .map(|s| s.len())
-        .max()
-        .unwrap_or(0)
-        .saturating_sub(1);
-    let mut pending = Vec::with_capacity(chunk.len() + overlap);
-    loop {
-        let size = source.read(&mut chunk)?;
-        pending.extend_from_slice(&chunk[..size]);
-        let stable = if size == 0 {
-            pending.len()
-        } else {
-            pending.len().saturating_sub(overlap)
-        };
-        let used = redact_prefix(&pending, stable, &mut output, secrets)?;
-        pending.drain(..used);
-        if size == 0 {
-            return Ok(());
-        }
-    }
-}
-
-/// Keep enough bytes in memory to catch a password split across two reads.
-fn redact_prefix(
-    bytes: &[u8],
-    stable: usize,
-    mut dst: impl Write,
-    secrets: &[&str],
-) -> io::Result<usize> {
-    let mut next = 0;
-    let mut from = 0;
-    while next < stable {
-        let found = secrets
-            .iter()
-            .find(|s| !s.is_empty() && bytes[next..].starts_with(s.as_bytes()));
-        if let Some(secret) = found {
-            dst.write_all(&bytes[from..next])?;
-            dst.write_all(b"********")?;
-            next += secret.len();
-            from = next;
-        } else {
-            next += 1;
-        }
-    }
-    dst.write_all(&bytes[from..next])?;
-    Ok(next)
+/// Hides `secrets` in a hook's log and notes.
+fn masker(secrets: &[&str]) -> Masker {
+    Masker::new(secrets.iter().copied(), "********")
 }
 
 pub(crate) fn mask(text: &str, secrets: &[&str]) -> String {
-    let mut redacted = Vec::with_capacity(text.len());
-    redact_prefix(text.as_bytes(), text.len(), &mut redacted, secrets)
+    let (mut masker, mut masked) = (masker(secrets), Vec::with_capacity(text.len()));
+    masker
+        .push(text.as_bytes(), &mut masked)
+        .and_then(|()| masker.finish(&mut masked))
         .expect("writing to memory cannot fail");
-    String::from_utf8(redacted).expect("redacting a UTF-8 string preserves UTF-8")
+    String::from_utf8(masked).expect("masking a UTF-8 string preserves UTF-8")
 }
 
 fn mask_notes(notes: Vec<String>, secrets: &[&str]) -> Vec<String> {
@@ -504,25 +452,20 @@ mod tests {
         }
     }
 
+    /// Of two secrets that overlap, both are hidden in full, wherever a read ends.
     #[test]
-    fn both_secrets_are_redacted_across_read_boundaries() {
-        let input = format!(
-            "{}{} and {}",
-            "x".repeat(8189),
-            "copy-password",
-            "server-password"
-        );
-        let mut output = Vec::new();
-        redact_output(
-            input.as_bytes(),
-            &mut output,
-            &["copy-password", "server-password"],
-        )
-        .unwrap();
-        assert_eq!(
-            String::from_utf8(output).unwrap(),
-            format!("{}******** and ********", "x".repeat(8189))
-        );
+    fn overlapping_secrets_leave_no_part_of_either_in_the_log() {
+        let text = "url abcdefghi and defghi, abcdefabcdef end abcdef";
+        let want = "url ******** and ********, **************** end ********";
+        for cut in 0..=text.len() {
+            let (first, rest) = text.as_bytes().split_at(cut);
+            let mut log = Vec::new();
+            let masker = masker(&["cde", "", "defghi", "abcdef"]);
+            masker.copy(first.chain(rest), &mut log).unwrap();
+            assert_eq!(String::from_utf8(log).unwrap(), want, "cut at {cut}");
+        }
+        // A note masks its text with a list in any order, as the refusal of a bound copy does.
+        assert_eq!(mask("abcdefghi", &["cde", "abcdef", "defghi"]), "********");
     }
 
     #[test]

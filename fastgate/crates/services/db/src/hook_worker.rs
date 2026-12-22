@@ -104,7 +104,6 @@ impl Worker {
         secrets.extend(fastgate_base::secret::values(
             vars.map(|(name, value)| (name.as_str(), value.as_str())),
         ));
-        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
         let secrets = &secrets[..];
         let deadline = Deadline::new(EXCHANGE_TIME, stop);
         let stream = match self.0.connect(deadline) {

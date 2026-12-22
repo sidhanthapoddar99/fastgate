@@ -6,6 +6,7 @@ mod interleaved;
 
 use credentials::secrets;
 use fastgate_base::pipe::{self, Reader, Writer};
+use fastgate_base::secret::{MASK, Masker};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -14,8 +15,6 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub(super) const INHERITED: &str = "_FASTGATE_REDACT_OUTPUT";
-
-const REDACTED: &[u8] = b"[redacted]";
 
 pub(in crate::commands) struct Capture {
     done: Sender<()>,
@@ -65,7 +64,7 @@ impl Capture {
         let (done, signal) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("fastgate-output".into())
-            .spawn(move || filter(input, sink, &secrets, signal))?;
+            .spawn(move || filter(input, sink, Masker::new(secrets, MASK), signal))?;
         Ok(Self { done, worker })
     }
 }
@@ -114,19 +113,18 @@ impl Drain {
 }
 
 fn filter(
-    mut input: Reader,
+    mut input: impl Read,
     mut output: impl Write,
-    secrets: &[Vec<u8>],
+    mut masker: Masker,
     done: Receiver<()>,
 ) -> io::Result<()> {
-    let mut pending = Vec::new();
     let mut chunk = [0_u8; 8192];
     let mut drain = Drain::Running;
     loop {
         drain.check(&done)?;
         match input.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => pending.extend_from_slice(&chunk[..n]),
+            Ok(n) => masker.push(&chunk[..n], &mut output)?,
             Err(e)
                 if matches!(
                     e.kind(),
@@ -137,33 +135,9 @@ fn filter(
             }
             Err(e) => return Err(e),
         }
-        let keep = secrets.first().map_or(0, |value| value.len() - 1);
-        write_filtered(&mut output, &mut pending, secrets, keep)?;
     }
-    write_filtered(&mut output, &mut pending, secrets, 0)?;
+    masker.finish(&mut output)?;
     output.flush()
-}
-
-fn write_filtered(
-    out: &mut impl Write,
-    pending: &mut Vec<u8>,
-    secrets: &[Vec<u8>],
-    keep: usize,
-) -> io::Result<()> {
-    let mut clean = Vec::new();
-    let mut at = 0;
-    while at < pending.len().saturating_sub(keep) {
-        if let Some(secret) = secrets.iter().find(|s| pending[at..].starts_with(s)) {
-            clean.extend_from_slice(REDACTED);
-            at += secret.len();
-        } else {
-            clean.push(pending[at]);
-            at += 1;
-        }
-    }
-    out.write_all(&clean)?;
-    pending.drain(..at);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -185,27 +159,35 @@ mod tests {
         assert_eq!(messages, ["first filter", "second filter"]);
     }
 
+    /// What the filter writes of these two reads.
+    fn filtered(first: &[u8], rest: &[u8], secrets: Vec<Vec<u8>>) -> String {
+        let (_done, signal) = mpsc::channel();
+        let mut log = Vec::new();
+        let masker = Masker::new(secrets, MASK);
+        filter(first.chain(rest), &mut log, masker, signal).expect("filter");
+        String::from_utf8(log).expect("text")
+    }
+
     #[test]
     fn an_authorization_header_with_an_assignment_masks_the_bare_token() {
         let argv = [
             "tool".into(),
             "Authorization: Token token=synthetic-opaque".into(),
         ];
-        let mut log = Vec::new();
-        let mut pending = b"token alone: synthetic-opaque".to_vec();
-        write_filtered(&mut log, &mut pending, &secrets(&argv), 0).expect("filter");
-        assert_eq!(log, b"token alone: [redacted]");
+        let log = filtered(b"token alone: synthetic-opaque", b"", secrets(&argv));
+        assert_eq!(log, "token alone: [redacted]");
     }
 
+    /// Of two secrets that overlap, both are hidden in full, wherever a read ends.
     #[test]
-    fn a_credential_split_between_reads_never_reaches_the_log() {
-        let values = vec![b"abcDEf".to_vec()];
-        let mut log = Vec::new();
-        let mut pending = b"pre abc".to_vec();
-        write_filtered(&mut log, &mut pending, &values, 5).expect("first bytes");
-        assert_eq!(log, b"pr");
-        pending.extend_from_slice(b"DEf after");
-        write_filtered(&mut log, &mut pending, &values, 0).expect("final bytes");
-        assert_eq!(log, b"pre [redacted] after");
+    fn overlapping_secrets_leave_no_part_of_either_in_the_log() {
+        let values = [&b"abcdef"[..], b"defghi", b"cde"].map(<[u8]>::to_vec);
+        let text = b"key abcdefghi and defghi, abcdefabcdef end abcdef";
+        let want = "key [redacted] and [redacted], [redacted][redacted] end [redacted]";
+        for cut in 0..=text.len() {
+            let (first, rest) = text.split_at(cut);
+            let log = filtered(first, rest, values.to_vec());
+            assert_eq!(log, want, "cut at {cut}");
+        }
     }
 }

@@ -45,36 +45,44 @@ fn sinks(seen: &Seen) -> [Sink; 2] {
     ]
 }
 
-fn tagged(parts: &[(Stream, &[u8])]) -> Pending {
-    let mut pending = Pending::default();
+fn tagged(secrets: &[Vec<u8>], parts: &[(Stream, &[u8])]) -> Pending {
+    let mut pending = Pending::new(secrets);
     for (from, bytes) in parts {
         pending.push(*from, bytes);
     }
     pending
 }
 
-const ENDED: [bool; 2] = [false, false];
-const OPEN: [bool; 2] = [true, true];
+/// What the sinks get of these parts, each written as it arrives.
+fn filtered(secrets: &[Vec<u8>], parts: &[(Stream, &[u8])]) -> Seen {
+    let seen = Seen::default();
+    let mut sinks = sinks(&seen);
+    let mut pending = Pending::new(secrets);
+    for (from, bytes) in parts {
+        pending.push(*from, bytes);
+        pending.write(&mut sinks).expect("filter");
+    }
+    pending.finish(&mut sinks).expect("filter");
+    assert!(pending.from.is_empty() && pending.in_both.is_empty());
+    assert!(pending.in_own.iter().all(VecDeque::is_empty));
+    seen
+}
 
 #[test]
 fn a_credential_split_across_the_two_streams_is_masked_in_both() {
-    let seen = Seen::default();
-    let mut sinks = sinks(&seen);
-    let secrets = vec![b"opaque-token".to_vec()];
-    let mut pending = tagged(&[(0, b"out: opaque"), (1, b"-token :err")]);
-    write_tagged(&mut sinks, &mut pending, &secrets, ENDED).expect("filter");
+    let secrets = [b"opaque-token".to_vec()];
+    let seen = filtered(&secrets, &[(0, b"out: opaque"), (1, b"-token :err")]);
     assert_eq!(seen.together(), b"out: [redacted] :err");
     assert_eq!(seen.stream(0), b"out: [redacted]");
     assert_eq!(seen.stream(1), b" :err");
-    assert!(pending.bytes.is_empty() && pending.from.is_empty());
 }
 
 #[test]
 fn each_clean_byte_reaches_the_sink_of_its_own_stream_in_order() {
     let seen = Seen::default();
     let mut sinks = sinks(&seen);
-    let mut pending = tagged(&[(0, b"a"), (1, b"b"), (0, b"cd")]);
-    write_tagged(&mut sinks, &mut pending, &[b"zz".to_vec()], ENDED).expect("filter");
+    let mut pending = tagged(&[b"zz".to_vec()], &[(0, b"a"), (1, b"b"), (0, b"cd")]);
+    pending.finish(&mut sinks).expect("filter");
     let seen = seen.0.lock().expect("sink").clone();
     assert_eq!(
         seen,
@@ -110,61 +118,66 @@ fn a_credential_written_half_to_stdout_then_half_to_stderr_never_passes() {
 
 #[test]
 fn a_credential_written_to_one_stream_in_pieces_around_the_other_stream_is_masked() {
-    let secrets = vec![b"opaque-token".to_vec()];
-    let seen = Seen::default();
-    let mut sinks = sinks(&seen);
-    let mut pending = Pending::default();
-    for (from, bytes) in [(1, &b"err: opaque"[..]), (0, b"hello"), (1, b"-token")] {
-        pending.push(from, bytes);
-        write_tagged(&mut sinks, &mut pending, &secrets, OPEN).expect("filter");
-    }
-    write_tagged(&mut sinks, &mut pending, &secrets, ENDED).expect("filter");
+    let secrets = [b"opaque-token".to_vec()];
+    let parts: [(Stream, &[u8]); 3] = [(1, b"err: opaque"), (0, b"hello"), (1, b"-token")];
+    let seen = filtered(&secrets, &parts);
     assert_eq!(seen.stream(1), b"err: [redacted]");
     assert_eq!(seen.stream(0), b"hello");
-    assert!(pending.bytes.is_empty() && pending.hidden.is_empty());
 }
 
 #[test]
 fn a_tail_that_begins_no_credential_holds_back_nothing() {
     let seen = Seen::default();
     let mut sinks = sinks(&seen);
-    let mut pending = tagged(&[(1, b"warning: slow\n"), (0, b"case one passed\n")]);
-    write_tagged(&mut sinks, &mut pending, &[b"opaque-token".to_vec()], OPEN).expect("filter");
+    let parts: [(Stream, &[u8]); 2] = [(1, b"warning: slow\n"), (0, b"case one passed\n")];
+    let mut pending = tagged(&[b"opaque-token".to_vec()], &parts);
+    pending.write(&mut sinks).expect("filter");
     assert_eq!(seen.together(), b"warning: slow\ncase one passed\n");
-    assert!(pending.bytes.is_empty());
 }
 
 #[test]
 fn a_tail_that_begins_a_credential_waits_for_the_bytes_that_decide_it() {
-    let secrets = vec![b"opaque-token".to_vec()];
     let seen = Seen::default();
     let mut sinks = sinks(&seen);
-    let mut pending = tagged(&[(1, b"err opaq"), (0, b"out")]);
-    write_tagged(&mut sinks, &mut pending, &secrets, OPEN).expect("filter");
+    let mut pending = tagged(
+        &[b"opaque-token".to_vec()],
+        &[(1, b"err opaq"), (0, b"out")],
+    );
+    pending.write(&mut sinks).expect("filter");
     assert_eq!(seen.together(), b"err ");
     pending.push(1, b"ue-token!");
-    write_tagged(&mut sinks, &mut pending, &secrets, OPEN).expect("filter");
+    pending.write(&mut sinks).expect("filter");
     assert_eq!(seen.stream(1), b"err [redacted]!");
     assert_eq!(seen.stream(0), b"out");
 }
 
 #[test]
 fn one_stream_alone_is_filtered_as_the_single_stream_filter_does() {
-    let secrets = vec![b"abcab".to_vec(), b"aa".to_vec()];
+    let secrets = [b"abcab".to_vec(), b"aa".to_vec()];
     let input = b"xaaab abcabcab aaaa abcab";
+    let mut alone = Vec::new();
+    let single = Masker::new(secrets.clone(), MASK);
+    single.copy(&input[..], &mut alone).expect("filter");
     for cut in 1..input.len() {
-        let mut alone = Vec::new();
-        let mut whole = input.to_vec();
-        super::super::write_filtered(&mut alone, &mut whole, &secrets, 0).expect("filter");
-        let seen = Seen::default();
-        let mut sinks = sinks(&seen);
-        let mut pending = Pending::default();
-        for piece in input.chunks(cut) {
-            pending.push(0, piece);
-            write_tagged(&mut sinks, &mut pending, &secrets, [true, false]).expect("filter");
-        }
-        write_tagged(&mut sinks, &mut pending, &secrets, ENDED).expect("filter");
+        let pieces: Vec<(Stream, &[u8])> = input.chunks(cut).map(|piece| (0, piece)).collect();
+        let seen = filtered(&secrets, &pieces);
         assert_eq!(seen.stream(0), alone, "cut every {cut} bytes");
+    }
+}
+
+/// Of two secrets that overlap, both are hidden in full, wherever the text passes from one stream
+/// to the other and wherever a read of one stream ends.
+#[test]
+fn overlapping_secrets_leave_no_part_of_either_in_the_two_streams() {
+    let secrets = [&b"abcdef"[..], b"defghi", b"cde"].map(<[u8]>::to_vec);
+    let text = b"key abcdefghi and defghi, abcdefabcdef end abcdef";
+    let want = "key [redacted] and [redacted], [redacted][redacted] end [redacted]";
+    for cut in 0..=text.len() {
+        for second in [0, 1] {
+            let seen = filtered(&secrets, &[(0, &text[..cut]), (second, &text[cut..])]);
+            let written = String::from_utf8(seen.together()).unwrap();
+            assert_eq!(written, want, "cut at {cut}, then stream {second}");
+        }
     }
 }
 

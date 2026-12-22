@@ -6,8 +6,10 @@
 //! only when it could be a secret, so `--private myrepo` or `SORT_KEY=1` does not blank every
 //! `myrepo` or `1` in a log.
 
+mod masker;
 mod url;
 
+pub use masker::{Fate, Masker};
 pub use url::{url_password_spans, url_passwords};
 
 /// What a secret value is replaced with, wherever fastgate shows text that could hold one.
