@@ -6,10 +6,10 @@ use super::bars;
 use super::head_of;
 use super::layout::{Frame, down, inner_room};
 use crate::app::log::LogState;
-use crate::app::opened::{Opened, Pane};
+use crate::app::opened::{Opened, Pane, What};
 use crate::cx::Cx;
 use crate::pages::opened::TimeBox;
-use crate::pages::{Room, opened};
+use crate::pages::{Detail, Room, opened};
 use crate::widgets::details::{self, Button, on_button};
 use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, EDGES as EDGE_ROWS, Head, SIDES};
@@ -25,9 +25,9 @@ const TILES: u16 = 4;
 /// Where each box of an opened run stands. A box without room is empty.
 pub(crate) struct Plan {
     pub(crate) tiles: Rect,
-    pub(crate) fault: Rect,
-    /// The page is too short for the key numbers, so the command stands on one line.
-    pub(crate) short: bool,
+    fault: Rect,
+    /// What the box of failures says.
+    failed: Detail,
     pub(crate) timeline: Rect,
     pub(crate) log: Rect,
 }
@@ -40,7 +40,7 @@ impl Plan {
             return Self {
                 tiles: none,
                 fault: none,
-                short: true,
+                failed: Detail::default(),
                 timeline: none,
                 log: page,
             };
@@ -58,7 +58,8 @@ impl Plan {
         // the key numbers give way: the title row keeps the verdict and its time.
         let least = EDGE_ROWS + 1 + timeline_least(wanted);
         let short = page.height < TILES + log_least(page.height) + least;
-        let tiles = match short || opened::tiles(cx, opened).is_empty() {
+        // A cause whose run is gone has none.
+        let tiles = match short || matches!(opened.what, What::Cause(_)) {
             true => none,
             false => Rect {
                 height: TILES.min(page.height),
@@ -69,19 +70,19 @@ impl Plan {
         let inner = page.width.saturating_sub(SIDES);
         let log = log_least(rest.height);
         let free = rest.height.saturating_sub(log);
-        let fault_rows = |short: bool| {
-            let lines = opened::fault(cx, opened, (inner, short)).lines.len();
-            u16::try_from(lines).unwrap_or(u16::MAX) + EDGE_ROWS
+        // `one`: the command stands on one line.
+        let shared = |one: bool| {
+            let failed = opened::fault(cx, opened, (inner, one));
+            let rows = u16::try_from(failed.lines.len()).unwrap_or(u16::MAX);
+            let (fault, timeline) = shares(free, rows.saturating_add(EDGE_ROWS), wanted);
+            // The table comes whole or with fewer rows, so the box may leave a line to the log.
+            (fault, filled(opened, timeline), failed)
         };
-        // The table comes whole or with fewer rows, so the box may leave a line to the log.
-        let shared = |short: bool| {
-            let (fault, timeline) = shares(free, fault_rows(short), wanted);
-            (fault, filled(opened, timeline))
-        };
-        // The command takes lines of its own only where that costs the time line none of its rows.
-        let (own, one) = (shared(short), shared(true));
-        let short = short || own.1 < one.1;
-        let (fault, timeline) = if short { one } else { own };
+        let one = shared(true);
+        // The command takes lines of its own only on a page with room for the key numbers, and
+        // where that costs the time line none of its rows.
+        let own = (!short).then(|| shared(false)).filter(|own| own.1 >= one.1);
+        let (fault, timeline, failed) = own.unwrap_or(one);
         let after = down(rest, fault);
         Self {
             tiles,
@@ -89,7 +90,7 @@ impl Plan {
                 height: fault,
                 ..rest
             },
-            short,
+            failed,
             timeline: Rect {
                 height: timeline,
                 ..after
@@ -101,6 +102,17 @@ impl Plan {
     /// The room of the log's lines.
     pub(crate) fn log_room(&self) -> Room {
         inner_room(self.log)
+    }
+
+    /// The button under `at` in the box of what failed: on its edge, or in its lines.
+    pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
+        if !self.fault.contains(at) {
+            return None;
+        }
+        let head = head_of(&self.failed);
+        let edge = panel::note(self.fault, &head)
+            .and_then(|note| on_button(note, std::slice::from_ref(&head.note), 0, at));
+        edge.or_else(|| on_button(panel::inner(self.fault), &self.failed.lines, 0, at))
     }
 }
 
@@ -143,20 +155,6 @@ fn shares(free: u16, fault: u16, timeline: u16) -> (u16, u16) {
     (fault_least + fault_more, least + timeline_more)
 }
 
-/// The button under `at` in the box of what failed: on its edge, or in its lines.
-pub(crate) fn button_at(cx: &Cx<'_>, opened: &Opened, plan: &Plan, at: Position) -> Option<Button> {
-    let area = plan.fault;
-    if !area.contains(at) {
-        return None;
-    }
-    let inner = panel::inner(area);
-    let detail = opened::fault(cx, opened, (inner.width, plan.short));
-    let head = head_of(&detail);
-    let edge = panel::note(area, &head)
-        .and_then(|note| on_button(note, std::slice::from_ref(&head.note), 0, at));
-    edge.or_else(|| on_button(inner, &detail.lines, 0, at))
-}
-
 /// `over`: the mouse is over the command, so all of it shows that a click takes it.
 pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame, over: bool) {
     let t = cx.theme;
@@ -174,12 +172,10 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
         bars::tiles(cx, opened::tiles(cx, opened), buf, plan.tiles);
     }
     if plan.fault.height > 0 {
-        let width = inner_room(plan.fault).width;
-        let detail = opened::fault(cx, opened, (width, plan.short));
-        let inside = panel::draw(t, buf, plan.fault, &head_of(&detail));
-        panel::fill(buf, inside, detail.lines.iter().cloned());
+        let inside = panel::draw(t, buf, plan.fault, &head_of(&plan.failed));
+        panel::fill(buf, inside, plan.failed.lines.iter().cloned());
         if over {
-            details::highlight(t, buf, inside, (&detail.lines, 0));
+            details::highlight(t, buf, inside, (&plan.failed.lines, 0));
         }
     }
     timeline(cx, opened, buf, plan.timeline);

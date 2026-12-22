@@ -268,11 +268,11 @@ pub(crate) fn turn(
     mut clock: impl FnMut() -> Clock,
 ) -> std::io::Result<()> {
     let mut now = clock();
+    links.perform_all(app.take(Msg::Tick(now)), screen)?;
     loop {
         if links.actions.stop_asked() {
             return Ok(());
         }
-        links.perform_all(app.take(Msg::Tick(now)), screen)?;
         if app.take_dirty() {
             screen.draw(app)?;
         }
