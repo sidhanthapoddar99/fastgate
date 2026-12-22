@@ -68,6 +68,9 @@ use report::Outcome;
 
 pub struct Request<'a> {
     pub argv: &'a [String],
+    /// How many of the first words of `argv` are a wrap that may start a pooled supervisor in the
+    /// case's place, once for all cases with the same environment and folder.
+    pub wrap: usize,
     pub environment: &'a [(String, String)],
     pub cwd: &'a Path,
     pub evidence: &'a Path,
@@ -298,7 +301,8 @@ pub fn dispatch() -> Option<ExitCode> {
     let helper = args.next()?;
     #[cfg(target_os = "linux")]
     if helper == WORKER {
-        return Some(match serve::serve() {
+        let name = args.next().and_then(|name| name.into_string().ok());
+        return Some(match serve::serve(name.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{SUPERVISION_FAILED}{error}");
