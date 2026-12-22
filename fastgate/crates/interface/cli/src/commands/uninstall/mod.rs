@@ -77,7 +77,8 @@ fn command() -> Command {
              the scratch and RAM folders runs use; and last the running program itself. It lists \
              each with its size first. On a terminal it asks before it removes anything; with no \
              terminal, or with --json, it removes only with --yes. It refuses while a run holds or \
-             waits for a share of this machine. A project's own fastgate.toml and .fastgate/ folder \
+             waits for a share of this machine, or while a service that a resource prepared is \
+             still up, because it would delete the only record of it. A project's own fastgate.toml and .fastgate/ folder \
              stay, as do another fastgate on PATH, a test database container and a system file; \
              the list says how to remove each. Windows cannot remove a running program, so there \
              the list names it to delete afterwards.",
@@ -118,26 +119,39 @@ enum Done {
 #[derive(Debug, Serialize)]
 struct Report<'a> {
     result: Done,
-    active_runs: usize,
+    #[serde(flatten)]
+    queue: Entries,
     #[serde(flatten)]
     plan: &'a Plan,
+}
+
+/// What the machine's queue holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Entries {
+    /// Runs that hold or wait for a share of this machine. An entry whose state cannot be read
+    /// counts, because it may be a run.
+    #[serde(rename = "active_runs")]
+    pub runs: usize,
+    /// Services that a resource of a project keeps for its later runs. No process of fastgate
+    /// belongs to one, but the queue holds its only record.
+    pub kept_services: usize,
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let sources = sources()?;
     let mut plan = Plan::find(&sources, m.get_flag("keep-cache"))?;
-    let active = active_runs(&sources.homes[0].path)?;
+    let held = entries(&sources.homes[0].path)?;
     if m.get_flag("dry-run") {
-        return Ok(outcome(&plan, Done::Listed, active, Vec::new()));
+        return Ok(outcome(&plan, Done::Listed, held, Vec::new()));
     }
-    if active > 0 {
-        return Err(run_active(active));
+    if let Some(why) = refusal(held) {
+        return Err(Diagnostic::error(&code::UNINSTALL_RUN_ACTIVE, why).into());
     }
     if !m.get_flag("yes") {
         let preview = format!("{}{PROJECTS}", listing(&plan, false));
         match confirm::ask(ctx.json, &preview, "Remove all of this?") {
             Ok(Answer::Yes) => {}
-            Ok(Answer::No) => return Ok(outcome(&plan, Done::Declined, active, Vec::new())),
+            Ok(Answer::No) => return Ok(outcome(&plan, Done::Declined, held, Vec::new())),
             Ok(Answer::NotAsked) | Err(_) => return Err(not_confirmed()),
         }
     }
@@ -147,7 +161,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     } else {
         Done::Incomplete
     };
-    Ok(outcome(&plan, done, active, faults))
+    Ok(outcome(&plan, done, held, faults))
 }
 
 /// Where this process's environment and build say fastgate keeps its files.
@@ -181,14 +195,38 @@ fn canonical(path: &Path) -> PathBuf {
     fastgate_base::path::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// How many runs hold or wait for a share of this machine. An entry whose state cannot be read
-/// counts, because it may be a run.
-pub(crate) fn active_runs(home: &Path) -> fastgate_diag::Result<usize> {
+/// What the queue holds now.
+pub(crate) fn entries(home: &Path) -> fastgate_diag::Result<Entries> {
     let Some(store) = Store::existing(&Area::Queue.path(home))? else {
-        return Ok(0);
+        return Ok(Entries::default());
     };
     let scan = store.scan()?;
-    Ok(scan.leases.len() + scan.tickets.len() + scan.stalled.len() + scan.damaged.len())
+    Ok(Entries {
+        runs: scan.runs(),
+        kept_services: scan.kept_services(),
+    })
+}
+
+/// Why nothing may be removed now, with the command that ends it. A kept service stops it too,
+/// because without the queue's record nothing would ever stop that service.
+fn refusal(held: Entries) -> Option<String> {
+    let Entries {
+        runs,
+        kept_services: kept,
+    } = held;
+    if runs > 0 {
+        return Some(format!(
+            "{runs} queue entries are live or cannot be read, so nothing was removed; wait for \
+             the runs `fastgate queue` shows to end"
+        ));
+    }
+    (kept > 0).then(|| {
+        format!(
+            "{kept} services that projects on this machine prepared for later runs are still up, \
+             so nothing was removed; `fastgate resources status` lists them, and `fastgate \
+             resources gc` releases them, then uninstall again"
+        )
+    })
 }
 
 /// Removes each item in order. After a failure the program stays, so uninstall can run again.
@@ -209,25 +247,34 @@ fn remove(plan: &mut Plan) -> Vec<Diagnostic> {
     faults
 }
 
-fn outcome(plan: &Plan, done: Done, active: usize, faults: Vec<Diagnostic>) -> Outcome {
+fn outcome(plan: &Plan, done: Done, held: Entries, faults: Vec<Diagnostic>) -> Outcome {
     let report = Report {
         result: done,
-        active_runs: active,
+        queue: held,
         plan,
     };
     Outcome::new()
-        .text(text(plan, done, active))
+        .text(text(plan, done, held))
         .field("uninstall", &report)
         .diagnostics(faults)
 }
 
-fn text(plan: &Plan, done: Done, active: usize) -> String {
+fn text(plan: &Plan, done: Done, held: Entries) -> String {
     let after = matches!(done, Done::Removed | Done::Incomplete);
     let mut out = listing(plan, after);
-    if active > 0 {
+    if held.runs > 0 {
         let _ = writeln!(
             out,
-            "{active} runs hold or wait for a share of this machine; uninstall refuses until they end."
+            "{} runs hold or wait for a share of this machine; uninstall refuses until they end.",
+            held.runs
+        );
+    }
+    if held.kept_services > 0 {
+        let _ = writeln!(
+            out,
+            "{} prepared services are still up; uninstall refuses until `fastgate resources gc` \
+             releases them.",
+            held.kept_services
         );
     }
     out.push_str(match done {
@@ -277,17 +324,6 @@ fn not_confirmed() -> Failure {
         &code::UNINSTALL_NOT_CONFIRMED,
         "there is no terminal to ask on, so nothing was removed; pass --yes once the person has \
          read the list and said yes",
-    )
-    .into()
-}
-
-fn run_active(active: usize) -> Failure {
-    Diagnostic::error(
-        &code::UNINSTALL_RUN_ACTIVE,
-        format!(
-            "{active} queue entries are live or cannot be read, so nothing was removed; wait for \
-             the runs `fastgate queue` shows to end"
-        ),
     )
     .into()
 }

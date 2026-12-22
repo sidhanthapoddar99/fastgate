@@ -2,10 +2,22 @@
 
 ## 0.6.1
 
+Updates
+
+- **`fastgate update` no longer waits for a prepared service that no test uses.** A resource with `prepare` keeps its service up for later runs. The update counted it as a run (FG1030), although `fastgate queue` showed none, so it could wait for ever.
+- `fastgate uninstall` still refuses while such a service is up, because it would delete the only record of it. It now says so and names `fastgate resources gc`. `--dry-run` and `--json` count these services in `kept_services`, apart from `active_runs`.
+- `fastgate resources gc --help` says that it covers every project of the account, and that each release needs one free thread and does not wait for it.
+
+Runs
+
+- **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
+- What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
+
 Reuse
 
 - **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.
 - **A slow disk or a long list of files no longer costs a pass.** Before a pass is used, fastgate looks again at the files the build read. All of them shared 2 seconds, and after that everything was built again. Now each file has 10 seconds of its own, so only a file system that does not answer ends the look, and the report names the file.
+- **A cold run keeps the pass of a target beside which another Cargo builds.** Before, a target could store no pass (FG6038) because Cargo wrote its own `.rustc_info.json` again in the build folder of another workspace, so the next run started it once more. On one project that made the first unchanged gate after a cold one take 177 s instead of about 2 s. A program in such a folder still counts.
 
 ## 0.6.0
 

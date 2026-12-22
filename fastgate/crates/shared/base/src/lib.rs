@@ -24,6 +24,8 @@ pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
 pub mod os_str;
+#[cfg(target_os = "linux")]
+pub mod own_cpu;
 pub mod own_program;
 pub mod parallel;
 pub mod path;

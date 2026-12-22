@@ -16,6 +16,7 @@ mod versions;
 use super::lane::{self, Lanes};
 use super::{cargo_config, native_settings, workspace};
 use fastgate_base::fs::flock::FileLock;
+use fastgate_base::ignored::CARGO_LOCKS;
 use fastgate_base::time::{millis, now_ms};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
@@ -31,9 +32,6 @@ const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 const TAG: &str = "CACHEDIR.TAG";
 const TAG_STARTS: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
 const TAG_OF_CARGO: &str = "created by cargo";
-/// The locks that Cargo holds on a profile's folder while it builds there. An older Cargo takes only
-/// the second, and a newer one shares it.
-const LOCKS: [&str; 2] = [".cargo-build-lock", ".cargo-lock"];
 /// The folder that holds what was moved aside and is not deleted yet.
 const ASIDE: &str = ".fastgate-old-builds";
 /// The file there whose time says when the last cleanup ended.
@@ -295,7 +293,7 @@ fn hold(profile: &Path) -> Option<Vec<FileLock>> {
 
 /// The profile's lock files. A folder without one is not one that a known Cargo builds in.
 fn locks(profile: &Path) -> Vec<PathBuf> {
-    let mut paths = LOCKS.map(|name| profile.join(name)).to_vec();
+    let mut paths = CARGO_LOCKS.map(|name| profile.join(name)).to_vec();
     paths.retain(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()));
     paths
 }

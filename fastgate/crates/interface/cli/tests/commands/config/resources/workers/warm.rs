@@ -119,6 +119,34 @@ pub(super) fn entries(root: &Path, phase: &str) -> Vec<String> {
         .collect()
 }
 
+/// A warm service that no test uses is no run: `fastgate queue` lists none, so an update goes on,
+/// and the installed version releases the service later. Uninstall counts it apart from runs.
+#[test]
+fn a_warm_service_without_a_borrower_does_not_stop_an_update() {
+    use crate::commands::update::{RELEASES, Releases, copied, later};
+    warm(SERVICE, |p, root, _, env| {
+        run(p, RUN, env);
+        assert!(entries(root, "release").is_empty());
+        let (doc, _) = p.json(&["uninstall", "--dry-run", "--json"], env);
+        assert_eq!(doc["uninstall"]["active_runs"], 0, "{doc:#}");
+        assert_eq!(doc["uninstall"]["kept_services"], 1, "{doc:#}");
+
+        let releases = Releases::with(&later(1));
+        let (_bin, program) = copied();
+        let from = releases.source();
+        let out = common::fastgate_at(
+            &program,
+            (p.dir.path(), p.home.path()),
+            &["update", "--json"],
+            &[env, &[(RELEASES, from.as_str())]].concat(),
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
+        assert_eq!(doc["update"]["result"], "installed", "{doc:#}");
+        run(p, GC, env);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+    });
+}
+
 #[test]
 fn warm_service_reuses_the_server_and_rebuilds_after_an_input_edit() {
     warm(SERVICE, |p, root, log, env| {

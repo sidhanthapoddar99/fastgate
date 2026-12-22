@@ -41,6 +41,11 @@ pub fn spawn_with(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child
     Ok(child)
 }
 
+/// The registered children. One that ended can still be among them until the next prune.
+pub(crate) fn registered() -> Vec<Pid> {
+    lock(&DIRECT).keys().copied().collect()
+}
+
 /// Capture both streams of a helper while leaving its status with the caller.
 pub fn output(command: &mut Command) -> io::Result<Output> {
     command
