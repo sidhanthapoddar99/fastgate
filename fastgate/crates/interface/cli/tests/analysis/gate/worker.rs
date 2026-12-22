@@ -143,7 +143,7 @@ fn assert_gate_cap(store: &Store, lease: &Lease) {
 
 /// A `PATH` whose `git` writes each call's arguments as one line of `calls/git.calls`, then runs
 /// the real git.
-pub(super) fn recording_git(calls: &Path) -> String {
+pub(crate) fn recording_git(calls: &Path) -> String {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|folder| folder.join("git"))
         .find(|path| path.is_file())
@@ -161,7 +161,7 @@ pub(super) fn recording_git(calls: &Path) -> String {
 }
 
 /// Each recorded call's arguments, past `-C <folder>`.
-pub(super) fn git_calls(calls: &Path) -> Vec<String> {
+pub(crate) fn git_calls(calls: &Path) -> Vec<String> {
     fs::read_to_string(calls.join("git.calls"))
         .unwrap_or_default()
         .lines()

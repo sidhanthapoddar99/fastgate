@@ -33,7 +33,9 @@ fn gate_reads(fail: bool) -> usize {
 #[test]
 fn a_gate_selects_its_lint_and_typecheck_rungs_from_one_cargo_graph_read() {
     // The worker selects lint and typecheck from one Git snapshot and reads the graph once for
-    // both, then checks each rung's selection again after it ran, which reads the tree anew.
+    // both. Once a process ran, each rung checks its selection again, which reads the tree anew:
+    // the lint rung after its own Clippy, and the typecheck rung because lint's Clippy ran after
+    // its work was chosen.
     assert_eq!(gate_reads(false), 3);
 }
 

@@ -101,19 +101,25 @@ impl Tests<'_> {
         })
     }
 
-    /// Runs what `answered` leaves of the rung inside the gate's `lease`.
+    /// Runs what `answered` leaves of the rung inside the gate's `lease`. `ran` says that a process
+    /// ran since `answered` was settled.
     pub(in crate::commands) fn run(
         &self,
         ctx: &Ctx<'_>,
         (queue, lease): (&Queue, &Lease),
-        answered: &Answered,
+        (answered, ran): (&Answered, bool),
     ) -> Result<Outcome, Failure> {
         let left = self.left(answered);
         if left.targets.is_empty() {
-            // The gate's other rungs ran since, and one of them may have written a file.
-            let moved = self.with(self.picked, Some(answered), |work| {
-                work.answers_moved(self.home)
-            });
+            // `answered` speaks for the checkout as it was looked at, so it is looked at again only
+            // after a process ran that may have written a file.
+            let moved = if ran {
+                self.with(self.picked, Some(answered), |work| {
+                    work.answers_moved(self.home)
+                })
+            } else {
+                Default::default()
+            };
             if !moved.is_empty() {
                 let told = moved.iter();
                 let told = told.map(|(name, moved)| machine::again::refusal(name, moved));
