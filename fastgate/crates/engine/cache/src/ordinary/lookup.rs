@@ -2,14 +2,17 @@
 
 use super::{Attempt, Receipt, Results, checkout_id};
 use crate::declared::Stamps;
-use crate::input::{InputStamp, label, verify_input, verify_shared};
+use crate::input::{InputStamp, Refusal, label, verify_input, verify_shared};
 use crate::maintenance::{LockMode, with_ordinary};
 use crate::probe::{self, Ended};
 use fastgate_base::bounded_io::read_limit;
 use fastgate_base::fs::regular;
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -37,9 +40,16 @@ impl<T> Lookup<T> {
 pub struct BoundLookup<T = String> {
     decision: Lookup<T>,
     attempt: Option<Attempt>,
+    moved: bool,
 }
 
 impl<T> BoundLookup<T> {
+    /// Whether the key has a pass that rests on a file beside it which was read and is another one
+    /// now. A pass that could not be checked says nothing of the kind.
+    pub fn moved(&self) -> bool {
+        self.moved
+    }
+
     pub fn into_attempt(self) -> Result<(Attempt, Lookup<T>), String> {
         match (self.attempt, self.decision) {
             (Some(attempt), decision) => Ok((attempt, decision)),
@@ -59,20 +69,22 @@ impl Results {
     pub(super) fn bind_lookup<T>(
         &self,
         target: &str,
-        candidate: Result<Receipt, String>,
+        candidate: Result<Receipt, Refusal>,
         decide: impl FnOnce(Receipt) -> Lookup<T>,
     ) -> BoundLookup<T> {
         let marker = self.disabled(target);
+        let moved = candidate.as_ref().is_err_and(|refusal| refusal.differs);
         let state = with_ordinary(&marker, LockMode::TryShared, |locked_marker| {
             if disabled(locked_marker) {
                 return BoundLookup {
                     decision: Lookup::Disabled,
                     attempt: None,
+                    moved: false,
                 };
             }
             let decision = match candidate {
                 Ok(receipt) => decide(receipt),
-                Err(why) => Lookup::Miss(why),
+                Err(refusal) => Lookup::Miss(refusal.why),
             };
             let attempt = Attempt {
                 target: target.into(),
@@ -81,6 +93,7 @@ impl Results {
             BoundLookup {
                 decision,
                 attempt: Some(attempt),
+                moved,
             }
         });
         match state {
@@ -88,6 +101,7 @@ impl Results {
             Err(_) => BoundLookup {
                 decision: Lookup::Miss("the target's cache state could not be locked".into()),
                 attempt: None,
+                moved: false,
             },
         }
     }
@@ -97,7 +111,7 @@ pub(super) fn verified_receipt(
     receipt: Option<Receipt>,
     root: &Path,
     stamps: &Stamps,
-) -> Result<Receipt, String> {
+) -> Result<Receipt, Refusal> {
     let mut receipt = receipt.ok_or(NONE_STORED)?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
         fastgate_base::path::canonical(root)
@@ -118,7 +132,7 @@ pub(super) fn verify_artifacts(
     root: &Path,
     stamps: &Stamps,
     artifacts: Vec<InputStamp>,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     verify_within(root, stamps, artifacts, read_limit(None))
 }
 
@@ -128,7 +142,7 @@ fn verify_within(
     stamps: &Stamps,
     artifacts: Vec<InputStamp>,
     limit: Duration,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     if artifacts.is_empty() {
         return Ok(());
     }
@@ -151,18 +165,26 @@ fn verify_within(
             }
             Ok((stamp, cell))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<_, String>>()?;
     let own = own.into_iter().map(|stamp| (stamp, None));
     let compiled = compiled
         .into_iter()
         .map(|(stamp, cell)| (stamp, Some(cell)));
     let inputs = Arc::new(own.chain(compiled).collect::<Vec<_>>());
     let place = root.clone();
-    probe::each(&inputs, limit, move |(stamp, cell), until| match cell {
-        None => verify_input(&place, stamp, until, SystemTime::now()),
-        Some(cell) => verify_shared(&place, stamp, cell, until),
-    })
-    .map_err(|ended| match ended {
+    let differs = Arc::new(AtomicBool::new(false));
+    let found = Arc::clone(&differs);
+    let checked = probe::each(&inputs, limit, move |(stamp, cell), until| {
+        let checked = match cell {
+            None => verify_input(&place, stamp, until, SystemTime::now()),
+            Some(cell) => verify_shared(&place, stamp, cell, until),
+        };
+        checked.map_err(|refusal| {
+            found.fetch_or(refusal.differs, Ordering::Relaxed);
+            refusal.why
+        })
+    });
+    let why = checked.map_err(|ended| match ended {
         Ended::Refused(why) => why,
         Ended::Silent(None) => silent("the recorded artifacts"),
         Ended::Silent(Some(at)) => {
@@ -176,6 +198,10 @@ fn verify_within(
         Ended::Unavailable(error) => {
             format!("the recorded artifacts could not be rechecked ({error})")
         }
+    });
+    why.map_err(|why| Refusal {
+        why,
+        differs: differs.load(Ordering::Relaxed),
     })
 }
 

@@ -94,45 +94,49 @@ impl Results {
         let id = unique(id);
         self.mark(path, &id);
         for key in keys {
-            let known = key.selector.find(word).unwrap_or(key.selector.len());
-            key.selector.truncate(known);
-            key.selector.push_str(word);
-            key.selector.push_str(&id);
+            key.selector = renewed(&key.selector, word, &id);
         }
     }
 
     fn mark(&self, path: &Path, id: &str) {
-        if let Ok(id) = serde_json::to_vec(id) {
-            let bytes = super::sealed::seal(&id);
-            let _ = with_ordinary(path, LockMode::Shared, |path| {
-                crate::maintenance::automatic::write(path, &bytes)
-            });
-        }
+        let _ = with_ordinary(path, LockMode::Shared, |path| write_mark(path, id));
     }
 
-    /// Remembers a failure of a run that looked `keys` up at the time `looked` and found no pass that
-    /// holds. One that was there all the same rests on files beside the key, such as a system's
-    /// headers, that are not as they were. The failure says nothing of it, and it is right again
-    /// when they move back, so it stays. One that another run stored since the look ends.
-    pub fn remember_failure_beside<'k>(
+    /// Remembers a failure of a run that looked its passes up at the time `looked`. The pass of each
+    /// of `moved` rests on a file beside its key that was another one by then, such as a system's
+    /// header, so the failure says nothing of it and it stays: it is right again when that file is
+    /// put back. One that another failure or start has ended since stays ended, and so does one
+    /// that a run stored since the look, because it is over the files of this failure.
+    pub fn remember_failure_beside(
         &self,
-        keys: impl IntoIterator<Item = &'k VerdictKey>,
+        moved: &[VerdictKey],
         failed: &VerdictKey,
         (root, looked): (&Path, SystemTime),
         id: &str,
     ) {
-        let kept = keys.into_iter().filter(|key| self.made_in(root, key));
-        let kept = kept.filter_map(|key| Some((key.clone(), self.receipt(&key.selector)?)));
-        let kept = kept.filter(|(_, pass)| pass.saved < looked);
-        let (mut keys, passes): (Vec<_>, Vec<_>) = kept.unzip();
-        self.remember_shared_start(&mut keys, failed, id);
-        for (key, mut pass) in keys.into_iter().zip(passes) {
-            pass.selector = key.selector;
-            // A pass that cannot be written again is lost, as after any other failure.
-            let _ = with_ordinary(&self.entry(&pass.selector), LockMode::Shared, |path| {
-                publish(path, pass)
-            });
+        if moved.is_empty() {
+            return self.remember_failure(failed, id);
         }
+        let id = unique(id);
+        // No other mark comes between the look at the last one and this one.
+        let _ = with_ordinary(&self.failure(failed), LockMode::Exclusive, |path| {
+            let standing = moved
+                .iter()
+                .filter(|key| self.same_failure(key, failed, root))
+                .filter_map(|key| Some((key, self.receipt(&key.selector)?)));
+            let kept: Vec<_> = standing.filter(|(_, pass)| pass.saved < looked).collect();
+            if write_mark(path, &id).is_err() {
+                return;
+            }
+            for (key, mut pass) in kept {
+                pass.selector = renewed(&key.selector, SINCE, &id);
+                let entry = self.entry(&pass.selector);
+                // A pass that cannot be written again is lost, as after any other failure.
+                if let Some(name) = entry.file_name() {
+                    let _ = publish(&path.with_file_name(name), pass);
+                }
+            }
+        });
     }
 
     /// Makes each key find no pass from before the last failure that `failed` remembers, over the
@@ -228,6 +232,19 @@ const WORDS: [&str; 3] = [ENDED, SINCE, STARTED];
 const ENDED: &str = " ended ";
 const SINCE: &str = " since ";
 const STARTED: &str = " started ";
+
+/// Writes the mark `id` at `path`, whose folder the caller has locked.
+fn write_mark(path: &Path, id: &str) -> io::Result<()> {
+    let bytes = super::sealed::seal(&serde_json::to_vec(id)?);
+    crate::maintenance::automatic::write(path, &bytes)
+}
+
+/// `selector` with the mark `id` behind `word`, in the place of that word's mark and of those that
+/// stand after it.
+fn renewed(selector: &str, word: &str, id: &str) -> String {
+    let known = selector.find(word).unwrap_or(selector.len());
+    format!("{}{word}{id}", &selector[..known])
+}
 
 /// The marks in `key`, each with its word. What stands before them holds no space.
 fn marked(key: &VerdictKey) -> Vec<&str> {

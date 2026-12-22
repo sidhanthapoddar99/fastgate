@@ -66,12 +66,9 @@ impl Run<'_> {
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
-        // A pass that matched is over these very files.
-        let keys = std::iter::once(&pending.key).chain(&pending.grouped);
-        let keys = keys.filter(|_| !pending.matched);
         let at = (self.loaded.root.as_path(), pending.looked);
         self.store
-            .remember_failure_beside(keys, &pending.failed, at, self.run_id);
+            .remember_failure_beside(&pending.moved, &pending.failed, at, self.run_id);
         true
     }
 
