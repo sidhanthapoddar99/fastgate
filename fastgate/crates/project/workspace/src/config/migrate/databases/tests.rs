@@ -97,7 +97,7 @@ identity:
 
 prepare:
   # This server may use 3g of memory. The queue holds `container-memory` of the global
-  # config for it, 1GiB when unset: set that to as much, or a lower MEMORY in this step.
+  # config for it, 1GiB when unset. Set `memory` in this file, and both are that size.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}", "-c", "max_prepared_transactions=4", "-c", "max_connections=400"]
     env: { SCHEMAS: "app_a app_b" }
   - run: [sh, .fastgate/resources/scripts/postgres.sh, each, sh, migrate.sh]
@@ -260,14 +260,43 @@ fn a_machines_own_limits_come_along_with_a_note() {
     let new = converted(&files, Some(&db)).unwrap();
     let file = text(&new, ".fastgate/resources/orders.yaml");
     assert!(
-        file.contains("MEMORY: \"1g\", DATA: \"2g\", IDLE: \"1800\""),
+        file.contains("app_b\", DATA: \"2g\", IDLE: \"1800\""),
         "{file}"
     );
+    assert!(file.contains("\nmemory: 1GiB\n"), "{file}");
+    assert!(!file.contains("MEMORY"), "{file}");
+    assert!(!file.contains("container-memory"), "{file}");
+    let main = text(&new, "fastgate.toml");
+    assert!(main.contains("min-version = \"0.5.2\""), "{main}");
     assert!(
         file.contains("come from [db] in the global config"),
         "{file}"
     );
     assert!(file.contains("\nmax-copies: 2\n"), "{file}");
+}
+
+/// The limit goes into the file only where the machine set one, in the units that a resource reads.
+#[test]
+fn a_machines_memory_limit_is_written_in_the_units_of_a_resource() {
+    for (own, written) in [
+        ("3g", None),
+        ("768m", Some("768MiB")),
+        ("524288k", Some("524288KiB")),
+        ("1073741824b", Some("1048576KiB")),
+        ("1073741824", Some("1048576KiB")),
+    ] {
+        let db = DbSection {
+            memory: own.into(),
+            max_connections: 100,
+            ..DbSection::default()
+        };
+        let new = converted(&[("fastgate.toml", DATABASE)], Some(&db)).unwrap();
+        let file = text(&new, ".fastgate/resources/orders.yaml");
+        let line = file.lines().find_map(|line| line.strip_prefix("memory: "));
+        assert_eq!(line, written, "{own}: {file}");
+        let since = if written.is_some() { "0.5.2" } else { "0.5.0" };
+        assert!(text(&new, "fastgate.toml").contains(since), "{own}");
+    }
 }
 
 #[test]

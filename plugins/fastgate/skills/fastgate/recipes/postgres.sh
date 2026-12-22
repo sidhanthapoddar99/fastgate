@@ -35,9 +35,11 @@
 #                error when FASTGATE_CASE does not name the test.
 #   EACH         for `with`: 1 runs the command once for each schema, with that schema first
 #   INITDB       arguments for the image's initdb
-#   MEMORY       the server's memory limit (default 3g)
+#   MEMORY       the server's memory limit (default 3g), only where the resource file sets no `memory`.
+#                Set `memory` there instead (fastgate 0.5.2): the server then gets what is reserved.
 #   DATA         the size of its data folder, which is in memory (default 2g)
-#   IDLE         seconds the server lives on with no clone (default 1800)
+#   IDLE         seconds the server lives on with no clone (default 1800). Its container then stays,
+#                stopped, until `release`.
 #
 # Install the PostgreSQL client for speed: with a `psql` on PATH a copy and its drop took 80 ms on an
 # 8-core server, without one 164 ms. The fallback is `docker exec` and the container's own client.
@@ -49,6 +51,14 @@ set -eu
 umask 077
 
 fail() { echo "postgres.sh: $*" >&2; exit 1; }
+
+# Says so when one of these containers was killed for memory. fastgate looks for these words, and
+# then names the resource and its `memory` key.
+say_killed() {
+  case $(docker inspect --format '{{.State.OOMKilled}}' "$@" 2> /dev/null) in
+    *true*) echo "postgres.sh: the server was killed for memory" ;;
+  esac
+}
 
 # A name that goes into SQL and into a URL is checked, never escaped.
 plain() {
@@ -151,6 +161,9 @@ SQL
 
 server() {
   image=$1; shift
+  [ -z "${FASTGATE_MEMORY:-}" ] || [ -z "${MEMORY:-}" ] ||
+    fail "the resource file sets \`memory\` and this step sets MEMORY. Remove MEMORY"
+  limit=${FASTGATE_MEMORY:-${MEMORY:-3g}}
   plain "$FASTGATE_ID"
   for s in ${SCHEMAS:-}; do
     # Every new database has these already.
@@ -161,10 +174,10 @@ server() {
   done
   password=$(randoms 1)
   # Create and start apart: a create whose answer was lost leaves a container that never runs, and
-  # release finds it by its label.
-  container=$(POSTGRES_PASSWORD=$password docker create --rm --pull never \
+  # release finds it by its label. Without `--rm`, so that a killed server can still be asked why.
+  container=$(POSTGRES_PASSWORD=$password docker create --pull never \
     --name "fg-$FASTGATE_ID" --label "fastgate.resource=$FASTGATE_ID" \
-    --memory "${MEMORY:-3g}" --memory-swap "${MEMORY:-3g}" --shm-size 256m \
+    --memory "$limit" --memory-swap "$limit" --shm-size 256m \
     --tmpfs "/fastgate-data:rw,size=${DATA:-2g}" -e PGDATA=/fastgate-data/pg \
     -e POSTGRES_PASSWORD -e "POSTGRES_INITDB_ARGS=${INITDB:-}" -p 127.0.0.1::5432 "$image" \
     -c lc_messages=C "$@" -c fsync=off -c synchronous_commit=off -c full_page_writes=off)
@@ -479,7 +492,9 @@ SQL
 
 # Runs SQL that cleans up. A server that is gone took its clones with it.
 clean() {
-  sql -v "name=copy_$FASTGATE_ID" || gone || fail "could not clean up copy_$FASTGATE_ID"
+  sql -v "name=copy_$FASTGATE_ID" && return 0
+  gone || fail "could not clean up copy_$FASTGATE_ID"
+  say_killed "$container"
 }
 
 settle() {
@@ -543,11 +558,16 @@ release() {
     # Already gone, by itself or by an earlier release: nothing is left to do.
     [ -n "$found" ] || return 0
     [ "$tries" -lt 20 ] || fail "Docker did not remove $found"
+    [ "$tries" -gt 0 ] || say_killed $found
     docker rm -f -v $found > /dev/null && return 0
     # Docker refuses while it removes the container by itself, which ends within moments.
     tries=$((tries+1)); sleep 0.1
   done
 }
+
+# A step that failed because the server died says why.
+container=
+trap 'code=$?; [ $code = 0 ] || [ -z "$container" ] || say_killed "$container" >&2; exit $code' EXIT
 
 verb=${1:?a verb}; shift
 case $verb in

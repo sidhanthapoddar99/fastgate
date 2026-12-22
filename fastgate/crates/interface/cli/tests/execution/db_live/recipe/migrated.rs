@@ -167,7 +167,9 @@ fn a_migrated_database_runs_the_same_hooks_as_the_broker() {
     // The release that reads these files for the first time is not this build's version yet.
     let patch = patch
         .replace("'0.5.0'", "'0.4.2'")
-        .replace("\"0.5.0\"", "\"0.4.2\"");
+        .replace("\"0.5.0\"", "\"0.4.2\"")
+        .replace("\"0.5.2\"", "\"0.4.2\"")
+        .replace("'0.5.2'", "'0.4.2'");
     let saved = sample.home.path().join("patch");
     std::fs::write(&saved, patch).unwrap();
     git(root, &["apply", saved.to_str().unwrap()]);
