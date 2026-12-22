@@ -385,6 +385,7 @@ impl Slice {
         deadline: Option<Instant>,
         placement: Duration,
     ) -> Result<PathBuf, String> {
+        self.not_retired()?;
         let early = || format!("producer {pid} ended before it entered a scope");
         if ended(pid) {
             return Err(early());

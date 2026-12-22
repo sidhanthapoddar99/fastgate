@@ -4,7 +4,6 @@ use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::isolation::systemd::{cgroup, scope_kills};
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
-use fastgate_base::sync::lock;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use std::io;
@@ -12,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const PROBE_LIMIT: Duration = Duration::from_secs(2);
+pub(super) const PROBE_LIMIT: Duration = Duration::from_secs(2);
 
 impl Slice {
     /// One independent case below this target's verified slice and inherited limits.
@@ -97,6 +96,7 @@ impl Slice {
     /// Explicitly create the target slice while its first producer is still gated. A wrapper
     /// may put sibling scopes in it, so the target slice itself needs an invocation.
     pub fn prepare(&self, deadline: Option<Instant>) -> Result<(), String> {
+        self.not_retired()?;
         self.activation
             .get_or_init(|| {
                 if self.parent.is_none() {
@@ -122,13 +122,22 @@ impl Slice {
                     })?;
                 // Before the first producer's gate opens, so a stop knows every slice with work.
                 if let Some(made) = &self.made {
-                    lock(made).push(target.clone());
+                    made.add(target.clone(), Instant::now() + PROBE_LIMIT);
                 }
                 Ok(target)
             })
             .as_ref()
             .map(|_| ())
             .map_err(String::clone)
+    }
+
+    /// A slice that was stopped takes no more work: systemd would make another of its name, which
+    /// no stop, no count and no bond to the launcher's scope covers.
+    pub(super) fn not_retired(&self) -> Result<(), String> {
+        match self.retirement.get() {
+            Some(_) => Err(format!("{}'s slice was stopped already", self.logical)),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn kill_until(&self, deadline: Instant) -> io::Result<bool> {
@@ -138,13 +147,7 @@ impl Slice {
             ));
         };
         self.retirement
-            .get_or_init(|| {
-                self.retire_target(target, deadline)?;
-                if let Some(made) = &self.made {
-                    super::home::forget(made, &self.name);
-                }
-                Ok(())
-            })
+            .get_or_init(|| self.retire_target(target, deadline))
             .as_ref()
             .map(|_| true)
             .map_err(|why| io::Error::other(why.clone()))

@@ -3,7 +3,9 @@
 //! the run, and is retired by the queue when the launcher dies. Its targets go directly in that
 //! slice, so each run costs the user manager one unit less, and every name below is shorter.
 
+use super::target_io::PROBE_LIMIT;
 use super::{RunSlice, Slice, launcher_scope, target_unit};
+use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::client;
 use crate::isolation::systemd::lease::read_memory_limit;
 use crate::isolation::systemd::scope_kills;
@@ -59,7 +61,7 @@ impl RunHome {
     pub(crate) fn slices(&self) -> Vec<RunSlice> {
         match self {
             Self::Own(slice) => vec![slice.clone()],
-            Self::Lease(lease) => lock(&lease.made).clone(),
+            Self::Lease(lease) => lease.made.live(Instant::now() + PROBE_LIMIT),
         }
     }
 
@@ -76,8 +78,43 @@ impl RunHome {
     }
 }
 
-/// The target slices a run made in its lease's slice and has not retired.
-pub(super) type Made = Arc<Mutex<Vec<RunSlice>>>;
+/// The target slices a run made in its lease's slice. One stays until its cgroup is proved gone, not
+/// only until a stop was asked for, because its processes can still run after that.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Made(Arc<Mutex<Vec<RunSlice>>>);
+
+impl Made {
+    /// Adds `slice`, and drops the ones that are gone, each of which holds an open file.
+    pub(super) fn add(&self, slice: RunSlice, deadline: Instant) {
+        lock(&self.0).push(slice);
+        self.live(deadline);
+    }
+
+    /// How many slices are listed, without a look at whether they are still there.
+    #[cfg(test)]
+    pub(super) fn listed(&self) -> usize {
+        lock(&self.0).len()
+    }
+
+    /// The slices that are not proved gone. One whose state cannot be read counts as there.
+    pub(super) fn live(&self, deadline: Instant) -> Vec<RunSlice> {
+        let known = lock(&self.0).clone();
+        let probe = move || {
+            Ok(known
+                .into_iter()
+                .filter(|slice| {
+                    let pin = slice.pin.as_ref();
+                    pin.is_some_and(|pin| cgroup::unlinked(pin).unwrap_or(false))
+                })
+                .map(|slice| slice.name)
+                .collect::<Vec<_>>())
+        };
+        let gone = cgroup::within(deadline, probe).unwrap_or_default();
+        let mut made = lock(&self.0);
+        made.retain(|slice| !gone.contains(&slice.name));
+        made.clone()
+    }
+}
 
 /// The lease's slice as the home of the targets of the run that is its command.
 #[derive(Clone, Debug)]
@@ -93,8 +130,8 @@ pub struct LeaseHome {
 }
 
 impl LeaseHome {
-    /// The lease's slice at `dir` for run `run`, when this process is in the scope of that lease's
-    /// launcher and the slice has swap off. This process keeps the slice's cgroup in place, so the
+    /// The lease's slice at `dir` for run `run`, which the caller proved to be the lease's own
+    /// command, when this process is in the scope of that lease's launcher and the slice has swap off. This process keeps the slice's cgroup in place, so the
     /// folder is the lease's as long as it runs.
     pub fn of(run: &str, dir: &Path) -> Option<Self> {
         let launcher = launcher_scope(Some(dir))?;
@@ -124,13 +161,13 @@ impl LeaseHome {
             Some(Arc::clone(&self.pin)),
         );
         slice.launcher = Some(self.launcher.clone());
-        slice.made = Some(Arc::clone(&self.made));
+        slice.made = Some(self.made.clone());
         slice
     }
 
     /// Stops every target slice that is left, all at once, because each stop waits for the manager.
     fn stop_until(&self, deadline: Instant) -> Result<(), String> {
-        let left = lock(&self.made).clone();
+        let left = self.made.live(deadline);
         let stopped: Vec<_> = std::thread::scope(|scope| {
             let stops: Vec<_> = left
                 .iter()
@@ -152,22 +189,12 @@ impl LeaseHome {
                 })
                 .collect()
         });
-        let mut faults = Vec::new();
-        for (slice, stopped) in left.iter().zip(stopped) {
-            match stopped {
-                Ok(()) => forget(&self.made, &slice.name),
-                Err(why) => faults.push(why),
-            }
-        }
+        let faults: Vec<_> = stopped.into_iter().filter_map(Result::err).collect();
         if faults.is_empty() {
             return Ok(());
         }
         Err(faults.join("; "))
     }
-}
-
-pub(super) fn forget(made: &Made, name: &str) {
-    lock(made).retain(|slice| slice.name != name);
 }
 
 /// The slice of one target of run `run` in the lease's slice `lease`. Several runs can be in one

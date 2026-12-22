@@ -811,6 +811,41 @@ fn a_run_inside_a_target_is_recovered_whether_it_ended_or_still_runs() {
     }
 }
 
+/// A stop only asks systemd, so the processes can outlive the call that sent it.
+#[test]
+fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_after_a_stop() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let outer = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let made = home::Made::default();
+    let in_lease = |index| {
+        let mut target = outer.0.target(index);
+        target.made = Some(made.clone());
+        target.prepare(None).expect("bind the target's slice");
+        target
+    };
+    let end = client::default_deadline();
+    let target = in_lease(0);
+    assert_eq!(made.live(end).len(), 1);
+    assert!(target.kill_until(end).expect("the stop was sent"));
+    assert_eq!(made.listed(), 1, "a stop that was sent proves nothing yet");
+
+    let mut late = Command::new("sleep").arg("60").spawn().expect("a producer");
+    let refused = target.start_scope(late.id(), Some(end));
+    late.kill().expect("end the late producer");
+    late.wait().expect("reap the late producer");
+    let why = refused.expect_err("no scope in a stopped slice");
+    assert!(why.contains("was stopped already"), "{why}");
+    assert_eq!(target.prepare(None).expect_err("no work either"), why);
+
+    assert!(wait(Duration::from_secs(20), || !target.dir.exists()));
+    let _second = in_lease(1);
+    assert_eq!(
+        made.listed(),
+        1,
+        "the next target drops the one that is gone"
+    );
+}
+
 #[test]
 fn a_pending_claim_cannot_pin_a_replacement_after_the_manager_read() {
     let root = tempfile::tempdir().expect("scratch root");
