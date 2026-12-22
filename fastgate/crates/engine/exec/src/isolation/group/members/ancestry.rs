@@ -1,15 +1,15 @@
 //! What a process of a group has above it.
 
 use super::Task;
-use fastgate_base::proc::{self, Seen};
+use fastgate_base::proc::{self, Climbed, Seen};
 
-/// As [`proc::climb`], over this crate's reading of a process.
+/// As [`proc::climb`], over this crate's reading of a process. A hidden process answers no.
 pub(super) fn climb(
     pid: u32,
     look: impl FnMut(u32) -> Result<Seen<Task>, String>,
     found: impl Fn(u32, &Task) -> Option<bool>,
 ) -> Result<bool, String> {
-    proc::climb(pid, look, |task| (task.parent, task.started), found)
+    proc::climb(pid, look, link, found).map(Climbed::known)
 }
 
 /// Whether `pid` runs below `root`, for a caller that is about to signal it. A hidden process above
@@ -17,20 +17,28 @@ pub(super) fn climb(
 pub(super) fn runs_below(
     pid: u32,
     root: u32,
-    mut look: impl FnMut(u32) -> Result<Seen<Task>, String>,
+    look: impl FnMut(u32) -> Result<Seen<Task>, String>,
 ) -> Result<bool, String> {
-    let shown = |at| match look(at)? {
-        Seen::Hidden if at != pid => Err(format!(
+    match proc::climb(pid, look, link, below(root))? {
+        Climbed::Answer(answer) => Ok(answer),
+        Climbed::Hidden(at) => Err(format!(
             "process {at}, above process {pid}, is hidden, so nothing says whose they are"
         )),
-        seen => Ok(seen),
-    };
-    climb(pid, shown, below(root))
+    }
 }
 
-/// Whether the process climbed from runs below `root`.
+fn link(task: &Task) -> (u32, u64) {
+    (task.parent, task.started)
+}
+
+/// Whether the process climbed from runs below `root`. Nothing runs above process 1, so a child of
+/// it has its answer without a look at process 1, which can be hidden.
 fn below(root: u32) -> impl Fn(u32, &Task) -> Option<bool> {
-    move |_, task| (task.parent == root).then_some(true)
+    move |_, task| match task.parent {
+        parent if parent == root => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
 }
 
 /// Whether the process climbed from is, or runs below, the live process `leader` born at `started`.
@@ -132,6 +140,27 @@ mod tests {
             below(20).is_err_and(|why| why.contains("process 20, above process 30, is hidden"))
         );
         assert_eq!(below(30), Ok(false), "it is not ours to signal");
+    }
+
+    #[test]
+    fn a_hidden_process_1_and_a_hidden_one_with_a_parents_old_id_are_no_error() {
+        let elsewhere = |pid| match pid {
+            30 => Ok(Seen::Here(task(20, 7, 5))),
+            20 => Ok(Seen::Here(task(1, 7, 4))),
+            _ => Ok(Seen::Hidden),
+        };
+        assert_eq!(runs_below(30, ROOT, elsewhere), Ok(false));
+        assert_eq!(runs_below(30, 1, elsewhere), Ok(true));
+        // The parent ended, its child was handed to the root, and a hidden process took its ID.
+        let mut ended = false;
+        let look = |pid| {
+            ended |= pid == 20;
+            Ok(match pid {
+                30 => Seen::Here(task(if ended { ROOT } else { 20 }, 7, 5)),
+                _ => Seen::Hidden,
+            })
+        };
+        assert_eq!(runs_below(30, ROOT, look), Ok(true));
     }
 
     #[test]
