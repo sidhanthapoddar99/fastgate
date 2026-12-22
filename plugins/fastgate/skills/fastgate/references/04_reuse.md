@@ -372,7 +372,7 @@ Set it only when each of these holds:
 
 Also name the images when the tests start containers from their own code, as Testcontainers does. fastgate does not see those containers, so without the list it keeps the pass although the image changed.
 
-When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule.
+When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule. When `go env GOFLAGS` fails, a target or step whose command is `go` stops (FG6024). Any other command runs with `GOFLAGS` unchanged and a warning, and a target with `container-images` then keeps no pass.
 
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the target's own command names that one, always in the target's own environment, because its tests can start containers themselves. A step's command only adds to that: an engine it names is asked as well, in the step's environment, and never replaces the target's. So a target whose only Podman use is in a step still needs Docker to answer for its images. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 

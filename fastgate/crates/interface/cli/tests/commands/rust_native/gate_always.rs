@@ -359,3 +359,16 @@ fn a_script_that_only_mentions_go_runs_beside_a_go_that_does_not_answer() {
         assert!(said.contains("without changing GOFLAGS"), "{cpu}: {doc:#}");
     }
 }
+
+/// The warning about a computed program name offers `cache-inputs = "never"`, which these units
+/// already set.
+#[test]
+fn a_unit_that_always_runs_is_not_told_to_set_what_it_sets() {
+    let always = Always::asking("sh ask.sh; ", "tool=true\n\"$tool\" --version\n");
+    always.sample.write("changed.txt", "one");
+    let doc = always.gate(0);
+    assert!(
+        !doc.to_string().contains("computes a program name"),
+        "{doc:#}"
+    );
+}
