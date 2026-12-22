@@ -297,6 +297,9 @@ impl Work<'_, '_> {
             Ok(chosen) => chosen,
             Err(failure) => return Ok((Err(failure), None)),
         };
+        if !self.moved.get() {
+            self.inputs.repo.offer_listing();
+        }
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &checked,

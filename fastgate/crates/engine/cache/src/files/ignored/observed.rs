@@ -2,7 +2,8 @@
 //! that moment read from disk. The views of a moment (its look, the look widened to a target's
 //! whole reach, and the full checkout) share one, so each folder is enumerated and each package
 //! record is read once however many targets, filters and views ask. A later look starts a new
-//! observation, so a confirmation reads everything again.
+//! observation, so a confirmation reads everything again. Only a first look that starts from the
+//! listing of the look before it, while nothing ran, shares that look's observation.
 //!
 //! Only complete answers are kept, within one budget for the whole observation. A read that
 //! failed, ran out of time, was too large or did not fit is not kept, and the caller reads on its
@@ -21,8 +22,9 @@ use cells::{Budget, Cells};
 pub use entries::Entries;
 pub(super) use entries::Entry;
 use fastgate_base::fs::file::is_absent;
+use fastgate_workspace::git::{LsFiles, Repo};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 use std::{fs, io};
 
@@ -34,6 +36,9 @@ const LARGEST_RECORD: usize = 1 << 20;
 
 /// How many bytes one observation keeps in all. Past it, each read is the caller's alone.
 const MOST_KEPT: usize = 128 << 20;
+
+/// The last observation of this process, and the listing it was made beside.
+static LAST: Mutex<Option<(Arc<LsFiles>, Arc<Observation>)>> = Mutex::new(None);
 
 /// What a moment's ignored walks share.
 pub struct Observation {
@@ -136,6 +141,25 @@ impl Observation {
             records: Cells::default(),
             reals: Cells::default(),
         }
+    }
+
+    /// The observation of a look at `repo`'s checkout. A `first` look that starts from the listing
+    /// of the look before it takes that look's observation too: both were read while nothing ran,
+    /// and the later look that confirms every answer of this one observes the checkout anew. Any
+    /// other look gets a new one.
+    pub(crate) fn of_look(repo: &Repo, first: bool) -> Arc<Self> {
+        let listed = repo.kept_listing();
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if first
+            && let (Some(listed), Some((beside, observed))) = (&listed, &*last)
+            && Arc::ptr_eq(listed, beside)
+            && !matches!(observed.entries.get(), Some(Err(_)))
+        {
+            return Arc::clone(observed);
+        }
+        let observed = Arc::<Self>::default();
+        *last = listed.map(|listed| (listed, Arc::clone(&observed)));
+        observed
     }
 
     /// Which observation of this process it is.
