@@ -171,7 +171,8 @@ mod linked {
     use std::os::unix::fs::symlink;
 
     /// A link leads to what the build read, so the link counts even when the registry holds the file,
-    /// and a file that the checkout's own list holds is compared when a link led to it.
+    /// and a file that the checkout's own list holds is compared when a link led to it. Git ignores
+    /// the link that leaves the checkout, because one that it lists gives the target no key at all.
     #[test]
     fn links_on_the_way_to_a_file_are_never_taken_on_trust() {
         let dir = tempfile::tempdir().unwrap();
@@ -183,6 +184,7 @@ mod linked {
             ("repo/one/v.in", "3"),
             ("repo/two/v.in", "4"),
             ("repo/pkg/src/lib.rs", ""),
+            ("repo/.gitignore", "/away\n"),
         ] {
             std::fs::create_dir_all(base.join(name).parent().unwrap()).unwrap();
             std::fs::write(base.join(name), text).unwrap();
