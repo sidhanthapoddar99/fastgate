@@ -7,6 +7,10 @@ use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+mod ancestry;
+
+pub use ancestry::climb;
+
 /// The file that holds the kernel's boot ID, which changes on every boot.
 pub const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 
