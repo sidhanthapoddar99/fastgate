@@ -21,6 +21,37 @@
 #               The trim leaves containers out: they run from images and read no build output, and
 #               the data core outlives ctl dev on purpose.
 
+# create and remove take the slot's own two locks with slot_hold before they judge it, and keep them
+# until its branch has changed, so no run can start in between and read half of each tree. A run that
+# starts meanwhile waits for the lock, then reads the new tree.
+
+# The locks in a slot's git folder that a run there holds for as long as it waits or runs.
+SLOT_LOCKS=(ctl-gate.lock fastgate-checkout.lock)
+SLOT_HELD="" SLOT_HELD_FDS=()   # the slot that slot_hold holds, and its open locks
+
+# slot_hold <slot folder> — hold the slot's locks alone in this shell until slot_release or its exit,
+# never waiting. 1, holding nothing, when a run has one or a lock cannot be opened; _slot_gate_reason
+# then says which.
+slot_hold() {
+  local own lock fd
+  own=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  for lock in "${SLOT_LOCKS[@]}"; do
+    # The file is made as a run makes it: for this user only, and never through a link.
+    if [[ -L $own/$lock ]] || ! ( umask 077; : >>"$own/$lock" ) 2>/dev/null \
+      || ! { exec {fd}<"$own/$lock"; } 2>/dev/null; then slot_release; return 1; fi
+    SLOT_HELD_FDS+=("$fd")
+    flock -n -x "$fd" || { slot_release; return 1; }
+  done
+  SLOT_HELD=$1
+}
+
+# slot_release — let go of the locks slot_hold took
+slot_release() {
+  local fd
+  for fd in ${SLOT_HELD_FDS[@]+"${SLOT_HELD_FDS[@]}"}; do exec {fd}<&-; done
+  SLOT_HELD="" SLOT_HELD_FDS=()
+}
+
 # slot_busy <slot folder> [builds] — print each thing still running there, one per line, and return 0
 # when there is any; 1 when the slot is idle. With builds, only processes and the gate count.
 slot_busy() {
@@ -58,12 +89,13 @@ _slot_busy_reasons() (
 # _slot_gate_reason <slot folder> — print a reason when a gate or test run waits or runs in the slot.
 # ctl's gate holds ctl-gate.lock in the slot's git folder from before its wait to its end; fastgate
 # holds fastgate-checkout.lock there, alone for a gate and shared for a run. An exclusive flock that
-# never waits fails while either is held. A branch whose scripts predate ctl-gate.lock is judged by
-# the user's gate lock, which only a running gate holds.
+# never waits fails while either is held; a slot that slot_hold holds needs no such test. A branch
+# whose scripts predate ctl-gate.lock is judged by the user's gate lock, which only a running gate
+# holds.
 _slot_gate_reason() {
   local slot=$1 file fd holder own lock
-  if own=$(git -C "$slot" rev-parse --absolute-git-dir 2>/dev/null); then
-    for lock in ctl-gate.lock fastgate-checkout.lock; do
+  if [[ $SLOT_HELD != "$slot" ]] && own=$(git -C "$slot" rev-parse --absolute-git-dir 2>/dev/null); then
+    for lock in "${SLOT_LOCKS[@]}"; do
       [[ -e $own/$lock ]] || continue
       if ! { exec {fd}<"$own/$lock"; } 2>/dev/null; then
         echo "its lock $own/$lock cannot be opened, so ctl cannot tell whether a gate or run is there"; return 0
