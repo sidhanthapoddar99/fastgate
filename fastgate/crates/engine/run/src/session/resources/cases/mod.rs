@@ -6,6 +6,7 @@ use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Retirement {
@@ -76,7 +77,7 @@ impl<'a> Cases<'a> {
             retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
-            batch: Batch::new(req, t, loaded, grant, parent.until),
+            batch: Batch::new(req, t, loaded, grant),
             target: t.name,
             run: t.run,
             width: loaded.case_limit(t.run),
@@ -86,10 +87,13 @@ impl<'a> Cases<'a> {
         self.width
     }
 
+    /// Starts the copies of one case, which may be used until `until`. The runner gives the time,
+    /// because a target's clock can stand still while the target waits for the builds of others.
     pub(crate) fn open(
         &self,
         label: &str,
         launcher: &Launcher,
+        until: Instant,
     ) -> fastgate_diag::Result<Instance<'_>> {
         let failed = |why: String| {
             Diagnostic::error(&CANNOT_START, format!("resource for {label}: {why}")).boxed()
@@ -97,7 +101,7 @@ impl<'a> Cases<'a> {
         if !lock(self.retirement).faults.is_empty() {
             return Err(failed("earlier case did not retire cleanly".into()));
         }
-        let mut workers = Workers::with_capture(self.capture.clone(), self.batch.until);
+        let mut workers = Workers::with_capture(self.capture.clone(), until);
         workers.exports.clone_from(self.exports);
         workers.remember(self.exports.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         workers.loss.extend_from_slice(self.loss);

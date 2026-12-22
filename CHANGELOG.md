@@ -17,7 +17,7 @@ Rust builds
 - A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
 - Builds run at a low priority, so the tests beside them keep their speed.
 - A build and the Rust and pytest cases beside it share the run's memory, in `fastgate run` as in a gate, and what does not fit waits. A build leaves room for one case. Before, a run could start more compiler jobs and cases than its memory holds.
-- The time a target waits for another target's build no longer counts toward its `timeout`.
+- The time a target waits for another target's build no longer counts toward its `timeout`, nor toward the time its cases have to start their resources.
 - A Rust target whose build is done starts its tests on the first of its threads that is free. Before, one long test of another target on one of them held up the whole target.
 
 Queue

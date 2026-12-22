@@ -300,7 +300,7 @@ pub(super) fn prepare(
     };
     grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
-    let batch = Batch::new(req, t, loaded, grant, until);
+    let batch = Batch::new(req, t, loaded, grant);
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
@@ -321,7 +321,6 @@ struct Batch<'a> {
     slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
-    until: Instant,
     scratch: &'a fastgate_exec::scratch::Scratch,
 }
 
@@ -331,7 +330,6 @@ impl<'a> Batch<'a> {
         t: &In<'a>,
         loaded: &'a fastgate_workspace::config::Loaded,
         grant: &'a dyn ResourceGrant,
-        until: Instant,
     ) -> Self {
         Self {
             check: t.share.work_check(),
@@ -339,7 +337,6 @@ impl<'a> Batch<'a> {
             checked: Default::default(),
             loaded,
             grant,
-            until,
             scratch: req.scratch,
         }
     }
@@ -379,7 +376,7 @@ impl<'a> Batch<'a> {
 
     fn check_ready(&self, workers: &Workers) -> Result<(), ResourceFault> {
         // The deadline ends the servers too, so it is looked at before them.
-        if Instant::now() >= self.until {
+        if Instant::now() >= workers.until {
             return Err("resource setup exceeded the test deadline".into());
         }
         if let Some(fault) = workers.lost() {
@@ -414,7 +411,7 @@ impl<'a> Batch<'a> {
             self.grant,
             name,
             verified,
-            self.until,
+            workers.until,
             None,
             warm::Scope {
                 parent: self.slice,
@@ -427,13 +424,14 @@ impl<'a> Batch<'a> {
             .or_else(|| self.grant.pool_copies(label))
             .ok_or("missing resource pool grant")?;
         let mut copies = copies::Copies::new(count, stage, &mut workers.exports)?;
+        let until = workers.until;
         // A failed stop on another worker can still hold a slot.
         // Secure the entire batch before the first external effect.
         let claims = (0..count)
             .map(|index| {
                 self.claim(
                     name,
-                    workers.held.len() + index as usize,
+                    (workers.held.len() + index as usize, until),
                     &mut workers.folders,
                     &workers.capture,
                     warm.as_ref(),
@@ -452,8 +450,8 @@ impl<'a> Batch<'a> {
                 file: self.loaded.resource_path(name),
                 grant: self.grant,
                 capture: &workers.capture,
-                until: self.until,
-                server_until: self.until,
+                until,
+                server_until: until,
                 cancelled: None,
                 dir: &dir,
             };
@@ -466,12 +464,12 @@ impl<'a> Batch<'a> {
     fn claim(
         &self,
         name: &str,
-        held: usize,
+        (held, until): (usize, Instant),
         folders: &mut Vec<(tempfile::TempDir, Claimed)>,
         capture: &Session,
         warm: Option<&warm::Locked<'_>>,
     ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
-        if self.grant.cancelled() || Instant::now() >= self.until {
+        if self.grant.cancelled() || Instant::now() >= until {
             return Err("resource reservation interrupted".into());
         }
         let intent = (warm.is_some() || !self.loaded.project.resource[name].value.supervised())

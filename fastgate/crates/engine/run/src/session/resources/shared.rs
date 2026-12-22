@@ -90,8 +90,8 @@ impl Batch<'_> {
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             cancelled: None,
-            until: self.until,
-            server_until: self.until,
+            until: workers.until,
+            server_until: workers.until,
         };
         let env = crate::resource_command::environment();
         let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
