@@ -35,6 +35,7 @@ Reuse
 Resources
 
 - **A resource can start its programs through a version manager.** With the shims of mise, asdf or pyenv on `PATH`, or with an activated virtualenv in the project, a resource with `stop` or `release` stopped with FG6024. Now `stop` starts the program that was chosen when the resource started. A shim also no longer costs the kept pass when a step's `env` holds `{dir}`, `{port}` or `{id}`, or when it is a `go` with no version chosen.
+- **`fastgate resources status` and `gc` name what another fastgate home left.** The homes of one account share a queue, but only the home that started a kept service can end it. Both commands now name such a service with its project, its memory and the command that ends it. A service whose home is gone no longer stops `fastgate uninstall`.
 
 Runs
 
