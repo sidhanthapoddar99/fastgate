@@ -194,7 +194,10 @@ pub fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     ))
 }
 
-pub(super) fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
+pub(in crate::isolation::systemd) fn read_memory_limit(
+    dir: &Path,
+    field: &str,
+) -> Result<u64, String> {
     read_memory_field(dir, field)?
         .trim()
         .parse()

@@ -151,3 +151,69 @@ fn a_launcher_and_coordinator_killed_at_once_leave_nothing_of_their_run() {
     kill_process(launcher, Signal::KILL).expect("SIGKILL the launcher");
     run.nothing_is_left();
 }
+
+/// The queue's slice holds the launcher's scope and the target's slice, and nothing between: the
+/// run makes no slice of its own. systemd stops the target when the launcher is gone.
+#[test]
+fn a_queued_runs_target_is_directly_in_the_leases_slice_and_bound_to_the_launcher() {
+    let Some(run) = Asleep::start() else { return };
+    let units: Vec<String> = fs::read_dir(&run.lease)
+        .expect("read the lease's slice")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().expect("a unit name"))
+        .collect();
+    let kind = |unit: &str| {
+        let own = unit.rsplit('-').next().expect("a unit name");
+        own.chars().next().expect("a kind")
+    };
+    let named = |wanted: char| units.iter().find(|unit| kind(unit) == wanted);
+    let (Some(launcher), Some(target), 2) = (named('l'), named('t'), units.len()) else {
+        panic!("the lease holds {units:?}");
+    };
+    let bound = Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "--property=BindsTo",
+            "--value",
+            "--",
+            target,
+        ])
+        .output()
+        .expect("ask the user manager");
+    assert_eq!(String::from_utf8_lossy(&bound.stdout).trim(), launcher);
+    kill_process(run.launcher(), Signal::KILL).expect("SIGKILL the launcher");
+    run.nothing_is_left();
+}
+
+/// Two runs started by one queued command share its lease, each with a target 0. Neither takes the
+/// other's slice, and the end of one leaves the other's target alone.
+#[test]
+fn two_runs_in_one_lease_keep_their_targets_apart() {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &crate::common::bounded(
+            r#"
+[target.waits]
+runner = "command"
+command = ["sh", "-c", "touch waits-started; while [ ! -e quick-ended ]; do sleep 0.05; done"]
+budget = "60s"
+
+[target.quick]
+runner = "command"
+command = ["sh", "-c", "while [ ! -e waits-started ]; do sleep 0.05; done"]
+budget = "60s"
+"#,
+        ),
+    );
+    commit(sample.dir.path(), "two runs in one lease");
+    let fastgate = env!("CARGO_BIN_EXE_fastgate");
+    let both = format!(
+        "'{fastgate}' run waits & '{fastgate}' run quick; quick=$?; touch quick-ended; \
+         wait $! && exit $quick"
+    );
+    let out = sample.run(&["queue", "exec", "--threads", "2", "--", "sh", "-c", &both]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}

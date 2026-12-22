@@ -1,5 +1,5 @@
 //! The unit a whole run makes before any target, as its guard asks: on Linux a slice with swap
-//! off through the user manager, or with the guard off this process's own group; elsewhere the
+//! off through the user manager, its lease's when the run is all the lease holds, or with the guard off this process's own group; elsewhere the
 //! lease's unit holds the run's memory, so the guard is planned against what the host's backend
 //! can hold and the run makes no unit of its own.
 
@@ -76,6 +76,7 @@ fn linux_run_unit(
                 .map_err(|e| guard::unavailable(&e.to_string()))?;
             let record = |claim: &Claim<'_>| match claim {
                 Claim::Slice(claim) => ask.scratch.record_slice(claim).map_err(|d| d.cause),
+                Claim::Lease(dir) => ask.scratch.borrow_unit(dir),
                 Claim::Handle(_) => Err("a guarded run records only its slice's claim".into()),
             };
             Backend::Systemd(systemd::Driver)

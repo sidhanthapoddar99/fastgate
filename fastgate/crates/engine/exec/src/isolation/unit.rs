@@ -30,7 +30,7 @@ pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits, 
 pub(super) use linux::{membership, presence, reopen_slice};
 
 #[cfg(target_os = "linux")]
-use super::systemd::scope::{RunSlice, Slice, SliceClaim};
+use super::systemd::scope::{RunHome, Slice, SliceClaim};
 #[cfg(target_os = "linux")]
 use crate::process::owned;
 #[cfg(target_os = "linux")]
@@ -51,6 +51,8 @@ pub enum Claim<'a> {
     /// A slice's ownership claim, recorded before the manager is asked for it and again once the
     /// manager made it.
     Slice(&'a SliceClaim),
+    /// The folder of the lease's slice that this process runs inside, which holds the targets.
+    Lease(&'a Path),
     /// The name of a unit that is whole once it exists.
     Handle(&'a Handle),
 }
@@ -97,10 +99,11 @@ enum Os {
     /// A slice another process owns and this process runs inside.
     #[cfg(target_os = "linux")]
     Enclosing { hold: HoldEvidence },
-    /// A slice this process made, with the evidence held for it.
+    /// Where this process's targets go, with the evidence held for it: a slice this process made,
+    /// or its lease's.
     #[cfg(target_os = "linux")]
     Slice {
-        slice: Option<RunSlice>,
+        slice: Option<RunHome>,
         evidence: Option<UnitCheck>,
     },
     /// A target's slice inside a run's slice this process made, which stops it with the run's.
@@ -247,7 +250,7 @@ impl Unit {
     }
 
     #[cfg(target_os = "linux")]
-    fn run_slice(&self) -> Option<&RunSlice> {
+    fn run_slice(&self) -> Option<&RunHome> {
         match &self.os {
             Os::Slice { slice, .. } => slice.as_ref(),
             _ => None,

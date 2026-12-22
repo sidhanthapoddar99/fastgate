@@ -12,8 +12,8 @@ use std::sync::atomic::Ordering;
 
 #[derive(Default)]
 struct Owned {
-    /// The run's slice, with the claim required to stop it.
-    slice: Option<scope::RunSlice>,
+    /// Where the run's targets go, with the claims required to stop them.
+    slice: Option<scope::RunHome>,
     /// The guard is off, so the trees are found through `/proc`.
     unguarded: bool,
 }
@@ -249,8 +249,8 @@ pub(super) fn kill_leader(child: &mut Child) -> Result<(), String> {
 
 /// Prevents signal cleanup from racing between the manager accepting a slice and registration.
 pub fn prepare_slice<E>(
-    start: impl FnOnce() -> Result<scope::RunSlice, E>,
-) -> Result<scope::RunSlice, E> {
+    start: impl FnOnce() -> Result<scope::RunHome, E>,
+) -> Result<scope::RunHome, E> {
     launching(|| {
         let slice = start()?;
         own(Some(&slice));
@@ -259,7 +259,7 @@ pub fn prepare_slice<E>(
 }
 
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
-pub fn own(slice: Option<&scope::RunSlice>) {
+pub fn own(slice: Option<&scope::RunHome>) {
     let mut o = lock(&OWNED);
     o.slice = slice.cloned();
     o.unguarded = slice.is_none();

@@ -4,6 +4,7 @@ use super::{RunSlice, Slice, SliceClaim, StartFailure};
 use crate::isolation::systemd::{cgroup, scope_kills};
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
+use fastgate_base::sync::lock;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use std::io;
@@ -105,10 +106,10 @@ impl Slice {
                     name: self.name.clone(),
                     dir: self.dir.clone(),
                     claim: SliceClaim::new(&self.name, &self.logical)?,
-                    bind_scope: None,
+                    bind_scope: self.launcher.clone(),
                     pin: None,
                 };
-                target
+                let target = target
                     .activate(
                         deadline
                             .unwrap_or_else(crate::isolation::systemd::client::default_deadline),
@@ -118,7 +119,12 @@ impl Slice {
                         StartFailure::Unsubmitted(why)
                         | StartFailure::Retired(why)
                         | StartFailure::Uncertain(why) => why,
-                    })
+                    })?;
+                // Before the first producer's gate opens, so a stop knows every slice with work.
+                if let Some(made) = &self.made {
+                    lock(made).push(target.clone());
+                }
+                Ok(target)
             })
             .as_ref()
             .map(|_| ())
@@ -132,7 +138,13 @@ impl Slice {
             ));
         };
         self.retirement
-            .get_or_init(|| self.retire_target(target, deadline))
+            .get_or_init(|| {
+                self.retire_target(target, deadline)?;
+                if let Some(made) = &self.made {
+                    super::home::forget(made, &self.name);
+                }
+                Ok(())
+            })
             .as_ref()
             .map(|_| true)
             .map_err(|why| io::Error::other(why.clone()))

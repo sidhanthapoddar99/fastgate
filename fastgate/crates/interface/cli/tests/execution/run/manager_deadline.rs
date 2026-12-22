@@ -1,6 +1,6 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
-use fastgate_fake_systemd::{Answer, FakeSystemd, Rule, Value};
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -42,21 +42,22 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 
-    // The guard's first question, about the root slice, ends with the target's budget.
+    // The first unit the run makes, its target's slice, ends with the target's budget.
     config("4s");
-    let root = "/org/freedesktop/systemd1/unit/_2d_2eslice";
-    let silent = Rule::reads().and(move |call| call.path == root);
+    let target = |call: &Call| {
+        let unit = call.first.as_deref().unwrap_or_default();
+        let own = unit.rsplit('-').next().unwrap_or_default();
+        own.starts_with('t') && own.ends_with(".slice")
+    };
+    let silent = Rule::on("StartTransientUnit").and(target);
     let silent = silent.answer(Answer::Hang);
     let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
     let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
-    let calls = bus.calls();
-    assert!(
-        calls.iter().any(|call| call.reads() && call.path == root),
-        "the guard asked"
-    );
+    let asked = bus.calls_to("StartTransientUnit");
+    assert!(asked.iter().any(target), "the run asked for {asked:?}");
     assert!(
         (Duration::from_secs(2)..Duration::from_secs(16)).contains(&wall),
         "{wall:?}"
