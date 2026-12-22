@@ -20,7 +20,8 @@
 //! - One that is stopped before its target ended, and before a case of it failed, leaves the older
 //!   pass, which stands on a green run of its own. The stop can come from the user, from another
 //!   target's failure or from a shared service of another one that died. The same goes for one
-//!   whose every process is killed at once, the one that the user started included.
+//!   whose every process is killed at once, the one that the user started included. One that is
+//!   killed under the lease of another command leaves it until that command ends.
 //! - A target that deletes a file Git does not track, which no index of the checkout had seen,
 //!   leaves the pass that knew the file. Only the times of folders would tell, and many tools move
 //!   those in every run.

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub(crate) struct Project {
-    pub id: String,
+    pub id: ProjectId,
     /// The project root, which the queue shows as the run's worktree.
     pub root: PathBuf,
     pub cap: Cap,
@@ -47,7 +47,7 @@ pub(crate) fn project(
     let (cap, checkout_cap) = caps(queue, &loaded, warnings)?;
     let root = checkout.folder(&loaded)?;
     Ok(Project {
-        id: id.as_str().to_owned(),
+        id,
         cap,
         checkout_cap,
         root,
@@ -116,9 +116,7 @@ fn no_config(faults: &[Diagnostic]) -> bool {
 fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
     let repo = fastgate_workspace::git::Repo::open(cwd)?;
     Ok(Project {
-        id: ProjectId::from_git_common_dir(&repo.common_dir()?)
-            .as_str()
-            .to_owned(),
+        id: ProjectId::from_git_common_dir(&repo.common_dir()?),
         root: repo.top,
         cap: Cap::default(),
         checkout_cap: Cap::default(),

@@ -8,10 +8,10 @@ use std::os::unix::fs::PermissionsExt;
 const CASE_KEY: [u8; 32] = *b"fastgate pinned verdict key 0001";
 
 /// The selector of [`pinned_key`] with its settings.
-const SELECTOR: &str = "650d2f7aa21131422f030bfd46fa5e08eb67c7dda4401cd21292c7a444d70da6";
+const SELECTOR: &str = "ded75dd7347409225dd89105a85a05151fcbfa2bcba66e0d2c4c1a43a5894398";
 
 /// The selector of [`pinned_key`] with empty settings.
-const PLAIN_SELECTOR: &str = "f37109eca07b83326e2f23159cc0bb58e8a4c7d9cb9191e498e7671a7f401f80";
+const PLAIN_SELECTOR: &str = "f9667579fdc6cca1871610d4aaa639f919c34af9c950bdde0e167db962c80daa";
 
 /// The parts of [`pinned_key`] with its settings.
 const PARTS: [(&str, &str); 11] = [
@@ -173,7 +173,7 @@ fn after_a_failure() {
 /// The selector that [`pinned_key`] with its settings had under the last format. Every pass stored
 /// then rests on rules that no longer hold, so it misses once.
 const LAST_FORMAT_SELECTOR: &str =
-    "ee714e67247ed237b1f89d9dde294e38bebb9399fb9c365a9b076ace53756d3a";
+    "650d2f7aa21131422f030bfd46fa5e08eb67c7dda4401cd21292c7a444d70da6";
 
 #[test]
 fn a_pass_of_the_last_format_is_not_found() {

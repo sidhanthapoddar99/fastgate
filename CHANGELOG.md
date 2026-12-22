@@ -33,7 +33,8 @@ Rust
 Reuse
 
 - **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
-- **The same now holds when a run is cut short.** Under `--no-cache`, `--filter` or `--case`, the older pass stayed when a fastgate process was killed under a target, for example for lack of memory, when a service that targets share died, and when you stopped the run after a case had failed. The next run could then answer green. Lint and type checks under `--no-cache`, and gates, had the same fault.
+- **The same now holds when a run is cut short.** Under `--no-cache`, `--filter` or `--case`, the older pass stayed when a fastgate process was killed under a target, for example for lack of memory, when a service that targets share died, and when you stopped the run after a case had failed. The next run could then answer green. Lint and type checks under `--no-cache`, gates, and runs under `fastgate queue exec` had the same fault.
+- **Changed: every target, lint and type check runs once in full after the update**, because 0.6.1 could keep a pass that a later run had proved wrong.
 - A test that fails after one of its input files changed between the look for a stored pass and the test ends the pass of the files it really read. Before, the next run over those files could answer green.
 - A green run stores no pass when another run over the same files was red while it ran.
 - A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.

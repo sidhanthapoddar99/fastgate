@@ -10,7 +10,7 @@ pub(super) struct Open<'a> {
     ends: OpenEnds<'a>,
     /// The command, of which a gate runs several under one lease.
     kind: &'a str,
-    /// Each check, and whether it found something.
+    /// Each check, and whether it ended without a clean verdict.
     checks: Mutex<BTreeMap<&'a str, bool>>,
 }
 
@@ -31,7 +31,7 @@ impl<'a> Open<'a> {
 
     /// Notes that `unit` ended, which answers for its `twins` too.
     pub(super) fn ended(&self, unit: &UnitResult, twins: &BTreeMap<&str, &str>) {
-        if unit.status() != Status::Failed {
+        if unit.status() == Status::Passed {
             return;
         }
         self.write(|checks| {
