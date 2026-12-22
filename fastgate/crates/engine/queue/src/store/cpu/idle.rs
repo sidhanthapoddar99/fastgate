@@ -2,7 +2,7 @@
 //! else works on the machine. It never lowers a grant, because in a time this short another
 //! command's start, or the end of a run, looks like a program that keeps the machine busy.
 
-use super::{EVERY_MS, KEEP_MS, Read, Reading, WINDOW_MS, enclosing, rates, reading};
+use super::{EVERY_MS, KEEP_MS, Read, Reading, enclosing, rates, reading};
 use fastgate_schedule::schedule::Live;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -25,24 +25,26 @@ pub(super) fn start() -> Option<&'static Reading> {
     START.get()?.as_ref()
 }
 
-/// The threads this process and its children kept busy between two readings. A stored `from` does
+/// The threads this process and its children kept busy between two readings, counted from after the
+/// first to before the second, so it is never more than their share of the window. A stored `from` does
 /// not know this process, so then only what it used since `start` is known, and only when it all
 /// falls inside the window.
 pub(super) fn own_threads(from: &Reading, to: &Reading, start: Option<&Reading>) -> Option<f64> {
     let since = from
         .own_us
-        .or_else(|| start.filter(|s| s.boot_ms >= from.boot_ms)?.own_us)?;
-    let used = to.own_us?.checked_sub(since)?;
+        .or_else(|| start.filter(|s| s.boot_ms >= from.boot_ms)?.own_us)?
+        .1;
+    let used = to.own_us?.0.checked_sub(since)?;
     let elapsed = enclosing(from, to).filter(|ms| *ms > 0)?;
     Some(used as f64 / (elapsed as f64 * 1000.0))
 }
 
 /// The threads other programs kept busy between two readings of this process, when they show an
-/// idle machine. The average of a long window hides a burst at its end, so there nothing else may
-/// be running now either.
+/// idle machine. The average of a window longer than an admission's own hides a burst at its end, so
+/// there nothing else may be running now either.
 pub(super) fn quiet(from: &Reading, now: &Reading, running: Option<u32>) -> Option<f64> {
     let age = now.boot_ms.checked_sub(from.boot_ms)?;
-    if !(IDLE_MS..=KEEP_MS).contains(&age) || (age > WINDOW_MS && running? > 1) {
+    if !(IDLE_MS..=KEEP_MS).contains(&age) || (age > EVERY_MS && running? > 1) {
         return None;
     }
     let outside = rates(from, now, &mut []).0 - own_threads(from, now, None)?;

@@ -7,7 +7,7 @@ use fastgate_schedule::schedule::Verdict;
 /// which this process and its children did `own` ms.
 fn moment(ms: u64, busy: u64, own: u64) -> Reading {
     Reading {
-        own_us: Some(own * 1_000),
+        own_us: Some((own * 1_000, own * 1_000)),
         ..sample_at(ms, busy / 10, ms * 8 / 10)
     }
 }
@@ -96,6 +96,28 @@ fn a_run_that_waited_for_another_looks_only_at_the_last_moments() {
     let late = moment(9_000, 30_900, 4);
     assert_eq!(quiet(&start, &late, Some(4)), None);
     assert!(quiet(&start, &late, Some(1)).is_some());
+}
+
+/// After a slow start of nearly a second, four threads that began 50 ms ago are a small average. The
+/// count of running threads shows them.
+#[test]
+fn a_burst_at_the_end_of_a_slow_start_is_no_idle_machine() {
+    let start = moment(5_000, 30_000, 4);
+    let grant = moment(5_950, 30_200, 4);
+    assert_eq!(quiet(&start, &grant, Some(5)), None);
+    assert!(quiet(&start, &grant, Some(1)).is_some());
+}
+
+/// What this process did while a reading was taken is not known to fall inside the window, so it is
+/// not taken off.
+#[test]
+fn only_use_that_surely_falls_inside_the_window_is_taken_off() {
+    let mut start = moment(5_000, 30_000, 0);
+    start.own_us = Some((0, 40_000));
+    let mut grant = moment(5_100, 30_100, 0);
+    grant.own_us = Some((90_000, 130_000));
+    let own = own_threads(&start, &grant, None).expect("known");
+    assert!((own - 0.5).abs() < 1e-9, "{own}");
 }
 
 /// Two commands start together. The start of the other one looks like work outside fastgate, but it

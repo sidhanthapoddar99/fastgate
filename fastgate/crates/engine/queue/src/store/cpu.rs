@@ -40,10 +40,10 @@ struct Reading {
     /// Counters on either side of the machine reading, in microseconds by registration.
     before: BTreeMap<String, u64>,
     after: BTreeMap<String, u64>,
-    /// What this process and its children had used, in microseconds. Another process cannot use it,
-    /// so it is not stored.
+    /// What this process and its children had used on either side of the machine reading, in
+    /// microseconds. Another process cannot use it, so it is not stored.
     #[serde(skip)]
-    own_us: Option<u64>,
+    own_us: Option<(u64, u64)>,
 }
 
 /// Reads the machine and the leases' counters, with the count of running threads where there is one.
@@ -153,11 +153,12 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
-    let own_us = machine::own_cpu_us();
+    let own_before = machine::own_cpu_us();
     let before = lease_counters(leases);
     let since_ms = Some(boot_ms());
     let (ticks, running) = machine::cpu_ticks_and_running()?;
     let boot_ms = boot_ms();
+    let own_us = own_before.zip(machine::own_cpu_us());
     let after = lease_counters(leases);
     Ok((
         Reading {
