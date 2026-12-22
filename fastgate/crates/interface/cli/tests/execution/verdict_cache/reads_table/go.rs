@@ -5,7 +5,7 @@
 //! target built from C, SWIG or assembly code, whose headers Go's build cache does not see, keeps
 //! no pass.
 
-use crate::common::{Sample, assert_reused, commit, document, target, write};
+use crate::common::{Sample, assert_reused, commit, document, go_seed, target, write};
 use serde_json::Value;
 use std::path::Path;
 
@@ -38,7 +38,7 @@ fn a_test(paths: &[&str]) -> String {
 /// A module with packages `a` and `b` and nothing at its root, and the table when given, shaped
 /// further by `shape` before its first commit.
 fn project(table: Option<&str>, shape: impl FnOnce(&Path)) -> Sample {
-    let sample = Sample::new();
+    let sample = go_seed::sample();
     let dir = sample.dir.path();
     write(dir, "fastgate.toml", CONFIG);
     write(dir, "go.mod", "module example.test/m\n\ngo 1.24\n");
@@ -51,6 +51,7 @@ fn project(table: Option<&str>, shape: impl FnOnce(&Path)) -> Sample {
     }
     shape(dir);
     commit(dir, "Go reads table fixture");
+    go_seed::fill_project(&sample);
     sample
 }
 
@@ -63,7 +64,8 @@ fn ignore(dir: &Path, line: &str) {
 /// The exit code and report of a run of the target, and whether it reused its pass.
 fn run(sample: &Sample) -> (i32, Value, bool) {
     let mut command = sample.kept_command();
-    // Each module starts with an empty Go cache. A profile can rebuild the standard library.
+    // No `GOCACHE` is set, so Go uses fastgate's own cache of the project. It starts with the
+    // standard library, but a profile, a compiler or `-a` of the target's own builds that again.
     command.env(crate::common::LIGHT_JOBS.0, "1024");
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
@@ -102,6 +104,17 @@ fn broke(sample: &Sample, because: &str) {
         said.contains(because),
         "the run did not fail because of `{because}`: {said}"
     );
+}
+
+/// Each of the two packages holds only a test, so Go compiles that and its test main, and takes the
+/// standard library from the cache that [`project`] filled.
+#[test]
+fn a_fixture_compiles_only_its_own_two_packages() {
+    let sample = project(Some(TABLE), |_| {});
+    ran(&sample);
+    let cache = go_seed::project_cache(&sample);
+    assert!(cache.join("README").is_file(), "Go did not use the cache");
+    assert_eq!(go_seed::compiled_in(&cache), 4);
 }
 
 #[test]
@@ -384,7 +397,7 @@ fn a_command_whose_import_path_ends_in_test_counts_by_content() {
 fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
     // The module lies below the project's folder, and the data outside it.
     let table = "[go]\n\"example.test/m/a\" = [\"fixtures/**\"]\n";
-    let sample = Sample::new();
+    let sample = go_seed::sample();
     let dir = sample.dir.path();
     let config = config("-ldflags=-s", "").replace("runner = 'go'", "runner = 'go'\ncwd = 'mod'");
     crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
@@ -395,6 +408,7 @@ fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
     write(dir, ".fastgate/reads.toml", table);
     ignore(dir, "/fixtures/gen.txt");
     commit(dir, "Go module below the project");
+    go_seed::fill_project(&sample);
     ran(&sample);
     kept(&sample);
     sample.write("fixtures/gen.txt", "broken\n");

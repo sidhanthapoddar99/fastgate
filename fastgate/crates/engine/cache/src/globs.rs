@@ -1,7 +1,7 @@
 //! Globs of files that a folder walk or a list of ignored entries meets.
 
 use crate::Unkeyable;
-use fastgate_workspace::select::{Pattern, matcher::PatternSet};
+use fastgate_workspace::select::{Pattern, braces::alternatives, matcher::PatternSet};
 use std::path::{Path, PathBuf};
 
 /// A matcher plus prefixes a directory walk has to reach to discover its matches.
@@ -84,6 +84,49 @@ pub(crate) fn start(glob: &str) -> &str {
         .map_or("", |(prefix, _)| prefix)
 }
 
+/// The beginnings of a glob that end in a name it spells out, such as `**/logs` and
+/// `**/logs/a.json` for `**/logs/a.json`, and none for `**/*.json`. Each alternative in braces is a
+/// glob of its own. Where a glob cannot be taken apart, every path counts as spelled out.
+pub(crate) fn named(pattern: &Pattern) -> Vec<String> {
+    let every = || vec!["**".to_owned()];
+    let Some(globs) = alternatives(&pattern.glob) else {
+        return every();
+    };
+    let mut names = Vec::new();
+    for glob in &globs {
+        let ends = glob.match_indices('/').map(|(end, _)| end);
+        for end in ends.chain([glob.len()]) {
+            let beginning = Pattern {
+                glob: glob[..end].into(),
+                source: pattern.source.clone(),
+            };
+            if compile(std::slice::from_ref(&beginning)).is_err() {
+                return every();
+            }
+            let name = beginning.glob.rsplit('/').next().unwrap_or_default();
+            if !name.is_empty() && !wild(name) {
+                names.push(beginning.glob);
+            }
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// Whether a part of a glob holds a wildcard, so it spells out no name.
+fn wild(part: &str) -> bool {
+    let mut chars = part.chars();
+    while let Some(char) = chars.next() {
+        match char {
+            '\\' => _ = chars.next(),
+            '*' | '?' | '[' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(crate) fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
     PatternSet::new(patterns, "ignored input", &mut Vec::new())
         .ok_or_else(|| Unkeyable::new("an ignored input glob could not be compiled".into()))
@@ -92,6 +135,24 @@ pub(crate) fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_glob_spells_out_the_names_that_hold_no_wildcard() {
+        for (glob, names) in [
+            ("**", &[][..]),
+            ("**/*.{json,md}", &[]),
+            ("logs/**", &["logs"]),
+            ("logs/a.txt", &["logs", "logs/a.txt"]),
+            ("**/logs/*.txt", &["**/logs"]),
+            ("a/log?/b", &["a", "a/log?/b"]),
+            ("{logs,tmp*}/*", &["logs"]),
+            ("**/{*.json,*.md}", &[]),
+            (r"app/\[id\]/*", &["app", r"app/\[id\]"]),
+            ("{logs/a,b}/x", &["b", "b/x", "logs", "logs/a", "logs/a/x"]),
+        ] {
+            assert_eq!(named(&globs(&[glob])[0]), names, "{glob}");
+        }
+    }
 
     /// Globs as a config names them.
     pub(crate) fn globs(globs: &[&str]) -> Vec<Pattern> {

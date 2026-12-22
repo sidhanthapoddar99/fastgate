@@ -56,7 +56,10 @@ func TestSmoke(t *testing.T) {{
 
     /// [`Service::check`] with the run's own variables `env` added.
     fn check_with(&self, targets: &[&str], env: &[(&str, &OsStr)]) -> (Value, i32) {
-        let cache = super::super::super::seed::cache(self.sample.home.path());
+        let cache = crate::common::go_seed::cache_of(
+            self.sample.home.path(),
+            &crate::common::go_seed::Library::ALL,
+        );
         let out = self
             .sample
             .kept_command()
