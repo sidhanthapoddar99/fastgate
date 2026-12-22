@@ -499,15 +499,27 @@ fn stopped_while_the_template_builds() -> bool {
 }
 
 /// The build ignores the polite stop, so the worker is still waiting for it when the launcher
-/// kills the worker, and the worker's own cleanup never runs.
+/// kills the worker, and the worker's own cleanup never runs. The starter closes the session
+/// instead, and its first Docker inspection loses its reply.
 #[test]
 fn a_worker_killed_before_its_cleanup_leaves_no_session() {
     let project = Project::new();
     let building = project.seen.join("building");
     let script = format!("trap '' TERM\ntouch '{}'\nsleep 30\n", building.display());
     project.write("build.sh", &script);
-    let out = interrupt_when(&mut project.command(&["run", "db"]), || building.exists());
+    let mut command = project.command(&["run", "db"]);
+    let bin = tempfile::tempdir().unwrap();
+    let lost = format!(
+        "if [ \"$1\" = inspect ] && [ -e '{}' ] && mkdir \"$0.once\" 2>/dev/null; then exit 1; fi",
+        building.display()
+    );
+    command.env("PATH", fixture::shim(bin.path(), "docker", &lost));
+    let out = interrupt_when(&mut command, || building.exists());
     assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
+    assert!(
+        bin.path().join("bin/docker.once").is_dir(),
+        "no reply was lost"
+    );
     project.assert_nothing_left();
 }
 

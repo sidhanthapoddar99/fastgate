@@ -69,7 +69,10 @@ fn finish_on(
     // Held shared, as the worker held it, so nobody stops or replaces the server meanwhile.
     let _held = lock::acquire(&dir.join("lock"), Mode::Shared)
         .map_err(|e| server::state_error(dir, "locked", &e))?;
-    let Found::Ready(record, password) = server::found(db_dir, dir, identity)? else {
+    // Asked twice, because a second Ctrl-C also reaches the Docker client this starts.
+    let found =
+        server::found(db_dir, dir, identity).or_else(|_| server::found(db_dir, dir, identity))?;
+    let Found::Ready(record, password) = found else {
         return Err(Diagnostic::error(
             &fastgate_diag::codes::db::BAD_STATE,
             "a container of the test server is gone, so the ended run's session was not closed",
