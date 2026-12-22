@@ -105,7 +105,8 @@ impl CapacityEvents {
         let own = scan.registered(&self.registration)?.clone();
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
         let waiting = waiting(&scan, &leases);
-        let ceiling = now.wanted.min(self.ceiling);
+        // A loan brings no memory of its own.
+        let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
         let usual = own.lease.ticket.policy.budget(&machine).threads;
         if waiting.is_empty() && schedule::beside(&leases, &own).next().is_none() {
             let lent = schedule::lent_width(&machine, &leases, &own, ceiling);

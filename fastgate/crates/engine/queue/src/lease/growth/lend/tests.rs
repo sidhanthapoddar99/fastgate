@@ -34,12 +34,16 @@ fn ticket(run: &str, threads: (u32, u32), seq: u64) -> Ticket {
 
 impl Lone {
     fn new() -> Self {
+        Self::with(ticket("lone", (1, 64), 1))
+    }
+
+    fn with(ticket: Ticket) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let store = Store::at(dir.path()).expect("a store");
         let mut queue = Queue::new(store.clone(), limits());
         queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
         queue.cgroups.clear();
-        let record = model::Lease::fixture(ticket("lone", (1, 64), 1), 12);
+        let record = model::Lease::fixture(ticket, 12);
         let file = hold(&store, &record, Stage::Running);
         let lease = Lease::held(&queue, record, file, Duration::ZERO, GIB);
         let events = lease.subscribe(queue, 64, || {}).expect("a watch");
@@ -294,4 +298,19 @@ fn the_usual_growth_takes_nothing_of_the_reserve() {
     let lone = Lone::new();
     assert_eq!(lone.events.grow(&lone.lease, 12, 64).unwrap(), 12);
     assert_eq!(lone.adjust(12, 12), 16);
+}
+
+/// A loan brings no memory, so it goes only as far as the run's memory reaches, however high the
+/// watch may let it grow in other ways. Beyond that every program calls the record damaged.
+#[test]
+fn a_loan_stays_within_the_memory_the_run_has() {
+    let mut own = ticket("lone", (1, 64), 1);
+    own.ask.grow = Some(model::Growth {
+        per_thread: GIB / 14,
+        most: 4 * GIB,
+        ..Default::default()
+    });
+    let lone = Lone::with(own);
+    assert_eq!(lone.adjust(12, 12), 14);
+    assert!(lone.store.scan().unwrap().damaged.is_empty());
 }
