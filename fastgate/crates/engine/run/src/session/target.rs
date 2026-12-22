@@ -277,7 +277,6 @@ pub(super) fn run(
     };
     let priorities = req.priorities.get(t.name).map_or(&[][..], Vec::as_slice);
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
-    let afterwards = crate::contract::Afterwards::default();
     let left_out = crate::skips::left_out(t.run, t.filter);
     let mut ctx = RunCtx {
         root: req.root,
@@ -301,7 +300,6 @@ pub(super) fn run(
         builder_compiler: t.compiler,
         probes,
         test_files,
-        afterwards: &afterwards,
         programs,
         replay,
     };
@@ -392,8 +390,6 @@ pub(super) fn run(
         log,
         parts: Vec::new(),
     };
-    // After the report is made, so the target's wall and waiting leave this work out.
-    afterwards.run(&|line| launcher.note(line));
     Leaf {
         report,
         outcome,

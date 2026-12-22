@@ -289,6 +289,7 @@ fn repeated_parts_leave_only_the_funded_memory_for_shared_servers() {
     let mut work = DatabaseWork {
         resources: 5 * PROCESS,
         copies: split.copies,
+        served: split.broker_workers,
         pool_bytes: split.resources,
         runner: 0,
         protected: split.protected,

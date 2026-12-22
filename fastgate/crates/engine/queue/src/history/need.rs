@@ -72,9 +72,15 @@ impl WorkloadHistory {
     }
 
     /// The cap that stopped the processes excludes any independently
-    /// funded servers. The next request will charge those servers again.
-    pub fn record_runner_stop(&self, lease: &crate::Lease) -> fastgate_diag::Result<()> {
-        self.stopped(lease.most_memory(), lease.borrowed())
+    /// funded servers. The next request will charge those servers again. `lends` says whether the
+    /// machine lends its reserve. On one that does not, the run borrowed nothing, also when its
+    /// record cannot tell.
+    pub fn record_runner_stop(
+        &self,
+        lease: &crate::Lease,
+        lends: bool,
+    ) -> fastgate_diag::Result<()> {
+        self.stopped(lease.most_memory(), lends && lease.borrowed())
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,

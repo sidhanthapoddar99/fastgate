@@ -52,51 +52,67 @@ impl CapacityEvents {
     /// It first takes its part of the usual budget, with the memory for it, as every run does. A
     /// loan brings no memory and changes nothing about a limit the run still waits for.
     ///
-    /// `settle` gets that width before the ledger changes. It keeps what has not started yet
-    /// within it and says how many threads the work holds then, which can be more. The ledger is
-    /// charged for the width, or for what is held while that is more, and only a wider width ever
-    /// raises it: threads that went back may be another run's by now.
+    /// `settle` gets a narrower width before the ledger changes, and else the one the run has. It
+    /// keeps what has not started yet within it and says how many threads the work holds then, which
+    /// can be more. The ledger is charged for the width, or for what is held while that is more, and
+    /// only a wider width ever raises it: threads that went back may be another run's by now. The
+    /// caller gives the work a wider width only once this returned it, because by then it is charged.
     pub fn adjust<E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
         now: Use,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
     ) -> std::result::Result<u32, E> {
+        self.adjust_while(lease, now, &|| true, settle)
+    }
+
+    /// As [`CapacityEvents::adjust`], but each wait for the lock ends as soon as `runs` says that the
+    /// work has ended. The run then keeps its width and its charge.
+    pub fn adjust_while<E: From<Box<Diagnostic>>>(
+        &self,
+        lease: &Lease,
+        now: Use,
+        runs: &dyn Fn() -> bool,
+        settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<u32, E> {
         let width = match self.borrows() || now.width >= self.usual {
             true => now.width,
-            false => self.grow(lease, now.width, now.wanted),
+            false => self.grow_while(lease, now.width, now.wanted, runs),
         };
         let now = Use { width, ..now };
         self.pending.store(false, Ordering::Release);
-        let next = self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
-            let charged = record.charged_width(lease.threads());
-            self.settle(lease, admission, record, charged)?;
-            let fit = self.fitting(lease, admission, now);
-            let next = fit.as_ref().map_or(now.width, |fit| fit.width);
-            let gave_way =
-                record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
-            let held = settle(next)?.min(charged);
-            if let Some(fit) = fit {
-                self.borrowed.store(fit.borrows(held), Ordering::Release);
-            }
-            charge(lease, admission, record, (next.max(held), gave_way))?;
-            Ok(next)
-        })?;
+        let settled =
+            |admission: &Admission, record: &mut LaunchRecord| -> std::result::Result<u32, E> {
+                let charged = record.charged_width(lease.threads());
+                self.settle(lease, admission, record, charged)?;
+                let fit = self.fitting(lease, admission, now);
+                let next = fit.as_ref().map_or(now.width, |fit| fit.width);
+                let gave_way =
+                    record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
+                let held = settle(next.min(now.width))?.min(charged);
+                if let Some(fit) = fit {
+                    self.borrowed.store(fit.borrows(held), Ordering::Release);
+                }
+                charge(lease, admission, record, (next.max(held), gave_way))?;
+                Ok(next)
+            };
+        let next = self.recorded(lease, runs, settled)?;
         Ok(next.unwrap_or(now.width))
     }
 
     /// Does `change` to the launch record under the admission lock, or nothing while the queue is
-    /// out of reach or the run is not the one that runs.
+    /// out of reach, the run is not the one that runs, or its work ended.
     fn recorded<T, E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
+        runs: &dyn Fn() -> bool,
         change: impl FnOnce(&Admission, &mut LaunchRecord) -> std::result::Result<T, E>,
     ) -> std::result::Result<Option<T>, E> {
         let registration = lease.registration();
         if self.registration != registration {
             return Ok(None);
         }
-        let Ok(admission) = lease.store.admission() else {
+        let Ok(admission) = lease.admission_while(runs) else {
             return Ok(None);
         };
         let mut record = lease.store.registered_launch(&registration)?;

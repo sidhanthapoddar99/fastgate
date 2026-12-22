@@ -1,6 +1,6 @@
 //! A test that loads a shared library finds it as it does under `cargo test`.
 
-use super::rust_pool::workspace;
+use super::rust_pool::{log, workspace};
 use crate::common::cargo::generate_lockfile;
 use crate::common::{fixture, target};
 use std::fs;
@@ -79,5 +79,27 @@ fn a_proc_macros_own_tests_find_rusts_runtime() {
     let no_path = [("LD_LIBRARY_PATH", ""), ("DYLD_FALLBACK_LIBRARY_PATH", "")];
     let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &no_path);
     assert_eq!(exit, 0, "{doc}");
+    assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+}
+
+/// Cargo names the folder of Rust's own libraries to every test, not only to those that load one.
+#[test]
+fn every_test_gets_the_folder_of_rusts_own_libraries() {
+    let sample = workspace(
+        "[target.app]\nrunner = 'rust'\npackages = ['quick']\n",
+        &[(
+            "quick",
+            r#"#[test] fn quick() {
+    let name = if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
+    let path = std::env::var_os(name).unwrap();
+    let rusts = std::env::split_paths(&path).any(|dir| dir.parent().unwrap().parent().unwrap().ends_with("rustlib"));
+    assert!(rusts, "{path:?}");
+}
+"#,
+        )],
+    );
+    let home = sample.home.path().join("fastgate");
+    let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &["run", "app", "--json"], &[]);
+    assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "app")));
     assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
 }

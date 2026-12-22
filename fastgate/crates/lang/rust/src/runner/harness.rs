@@ -86,36 +86,6 @@ pub(super) fn discover(
     Ok(inventory)
 }
 
-/// Lists one binary's cases on the caller's thread and adds those the target selects, with the
-/// same judgement as [`discover`]. The listing's stderr is not logged, because the target's final
-/// inventory lists the binary again and logs it then.
-pub(super) fn discover_one(
-    ctx: &RunCtx<'_>,
-    binary: &Arc<Binary>,
-    (choice, deadline): (Choice<'_>, Instant),
-    ended: &mut Ended,
-) -> fastgate_diag::Result<Inventory> {
-    let never = || false;
-    let all = list(ctx, binary, (false, deadline), &never, ended)?;
-    let ignored = list(ctx, binary, (true, deadline), &never, ended)?;
-    let (all, ignored) = (all.names, ignored.names);
-    let (all, ignored) = (
-        all.map_err(|why| incomplete(ctx, why))?,
-        ignored.map_err(|why| incomplete(ctx, why))?,
-    );
-    let mut inventory = Inventory::default();
-    debug_assert!(choice.prefixes.is_empty());
-    choose(
-        ctx,
-        binary,
-        (all, ignored),
-        choice,
-        &mut prefixes::Modules::new(&[]),
-        &mut inventory,
-    )?;
-    Ok(inventory)
-}
-
 impl Choice<'_> {
     fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
         self.configured_filter
@@ -178,7 +148,7 @@ struct Listed {
 }
 
 /// Lists every binary twice, all cases and then the ignored ones, with up to `width` calls at
-/// once, each with the memory of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
+/// once, each on the slot of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
 /// call: one not yet started never starts, so its slot stays empty, and one already running is
 /// stopped and gives an error. Only slots after a failure can be empty or stopped, and judging
 /// ends at that failure, so neither is ever read.
@@ -194,11 +164,11 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = match member.memory(crate::jobs::CASE_BYTES, stop) {
-            Ok(Some(memory)) => {
+        let result = match member.asker().list(crate::jobs::CASE_BYTES, stop) {
+            Ok(Some(launch)) => {
                 let mut ended = Ended::NotStarted;
                 let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);
-                match memory.end(ended) {
+                match launch.end(ended) {
                     Ok(()) => result,
                     Err(why) => Err(incomplete(ctx, why)),
                 }
@@ -329,17 +299,6 @@ impl Completed {
 }
 
 impl Case {
-    /// A listed, not ignored case of `binary`, for tests of what runs it.
-    #[cfg(test)]
-    pub(super) fn listed(binary: &Arc<Binary>, name: &str) -> Arc<Self> {
-        Arc::new(Self {
-            id: CaseId(format!("{} {name}", binary.id)),
-            binary: Arc::clone(binary),
-            name: name.to_owned(),
-            ignored: false,
-        })
-    }
-
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
     /// case could not be seen to end is left to the session's end. A failed case is noted on the

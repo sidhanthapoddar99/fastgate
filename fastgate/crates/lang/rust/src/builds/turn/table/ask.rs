@@ -1,0 +1,113 @@
+//! What the work of a run asks of its table, and what it gets.
+
+use serde::{Deserialize, Serialize};
+
+/// What one piece of work holds of the run: test slots, memory, and the compiler jobs of a build.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Room {
+    pub(crate) slots: u32,
+    pub(crate) bytes: u64,
+    pub(crate) jobs: u32,
+}
+
+/// Work that takes long, so it waits in line for all it needs and then keeps it until it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum Long {
+    /// A Cargo call of at most `width` compiler jobs, which needs the run's one build turn. It
+    /// runs at a low priority beside the cases, so it takes no slot. A call that also runs what it
+    /// builds, as one of doctests, takes a slot for each job: at most `slots`, and no less than
+    /// half of what the end of the cases could give it.
+    Build {
+        width: u32,
+        slots: u32,
+        /// The memory of one compiler job.
+        each: u64,
+        /// The memory it leaves free, so one case of another target can start beside it.
+        beside: u64,
+        /// While this is so, a silent target with an earlier place keeps the turn free, because that
+        /// one builds first if it asks too.
+        yields: bool,
+    },
+    /// A suite of another runner, or the run's shared steps: all of `slots`, and the memory of
+    /// `processes` that take at most `each` bytes, or all the run has when that is less.
+    Suite {
+        slots: u32,
+        processes: u32,
+        each: u64,
+    },
+}
+
+/// What a target would start next. A free slot goes to the target with the greatest: a long test
+/// that starts last keeps the whole run waiting for it alone, whichever target it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum Next {
+    Case {
+        /// Whether it failed the last time.
+        failed: bool,
+        takes: Takes,
+    },
+    /// The list of a program's cases. It is short, and its cases are unknown until it ends.
+    Listing,
+}
+
+/// How long a case takes. One that no run has timed may be the longest of all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub(crate) enum Takes {
+    Millis(u64),
+    Unknown,
+}
+
+/// What a member of the run asks. A member asks again after [`Answer::Wait`]. `place` is the place
+/// of its target in the run's order: the lower goes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask<'a> {
+    /// The coordinator starts the member, as number `place` of the run, and it may build. It is
+    /// silent until it asks for anything.
+    Starts { place: u32 },
+    /// The member waits for another member's build, so it asks for none itself now.
+    Quiet,
+    /// The room for long work. The first ask puts it in line.
+    Long {
+        place: u32,
+        work: Long,
+        /// The run's order lets this suite start before an earlier suite that waits, because it
+        /// ends before the room of that one comes free.
+        passes: bool,
+    },
+    /// The long work of the member's worker and every process of it are gone, or it waits no more.
+    LongEnded,
+    /// The slot and the memory of one launch that takes at most `each` bytes.
+    ///
+    /// `job` is the memory of a compiler job that would go first and gets the slot when it fits, as a
+    /// doctest call does. The target stands in line for the case alone.
+    Case {
+        place: u32,
+        next: Next,
+        each: u64,
+        job: Option<u64>,
+    },
+    /// A launch that was given `bytes` is gone with every process of it.
+    CaseEnded { bytes: u64 },
+    /// The member has no launch to start now, so it holds back no other.
+    NoCase { place: u32 },
+    /// How many threads are in use, as the answer's slots. With `slots`, the run has that many from
+    /// now on. More can be in use until enough of the work that holds them ended.
+    Width { slots: Option<u32> },
+    /// The coordinator has shown that every process of the member is gone.
+    Gone,
+    /// The coordinator could not show that, so the member's room never comes back.
+    Lost { why: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// The asker holds this now. Empty for what only gives back.
+    Granted(Room),
+    /// Not now.
+    Wait,
+}

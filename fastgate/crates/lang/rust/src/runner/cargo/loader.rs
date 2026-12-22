@@ -1,10 +1,8 @@
 //! The variable that tells a test binary where its shared libraries are, as `cargo test` sets it:
 //! the profile's own folder, the folders of shared Rust crates, those a build script put shared
-//! libraries in, and Rust's runtime when a binary loads it.
+//! libraries in, and the folder of Rust's own.
 //!
-//! A binary that starts before its build ends gets the folders known by then. Cargo reports what a
-//! binary needs before the binary itself, so every folder here holds a shared library: one more
-//! folder per test binary or static library would make each early binary differ from the built one.
+//! Every folder here holds a shared library, so a binary's variables stay as short as they can.
 
 use crate::runner::incomplete;
 use fastgate_run::contract::RunCtx;
@@ -38,20 +36,15 @@ impl Libraries {
         }));
     }
 
-    /// Whether a binary may load Rust's own shared runtime, as every shared crate does.
-    pub(super) fn need_runtime(&self) -> bool {
-        !self.crates.is_empty()
-    }
-
-    /// The loader variable of every binary built in `profiles`, empty when there is none.
+    /// The loader variable of every binary built in `profiles`.
     pub(super) fn env(
         self,
         ctx: &RunCtx<'_>,
         profiles: &BTreeSet<PathBuf>,
-        runtime: Option<PathBuf>,
+        libdir: &Path,
     ) -> fastgate_diag::Result<Vec<(String, String)>> {
         let mut paths = self.folders(profiles);
-        paths.extend(runtime);
+        paths.insert(libdir.to_owned());
         variable(ctx, paths)
     }
 
@@ -109,9 +102,6 @@ fn variable(
     ctx: &RunCtx<'_>,
     paths: BTreeSet<PathBuf>,
 ) -> fastgate_diag::Result<Vec<(String, String)>> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
     let key = if cfg!(windows) {
         "PATH"
     } else if cfg!(target_os = "macos") {

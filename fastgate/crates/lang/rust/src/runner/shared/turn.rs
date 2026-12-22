@@ -1,14 +1,13 @@
 //! A Cargo call's turn among the builds of its run, and the memory its compilers may take.
 //!
 //! The call waits until no other build of the run goes on and the memory of its jobs is free. It
-//! holds both until its processes are shown gone. While it holds them it waits for no lock, no test
-//! slot and no more memory: a target takes its group's record before the turn, gives the turn back
-//! before it takes the lock of an output folder's retries, and has the slots it needs before it
-//! asks. If its processes cannot be shown gone the target ends at once, so the run can settle it.
+//! holds both until its processes are shown gone, and so does a doctest call with the test slots it
+//! gets in the same grant. While it holds them it waits for no lock, no test slot and no more
+//! memory: a target takes its group's record before the turn, and gives the turn back before it
+//! takes the lock of an output folder's retries. If its processes cannot be shown gone the target ends at once, so the run can settle it.
 
 use crate::builds::turn::{Grant, Turns};
 use crate::jobs::Funding;
-use crate::runner::pool::slots::Member;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
 use fastgate_run::contract::RunCtx;
@@ -36,11 +35,6 @@ pub(in crate::runner) fn whole_run(ctx: &RunCtx<'_>) -> impl FnOnce(&Funding) ->
 }
 
 impl Funded {
-    /// A call that no other build of the run goes on beside.
-    pub(in crate::runner) fn own() -> Self {
-        Self::of(None, None)
-    }
-
     fn of(jobs: Option<u32>, grant: Option<Grant>) -> Self {
         Self {
             jobs,
@@ -102,19 +96,18 @@ impl Drop for Funded {
 /// The target waits for another one's build, so no build of the run gives way to it meanwhile.
 pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
     if let Some(allowance) = funding.allowance
-        && let Ok(turns) = Turns::open(ctx.invocation_folder, allowance)
+        && let Ok(turns) = Turns::open(ctx.invocation_folder, allowance, funding.width)
     {
         turns.quiet(&funding.member);
     }
 }
 
-/// Waits for the run's turn and the memory for a call of up to `width` jobs. Meanwhile the
-/// target's clock stands still, and the run's other targets may use the slots of `lends`.
+/// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
+/// the doctests the call runs itself. Meanwhile the target's clock stands still.
 pub(in crate::runner) fn fund(
     ctx: &RunCtx<'_>,
     funding: Option<&Funding>,
-    width: impl FnOnce(&Funding) -> u32,
-    lends: Option<&Member>,
+    (width, slots): (impl FnOnce(&Funding) -> u32, u32),
     deadline: Instant,
 ) -> fastgate_diag::Result<Funded> {
     let Some((funding, allowance)) = funding.and_then(|f| Some((f, f.allowance?))) else {
@@ -123,15 +116,13 @@ pub(in crate::runner) fn fund(
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
     let began = Instant::now();
-    let turns = Turns::open(ctx.invocation_folder, allowance).map_err(refused)?;
-    let mut line = turns.line(&funding.member, funding.place);
+    let turns = Turns::open(ctx.invocation_folder, allowance, funding.width).map_err(refused)?;
+    let line = turns.line(&funding.member, funding.place);
+    let mut line = line.alone(funding.alone);
     let grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
-        if let Some(grant) = line.ready(width).map_err(refused)? {
+        if let Some(grant) = line.ready(width, slots).map_err(refused)? {
             break grant;
-        }
-        if let Some(member) = lends {
-            member.give_all();
         }
         fastgate_base::trace::record_poll_wakeup();
         clock::wait(TICK);
@@ -150,10 +141,15 @@ pub(in crate::runner) fn fund(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builds::turn::{Next, Takes};
     use fastgate_base::fs::claimed::Claimed;
     use fastgate_run::machine::Allowance;
 
     const GIB: u64 = 1 << 30;
+    const ANY: Next = Next::Case {
+        failed: false,
+        takes: Takes::Unknown,
+    };
 
     /// A call that never started gives its memory back. One dropped after its launch, here in a
     /// panic of its exit hook, keeps it and stops the run, because nothing shows its processes
@@ -166,14 +162,16 @@ mod tests {
             memory: 4 * GIB,
             most: None,
         };
-        let turns = Turns::open(&run, allowance).expect("the table");
-        drop(Funded::one_job(turns.launch("a", GIB).unwrap()));
+        let turns = Turns::open(&run, allowance, 8).expect("the table");
+        drop(Funded::one_job(
+            turns.launch(("a", 0), ANY, (GIB, None)).unwrap(),
+        ));
         let all = turns
-            .launch("b", 4 * GIB)
+            .launch(("b", 1), ANY, (4 * GIB, None))
             .unwrap()
             .expect("all of it came back");
         all.end().unwrap();
-        let mut call = Funded::one_job(turns.launch("a", GIB).unwrap());
+        let mut call = Funded::one_job(turns.launch(("a", 0), ANY, (GIB, None)).unwrap());
         call.launching();
         let hook = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _call = call;
@@ -181,7 +179,7 @@ mod tests {
         }));
         assert!(hook.is_err());
         let why = turns
-            .launch("b", GIB)
+            .launch(("b", 1), ANY, (GIB, None))
             .expect_err("nothing of the run starts");
         assert!(why.contains("dropped without proof"), "{why}");
     }

@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use table::{Answer, Ask, Table};
+use table::{Answer, Ask, Long, Room, Table};
+pub(crate) use table::{Next, Takes};
 
 const FOLDER: &str = ".rust-build-turn";
 const TABLE: &str = "table.json";
@@ -42,6 +43,21 @@ const LOCKED_FOR: Duration = Duration::from_secs(5 * 60);
 /// one that comes second waits for a whole build. A target may also stay silent, because it prepares
 /// something first or builds nothing, so this ends, and only one build of the run waits for it.
 const GIVES_WAY: Duration = Duration::from_millis(200);
+
+/// What a suite of another runner, or the run's shared steps, takes for as long as it runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Suite {
+    /// Its place in the run's order.
+    pub place: u32,
+    pub slots: u32,
+    /// Its processes, which take at most `each` bytes. Of no known size, it is charged none, and
+    /// the run's hard limit alone holds it.
+    pub processes: u32,
+    pub each: u64,
+    /// It may start before an earlier suite that waits, because it ends before that one could
+    /// start.
+    pub passes: bool,
+}
 
 /// The run's table.
 #[derive(Debug, Clone)]
@@ -66,13 +82,13 @@ pub(crate) struct Grant {
     pub(crate) turns: Turns,
     member: String,
     held: Held,
-    _holds: rule::Holding,
+    holds: rule::Holding,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Held {
-    Jobs(u32),
-    Bytes(u64),
+    Build(Room),
+    Launch(Room),
     /// Given back, or kept for good.
     Settled,
 }
@@ -81,8 +97,8 @@ impl Grant {
     /// The compiler jobs of a build.
     pub(crate) fn jobs(&self) -> Option<u32> {
         match self.held {
-            Held::Jobs(jobs) => Some(jobs),
-            Held::Bytes(_) | Held::Settled => None,
+            Held::Build(room) => Some(room.jobs),
+            Held::Launch(_) | Held::Settled => None,
         }
     }
 
@@ -90,8 +106,8 @@ impl Grant {
     /// written stops the run, because the memory then stays charged with no one left to free it.
     pub(crate) fn end(mut self) -> Result<(), String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
-            Held::Jobs(_) => Ask::BuildEnded,
-            Held::Bytes(bytes) => Ask::CaseEnded { bytes },
+            Held::Build(_) => Ask::LongEnded,
+            Held::Launch(room) => Ask::CaseEnded { bytes: room.bytes },
             Held::Settled => return Ok(()),
         };
         let why = match self.turns.ask(&self.member, ask) {
@@ -99,6 +115,21 @@ impl Grant {
             Err(why) => format!("its memory could not be given back: {why}"),
         };
         Err(self.turns.fault(&self.member, &why))
+    }
+
+    /// Whether it is a launch that got the memory of a compiler job.
+    pub(crate) fn is_job(&self) -> bool {
+        matches!(self.held, Held::Launch(room) if room.jobs > 0)
+    }
+
+    /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
+    pub(crate) fn pass(&mut self) {
+        self.holds.pass();
+    }
+
+    /// This thread uses it from now on.
+    pub(crate) fn taken(&mut self) {
+        self.holds = rule::Holding::here();
     }
 
     /// Leaves it charged for good, because `why` says its processes were not shown gone. Nothing of
@@ -131,25 +162,42 @@ pub(crate) struct Line<'t> {
     turns: &'t Turns,
     member: &'t str,
     place: u32,
+    /// The memory it leaves free for a case of another target.
+    beside: u64,
     since: Instant,
     granted: bool,
 }
 
 impl Line<'_> {
-    /// The turn and the memory of a build of at most `width` jobs, or `None` while it waits.
-    pub(crate) fn ready(&mut self, width: u32) -> Result<Option<Grant>, String> {
-        let build = Ask::Build {
-            place: self.place,
+    /// When the target is `alone` in its run, the build takes the room of the case beside it as
+    /// well: the target's own cases start only once it ended.
+    pub(crate) fn alone(mut self, alone: bool) -> Self {
+        if alone {
+            self.beside = 0;
+        }
+        self
+    }
+
+    /// The turn and the memory of a build of at most `width` jobs, with `slots` test slots for the
+    /// doctests it runs itself, or `None` while it waits.
+    pub(crate) fn ready(&mut self, width: u32, slots: u32) -> Result<Option<Grant>, String> {
+        let work = Long::Build {
             width,
+            slots,
+            each: JOB_BYTES,
+            beside: self.beside,
             yields: self.since.elapsed() < GIVES_WAY,
         };
-        let answer = self.turns.ask(self.member, build)?;
-        let Answer::Granted(jobs) = answer else {
+        let ask = Ask::Long {
+            place: self.place,
+            work,
+            passes: false,
+        };
+        let Answer::Granted(room) = self.turns.ask(self.member, ask)? else {
             return Ok(None);
         };
         self.granted = true;
-        let jobs = u32::try_from(jobs).unwrap_or(width);
-        Ok(Some(self.turns.grant(self.member, Held::Jobs(jobs))))
+        Ok(Some(self.turns.grant(self.member, Held::Build(room))))
     }
 }
 
@@ -157,7 +205,7 @@ impl Drop for Line<'_> {
     fn drop(&mut self) {
         // A place that stays in line would hold back every build behind it.
         if !self.granted
-            && let Err(why) = self.turns.ask(self.member, Ask::BuildEnded)
+            && let Err(why) = self.turns.ask(self.member, Ask::LongEnded)
         {
             let why = format!("its place in line could not be given back: {why}");
             self.turns.fault(self.member, &why);
@@ -166,9 +214,10 @@ impl Drop for Line<'_> {
 }
 
 impl Turns {
-    /// The table of the run in folder `run`, whose work shares `allowance`. The first to open it
+    /// The table of the run in folder `run`, whose work shares `allowance` and `slots` test slots,
+    /// one for each of its threads. The first to open it
     /// makes it, which is the coordinator before it starts a worker, or a run's only process.
-    pub fn open(run: &Folder, allowance: Allowance) -> Result<Self, String> {
+    pub fn open(run: &Folder, allowance: Allowance, slots: u32) -> Result<Self, String> {
         let made = run.claim_child(FOLDER);
         let new = made.is_ok();
         let folder = made.or_else(|_| Folder::open_private(&run.path().join(FOLDER)))?;
@@ -178,7 +227,7 @@ impl Turns {
         if new {
             // Under the lock, as every change: a look waits for the table instead of finding none.
             let _lock = turns.lock()?;
-            turns.write(&Table::new(allowance, JOB_BYTES, CASE_BYTES))?;
+            turns.write(&Table::new(allowance, slots))?;
         }
         Ok(turns)
     }
@@ -245,39 +294,70 @@ impl Turns {
             turns: self,
             member,
             place,
+            beside: CASE_BYTES,
             since: Instant::now(),
             granted: false,
         }
     }
 
-    /// The memory of one launch of `member` that takes at most `each` bytes, or `None` while it is
-    /// not free.
-    pub(crate) fn launch(&self, member: &str, each: u64) -> Result<Option<Grant>, String> {
-        Ok(match self.ask(member, Ask::Case { each })? {
-            Answer::Granted(bytes) => Some(self.grant(member, Held::Bytes(bytes))),
+    /// The slot and the memory of one launch of `member`, the target at `place` in the run's order,
+    /// that takes at most `each` bytes, or `None` while it is not free or a target with a greater
+    /// `next` waits for it. A launch of a compiler job,
+    /// of `job` bytes, gets the slot instead when it fits. A target that no longer waits says so
+    /// with [`Turns::no_launch`].
+    pub(crate) fn launch(
+        &self,
+        (member, place): (&str, u32),
+        next: Next,
+        (each, job): (u64, Option<u64>),
+    ) -> Result<Option<Grant>, String> {
+        let ask = Ask::Case {
+            place,
+            next,
+            each,
+            job,
+        };
+        Ok(match self.ask(member, ask)? {
+            Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
             Answer::Wait => None,
         })
     }
 
-    /// Takes the memory of a suite of `processes` that take at most `each` bytes. It is held until
-    /// the coordinator settles `member`. `false` while it is not free.
-    pub fn suite(&self, member: &str, processes: u32, each: u64) -> Result<bool, String> {
-        let answer = self.ask(member, Ask::Suite { processes, each })?;
-        Ok(answer != Answer::Wait)
+    /// The target `member` at `place` has no launch that waits, so it holds back no other.
+    pub(crate) fn no_launch(&self, (member, place): (&str, u32)) -> Result<(), String> {
+        self.ask(member, Ask::NoCase { place }).map(drop)
     }
 
-    /// The member whose build runs now, and its compiler jobs. With `most`, a build that starts
-    /// after this look starts with no more jobs than that.
-    pub fn building(&self, most: Option<u32>) -> Result<Option<(String, u32)>, String> {
-        let _lock = self.lock()?;
-        let mut table = self.read()?;
-        if let Some(most) = most {
-            table = table.within(most);
-            self.write(&table)?;
+    /// Takes the slots and the memory of a suite. They are held until the coordinator settles
+    /// `member`. `false` while they are not free: the suite then stands in line under its name until
+    /// it asks again or leaves with [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<bool, String> {
+        let work = Long::Suite {
+            slots: suite.slots,
+            processes: suite.processes,
+            each: suite.each,
+        };
+        let ask = Ask::Long {
+            place: suite.place,
+            work,
+            passes: suite.passes,
+        };
+        Ok(self.ask(member, ask)? != Answer::Wait)
+    }
+
+    /// The suite `member` waits no more, so it keeps no room.
+    pub fn no_suite(&self, member: &str) -> Result<(), String> {
+        self.ask(member, Ask::LongEnded).map(drop)
+    }
+
+    /// The threads that the run's work uses now. With `slots`, the run has that many from now on:
+    /// no test process starts above it and no build starts wider, and what runs goes on, so more
+    /// can be in use for a while.
+    pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
+        match self.ask("", Ask::Width { slots })? {
+            Answer::Granted(room) => Ok(room.slots),
+            Answer::Wait => Err("the run's table did not say how many threads are in use".into()),
         }
-        Ok(table
-            .building()
-            .map(|(member, jobs)| (member.to_owned(), jobs)))
     }
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.
@@ -302,7 +382,7 @@ impl Turns {
             turns: self.clone(),
             member: member.to_owned(),
             held,
-            _holds: rule::Holding::here(),
+            holds: rule::Holding::here(),
         }
     }
 

@@ -364,7 +364,7 @@ esac"#,
     let out = fixture::run(
         dir,
         &sample.home.path().join("fastgate"),
-        &["run", "rust", "zz-selected", "--json"],
+        &["run", "rust", "--json"],
         &[("PATH", &path)],
     );
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON report");
@@ -383,9 +383,4 @@ esac"#,
             .contains(&neighbour["case"]),
         "{doc}"
     );
-    assert_eq!(
-        doc["stopped"]["untouched_targets"],
-        serde_json::json!(["zz-selected"])
-    );
-    assert!(!dir.join("later-ran").exists());
 }

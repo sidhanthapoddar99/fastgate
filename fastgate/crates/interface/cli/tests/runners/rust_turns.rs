@@ -171,8 +171,7 @@ fn featured_and_slow(sample: &crate::common::Sample, name: &str) {
 
 /// Each target allows itself the whole 8-thread share. Each case ends only once three cases run at
 /// once, so the run passes only when the targets run side by side. `alpha` and `beta` build as one
-/// group, `gamma` and `delta` each alone with their features. The group member that does not build
-/// waits for the other's early case, so only three of the four can be sure to meet.
+/// group, `gamma` and `delta` each alone with their features.
 #[test]
 fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     let sources: Vec<(&str, String)> = ["alpha", "beta", "gamma", "delta"]
@@ -389,10 +388,9 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
     in_turns(&spans, &shown);
 }
 
-/// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
-/// once `c` ran. `c`, a command that lends no slot, can start only on the thread `b` gave back, so the run passes only
-/// when a retired target's threads go back while another target still tests, not when the slowest
-/// one ends.
+/// On a 2-thread share, `a`'s case ends only once `c` ran, and `c` can start only on the slot that `b`
+/// gave back. So the run passes only when a target that is done gives its slot back while another
+/// still tests, not when the slowest one ends.
 #[test]
 fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
     let config = "[share]\ncpu = '2'\n\

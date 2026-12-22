@@ -390,7 +390,8 @@ impl Learns {
     /// A history that cannot be written leaves the next gate at its usual width.
     fn record(self, lease: &Lease, stopped: bool, green: Option<MeasuredRun>, report: &Report) {
         if stopped {
-            let _ = self.history.record_runner_stop(lease);
+            // Only a gate that may borrow learns.
+            let _ = self.history.record_runner_stop(lease, true);
         } else if let Some(sample) = green
             && report.ran_fresh(&self.targets)
         {

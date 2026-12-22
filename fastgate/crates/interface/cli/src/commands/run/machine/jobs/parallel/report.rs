@@ -648,7 +648,6 @@ impl Merge {
 
 #[cfg(test)]
 mod tests {
-    use super::super::TargetShare;
     use super::*;
     use crate::frame::emit::JOB_REPORT_LIMIT;
     use std::collections::BTreeMap;
@@ -708,6 +707,7 @@ mod tests {
         let batch = Batch {
             services: Default::default(),
             width: 1,
+            most: 1,
             peak_width: 1,
             capacity_changed: false,
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
@@ -716,20 +716,16 @@ mod tests {
             steps_said: Default::default(),
             prepared: None,
             preparing: None,
-            lending: None,
             after_steps: false,
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
-            started: 1,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             suites: Default::default(),
-            spare: super::super::super::spare::Spare::new(
-                Folder::claim(&root.path().join("pool")).unwrap(),
-            ),
+            places: BTreeMap::new(),
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),
@@ -753,24 +749,6 @@ mod tests {
         batch.width = 8;
         assert!(batch.active.is_empty());
         assert_eq!(super::super::charge::demand(&config, &batch), 8);
-    }
-
-    /// A build runs on the share of its own target first, never on that of another one.
-    #[test]
-    fn the_threads_in_use_are_every_share_and_what_a_build_takes_beyond_its_own() {
-        let mut batch = report_batch();
-        let mut starts = |name: &str, width| {
-            let id = JobId::Target(name.into());
-            let run = fastgate_base::RunId::generate();
-            batch.active.insert(id.clone(), run.clone());
-            batch.shares.insert(id, TargetShare::Started { width });
-            run.as_str().to_owned()
-        };
-        let builder = starts("builder", 2);
-        starts("other", 6);
-        assert_eq!(batch.used(None), 8);
-        assert_eq!(batch.used(Some((builder.clone(), 1))), 8);
-        assert_eq!(batch.used(Some((builder, 8))), 14);
     }
 
     #[test]
@@ -883,45 +861,20 @@ mod tests {
         );
     }
 
-    /// No target starts on a killed worker's thread while a case of another target runs on it.
+    /// The suites divide what the steps and the running suites leave. A Rust target's worker holds no
+    /// thread, because each of its cases takes a slot of its own.
     #[test]
-    fn a_killed_workers_busy_thread_counts_as_held() {
-        use super::super::super::{share::TargetShare, spare::tests::killed};
-        let dir = tempfile::tempdir().unwrap();
-        let run = Folder::claim(&dir.path().join("run")).unwrap();
-        let mut batch = report_batch();
-        batch.spare = super::super::super::spare::Spare::new(run.clone());
-        batch.spare.lend(1, std::iter::empty());
-        assert_eq!(batch.held(), [0; 0], "nothing is held");
-        let share = TargetShare::Started { width: 2 };
-        batch.shares.insert(JobId::Target("t".into()), share);
-        let case = killed(&run);
-        assert_eq!(batch.held(), [2, 1]);
-        drop(case);
-        assert_eq!(batch.held(), [2]);
-    }
-
-    /// On eight threads, shared steps that hold four and a Rust target that holds four leave nothing
-    /// to lend, so the target borrows no slot the steps run on.
-    #[test]
-    fn threads_the_shared_steps_hold_are_never_lent() {
+    fn the_steps_and_the_suites_hold_threads_and_a_rust_target_holds_none() {
         use super::super::super::share::TargetShare;
-        let dir = tempfile::tempdir().unwrap();
         let mut batch = report_batch();
-        batch.spare =
-            super::super::super::spare::Spare::new(Folder::claim(&dir.path().join("run")).unwrap());
-        batch.width = 8;
-        batch.preparing = Some(4);
-        let share = TargetShare::Started { width: 4 };
-        batch.shares.insert(JobId::Target("t".into()), share);
-        batch.lend_unclaimed(8);
-        assert!(!batch.spare.lends(), "the steps' threads were lent");
+        batch.preparing = Some((4, fastgate_base::RunId::generate()));
+        for (name, width) in [("suite", 2), ("rust", 0)] {
+            let share = TargetShare::Started { width };
+            batch.shares.insert(JobId::Target(name.into()), share);
+        }
+        assert_eq!(batch.held().into_iter().sum::<u32>(), 6);
         batch.preparing = None;
-        batch.lend_unclaimed(8);
-        assert!(
-            batch.spare.lends(),
-            "the steps' threads are lent once they end"
-        );
+        assert_eq!(batch.held().into_iter().sum::<u32>(), 2);
     }
 
     /// Only a capture that returned before its retirement proof strands its leaf's width; a fault

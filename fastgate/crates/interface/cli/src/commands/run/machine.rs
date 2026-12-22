@@ -60,6 +60,7 @@ pub(super) struct Reserved {
     held_cap: Option<fastgate_exec::isolation::handle::Handle>,
     builds: BuildFolder,
     claimed: Option<fastgate_queue::builds::Cache>,
+    /// The threads this process may use as it starts.
     width: u32,
     allowance: Option<Allowance>,
     /// What the machine keeps free, for the threads the run takes while it runs.
@@ -146,7 +147,7 @@ impl Reserved {
         held_clear(self.held_cap.as_ref())
     }
 
-    /// The threads this process may use.
+    /// The threads this process may use as it starts.
     pub(super) fn width(&self) -> u32 {
         self.width
     }

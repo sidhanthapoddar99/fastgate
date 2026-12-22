@@ -1035,9 +1035,16 @@ mod tests {
         assert_eq!(call.startup.memory, StartWindow::No);
         assert!(!call.options.low);
         // The options stand in this order before the rest.
-        v.splice(..0, [WRITE_CAP, "7", LOW].map(Into::into));
-        let call = Call::parse(&v).expect("parses with its options");
-        assert_eq!((call.options.write_cap, call.options.low), (Some(7), true));
+        v.splice(
+            ..0,
+            [SCOPE_MEMORY, "5", WRITE_CAP, "7", LOW].map(Into::into),
+        );
+        let options = Call::parse(&v).expect("parses with its options").options;
+        assert_eq!(
+            (options.scope_memory, options.write_cap),
+            (Some(5), Some(7))
+        );
+        assert!(options.low);
         v.retain(|a| a != "--");
         assert!(Call::parse(&v).is_none(), "no `--`");
         assert!(Tree::parse("slice:relative".as_ref()).is_none());

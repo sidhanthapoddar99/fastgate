@@ -296,19 +296,19 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
-    (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
+    libdir: &Path,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<BuiltTarget> {
     if let (Some(group), Some(own)) = (&settings.group, &planned.own) {
         let target = (settings, &**group, own);
-        let built = super::group::build(ctx, target, planned, (member, stream), funding)?;
+        let built = super::group::build(ctx, target, planned, libdir, funding)?;
         if let Some(built) = built {
             return Ok(built);
         }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
-    alone(ctx, settings, planned, (member, stream, funding))
+    alone(ctx, settings, planned, libdir, funding)
 }
 
 /// A build of the target's own packages, in its turn among the run's builds and as wide as the run's
@@ -317,11 +317,8 @@ fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
-    (member, stream, funding): (
-        &super::pool::slots::Member,
-        Option<&Stream<'_>>,
-        Option<&Funding>,
-    ),
+    libdir: &Path,
+    funding: Option<&Funding>,
 ) -> fastgate_diag::Result<BuiltTarget> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
@@ -335,10 +332,8 @@ fn alone(
         &placed,
         &extra_env,
         funding,
-        (Some(member), stream),
         (metadata, (&target_dir, &build_dir)),
         planned.compiler,
-        false,
         deadline,
     )?;
     let (parsed, finished) = judged(ctx, &guarded.captured)?;
@@ -348,7 +343,7 @@ fn alone(
         held.inspect(super::held::Held::keep);
     }
     let build = if finished {
-        parsed.ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)?
+        parsed.ready(ctx, metadata, libdir)?
     } else {
         let error = parsed.first_error(|_| true).or_else(|| {
             compile_error::printed(&guarded.captured.stderr, &|text| ctx.launcher.redact(text))
@@ -414,28 +409,26 @@ fn refused(ctx: &RunCtx<'_>, stderr: &[u8]) -> Box<Diagnostic> {
     ToolError::explain(why, fault).boxed()
 }
 
-/// Runs a Cargo build command under the stale-build guard. Each JSON line is checked as it arrives
-/// before forwarding to `stream`; once any fresh first-party unit is untrusted, forwarding stops
-/// so no case starts from that unit or any unit after it, and Cargo runs once more after emptying
-/// each untrusted unit's fingerprint hash file.
+/// Runs a Cargo build command under the stale-build guard. When a fresh first-party unit is
+/// untrusted, Cargo runs once more after emptying each untrusted unit's fingerprint hash file.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn guarded_build(
     ctx: &RunCtx<'_>,
     argv: &[String],
     extra_env: &[(String, String)],
     funding: Option<&Funding>,
-    (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
     (metadata, folders): (&Metadata, (&Path, &Path)),
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
-    followed_live: bool,
     deadline: Instant,
 ) -> fastgate_diag::Result<GuardedBuild> {
+    use super::shared::turn::{fund, whole_run};
     use crate::stale_guard::{MAX_CALLS, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
     // Call 1 takes the run's turn before it probes `rustc -vV` and takes Step 1's snapshot, so
     // Step 1 always observes the settled records of the build before it.
-    let first = funded(ctx, funding, member, deadline)?;
+    let turn = || fund(ctx, funding, (whole_run(ctx), 0), deadline);
+    let first = turn()?;
     let collect_observed = !matches!(
         ctx.builder_compiler,
         fastgate_run::contract::BuilderCompiler::Skip
@@ -444,11 +437,11 @@ pub(super) fn guarded_build(
     let (compiler, mut session) = match compiler_cell.get() {
         Some(known) => (known.clone(), begin()),
         None => std::thread::scope(|s| {
-            let asked = s.spawn(|| super::shared::resolve_compiler(ctx, followed_live));
+            let asked = s.spawn(|| super::shared::resolve_compiler(ctx));
             let session = begin();
             let compiler = asked
                 .join()
-                .unwrap_or_else(|_| super::shared::resolve_compiler(ctx, followed_live));
+                .unwrap_or_else(|_| super::shared::resolve_compiler(ctx));
             if compiler.version.is_some() {
                 let _ = compiler_cell.set(compiler.clone());
             }
@@ -460,59 +453,27 @@ pub(super) fn guarded_build(
     let session = Arc::new(Mutex::new(session));
     let guard = || session.lock().unwrap_or_else(PoisonError::into_inner);
 
-    let partial = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let filtered = stream.map(|stream| {
-        let (guard, partial) = (Arc::clone(&session), Arc::clone(&partial));
-        let downstream = Arc::clone(&stream.watch);
-        let watch: Watch = Arc::new(move |piece: &[u8]| {
-            let mut buf = partial.lock().unwrap_or_else(PoisonError::into_inner);
-            for part in piece.split_inclusive(|b| *b == b'\n') {
-                buf.extend_from_slice(part);
-                if part.ends_with(b"\n") {
-                    let line = std::mem::take(&mut *buf);
-                    let mut guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
-                    let forward = guard.observe_line(&line);
-                    drop(guard);
-                    if forward {
-                        downstream(&line);
-                    }
-                }
-            }
-        });
-        let quiet = stream.quiet;
-        Stream { watch, quiet }
+    let followed = Arc::clone(&session);
+    let watch: Watch = Arc::new(move |piece: &[u8]| {
+        let mut session = followed.lock().unwrap_or_else(PoisonError::into_inner);
+        session.observe_piece(piece);
     });
-    let on_exit = |captured: &Captured| {
-        // A followed call was read line by line, up to a last line with no end.
-        let rest = match &filtered {
-            Some(_) => {
-                &std::mem::take(&mut *partial.lock().unwrap_or_else(PoisonError::into_inner))
-            }
-            None => &captured.stdout,
-        };
-        let mut guard = guard();
-        guard.observe_output(rest);
-        guard.record_after_cargo_exit();
-    };
-    let compiled = |funded, stream: Option<&Stream<'_>>, on_exit: &dyn Fn(&Captured)| {
+    let on_exit = |_: &Captured| guard().record_after_cargo_exit();
+    let compiled = |funded| {
         let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
-        let on_exit = Some(on_exit);
-        ctx.launcher
-            .building(|| run_build(ctx, argv, extra_env, funded, deadline, stream, on_exit))
+        ctx.launcher.building(|| {
+            run_build(
+                ctx,
+                argv,
+                extra_env,
+                funded,
+                deadline,
+                (Arc::clone(&watch), &on_exit),
+            )
+        })
     };
-    let mut captured = compiled(first, filtered.as_ref(), &on_exit)?;
+    let mut captured = compiled(first)?;
 
-    // During retries, keep the quiet gate if early cases from earlier trusted units may be
-    // running, but forward no output lines so no untrusted unit can start early cases.
-    let retry_stream = stream.map(|stream| Stream {
-        watch: Arc::new(|_: &[u8]| {}),
-        quiet: stream.quiet,
-    });
-    let on_retry_exit = |captured: &Captured| {
-        let mut guard = guard();
-        guard.observe_output(&captured.stdout);
-        guard.record_after_cargo_exit();
-    };
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         if captured.end.killed {
@@ -529,7 +490,7 @@ pub(super) fn guarded_build(
             &mut retry_lock,
             |session| {
                 let limit = (deadline, std::thread::sleep as fn(std::time::Duration));
-                super::shared::wait_for(ctx, &session.retry_lock_path(), member, None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), limit)
             },
             || super::clock::real(deadline),
             |why| incomplete(ctx, why),
@@ -538,8 +499,7 @@ pub(super) fn guarded_build(
         if !again {
             break;
         }
-        let again = funded(ctx, funding, member, deadline)?;
-        captured = compiled(again, retry_stream.as_ref(), &on_retry_exit)?;
+        captured = compiled(turn()?)?;
     }
 
     let mut guard = guard();
@@ -553,21 +513,6 @@ pub(super) fn guarded_build(
     })
 }
 
-/// Waits for the turn and the memory of a build that lends `member`'s slots meanwhile. A build with
-/// no member is the only one of its run.
-fn funded(
-    ctx: &RunCtx<'_>,
-    funding: Option<&Funding>,
-    member: Option<&super::pool::slots::Member>,
-    deadline: Instant,
-) -> fastgate_diag::Result<Funded> {
-    use super::shared::turn::{fund, whole_run};
-    match member {
-        Some(member) => fund(ctx, funding, whole_run(ctx), Some(member), deadline),
-        None => Ok(Funded::own()),
-    }
-}
-
 impl BuildMessages {
     /// The error of the first broken package that `counts`, in the order of their IDs, because the
     /// order Cargo builds them in differs from run to run.
@@ -578,81 +523,43 @@ impl BuildMessages {
             .map(|(_, error)| error.clone())
     }
 
-    /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place. The
-    /// test binary of a proc macro's own crate always does; a crate that only uses one does not.
-    pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
-        let of_macro = |artifact: &Artifact| {
-            let kinds = &artifact.target.crate_types;
-            artifact.is_test() && kinds.iter().any(|kind| kind == "proc-macro")
-        };
-        self.libraries.need_runtime() || self.artifacts.iter().any(of_macro) || prefers_dynamic(ctx)
-    }
-
-    /// The test binaries of every kept artifact, for binaries that need no dynamic runtime.
-    pub(super) fn binaries_now(
-        self,
-        ctx: &RunCtx<'_>,
-        metadata: &Metadata,
-    ) -> fastgate_diag::Result<Vec<Binary>> {
-        self.binaries(ctx, metadata, None)
-    }
-
-    /// The test binaries of every kept artifact, with the runtime libraries they may load. The
-    /// rustc call that finds those libraries proves the target's whole process tree retired, so
-    /// it runs behind the closed `quiet` gate of cases that start before the build ends.
+    /// The test binaries of every kept artifact, each with Rust's own library folder `libdir` on its
+    /// loader path.
     pub(super) fn ready(
         self,
         ctx: &RunCtx<'_>,
         metadata: &Metadata,
-        quiet: Option<&super::pool::quiet::Quiet>,
-        deadline: Instant,
+        libdir: &Path,
     ) -> fastgate_diag::Result<Build> {
-        let runtime = if self.needs_runtime(ctx) {
-            let _closed = quiet.map(|quiet| quiet.close(deadline));
-            Some(runtime_libdir(ctx, deadline)?)
-        } else {
-            None
-        };
-        self.binaries(ctx, metadata, runtime).map(Build::Ready)
+        self.binaries(ctx, metadata, libdir).map(Build::Ready)
     }
 }
 
-fn prefers_dynamic(ctx: &RunCtx<'_>) -> bool {
-    [
-        "CARGO_ENCODED_RUSTFLAGS",
-        "RUSTFLAGS",
-        "CARGO_BUILD_RUSTFLAGS",
-    ]
-    .into_iter()
-    .any(|name| {
-        let value = ctx.launcher.variable(name);
-        value.is_some_and(|value| value.contains("prefer-dynamic"))
-    })
-}
-
-fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<PathBuf> {
+/// The folder of Rust's own shared libraries, which Cargo names to every test it starts.
+pub(super) fn runtime_libdir(
+    ctx: &RunCtx<'_>,
+    deadline: Instant,
+) -> fastgate_diag::Result<PathBuf> {
     let rustc = ctx
         .launcher
         .variable("RUSTC")
         .unwrap_or_else(|| "rustc".into());
-    let output = capture(
-        ctx,
-        &[rustc, "--print".into(), "target-libdir".into()],
-        &[],
-        deadline,
-        256 * 1024,
-    )?;
-    log_lines(ctx, &output.stderr);
-    let path = std::str::from_utf8(&output.stdout).ok().map(str::trim_end);
-    path.map(Path::new)
-        .filter(|path| {
-            output.end.exit == Some(0) && !output.end.killed && path.is_absolute() && path.is_dir()
-        })
-        .map(Path::to_owned)
+    let argv = [rustc, "--print".into(), "target-libdir".into()];
+    let said = match ctx.launcher.ask_plainly(&argv, ctx.run.timeout) {
+        Some(said) => Some(said),
+        None => {
+            let output = capture(ctx, &argv, &[], deadline, 256 * 1024)?;
+            log_lines(ctx, &output.stderr);
+            let ended = output.end.exit == Some(0) && !output.end.killed;
+            String::from_utf8(output.stdout).ok().filter(|_| ended)
+        }
+    };
+    said.map(|said| PathBuf::from(said.trim_end()))
+        .filter(|path| path.is_absolute() && path.is_dir())
         .ok_or_else(|| incomplete(ctx, "could not locate Rust's dynamic runtime libraries"))
 }
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub(super) struct BuildMessages {
     pub finished: Option<bool>,
     pub artifacts: Vec<Artifact>,
@@ -662,7 +569,7 @@ pub(super) struct BuildMessages {
 }
 
 /// The compiled target an artifact message names.
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize)]
 pub(super) struct Target {
     pub name: String,
     pub kind: Vec<String>,
@@ -670,7 +577,7 @@ pub(super) struct Target {
     crate_types: Vec<String>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize)]
 pub(super) struct Artifact {
     pub package_id: String,
     manifest_path: PathBuf,
@@ -694,13 +601,9 @@ impl Artifact {
     pub(super) fn is_test(&self) -> bool {
         self.profile.test || self.target.kind.first().is_some_and(|kind| kind == "test")
     }
-
-    pub(super) fn executable(&self) -> Option<&Path> {
-        self.executable.as_deref()
-    }
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize)]
 struct Profile {
     test: bool,
 }
@@ -790,11 +693,11 @@ impl BuildMessages {
 }
 
 impl BuildMessages {
-    fn binaries(
+    pub(super) fn binaries(
         self,
         ctx: &RunCtx<'_>,
         metadata: &Metadata,
-        runtime_libdir: Option<PathBuf>,
+        libdir: &Path,
     ) -> fastgate_diag::Result<Vec<Binary>> {
         let mut tools = BTreeMap::new();
         let mut tests = BTreeMap::new();
@@ -868,7 +771,7 @@ impl BuildMessages {
                 ));
             }
         }
-        let loader = self.libraries.env(ctx, &profiles, runtime_libdir)?;
+        let loader = self.libraries.env(ctx, &profiles, libdir)?;
         tests
             .into_iter()
             .map(|(id, (executable, package, kind))| {
@@ -897,7 +800,7 @@ impl BuildMessages {
     }
 }
 
-/// Resolve once for both the early discovery stream and the final inventory.
+/// The variables Cargo's config and the workspace give every test binary.
 pub(super) fn runtime(
     ctx: &RunCtx<'_>,
     metadata: &Metadata,
@@ -949,8 +852,7 @@ pub(super) fn capture(
     let env = asking_only(env);
     let result = super::lock_wait::watched(ctx, |watch| {
         let left = remaining(ctx, deadline)?;
-        ctx.launcher
-            .run_bounded(args, &env, left, bytes, None, watch)
+        ctx.launcher.run_bounded(args, &env, left, bytes, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, LEFT));
@@ -960,24 +862,15 @@ pub(super) fn capture(
 
 const LEFT: &str = "a Cargo command left a process running";
 
-/// Cargo's stdout as it arrives, for a target that starts cases while Cargo still builds, with
-/// the gate that holds those cases back where Cargo cannot be shown gone apart from them.
-pub(super) struct Stream<'q> {
-    pub watch: Watch,
-    pub quiet: &'q super::pool::quiet::Quiet,
-}
-
-/// Runs one Cargo build as `funded` funds it, at a lower priority than the run's cases. Each piece
-/// of its stdout is also shown to `stream` as it arrives, and `on_exit` sees a Cargo that ended by
-/// itself. What it was funded with goes back once its processes are gone, and only then.
+/// Runs one Cargo build as `funded` funds it, at a lower priority than the run's cases. `stdout`
+/// sees Cargo's messages as they come, and `on_exit` a Cargo that ended by itself. What it was funded with goes back once its processes are gone, and only then.
 pub(super) fn run_build(
     ctx: &RunCtx<'_>,
     args: &[String],
     extra_env: &[(String, String)],
     mut funded: Funded,
     deadline: Instant,
-    stream: Option<&Stream<'_>>,
-    on_exit: Option<&dyn Fn(&Captured)>,
+    (stdout, on_exit): (Watch, &dyn Fn(&Captured)),
 ) -> fastgate_diag::Result<Captured> {
     let _runs = super::clock::running();
     let mut env = funded.env();
@@ -986,26 +879,20 @@ pub(super) fn run_build(
     let run = |launcher: &Launcher| {
         let began = Instant::now();
         let ran = super::lock_wait::watched(ctx, |watch| {
-            let shown = stream.map(|stream| std::sync::Arc::clone(&stream.watch));
             let left = remaining(ctx, deadline)?;
-            launcher.run_build(args, &env, left, MAX_OUTPUT, shown, watch)
+            launcher.run_build(args, &env, left, MAX_OUTPUT, stdout, watch)
         });
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
-        if let Some(on_exit) = on_exit {
-            if let Some(Placement::Lane(lane)) = ctx.placement {
-                let passed = ended.is_some_and(|ran| ran.end.exit == Some(0));
-                crate::builds::lane::built(lane, began.elapsed(), passed);
-            }
-            ended.into_iter().for_each(on_exit);
+        if let Some(Placement::Lane(lane)) = ctx.placement {
+            let passed = ended.is_some_and(|ran| ran.end.exit == Some(0));
+            crate::builds::lane::built(lane, began.elapsed(), passed);
         }
+        ended.into_iter().for_each(on_exit);
         ran
     };
-    let mut closed = None;
-    let alone = || closed = stream.map(|stream| stream.quiet.close(deadline));
     let until = super::clock::real(deadline);
     funded.launching();
-    let Apart { ran, retired } = ctx.launcher.apart(until, run, alone);
-    drop(closed);
+    let Apart { ran, retired } = ctx.launcher.apart(until, run);
     if let Err(why) = funded.settle(&retired) {
         return Err(incomplete(ctx, why));
     }

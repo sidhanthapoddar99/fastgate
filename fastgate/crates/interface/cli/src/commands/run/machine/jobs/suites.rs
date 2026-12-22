@@ -1,23 +1,34 @@
-//! What a run's coordinator writes into the run's memory table: the memory of the suites of other
-//! runners, which run beside the Rust builds and cases, and what the end of each target frees.
+//! What a run's coordinator writes into the run's table: the test slots and the memory of the
+//! suites of other runners and of the shared steps, which run beside the Rust builds and cases, and
+//! what the end of each target frees.
 
+use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
-use fastgate_lang_rust::builds::turn::Turns;
+use fastgate_lang_rust::builds::turn::{Suite, Turns};
 use fastgate_run::machine::Allowance;
+use fastgate_workspace::config::JobId;
+use std::collections::BTreeMap;
 
-/// The run's memory table as its coordinator sees it.
+/// The run's table as its coordinator sees it.
 #[derive(Default)]
 pub(super) struct Suites {
     /// `None` until the run's memory is known, just before its first target starts.
     turns: Option<Turns>,
     /// Why nothing of the run may start any more: a target's processes were not shown gone.
     lost: Option<String>,
+    /// The suites that stand in line, each under the run its worker will have.
+    line: BTreeMap<JobId, RunId>,
 }
 
 impl Suites {
-    /// The run in folder `dir` shares `allowance`.
-    pub(super) fn open(&mut self, dir: &Claimed, allowance: Allowance) -> Result<(), String> {
-        self.turns = Some(Turns::open(dir, allowance)?);
+    /// The run in folder `dir` shares `allowance` and one slot for each of its `width` threads.
+    pub(super) fn open(
+        &mut self,
+        dir: &Claimed,
+        allowance: Allowance,
+        width: u32,
+    ) -> Result<(), String> {
+        self.turns = Some(Turns::open(dir, allowance, width)?);
         Ok(())
     }
 
@@ -28,9 +39,8 @@ impl Suites {
             .map_or(Ok(()), |turns| turns.raise(allowance))
     }
 
-    /// Takes the memory of the suite whose worker's run is `run`, for `processes` that take at most
-    /// `each` bytes, or all the run has when that is less. `false` while it is not free.
-    pub(super) fn begin(&mut self, run: &str, processes: u32, each: u64) -> Result<bool, String> {
+    /// Takes the room of the suite whose worker's run is `run`. `false` while it is not free.
+    pub(super) fn begin(&mut self, run: &str, suite: Suite) -> Result<bool, String> {
         if self.turns.is_none() {
             return Err("a target cannot start before the run's memory is known".into());
         }
@@ -41,11 +51,40 @@ impl Suites {
         let Some(turns) = &self.turns else {
             return Ok(false);
         };
-        // A runner whose processes have no known size is held by the run's hard limit alone.
-        if each == 0 {
-            return Ok(true);
+        turns.suite(run, suite)
+    }
+
+    /// Takes the room of the suite of `id`, or puts it in line. The run its worker gets once it has
+    /// the room, which stays the same while it waits.
+    pub(super) fn start(&mut self, id: &JobId, suite: Suite) -> Result<Option<RunId>, String> {
+        let run = self.line.remove(id).unwrap_or_else(RunId::generate);
+        if self.begin(run.as_str(), suite)? {
+            return Ok(Some(run));
         }
-        turns.suite(run, processes, each)
+        self.line.insert(id.clone(), run);
+        Ok(None)
+    }
+
+    /// Takes every suite out of the line that `stays` does not name, because one that may not start
+    /// now would keep room for nothing.
+    pub(super) fn leave(&mut self, stays: impl Fn(&JobId) -> bool) -> Result<(), String> {
+        let Some(turns) = &self.turns else {
+            return Ok(());
+        };
+        let gone: Vec<JobId> = self.line.keys().filter(|id| !stays(id)).cloned().collect();
+        for id in gone {
+            if let Some(run) = self.line.remove(&id) {
+                turns.no_suite(run.as_str())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The threads that the run's work uses now, none before its memory is known. With `slots`,
+    /// the run has that many from now on, and more can be in use until enough work ended.
+    pub(super) fn width(&self, slots: Option<u32>) -> Result<u32, String> {
+        let turns = self.turns.as_ref();
+        turns.map_or(Ok(0), |turns| turns.width(slots))
     }
 
     /// The worker whose run is `run` starts next, for a target that may build, as number `place` of
@@ -65,13 +104,6 @@ impl Suites {
             self.lost = turns.refusal()?;
         }
         Ok(self.lost.is_some())
-    }
-
-    /// The run of the worker whose build runs now, and its compiler jobs; none before the run's
-    /// memory is known. With `most`, a later build starts with no more jobs than that.
-    pub(super) fn building(&self, most: Option<u32>) -> Result<Option<(String, u32)>, String> {
-        let turns = self.turns.as_ref();
-        turns.map_or(Ok(None), |turns| turns.building(most))
     }
 
     /// The run's table, for a worker's start to look at it once more just before it begins.
@@ -98,6 +130,14 @@ impl Suites {
     }
 }
 
+/// The slots a suite holds on `threads` threads: one for each, but no more than a pool of `planned`
+/// processes has workers, because its controller only waits for them.
+pub(super) fn slots(threads: u32, planned: Option<u32>) -> u32 {
+    planned
+        .map_or(threads, |count| threads.min(count.saturating_sub(1)))
+        .max(1)
+}
+
 /// How many processes a suite starts on `threads` threads. A batch of a range has its count,
 /// `planned`, in the run's plan, and a `fixed` batch counts its controller among its threads.
 /// Workers a database broker serves have a `controller` beside them, one worker too. Any other
@@ -112,13 +152,23 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
+    fn suite(place: u32, processes: u32, each: u64) -> Suite {
+        Suite {
+            place,
+            slots: processes,
+            processes,
+            each,
+            passes: false,
+        }
+    }
+
     fn opened(memory: u64) -> (tempfile::TempDir, Suites, Turns) {
         let dir = tempfile::tempdir().expect("a folder");
         let run = Claimed::claim(&dir.path().join("run")).expect("the run's folder");
         let allowance = Allowance { memory, most: None };
         let mut suites = Suites::default();
-        suites.open(&run, allowance).expect("the run's table");
-        let worker = Turns::open(&run, allowance).expect("a worker's view of it");
+        suites.open(&run, allowance, 8).expect("the run's table");
+        let worker = Turns::open(&run, allowance, 8).expect("a worker's view of it");
         (dir, suites, worker)
     }
 
@@ -141,24 +191,65 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_holds_a_slot_for_each_worker_that_memory_funds() {
+        for (threads, planned, slots) in [
+            (4, None, 4),
+            (4, Some(3), 2),
+            (4, Some(5), 4),
+            (2, Some(5), 2),
+            (4, Some(1), 1),
+        ] {
+            assert_eq!(
+                super::slots(threads, planned),
+                slots,
+                "{threads} {planned:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_suite_holds_its_memory_until_its_processes_are_gone() {
         let (_dir, mut suites, _) = opened(4 * GIB);
-        assert_eq!(suites.begin("a", 3, GIB), Ok(true));
-        assert_eq!(suites.begin("b", 2, GIB), Ok(false));
-        assert_eq!(suites.begin("unsized", 2, 0), Ok(true));
+        assert_eq!(suites.begin("a", suite(1, 3, GIB)), Ok(true));
+        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(false));
+        assert_eq!(
+            suites.begin("unsized", suite(3, 2, 0)),
+            Ok(false),
+            "b first"
+        );
         suites.end("a", None).expect("it ended");
-        assert_eq!(suites.begin("b", 2, GIB), Ok(true));
+        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(true));
+        assert_eq!(suites.begin("unsized", suite(3, 2, 0)), Ok(true));
+    }
+
+    /// A suite keeps its name while it waits, and one that may not start now keeps no room.
+    #[test]
+    fn a_suite_waits_under_one_name_until_it_leaves() {
+        let (_dir, mut suites, _) = opened(4 * GIB);
+        let (first, second) = (JobId::Target("a".into()), JobId::Target("b".into()));
+        assert_eq!(suites.begin("holder", suite(1, 3, GIB)), Ok(true));
+        assert_eq!(suites.start(&first, suite(2, 2, GIB)), Ok(None));
+        let name = suites.line[&first].clone();
+        assert_eq!(suites.start(&first, suite(2, 2, GIB)), Ok(None));
+        assert_eq!(suites.line[&first], name);
+        assert_eq!(suites.start(&second, suite(3, 1, GIB)), Ok(None), "a first");
+        suites.leave(|id| *id == second).expect("written");
+        let started = suites.start(&second, suite(3, 1, GIB)).expect("an answer");
+        assert!(started.is_some(), "nobody waits before it");
+        assert!(suites.line.is_empty());
     }
 
     /// Nobody would ever free the lost memory, so whoever waits for it stops with the reason.
     #[test]
     fn after_a_target_that_is_not_shown_gone_nothing_of_the_run_starts() {
         let (_dir, mut suites, worker) = opened(4 * GIB);
-        assert_eq!(suites.begin("a", 1, GIB), Ok(true));
+        assert_eq!(suites.begin("a", suite(1, 1, GIB)), Ok(true));
         suites.end("a", Some("no proof")).expect("it is noted");
-        assert_eq!(suites.begin("b", 1, GIB), Ok(false));
-        assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
-        let why = worker.suite("c", 1, GIB).expect_err("another worker stops");
+        assert_eq!(suites.begin("b", suite(2, 1, GIB)), Ok(false));
+        assert_eq!(suites.begin("unsized", suite(3, 1, 0)), Ok(false));
+        let why = worker
+            .suite("c", suite(4, 1, GIB))
+            .expect_err("another worker stops");
         assert!(why.contains("no proof"), "{why}");
     }
 
@@ -173,6 +264,6 @@ mod tests {
             .expect("written");
         assert_eq!(suites.closed(), Ok(true));
         assert_eq!(suites.refusal(), Some("the memory of `a` stays charged"));
-        assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
+        assert_eq!(suites.begin("unsized", suite(3, 1, 0)), Ok(false));
     }
 }

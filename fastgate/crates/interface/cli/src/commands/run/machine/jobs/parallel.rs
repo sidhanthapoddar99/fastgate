@@ -20,12 +20,13 @@ use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
+use fastgate_lang_rust::builds::turn::Suite;
 use fastgate_run::machine::Allowance;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
-use fastgate_workspace::config::{JobId, RunKind};
+use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -94,6 +95,9 @@ struct Batch {
     services: fastgate_run::session::RunServices,
     /// Current funded width. Only the dispatch thread changes it.
     width: u32,
+    /// The most threads the run may get while it runs. A Rust worker lives through such a change, so
+    /// it is told this number, and the table of the run's slots holds it to the width at any moment.
+    most: u32,
     peak_width: u32,
     capacity_changed: bool,
     graph: Graph<RunId>,
@@ -101,9 +105,9 @@ struct Batch {
     /// What the shared steps' worker said.
     steps_said: reports::Said,
     prepared: Option<fastgate_run::session::Prepared>,
-    /// The threads the shared steps hold while they run. Only the leaves that need no step start
-    /// until they end.
-    preparing: Option<u32>,
+    /// The threads the shared steps hold while they run, and the run of their worker. Only the
+    /// leaves that need no step start until they end.
+    preparing: Option<(u32, RunId)>,
     /// The shared steps ended and no leaf that needs them has started yet, so those that start
     /// next waited for the run's setup.
     after_steps: bool,
@@ -111,20 +115,15 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
-    /// The memory of the run's suites beside its Rust builds.
+    /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
-    /// The threads no target holds, for its Rust targets.
-    spare: super::spare::Spare,
-    /// The lock that lets finished Rust targets stay to lend their slots, held while no leaf that
-    /// could start waits for threads.
-    lending: Option<fastgate_lang_rust::runner::Lending>,
+    /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
+    places: BTreeMap<JobId, u32>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
     trace_stages: usize,
     spans: BTreeMap<JobId, JobSpan>,
-    /// How many workers the run started, one started again included, so each has a place of its own.
-    started: u32,
     interrupted: bool,
     /// Workers proved to have executed when asked to stop. A submission
     /// alone cannot prove whether a worker reached exec before the interrupt.
@@ -154,10 +153,6 @@ struct Batch {
     times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
 }
 
-pub(in super::super) fn borrows_slots(kind: &RunKind) -> bool {
-    matches!(kind, RunKind::Rust(_))
-}
-
 enum WorkerEvent {
     Capacity,
     Command(JobId, locks::Probe),
@@ -167,6 +162,45 @@ enum WorkerEvent {
     Finished(JobId, RunId, Settled, Option<String>),
     /// The shared steps ended.
     Prepared(Box<retry::Done>),
+}
+
+/// The threads of a run of `width` that it has until its work ends, when it was `granted` so many. A
+/// run that `borrows` can lose what it got beyond its grant before a worker looks, and the worker
+/// takes no job for more than its run has.
+fn kept(width: u32, granted: u32, borrows: bool) -> u32 {
+    let most = if borrows { granted } else { u32::MAX };
+    width.min(most).max(1)
+}
+
+/// The threads that a suite is told of the `threads` it would get, when it holds `slots` of the run's.
+/// A pool of few workers holds fewer slots than it has threads. The queue may charge the run for no
+/// more than it has [`kept`] and what is held, so of the rest the suite is told what is kept.
+fn told(threads: u32, slots: u32, kept: u32) -> u32 {
+    threads.min(kept).max(slots)
+}
+
+/// The part of the run's `threads` for the cases of each of `targets` Rust targets. A case may call
+/// Cargo itself, and those of every target may do so at once.
+fn part(threads: u32, targets: usize) -> u32 {
+    (threads / u32::try_from(targets).unwrap_or(u32::MAX).max(1)).max(1)
+}
+
+#[cfg(test)]
+#[test]
+fn a_target_is_told_no_thread_that_its_run_can_lose() {
+    assert_eq!(kept(8, 6, true), 6, "two of the eight are borrowed");
+    assert_eq!(kept(3, 6, true), 3, "the run gave three back");
+    assert_eq!(kept(0, 6, true), 1);
+    assert_eq!(kept(8, 1, false), 8, "what a run grows by stays its own");
+}
+
+#[cfg(test)]
+#[test]
+fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
+    assert_eq!(told(12, 2, 8), 8, "a pool of two workers");
+    assert_eq!(told(12, 10, 8), 10, "the run stays charged for ten");
+    assert_eq!(told(12, 12, 8), 12, "a suite of a slot a thread");
+    assert_eq!(told(6, 2, 8), 6, "within what the run keeps");
 }
 
 impl Driver<'_, '_> {
@@ -179,6 +213,7 @@ impl Driver<'_, '_> {
         let mut batch = Batch {
             services: Default::default(),
             width: self.width,
+            most: self.width,
             peak_width: self.width,
             capacity_changed: true,
             graph,
@@ -190,14 +225,12 @@ impl Driver<'_, '_> {
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             suites: Default::default(),
-            spare: super::spare::Spare::new(dir.clone()),
-            lending: None,
+            places: BTreeMap::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
-            started: 0,
             interrupted: false,
             stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
@@ -222,21 +255,17 @@ impl Driver<'_, '_> {
                 .graph
                 .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
         }
-        let config = &self.work.loaded.config;
-        if batch
-            .graph
-            .nodes()
-            .any(|id| borrows_slots(&config.runs[id.run_name()].kind))
-        {
-            batch.lending = fastgate_lang_rust::runner::Lending::make(&dir);
-        }
+        batch.places = batch.graph.nodes().cloned().zip(1..).collect();
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let (plan, selection) = (self.ctx.run_worker.as_ref(), self.work.selection);
         let copies = super::super::shared_copies(self.lease, plan, self.work.loaded, selection);
         let allowance = super::super::allowance(self.lease, &batch.builds, copies);
         batch.allowance = Some(allowance);
-        batch.suites.open(&dir, allowance).map_err(fault)?;
+        batch
+            .suites
+            .open(&dir, allowance, batch.width)
+            .map_err(fault)?;
         let driven = self.drive(&mut batch, &dir, steps);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
@@ -324,11 +353,14 @@ impl Driver<'_, '_> {
         let abort = AtomicBool::new(false);
         let (send, receive) = mpsc::channel();
         let mut charge = charge::Charge::new(self, batch, send.clone());
+        batch.most = charge.most(batch.width);
         let result = thread::scope(|scope| {
             let result = (|| {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
                     let job = self.steps_job(&steps, width, (logs, batch))?;
+                    let run = job.run.clone();
+                    self.fund_steps(batch, run.as_str(), width)?;
                     let check = self.check_steps(batch);
                     let (send, abort) = (send.clone(), &abort);
                     thread::Builder::new()
@@ -361,7 +393,7 @@ impl Driver<'_, '_> {
                             let _ = send.send(WorkerEvent::Prepared(Box::new(done)));
                         })
                         .map_err(output_fault)?;
-                    batch.preparing = Some(width);
+                    batch.preparing = Some((width, run));
                 }
                 loop {
                     for event in receive.try_iter() {
@@ -379,7 +411,6 @@ impl Driver<'_, '_> {
                             .is_none()
                     {
                         charge.update(self, batch)?;
-                        self.recall_spare(batch);
                         self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
                             let send = send.clone();
                             let abort = &abort;
@@ -426,14 +457,8 @@ impl Driver<'_, '_> {
                             Ok(())
                         })?;
                     } else {
+                        batch.suites.leave(|_| false).map_err(fault)?;
                         charge.drain(self, batch);
-                    }
-                    self.lend_spare(batch);
-                    // A leaf that could start but did not fit takes the width of the finished
-                    // targets that stay only to lend their slots.
-                    let waiting = self.waiting(batch);
-                    if let Some(lending) = &mut batch.lending {
-                        lending.set(waiting);
                     }
                     if Instant::now() >= next_sample {
                         let probes = batch.active.keys().filter_map(|id| {
@@ -504,6 +529,7 @@ impl Driver<'_, '_> {
         ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let config = &self.work.loaded.config;
+        let rust_part = self.rust_part(batch);
         let allowance = batch.allowance;
         let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
         // Memory that may still be in use is never given out again, so no target starts, a Rust
@@ -512,25 +538,8 @@ impl Driver<'_, '_> {
             return Ok(());
         }
         let mut ready = self.widths(batch);
-        let runs: BTreeMap<JobId, RunId> = ready
-            .keys()
-            .map(|id| (id.clone(), RunId::generate()))
-            .collect();
-        let mut waits = Vec::new();
-        for (id, threads) in &ready {
-            let run = &config.runs[id.run_name()];
-            // A Rust target takes the memory of its build and of each case itself.
-            if borrows_slots(&run.kind) {
-                continue;
-            }
-            let processes = self.processes(id.run_name(), *threads);
-            let each = crate::languages::case_bytes(run);
-            let begun = batch.suites.begin(runs[id].as_str(), processes, each);
-            if !begun.map_err(fault)? {
-                waits.push(id.clone());
-            }
-        }
-        ready.retain(|id, _| !waits.contains(id));
+        let runs = self.fund(batch, &ready)?;
+        ready.retain(|id, _| runs.contains_key(id));
         // A refusal written while the wave took its memory stops the whole wave, and what it took
         // goes back: no leaf of it starts, a Rust one included.
         if batch.suites.closed().map_err(fault)? {
@@ -612,10 +621,11 @@ impl Driver<'_, '_> {
                     )?)?,
                     run: runs[id].clone(),
                     threads,
-                    build: borrows_slots(&config.runs[id.run_name()].kind).then_some(
+                    build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
-                            threads: batch.width,
-                            place: batch.started,
+                            threads: batch.most,
+                            part: rust_part,
+                            place: batch.places[id],
                         },
                     ),
                     builds: batch.builds.clone(),
@@ -636,7 +646,7 @@ impl Driver<'_, '_> {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;
                 }
-                let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
+                let funded = share(TargetShare::Ready, ShareMove::Fund(self.slots(id, threads)))?;
                 batch.shares.insert(id.clone(), funded.clone());
                 let launched = launch(id.clone(), job, demand, batch.suites.table());
                 let step = match launched {
@@ -648,7 +658,6 @@ impl Driver<'_, '_> {
                 };
                 batch.shares.insert(id.clone(), share(funded, step)?);
                 launched?;
-                batch.started += 1;
                 batch.active.insert(id.clone(), run.clone());
                 batch.spans.insert(
                     id.clone(),
@@ -672,27 +681,78 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Lends the spare threads to the Rust targets that run while no ready target could start on
-    /// the run's free width, as one that needs more threads than are free cannot. It lends no
-    /// more slots than the cases the run's memory funds.
-    fn lend_spare(&self, batch: &mut Batch) {
-        let can_borrow =
-            |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
-        if !batch.active.keys().any(can_borrow) || self.startable(batch) {
-            return;
+    /// The run of each leaf in `ready` that may start now: every Rust one, whose builds and cases
+    /// take their room themselves, and each suite whose slots and memory are free. The others wait
+    /// in the run's line.
+    fn fund(
+        &self,
+        batch: &mut Batch,
+        ready: &BTreeMap<JobId, u32>,
+    ) -> Result<BTreeMap<JobId, RunId>, Failure> {
+        let config = &self.work.loaded.config;
+        batch
+            .suites
+            .leave(|id| ready.contains_key(id))
+            .map_err(fault)?;
+        let window = std::cell::OnceCell::new();
+        let mut runs = BTreeMap::new();
+        // In the run's order, so of two that fit only one at a time the first gets the room.
+        let mut order: Vec<_> = ready.iter().collect();
+        order.sort_by_key(|(id, _)| batch.places[*id]);
+        for (id, threads) in order {
+            let run = &config.runs[id.run_name()];
+            if self.is_rust(id) {
+                runs.insert(id.clone(), RunId::generate());
+                continue;
+            }
+            let suite = Suite {
+                place: batch.places[id],
+                slots: self.slots(id, *threads),
+                processes: self.processes(id.run_name(), *threads),
+                each: crate::languages::case_bytes(run),
+                passes: order::passes(batch, id, &window),
+            };
+            if let Some(run) = batch.suites.start(id, suite).map_err(fault)? {
+                runs.insert(id.clone(), run);
+            }
         }
-        let case = fastgate_lang_rust::jobs::CASE_BYTES;
-        let cases = batch
-            .allowance
-            .map_or(0, |all| all.width(batch.width, case));
-        batch.lend_unclaimed(cases);
+        Ok(runs)
+    }
+
+    /// The slots the leaf `id` holds while it runs on `threads` threads: none for a Rust target.
+    fn slots(&self, id: &JobId, threads: u32) -> u32 {
+        let name = id.run_name();
+        if self.is_rust(id) {
+            return 0;
+        }
+        super::suites::slots(threads, self.planned(name, threads))
+    }
+
+    fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
+        self.ctx.run_worker.as_ref().and_then(|p| p.databases())
+    }
+
+    /// The copies of the pool `name`, its controller's included, when the run planned them.
+    fn copies(&self, name: &str) -> Option<u32> {
+        self.databases()?.copies.get(name).copied()
+    }
+
+    /// The processes of the pool `name` on `threads` threads, its controller included, as far as
+    /// the run's memory funds them: one for each copy, or the workers the run serves databases to.
+    fn planned(&self, name: &str, threads: u32) -> Option<u32> {
+        let kind = &self.work.loaded.config.runs[name].kind;
+        let served = || {
+            kind.suite().filter(|suite| suite.runs_controller())?;
+            let most = self.databases()?.served;
+            (most > 0).then(|| threads.min(most) + 1)
+        };
+        self.copies(name).or_else(served)
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
     fn processes(&self, name: &str, threads: u32) -> u32 {
         let loaded = self.work.loaded;
-        let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
-        let planned = plan.and_then(|work| work.copies.get(name)).copied();
+        let planned = self.planned(name, threads);
         let run = &loaded.config.runs[name];
         let fixed = loaded.copy_width(run) > 1;
         let controller = run
@@ -702,42 +762,14 @@ impl Driver<'_, '_> {
         super::suites::processes(threads, planned, fixed, controller)
     }
 
-    /// Takes the lent spare threads back once a ready target could start on the run's free width.
-    /// A case still running on a slot taken back holds its thread until it ends, so the target
-    /// starts only on threads nothing runs on.
-    fn recall_spare(&self, batch: &mut Batch) {
-        if batch.spare.lends() && self.startable(batch) {
-            batch.spare.recall();
-        }
-    }
-
-    /// Whether a ready target could start on the threads the run's targets leave free, counting
-    /// what the spare lent, and the cases still on slots it took back, as free.
-    fn startable(&self, batch: &Batch) -> bool {
-        !self.widths_over(batch, &batch.claimed()).is_empty()
-    }
-
-    /// Whether a ready leaf that may start now waits for threads: one that needs no step, or any
-    /// once the shared steps ended.
-    fn waiting(&self, batch: &Batch) -> bool {
-        let config = &self.work.loaded.config;
-        batch.graph.nodes().any(|id| {
-            batch.graph.state(id) == Some(State::Ready)
-                && !prepare::waits_for_steps(config, batch, id)
-        })
-    }
-
     fn parallel_for(&self, batch: &Batch) -> bool {
         self.parallel && !batch.prepared.as_ref().is_some_and(|p| p.serial())
     }
 
+    /// The ready leaves that may start now, and each one's width. The suites and the shared steps
+    /// divide the run's threads. A Rust target takes no part in that: it starts at once, is told how
+    /// many cases it may run at once, and each of them takes a slot of its own.
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
-        self.widths_over(batch, &batch.held())
-    }
-
-    /// The ready leaves that start now, and each one's width, when `active` holds the widths that
-    /// are not free.
-    fn widths_over(&self, batch: &Batch, active: &[u32]) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
         let allowed = batch.services.ready();
@@ -751,66 +783,118 @@ impl Driver<'_, '_> {
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
+        let (active, parallel) = (batch.held(), self.parallel_for(batch));
+        let is_rust = |id: &&JobId| self.is_rust(id);
+        if !parallel && ready.peek().is_some_and(is_rust) {
+            let first = ready.next().filter(|_| active.is_empty());
+            return self.rust_widths(batch, first.into_iter());
+        }
+        let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
-        let backfill = |id: &JobId, first: Option<&JobId>| {
-            !matches!(
-                self.work.loaded.config.runs[id.run_name()].kind,
-                RunKind::Rust(_)
-            ) && order::backfill(batch, id, first, &window)
-        };
-        let ready = ready.map(|id| {
+        let backfill =
+            |id: &JobId, first: Option<&JobId>| order::backfill(batch, id, first, &window);
+        let suites = suites.into_iter().map(|id| {
             let name = id.run_name();
             let kind = &self.work.loaded.config.runs[name].kind;
             (
                 id.clone(),
                 kind,
                 order::service_share(self.work.loaded, &batch.times, id),
-                self.ctx
-                    .run_worker
-                    .as_ref()
-                    .and_then(|p| p.databases())
-                    .and_then(|work| work.copies.get(name))
-                    .map_or_else(
-                        || self.work.loaded.copy_width(&config.runs[name]),
-                        |count| count - 1,
-                    ),
+                self.copies(name).map_or_else(
+                    || self.work.loaded.copy_width(&config.runs[name]),
+                    |count| count - 1,
+                ),
             )
         });
-        let parallel = self.parallel_for(batch);
-        fastgate_run::width::split(batch.width, active, parallel, ready, backfill)
+        let mut widths =
+            fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
+        let kept = self.kept(batch);
+        for (id, threads) in &mut widths {
+            *threads = told(*threads, self.slots(id, *threads), kept);
+        }
+        widths.extend(self.rust_widths(batch, rust));
+        widths
+    }
+
+    fn is_rust(&self, id: &JobId) -> bool {
+        super::super::is_rust(&self.work.loaded.config.runs[id.run_name()].kind)
+    }
+
+    /// The threads that a target which starts now can count on.
+    fn kept(&self, batch: &Batch) -> u32 {
+        let borrows = self.limits.lends && self.lease.may_borrow();
+        kept(batch.width, self.lease.threads(), borrows)
+    }
+
+    /// The Rust targets of `ready` that start now, and the threads each names to its tests. How
+    /// many cases run at once is the table's to say. Each worker takes memory before its first build,
+    /// so there are never more of them than the run has threads.
+    fn rust_widths<'i>(
+        &self,
+        batch: &Batch,
+        ready: impl Iterator<Item = &'i JobId>,
+    ) -> BTreeMap<JobId, u32> {
+        let running = batch.active.keys().filter(|id| self.is_rust(id)).count();
+        let kept = self.kept(batch);
+        let named = |id: &JobId| {
+            let kind = &self.work.loaded.config.runs[id.run_name()].kind;
+            (id.clone(), fastgate_run::width::leaf_width(kind).min(kept))
+        };
+        let more = (batch.width as usize).saturating_sub(running);
+        ready.take(more).map(named).collect()
+    }
+
+    /// The [`part`] of a Rust target that starts now, beside those that run or still wait.
+    fn rust_part(&self, batch: &Batch) -> u32 {
+        let left = |id: &&JobId| {
+            let state = batch.graph.state(id);
+            self.is_rust(id) && matches!(state, Some(State::Ready | State::Submitted))
+        };
+        let targets = match self.parallel_for(batch) {
+            true => batch.graph.nodes().filter(left).count(),
+            false => 1,
+        };
+        part(self.kept(batch), targets)
+    }
+
+    /// Keeps what the shared steps made, for the leaves that need them, and gives back their slots.
+    fn steps_ended(&self, batch: &mut Batch, done: retry::Done) -> Result<(), Failure> {
+        let steps = batch.preparing.take();
+        // An error leaves their slots held, because their processes may live on.
+        let ((mut prepared, reports, said), revisions) = done?;
+        if let Some((_, run)) = steps {
+            batch.suites.end(run.as_str(), None).map_err(fault)?;
+        }
+        if let Some(note) = &mut prepared.seal.change
+            && !batch.spans.is_empty()
+        {
+            let mask =
+                fastgate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
+            fastgate_run::verdict_cache::preparation_note::overlap(
+                note,
+                batch.spans.keys().map(JobId::run_name),
+                &mask,
+                "during preparation",
+            );
+        }
+        for (name, row) in &revisions {
+            if let Ok(row) = row {
+                batch.snapshots.insert(name.clone(), row.snapshot.clone());
+            }
+        }
+        batch.baseline = revisions;
+        batch.steps.extend(reports);
+        batch.steps_said = said;
+        batch.prepared = Some(prepared);
+        batch.after_steps = true;
+        Ok(())
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
-            WorkerEvent::Prepared(done) => {
-                batch.preparing = None;
-                let ((mut prepared, reports, said), revisions) = (*done)?;
-                if let Some(note) = &mut prepared.seal.change
-                    && !batch.spans.is_empty()
-                {
-                    let mask = fastgate_run::session::run_redactor(
-                        &self.work.loaded.config,
-                        self.work.filter,
-                    );
-                    fastgate_run::verdict_cache::preparation_note::overlap(
-                        note,
-                        batch.spans.keys().map(JobId::run_name),
-                        &mask,
-                        "during preparation",
-                    );
-                }
-                for (name, row) in &revisions {
-                    if let Ok(row) = row {
-                        batch.snapshots.insert(name.clone(), row.snapshot.clone());
-                    }
-                }
-                batch.baseline = revisions;
-                batch.steps.extend(reports);
-                batch.steps_said = said;
-                batch.prepared = Some(prepared);
-                batch.after_steps = true;
-            }
+            WorkerEvent::Prepared(done) => self.steps_ended(batch, *done)?,
             WorkerEvent::Stopping(id) => {
                 batch.stopping.insert(id);
             }
@@ -896,45 +980,12 @@ fn ready_targets(batch: &Batch) -> Vec<String> {
 }
 
 impl Batch {
-    /// The threads no target may start on: those that targets hold, and those on which a case still
-    /// runs though the worker that held them was killed.
+    /// The widths the run's targets and its shared steps hold. A Rust target holds none, because
+    /// each of its cases takes a slot of its own.
     fn held(&self) -> Vec<u32> {
-        let orphaned = Some(self.spare.orphaned()).filter(|threads| *threads > 0);
-        let mut held = self.claimed();
-        held.extend(orphaned);
-        held
-    }
-
-    /// The threads the run's work uses now: what its targets hold, the slots lent of the rest, and
-    /// what a build takes beyond the share of its own target. With `most`, a build that has not
-    /// started yet gets no more compiler jobs than that.
-    fn in_use(&self, most: Option<u32>) -> Result<u32, Failure> {
-        Ok(self.used(self.suites.building(most).map_err(fault)?))
-    }
-
-    /// The same while the worker of that run builds with that many compiler jobs.
-    fn used(&self, building: Option<(String, u32)>) -> u32 {
-        let held = self.held().into_iter().fold(0, u32::saturating_add);
-        let beyond = building.map_or(0, |(member, jobs)| {
-            let mut runs = self.active.iter();
-            let own = runs.find(|(_, run)| run.as_str() == member);
-            let share = own.and_then(|(id, _)| self.shares.get(id)?.held());
-            jobs.saturating_sub(share.unwrap_or(0))
-        });
-        let lent = self.spare.threads();
-        held.saturating_add(lent).saturating_add(beyond)
-    }
-
-    /// Lends the threads that neither a target nor the shared steps hold, so the run has at most
-    /// `cases` slots in all.
-    fn lend_unclaimed(&mut self, cases: u32) {
-        self.spare.lend(cases, self.claimed());
-    }
-
-    /// The widths the run's targets and its shared steps hold, without the spare's slots.
-    fn claimed(&self) -> Vec<u32> {
         let held = self.shares.values().filter_map(TargetShare::held);
-        held.chain(self.preparing).collect()
+        let steps = self.preparing.as_ref().map(|(width, _)| *width);
+        held.chain(steps).collect()
     }
 
     /// Moves a finished leaf's share to exited, then returns its width when its processes are

@@ -76,7 +76,11 @@ impl Language for Rust<'_> {
     }
 
     fn limit_env(&self, share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, String>) {
-        jobs::limit(share, queue_job, env);
+        let part = self
+            .funding
+            .as_ref()
+            .map_or(u32::MAX, |funding| funding.part);
+        jobs::limit(share, queue_job, part, env);
     }
 
     fn is_doc(&self, id: &CaseId) -> bool {

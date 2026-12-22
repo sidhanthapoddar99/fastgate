@@ -10,7 +10,7 @@ mod offer;
 pub use lend::Use;
 
 use super::Lease;
-use crate::store::{LaunchRecord, Stage};
+use crate::store::{Admission, LaunchRecord, Stage};
 use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use fastgate_schedule::model;
@@ -50,11 +50,10 @@ impl Lease {
         more_memory: bool,
         wake: impl Fn() + Send + 'static,
     ) -> Option<CapacityEvents> {
-        let memory = match more_memory && self.raises() {
-            true => u64::MAX,
-            false => self.runner_memory(),
+        let ceiling = match more_memory {
+            true => self.width_ceiling(),
+            false => self.width_limit(),
         };
-        let ceiling = self.record.width_limit(memory);
         if ceiling <= self.threads() {
             return None;
         }
@@ -65,6 +64,15 @@ impl Lease {
             *lock(&events.limit) = Limit::Fixed;
         }
         Some(events)
+    }
+
+    /// The most threads the run may get while it runs. Where its memory grows with them, only its ask
+    /// limits them.
+    pub fn width_ceiling(&self) -> u32 {
+        match self.raises() {
+            true => self.record.width_limit(u64::MAX),
+            false => self.width_limit(),
+        }
     }
 
     /// Whether the run may have threads of the reserve, on a machine that lends them.
@@ -80,6 +88,16 @@ impl Lease {
                 .store
                 .registered_launch(&self.registration())
                 .is_ok_and(|record| record.raises())
+    }
+
+    /// The queue's lock, for a look that nobody needs any more once `runs` says that the work ended.
+    fn admission_while(&self, runs: &dyn Fn() -> bool) -> Result<Admission> {
+        let check = || match runs() {
+            true => Ok(()),
+            false => Err(crate::store::unknown(self.run(), "its work has ended")),
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        self.store.admission_until_checked(end, &check)
     }
 
     /// What the launch record says of a run that has `width` threads now.
@@ -204,12 +222,7 @@ impl CapacityEvents {
         }
         self.ask_again(lease);
         let store = &lease.store;
-        let check = || match runs() {
-            true => Ok(()),
-            false => Err(crate::store::unknown(lease.run(), "its work has ended")),
-        };
-        let end = Instant::now() + Duration::from_secs(10);
-        let admission = store.admission_until_checked(end, &check)?;
+        let admission = lease.admission_while(runs)?;
         let registration = lease.registration();
         let mut record = store.registered_launch(&registration)?;
         if record.registered != Some(registration.seq)

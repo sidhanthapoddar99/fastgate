@@ -83,8 +83,6 @@ pub struct RunCtx<'a> {
     /// Whether a shared build record should carry the builder's compiler version answer.
     pub builder_compiler: BuilderCompiler<'a>,
     pub(crate) probes: Option<crate::verdict_cache::Probes<'a>>,
-    /// Work the runner leaves for after the target's report is made.
-    pub afterwards: &'a Afterwards,
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
     /// pass of the target.
     pub programs: Option<&'a Programs>,
@@ -132,37 +130,6 @@ impl Programs {
     /// target's. A draw that cannot be made checks.
     pub fn draw(&self) -> bool {
         self.sample.sample().unwrap_or(true)
-    }
-}
-
-/// Work a runner leaves for after its target's report is made, because it is not the target's
-/// own: such as lending the target's idle test slots to the run's other targets until they need
-/// them no more. Its time is never the target's, so the report's wall and waiting leave it out.
-/// The work runs once, in the order it was left, with a way to note lines in the target's log.
-#[derive(Default)]
-pub struct Afterwards(std::sync::Mutex<Vec<After>>);
-
-type After = Box<dyn FnOnce(&dyn Fn(&str)) + Send>;
-
-impl Afterwards {
-    /// Leaves `work` for after the target's report.
-    pub fn defer(&self, work: impl FnOnce(&dyn Fn(&str)) + Send + 'static) {
-        self.work().push(Box::new(work));
-    }
-
-    /// Runs every piece of work left so far, each once. A runner that starts again on the same
-    /// target runs what an earlier pass left first, so the two never overlap.
-    pub fn run(&self, note: &dyn Fn(&str)) {
-        let work = std::mem::take(&mut *self.work());
-        for work in work {
-            work(note);
-        }
-    }
-
-    fn work(&self) -> std::sync::MutexGuard<'_, Vec<After>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

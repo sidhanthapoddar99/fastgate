@@ -74,6 +74,9 @@ pub(crate) struct DatabaseWork {
     /// The complete private batches funded by the root grant, by test leaf.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub copies: std::collections::BTreeMap<String, u32>,
+    /// The most workers that the memory funds in a pool whose databases the run serves.
+    #[serde(default)]
+    pub served: u32,
     pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,
@@ -264,10 +267,12 @@ pub(crate) enum LogDirectory {
 /// A Rust target's place among the run's builds, which go one at a time, each on all its threads.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(crate) struct BuildShare {
-    /// The threads of the whole run.
+    /// The most threads the whole run may get. The table of its slots says how many it has now.
     pub threads: u32,
-    /// How many targets the run started before this one. Of the builds that wait, the first
-    /// started goes next, and the coordinator starts the longest target first.
+    /// The target's part of the run's threads, which each of its cases is told it may use.
+    pub part: u32,
+    /// The target's place in the run's order, which has the longest target first. Of the builds that
+    /// wait, the first goes next.
     pub place: u32,
 }
 
@@ -277,7 +282,10 @@ impl TargetJob {
         self.build.map(|build| fastgate_lang_rust::jobs::Funding {
             member: self.run.as_str().to_owned(),
             width: build.threads,
+            part: build.part,
             place: build.place,
+            // A target that is alone in its run needs no coordinator, and so no worker.
+            alone: false,
             allowance: Some(self.allowance),
         })
     }

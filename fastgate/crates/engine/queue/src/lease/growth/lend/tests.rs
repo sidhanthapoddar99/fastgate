@@ -260,6 +260,53 @@ fn a_run_that_could_not_settle_keeps_its_charge() {
     assert_eq!(lone.charged(), 16);
 }
 
+/// The work gets more threads only once the ledger is charged for them. Here the record cannot be
+/// written, so another run may take the threads that this one was about to borrow.
+#[test]
+fn a_loan_that_could_not_be_charged_gives_the_work_no_thread() {
+    let lone = Lone::new();
+    let record = lone.store.launch_path(lone.lease.run());
+    let aside = lone.store.dir("").join("aside");
+    let slots = std::cell::Cell::new(12);
+    let now = Use {
+        width: 12,
+        wanted: 64,
+    };
+    let next = lone.events.adjust(&lone.lease, now, |next| {
+        slots.set(next);
+        std::fs::rename(&record, &aside).expect("moved away");
+        std::fs::create_dir(&record).expect("no file can take its place");
+        Ok::<_, Box<Diagnostic>>(12)
+    });
+    assert!(next.is_err(), "it was not written");
+    assert_eq!(slots.get(), 12);
+    std::fs::remove_dir(&record).expect("empty");
+    std::fs::rename(&aside, &record).expect("moved back");
+    assert_eq!(lone.charged(), 12);
+    assert_eq!(lone.adjust(12, 12), 16, "the next look borrows");
+}
+
+/// The run keeps its width and its charge, so nothing it still owes counts as given back.
+#[test]
+fn a_look_the_queue_could_not_take_settles_nothing_and_the_next_one_does() {
+    let mut lone = Lone::new();
+    lone.adjust(12, 12);
+    let _waits = lone.waits(&ticket("second", (1, 64), 2));
+    let now = Use {
+        width: 16,
+        wanted: 64,
+    };
+    let known = lone.events.registration.clone();
+    lone.events.registration.seq += 1;
+    let never = |_| -> Result<u32> { panic!("the work settled on a width nobody gave") };
+    let next = lone.events.adjust(&lone.lease, now, never);
+    assert_eq!(next.expect("no fault"), 16);
+    assert_eq!(lone.charged(), 16);
+    lone.events.registration = known;
+    assert_eq!(lone.adjust(16, 3), 6, "the next look settles");
+    assert_eq!(lone.charged(), 6);
+}
+
 #[test]
 fn a_nested_run_and_a_claim_of_names_leave_the_run_alone() {
     let lone = Lone::new();
@@ -372,4 +419,43 @@ fn a_run_that_holds_more_than_its_width_still_borrows() {
     assert!(width < 11, "{width}");
     assert_eq!(lone.charged(), 11);
     assert!(lone.events.borrows());
+}
+
+/// The run's result waits for the thread that looks, so a look that finds the lock taken must not
+/// wait for it when the work has ended. A run below the usual budget asks for the lock twice.
+#[test]
+fn a_look_stops_waiting_for_the_lock_when_the_work_ends() {
+    let lone = Lone::new();
+    let _held = lone.store.admission().expect("the lock");
+    for width in [6, 12] {
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        let runs = || !ended.load(Ordering::Acquire);
+        let never = |_| -> Result<u32> { panic!("the work settled on a width nobody gave") };
+        let now = Use { width, wanted: 64 };
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            let look = scope.spawn(|| lone.events.adjust_while(&lone.lease, now, &runs, never));
+            std::thread::sleep(Duration::from_millis(50));
+            ended.store(true, Ordering::Release);
+            assert_eq!(look.join().expect("no panic").expect("no fault"), width);
+        });
+        assert!(began.elapsed() < Duration::from_secs(8), "it waited on");
+    }
+}
+
+/// A run whose record is lost may have borrowed, but only on a machine that lends.
+#[test]
+fn a_stop_counts_as_one_on_a_loan_only_where_the_machine_lends() {
+    let lone = Lone::new();
+    std::fs::remove_file(lone.store.launch_path(lone.lease.run())).expect("the record");
+    assert!(lone.lease.borrowed(), "nobody can tell");
+    for lends in [false, true] {
+        let history = || {
+            let history = lone.store.workload_history("p", "t", model::Class::Suite);
+            history.expect("a history")
+        };
+        let recorded = history().record_runner_stop(&lone.lease, lends);
+        recorded.expect("recorded");
+        assert_eq!(history().stopped_on_loan(), lends);
+    }
 }

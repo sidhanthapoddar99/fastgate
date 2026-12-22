@@ -70,6 +70,8 @@ pub(crate) struct Session {
     recorded: BTreeMap<PathBuf, Timestamp>,
     compiled_msgs: Vec<FirstPartyMessage>,
     pending_build_scripts: Vec<FirstPartyMessage>,
+    /// The start of a line of Cargo's output whose end has not come yet.
+    partial: Vec<u8>,
     pending_reset_units: Vec<UnitLocation>,
     ran_build_script_pkgs: BTreeSet<PathBuf>,
     new_extra_inputs: BTreeSet<PathBuf>,
@@ -82,7 +84,6 @@ pub(crate) struct Session {
     collect_observed: bool,
     observed_refusal: Option<String>,
     clock_rolled_back: bool,
-    early_blocked: bool,
     retried: bool,
 }
 
@@ -97,8 +98,8 @@ impl Session {
         path
     }
 
-    /// Takes the retry lock for a caller that has no build lanes to lend while it waits. A check
-    /// that cannot have it before `deadline` gets an error, because it must not wait for ever.
+    /// Takes the retry lock for a check, which has no target's clock to stop meanwhile. A check that
+    /// cannot have it before `deadline` gets an error, because it must not wait for ever.
     pub(crate) fn take_retry_lock(
         &self,
         deadline: std::time::Instant,
@@ -193,55 +194,52 @@ impl Session {
             || !self.unlocatable.is_empty()
     }
 
-    /// Inspects one Cargo JSON stdout line as it arrives and returns whether the first call may
-    /// forward this line for early test-case streaming.
-    ///
-    /// A fresh test binary is forwarded only when it is trusted and every direct and indirect
-    /// dependency was reported fresh in this call too.
-    pub(crate) fn observe_line(&mut self, line: &[u8]) -> bool {
-        self.outputs.scripts.extend(messages::script_outputs(line));
-        if let Some(msg) = messages::parse_message(line) {
-            self.observe(msg);
+    /// Reads a piece of Cargo's JSON output as it arrives, so a crate is recorded while Cargo still
+    /// builds the ones above it.
+    pub(crate) fn observe_piece(&mut self, piece: &[u8]) {
+        for part in piece.split_inclusive(|byte| *byte == b'\n') {
+            self.partial.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                self.observe_partial();
+            }
         }
-        !self.early_blocked && !self.has_untrusted()
     }
 
-    fn observe(&mut self, msg: FirstPartyMessage) {
-        let FirstPartyMessage::Artifact { fresh, profile, .. } = &msg else {
-            return self.pending_build_scripts.push(msg);
-        };
-        let (fresh, test) = (*fresh, profile.test);
-        if test {
-            self.flush_pending_build_scripts();
-        }
-        if !fresh {
-            self.compiled_msgs.push(msg);
-            return self.record_compiled_eagerly();
-        }
-        let unit_key = self.observe_fresh_artifact(&msg);
-        self.early_blocked |= self.has_untrusted();
-        if !self.early_blocked && test {
-            self.drain_compiled_msgs();
-            self.early_blocked = unit_key.is_some_and(|key| {
-                let (compiled, trusted) = (&mut self.call_compiled, &self.call_trusted);
-                deps::has_compiled_dependency(&key, compiled, trusted, &self.first_party)
-            });
+    /// Reads the line that has come so far, as Cargo ended it or as it ended itself.
+    fn observe_partial(&mut self) {
+        let line = std::mem::take(&mut self.partial);
+        self.observe_line(&line);
+    }
+
+    fn observe_line(&mut self, line: &[u8]) {
+        self.outputs.scripts.extend(messages::script_outputs(line));
+        match messages::parse_message(line) {
+            Some(msg @ FirstPartyMessage::Artifact { fresh: true, .. }) => {
+                self.observe_fresh_artifact(&msg);
+            }
+            Some(msg @ FirstPartyMessage::Artifact { .. }) => {
+                self.compiled_msgs.push(msg);
+                self.record_compiled_eagerly();
+            }
+            Some(msg) => self.pending_build_scripts.push(msg),
+            None => {}
         }
     }
 
     /// Completes per-call message resolution after Cargo exits.
     pub(super) fn finish_call_messages(&mut self) {
+        self.observe_partial();
         self.flush_pending_build_scripts();
         self.drain_compiled_msgs();
     }
 
-    fn observe_fresh_artifact(&mut self, msg: &FirstPartyMessage) -> Option<PathBuf> {
+    fn observe_fresh_artifact(&mut self, msg: &FirstPartyMessage) {
         let units = match self.locate(msg).and_then(|loc| self.possible(loc)) {
             Ok(units) => units,
             Err(why) => {
                 self.unlocatable.push(why.clone());
                 self.flagged_files.insert(why);
-                return None;
+                return;
             }
         };
         let keys: Vec<_> = units.iter().map(|unit| unit.unit_key.clone()).collect();
@@ -260,7 +258,6 @@ impl Session {
                 }
             }
         }
-        keys.into_iter().next()
     }
 
     /// The unit's record, whose start time is kept for the check of the clock.

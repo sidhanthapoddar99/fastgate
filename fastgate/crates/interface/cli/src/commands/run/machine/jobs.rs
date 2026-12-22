@@ -3,13 +3,9 @@
 mod parallel;
 mod reports;
 mod share;
-mod spare;
 mod suites;
 #[cfg(test)]
 mod tests;
-
-pub(super) use parallel::borrows_slots;
-pub(super) use spare::Spare;
 
 use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};

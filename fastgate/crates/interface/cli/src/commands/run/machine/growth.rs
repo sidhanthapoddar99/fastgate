@@ -1,22 +1,19 @@
 //! The threads other runs free, for a run whose one target runs in this process. A run of several
 //! targets has a coordinator that takes them; a run of one starts no second process for it.
 //!
-//! Only a Rust target can use a thread it gets late: its cases run on test slots, and the new
-//! threads are lent as slots of the run. Every other runner reads its width once, as it starts. On a
-//! machine that lends its reserve the run borrows threads in the same way, and gives them back when
-//! another run comes.
+//! Only a Rust target can use a thread it gets late: each of its cases takes a slot of the run's
+//! table, which gets a slot for each new thread. Every other runner reads its width once, as it
+//! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
+//! them back when another run comes.
 
-use super::jobs::{Spare, borrows_slots};
-use super::{Folder, Reserved, Work, is_gate};
-use fastgate_diag::Diagnostic;
+use super::{Failure, Folder, Reserved, Work, fault, is_gate, is_rust};
 use fastgate_lang_rust::builds::turn::Turns;
-use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use fastgate_run::machine::Allowance;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a run looks whether a case has ended that still runs on a thread it took back.
 const GIVES_BACK: Duration = Duration::from_millis(50);
@@ -43,37 +40,39 @@ impl Drop for Ends<'_> {
 }
 
 impl Reserved {
-    /// Runs `targets`, the run's own work in the folder `run`. A run that holds fewer threads than
-    /// its one target could use takes more meanwhile, each time others free some. One that holds
-    /// all it could use starts no thread and watches nothing.
+    /// Runs `targets`, the run's own work in the folder `run`, and tells it the most threads the run
+    /// may get while it runs. A run that holds fewer threads than its one target could use takes
+    /// more meanwhile, each time others free some. One that holds all it could use starts no thread
+    /// and watches nothing.
     pub(in crate::commands::run) fn growing<T>(
         &self,
         work: &Work<'_>,
         run: &Folder,
-        targets: impl FnOnce() -> T,
+        targets: impl FnOnce(u32) -> T,
     ) -> T {
         let Some((allowance, wanted)) = self.may_grow(work) else {
-            return targets();
+            return targets(self.width);
         };
         let (send, receive) = mpsc::channel();
         let wake = send.clone();
         let events = self.lease.capacity_events(&self.limits, true, move || {
             let _ = wake.send(Told::Capacity);
         });
-        // The table is made before the target asks it, so both see the same one.
-        let turns = Turns::open(run, allowance);
-        let (Some(events), Ok(turns)) = (events, turns) else {
-            return targets();
+        // The table opens with the threads the run has now. Without it the target makes its own and
+        // says why that fails.
+        let Some((events, turns)) = events.zip(Turns::open(run, allowance, self.width).ok()) else {
+            return targets(self.width);
         };
         // What was free before the watch began wakes nobody, so the first look needs no event.
         let _ = send.send(Told::Capacity);
+        let most = wanted.min(events.ceiling()).max(self.width);
         let grows = Grows {
             lease: &self.lease,
             events,
             turns,
             allowance,
-            own: self.width,
-            wanted,
+            width: self.width,
+            most,
         };
         let ended = &AtomicBool::new(false);
         std::thread::scope(|scope| {
@@ -81,10 +80,8 @@ impl Reserved {
             // Without a thread for it the run only keeps the width it has.
             let _ = std::thread::Builder::new()
                 .name("fastgate growth".into())
-                .spawn_scoped(scope, move || {
-                    grows.until_ended(&receive, ended, Spare::new(run.clone()));
-                });
-            let out = targets();
+                .spawn_scoped(scope, move || grows.until_ended(&receive, ended));
+            let out = targets(most);
             drop(ends);
             out
         })
@@ -98,91 +95,101 @@ impl Reserved {
         };
         let kind = &work.loaded.config.runs[target].kind;
         let own = self.lease.run().as_str() == work.run_id && !is_gate(&self.lease);
-        (own && borrows_slots(kind))
-            .then_some(self.allowance?)
-            .map(|allowance| (allowance, fastgate_run::width::leaf_width(kind)))
+        if !own || !is_rust(kind) {
+            return None;
+        }
+        let wanted = fastgate_run::width::leaf_width(kind);
+        (wanted > self.width).then_some((self.allowance?, wanted))
     }
 }
 
 struct Grows<'a> {
     lease: &'a Lease,
     events: CapacityEvents,
+    /// The run's table, whose slots the target's builds and cases take.
     turns: Turns,
     allowance: Allowance,
-    /// The threads the target itself was started on.
-    own: u32,
-    wanted: u32,
+    /// The threads up to which the run starts work now.
+    width: u32,
+    /// The most it may get.
+    most: u32,
 }
 
 impl Grows<'_> {
-    /// Takes what is free at each word of `told` and lends it to the target, until the run ends.
-    /// The target gives back what `spare` lent it once that is dropped, so it lives as long.
-    fn until_ended(self, told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut spare: Spare) {
-        let (mut width, mut allowance) = (self.own, self.allowance);
-        let most = self.wanted.min(self.events.ceiling());
+    /// Takes what is free at each word of `told` and gives it to the target, until the run ends or
+    /// has all it could use. A run that borrows goes on, because others may come.
+    fn until_ended(mut self, told: &mpsc::Receiver<Told>, ended: &AtomicBool) {
         let lends = self.events.lends();
         let runs = || !ended.load(Ordering::Acquire);
-        while next(told, ended, lends || width < most, lends.then_some(&spare)) {
+        let mut more = true;
+        while more && next(told, ended, LOOKS_AGAIN, || self.over()) {
             let before = self.lease.runner_memory();
-            width = match lends {
-                true => self.borrow_or_return(width, &mut spare),
+            self.width = match lends {
+                true => self.borrow_or_return(&runs),
                 false => self
                     .events
-                    .grow_while(self.lease, width, self.wanted, &runs),
+                    .grow_while(self.lease, self.width, self.most, &runs),
             };
-            let more = self.lease.runner_memory().saturating_sub(before);
-            let raised = allowance.raised(more, width);
-            if more > 0 && self.turns.raise(raised).is_ok() {
-                allowance = raised;
+            let memory = self.lease.runner_memory().saturating_sub(before);
+            let raised = self.allowance.raised(memory, self.width);
+            if memory > 0 && self.turns.raise(raised).is_ok() {
+                self.allowance = raised;
             }
-            spare.lend(allowance.width(width, CASE_BYTES), [self.own]);
+            // A table that cannot be written stops the run at its next launch.
+            let _ = self.turns.width(Some(self.width));
+            more = lends || self.width < self.most;
         }
     }
 
-    /// The width of a run that may borrow the reserve. The target keeps the threads it started on.
-    /// The others go back to the queue as the cases on them end.
-    fn borrow_or_return(&self, width: u32, spare: &mut Spare) -> u32 {
-        let wanted = self.wanted;
-        let settle = |next| {
-            if next < width {
-                spare.recall();
-            }
-            let held = self.own + spare.threads() + spare.orphaned();
-            Ok::<_, Box<Diagnostic>>(held)
+    /// The width of a run that may borrow the reserve. What it no longer may use goes back to the
+    /// queue as the cases on it end.
+    fn borrow_or_return(&self, runs: &dyn Fn() -> bool) -> u32 {
+        let now = Use {
+            width: self.width,
+            wanted: self.most,
         };
-        let next = self
-            .events
-            .adjust(self.lease, Use { width, wanted }, settle);
-        next.unwrap_or(width)
+        let settle = |next| self.turns.width(Some(next)).map_err(fault);
+        let next: Result<u32, Failure> = self.events.adjust_while(self.lease, now, runs, settle);
+        next.unwrap_or(self.width)
+    }
+
+    /// The threads that work still uses beyond the run's width. Only a run that borrows gives some
+    /// back.
+    fn over(&self) -> u32 {
+        if !self.events.lends() {
+            return 0;
+        }
+        let used = self.turns.width(None);
+        used.map_or(0, |used| used.saturating_sub(self.width))
     }
 }
 
 /// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
-/// that was told before their end and not looked at yet gets no look. A run that `looks` does so
-/// without a word too, and one that `gives` threads back does as soon as a case on one ended.
+/// that was told before their end and not looked at yet gets no look. The run looks without a word
+/// too, `again` after the last look, and as soon as work ended that used a thread `over` its width.
 fn next(
     told: &mpsc::Receiver<Told>,
     ended: &AtomicBool,
-    looks: bool,
-    gives: Option<&Spare>,
+    again: Duration,
+    over: impl Fn() -> u32,
 ) -> bool {
-    let busy = || gives.map_or(0, Spare::orphaned);
-    let before = busy();
+    let before = over();
+    let from = Instant::now();
     loop {
-        let word = match looks {
-            false => told.recv().map_err(RecvTimeoutError::from),
-            true if before > 0 => told.recv_timeout(GIVES_BACK),
-            true => told.recv_timeout(LOOKS_AGAIN),
-        };
+        let word = told.recv_timeout(match before {
+            0 => again,
+            _ => GIVES_BACK,
+        });
         if ended.load(Ordering::Acquire) {
             return false;
         }
         match word {
             Ok(Told::Capacity) => return true,
-            // The same cases still run on the threads that were taken back.
-            Err(RecvTimeoutError::Timeout) if before > 0 && busy() == before => {}
+            // The same work still uses the threads that were taken back.
+            Err(RecvTimeoutError::Timeout)
+                if before > 0 && from.elapsed() < again && over() == before => {}
             Err(RecvTimeoutError::Timeout) => return true,
-            _ => return false,
+            Ok(Told::Ended) | Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
 }
@@ -200,9 +207,44 @@ mod tests {
             ended,
         };
         told.send(Told::Capacity).unwrap();
-        assert!(next(&receive, ended, true, None));
+        assert!(next(&receive, ended, LOOKS_AGAIN, || 0));
         told.send(Told::Capacity).unwrap();
         drop(ends);
-        assert!(!next(&receive, ended, true, None));
+        assert!(!next(&receive, ended, LOOKS_AGAIN, || 0));
+    }
+
+    /// Nobody tells a run that a case of its own ended, so it looks at its own table.
+    #[test]
+    fn a_run_looks_as_soon_as_work_on_a_thread_it_took_back_ended() {
+        let (_told, receive) = mpsc::channel();
+        // Three looks at the table find four threads in use, and the next one finds three.
+        let looks = std::cell::Cell::new(0);
+        let over = || {
+            looks.set(looks.get() + 1);
+            if looks.get() > 3 { 3 } else { 4 }
+        };
+        let from = Instant::now();
+        let ended = &AtomicBool::new(false);
+        assert!(next(&receive, ended, LOOKS_AGAIN, over));
+        assert_eq!(looks.get(), 4);
+        assert!(from.elapsed() < LOOKS_AGAIN);
+    }
+
+    /// A build keeps the threads it started with for minutes, and a notice can be lost meanwhile.
+    #[test]
+    fn a_long_build_over_the_width_does_not_hold_back_the_next_look() {
+        let (_told, receive) = mpsc::channel();
+        let ended = &AtomicBool::new(false);
+        let looks = std::cell::Cell::new(0);
+        // The build ends the run in this test, so a wait that goes on for as long ends too.
+        let over = || {
+            looks.set(looks.get() + 1);
+            ended.store(looks.get() > 60, Ordering::Release);
+            10
+        };
+        assert!(
+            next(&receive, ended, 4 * GIVES_BACK, over),
+            "it never looked"
+        );
     }
 }

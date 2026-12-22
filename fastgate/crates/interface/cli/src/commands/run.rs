@@ -595,11 +595,12 @@ type TargetResults = (
     fastgate_run::verdict_cache::Finished,
 );
 
-/// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
-/// and the store only serves later runs, so a history that cannot be read or written is a
-/// warning, and the run goes on.
+/// Runs the picked targets, on at most `most` threads, and keeps the run in the store. The
+/// slow-first order only saves time, and the store only serves later runs, so a history that cannot
+/// be read or written is a warning, and the run goes on.
 fn targets(
     run: &Started<'_>,
+    most: u32,
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
@@ -609,8 +610,11 @@ fn targets(
     // Without a coordinator the targets run one at a time, each with the whole run.
     let alone = || fastgate_lang_rust::jobs::Funding {
         member: work.run_id.to_owned(),
-        width: run.machine.width(),
+        width: most,
+        // It may lose what it gets later, or get it only once its cases are told.
+        part: run.machine.width(),
         place: 0,
+        alone: true,
         allowance,
     };
     let funding = run

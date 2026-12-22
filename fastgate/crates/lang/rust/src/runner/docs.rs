@@ -75,9 +75,9 @@ pub(super) fn run(
     let step = step(settings, planned, selection, turns);
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
         let whole = whole(settings, planned, &stand_in);
-        let mut whole_cost = |stdout: &str, took| {
+        let mut whole_cost = |stdout: &str, took, width| {
             if selection.is_empty() && !settings.doc_only {
-                beside::Cost::keep(ctx, settings, planned, (stdout, took, step.width));
+                beside::Cost::keep(ctx, settings, planned, (stdout, took, width));
             }
         };
         match run_call(settings, ctx, &whole, &step, sink, begun, &mut whole_cost).transpose() {
@@ -100,7 +100,7 @@ pub(super) fn run(
             packages: std::slice::from_ref(package),
             stand_in: &[],
         };
-        let executed = run_call(settings, ctx, &one, &step, sink, None, &mut |_, _| {})
+        let executed = run_call(settings, ctx, &one, &step, sink, None, &mut |_, _, _| {})
             .map(|executed| executed.expect("a call without the stand-in places every suite"))
             .unwrap_or_else(|why| Executed::stopped(*why));
         append(ctx, &mut result, executed);
@@ -171,6 +171,14 @@ struct Step<'a> {
     compiler: &'a std::sync::OnceLock<crate::toolchain::CompilerStamp>,
 }
 
+impl Step<'_> {
+    /// How many doctests a call on `turn` runs at once. Each compiles too, so no more run than the
+    /// memory of its jobs allows.
+    fn at_once(&self, turn: &Funded) -> u32 {
+        turn.jobs().map_or(self.width, |jobs| jobs.min(self.width))
+    }
+}
+
 fn step<'a>(
     settings: &RustTest,
     planned: &'a Planned<'_>,
@@ -196,6 +204,8 @@ pub(super) struct Begun {
     captured: Captured,
     guard: Session,
     took: Duration,
+    /// How many doctests it ran at once.
+    width: u32,
     /// Whether the guard already found every library of the call good.
     verified: bool,
     /// Whether its processes are gone.
@@ -214,17 +224,19 @@ impl Begun {
             crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
         let compiler = step
             .compiler
-            .get_or_init(|| super::shared::resolve_compiler(ctx, false))
+            .get_or_init(|| super::shared::resolve_compiler(ctx))
             .clone();
         let folders = (target_dir.as_path(), build_dir.as_path());
         let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
         guard.compiler = compiler;
+        let width = step.at_once(&turn);
         let began = Instant::now();
         let (captured, retired) = run_doc_once(settings, ctx, call, step, turn, stop)?;
         Ok(Self {
             captured,
             guard,
             took: began.elapsed(),
+            width,
             verified: false,
             retired,
         })
@@ -255,8 +267,7 @@ fn invocation(
         command(
             &call.build,
             settings.run_ignored,
-            // Each doctest compiles too, so no more run than the memory of the jobs allows.
-            turn.jobs().map_or(step.width, |jobs| jobs.min(step.width)),
+            step.at_once(turn),
             step.selection,
         ),
         step.profile_config,
@@ -269,8 +280,8 @@ fn invocation(
     (argv, environment)
 }
 
-/// Runs one call, or ends the one `begun`, and reads its cases. `cost` gets the output and the time
-/// of a call that reported every case. `None` when Cargo never started the stand-in it was given, so
+/// Runs one call, or ends the one `begun`, and reads its cases. `cost` gets the output, the time and
+/// the width of a call that reported every case. `None` when Cargo never started the stand-in it was given, so
 /// nothing says which package a case belongs to.
 fn run_call(
     settings: &RustTest,
@@ -279,7 +290,7 @@ fn run_call(
     step: &Step<'_>,
     sink: &mut dyn ResultSink,
     begun: Option<Begun>,
-    cost: &mut dyn FnMut(&str, Duration),
+    cost: &mut dyn FnMut(&str, Duration, u32),
 ) -> fastgate_diag::Result<Option<Executed>> {
     let begun = match begun {
         Some(begun) => begun,
@@ -290,6 +301,7 @@ fn run_call(
         mut captured,
         mut guard,
         mut took,
+        mut width,
         verified,
         retired: gone,
     } = begun;
@@ -306,7 +318,7 @@ fn run_call(
             &mut retry_lock,
             |session| {
                 let limit = (step.deadline, std::thread::sleep as fn(Duration));
-                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), limit)
             },
             || super::clock::real(step.deadline),
             not_run,
@@ -315,6 +327,7 @@ fn run_call(
             break;
         }
         let turn = (step.turn)()?;
+        width = step.at_once(&turn);
         let began = Instant::now();
         let gone;
         (captured, gone) = run_doc_once(settings, ctx, call, step, turn, None)?;
@@ -353,7 +366,7 @@ fn run_call(
     }
     let (rows, fault) = match found {
         scan::Evidence::Cases(rows) => {
-            cost(&stdout, took);
+            cost(&stdout, took, width);
             (rows, None)
         }
         scan::Evidence::Unplaced => return Ok(None),
@@ -416,13 +429,13 @@ fn run_doc_once(
     let run = |launcher: &Launcher| {
         super::lock_wait::watched(ctx, |watch| match stop {
             Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
-            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, None, watch),
+            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch),
         })
     };
     let until = super::clock::real(step.deadline);
     // Nothing else of the target runs beside a call that could not be shown gone apart.
     turn.launching();
-    let apart = || ctx.launcher.apart(until, run, || {});
+    let apart = || ctx.launcher.apart(until, run);
     let Apart { ran, retired } = ctx.launcher.testing(apart);
     if let Err(why) = turn.settle(&retired) {
         return Err(super::incomplete(ctx, why));

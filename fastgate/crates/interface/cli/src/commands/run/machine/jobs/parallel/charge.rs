@@ -9,7 +9,8 @@ pub(super) struct Charge {
     /// What the last look saw: how many leaves had settled, and whether the shared steps ran. Either
     /// changing ends a charge, so the demand is counted again.
     settled: Option<(usize, bool)>,
-    /// The threads the run still held at the last look, while they are more than its width.
+    /// The threads the queue still charged the run for at the last look, while they are more than its
+    /// width. It never charges what the run holds beyond them, as the jobs of a build beside cases.
     over: Option<u32>,
     /// When it last looked for more threads.
     looked: Instant,
@@ -40,6 +41,12 @@ impl Charge {
         }
     }
 
+    /// The most threads that a run of `width` may get later.
+    pub(super) fn most(&self, width: u32) -> u32 {
+        let ceiling = self.events.as_ref().map(CapacityEvents::ceiling);
+        ceiling.map_or(width, |ceiling| ceiling.max(width))
+    }
+
     pub(super) fn update(
         &mut self,
         driver: &Driver<'_, '_>,
@@ -63,10 +70,18 @@ impl Charge {
         let borrowed = self.events.as_ref().is_some_and(CapacityEvents::borrows)
             && batch.width > driver.lease.threads();
         if needed < batch.width && !is_gate(driver) && !borrowed {
-            driver.lease.narrow(needed)?;
-            self.events = None;
-            self.over = None;
-            batch.width = needed;
+            // The table gives up its slots before the run gives up the threads they stand for.
+            let held = batch.suites.width(Some(needed)).map_err(super::fault)?;
+            let kept = needed.max(held).min(batch.width);
+            if kept != needed {
+                batch.suites.width(Some(kept)).map_err(super::fault)?;
+            }
+            if kept < batch.width {
+                driver.lease.narrow(kept)?;
+                self.events = None;
+                self.over = None;
+                batch.width = kept;
+            }
         } else if lends {
             self.borrow_or_return(driver, batch, needed, released)?;
         } else if released && let Some(events) = &self.events {
@@ -91,9 +106,8 @@ impl Charge {
         let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
         if lends && (changed || self.over.is_some()) {
             self.settled = Some(settled);
-            let _ = batch
-                .in_use(None)
-                .and_then(|held| self.borrow_or_return(driver, batch, held, released));
+            let held = batch.suites.width(None).map_err(super::fault);
+            let _ = held.and_then(|held| self.borrow_or_return(driver, batch, held, released));
         }
     }
 
@@ -109,21 +123,17 @@ impl Charge {
         let Some(events) = &self.events else {
             return Ok(());
         };
-        let mut held = batch.in_use(None)?;
+        let mut held = batch.suites.width(None).map_err(super::fault)?;
         let width = batch.width;
         if released || self.over.is_none_or(|last| held < last) {
             self.looked = Instant::now();
             let before = driver.lease.runner_memory();
             batch.width = events.adjust(driver.lease, Use { width, wanted }, |next| {
-                if next < width {
-                    batch.spare.recall();
-                }
-                held = batch.in_use(Some(next))?;
-                Ok::<_, Failure>(held)
+                batch.suites.width(Some(next)).map_err(super::fault)
             })?;
-            widened(driver, batch, before)?;
+            held = widened(driver, batch, before)?;
         }
-        self.over = (held > batch.width).then_some(held);
+        self.over = still_charged(held, width.max(self.over.unwrap_or(0)), batch.width);
         Ok(())
     }
 
@@ -139,20 +149,30 @@ impl Charge {
             wanted: grant,
         };
         events
-            .adjust(driver.lease, now, |next| batch.in_use(Some(next)))
+            .adjust(driver.lease, now, |next| {
+                batch.suites.width(Some(next)).map_err(super::fault)
+            })
             .map(drop)
     }
 }
 
-/// The run's work may use its new width, and what the run got more than `before` of memory.
-fn widened(driver: &Driver<'_, '_>, batch: &mut Batch, before: u64) -> Result<(), Failure> {
+/// The run's work may use its new width, and what the run got more than `before` of memory. The
+/// threads its work uses now.
+fn widened(driver: &Driver<'_, '_>, batch: &mut Batch, before: u64) -> Result<u32, Failure> {
     let more = driver.lease.runner_memory().saturating_sub(before);
     if let Some(allowance) = batch.allowance.as_mut().filter(|_| more > 0) {
         *allowance = allowance.raised(more, batch.width);
         batch.suites.raise(*allowance).map_err(super::fault)?;
     }
     batch.peak_width = batch.peak_width.max(batch.width);
-    Ok(())
+    let width = Some(batch.width);
+    batch.suites.width(width).map_err(super::fault)
+}
+
+/// The threads a run stays charged for when they are more than its `width`: those it holds, of the
+/// `charged` ones.
+fn still_charged(held: u32, charged: u32, width: u32) -> Option<u32> {
+    Some(held.min(charged)).filter(|threads| *threads > width)
 }
 
 fn is_gate(driver: &Driver<'_, '_>) -> bool {
@@ -175,7 +195,7 @@ fn owns_grant(driver: &Driver<'_, '_>) -> bool {
 }
 
 /// A queued job can use its ceiling. An already running command keeps
-/// exactly its initial width. The case pool can still use spare slots.
+/// exactly its initial width. A Rust target's cases can use every slot of the run.
 pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch) -> u32 {
     let mut pending = 0u32;
     let mut pool = false;
@@ -184,9 +204,8 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
         let state = batch.graph.state(id);
         if matches!(state, Some(State::Ready | State::Submitted)) {
             let kind = &config.runs[id.run_name()].kind;
-            // The first pass runs before submission. A ready pool can still
-            // lend its funded slots even when this leaf has its own cap.
-            pool |= super::borrows_slots(kind);
+            // Each case of a Rust target takes its own slot, so the run keeps them all.
+            pool |= super::super::super::is_rust(kind);
             let ceiling = fastgate_run::width::leaf_width(kind);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
@@ -200,6 +219,26 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
     if pending == 0 && batch.active.is_empty() {
         return 0;
     }
-    // Includes stranded and pooled shares, and slots occupied after a worker died.
+    // Includes stranded shares.
     batch.held().into_iter().fold(pending, u32::saturating_add)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_charged;
+
+    /// Of a run that came down from 16 threads to 6, only an end that lowers the charge counts.
+    #[test]
+    fn what_a_build_holds_beyond_the_charge_is_no_reason_to_look_again() {
+        assert_eq!(still_charged(24, 16, 6), Some(16));
+        assert_eq!(
+            still_charged(23, 16, 6),
+            Some(16),
+            "the queue has nothing to give back"
+        );
+        assert_eq!(still_charged(9, 16, 6), Some(9));
+        assert_eq!(still_charged(14, 9, 6), Some(9), "the charge never rises");
+        assert_eq!(still_charged(6, 9, 6), None);
+        assert_eq!(still_charged(24, 16, 16), None);
+    }
 }

@@ -57,23 +57,36 @@ impl Machine {
         names.iter().map(target).collect()
     }
 
-    /// One Rust target with a case for each name, which waits as those targets do.
-    fn one_target(&self, names: &[String]) {
+    /// The Rust targets of these names, each with a case for each of its own names, which waits as
+    /// those targets do.
+    fn rust_targets(&self, targets: &[(&str, &[String])]) {
         let case = |name: &String| {
             let sign = self.sign(name);
             format!("#[test]\nfn {name}() {{ wait({:?}); }}\n", sign.display())
         };
-        let cases: String = names.iter().map(case).collect();
-        let source = format!(
-            "#![cfg(test)]\nfn wait(sign: &str) {{\n\
-             std::fs::write(format!(\"{{sign}}.on\"), \"\").unwrap();\n\
-             while !std::path::Path::new(&format!(\"{{sign}}.end\")).exists() {{\n\
-             std::thread::sleep(std::time::Duration::from_millis(20));\n}}\n}}\n{cases}"
-        );
+        let source = |names: &[String]| {
+            let cases: String = names.iter().map(case).collect();
+            format!(
+                "#![cfg(test)]\nfn wait(sign: &str) {{\n\
+                 std::fs::write(format!(\"{{sign}}.on\"), \"\").unwrap();\n\
+                 while !std::path::Path::new(&format!(\"{{sign}}.end\")).exists() {{\n\
+                 std::thread::sleep(std::time::Duration::from_millis(20));\n}}\n}}\n{cases}"
+            )
+        };
+        let sources: Vec<_> = targets.iter().map(|(_, names)| source(names)).collect();
+        let named = targets.iter().zip(&sources);
+        let crates: Vec<_> = named
+            .map(|((name, _), text)| (*name, "", &**text))
+            .collect();
         let root = self.sample.dir.path();
-        write_workspace(root, &[("one", "", &source)]);
+        write_workspace(root, &crates);
         generate_lockfile(root);
-        self.project("[target.one]\nrunner = \"rust\"\npackages = [\"one\"]\ntimeout = \"60s\"\n");
+        let target = |(name, _): &(&str, &[String])| {
+            format!(
+                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"60s\"\n"
+            )
+        };
+        self.project(&targets.iter().map(target).collect::<String>());
     }
 
     /// Leaves in every history what a stop at the cap leaves there after the run had borrowed.
@@ -208,7 +221,7 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     ] {
         let mut machine = Machine::new(idle_cores);
         machine.memory = memory;
-        machine.one_target(&tests);
+        machine.rust_targets(&[("one", &tests)]);
         let first = machine.holds("first", "8");
         let run = machine.start(&["run", "one", "--no-cache", "--json"]);
         assert_eq!(machine.at_once(&tests, 4), 4, "{idle_cores}, beside a peer");
@@ -223,6 +236,35 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
         machine.end(&tests);
         passed(run);
     }
+}
+
+/// One target ends its cases while another still has some that wait. They take none of the threads
+/// that come free, because those go to the other run, which starts at once.
+#[test]
+fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_run() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let (short, long) = (&names('s')[..8], [names('t'), names('u')].concat());
+    let mut machine = Machine::new("lend");
+    machine.memory = &[("FG_TEST_COLD_MEMORY_MIB", "24576")];
+    machine.rust_targets(&[("short", short), ("long", &long)]);
+    let all = [short, &long].concat();
+    let run = machine.start(&["run", "short", "long", "--no-cache", "--json"]);
+    assert_eq!(machine.at_once(&all, 16), 16);
+    // The target that was built first can have more of the threads.
+    let on = |name: &&String| machine.sign(&format!("{name}.on")).exists();
+    let running: Vec<String> = long.iter().filter(on).cloned().collect();
+    let mut peer = machine.peer("true");
+    machine.end(short);
+    machine.end(&running[..running.len().saturating_sub(8)]);
+    assert_eq!(
+        peer.ends(PATIENCE),
+        Some(0),
+        "it ran beside the long target"
+    );
+    machine.end(&all);
+    passed(run);
 }
 
 /// A run that took its part of the usual twelve late borrowed nothing. Once it needs less it gives the

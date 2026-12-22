@@ -12,6 +12,7 @@ use crate::frame::LogDirectory;
 use crate::frame::emit::{self, JobPacket};
 use crate::frame::worker::SharedSteps;
 use fastgate_base::RunId;
+use fastgate_lang_rust::builds::turn::Suite;
 use fastgate_run::session::{Prepared, graph::State};
 use fastgate_workspace::config::{Config, JobId};
 use serde_json::Value;
@@ -101,6 +102,27 @@ impl Driver<'_, '_> {
             batch.width.div_ceil(2)
         } else {
             batch.width
+        }
+    }
+
+    /// Takes the slots of the shared steps, whose worker's run is `run`. They start before every
+    /// target, so the slots are free.
+    pub(super) fn fund_steps(
+        &self,
+        batch: &mut Batch,
+        run: &str,
+        width: u32,
+    ) -> Result<(), Failure> {
+        let steps = Suite {
+            place: 0,
+            slots: width,
+            processes: 0,
+            each: 0,
+            passes: false,
+        };
+        match batch.suites.begin(run, steps).map_err(fault)? {
+            true => Ok(()),
+            false => Err(fault("the shared steps found the run's threads in use")),
         }
     }
 

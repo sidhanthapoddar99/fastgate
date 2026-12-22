@@ -10,7 +10,7 @@
 use super::{Begun, RustTest, stand_in, step, whole};
 use crate::builds::notes::Notes;
 use crate::runner::Planned;
-use crate::runner::pool::slots::Memory;
+use crate::runner::pool::slots::Launch;
 use crate::runner::pretty;
 use crate::runner::shared::turn::Funded;
 use fastgate_base::sync::lock;
@@ -61,9 +61,9 @@ impl<'p, 'c> Doctests<'p, 'c> {
         })
     }
 
-    /// Runs the call on `memory` until `stop` says so, and keeps its answer when that is whole. By
+    /// Runs the call on the slot and memory of `launch` until `stop` says so, and keeps its answer when that is whole. By
     /// the end its processes are gone, or the fault it gives says that this could not be shown.
-    pub(in crate::runner) fn run(&self, memory: Memory, stop: Stop<'_>) -> Option<Diagnostic> {
+    pub(in crate::runner) fn run(&self, launch: Launch, stop: Stop<'_>) -> Option<Diagnostic> {
         let _docs = fastgate_base::trace::target_span("doctest", self.ctx.target);
         let call = whole(self.settings, self.planned, &self.stand_in);
         let one = super::Turns {
@@ -71,7 +71,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             take: &|| Ok(Funded::one_job(None)),
         };
         let step = step(self.settings, self.planned, &[], one);
-        let grant = memory.into_grant();
+        let (grant, _counted) = launch.into_parts();
         let turns = grant.as_ref().map(|grant| grant.turns.clone());
         let turn = Funded::one_job(grant);
         let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(stop)));

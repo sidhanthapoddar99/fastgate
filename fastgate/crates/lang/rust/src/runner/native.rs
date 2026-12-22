@@ -1,28 +1,11 @@
-//! A target's tests as a member of the run's pool: Cargo builds them while each test binary's
-//! cases start as soon as Cargo reports it linked, then every built binary is listed and the
-//! cases that did not start early join the queue.
+//! A target's tests as a member of the run's pool: Cargo builds them, every built binary is listed,
+//! and the cases run as the run has slots for them. No case of the target starts before its build
+//! ended, because a case may call Cargo itself and would then wait for that build's lock.
 
-use super::{
-    Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, remaining, unbuilt,
-};
-use fastgate_diag::Diagnostic;
-use fastgate_run::case::CaseId;
-use fastgate_run::contract::{
-    BuiltBinary, Executed, Filter, Listing, ResultSink, RunCtx, Schedule,
-};
+use super::{Planned, RustRunner, cargo, docs, harness, pool, unbuilt};
+use fastgate_run::contract::{Executed, Filter, Listing, ResultSink, RunCtx, Schedule};
 use fastgate_run::session::Phase;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// What the feeder gives back: what the result says of the build, the test executables as the
-/// build left them, and the target's inventory or why its tests did not build.
-struct Fed {
-    proof: cargo::Proof,
-    tested: Vec<BuiltBinary>,
-    inventory: Result<harness::Inventory, Diagnostic>,
-}
-
-type Built = cargo::BuiltTarget;
 
 impl RustRunner<'_> {
     /// Builds, lists and runs the target's cases, then its doctests, as a member of the run's pool.
@@ -39,29 +22,36 @@ impl RustRunner<'_> {
         mut planned: Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
         let (metadata, deadline) = (planned.metadata, planned.deadline);
-        let allowed = |id: &CaseId| self.allowed(filter, id);
-        // Asked before the build: Cargo's answer can need a command whose retirement proof covers
-        // the whole process tree, which cases started while Cargo builds would then be part of.
         if self.settings.build.group.is_some() {
             let picked = metadata.picked(ctx, &self.settings.build, deadline)?;
             planned.own = Some(picked.into_keys().cloned().collect());
         }
         let planned = &planned;
-        let quiet = pool::quiet::Quiet::default();
-        let early = early::Early {
-            ctx,
-            quiet: &quiet,
-            metadata,
-            own: planned
-                .own
-                .as_ref()
-                .map(|own| (own, &self.settings.build.targets)),
-            threads: planned.width.to_string(),
-            runtime: cargo::runtime(ctx, metadata)?,
-            choice: self.choice(filter, ctx.left_out),
-            allowed: &allowed,
-            member,
-            deadline,
+        let libdir = cargo::runtime_libdir(ctx, deadline)?;
+        let runtime = cargo::runtime(ctx, metadata)?;
+        let (build, funding) = (&self.settings.build, self.funding.as_ref());
+        let cargo::BuiltTarget { build, proof } =
+            cargo::build(ctx, build, planned, &libdir, funding)?;
+        let binaries = match build {
+            cargo::Build::Ready(binaries) => binaries,
+            cargo::Build::Failed(why) => {
+                let mut unbuilt = unbuilt(why);
+                proof.add_to(&mut unbuilt);
+                self.doctests(ctx, filter, phase, sink, planned, &mut unbuilt, None);
+                return Ok(unbuilt);
+            }
+        };
+        // Pinned before the case width joins each binary's variables, as the build left them.
+        let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
+        let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
+        let part = part.min(planned.width);
+        let binaries = configured(binaries, &runtime, part);
+        ctx.launcher
+            .authorize_native_cases(super::clock::real(deadline))?;
+        let inventory = {
+            let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
+            let choice = self.choice(filter, ctx.left_out);
+            harness::discover(ctx, &binaries, choice, (planned.width, member), deadline)?
         };
         let beside = (!ctx.exclusive_case_setup())
             .then(|| docs::beside::Doctests::new(self.settings, ctx, planned, filter))
@@ -74,77 +64,14 @@ impl RustRunner<'_> {
             case_wrap: &self.settings.case_wrap,
             database,
             member,
-            quiet: &quiet,
-            cap: self
-                .settings
-                .threads
-                .map_or(usize::MAX, |threads| threads.get() as usize)
-                .min(ctx.resource_case_limit() as usize),
             doctests: beside.as_ref(),
             edited: &edited,
         };
-        let fed = pool::execute_fed(&pool, sink, |feed| self.feed(feed, &early, planned));
-        let mut native = self.judged(&pool, filter, phase, sink, planned.width, fed)?;
-        let begun = beside.and_then(docs::beside::Doctests::into_begun);
-        self.doctests(
-            ctx,
-            filter,
-            phase,
-            sink,
-            member,
-            planned,
-            &mut native,
-            begun,
-        );
-        Ok(native)
-    }
-
-    /// The target's result once its feeder ended: its early and later cases when the feeder
-    /// vouched for them, else every case run again.
-    fn judged(
-        &self,
-        pool: &pool::Pool<'_, '_>,
-        filter: Option<&Filter>,
-        phase: &mut Phase,
-        sink: &mut dyn ResultSink,
-        width: u32,
-        fed: pool::Fed<fastgate_diag::Result<Fed>>,
-    ) -> fastgate_diag::Result<Executed> {
-        let Some(outcome) = fed.feed else {
-            return Err(incomplete(
-                pool.ctx,
-                "the Rust case feeder stopped unexpectedly",
-            ));
-        };
-        let Fed {
-            proof,
-            tested,
-            inventory,
-        } = outcome?;
-        let inventory = match inventory {
-            Ok(inventory) => inventory,
-            Err(why) => {
-                let mut unbuilt = unbuilt(why);
-                proof.add_to(&mut unbuilt);
-                unbuilt.faults = fed.run.faults;
-                return Ok(unbuilt);
-            }
-        };
-        let mut native = if fed.discarded {
-            pool.ctx.launcher.note(
-                "native pool: the cases that started before the build ended could not be \
-                 vouched for, so every case runs again",
-            );
-            let mut again = self.run_cases(pool, filter, phase, sink, width, inventory);
-            let mut faults = fed.run.faults;
-            faults.append(&mut again.faults);
-            again.faults = faults;
-            again
-        } else {
-            self.settle(fed.run, filter, phase, inventory)
-        };
+        let mut native = self.run_cases(&pool, filter, phase, sink, inventory);
         proof.add_to(&mut native);
         native.binaries = tested;
+        let begun = beside.and_then(docs::beside::Doctests::into_begun);
+        self.doctests(ctx, filter, phase, sink, planned, &mut native, begun);
         Ok(native)
     }
 
@@ -158,7 +85,6 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &Phase,
         sink: &mut dyn ResultSink,
-        member: &pool::slots::Member,
         planned: &Planned<'_>,
         native: &mut Executed,
         begun: Option<docs::Begun>,
@@ -182,15 +108,6 @@ impl RustRunner<'_> {
             docs::append(ctx, native, docs);
             return;
         }
-        // Doctests run on the target's own width, so its slots come back from other targets.
-        if !member.take_all() {
-            native
-                .faults
-                .push(*remaining(ctx, planned.deadline).err().unwrap_or_else(|| {
-                    incomplete(ctx, "could not take back the target's own test slots")
-                }));
-            return;
-        }
         let docs = self.doctest_pass(ctx, filter, sink, planned, planned.width, None);
         docs::append(ctx, native, docs);
     }
@@ -209,167 +126,28 @@ impl RustRunner<'_> {
         begun: Option<docs::Begun>,
     ) -> Executed {
         let take = || {
-            let own = |_: &crate::jobs::Funding| tests;
+            let jobs = |_: &crate::jobs::Funding| tests;
             let funding = self.funding.as_ref();
-            // The slots are back already, and stay: the call runs up to `tests` doctests at once.
-            super::shared::turn::fund(ctx, funding, own, None, planned.deadline)
+            super::shared::turn::fund(ctx, funding, (jobs, tests), planned.deadline)
         };
         let turns = docs::Turns { tests, take: &take };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);
         docs::run(self.settings, ctx, planned, filter, sink, turns, begun)
     }
+}
 
-    /// The pool's feeder: builds the target's tests, starting each binary's cases as it links,
-    /// then lists every built binary and adds the cases that did not start early. Early cases
-    /// count only when their binary matches what the build gave; anything the feeder cannot vouch
-    /// for is discarded.
-    fn feed(
-        &self,
-        feed: &pool::Feed<'_, '_>,
-        early: &early::Early<'_, '_>,
-        planned: &Planned<'_>,
-    ) -> fastgate_diag::Result<Fed> {
-        let fed = self.build_and_list(feed, early, planned);
-        if !matches!(
-            fed,
-            Ok(Fed {
-                inventory: Ok(_),
-                ..
-            })
-        ) {
-            feed.discard();
-        }
-        fed
-    }
-
-    fn build_and_list(
-        &self,
-        feed: &pool::Feed<'_, '_>,
-        early: &early::Early<'_, '_>,
-        planned: &Planned<'_>,
-    ) -> fastgate_diag::Result<Fed> {
-        let (ctx, width, deadline) = (early.ctx, planned.width, planned.deadline);
-        let (built, started) = self.build_following(feed, early, planned);
-        let cargo::BuiltTarget { build, proof } = built?;
-        let binaries = match build {
-            cargo::Build::Ready(binaries) => binaries,
-            cargo::Build::Failed(why) => {
-                return Ok(Fed {
-                    proof,
-                    tested: Vec::new(),
-                    inventory: Err(why),
-                });
-            }
-        };
-        // The run's other targets may still use the slots it lent while it waited for its turn to
-        // build, so it lists on the first slot it gets.
-        let slots = super::shared::take_back(ctx, early.member, deadline)?;
-        // Pinned before the case width joins each binary's variables, as the build left them.
-        let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
-        let binaries: Vec<_> = binaries
-            .into_iter()
-            .map(|binary| Arc::new(early.configured(binary)))
-            .collect();
-        ctx.launcher
-            .authorize_native_cases(super::clock::real(deadline))?;
-        let inventory = {
-            let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
-            let _runs = super::clock::running();
-            let width = width.min(u32::try_from(slots.width).unwrap_or(u32::MAX));
-            harness::discover(
-                ctx,
-                &binaries,
-                early.choice,
-                (width, early.member),
-                deadline,
-            )?
-        };
-        drop(slots);
-        match started {
-            Some(started) => self.start_rest(feed, early, width, (&started, &binaries), &inventory),
-            // A follower that stopped unexpectedly may have added cases it cannot account for.
-            None => feed.discard(),
-        }
-        Ok(Fed {
-            proof,
-            tested,
-            inventory: Ok(inventory),
-        })
-    }
-
-    /// Runs Cargo while a follower reads its messages and starts each linked binary's cases.
-    /// Gives the build and the binaries that started early, or `None` when the follower stopped
-    /// unexpectedly.
-    fn build_following(
-        &self,
-        feed: &pool::Feed<'_, '_>,
-        early: &early::Early<'_, '_>,
-        planned: &Planned<'_>,
-    ) -> (fastgate_diag::Result<Built>, Option<Vec<early::Started>>) {
-        let build = |stream| {
-            cargo::build(
-                early.ctx,
-                &self.settings.build,
-                planned,
-                (early.member, stream),
-                self.funding.as_ref(),
-            )
-        };
-        // Until every binary has been listed, a missing module could invalidate the selection.
-        if early.ctx.exclusive_case_setup() || !early.choice.prefixes.is_empty() {
-            return (build(None), Some(Vec::new()));
-        }
-        let (watch, pieces) = early::channel();
-        let stream = cargo::Stream {
-            watch,
-            quiet: early.quiet,
-        };
-        let done = &AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            let follower =
-                scope.spawn(move || early.follow(pieces, done, &|cases| feed.add(cases)));
-            let built = build(Some(&stream));
-            done.store(true, Ordering::Release);
-            (built, follower.join().ok())
-        })
-    }
-
-    /// Judges the early binaries against the build, then adds the cases still to run and starts
-    /// the target's own workers. Under fail-fast, or once the queue stopped, a stale binary's
-    /// result may have stopped the run, and only a fresh start can tell, so the feeder discards.
-    fn start_rest(
-        &self,
-        feed: &pool::Feed<'_, '_>,
-        early: &early::Early<'_, '_>,
-        width: u32,
-        (started, binaries): (&[early::Started], &[Arc<cargo::Binary>]),
-        inventory: &harness::Inventory,
-    ) {
-        let allowed = |id: &CaseId| self.allowed(early.choice.filter, id);
-        let checked = early::check(started, binaries, inventory, &allowed);
-        let fail_fast = matches!(self.schedule, Schedule::FailFast);
-        if !checked.stale.is_empty() && (fail_fast || feed.stopped()) {
-            feed.discard();
-            return;
-        }
-        if !checked.stale.is_empty() {
-            early.ctx.launcher.note(&format!(
-                "native pool: {} test binaries started before the build ended did not match the \
-                 built ones ({}); their cases run again",
-                checked.stale.len(),
-                checked.why.join(", ")
-            ));
-        }
-        feed.forget(&checked.stale);
-        let jobs = inventory
-            .cases
-            .iter()
-            .filter(|case| allowed(&case.id))
-            .count();
-        let doctests = feed.outlast_doctests(width, &checked.rest);
-        feed.add(checked.rest);
-        feed.close();
-        feed.start_home(width, jobs, doctests);
-        feed.release(checked.stale);
-    }
+/// The built `binaries` with the variables each of their processes gets. The loader, the package's
+/// identity and the threads a case is told of have the final word over `runtime`.
+fn configured(
+    binaries: Vec<cargo::Binary>,
+    runtime: &[(String, String)],
+    width: u32,
+) -> Vec<Arc<cargo::Binary>> {
+    let configured = binaries.into_iter().map(|mut binary| {
+        binary.env.splice(..0, runtime.iter().cloned());
+        let threads = ("RUST_TEST_THREADS".into(), width.to_string());
+        binary.env.push(threads);
+        Arc::new(binary)
+    });
+    configured.collect()
 }

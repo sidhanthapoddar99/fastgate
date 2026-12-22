@@ -482,21 +482,20 @@ impl Launcher {
         .map(|run| run.end)
     }
 
-    /// Captures both streams without writing the raw producer output to the shared log. `err`, and
-    /// `out` when given, see each piece of their stream the moment it is read, so a runner can time
-    /// what its tool printed, or act on its records, while it still runs.
+    /// Captures both streams without writing the raw producer output to the shared log. `err` sees
+    /// each piece of its stream the moment it is read, so a runner can time what its tool printed
+    /// while it still runs.
     pub fn run_bounded(
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
-        out: Option<drain::Watch>,
         err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
         let output = drain::Bounded {
             budget: ByteBudget::new(bytes),
-            out,
+            out: None,
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, None);
@@ -504,19 +503,19 @@ impl Launcher {
     }
 
     /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
-    /// run beside it.
+    /// run beside it. `out` sees its stream as it comes too, so a runner can act on its records.
     pub fn run_build(
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
-        out: Option<drain::Watch>,
+        out: drain::Watch,
         err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
         let output = drain::Bounded {
             budget: ByteBudget::new(bytes),
-            out,
+            out: Some(out),
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, None);

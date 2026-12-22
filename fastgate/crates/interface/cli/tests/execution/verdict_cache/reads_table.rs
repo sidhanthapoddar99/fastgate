@@ -91,7 +91,10 @@ fn run(sample: &Sample) -> (i32, Value, [usize; 2]) {
 fn ran(sample: &Sample) -> Value {
     let (exit, report, counts) = run(sample);
     assert_eq!(exit, 0, "{report}");
-    assert_eq!(counts, [1, 1], "{report}");
+    // A test that ran twice did so for a reason that only the target's log names.
+    let log = report["targets"][0]["log"].as_str().unwrap_or_default();
+    let log = || fs::read_to_string(log).unwrap_or_default();
+    assert_eq!(counts, [1, 1], "{}\n{report}", log());
     report
 }
 

@@ -206,3 +206,62 @@ threads = 3
 command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate']
 timeout = "10s"
 "#;
+
+/// Three cases of one target end only once all three run at once, and so do two of its doctests. The
+/// run starts on the one thread that a peer leaves, so the second case starts after the peer ended,
+/// in the worker that began with one thread. The run has the memory for them all from the start, or
+/// it starts with that of its one thread and gets the rest with the others.
+#[test]
+fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
+    if crate::common::guard_off() {
+        return;
+    }
+    for (first, each) in [("6144", "0"), ("2048", "1536")] {
+        gains_threads_while_it_runs(first, each);
+    }
+}
+
+/// With `first` MiB of memory at the start, and `each` MiB for every thread it gets.
+fn gains_threads_while_it_runs(first: &str, each: &str) {
+    let docs = (0..2).map(|n| {
+        format!("/// ```\n/// marks::mark_and_wait(\"d{n}\", 5);\n/// ```\npub fn d{n}() {{}}\n")
+    });
+    let cases =
+        (0..3).map(|n| format!("#[test] fn c{n}() {{ marks::mark_and_wait(\"c{n}\", 3); }}\n"));
+    let cases: String = docs.chain(cases).collect();
+    let s = crate::runners::rust_pool::workspace(
+        "[target.app]\nrunner = 'rust'\npackages = ['app']\n\n[target.other]\nrunner = 'command'\ncommand = ['true']\n",
+        &[("app", &cases)],
+    );
+    let global = s.home.path().join("fastgate/fastgate.toml");
+    std::fs::write(global, super::GLOBAL).expect("global config");
+    let peer = ["queue", "exec", "--run", "peer", "--threads", "15"];
+    let hold = super::held::hold_script();
+    let held = ["--memory", "128MiB", "--", "/bin/bash", "-c", &hold];
+    let peer = Bg::held(&s, &[&peer[..], &held].concat(), &[FIXED]);
+    let run = s
+        .command()
+        .env(FIXED.0, FIXED.1)
+        .env(crate::common::LIGHT_JOBS.0, first)
+        .env("FG_TEST_THREAD_MEMORY_MIB", each)
+        .envs(crate::common::fixture::tool_homes())
+        .args(["run", "app", "other", "--no-cache", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let marks = s.dir.path().join("case-marks");
+    let deadline = Instant::now() + 3 * PATIENCE;
+    while !marks.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let began = marks.exists();
+    drop(peer);
+    let output = run.wait_with_output().unwrap();
+    let doc = crate::common::stdout(&output);
+    let errors = crate::common::stderr(&output);
+    assert!(began && output.status.success(), "{doc}\n{errors}");
+    for mark in ["c0", "c1", "c2", "d0", "d1"] {
+        assert!(marks.join(mark).exists(), "{mark} did not run: {doc}");
+    }
+}

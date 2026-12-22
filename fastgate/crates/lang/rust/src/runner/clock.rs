@@ -50,6 +50,7 @@ pub(super) fn real(deadline: Instant) -> Instant {
 }
 
 /// Something of the target runs until this is dropped.
+#[derive(Debug)]
 pub(super) struct Running(());
 
 pub(super) fn running() -> Running {
