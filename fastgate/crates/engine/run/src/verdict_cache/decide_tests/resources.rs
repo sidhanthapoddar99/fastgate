@@ -285,7 +285,11 @@ fn resource_hit_rechecks_the_failure_generation() {
         let languages = Languages::new().with(&lang);
         let dir = c.claim("concurrent");
         let mut run = c.run(&c.home, &dir, &languages);
-        run.failed(vec![("mail".into(), c.env.clone(), vec![])], None);
+        run.failed(
+            vec![("mail".into(), c.env.clone(), vec![])],
+            &BTreeSet::new(),
+            None,
+        );
     });
     assert_eq!(got, ["copy", "plain"]);
 }

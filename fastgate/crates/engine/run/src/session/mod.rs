@@ -45,7 +45,7 @@ use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// What a run is asked to do.
 pub struct Request<'a> {
@@ -737,10 +737,11 @@ fn launch(
             (req.mark)(&[t.name], mark);
         }
     };
+    let since = Some(SystemTime::now());
     mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
     let leaf = start(req, t, stage, cache.as_deref_mut());
     if ended_red(&leaf.report) {
-        mark(cache, verdict_cache::Mark::Red);
+        mark(cache, verdict_cache::Mark::Red { since });
     }
     leaf
 }

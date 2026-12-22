@@ -111,6 +111,22 @@ pub(in crate::commands::native_check) fn stand(
     })
 }
 
+impl Answers<'_> {
+    /// Remembers that the checks `names` start now, so a stored pass that one of them was drawn to
+    /// check answers no more, whatever becomes of this command.
+    pub(super) fn start<'n>(&mut self, names: impl Iterator<Item = &'n str>) {
+        for name in names {
+            self.verdicts.mark(name, verdict_cache::Mark::Start);
+        }
+    }
+
+    /// Remembers that the checks `red` did not end clean, and gives those that nobody looked up.
+    pub(super) fn failed<'n>(&self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
+        let unknown = red.iter().filter(|name| !self.verdicts.mark_red(name));
+        unknown.copied().collect()
+    }
+}
+
 impl<'a> Ground<'a> {
     /// `None` when no check of `jobs` may keep a pass, or when nothing can be looked up.
     pub(super) fn of(
@@ -156,15 +172,16 @@ impl<'a> Ground<'a> {
         (!ground.checks.is_empty()).then_some(ground)
     }
 
-    /// Deletes the pass of each check in `failed` that failed although nobody looked for its pass. The
-    /// next command would be answered from it. A clean run opens nothing.
+    /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
+    /// now. The next command would be answered from it. With `since`, when the checks began, a
+    /// file written later ends every pass of a check that reads it. A clean run opens nothing.
     pub(super) fn failed(
         loaded: &Loaded,
         jobs: &[Job<'_>],
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        failed: &BTreeSet<&str>,
+        (failed, since): (&BTreeSet<&str>, Option<SystemTime>),
     ) {
         let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
         units.retain(|unit| failed.contains(unit.name.as_str()));
@@ -188,7 +205,7 @@ impl<'a> Ground<'a> {
             if let Some(mut verdicts) = ground.verdicts() {
                 let names = ground.checks.keys().cloned();
                 let asked = names.map(|name| (name, ground.environment.clone(), Vec::new()));
-                verdicts.failed(asked.collect(), None);
+                verdicts.failed(asked.collect(), &BTreeSet::new(), since);
             }
         }
     }

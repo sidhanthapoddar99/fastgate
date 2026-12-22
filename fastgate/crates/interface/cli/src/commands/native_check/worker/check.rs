@@ -14,9 +14,10 @@ use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
-use fastgate_workspace::config::{Loaded, Reuse};
+use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
 
 /// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
 /// copies the pass only once it is charged.
@@ -202,6 +203,10 @@ pub(in crate::commands::native_check) fn check(
         .map(|left_out| left_out.building_in(build_folders.values().cloned()))
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
+    let began = SystemTime::now();
+    if let Some(answers) = &mut answers {
+        answers.start(selected.iter().map(|job| job.unit.name.as_str()));
+    }
     let scheduled = schedule::run(&jobs, (home, project), &mut retained, |job| {
         let capped = loaded
             .config
@@ -229,16 +234,27 @@ pub(in crate::commands::native_check) fn check(
             skipped.push((*twin).to_owned());
         }
     }
+    // This comes before the files are known to have held still, because a failure counts all the same.
+    let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
+    let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
+    let unknown = match &answers {
+        Some(answers) => answers.failed(&red),
+        None => red.clone(),
+    };
     // A unit that keeps state has a pass checked with it and one checked without, such as a
     // gate's. A fresh failure contradicts both on these inputs, whichever way it ran: a run may
     // check without state because another run holds it.
+    let keeps = |job: &&Job<'_>| job.unit.tool.keeps_state();
+    let kept = selected
+        .iter()
+        .filter(keeps)
+        .map(|job| job.unit.name.as_str());
+    let kept = kept
+        .filter(|name| red.contains(name) && !unknown.contains(name))
+        .collect();
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
-    let unasked = |job: &Job<'_>| job.unit.tool.keeps_state() || !matches!(job.scope, Scope::Full);
-    if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(unasked) {
-        let proved = |unit: &&UnitResult| retained.checked(unit).status == TargetStatus::Failed;
-        let failed = fresh.iter().filter(proved);
-        let failed: BTreeSet<_> = failed.map(UnitResult::name).collect();
-        Ground::failed(loaded, &selected, observed, scope, repo, &failed);
+    for failed in [(&kept, None), (&unknown, Some(began))] {
+        Ground::failed(loaded, &selected, observed, scope, repo, failed);
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.

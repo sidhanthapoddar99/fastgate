@@ -592,6 +592,7 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: boundary::Watch::Idle,
                 missed: matches!(decision, Lookup::Miss(_)),
+                matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,

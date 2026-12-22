@@ -12,7 +12,7 @@ use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A target or a part, its environment, and the steps that run above it.
 pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
@@ -55,6 +55,10 @@ pub struct Answer {
     pub skipped: usize,
     pub note: VerdictNote,
 }
+
+/// How far a file's time can lie behind the clock: the system stamps a file with the time of its last
+/// tick, which comes every 16 ms where it is slowest.
+const TICK: Duration = Duration::from_millis(20);
 
 impl Answered {
     pub fn is_empty(&self) -> bool {
@@ -160,10 +164,20 @@ impl Run<'_> {
     /// be asked for once with the steps of each of its parents.
     ///
     /// The run has no key from before the target began, so the files count as they are now. Where
-    /// one of them changed after `since`, when the run began, or nothing keys the target any more,
-    /// nobody knows which pass the failure contradicts, so every pass of the target goes.
-    pub fn failed(&mut self, mut asked: Vec<Asked>, since: Option<SystemTime>) {
-        let since = since.and_then(unix);
+    /// one of them was written after `since`, when the target or its first step began, or nothing
+    /// keys the target any more, as `unkeyed` says of some, nobody knows which pass the failure
+    /// contradicts, so every pass of the target goes.
+    pub fn failed(
+        &mut self,
+        mut asked: Vec<Asked>,
+        unkeyed: &BTreeSet<String>,
+        since: Option<SystemTime>,
+    ) {
+        // A store that cannot be written keeps its passes, as after any other failure.
+        for name in unkeyed {
+            let _ = self.store.end_verdicts(name, self.run_id);
+        }
+        let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
         while !asked.is_empty() {
             let mut names = BTreeSet::new();
             let (now, later) = asked
@@ -174,8 +188,7 @@ impl Run<'_> {
             let known = self.remember_failed(&jobs, since);
             if since.is_some() {
                 for name in names.difference(&known) {
-                    // A store that cannot be written keeps its passes, as after any other failure.
-                    let _ = self.store.forget_verdicts(name);
+                    let _ = self.store.end_verdicts(name, self.run_id);
                 }
             }
         }
@@ -200,7 +213,7 @@ impl Run<'_> {
                 continue;
             };
             self.store.remember_failure(&keys.failed, self.run_id);
-            if since.is_none_or(|since| self.change(before.inputs(), since).is_none()) {
+            if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
         }

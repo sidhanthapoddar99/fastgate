@@ -167,12 +167,24 @@ impl Files {
     /// The files that changed at or after `when` in this checkout, for a message that says why a
     /// target runs again. A file that was written with the content it had may be named too.
     pub fn changed_since(&self, when: SystemTime) -> Vec<PathBuf> {
-        let after = stamp::time(when);
         let known = self.kept.as_ref().filter(|kept| kept.written <= when);
-        let mut changed = self.those(|path, seen| {
+        self.since(when, |path, seen| {
             let was = known.and_then(|kept| kept.table.at(path));
-            seen.newest() >= Some(after) && was.is_none_or(|was| was.digest != seen.digest)
-        });
+            was.is_none_or(|was| was.digest != seen.digest)
+        })
+    }
+
+    /// The files that were written at or after `when`, with whatever content. The index can be
+    /// older than an edit from before `when`, so it cannot say that a file is as it was then. A
+    /// file that is gone is named only when the index knew it.
+    pub fn written_since(&self, when: SystemTime) -> Vec<PathBuf> {
+        self.since(when, |_, _| true)
+    }
+
+    fn since(&self, when: SystemTime, counts: impl Fn(&str, &Seen) -> bool) -> Vec<PathBuf> {
+        let after = stamp::time(when);
+        let mut changed =
+            self.those(|path, seen| seen.newest() >= Some(after) && counts(path, seen));
         let there = |path: &str| {
             let at = self.table.position(path);
             at.is_some_and(|at| self.table.seen[at].is_none_or(|seen| seen.kind != Kind::Absent))

@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
 type IgnoredKey = (Wanted, Option<String>);
@@ -435,13 +435,21 @@ impl Whole {
 
     /// Up to `limit` files of the key that changed at or after the time `since`.
     pub(super) fn changed_since(&self, since: (i64, i64), limit: usize) -> Vec<PathBuf> {
-        let secs = since.0.try_into().unwrap_or_default();
-        let nanos = since.1.try_into().unwrap_or_default();
-        let when = UNIX_EPOCH + Duration::new(secs, nanos);
-        let changed = self.kept.files.changed_since(when).into_iter();
+        let changed = self.kept.files.changed_since(moment(since)).into_iter();
         let changed = changed.filter(|path| self.opens(path));
         changed.take(limit).collect()
     }
+
+    /// Whether a file of the key, or an ignored one it counts, was written at or after `since`.
+    pub(super) fn written_since(&self, since: (i64, i64)) -> bool {
+        let written = self.kept.files.written_since(moment(since));
+        written.iter().any(|path| self.opens(path)) || self.ignored_since(since, |_| true).is_some()
+    }
+}
+
+fn moment((secs, nanos): (i64, i64)) -> SystemTime {
+    let secs = secs.try_into().unwrap_or_default();
+    UNIX_EPOCH + Duration::new(secs, nanos.try_into().unwrap_or_default())
 }
 
 fn wanted(

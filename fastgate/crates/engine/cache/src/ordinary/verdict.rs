@@ -40,6 +40,8 @@ const SYSTEM: [&str; 10] = [
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
+    /// The target that the key is for.
+    pub(super) target: String,
     pub selector: String,
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -360,6 +362,7 @@ impl KeyedInputs<'_> {
             feed(&mut selector, name.as_bytes(), value.as_bytes());
         }
         VerdictKey {
+            target: target.to_owned(),
             selector: part_hex(self.keys, selector),
             parts,
             environment: self.environment.clone(),

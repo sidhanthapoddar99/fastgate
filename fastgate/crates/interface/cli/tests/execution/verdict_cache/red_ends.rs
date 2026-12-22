@@ -7,6 +7,7 @@ use crate::common::interrupt::interrupt_when;
 use crate::common::{commit, document};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 /// Each line does what it says while `.git` holds the file it names.
 const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>&1 & fi\n\
@@ -27,12 +28,22 @@ fn project(config: &str) -> Project {
 /// The report of `fastgate run` with `args`, which ends with `exit` while `.git` holds `marks`.
 #[track_caller]
 fn run(project: &Project, args: &[&str], marks: &[&str], exit: i32) -> Value {
+    run_at(project, project.root(), args, (marks, exit))
+}
+
+/// The same in the checkout at `folder`.
+#[track_caller]
+fn run_at(project: &Project, folder: &Path, args: &[&str], (marks, exit): (&[&str], i32)) -> Value {
     for name in marks {
         project.write(&format!(".git/{name}"), "");
     }
     let mut command = project.sample.kept_command();
-    command.envs(project.capacity).args(["run", "--json"]);
-    let out = command.args(args).output().expect("the binary runs");
+    command.envs(project.capacity).current_dir(folder);
+    let out = command
+        .args(["run", "--json"])
+        .args(args)
+        .output()
+        .expect("the binary runs");
     for name in marks {
         fs::remove_file(project.git.join(name)).expect("removed");
     }
@@ -82,6 +93,78 @@ fn a_failure_that_writes_an_input_ends_the_pass_of_the_files_as_they_were() {
         project.write("data/input.txt", way);
         project.fresh_once(&format!("{way} failed and wrote its input"));
     }
+}
+
+/// The checkout's index is as old as the first run, so it holds the very text that the test writes
+/// back. The file changed all the same.
+#[test]
+fn a_failure_that_writes_back_an_older_text_ends_the_pass_of_the_newer_one() {
+    let project = project(COMMAND);
+    // The index takes a file that rested for two seconds, and counts its own age in whole seconds.
+    for (text, rests) in [("x\n", 2_100), ("y", 1_100)] {
+        project.write("data/input.txt", text);
+        std::thread::sleep(std::time::Duration::from_millis(rests));
+        project.fresh_once(text);
+    }
+    run(&project, &["--no-cache", "t"], &["writes"], 1);
+    project.write("data/input.txt", "y");
+    project.fresh_once("the test failed over this text and wrote the older one");
+}
+
+/// The step wrote the input before the target began, so the failure is known to be over the files as
+/// they are. The passes over other files say nothing of these.
+#[test]
+fn a_failure_after_a_step_wrote_an_input_leaves_the_pass_of_other_files() {
+    let step = "needs = ['made']\n[step.made]\ninputs = []\n\
+                command = ['sh', '-c', 'test ! -e .git/makes || printf made > data/made.txt; sleep 0.1']\n";
+    let project = project(&format!("{COMMAND}{step}"));
+    project.write("data/made.txt", "made");
+    commit(project.root(), "what the step makes");
+    project.fresh_once("the first text");
+    project.write("data/input.txt", "other");
+    run(&project, &["--no-cache", "t"], &["fail", "makes"], 1);
+    project.write("data/input.txt", "one");
+    project.reused("only the other text was red");
+}
+
+/// Nothing can key the target once a folder of its `PATH` is gone, so no pass is known to stand.
+#[cfg(unix)]
+#[test]
+fn a_failure_that_takes_away_what_the_key_needs_ends_the_pass() {
+    let tools = tempfile::tempdir().expect("a folder");
+    let (there, gone) = (tools.path().join("bin"), tools.path().join("gone"));
+    fs::create_dir(&there).expect("a folder");
+    let (at, to) = (there.display(), gone.display());
+    let project = Project::command(&format!(
+        "[target.t]\nrunner = 'command'\ncommand = ['/bin/sh', 'note']\nenv = {{ PATH = '{at}' }}\n"
+    ));
+    let moves = format!("if [ -e 'GIT/moves' ]; then /bin/mv '{at}' '{to}'; exit 1; fi\n");
+    project.write("note", &format!("{NOTE}{moves}"));
+    commit(project.root(), "a test that can lose its tools");
+    project.fresh_once("before the failure");
+    run(&project, &["--no-cache", "t"], &["moves"], 1);
+    fs::rename(&gone, &there).expect("back");
+    project.fresh_once("the test failed and took its tools away");
+}
+
+/// The run elsewhere began over the same files and failed after it had changed them. No key says
+/// over which files it did, so no run that was under way then keeps a pass.
+#[test]
+fn a_failure_over_unknown_files_ends_the_pass_that_a_run_elsewhere_is_making() {
+    let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
+    let mut project = project(&format!("{share}{COMMAND}threads = 2\n"));
+    project.capacity = Some(crate::common::FIXED_QUEUE);
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    crate::common::git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    let (report, exit) = project.held(|project| {
+        fs::remove_file(project.git.join("hold")).expect("removed");
+        run_at(project, &tree, &["--no-cache", "t"], (&["writes"], 1));
+        project.write(".git/hold", "");
+    });
+    assert_eq!(exit, 0, "{report}");
+    project.fresh_once("a run elsewhere failed meanwhile");
 }
 
 #[test]

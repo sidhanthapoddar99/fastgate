@@ -564,7 +564,7 @@ fn a_failure_between_the_looks_refuses_the_pass_it_ended() {
         let mut red = checkout.run(&checkout.home, &beside, &languages);
         let asked = checkout.asked(&["a".to_owned()]).into_iter();
         let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
-        red.failed(asked.collect(), None);
+        red.failed(asked.collect(), &BTreeSet::new(), None);
     });
     let reused: Vec<&str> = decided.reused.keys().map(String::as_str).collect();
     assert_eq!(reused, ["b"]);

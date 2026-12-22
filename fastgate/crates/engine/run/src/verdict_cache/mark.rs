@@ -6,60 +6,69 @@
 //! end stores a new one, unless another run was red or started it meanwhile. If it did not look, as
 //! under a filter, the start says nothing: such a run keeps no pass, so a green end would cost the
 //! next run the whole target. Any end but a green one then ends the passes over the files as they
-//! are at that moment, and every pass of the target when one of its files changed since the run
-//! began.
+//! are at that moment, and every pass of the target when one of its files was written since the
+//! target began.
 //!
-//! One limit is accepted: a run that did not look and is stopped after a failed case, but before
-//! its target ended, leaves the older pass, which stands on a green run of its own.
+//! Two limits are accepted, both of a run that did not look. One that is stopped before its target
+//! ended leaves the older pass, which stands on a green run of its own; the stop can come from the
+//! user, from another target's failure or from a shared service that died. And a target that
+//! deletes a file Git does not track, which no index of the checkout had seen, leaves the pass that
+//! knew the file. Only the times of folders would tell, and many tools move those in every run.
 
 use super::Run;
+use std::time::SystemTime;
 
 /// What a run remembers about a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     /// Its first process is about to start.
     Start,
-    /// It ended, and not green.
-    Red,
+    /// It ended, and not green. It began at the time `since`, or with the run when there is none.
+    Red { since: Option<SystemTime> },
 }
 
 impl Run<'_> {
     /// Remembers `mark` of `target` under the key that this run looked its pass up with, and says
     /// whether it could: a run that did not look `target` up has none, unless the target always
     /// runs. A read audit leaves the store as it is.
-    ///
-    /// The start of a target ends the pass that this run found and does not reuse. One that found
-    /// no pass has none to end.
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
+        match mark {
+            Mark::Start => self.mark_start(target),
+            Mark::Red { .. } => self.mark_red(target),
+        }
+    }
+
+    pub fn mark_red(&self, target: &str) -> bool {
         if self.audit {
             return true;
         }
         let always = self.always_runs(target).then(|| self.always_failed(target));
-        let pending = self.pending.get_mut(target);
-        if mark == Mark::Red {
-            let looked = pending.map(|pending| &pending.failed);
-            let failed = always.as_ref().or(looked);
-            failed.inspect(|failed| self.store.remember_failure(failed, self.run_id));
-            return failed.is_some();
+        let looked = self.pending.get(target).map(|pending| &pending.failed);
+        let failed = always.as_ref().or(looked);
+        failed.inspect(|failed| self.store.remember_failure(failed, self.run_id));
+        failed.is_some()
+    }
+
+    /// The start of a target ends the pass that this run found and does not reuse. One that found
+    /// no pass has none to end.
+    fn mark_start(&mut self, target: &str) -> bool {
+        if self.audit {
+            return true;
         }
-        let Some(pending) = pending else {
+        let always = self.always_runs(target).then(|| self.always_failed(target));
+        let root = self.loaded.root.as_path();
+        let Some(pending) = self.pending.get_mut(target) else {
             if let Some(failed) = &always {
-                let of = (failed, self.loaded.root.as_path());
-                self.store.remember_start([], of, self.run_id);
+                self.store.remember_start([], (failed, root), self.run_id);
             }
             return always.is_some();
         };
         let keys = std::iter::once(&mut pending.key).chain(&mut pending.grouped);
-        match &always {
-            Some(failed) => {
-                let of = (failed, self.loaded.root.as_path());
-                self.store.remember_start(keys, of, self.run_id);
-            }
-            None if !pending.missed => {
-                self.store
-                    .remember_shared_start(keys, &pending.failed, self.run_id);
-            }
-            None => {}
+        if let Some(failed) = &always {
+            self.store.remember_start(keys, (failed, root), self.run_id);
+        } else if pending.matched {
+            self.store
+                .remember_shared_start(keys, &pending.failed, self.run_id);
         }
         true
     }

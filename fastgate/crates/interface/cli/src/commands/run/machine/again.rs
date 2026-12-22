@@ -72,8 +72,8 @@ pub(super) fn keyed(
     Some((name, env, above))
 }
 
-/// Ends the passes of `leaves`, which were red in a run that looked for no pass of them and began at
-/// `since`. Each can have one for itself and one below the steps of every target it is a part of.
+/// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
+/// that count as unknown when they were written after `since`. Each can have one for itself and one below the steps of every target it is a part of.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: &[(String, String)],
@@ -87,11 +87,16 @@ pub(in crate::commands::run) fn failed(
         let steps = parents.map(|run| run.needs.clone());
         steps.chain([Vec::new()]).collect()
     };
-    let asked = leaves.iter().flat_map(|leaf| {
-        let above = above(leaf).into_iter();
-        above.filter_map(|above| keyed(((*leaf).to_owned(), above, None), lease, place))
-    });
-    verdicts.failed(asked.collect(), Some(since));
+    let (mut asked, mut unkeyed) = (Vec::new(), BTreeSet::new());
+    for leaf in leaves {
+        for above in above(leaf) {
+            match keyed(((*leaf).to_owned(), above, None), lease, place) {
+                Some(job) => asked.push(job),
+                None => _ = unkeyed.insert((*leaf).to_owned()),
+            }
+        }
+    }
+    verdicts.failed(asked, &unkeyed, Some(since));
 }
 
 /// When the run `id` was answered: at the starter's look, or else after the run began.

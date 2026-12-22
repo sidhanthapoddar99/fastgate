@@ -2,8 +2,11 @@
 //! holds.
 
 use super::Project;
+use crate::common::busy::{Busy, piped};
+use crate::common::document;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 /// Checks `py` once, and expects FG9013 for the reason `cause` names.
 #[track_caller]
@@ -135,4 +138,56 @@ ln {linked}/lib/dep.py '{}'
             "{doc}"
         );
     }
+}
+
+/// Both checks found no pass. The green one began and ended while the red one still worked, and the
+/// red one has the last word on the files.
+#[test]
+fn a_check_that_fails_ends_the_pass_that_another_one_stored_meanwhile() {
+    let mut project = Project::new();
+    let (name, value) = crate::common::FIXED_QUEUE;
+    project.env.push((name, value.into()));
+    // A check takes every free thread, so another run keeps some for the second one.
+    let busy = Busy::holding(&project.sample, "4", &[crate::common::FIXED_QUEUE]);
+    let wait = ": > ../.git/ready; while [ ! -e ../.git/release ]; do sleep 0.05; done\n";
+    project.write(".git/during", wait);
+    let mut command = project.sample.kept_command();
+    command.envs(project.env.iter().map(|(name, value)| (name, value)));
+    command.args(["typecheck", "ts", "--json"]);
+    let mut late = piped(&mut command);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !project.root().join(".git/ready").is_file() {
+        let running = late.try_wait().expect("its state").is_none();
+        assert!(running && Instant::now() < until, "the check never began");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    busy.free();
+    project.write(".git/during", "true\n");
+    project.fresh("ts", "beside the check that fails");
+    for mark in ["fail", "release"] {
+        project.write(&format!(".git/{mark}"), "");
+    }
+    let (doc, exit) = document(&late.wait_with_output().expect("its end"));
+    assert_eq!(exit, 1, "{doc}");
+    fs::remove_file(project.root().join(".git/fail")).expect("removed");
+    project.settled("ts", "a check that began before that pass failed after it");
+}
+
+/// The check was drawn to test its stored pass and found nothing out, so nobody vouches for that
+/// pass any more.
+#[test]
+fn a_drawn_check_that_gives_no_verdict_ends_the_pass_it_was_to_test() {
+    let mut project = Project::new();
+    let marks = tempfile::tempdir().expect("a folder");
+    let draw = marks.path().join("draw");
+    project.env.push(("FG_TEST_DRAW_SAMPLES", draw.clone()));
+    project.settled("ts", "no check is drawn");
+    fs::write(&draw, "").expect("drawn");
+    project.write(".git/during", "echo two >> ../notes.md\n");
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 3, "{doc}");
+    fs::remove_file(&draw).expect("removed");
+    project.write(".git/during", "true\n");
+    project.write("notes.md", "one\n");
+    project.settled("ts", "the drawn check gave no verdict");
 }

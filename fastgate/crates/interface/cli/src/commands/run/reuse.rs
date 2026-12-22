@@ -149,7 +149,7 @@ impl<'a> Keyed<'a> {
     /// red end. A read audit leaves the store as it is.
     pub(super) fn mark(&self, run: &Started<'_>, targets: &[&str], mark: verdict_cache::Mark) {
         let marked = |target: &&&str| {
-            mark == verdict_cache::Mark::Red || verdict_cache::always_runs(&self.planned, target)
+            mark != verdict_cache::Mark::Start || verdict_cache::always_runs(&self.planned, target)
         };
         let targets: Vec<&str> = targets.iter().filter(marked).copied().collect();
         if targets.is_empty() || audit(run.args).is_some() {
@@ -160,13 +160,15 @@ impl<'a> Keyed<'a> {
         };
         let unknown = targets.into_iter();
         let unknown: Vec<&str> = unknown.filter(|name| !verdicts.mark(name, mark)).collect();
-        if !unknown.is_empty() {
+        if let verdict_cache::Mark::Red { since } = mark
+            && !unknown.is_empty()
+        {
             let root = self.planned.root.as_path();
             super::machine::again::failed(
                 &unknown,
                 &run.machine.lease().env(),
                 (root, &self.planned.config, self.languages),
-                (verdicts, run.work.started),
+                (verdicts, since.unwrap_or(run.work.started)),
             );
         }
     }
