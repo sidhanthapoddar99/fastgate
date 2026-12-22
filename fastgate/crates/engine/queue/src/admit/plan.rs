@@ -2,7 +2,7 @@
 
 use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter};
 use crate::machine;
-use fastgate_schedule::schedule;
+use fastgate_schedule::schedule::{self, Patience};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -46,6 +46,12 @@ fn read_bounds(tickets: &[Ticket]) -> BTreeMap<PathBuf, Option<Bound>> {
     read
 }
 
+/// The cgroups above `ticket`'s run that limit its memory, as they are now.
+pub(crate) fn bounds_above(ticket: &Ticket) -> Vec<Bound> {
+    let read = read_bounds(std::slice::from_ref(ticket));
+    read.into_values().flatten().collect()
+}
+
 /// The budget this admitter plans with: its own, kept to the strictest reserve of every live lease.
 pub(crate) fn budget(
     limits: &Limits,
@@ -78,18 +84,20 @@ pub(crate) fn plan_observed(
     plan_for(limits, machine, scan, tickets, None, disk)
 }
 
-/// The run that plans for its own grant, and whether it waits for its turn when the plan does not
-/// start it. Only the caller knows that, so the plan treats every other waiter as one that waits.
+/// The run that plans for its own grant, and how long it still waits for a better width.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Caller<'a> {
     pub(crate) run: &'a RunId,
-    pub(crate) waits: bool,
+    pub(crate) patience: Patience,
 }
 
 impl<'a> Caller<'a> {
-    /// A caller that waits for its turn.
+    /// A caller that waits for its turn and was offered no thread yet.
     pub(crate) fn waiting(run: &'a RunId) -> Self {
-        Self { run, waits: true }
+        Self {
+            run,
+            patience: Patience::Since(0),
+        }
     }
 }
 
@@ -115,14 +123,16 @@ pub(crate) fn plan_budget(
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
     let bounds = read_bounds(&tickets);
-    let caller_waits = caller.is_none_or(|c| c.waits);
+    let patience = caller.map_or(Patience::Its, |c| c.patience);
     let caller = caller.map(|c| c.run);
     if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
         check_planning_bounds(ticket, &bounds)?;
     }
     let mut refused = Vec::new();
     let mut waiters = Vec::new();
+    let boot_ms = crate::clock::boot_ms();
     for mut ticket in tickets {
+        ticket.lapse(boot_ms);
         let own = caller == Some(&ticket.run);
         let run = ticket.run.clone();
         ticket = match super::within::project_claim(ticket, scan) {
@@ -153,7 +163,7 @@ pub(crate) fn plan_budget(
         waiters.push(Waiter {
             ticket,
             bounds,
-            waits: !own || caller_waits,
+            patience: if own { patience } else { Patience::Its },
         });
     }
     reject_crossed_shares(budget, machine, &waiters, caller)?;
@@ -163,7 +173,7 @@ pub(crate) fn plan_budget(
         machine,
         &charged,
         &waiters,
-        crate::clock::boot_ms(),
+        boot_ms,
         &scan.child_rooms,
     );
     plan.entries.extend(refused);
@@ -229,6 +239,7 @@ mod tests {
     use fastgate_diag::codes::queue as code;
     use fastgate_schedule::Wait;
     use fastgate_schedule::model::Machine;
+    use fastgate_schedule::schedule;
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -344,7 +355,12 @@ mod tests {
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
             let (_, plan, _) = queue
-                .plan_with(&admission, &ticket, true, &crate::disk::ProbeSet::default())
+                .plan_with(
+                    &admission,
+                    &ticket,
+                    (schedule::Patience::Since(0), false),
+                    &crate::disk::ProbeSet::default(),
+                )
                 .expect("read MemAvailable");
             admission.release().expect("release before reclaim");
             plan
@@ -373,7 +389,12 @@ mod tests {
             let admission = queue.store.admission().expect("admission");
             let disk = crate::disk::ProbeSet::default();
             queue
-                .plan_with(&admission, ticket, true, &disk)
+                .plan_with(
+                    &admission,
+                    ticket,
+                    (schedule::Patience::Since(0), false),
+                    &disk,
+                )
                 .expect("a live machine");
             queue.store.root().join("cpu.json").exists()
         };
@@ -757,7 +778,68 @@ mod tests {
             panic!("a deadline that has passed starts nothing");
         };
         assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
-        assert!(fault.cause.contains("needs 2 threads"), "{}", fault.cause);
+        assert!(
+            fault.cause.contains("waits for 2 threads"),
+            "{}",
+            fault.cause
+        );
         drop(held);
+    }
+
+    /// A run that must start or leave sooner than the longest wait for its floor does not end
+    /// unstarted with a thread free.
+    #[test]
+    fn a_suite_whose_deadline_is_near_starts_on_what_it_is_offered() {
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let held = q
+            .admit(request("most", 7, dir.path()), Wait::No, &mut |_| {})
+            .expect("seven threads");
+        let mut suite = request("suite", 8, &dir.path().join("suite"));
+        suite.ask.threads_min = 1;
+        let near = Wait::Until(Instant::now() + Duration::from_secs(9));
+        let lease = q.admit(suite, near, &mut |_| {}).expect("it starts");
+        assert_eq!(lease.threads(), 1);
+        drop(held);
+    }
+
+    /// The wait for a better width starts with the first offer, not with the wait for a thread, and
+    /// it ends the moment the floor is free.
+    #[test]
+    fn a_suite_waits_for_its_floor_from_its_first_offer_and_starts_once_it_is_free() {
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let hold = |run: &str, threads| {
+            let request = request(run, threads, &dir.path().join(run));
+            q.admit(request, Wait::No, &mut |_| {}).expect(run)
+        };
+        let (most, last) = (hold("most", 7), hold("last", 1));
+        let mut suite = request("suite", 8, &dir.path().join("suite"));
+        suite.ask.threads_min = 1;
+        let end = Instant::now() + Duration::from_secs(60);
+        let waiting = super::super::WaitFor(Wait::Until(end), None);
+        let mut pending = q.publish(suite, None, waiting).expect("a ticket");
+        let mut look = || match q.attempt(&mut pending, waiting).expect("one look") {
+            super::super::pending::Step::Granted(lease) => Ok(lease.threads()),
+            super::super::pending::Step::Waits(verdict, _) => Err(verdict),
+            super::super::pending::Step::Recover(_) => panic!("nothing is to be recovered"),
+        };
+        let mut within = || match look() {
+            Err(schedule::Verdict::Waits {
+                reason: schedule::Reason::Narrow { within_ms, .. },
+                ..
+            }) => Some(within_ms),
+            Err(_) => None,
+            Ok(threads) => panic!("it started on {threads}"),
+        };
+        assert_eq!(within(), None, "no thread is free");
+        std::thread::sleep(Duration::from_millis(50));
+        drop(last);
+        assert_eq!(within(), Some(10_000), "the first offer starts the clock");
+        std::thread::sleep(Duration::from_millis(50));
+        let left = within().expect("still one thread");
+        assert!((5_000..=9_950).contains(&left), "{left}");
+        drop(most);
+        assert_eq!(look().ok(), Some(8));
     }
 }

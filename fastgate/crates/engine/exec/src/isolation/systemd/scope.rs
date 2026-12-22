@@ -219,15 +219,13 @@ impl RunSlice {
         if Instant::now() >= deadline {
             return Err("the runner slice stop deadline elapsed".into());
         }
-        self.stop_with(deadline, |object, pin| {
-            retire_unit::stop_runner(object, pin, deadline)
-        })
+        self.stop_with(deadline, retire_unit::stop_runner)
     }
 
     fn stop_with(
         &self,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd, Instant) -> Result<(), RetirementError>,
     ) -> Result<(), String> {
         // A confirmed start bound this pin to this invocation. An interrupted start must
         // still prove ownership through the manager before it can stop anything.
@@ -235,9 +233,7 @@ impl RunSlice {
             return self.claim.stop_bound(pin, invocation, deadline, stop);
         }
         self.claim
-            .recover(&self.dir, deadline, |object, pin| {
-                stop_object(object, pin, deadline)
-            })
+            .recover(&self.dir, deadline, stop_object)
             .map_err(|fault| fault.why)
     }
 }
@@ -531,5 +527,7 @@ fn missing(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod argv_snapshot;
+#[cfg(test)]
+mod late_stop_tests;
 #[cfg(test)]
 mod tests;

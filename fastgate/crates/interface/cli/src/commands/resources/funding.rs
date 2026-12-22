@@ -6,7 +6,7 @@ use fastgate_diag::Result;
 use fastgate_queue::Queue;
 use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::{Request, model::Slot};
-use fastgate_workspace::config::{JobId, Loaded};
+use fastgate_workspace::config::{JobId, Loaded, RunKind};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,14 +47,35 @@ fn step(claims: &[(JobId, Claim)]) -> u64 {
     sizes.fold(0, common).max(1)
 }
 
-/// What the runner of `jobs` needs to be of use: one compiler job, which holds a test process
-/// too, or one process where that is larger. None where no process has a known size.
-fn useful(loaded: &Loaded, jobs: &[JobId]) -> u64 {
-    let runs = jobs.iter().map(|id| &loaded.config.runs[id.run_name()]);
-    match runs.map(crate::languages::case_bytes).max() {
-        None | Some(0) => 0,
-        Some(case) => case.max(fastgate_lang_rust::jobs::JOB_BYTES),
+/// What a run waits a while for when earlier runs show that its runner needs `runner`, beside
+/// `services`. 0 when nothing shows it, or when `ceiling` leaves too little room to wait for it.
+pub(in crate::commands) fn known_least(runner: u64, services: u64, ceiling: u64) -> u64 {
+    // Where services share the run's own cap, the cap that stopped a run counted them already.
+    let services = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
+        0
+    } else {
+        services
+    };
+    let least = runner.saturating_add(services);
+    if runner > 0 && fastgate_queue::worth_waiting(least, ceiling) {
+        least
+    } else {
+        0
     }
+}
+
+/// What the runner of `jobs` needs to be of use: one test process of the largest kind, and for a
+/// Rust target one compiler job, which holds a test process too. 0 where neither has a known size.
+fn useful(loaded: &Loaded, jobs: &[JobId]) -> u64 {
+    let least = |id: &JobId| {
+        let run = &loaded.config.runs[id.run_name()];
+        let job = match run.kind {
+            RunKind::Rust(_) => fastgate_lang_rust::jobs::JOB_BYTES,
+            _ => 0,
+        };
+        crate::languages::case_bytes(run).max(job)
+    };
+    jobs.iter().map(least).max().unwrap_or(0)
 }
 
 #[derive(Default)]
@@ -62,7 +83,8 @@ pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     /// The order, and the size that every charge in it is a multiple of.
     order: Option<(Order, u64)>,
-    /// What the services leave to the runner when they can run one after another for it.
+    /// What the runner needs to be of use. The run waits until that is free beside its services, and
+    /// the services leave it when they can run one after another.
     useful: u64,
     /// Each kept service: its charge and the places for its copies, when they are limited.
     pools: BTreeMap<String, (u64, Option<Slot>)>,
@@ -101,7 +123,6 @@ impl Budget {
             Self {
                 bytes: order.parallel,
                 order: Some((order, step)),
-                useful,
                 ..Default::default()
             }
         } else {
@@ -110,6 +131,7 @@ impl Budget {
         if !pools.is_empty() {
             budget.root = loaded.root.clone();
         }
+        budget.useful = useful;
         budget.pools = pools;
         Ok(budget)
     }
@@ -255,15 +277,24 @@ impl Budget {
             self.runner(ceiling)?;
         }
         request.ask.add_memory(self.bytes, ceiling);
-        // The queue may start an ask it sized itself on less, but no container shrinks with it.
-        // An ask with a kept service gets no less in any case.
-        if self.pools.is_empty()
+        // Worker pools counted these services in their own numbers already, and an ask with a kept
+        // service gets no less than it asks for.
+        if minimum == 0
+            && self.pools.is_empty()
             && let Some(growth) = &mut request.ask.grow
         {
-            let least = self.minimum().saturating_add(Self::least_runner(minimum));
-            growth.min_memory = growth.min_memory.max(least.min(request.ask.memory));
+            growth.min_memory = self.least(ceiling).min(request.ask.memory);
+            growth.known = known_least(growth.known, self.bytes, ceiling);
         }
         Ok(())
+    }
+
+    /// The least the run can do anything with. The queue may start an ask it sized itself on less
+    /// than the ask, but no container shrinks with it.
+    fn least(&self, ceiling: u64) -> u64 {
+        let beside = |runner: u64| self.minimum().saturating_add(runner);
+        let useful = Some(beside(self.useful)).filter(|least| *least < ceiling);
+        beside(Self::least_runner(0)).max(useful.unwrap_or(0))
     }
 }
 

@@ -65,6 +65,7 @@ pub(in crate::commands) fn run(
         worker_command: Some(&command),
         write_cap: None,
         checkout: &opened,
+        args: None,
         reuse: None,
         answers_always: false,
         audit: true,

@@ -1,7 +1,8 @@
 //! A release runs outside the admission lock. Keep the ticket alive
 //! until the current stop has journaled a definite result.
 use super::{
-    Duration, Instant, Pending, Queue, Reason, Result, TicketFile, WaitFor, cancelled, internal,
+    Duration, Instant, Patience, Pending, Queue, Reason, Result, TicketFile, WaitFor, cancelled,
+    internal,
 };
 
 impl Pending {
@@ -128,7 +129,7 @@ impl Queue {
         disk.check(ticket.disk.iter())?;
         let guard = self.store.admission()?;
         self.register(&guard, &ticket.run)?;
-        let (_, plan, machine) = self.plan_with(&guard, &ticket, false, &disk)?;
+        let (_, plan, machine) = self.plan_with(&guard, &ticket, (Patience::None, false), &disk)?;
         let (threads, memory, reserve) = match plan.verdict(&ticket.run).cloned() {
             Some(super::Verdict::Granted {
                 threads,

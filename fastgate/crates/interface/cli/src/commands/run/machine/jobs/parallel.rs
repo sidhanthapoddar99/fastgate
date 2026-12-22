@@ -247,6 +247,9 @@ impl Driver<'_, '_> {
         } else {
             Ok(())
         };
+        if driven.is_err() || retired.is_err() || fastgate_diag::exit_code(&batch.warnings) != 0 {
+            self.end_borrowed(&batch, &dir);
+        }
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -275,6 +278,29 @@ impl Driver<'_, '_> {
             batch.warnings.extend(builds::settle(cache, passed));
         }
         report::render_selection(self, &dir, &mut batch)
+    }
+
+    /// Ends the older pass of each started leaf that used a shared service, in a run that could not
+    /// vouch for its services to the end. A leaf's own worker sees only its own end. One that hands
+    /// back a pass of its own was looked up, so its start ended the older one.
+    fn end_borrowed(&self, batch: &Batch, dir: &fastgate_base::fs::claimed::Claimed) {
+        if self.interrupt.requested() {
+            return;
+        }
+        let loaded = self.work.loaded;
+        let looked = |id: &JobId| match batch.results.get(id) {
+            Some(Settled::Judged(packet)) => {
+                let evidence = packet.worker.evidence.as_ref();
+                evidence.is_some_and(|evidence| evidence.deferred.is_some())
+            }
+            _ => false,
+        };
+        let started = batch.spans.keys().filter(|id| !looked(id));
+        let borrowed = started
+            .map(JobId::run_name)
+            .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
+        let leaves = borrowed.map(str::to_owned).collect();
+        self.work.end_passes(self.home, dir, &leaves, self.lease);
     }
 
     /// Place the builds left after reuse.
@@ -385,6 +411,10 @@ impl Driver<'_, '_> {
                                         Err(fault("a local supervisor panicked"))
                                     });
                                     let result = result.unwrap_or_else(Settled::Unjudged);
+                                    if let Settled::Stopped(_) = result {
+                                        let what = format!("{}-{}", job.run, id.run_name());
+                                        self.work.open_ends(self.home, self.lease).stopped(&what);
+                                    }
                                     let _ = send.send(WorkerEvent::Finished(
                                         id,
                                         job.run,

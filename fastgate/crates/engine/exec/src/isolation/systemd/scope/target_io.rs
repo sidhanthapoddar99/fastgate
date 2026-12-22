@@ -1,7 +1,9 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
+use super::claim::events::ended_meanwhile;
 use super::{PLACEMENT, RunSlice, Slice, SliceClaim, StartFailure};
-use crate::isolation::systemd::{cgroup, scope_kills};
+use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
+use crate::isolation::systemd::scope_kills;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
@@ -163,12 +165,12 @@ impl Slice {
         if gone {
             return Ok(());
         }
-        super::retire_invocation(
-            target.claim.invocation().expect("bound target invocation"),
-            deadline,
-        )
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        let invocation = target.claim.invocation().expect("bound target invocation");
+        let Err(failed) = super::retire_invocation(invocation, answer_by(deadline)) else {
+            return Ok(());
+        };
+        let pin = target.pin.as_ref().expect("bound target slice");
+        ended_meanwhile(pin, failed, deadline).map_err(|error| error.to_string())
     }
 
     /// The CPU time the slice's processes have used, `usage_usec` in its `cpu.stat`, in

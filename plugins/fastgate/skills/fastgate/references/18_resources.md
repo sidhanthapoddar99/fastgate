@@ -329,6 +329,8 @@ start:
 container-memory = "512MiB"
 ```
 
+From 0.6.2 a run waits until its containers fit beside a runner that can do something (`06_queue-and-status.md` § How memory is asked for).
+
 "container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`. Services of `share: run` that do not all fit take turns: fastgate runs their targets one after another, so that a build job and a test case still fit. From 0.6.0 a run whose services leave a Rust target no room does this by itself. On an older one, "the run's memory cannot fund one Rust case" has the same remedy.
 
 **A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`. `postgres.sh` does. Three rules for a script of your own:

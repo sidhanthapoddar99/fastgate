@@ -138,6 +138,14 @@ pub(crate) fn shmem(dir: &Path) -> Option<u64> {
     fastgate_base::kernel_files::keyed(&stat, "shmem")
 }
 
+/// What the programs in the cgroup at `dir` hold now, from its `memory.stat`: memory the machine
+/// counts as taken. It counts their file cache as free, because the kernel drops that on demand.
+pub(crate) fn taken(dir: &Path) -> Option<u64> {
+    let stat = fastgate_base::bounded_io::text(&dir.join("memory.stat")).ok()?;
+    let of = |field| kernel_files::keyed(&stat, field);
+    Some(of("anon")?.saturating_add(of("shmem")?))
+}
+
 /// The full-stall line of the cgroup at `dir`'s memory pressure; `None` when it has no such file.
 pub(crate) fn memory_pressure(dir: &Path) -> fastgate_diag::Result<Option<f64>> {
     super::pressure(&dir.join("memory.pressure"), "full")

@@ -239,6 +239,7 @@ impl Selected<'_> {
             worker_command: None,
             write_cap,
             checkout,
+            args: Some(args),
             reuse: reuse::asked(args, &loaded.config).then_some(args),
             answers_always: false,
             audit: false,

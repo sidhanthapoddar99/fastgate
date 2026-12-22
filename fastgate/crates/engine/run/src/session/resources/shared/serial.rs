@@ -2,14 +2,17 @@
 //! The session checks every pass after this owner retires.
 use super::{RunServices, SharedTicket};
 use crate::session::{Request, ResourceFault, graph::Graph, target::In};
+use crate::verdict_cache::Mark;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_workspace::config::JobId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(in crate::session) struct Serial {
     services: RunServices,
     faults: Vec<Diagnostic>,
+    /// The leaves that used a shared service and whose older pass still stands.
+    borrowers: BTreeSet<String>,
     uncertain: bool,
     sweep: bool,
 }
@@ -70,10 +73,16 @@ impl Serial {
             Some(request) => {
                 // A later service may fail after the first has started.
                 self.sweep = true;
+                self.borrowers.insert(t.name.to_owned());
                 request.acquire(loaded, t.slice, grant)
             }
             None => Ok(Default::default()),
         }
+    }
+
+    /// Says that the run looked `leaf` up, so its start ended its older pass.
+    pub(in crate::session) fn settled(&mut self, leaf: &str) {
+        self.borrowers.remove(leaf);
     }
 
     pub(in crate::session) fn finished(&mut self, req: &Request<'_>, t: &In<'_>, gone: bool) {
@@ -104,6 +113,11 @@ impl Serial {
                     why.unwrap_or_else(|| "a shared resource left a live child".into()),
                 ));
             }
+        }
+        if !self.faults.is_empty() && !self.borrowers.is_empty() {
+            // Nobody knows since when they had no service they could rely on.
+            let borrowers: Vec<&str> = self.borrowers.iter().map(String::as_str).collect();
+            (req.mark)(&borrowers, Mark::Red { since: None });
         }
         self.faults
     }

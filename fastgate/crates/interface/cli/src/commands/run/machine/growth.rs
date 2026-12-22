@@ -6,12 +6,13 @@
 
 use super::jobs::{Spare, borrows_slots};
 use super::{Folder, Reserved, Work, is_gate};
+use fastgate_lang_rust::builds::turn::Turns;
 use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Lease;
-use fastgate_queue::lease::CapacityEvents;
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
 use fastgate_run::machine::Allowance;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 
 /// Ends the thread that grows the run, however its targets end. The run's result waits for that
 /// thread, so the flag ends a look that is under way, and the word wakes a thread that waits.
@@ -34,17 +35,6 @@ impl Drop for Ends<'_> {
     }
 }
 
-/// Calls `look` at each change that `told` names, until the run's targets `ended`. A change that was
-/// told before their end and not looked at yet gets no look.
-fn until_ended(told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut look: impl FnMut()) {
-    while let Ok(Told::Capacity) = told.recv() {
-        if ended.load(Ordering::Acquire) {
-            return;
-        }
-        look();
-    }
-}
-
 impl Reserved {
     /// Runs `targets`, the run's own work in the folder `run`. A run that holds fewer threads than
     /// its one target could use takes more meanwhile, each time others free some. One that holds
@@ -63,7 +53,9 @@ impl Reserved {
         let events = self.lease.capacity_events(&self.limits, move || {
             let _ = wake.send(Told::Capacity);
         });
-        let Some(events) = events else {
+        // The table is made before the target asks it, so both see the same one.
+        let turns = Turns::open(run, allowance);
+        let (Some(events), Ok(turns)) = (events, turns) else {
             return targets();
         };
         // What was free before the watch began wakes nobody, so the first look needs no event.
@@ -71,6 +63,7 @@ impl Reserved {
         let grows = Grows {
             lease: &self.lease,
             events,
+            turns,
             allowance,
             own: self.width,
             wanted,
@@ -78,7 +71,12 @@ impl Reserved {
         let ended = &AtomicBool::new(false);
         std::thread::scope(|scope| {
             let ends = Ends { told: send, ended };
-            scope.spawn(move || grows.until_ended(&receive, ended, Spare::new(run.clone())));
+            // Without a thread for it the run only keeps the width it has.
+            let _ = std::thread::Builder::new()
+                .name("fastgate growth".into())
+                .spawn_scoped(scope, move || {
+                    grows.until_ended(&receive, ended, Spare::new(run.clone()));
+                });
             let out = targets();
             drop(ends);
             out
@@ -102,6 +100,7 @@ impl Reserved {
 struct Grows<'a> {
     lease: &'a Lease,
     events: CapacityEvents,
+    turns: Turns,
     allowance: Allowance,
     /// The threads the target itself was started on.
     own: u32,
@@ -110,20 +109,36 @@ struct Grows<'a> {
 
 impl Grows<'_> {
     /// Takes what is free at each word of `told` and lends it to the target, until the run ends.
+    /// The target gives back what `spare` lent it once that is dropped, so it lives as long.
     fn until_ended(self, told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut spare: Spare) {
-        let mut width = self.own;
+        let (mut width, mut allowance) = (self.own, self.allowance);
+        let most = self.wanted.min(self.events.ceiling());
         let runs = || !ended.load(Ordering::Acquire);
-        until_ended(told, ended, || {
-            // A queue that cannot be read now only keeps the run on the width it has.
-            let grown = self
+        while next(told, ended, width < most) {
+            let before = self.lease.runner_memory();
+            width = self
                 .events
                 .grow_while(self.lease, width, self.wanted, &runs);
-            if let Ok(grown) = grown {
-                width = grown;
+            let more = self.lease.runner_memory().saturating_sub(before);
+            let raised = allowance.raised(more, width);
+            if more > 0 && self.turns.raise(raised).is_ok() {
+                allowance = raised;
             }
-            spare.lend(self.allowance.width(width, CASE_BYTES), [self.own]);
-        });
+            spare.lend(allowance.width(width, CASE_BYTES), [self.own]);
+        }
     }
+}
+
+/// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
+/// that was told before their end and not looked at yet gets no look. A run that is `short` of
+/// threads looks again without a word too.
+fn next(told: &mpsc::Receiver<Told>, ended: &AtomicBool, short: bool) -> bool {
+    let word = match short {
+        true => told.recv_timeout(LOOKS_AGAIN),
+        false => told.recv().map_err(RecvTimeoutError::from),
+    };
+    let look = matches!(word, Ok(Told::Capacity) | Err(RecvTimeoutError::Timeout));
+    look && !ended.load(Ordering::Acquire)
 }
 
 #[cfg(test)]
@@ -139,9 +154,9 @@ mod tests {
             ended,
         };
         told.send(Told::Capacity).unwrap();
+        assert!(next(&receive, ended, true));
+        told.send(Told::Capacity).unwrap();
         drop(ends);
-        let mut looks = 0;
-        until_ended(&receive, ended, || looks += 1);
-        assert_eq!(looks, 0);
+        assert!(!next(&receive, ended, true));
     }
 }

@@ -28,6 +28,7 @@ pub(crate) mod lint;
 pub(crate) mod load_args;
 pub(crate) mod merge;
 mod native_check;
+mod open_ends;
 pub(crate) mod plan;
 pub(crate) mod queue;
 pub(crate) mod report;

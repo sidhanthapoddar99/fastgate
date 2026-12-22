@@ -25,7 +25,7 @@ mod records;
 pub mod scope;
 pub mod signals;
 mod sizing;
-pub use sizing::MIN_COLD_MEMORY;
+pub use sizing::{MIN_COLD_MEMORY, known_for, worth_waiting};
 #[cfg(test)]
 mod stalls;
 pub mod steer;

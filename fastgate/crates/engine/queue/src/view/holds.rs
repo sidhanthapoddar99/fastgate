@@ -16,7 +16,9 @@ pub(super) fn holding(t: &Ticket, reason: &Reason, leases: &[Live]) -> Vec<RunId
                 None => machine(),
             };
             match reason {
-                Reason::Threads { .. } => same_budget() && live.charged_threads() > 0,
+                Reason::Threads { .. } | Reason::Narrow { .. } => {
+                    same_budget() && live.charged_threads() > 0
+                }
                 Reason::Memory { .. } | Reason::Floor { .. } => same_budget() && live.charged() > 0,
                 Reason::ShareThreads { .. } | Reason::ShareMemory { .. } => {
                     peer.who.project == t.who.project && !peer.ask.claims_only()

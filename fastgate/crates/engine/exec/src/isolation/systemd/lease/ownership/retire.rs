@@ -1,7 +1,7 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::isolation::systemd::cgroup::unlink::{
-    MIN_PROBE_WINDOW, Removal, await_unlinked, proved_unlinked,
+    MIN_PROBE_WINDOW, Removal, answer_by, await_unlinked, proved_unlinked,
 };
 use crate::isolation::systemd::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
@@ -9,12 +9,7 @@ use crate::isolation::systemd::scope::{
 use fastgate_base::bounded_io;
 use rustix::fd::OwnedFd;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-/// How long a refused or unsent Stop may still race with collection that systemd had already
-/// begun. A refusal starts no collection, so waiting out the whole cutoff would only delay the
-/// caller.
-const COLLECTION_GRACE: Duration = Duration::from_secs(1);
+use std::time::Instant;
 
 pub(in crate::isolation::systemd::lease) fn pinned(
     group: OwnedFd,
@@ -60,18 +55,14 @@ fn pinned_with(
         if matches!(first, Ok(true)) {
             return Ok(());
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if Instant::now() >= deadline {
             return Err(first.err().unwrap_or_else(linked));
         }
         let removal = {
             let group = Arc::clone(&group);
             bounded_io::with_deadline(move || Ok(Removal::of(&group))).unwrap_or_default()
         };
-        // Leave one bounded reader window after a manager timeout. Short calls share the
-        // remaining time proportionally so that Kill and Stop still have time to run.
-        let reserved = (remaining / 4).clamp(Duration::from_nanos(1), bounded_io::READ_TIMEOUT);
-        let requested = request(invocation, deadline - reserved);
+        let requested = request(invocation, answer_by(deadline));
         let failed = requested.is_err();
         let (manager_error, wait_until) = follow_until(requested, deadline);
         // The reads that follow, not only the decision to retry, end at the selected deadline.
@@ -98,17 +89,17 @@ fn pinned_with(
     })
 }
 
-/// A Stop that the manager accepted, or that may have reached it without a confirmed reply, is
-/// followed until the cutoff. After a refusal or a request that never left, only a collection
-/// already in progress can unlink the pin, so the wait is short.
+/// A Stop that the manager accepted is followed until the cutoff.
 fn follow_until(
     requested: Result<StopSubmitted, RetirementError>,
     deadline: Instant,
 ) -> (Option<RetirementError>, Instant) {
     match requested {
         Ok(submitted) => (submitted.kill_error, deadline),
-        Err(error) if error.stop_may_be_queued() => (Some(error), deadline),
-        Err(error) => (Some(error), deadline.min(Instant::now() + COLLECTION_GRACE)),
+        Err(error) => {
+            let until = error.follow_until(deadline);
+            (Some(error), until)
+        }
     }
 }
 
@@ -150,11 +141,13 @@ mod wiring_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::isolation::outcome::COLLECTION_GRACE;
     use crate::isolation::systemd::cgroup::unlink::retry_delay;
 
     const POLL: Duration = Duration::from_millis(20);
     use std::fs::{self, File};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     const INVOCATION: &str = "123456789abcdef0123456789abcdef0";
 

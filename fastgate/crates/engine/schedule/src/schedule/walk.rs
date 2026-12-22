@@ -43,6 +43,8 @@ pub(super) struct Walk<'a> {
     pub ahead: Option<RunId>,
     /// Whether an earlier run waits for memory, so a run granted after it passes it.
     pub passing: bool,
+    /// Whether the waiter just decided on may start before the ones behind it, though it waits.
+    pub starts_first: bool,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, Charges>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
@@ -54,7 +56,7 @@ pub(super) struct Walk<'a> {
 pub(super) struct Pass<'a> {
     pub reserve: crate::model::Kept,
     pub starved: bool,
-    /// How long it has waited since it registered.
+    /// How long it has been in the queue.
     pub waited_ms: u64,
     pub place: usize,
     pub leases: &'a [Live],
@@ -90,10 +92,9 @@ impl Walk<'_> {
         let t = &w.ticket;
         let check = self.check(w).and_then(|offered| {
             let width = self.shared(w, offered, &pass.behind);
-            let short = self.too_few(t, width.threads, pass.leases).or_else(|| {
-                let floor = self.below_floor(t, offered, pass.waited_ms);
-                floor.filter(|_| w.waits)
-            });
+            let short = self
+                .too_few(t, width.threads, pass.leases)
+                .or_else(|| self.below_floor(w, offered, pass.leases));
             match short {
                 Some(reason) if !starved => Err(reason),
                 _ => Ok(width),
@@ -117,6 +118,12 @@ impl Walk<'_> {
                 }
             }
             Err(reason) => {
+                if let Some(offered) = self.may_start_first(w, &reason, pass) {
+                    let width = self.shared(w, offered, &pass.behind);
+                    let memory = self.grant_memory(w, width.threads, width.kept);
+                    self.start(w, width.threads, memory);
+                    self.starts_first = true;
+                }
                 if !super::nested_claim(t) {
                     self.waits(t, starved, &reason);
                 }
@@ -259,6 +266,10 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>, need: u64) -> Result<(
 pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,
-        Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. } | Reason::RunsAlone
+        Reason::Threads { .. }
+            | Reason::Narrow { .. }
+            | Reason::Memory { .. }
+            | Reason::Floor { .. }
+            | Reason::RunsAlone
     )
 }

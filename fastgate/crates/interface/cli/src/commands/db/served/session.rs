@@ -16,6 +16,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 const BUILD_TIMINGS: &str = "template-build.receipt";
+/// What a session asks for, for its server and its command.
+const MEMORY: u64 = 8 << 30;
 
 pub(crate) fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let name = m.get_one::<String>("database").expect("required");
@@ -73,11 +75,6 @@ fn request(
     use crate::commands::queue::project;
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let width = capacity.map_or(1, |c| c.test_threads);
-    let memory = cap
-        .memory
-        .filter(|n| *n > 0)
-        .unwrap_or(u64::MAX)
-        .min(8 << 30);
     let mut request = Request {
         run: RunId::generate(),
         project: project_id.to_owned(),
@@ -86,7 +83,7 @@ fn request(
         class: Class::Suite,
         ask: Ask {
             threads_min: width,
-            ..Ask::resources(width, memory)
+            ..Ask::resources(width, MEMORY)
         },
         cap,
         expected_ms: None,
@@ -94,12 +91,17 @@ fn request(
         pace: None,
         checkout_cap,
     };
+    let most = queue.most_memory(&request)?;
+    let memory = MEMORY.min(most);
+    request.ask.memory = memory;
     if queue.child_memory_budget().is_none() {
-        // It waits for `memory`, and starts with no less. Each thread it is granted can add to that.
+        // Each thread it is granted can add to what it asks for. It starts with no less than that,
+        // or than three quarters of the most it may ever get, because other programs always hold
+        // some of a small machine.
         queue.size_first(&mut request, memory)?;
         request.ask.memory = memory;
         if let Some(growth) = &mut request.ask.grow {
-            growth.min_memory = memory;
+            growth.min_memory = memory.min(most - most / 4);
         }
     }
     Ok(request)
@@ -270,40 +272,69 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
-    /// The session waits for 8 GiB, never starts with less, and more threads bring more.
-    #[test]
-    fn a_wide_session_gets_memory_for_its_threads() {
+    /// What a session of `width` threads is granted on a machine of `total` GiB with `free` bytes
+    /// above the floor, in a project whose settings are `config`. It never waits.
+    fn granted(config: &str, width: u32, total: u64, free: u64) -> Option<u64> {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("fastgate.toml"), "").unwrap();
+        std::fs::write(dir.path().join("fastgate.toml"), config).unwrap();
         let boundaries = dir.path().join(".fastgate/boundaries");
         std::fs::create_dir_all(&boundaries).unwrap();
         std::fs::write(boundaries.join("all.toml"), "paths = ['**']").unwrap();
         let mut options = LoadOptions::files_only(Find::File(dir.path().join("fastgate.toml")));
         options.home = Some(dir.path().join("home"));
         let loaded = fastgate_workspace::config::load(&options).unwrap();
+        let floor = 3 * GIB / 2;
+        let limits = Limits {
+            memory_floor: Amount::Count(floor),
+            ..Limits::test_defaults()
+        };
         let store = Store::at(&dir.path().join("queue")).unwrap();
-        for (width, free, granted) in [
-            (2, 123, Some(8)),
-            (24, 123, Some(48)),
-            // 6 GiB are left beside the floor of 4.
-            (2, 10, None),
+        let mut queue = Queue::new(store, limits);
+        queue.scopes = false;
+        queue.probe = Probe::Fixed(Machine::fixed(32, total * GIB, free + floor));
+        queue.cgroups.clear();
+        let capacity = Capacity {
+            test_threads: width,
+            connections_per_case: 1,
+        };
+        let request = request(&queue, &loaded, "main", "p", Some(capacity)).unwrap();
+        let lease = queue.admit(request, fastgate_schedule::Wait::No, &mut |_| {});
+        lease.ok().map(|lease| lease.memory())
+    }
+
+    /// The session asks for 8 GiB, never starts with less, and more threads bring more.
+    #[test]
+    fn a_wide_session_gets_memory_for_its_threads() {
+        for (width, free, memory) in [
+            (2, 118, Some(8 * GIB)),
+            (24, 118, Some(48 * GIB)),
+            (2, 8, Some(8 * GIB)),
+            (2, 7, None),
         ] {
-            let limits = Limits {
-                memory_floor: Amount::Count(4 * GIB),
-                ..Limits::test_defaults()
-            };
-            let mut queue = Queue::new(store.clone(), limits);
-            queue.scopes = false;
-            queue.probe = Probe::Fixed(Machine::fixed(32, 123 * GIB, free * GIB));
-            queue.cgroups.clear();
-            let capacity = Capacity {
-                test_threads: width,
-                connections_per_case: 1,
-            };
-            let request = request(&queue, &loaded, "main", "p", Some(capacity)).unwrap();
-            assert_eq!(request.ask.memory, 8 * GIB);
-            let lease = queue.admit(request, fastgate_schedule::Wait::No, &mut |_| {});
-            assert_eq!(lease.ok().map(|l| l.memory()), granted.map(|n| n * GIB));
+            assert_eq!(
+                granted("", width, 123, free * GIB),
+                memory,
+                "{width} {free}"
+            );
+        }
+    }
+
+    /// Such a machine can never give 8 GiB beside what the system itself takes.
+    #[test]
+    fn a_session_starts_on_a_small_machine() {
+        // Free is what 8, 10 and 12 GiB leave beside the floor and 1 GiB of other programs.
+        for (total, free) in [(8, 11 * GIB / 2), (10, 15 * GIB / 2), (12, 15 * GIB / 2)] {
+            assert_eq!(granted("", 2, total, free), Some(free), "{total}");
+        }
+        assert_eq!(granted("", 2, 8, 4 * GIB), None);
+    }
+
+    #[test]
+    fn a_session_stays_within_its_projects_share() {
+        for share in ["4GiB", "4%"] {
+            let config = format!("[share]\nmemory = \"{share}\"\n");
+            let memory = granted(&config, 2, 123, 100 * GIB).unwrap();
+            assert!((4 * GIB..5 * GIB).contains(&memory), "{share}: {memory}");
         }
     }
 }
