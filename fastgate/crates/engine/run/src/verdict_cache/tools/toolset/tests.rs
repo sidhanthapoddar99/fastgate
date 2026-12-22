@@ -155,6 +155,7 @@ fn only_mise_is_asked_for_its_folders() {
     );
     for (program, args) in [
         ("/opt/bin/rbenv", ["which", "node"]),
+        ("/opt/bin/mise.exe", ["which", "node"]),
         ("/opt/bin/mise", ["where", "node"]),
         ("mise", ["which", "node"]),
     ] {

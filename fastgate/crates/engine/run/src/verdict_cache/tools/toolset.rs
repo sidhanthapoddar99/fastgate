@@ -18,7 +18,6 @@ use fastgate_base::fs::inspect::Identity;
 use fastgate_base::path::resolve_guarded;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -89,14 +88,12 @@ impl Known {
     }
 }
 
-/// The question whose answer settles `query`, when `query` asks mise for a program. Never on
-/// Windows, where a program's file has one of many endings, so its name does not say which file to
-/// watch.
+/// The question whose answer settles `query`, when `query` asks mise for a program. Never for a
+/// `mise.exe`: it finds a program under one of many endings, so the name does not say which file
+/// to watch.
 pub(super) fn folders_of(query: &ToolQuery) -> Option<ToolQuery> {
-    let stem = Path::new(&query.program)
-        .file_stem()
-        .and_then(OsStr::to_str)?;
-    (!cfg!(windows) && is_manager_which(query) && stem.eq_ignore_ascii_case("mise"))
+    let mise = Path::new(&query.program).file_name()?;
+    (is_manager_which(query) && mise == "mise")
         .then(|| ToolQuery::new(&query.program, ["bin-paths"], &query.cwd))
 }
 
