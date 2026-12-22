@@ -224,8 +224,9 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     assert_eq!(counts["input_snapshots"].as_u64(), Some(6), "{counts:?}");
     let list_calls = counts["list_calls"].as_u64().unwrap_or(0);
     assert!(
-        matches!(list_calls, 6 | 8 | 10 | 12),
-        "expected 2 list calls per binary in discover plus 0..=3 early pairs: {counts:?}"
+        // The end of the build stops an early pair, also between its two calls.
+        (6..=12).contains(&list_calls),
+        "expected 2 list calls per binary in discover plus up to 3 early pairs: {counts:?}"
     );
     assert_eq!(
         counts["case_temp_dirs"].as_u64(),
