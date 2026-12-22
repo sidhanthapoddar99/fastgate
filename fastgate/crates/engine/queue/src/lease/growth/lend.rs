@@ -195,6 +195,7 @@ fn charge(
         return Ok(());
     }
     record.gave_way = gave_way;
+    record.borrowed |= expanded.is_some();
     (record.expanded_threads, record.remaining_threads) = (expanded, remaining);
     lease.store.write_launch(admission, lease.run(), record)
 }

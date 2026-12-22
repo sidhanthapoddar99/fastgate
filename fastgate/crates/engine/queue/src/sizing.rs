@@ -75,6 +75,7 @@ impl crate::Queue {
         let history = self
             .store
             .workload_history(&request.project, key, request.class)?;
+        request.ask.no_loan = history.stopped_on_loan();
         let mut least = 0;
         if let Some(need) = history.needs()
             && self.child_memory_budget().is_none()
@@ -96,8 +97,8 @@ impl crate::Queue {
         Ok(history)
     }
 
-    /// Tells `request` what each thread of its workload `key` used before, and nothing else: it
-    /// asks for and gets the same memory. The caller records the run in the history it gets back.
+    /// Tells `request` what each thread of its workload `key` used before and whether it may borrow
+    /// any, and nothing else: it asks for and gets the same memory. The caller records the run in the history it gets back.
     pub fn borrow_from_history(
         &self,
         request: &mut Request,
@@ -106,6 +107,7 @@ impl crate::Queue {
         let history = self
             .store
             .workload_history(&request.project, key, request.class)?;
+        request.ask.no_loan = history.stopped_on_loan();
         if let Some(growth) = &mut request.ask.grow {
             growth.measured = history.each_thread().unwrap_or(0);
         }

@@ -377,7 +377,7 @@ struct Learns {
 }
 
 impl Learns {
-    /// Records a stop at the gate's own cap, or a settled green gate that ran all of these targets fresh.
+    /// Records a stop at the gate's own cap, or a green gate that settled, cleaned up and ran all of these targets fresh.
     /// A history that cannot be written leaves the next gate at its usual width.
     fn record(self, lease: &Lease, stopped: bool, green: Option<MeasuredRun>, report: &Report) {
         if stopped {
@@ -427,11 +427,11 @@ fn launch_worker(
     // The worker's verdicts settle from its report before its servers retire, so neither a slow
     // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
     let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
+    let cleanup = crate::commands::db::retire_workers(lease);
     if let Some(learns) = learns {
-        let green = green.filter(|_| settled.is_ok());
+        let green = green.filter(|_| settled.is_ok() && cleanup.is_ok());
         learns.record(lease, stopped, green, report);
     }
-    let cleanup = crate::commands::db::retire_workers(lease);
     match (settled, cleanup) {
         (Ok(()), cleanup) => cleanup,
         (Err(failure), Ok(())) => Err(failure),

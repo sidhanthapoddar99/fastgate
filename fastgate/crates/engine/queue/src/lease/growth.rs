@@ -37,8 +37,14 @@ impl Lease {
         if ceiling <= self.threads() {
             return None;
         }
-        let queue = crate::Queue::new(self.store.clone(), *limits);
+        let limits = limits.lending(limits.lends && self.may_borrow());
+        let queue = crate::Queue::new(self.store.clone(), limits);
         self.subscribe(queue, ceiling, wake)
+    }
+
+    /// Whether the run may have threads of the reserve, on a machine that lends them.
+    pub fn may_borrow(&self) -> bool {
+        !self.record.ticket.ask.no_loan
     }
 
     fn subscribe(

@@ -144,7 +144,7 @@ fn owns_grant(driver: &Driver<'_, '_>) -> bool {
         None => return false,
     };
     match is_gate(driver) {
-        true => driver.limits.lends && borrows,
+        true => driver.limits.lends && borrows && driver.lease.may_borrow(),
         false => driver.lease.run().as_str() == driver.work.run_id,
     }
 }

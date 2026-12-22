@@ -17,6 +17,7 @@ impl Ask {
             locks: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         }
     }
 

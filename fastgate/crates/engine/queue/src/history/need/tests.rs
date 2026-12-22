@@ -197,3 +197,42 @@ fn only_fresh_runs_that_fitted_say_what_a_thread_uses() {
     fixture.history().record_whole(fits, Some(4)).unwrap();
     assert_eq!(each(), Some(with_headroom(GIB) / 2));
 }
+
+/// Targets of unknown size can fit side by side on the granted threads and not on more. The run
+/// after such a stop is narrow and passes, which must not send the next one into the same stop.
+#[test]
+fn a_workload_stopped_while_it_borrowed_never_borrows_again() {
+    let fixture = Fixture::new();
+    let narrow = || {
+        let fits = whole(0, 8 * GIB, 8 * GIB);
+        fixture.history().record_whole(fits, Some(6)).unwrap();
+        fixture.history().each_thread()
+    };
+    assert_eq!(narrow(), Some(with_headroom(8 * GIB).div_ceil(6)));
+    fixture.history().stopped(14 * GIB, false).unwrap();
+    narrow();
+    assert!(!fixture.history().stopped_on_loan(), "a stop on its grant");
+    fixture.history().stopped(14 * GIB, true).unwrap();
+    for _ in 0..=KEEP {
+        narrow();
+        assert!(fixture.history().stopped_on_loan());
+    }
+    assert_eq!(asks(&fixture), (10 * GIB, 10 * GIB), "the ask is as ever");
+}
+
+/// A run that ends a stop without a number of its own, such as one that Go's cache answered in
+/// part, must not bring back the numbers from before the stop.
+#[test]
+fn what_threads_used_before_a_stop_never_counts_again() {
+    let fixture = Fixture::new();
+    let small = || whole(0, GIB, GIB);
+    fixture.history().record_whole(small(), Some(4)).unwrap();
+    fixture.history().record_stop(4 * GIB).unwrap();
+    fixture.history().record_whole(small(), None).unwrap();
+    assert_eq!(fixture.history().each_thread(), None);
+    fixture.history().record_whole(small(), Some(4)).unwrap();
+    assert_eq!(
+        fixture.history().each_thread(),
+        Some(with_headroom(GIB) / 4)
+    );
+}

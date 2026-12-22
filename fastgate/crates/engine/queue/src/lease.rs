@@ -83,6 +83,12 @@ impl Lease {
         (!record.gave_way).then_some(self.threads())
     }
 
+    /// Whether the run had more threads than its grant at some time, or its record cannot tell.
+    pub fn borrowed(&self) -> bool {
+        let record = self.store.registered_launch(&self.registration());
+        record.map_or(true, |record| record.borrowed)
+    }
+
     pub(crate) fn held(
         queue: &crate::Queue,
         record: model::Lease,

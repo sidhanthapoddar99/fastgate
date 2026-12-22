@@ -56,6 +56,29 @@ impl Machine {
         names.iter().map(target).collect()
     }
 
+    /// Leaves in every history what a stop at the cap leaves there after the run had borrowed.
+    fn stopped_on_loan(&self) {
+        let queue = self.sample.home.path().join("fastgate/queue");
+        let mut folders = vec![queue];
+        let mut marked = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.components().any(|part| part.as_os_str() == "peaks")
+                    && let Ok(text) = std::fs::read_to_string(&path)
+                    && let Ok(mut peaks) = serde_json::from_str::<serde_json::Value>(&text)
+                {
+                    peaks["stopped_on_loan"] = true.into();
+                    std::fs::write(&path, peaks.to_string()).unwrap();
+                    marked += 1;
+                }
+            }
+        }
+        assert!(marked > 0, "no history to mark");
+    }
+
     fn start(&self, args: &[&str]) -> Child {
         let mut command = self.sample.command();
         command.env(FIXED.0, FIXED.1).args(args);
@@ -140,7 +163,8 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
 
 /// The memory of a run is planned for the threads of its grant and no more. Nothing says yet that
 /// more threads fit into it, so a first run stays at twelve. It measures what they used, and the
-/// next one borrows, with the same memory as before.
+/// next one borrows, with the same memory as before. Once one was stopped for its memory after it
+/// had borrowed, the runs like it never borrow again.
 #[test]
 fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
     if crate::common::guard_off() {
@@ -162,7 +186,10 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
     run.extend(tests.iter().map(String::as_str));
     for args in [&run[..], &["gate", "--test-all", "--no-cache", "--json"]] {
         let mut memory = Vec::new();
-        for width in [12, 14] {
+        for width in [12, 14, 12] {
+            if memory.len() == 2 {
+                machine.stopped_on_loan();
+            }
             let started = machine.start(args);
             let on = machine.at_once(&tests, width);
             machine.end(&tests);

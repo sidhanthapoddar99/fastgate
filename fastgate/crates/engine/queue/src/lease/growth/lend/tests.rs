@@ -273,11 +273,15 @@ fn an_entry_nobody_can_read_changes_nothing() {
 fn a_run_that_went_below_its_grant_no_longer_says_what_its_threads_use() {
     let lone = Lone::new();
     assert_eq!(lone.lease.held_threads(), Some(12));
+    assert!(!lone.lease.borrowed());
     assert_eq!(lone.adjust(12, 12), 16);
+    assert!(lone.lease.borrowed());
     assert_eq!(lone.lease.held_threads(), Some(12));
     let waits = lone.waits(&ticket("second", (1, 64), 2));
     assert_eq!(lone.adjust(16, 16), 6);
     assert_eq!(lone.lease.held_threads(), None, "the width went down");
+    assert_eq!(lone.adjust(6, 4), 6);
+    assert!(lone.lease.borrowed(), "also once it gave them back");
     drop(waits);
     assert_eq!(lone.adjust(6, 6), 16);
     assert_eq!(lone.lease.held_threads(), None);

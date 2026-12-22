@@ -58,6 +58,9 @@ struct Peaks {
     /// The largest hard cap a run was stopped at, until a complete run shows what it needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_at: Option<u64>,
+    /// A run was stopped at its cap and had borrowed threads. This never ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stopped_on_loan: bool,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]

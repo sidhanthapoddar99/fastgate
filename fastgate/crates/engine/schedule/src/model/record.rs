@@ -205,6 +205,10 @@ pub struct Ask {
     /// that does not know the field plans with the least the run may get.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grow: Option<Growth>,
+    /// It borrows no threads of the reserve, because an earlier run like it was stopped for its
+    /// memory after it had.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_loan: bool,
 }
 
 /// Memory that follows the threads a run is granted, because a run on a quarter of the machine's
