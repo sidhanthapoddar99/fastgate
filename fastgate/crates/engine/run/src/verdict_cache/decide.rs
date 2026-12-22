@@ -566,10 +566,12 @@ impl<'a> Run<'a> {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
         };
-        let mut note = fresh("there is no matching verified pass");
-        if let Some(part) = self.part(&target) {
-            note.why = format!("{} of {part}", note.why);
-        }
+        let of = self.part(&target).map(|part| format!(" of {part}"));
+        let of = of.unwrap_or_default();
+        let mut note = fresh(&match decision.refused() {
+            Some(why) => format!("the matching pass{of} was not used: {why}"),
+            None => format!("there is no matching verified pass{of}"),
+        });
         let diff = if self.selecting {
             fastgate_cache::ordinary::VerdictDiff::default()
         } else {

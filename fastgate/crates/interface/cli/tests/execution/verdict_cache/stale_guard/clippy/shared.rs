@@ -254,6 +254,7 @@ fn a_test_profile_of_its_own_hides_no_finding_and_keeps_its_settings() {
         let tests = || {
             let (rc, doc) = run(&sample, &TESTS);
             assert_eq!(rc, 0, "tests first {tests_first}: {doc}");
+            assert_eq!(doc["cases"]["passed"], 2, "{doc}");
         };
         if tests_first {
             tests();
@@ -266,8 +267,11 @@ fn a_test_profile_of_its_own_hides_no_finding_and_keeps_its_settings() {
             assert_eq!(found(&doc["units"][0]), hidden.into(), "{doc}");
             tests();
         }
-        // Both built in the checkout's folder, so they did share one.
-        assert_eq!(outside_checked(&sample).1, 0);
+        // Clippy's check and the tests' library both lie in the checkout's folder, so they did share one.
+        assert_eq!(outside_checked(&sample), (1, 0));
+        let library = |dir: &Path| files(dir, "liboutside-", ".rlib").len();
+        assert!(library(&root.join("target")) > 0);
+        assert_eq!(library(sample.home.path()), 0);
     }
 }
 

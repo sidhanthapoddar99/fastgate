@@ -290,7 +290,11 @@ impl Run<'_> {
         let view = observed::View {
             redactor: self.redactor(),
             root,
-            claims: &|path| claims.holds(path) || self.excluded_read(path),
+            claims: &|path| {
+                claims.holds(path)
+                    || self.excluded_read(path)
+                    || fastgate_base::ignored::build_state(path)
+            },
         };
         let mut done = observed::conclude(observed, &view, observed::BOUND);
         if let (Some(path), Some(why)) = (&done.changed, &mut done.withhold) {

@@ -244,9 +244,10 @@ fn placed() -> fastgate_diag::Result<Placed> {
     fastgate_update::placed(own, shown())
 }
 
-/// No run may change its program halfway, so none may be active.
+/// No run may change its program halfway, so none may be active. A service kept for later runs is
+/// none: no process of fastgate belongs to it, and the new version reads its record in the queue.
 fn ready(home: &Path) -> Result<(), Box<Diagnostic>> {
-    match super::uninstall::active_runs(home)? {
+    match super::uninstall::entries(home)?.runs {
         0 => Ok(()),
         active => Err(Diagnostic::error(
             &code::UPDATE_RUN_ACTIVE,

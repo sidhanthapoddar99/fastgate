@@ -466,7 +466,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 |---|---|---|
 | FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `.fastignore` |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
-| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a test read it and it changed during the run | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
+| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a program read it and it changed during the run. What Cargo keeps for itself in a build folder, such as `.rustc_info.json`, never counts here | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
 | FG2048, warning | a test opened an ignored file that no input names. Its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it |
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 

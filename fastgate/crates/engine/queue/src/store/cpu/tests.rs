@@ -11,6 +11,7 @@ fn at(ms: u64, busy: u64, total: u64) -> Reading {
         },
         before: BTreeMap::new(),
         after: BTreeMap::new(),
+        own_us: None,
     }
 }
 
@@ -30,7 +31,7 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     );
 }
 
-fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
+pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
     Reading {
         since_ms: None,
         boot_ms: ms,
@@ -41,6 +42,7 @@ fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
         },
         before: BTreeMap::new(),
         after: BTreeMap::new(),
+        own_us: None,
     }
 }
 
@@ -53,7 +55,7 @@ fn schedule_single(
     schedule_with((6, 2), &[], true, busy, window, load1, now_ms)
 }
 
-fn schedule_with(
+pub(super) fn schedule_with(
     (budget_threads, reserve_threads): (u32, u32),
     leases: &[Live],
     waits: bool,
@@ -109,7 +111,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         boot_id: "boot".into(),
     };
     let now = sample_at(3_601_000, 16_000, 2_980_000);
-    let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9), Some((6, 2)));
+    let (busy, window) = measure_with(&mut ring, now, &mut [], 2.3, Some(9), Some((6, 2)), None);
     assert!(window.is_none());
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
     let verdict = schedule_single(busy, window, 2.3, 3_601_000);
@@ -126,7 +128,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         boot_id: "boot".into(),
     };
     let t0 = sample_at(3_601_000, 2_960_000, 2_980_000);
-    let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1), Some((6, 2)));
+    let (busy, window) = measure_with(&mut ring, t0, &mut [], 5.5, Some(1), Some((6, 2)), None);
     assert!(window.is_none());
     let verdict = schedule_single(busy, window, 5.5, 3_601_000);
     assert!(
@@ -134,7 +136,7 @@ fn stale_idle_reading_never_over_grants_on_busy_host() {
         "busy-to-idle gap should give bounded initial grant: {verdict:?}"
     );
     let t1 = sample_at(3_601_500, 2_960_000, 2_980_400);
-    let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1), Some((6, 2)));
+    let (busy, window) = measure_with(&mut ring, t1, &mut [], 5.0, Some(1), Some((6, 2)), None);
     assert_eq!(window, Some(500));
     assert!((busy - 0.0).abs() < 1e-9, "{busy}");
     let verdict = schedule_single(busy, window, 5.0, 3_601_500);
@@ -157,13 +159,13 @@ fn measured_from(
     let measured = measure_from(
         ring,
         &mut [],
-        load1,
-        Some((8, 0)),
-        |_| {
+        (load1, Some((8, 0))),
+        None,
+        &mut |_| {
             reads += 1;
             Ok((readings.next().expect("a reading"), running))
         },
-        |window| waited += window,
+        &mut |window| waited += window,
     )
     .expect("measured");
     (measured, reads, waited)
@@ -300,13 +302,13 @@ fn a_peers_own_load_takes_no_wait() {
     measure_from(
         &mut ring,
         std::slice::from_mut(&mut live),
-        8.0,
-        Some((8, 0)),
-        |_| {
+        (8.0, Some((8, 0))),
+        None,
+        &mut |_| {
             reads += 1;
             Ok((sample_at(5_000, 0, 10_000), Some(9)))
         },
-        |_| panic!("waited"),
+        &mut |_| panic!("waited"),
     )
     .expect("measured");
     assert_eq!(reads, 1);
@@ -337,6 +339,7 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         1.0,
         Some(9),
         Some((6, 2)),
+        None,
     );
     let verdict = schedule_single(busy, window, 1.0, 5_000);
     assert!(matches!(verdict, Verdict::Waits { .. }), "{verdict:?}");
@@ -349,6 +352,7 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         0.0,
         Some(1),
         Some((6, 2)),
+        None,
     );
     let verdict = schedule_single(busy, window, 0.0, 5_000);
     assert!(
@@ -364,6 +368,7 @@ fn empty_ring_and_warm_reclaim_schedule_from_live_signal() {
         0.0,
         Some(1),
         Some((6, 2)),
+        None,
     );
     assert_eq!(window, Some(500));
     let verdict = schedule_single(busy, window, 0.0, 5_500);
@@ -387,6 +392,7 @@ fn unavailable_running_count_allows_bounded_initial_grant_and_no_wait() {
         0.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(window.is_none());
     assert!(matches!(
@@ -411,6 +417,7 @@ fn unavailable_running_count_allows_bounded_initial_grant_and_no_wait() {
         0.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(window.is_none());
     assert!(matches!(
@@ -427,6 +434,7 @@ fn unavailable_running_count_allows_bounded_initial_grant_and_no_wait() {
         0.0,
         None,
         Some((1, 0)),
+        None,
     );
     assert!(matches!(
         schedule_with((1, 0), &[], false, busy, window, 0.0, 5_000),
@@ -434,7 +442,7 @@ fn unavailable_running_count_allows_bounded_initial_grant_and_no_wait() {
     ));
 }
 
-fn fixture_lease(run: &str, threads: u32) -> fastgate_schedule::model::Lease {
+pub(super) fn fixture_lease(run: &str, threads: u32) -> fastgate_schedule::model::Lease {
     use fastgate_schedule::model::{Class, Lease, Ticket};
     let mut ticket = Ticket::fixture(run, threads, 256 << 20);
     ticket.who.class = Class::Edit;
@@ -461,6 +469,7 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
         0.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(matches!(
         schedule_with((6, 2), &held, false, busy, window, 0.0, 5_000),
@@ -476,6 +485,7 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
         8.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(matches!(
         schedule_with((6, 2), &[], true, busy, window, 8.0, 5_000),
@@ -501,6 +511,7 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
         1.0,
         Some(9),
         Some((6, 2)),
+        None,
     );
     assert_eq!(window, Some(9_000));
     let verdict = schedule_single(busy, window, 1.0, 10_000);
@@ -531,6 +542,7 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
         0.5,
         Some(5),
         Some((6, 2)),
+        None,
     );
     assert_eq!(window, Some(9_000));
     assert!(
@@ -570,7 +582,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         readings: vec![prev],
         boot_id: "boot".into(),
     };
-    let (busy, window) = measure_with(&mut ring, now, &mut held, 1.0, Some(9), Some((6, 2)));
+    let (busy, window) = measure_with(&mut ring, now, &mut held, 1.0, Some(9), Some((6, 2)), None);
     assert_eq!(window, Some(9_000));
     assert_eq!(held[0].cpu_threads, Some(0.0));
     let verdict = schedule_with((6, 2), &held, true, busy, window, 1.0, 10_000);
@@ -593,6 +605,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         0.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(window.is_none());
     let verdict = schedule_with((6, 2), &[], true, busy, window, 0.0, 10_000);
@@ -615,6 +628,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         0.0,
         None,
         Some((6, 2)),
+        None,
     );
     assert!(window.is_none());
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
@@ -891,6 +905,7 @@ mod machine_counters {
             ticks,
             before: BTreeMap::new(),
             after: BTreeMap::new(),
+            own_us: None,
         };
         let ring = Ring {
             format: fastgate_schedule::model::FORMAT,
@@ -922,6 +937,7 @@ mod machine_counters {
             ticks: machine::cpu_ticks().expect("ticks"),
             before: BTreeMap::new(),
             after: BTreeMap::new(),
+            own_us: None,
         };
         let ring = Ring {
             format: fastgate_schedule::model::FORMAT,
