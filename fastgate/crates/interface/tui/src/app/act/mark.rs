@@ -2,7 +2,7 @@
 //! where `fastgate improve` and every later view read it.
 
 use crate::app::{App, Need};
-use crate::app::{Effect, Notice};
+use crate::app::{Ask, Effect, Notice, Work};
 
 impl App {
     pub(super) fn mark(&mut self) -> Vec<Effect> {
@@ -17,11 +17,11 @@ impl App {
             }
             Ok(mark) => {
                 self.say(&format!("Setting it {}…", words(mark.status)));
-                vec![Effect::Mark {
+                vec![Effect::Work(Work::Mark {
                     project: mark.project,
                     key: mark.key,
                     status: mark.status.to_owned(),
-                }]
+                })]
             }
         }
     }
@@ -41,7 +41,7 @@ impl App {
                 );
                 self.notice = Some(Notice::Said(said));
                 self.need = Need::Document;
-                vec![Effect::Refresh]
+                vec![Effect::Ask(Ask::Refresh)]
             }
         }
     }

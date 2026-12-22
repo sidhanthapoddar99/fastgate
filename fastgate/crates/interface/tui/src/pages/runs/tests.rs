@@ -85,6 +85,14 @@ fn the_screens_are_the_committed_ones() {
         let name = format!("{name} at {} by {}", size.0, size.1);
         (name, screen(doc, size, keys))
     };
+    // Its date takes the room of two columns at this width, so the detail says them.
+    let old = only(
+        |r| r.result == "passed",
+        |r| {
+            crate::pages::opened::tests::stopped::older(r);
+            r.started_ms -= 9 * 24 * 60 * 60 * 1000;
+        },
+    );
     let screens = [
         of("a run that passed", story(), SMALL, ""),
         of("a failed gate", story(), FULL, &failed),
@@ -92,6 +100,7 @@ fn the_screens_are_the_committed_ones() {
         of("a failed gate", story(), (200, 46), &failed),
         of("nothing read", blank(), SMALL, ""),
         of("nothing yet", fresh(), SMALL, ""),
+        of("a stopped run of last week", old, (136, 40), "t"),
     ];
     committed("runs", &screens);
 }

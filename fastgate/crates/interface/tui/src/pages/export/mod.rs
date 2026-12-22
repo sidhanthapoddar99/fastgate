@@ -9,7 +9,7 @@ use crate::cx::Cx;
 use crate::export::Export;
 use crate::fmt;
 use crate::pages::{
-    Column, Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile,
+    Column, Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -144,7 +144,7 @@ impl PageModel for ExportPage {
         )]
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, _: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, _: Drawn<'_>) -> Vec<Line<'static>> {
         let Some((folder, holds)) = PARTS.get(at) else {
             return Vec::new();
         };

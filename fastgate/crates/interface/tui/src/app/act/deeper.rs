@@ -1,10 +1,10 @@
 //! One level deeper, and back: an opened run, a jump to another page, and what Esc undoes.
 
 use crate::app::log::LogMove;
-use crate::app::mode::{Mode, Step};
+use crate::app::mode::{Mode, SettingPage, Step};
 use crate::app::opened::{Opened, What};
 use crate::app::trail::{Choice, Place};
-use crate::app::{App, Effect, Need};
+use crate::app::{App, Effect, Need, Work};
 use crate::pages::{Enter, Page, RowKey};
 use fastgate_status::CommandRun;
 
@@ -58,7 +58,7 @@ impl App {
             Enter::Export => self.start_export(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
-                vec![Effect::SaveTheme(self.theme.scheme)]
+                vec![Effect::Work(Work::SaveTheme(self.theme.scheme))]
             }
         }
     }
@@ -196,10 +196,8 @@ impl App {
             Mode::Opened(opened) if !opened.find.is_empty() => {
                 opened.clear_find();
             }
-            Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
-                if let Some(editor) = &mut page.editor {
-                    editor.back();
-                }
+            Mode::Setting(SettingPage::Editor(editor)) if editor.typing => {
+                editor.back();
             }
             Mode::Picking(_) | Mode::Opened(_) | Mode::Setting(_) | Mode::Explaining { .. } => {
                 self.step(Step::Close)

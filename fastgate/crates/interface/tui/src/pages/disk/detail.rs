@@ -27,10 +27,8 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         What::Project(_) | What::Nobody => facts(cx, row, room.width),
         _ => about_disk(cx, row, room.width),
     });
-    if super::columns::few(cx) {
-        let at = lines.len().min(said_rows(cx, row, room.width));
-        lines.splice(at..at, ranges(cx, row, room.width));
-    }
+    let at = lines.len().min(said_rows(cx, row, room.width));
+    lines.splice(at..at, ranges(cx, row, room.width));
     let days = each_day(cx, row, room.width.min(120));
     if lines.len() + 1 + days.len() <= room.rows.into() {
         lines.push(Line::default());
@@ -45,7 +43,7 @@ fn said_rows(cx: &Cx<'_>, row: &Row, width: u16) -> usize {
     wrapped(cx.theme, Role::Text, &title(cx, row), width).len()
 }
 
-/// What a table with few columns leaves out: the ranges that have none.
+/// The ranges that have no column in the table.
 fn ranges(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
     let shown = super::columns::shown(cx);
     let others = super::columns::ranges(cx)

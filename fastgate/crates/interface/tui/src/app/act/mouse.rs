@@ -209,8 +209,7 @@ impl App {
         match &self.mode {
             Mode::Opened(opened) => {
                 let cx = self.cx()?;
-                let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
-                crate::shell::opened::button_at(&cx, opened, &plan, at)
+                crate::shell::opened::Plan::of(&cx, opened, self.size).button_at(at)
             }
             Mode::Menu | Mode::Page => Laid::under(self, at)?.button_at(at),
             Mode::Setting(_) => {

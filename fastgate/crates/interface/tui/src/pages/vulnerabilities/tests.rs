@@ -1,6 +1,6 @@
 //! Vulnerabilities as a person sees it.
 
-use crate::app::Effect;
+use crate::app::{Effect, Work};
 use crate::pages::Page;
 use crate::testing::{Stage, blank, committed, fits, fresh, story};
 use fastgate_status::{Part, Status, Vulnerabilities};
@@ -153,11 +153,15 @@ fn c_copies_the_advisorys_address() {
 #[test]
 fn u_reads_the_lists_on_this_page_alone() {
     let mut s = stage(story(), None, "u", WIDE);
-    assert!(s.did.contains(&Effect::ReadLists), "{:?}", s.did);
+    assert!(
+        s.did.contains(&Effect::Work(Work::ReadLists)),
+        "{:?}",
+        s.did
+    );
     assert!(s.screen(WIDE.0, WIDE.1).contains("Reading the lists again"));
     let mut elsewhere = Stage::new(story());
     elsewhere.press("2 enter u");
-    assert!(!elsewhere.did.contains(&Effect::ReadLists));
+    assert!(!elsewhere.did.contains(&Effect::Work(Work::ReadLists)));
     s.send(crate::app::Msg::ListsNotAsked("no network".into()));
     let screen = s.screen(WIDE.0, WIDE.1);
     assert!(

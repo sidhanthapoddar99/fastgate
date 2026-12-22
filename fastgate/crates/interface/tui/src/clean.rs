@@ -2,14 +2,18 @@
 //! characters, which would shift the columns or make a line read as another one.
 
 use fastgate_base::plain;
-use fastgate_status::{Commands, Part, Status, Vulnerabilities};
+use fastgate_status::{CommandRun, FailureCause, Part, Status, Vulnerabilities};
 
 /// Cleans the texts of a document that came out of a test, what failed, where and why, and those
 /// of the public lists and the lockfiles. The commands to copy stay as they are, because a changed
 /// command is another command.
 pub(crate) fn document(doc: &mut Status) {
     if let Some(Part::Read(commands)) = &mut doc.commands {
-        texts(commands).for_each(clean);
+        failure_texts(&mut commands.runs).for_each(clean);
+        cause_texts(&mut commands.causes).for_each(clean);
+    }
+    if let Some(Part::Read(window)) = &mut doc.runs_window {
+        failure_texts(&mut window.runs).for_each(clean);
     }
     if let Some(Part::Read(found)) = &mut doc.vulnerabilities {
         found_texts(found).for_each(clean);
@@ -48,21 +52,23 @@ fn found_texts(v: &mut Vulnerabilities) -> impl Iterator<Item = &mut String> {
     lists.chain(projects)
 }
 
-fn texts(c: &mut Commands) -> impl Iterator<Item = &mut String> {
-    let failures = c.runs.iter_mut().flat_map(|run| &mut run.failures);
-    let failures = failures.flat_map(|f| {
+fn failure_texts(runs: &mut [CommandRun]) -> impl Iterator<Item = &mut String> {
+    let failures = runs.iter_mut().flat_map(|run| &mut run.failures);
+    failures.flat_map(|f| {
         let one = f
             .case_id
             .iter_mut()
             .chain(&mut f.why)
             .chain(&mut f.location);
         one.chain(&mut f.cause).chain(&mut f.same_cases)
-    });
-    let causes = c.causes.iter_mut().flat_map(|cause| {
+    })
+}
+
+fn cause_texts(causes: &mut [FailureCause]) -> impl Iterator<Item = &mut String> {
+    causes.iter_mut().flat_map(|cause| {
         let one = cause.location.iter_mut().chain(&mut cause.cause);
         one.chain(&mut cause.cases)
-    });
-    failures.chain(causes)
+    })
 }
 
 #[cfg(test)]

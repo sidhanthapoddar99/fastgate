@@ -1,7 +1,7 @@
 //! A document that does not come, and one that comes again.
 
 use super::place;
-use crate::app::Effect;
+use crate::app::{Ask, Effect};
 use crate::pages::Page;
 use crate::testing::{Stage, blank, story};
 
@@ -95,9 +95,15 @@ fn the_case_lists_are_read_only_while_speed_is_open() {
     let asked: Vec<&Effect> = s
         .did
         .iter()
-        .filter(|e| matches!(e, Effect::ReadCases(_)))
+        .filter(|e| matches!(e, Effect::Ask(Ask::Cases(_))))
         .collect();
-    assert_eq!(asked, [&Effect::ReadCases(true), &Effect::ReadCases(false)]);
+    assert_eq!(
+        asked,
+        [
+            &Effect::Ask(Ask::Cases(true)),
+            &Effect::Ask(Ask::Cases(false))
+        ]
+    );
 }
 
 #[test]
@@ -108,10 +114,13 @@ fn the_sums_behind_analytics_are_read_only_while_it_is_open() {
     let asked: Vec<&Effect> = s
         .did
         .iter()
-        .filter(|e| matches!(e, Effect::ReadActivity(_)))
+        .filter(|e| matches!(e, Effect::Ask(Ask::Activity(_))))
         .collect();
     assert_eq!(
         asked,
-        [&Effect::ReadActivity(true), &Effect::ReadActivity(false)]
+        [
+            &Effect::Ask(Ask::Activity(true)),
+            &Effect::Ask(Ask::Activity(false))
+        ]
     );
 }

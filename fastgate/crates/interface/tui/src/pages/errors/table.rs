@@ -4,7 +4,7 @@ use super::row::Row;
 use crate::cx::{Cx, Width};
 use crate::fmt;
 use crate::model::causes::{file, state};
-use crate::pages::{Column, Section, Size};
+use crate::pages::{Column, Drawn, Section, Size};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::{dash, dotted};
@@ -75,14 +75,14 @@ pub(super) fn least() -> u16 {
 /// words: beside the detail, or where the word would leave the test less than its `GIST` with
 /// the place at its `LEAST`. When the cause was first met stays, because only the list says a
 /// cause is new.
-pub(super) fn signs(cx: &Cx<'_>) -> bool {
+fn signs(cx: &Cx<'_>) -> bool {
     cx.narrow() || rest(&laid(cx, (LEAST, KIND), (false, filed(cx))), cx.list) < GIST
 }
 
 /// Whether the list has the file and how often it was met: where both fit with the test at its
 /// `GIST` and the place at its `LEAST`, because the test tells the rows apart and the detail has
 /// the file.
-pub(super) fn filed(cx: &Cx<'_>) -> bool {
+fn filed(cx: &Cx<'_>) -> bool {
     !cx.narrow()
         && cx.width != Width::Compact
         && rest(&laid(cx, (LEAST, KIND), (true, true)), cx.list) >= GIST
@@ -119,24 +119,26 @@ fn rest(columns: &[Column], whole: u16) -> u16 {
     rest.map_or(0, |(_, cells)| cells)
 }
 
-pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Vec<Line<'static>> {
+pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>, several: bool) -> Vec<Line<'static>> {
     let t = cx.theme;
     let newest = row.cause.newest();
     let (sign, word, role) = state(row.cause.now());
     let [kind, test] = cause(cx, newest);
-    let last = Line::raw(cx.facts.time.short(newest.last_ms));
-    let now = match signs(cx) {
-        true => t.span(role, sign),
-        false => t.span(role, format!("{sign} {word}")),
-    };
-    let mut cells = vec![Line::from(now), since(cx, row), kind, test];
-    let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
-    cells.push(place(cx, row, several, room(cells.len())));
-    if filed(cx) {
-        cells.extend(placed(row, (room(cells.len()), dash(t))));
-    }
-    cells.push(last);
-    cells
+    drawn.row(|name, width| match name {
+        "" => Line::from(t.span(role, sign)),
+        "Now" => Line::from(t.span(role, format!("{sign} {word}"))),
+        "Since" => since(cx, row),
+        "Kind" => kind.clone(),
+        "Test" => test.clone(),
+        "Where" => place(cx, row, several, width.into()),
+        "File" => short(row, width.into()).map_or_else(|| Line::from(dash(t)), Line::raw),
+        RUNS => {
+            let (runs, exact) = row.cause.runs();
+            let more = if exact { "" } else { "+" };
+            Line::raw(format!("{}{more}", fmt::number(u64::from(runs))))
+        }
+        _ => Line::raw(cx.facts.time.short(newest.last_ms)),
+    })
 }
 
 /// `assertion` and `create_returns_201`: the kind of failure in the shared reader's word, and the
@@ -176,18 +178,6 @@ fn place(cx: &Cx<'_>, row: &Row, several: bool, cells: usize) -> Line<'static> {
     let places: Vec<String> = named.chain(targets.iter().cloned()).collect();
     let dot = Some(cx.theme.project(&row.cause.newest().project));
     dotted(dot, say::fitting(&places, cells.saturating_sub(2)))
-}
-
-/// Its file and how often it was met, for a list with room for them.
-fn placed(row: &Row, (room, none): (usize, Span<'static>)) -> [Line<'static>; 2] {
-    let file = match short(row, room) {
-        Some(file) => Line::raw(file),
-        None => Line::from(none),
-    };
-    let (runs, exact) = row.cause.runs();
-    let more = if exact { "" } else { "+" };
-    let runs = fmt::number(u64::from(runs));
-    [file, Line::raw(format!("{runs}{more}"))]
 }
 
 /// When it was first met: the time of today, else the day.

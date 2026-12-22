@@ -126,9 +126,5 @@ pub(super) fn missing(t: &Theme) -> Line<'static> {
 
 /// `Tests run`: the measure's name as the start of a line.
 pub(super) fn name_of(measure: Measure) -> String {
-    let words = measure.name();
-    let mut chars = words.chars();
-    chars
-        .next()
-        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+    crate::say::first_up(measure.name())
 }

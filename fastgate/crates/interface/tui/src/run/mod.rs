@@ -156,7 +156,8 @@ impl Mark {
     }
 }
 
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The frames of the sign of what runs.
+pub(crate) const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const SEP: &str = " · ";
 /// The widest a target's name column grows before longer names are cut.
 const NAME_MAX: usize = 24;

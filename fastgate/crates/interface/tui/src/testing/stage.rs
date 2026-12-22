@@ -3,7 +3,7 @@
 
 use super::story;
 use crate::LogText;
-use crate::app::{App, Clock, Effect, Msg, Start};
+use crate::app::{App, Ask, Clock, Effect, Msg, Start, Work};
 use crate::copy::Takes;
 use crate::shell;
 use crate::theme::{Scheme, Theme};
@@ -176,40 +176,36 @@ impl Stage {
                     self.kept.push((*ticket, path.clone()));
                 }
                 Effect::ReadLog { ticket, path } => self.read(*ticket, &path.clone()),
-                Effect::About(key) => self.send(Msg::About {
-                    key: key.clone(),
-                    read: Ok(format!("What {key} does.")),
-                }),
-                Effect::ReadSetup => {
+                Effect::Work(Work::ReadSetup) => {
                     let read = self.read_setup();
                     self.send(Msg::Offered(Ok(read)));
                 }
-                Effect::SaveSetup { key, picked } => {
+                Effect::Work(Work::SaveSetup { key, picked }) => {
                     let saved = self.save_setup(key, *picked);
-                    self.send(Msg::SetupSaved {
+                    self.saved(Msg::SetupSaved {
                         key: key.clone(),
                         picked: *picked,
                         saved: Ok(saved),
                     });
                 }
-                Effect::TakeAdvice(keys) => {
+                Effect::Work(Work::TakeAdvice(keys)) => {
                     let saved = Ok(self.take_advice(keys));
-                    self.send(Msg::AdviceTaken {
+                    self.saved(Msg::AdviceTaken {
                         keys: keys.clone(),
                         saved,
                     });
                 }
-                Effect::ReadIntegrations => {
+                Effect::Work(Work::ReadIntegrations) => {
                     self.send(Msg::Integrations(super::catalogue::integrations()));
                 }
-                Effect::ReadSettings => {
+                Effect::Work(Work::ReadSettings) => {
                     let read = self.settings.clone();
                     self.send(Msg::Catalogue(Ok(read)));
                 }
-                Effect::SaveSetting { layer, key, change } => {
+                Effect::Work(Work::SaveSetting { layer, key, change }) => {
                     let saved =
                         super::catalogue::save(&mut self.settings, *layer, key, change.clone());
-                    self.send(Msg::SettingSaved {
+                    self.saved(Msg::SettingSaved {
                         layer: *layer,
                         key: key.clone(),
                         saved,
@@ -220,13 +216,13 @@ impl Stage {
                         self.send(Msg::Updates(answer));
                     }
                 }
-                Effect::ReadConfigFile(path) => {
+                Effect::Work(Work::ReadConfigFile(path)) => {
                     let read = super::catalogue::text(path);
                     let path = path.clone();
                     self.send(Msg::ConfigFile { path, read });
                 }
-                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) if self.slow_runs => {}
-                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) => {
+                Effect::Ask(Ask::RunsOf(_) | Ask::RunsWindow(_)) if self.slow_runs => {}
+                Effect::Ask(Ask::RunsOf(_) | Ask::RunsWindow(_)) => {
                     if let Some(whole) = self.whole.clone() {
                         let doc = Box::new(self.as_read(whole));
                         self.send(Msg::Document { doc, first: false });
@@ -237,14 +233,14 @@ impl Stage {
                         self.send(Msg::Export(answer));
                     }
                 }
-                Effect::Mark {
+                Effect::Work(Work::Mark {
                     project,
                     key,
                     status,
-                } => self.mark(project, key, status),
-                Effect::SaveTheme(_) => {
+                }) => self.mark(project, key, status),
+                Effect::Work(Work::SaveTheme(_)) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
-                    self.send(Msg::ThemeSaved(Ok(file)));
+                    self.saved(Msg::ThemeSaved(Ok(file)));
                 }
                 _ => {}
             }
@@ -252,11 +248,16 @@ impl Stage {
         }
     }
 
+    /// The answer to a save, as the program gives it.
+    fn saved(&mut self, answer: Msg) {
+        self.send(Msg::Saved(Box::new(answer)));
+    }
+
     /// As the program sets a status: the store's row changes, and the next document carries it.
     fn mark(&mut self, project: &str, key: &str, status: &str) {
         let mut doc = self.whole.clone().expect("a document");
         let Some(fastgate_status::Part::Read(stored)) = &mut doc.insights else {
-            return self.send(Msg::Marked {
+            return self.saved(Msg::Marked {
                 status: status.to_owned(),
                 saved: Err("the suggestions were not read".into()),
             });
@@ -269,7 +270,7 @@ impl Stage {
         });
         let saved = saved.ok_or_else(|| "fastgate no longer tracks this suggestion".to_owned());
         let done = saved.is_ok();
-        self.send(Msg::Marked {
+        self.saved(Msg::Marked {
             status: status.to_owned(),
             saved,
         });

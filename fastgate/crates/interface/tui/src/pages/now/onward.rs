@@ -2,7 +2,6 @@
 //! ones like it, and never to a page with no row.
 
 use super::Row;
-use crate::app::listing::listed;
 use crate::cx::Cx;
 use crate::model::totals::Scope;
 use crate::pages::{Enter, Page, runs};
@@ -25,20 +24,19 @@ fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
         look: cx.scope.look,
         narrowed: cx.scope.narrowed,
     };
-    // The page itself says which rows it would have, so the two cannot disagree.
-    let (there, _) = runs::model(&Cx {
+    // The page itself says whether it would have a row, so the two cannot disagree.
+    let there = Cx {
         scope: &scope,
         ..*cx
-    });
-    let rows = |find: &str| listed(&there.items, None, find).len();
-    if rows("") == 0 {
+    };
+    if !runs::any(&there, "") {
         return Enter::Nothing;
     }
     // A step, such as `web · prepare`, has the runs of its target.
     let target = label.split(" · ").next().unwrap_or(label);
     let ran = |r: &CommandRun| r.project == project && has(r, target);
     let found = cx.commands().is_ok_and(|c| c.runs.iter().any(ran));
-    if found && rows(target) > 0 {
+    if found && runs::any(&there, target) {
         return Enter::Go {
             page: Page::Runs,
             project: Some(project.to_owned()),

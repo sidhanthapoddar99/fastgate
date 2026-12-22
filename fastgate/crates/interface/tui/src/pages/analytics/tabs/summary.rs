@@ -6,9 +6,9 @@ use crate::fmt;
 use crate::model::look::Measure;
 use crate::pages::analytics::data::{Data, Starter};
 use crate::pages::analytics::say::{self, hours, share, share_bar, who};
-use crate::pages::{Column, Detail, Item, Room, RowKey, Section, Sort, Val};
+use crate::pages::{Column, Detail, Drawn, Item, Room, RowKey, Section, Sort, Val};
 use crate::theme::Role;
-use crate::widgets::{label, wrapped};
+use crate::widgets::{dash, label, wrapped};
 use ratatui::text::{Line, Span};
 
 const NAME: u16 = 14;
@@ -64,37 +64,33 @@ pub(in crate::pages::analytics) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     s: &Starter,
-    widths: &[u16],
+    drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let a = &s.sums;
-    let bar = usize::from(widths.get(2).copied().unwrap_or(16)).saturating_sub(5);
-    let mut spans = share_bar(t, (a.runs, data.now.runs), bar, say::colour(t, &s.name));
-    spans.push(t.span(Role::Dim, format!(" {:>4}", share(a.runs, data.now.runs))));
-    let mut cells = vec![
-        who(t, &s.name),
-        Line::raw(fmt::number(a.runs)),
-        Line::from(spans),
-    ];
-    if !crate::pages::analytics::few(cx) {
-        cells.push(a.value(Measure::Tests).map_or_else(
+    drawn.row(|name, width| match name {
+        "Who" => who(t, &s.name),
+        "Runs" => Line::raw(fmt::number(a.runs)),
+        "Share" => {
+            let bar = usize::from(width).saturating_sub(5);
+            let mut spans = share_bar(t, (a.runs, data.now.runs), bar, say::colour(t, &s.name));
+            spans.push(t.span(Role::Dim, format!(" {:>4}", share(a.runs, data.now.runs))));
+            Line::from(spans)
+        }
+        "Tests run" => a.value(Measure::Tests).map_or_else(
             || Line::from(t.span(Role::Dim, fmt::UNKNOWN)),
             |n| Line::raw(fmt::number(n)),
-        ));
-        cells.push(Line::raw(fmt::took(a.whole_ms)));
-    }
-    cells.push(match a.red() {
-        0 => Line::from(t.span(Role::Dim, "0")),
-        n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
-    });
-    if !crate::pages::analytics::few(cx) {
-        let sessions = s.habits.as_ref().and_then(|h| h.sessions);
-        cells.push(sessions.map_or_else(
-            || Line::from(t.span(Role::Dim, "—")),
-            |n| Line::raw(fmt::number(n)),
-        ));
-    }
-    cells
+        ),
+        "Time" => Line::raw(fmt::took(a.whole_ms)),
+        "Red" => match a.red() {
+            0 => Line::from(t.span(Role::Dim, "0")),
+            n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
+        },
+        _ => {
+            let sessions = s.habits.as_ref().and_then(|h| h.sessions);
+            sessions.map_or_else(|| dash(t).into(), |n| Line::raw(fmt::number(n)))
+        }
+    })
 }
 
 pub(in crate::pages::analytics) fn detail(

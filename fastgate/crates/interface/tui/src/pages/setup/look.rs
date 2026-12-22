@@ -68,7 +68,7 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
     let scheme = t.scheme;
     let names = Scheme::ALL.map(Scheme::name).join(", ");
     let next = format!("takes the next one, {}", scheme.next().name());
-    let mut enter = format!("{next}. All six: {names}");
+    let mut enter = format!("{next}. All of them: {names}");
     // Half a list of names helps nobody.
     if fmt::cells(&enter) > usize::from(room.width.saturating_sub(NAME)) {
         enter = next;

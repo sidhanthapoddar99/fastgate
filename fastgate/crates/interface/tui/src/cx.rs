@@ -11,7 +11,7 @@ use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
     QueueView, Share, Status, Vulnerabilities,
 };
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
 /// What `fastgate setup` offers on this machine, as the program read it for the view.
@@ -67,6 +67,11 @@ impl Cx<'_> {
         usize::from((self.tiles_row().saturating_sub(count - 1) / count).saturating_sub(SIDES))
     }
 
+    /// The `Tile` width of each of `count` tiles that share the row alike.
+    pub(crate) fn even_tile(&self, count: u16) -> u16 {
+        u16::try_from(self.tile_room(count)).unwrap_or(u16::MAX) + 2
+    }
+
     /// Whether the row holds tiles of these widths, each told in two cells less, as `Tile`
     /// widths are, and drawn with its inner space, a cell between two.
     pub(crate) fn tiles_hold(&self, widths: &[u16]) -> bool {
@@ -80,7 +85,6 @@ impl Cx<'_> {
     /// what is left alike. Where even the titles do not fit, an even share.
     pub(crate) fn tile_rooms(&self, titles: &[&str]) -> Vec<u16> {
         let count = u16::try_from(titles.len()).unwrap_or(u16::MAX).max(1);
-        let even = u16::try_from(self.tile_room(count)).unwrap_or(u16::MAX) + 2;
         let row = self.tiles_row().saturating_sub(count - 1);
         let mut drawn: Vec<u16> = titles
             .iter()
@@ -92,7 +96,7 @@ impl Cx<'_> {
             .collect();
         let least: u16 = drawn.iter().fold(0, |a, w| a.saturating_add(*w));
         if least > row {
-            return vec![even; titles.len()];
+            return vec![self.even_tile(count); titles.len()];
         }
         for _ in 0..row - least {
             if let Some(narrowest) = drawn.iter_mut().min() {
@@ -152,30 +156,26 @@ pub(crate) struct Cx<'a> {
 pub(crate) struct Facts {
     /// The Errors badge for each project filter the menu has shown.
     failing: RefCell<BTreeMap<Option<String>, usize>>,
+    /// The places of the listed runs by what they did, for whoever looks for runs like one.
+    pub(crate) by_work: OnceCell<Vec<usize>>,
     pub(crate) names: Names,
     pub(crate) time: Time,
     /// The project of the folder in view.
     pub(crate) here: Option<String>,
-    /// What a config key does, for the keys already asked.
-    pub(crate) abouts: BTreeMap<String, Result<String, String>>,
     /// The rows of narrowed runs the toggle took out of the document.
     pub(crate) aside: crate::model::aside::Aside,
 }
 
 impl Facts {
     /// `home`: the person's home folder, which paths show as `~`.
-    pub(crate) fn of(
-        doc: &Status,
-        abouts: BTreeMap<String, Result<String, String>>,
-        home: Option<&str>,
-    ) -> Self {
+    pub(crate) fn of(doc: &Status, home: Option<&str>) -> Self {
         let names = Names::of(doc, home);
         Self {
             failing: RefCell::default(),
+            by_work: OnceCell::new(),
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,
-            abouts,
             aside: crate::model::aside::Aside::default(),
         }
     }

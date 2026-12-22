@@ -72,8 +72,6 @@ pub trait Source: Send + 'static {
 pub trait Actions: Send + Sync + 'static {
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
-    /// What a config key does, in a sentence.
-    fn about(&self, key: &str) -> Result<String, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
     /// Sets the status of one of `project`'s tracked suggestions, by its key, to `status`

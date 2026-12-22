@@ -26,28 +26,19 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
         width: popup::width(over),
         rows: popup::room(over),
     };
-    if let Some(preview) = &page.advice {
-        return Some((
-            over,
-            super::advice::popup(cx.theme, preview, room),
-            app.theme,
-        ));
-    }
-    Some(match (&page.file, &page.choice, &page.editor) {
-        (Some(file), ..) => {
-            let popup = super::file::popup(cx.theme, file, &short(cx, &file.path), room);
-            (over, popup, app.theme)
-        }
-        (None, Some(choice), _) => {
+    let popup = match page {
+        SettingPage::Words => of_row(app, cx, room)?,
+        SettingPage::Choice(choice) => {
             let theme = drawn_in(&app.theme, choice);
-            (over, of_choice(&theme, choice, room), theme)
+            return Some((over, of_choice(&theme, choice, room), theme));
         }
-        (None, None, Some(editor)) => {
-            let popup = super::edit::popup(cx.theme, editor, &|path| short(cx, path), room);
-            (over, popup, app.theme)
+        SettingPage::Editor(editor) => {
+            super::edit::popup(cx.theme, editor, &|path| short(cx, path), room)
         }
-        (None, None, None) => (over, of_row(app, cx, page, room)?, app.theme),
-    })
+        SettingPage::File(file) => super::file::popup(cx.theme, file, &short(cx, &file.path), room),
+        SettingPage::Advice(preview) => super::advice::popup(cx.theme, preview, room),
+    };
+    Some((over, popup, app.theme))
 }
 
 /// A project's file by its name in the project, with its line; another from home.
@@ -99,7 +90,7 @@ fn of_choice(t: &Theme, choice: &Choice, room: Room) -> Popup {
 }
 
 /// The selected row's own words, which change nothing.
-fn of_row(app: &App, cx: &Cx<'_>, _: &SettingPage, room: Room) -> Option<Popup> {
+fn of_row(app: &App, cx: &Cx<'_>, room: Room) -> Option<Popup> {
     let (shown, at) = (app.shown.as_ref()?, app.selected()?);
     let detail = shown.model.detail(cx, at, room);
     let mut title = detail.title;

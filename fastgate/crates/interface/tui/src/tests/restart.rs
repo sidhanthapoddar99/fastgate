@@ -4,7 +4,7 @@
 use super::{chosen, place, said};
 use crate::app::mode::Mode;
 use crate::app::opened::{Pane, What};
-use crate::app::{Effect, Msg};
+use crate::app::{Effect, Msg, Work};
 use crate::export::{Export, ExportMove, Progress};
 use crate::model::look::Tab;
 use crate::pages::Page;
@@ -135,10 +135,10 @@ fn an_export_an_install_or_a_save_under_way_holds_the_restart() {
     let mut s = at("2");
     let app = s.app();
     let theme = app.theme.scheme;
-    app.count_saves(&[Effect::SaveTheme(theme)]);
+    app.count_saves(&[Effect::Work(Work::SaveTheme(theme))]);
     pass(&mut s, PAUSE);
     assert!(handed(&s).is_empty(), "the theme is being saved");
-    s.send(Msg::ThemeSaved(Ok("tui.toml".into())));
+    s.send(Msg::Saved(Box::new(Msg::ThemeSaved(Ok("tui.toml".into())))));
     pass(&mut s, 1_000);
     assert_eq!(handed(&s).len(), 1);
 }
@@ -155,14 +155,16 @@ fn r_cuts_off_nothing_that_the_view_started_and_says_what_still_runs() {
     exporting.send(Msg::Export(step));
     let mut saving = at("2");
     let theme = saving.app().theme.scheme;
-    saving.app().count_saves(&[Effect::SaveTheme(theme)]);
+    saving
+        .app()
+        .count_saves(&[Effect::Work(Work::SaveTheme(theme))]);
     let mut installing = at("2");
     installing.app().upgrade = crate::updates::Upgrade::Installing {
         known: crate::testing::newer(),
         version: "0.1.231".into(),
     };
     let done = Msg::Export(ExportMove::Done(Err("the disk is full".into())));
-    let saved = Msg::ThemeSaved(Ok("tui.toml".into()));
+    let saved = Msg::Saved(Box::new(Msg::ThemeSaved(Ok("tui.toml".into()))));
     let installed = Msg::Updates(UpgradeMove::Installed(Ok(placed(1))));
     for (mut s, what, ends) in [
         (exporting, "an export is being written", done),

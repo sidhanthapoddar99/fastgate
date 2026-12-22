@@ -7,11 +7,15 @@ mod row;
 mod tiles;
 pub(crate) mod window;
 
+use crate::app::listing::finds;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::runs::run_name;
 use crate::model::totals::{Range, outcomes};
 use crate::pages::said::Tip;
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Paged, Room, Section, Tile};
+use crate::pages::{
+    Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Paged, Room, Section, Tile,
+};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -60,8 +64,8 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Ok(c) => {
             let o = outcomes(c, cx.scope.project.as_deref(), cx.scope.range.window());
             let rows = match window {
-                Some(w) => row::rows(cx, c, &w.runs, false),
-                None => row::rows(cx, c, &c.runs, true),
+                Some(w) => row::rows(cx, &w.runs, false),
+                None => row::rows(cx, &c.runs, true),
             };
             let counted = Counted {
                 counted: o.runs() + o.interrupted,
@@ -90,6 +94,13 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         counted,
     };
     (fixed, Box::new(runs))
+}
+
+/// Whether the page would list a run that `find` looks for, of the runs the document lists.
+pub(crate) fn any(cx: &Cx<'_>, find: &str) -> bool {
+    let found = finds(find);
+    let mut shown = cx.runs().iter().filter(|run| row::shows(cx, run));
+    shown.any(|run| found(&row::find(cx, run, &run_name(run))))
 }
 
 impl Runs {
@@ -124,10 +135,10 @@ impl PageModel for Runs {
         )]
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         match self.run(cx, at) {
-            Some(run) => row::cells(cx, &self.rows[at], run, widths),
-            None => vec![Line::default(); widths.len()],
+            Some(run) => row::cells(cx, &self.rows[at], run, drawn),
+            None => vec![Line::default(); drawn.columns.len()],
         }
     }
 
@@ -166,7 +177,7 @@ impl PageModel for Runs {
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match self.run(cx, at) {
-            Some(run) => detail::detail(cx, &self.rows[at], run, room),
+            Some(run) => detail::detail(cx, &self.rows[at], run, (self.old, room)),
             None => Detail::default(),
         }
     }

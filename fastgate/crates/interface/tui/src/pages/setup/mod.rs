@@ -13,7 +13,7 @@ mod tiles;
 
 use crate::catalogue::{Catalogue, Entry, Held, Layer, Source};
 use crate::cx::{Catalogued, Cx, Offered};
-use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Tile};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Tile};
 use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::Switch;
@@ -251,9 +251,9 @@ impl PageModel for Setup {
         }
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let place = self.place(at);
-        place.map_or_else(Vec::new, |place| rows::cells(self, cx, place, widths))
+        place.map_or_else(Vec::new, |place| rows::cells(self, cx, place, drawn.widths))
     }
 
     /// The machine's page always has the theme. The others say where their settings would go.

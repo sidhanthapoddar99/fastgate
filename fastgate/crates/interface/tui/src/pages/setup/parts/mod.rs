@@ -223,7 +223,7 @@ impl Setup {
         for part in Part::order(self.shelf) {
             for (_, group, places) in settings.iter().filter(|(p, ..)| p == part) {
                 let title = match group {
-                    Some(group) => setting::title(group),
+                    Some(group) => crate::say::first_up(group),
                     None => part.name().to_owned(),
                 };
                 laid.put(title, Look::Settings, places.iter().copied());

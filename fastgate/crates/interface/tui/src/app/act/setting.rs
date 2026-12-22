@@ -4,7 +4,7 @@
 use super::{Act, By};
 use crate::app::mode::edit::Editor;
 use crate::app::mode::{Mode, SettingPage, Step};
-use crate::app::{App, Effect, Need, Notice};
+use crate::app::{App, Effect, Need, Notice, Work};
 use crate::cx::Offered;
 use crate::pages::Page;
 use crate::setup::Choice;
@@ -18,7 +18,7 @@ impl App {
     pub(crate) fn ask_setup(&mut self, effects: &mut Vec<Effect>) {
         if self.page == Page::Global && self.offered == Offered::NotAsked {
             self.offered = Offered::Reading;
-            effects.push(Effect::ReadSetup);
+            effects.push(Effect::Work(Work::ReadSetup));
             if self.need == Need::Nothing {
                 self.need = Need::Document;
             }
@@ -35,13 +35,10 @@ impl App {
             return self.open_file(path);
         }
         let page = match key.and_then(|key| self.offered_choice(key)) {
-            Some(choice) => SettingPage {
-                choice: Some(choice),
-                ..SettingPage::default()
-            },
+            Some(choice) => SettingPage::Choice(Box::new(choice)),
             None => self.entry_page(),
         };
-        self.step(Step::Set(Box::new(page)));
+        self.step(Step::Set(page));
         Vec::new()
     }
 
@@ -56,7 +53,7 @@ impl App {
     /// Within a row that options share, else `←` closes, as Esc does.
     pub(super) fn side(&mut self, by: i8) {
         let moved = match &mut self.mode {
-            Mode::Setting(page) => page.choice.as_mut().is_some_and(|c| c.step_within(by > 0)),
+            Mode::Setting(SettingPage::Choice(choice)) => choice.step_within(by > 0),
             _ => false,
         };
         if !moved && by < 0 {
@@ -70,25 +67,26 @@ impl App {
         let Mode::Setting(page) = &mut self.mode else {
             return Vec::new();
         };
-        if let Some(preview) = page.advice.take() {
-            self.step(Step::Close);
-            self.say("Saving…");
-            let keys = preview.offers.into_iter().map(|offer| offer.key).collect();
-            return vec![Effect::TakeAdvice(keys)];
-        }
-        if let Some(editor) = &mut page.editor {
-            let change = editor.enter();
-            return change.map_or_else(Vec::new, |c| self.send_setting(c));
-        }
-        let save = page.choice.as_ref().map(|c| Effect::SaveSetup {
-            key: c.key.clone(),
-            picked: c.picked,
-        });
+        let save = match page {
+            SettingPage::Editor(editor) => {
+                let change = editor.enter();
+                return change.map_or_else(Vec::new, |c| self.send_setting(c));
+            }
+            SettingPage::Choice(choice) => Some(Work::SaveSetup {
+                key: choice.key.clone(),
+                picked: choice.picked,
+            }),
+            SettingPage::Advice(preview) => {
+                let keys = preview.offers.iter().map(|offer| offer.key.clone());
+                Some(Work::TakeAdvice(keys.collect()))
+            }
+            SettingPage::Words | SettingPage::File(_) => None,
+        };
         self.step(Step::Close);
         if save.is_some() {
             self.say("Saving…");
         }
-        save.into_iter().collect()
+        save.map(Effect::Work).into_iter().collect()
     }
 
     /// Over the pop-up: a click on an option picks it, one on a command copies it, one outside
@@ -113,13 +111,9 @@ impl App {
         });
         match (hit.flatten(), &mut self.mode) {
             (None, _) => self.step(Step::Close),
-            (Some(Some(option)), Mode::Setting(page)) => {
-                if let Some(choice) = &mut page.choice {
-                    choice.pick(option);
-                }
-                if let Some(editor) = &mut page.editor {
-                    editor.click(option);
-                }
+            (Some(Some(option)), Mode::Setting(SettingPage::Choice(choice))) => choice.pick(option),
+            (Some(Some(option)), Mode::Setting(SettingPage::Editor(editor))) => {
+                editor.click(option);
             }
             _ => {}
         }
@@ -156,7 +150,7 @@ impl App {
             self.notice = Some(self.saved(Ok(file.clone())));
         }
         // The rows keep the choices they have until the new ones come, so the selected row stays.
-        vec![Effect::ReadSetup]
+        vec![Effect::Work(Work::ReadSetup)]
     }
 
     /// The choice's title, the label of option `picked`, and the theme it names.

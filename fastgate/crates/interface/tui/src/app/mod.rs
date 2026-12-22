@@ -25,12 +25,11 @@ use crate::updates::UpgradeMove;
 use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
-pub(crate) use message::{Clock, Effect, Msg, Notice, is_move};
-use mode::Mode;
+pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, Work, is_move};
+use mode::{Mode, SettingPage};
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
 pub(crate) use shown::Shown;
-use std::collections::BTreeSet;
 use trail::{PageState, Place};
 
 /// Why the rows must be worked out again.
@@ -79,8 +78,6 @@ pub(crate) struct App {
     home: Option<String>,
     /// The last log asked for.
     tickets: u64,
-    /// The settings whose words were asked for.
-    asked: BTreeSet<String>,
     /// The project whose runs the document was last asked to list.
     pub(crate) runs_of: Option<String>,
     /// The window of the list of runs last asked for, while the Runs page shows.
@@ -95,7 +92,7 @@ pub(crate) struct App {
     pub(crate) upgrade: crate::updates::Upgrade,
     pub(crate) export: crate::export::Export,
     /// How many choices of the person are being saved.
-    saving: usize,
+    pub(crate) saving: usize,
     /// When the last key, click or move of the mouse came, by the steady clock.
     touched_ms: u64,
     /// What is still to be put back as it was before a restart.
@@ -129,7 +126,6 @@ impl App {
             takes: start.takes,
             home: start.home,
             tickets: 0,
-            asked: BTreeSet::new(),
             runs_of: None,
             runs_asked: None,
             runs_end: false,
@@ -158,7 +154,6 @@ impl App {
             Msg::Tick(_) | Msg::Idle | Msg::Updates(UpgradeMove::Replaced(_))
         );
         self.dirty |= !quiet && !message::is_move(&msg);
-        self.saving = self.saving.saturating_sub(usize::from(msg.saved()));
         if matches!(msg, Msg::Key(_) | Msg::Mouse(_)) {
             self.touched_ms = self.clock.steady_ms;
         }
@@ -181,7 +176,10 @@ impl App {
             Msg::Idle => effects = self.restart_in_a_pause(),
             Msg::Document { doc, first } => self.document(doc, first),
             Msg::Log { ticket, read } => self.log(ticket, read),
-            Msg::About { key, read } => self.about(key, read),
+            Msg::Saved(answer) => {
+                self.saving = self.saving.saturating_sub(1);
+                return self.take(*answer);
+            }
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Marked { status, saved } => effects = self.marked(&status, saved),
             Msg::ListsNotAsked(why) => {
@@ -246,9 +244,7 @@ impl App {
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,
             // A setting's text field takes every letter while it has the keys.
-            Mode::Setting(ref page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
-                Where::Typing
-            }
+            Mode::Setting(SettingPage::Editor(ref editor)) if editor.typing => Where::Typing,
             Mode::Setting(_) => Where::Setting,
             Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
         }
@@ -261,8 +257,7 @@ impl App {
             return;
         }
         clean::document(&mut doc);
-        let abouts = self.held.take().map(|held| held.facts.abouts);
-        let mut facts = Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref());
+        let mut facts = Facts::of(&doc, self.home.as_deref());
         facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
             facts,
@@ -279,13 +274,6 @@ impl App {
             if waited && opened.log.read().is_some() {
                 opened.land();
             }
-        }
-    }
-
-    fn about(&mut self, key: String, read: Result<String, String>) {
-        if let Some(held) = &mut self.held {
-            held.facts.abouts.insert(key, read);
-            self.need = Need::Document;
         }
     }
 

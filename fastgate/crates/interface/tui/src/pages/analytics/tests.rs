@@ -1,5 +1,8 @@
 use crate::app::Effect;
+use crate::model::runs::outcome;
 use crate::testing::{Stage, story};
+use crate::theme::{Scheme, Theme};
+use fastgate_status::outcome::{FAILED, INTERRUPTED, NOT_RUN, PASSED};
 use fastgate_status::{Activity, Part, Status};
 
 fn with(activity: Part<Activity>) -> Status {
@@ -78,6 +81,55 @@ fn a_count_no_run_kept_is_unknown() {
         screen.contains("Tests run") && !screen.contains("Tests run   0"),
         "{screen}"
     );
+}
+
+/// The story with one bucket of runs of today: how many passed, failed, could not run and were
+/// stopped.
+fn ended([passed, failed, not_run, interrupted]: [u64; 4]) -> Status {
+    let mut doc = first_day();
+    if let Part::Read(a) = &mut doc.activity {
+        a.days.truncate(1);
+        let b = &mut a.days[0];
+        b.runs = passed + failed + not_run + interrupted;
+        (b.passed, b.failed) = (passed, failed);
+        (b.not_run, b.interrupted) = (not_run, interrupted);
+    }
+    doc
+}
+
+#[test]
+fn a_result_has_the_sign_and_the_colour_that_the_runs_page_gives_it() {
+    let theme = Theme::exact(Scheme::Violet);
+    for (at, result) in [PASSED, FAILED, NOT_RUN, INTERRUPTED].iter().enumerate() {
+        let (sign, word, role) = outcome(result);
+        let mut counts = [0; 4];
+        counts[at] = 8;
+        let mut s = Stage::new(ended(counts)).theme(theme);
+        s.press("6 v b b");
+        let screen = s.screen(160, 48);
+        let key = screen.lines().find(|l| l.contains("Runs a day, by result"));
+        let named = key.is_some_and(|l| l.contains(&format!("{sign} {word}")));
+        assert!(named, "the key names {word}:\n{screen}");
+        assert!(
+            screen.contains(&format!("8: {sign} 8")),
+            "{word}:\n{screen}"
+        );
+        let buffer = s.styled(160, 48);
+        let bar = buffer.content.iter().filter(|c| c.symbol() == "█");
+        let colours: Vec<_> = bar.map(|c| Some(c.fg)).collect();
+        assert!(!colours.is_empty(), "{word} has a bar:\n{screen}");
+        let own = theme.style(role).fg;
+        assert!(colours.iter().all(|c| *c == own), "{word}: {colours:?}");
+    }
+}
+
+#[test]
+fn the_smallest_window_has_room_for_the_name_of_every_result() {
+    let mut s = Stage::new(ended([4, 1, 2, 1]));
+    s.press("6 v b b");
+    let screen = s.screen(80, 24);
+    let key = "✓ passed ✗ failed – stopped ! not run";
+    assert!(screen.contains(key), "{screen}");
 }
 
 #[test]

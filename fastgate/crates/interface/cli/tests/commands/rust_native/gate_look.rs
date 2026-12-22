@@ -17,20 +17,30 @@ const COMMANDS: [(usize, &str, &str); 3] = [
     (3, "layout", "check"),
 ];
 
-/// Native and command units on every rung, after a gate that stored the pass of each.
-pub(super) fn stored(more: &str) -> Sample {
+/// Native and command units on every rung, and `more` after them.
+pub(super) fn every_rung(more: &str) -> String {
     let units = COMMANDS.map(|(_, name, rung)| unit_at(name, rung, &format!("notes/{name}.txt")));
-    stored_as(format!("{CONFIG}{}{more}", units.concat()))
+    format!("{CONFIG}{}{more}", units.concat())
 }
 
-pub(super) fn stored_as(config: String) -> Sample {
+/// A commit with this config and these files, which no gate has seen.
+pub(super) fn sample_as(config: String, files: &[(&str, &str)]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
     for (_, name, _) in COMMANDS {
         sample.write(&format!("notes/{name}.txt"), "ok\n");
     }
+    for (path, text) in files {
+        sample.write(path, text);
+    }
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     commit(root, "a unit of each kind");
+    sample
+}
+
+/// [`sample_as`], after a gate that stored the pass of each unit.
+fn stored_as(config: String) -> Sample {
+    let sample = sample_as(config, &[]);
     let doc = report(&sample, &["gate", "--all"], 0);
     assert!(doc["lease"].is_string(), "{doc:#}");
     sample
@@ -56,7 +66,7 @@ fn command(doc: &Value, rung: usize) -> &Value {
 
 #[test]
 fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
-    let sample = stored("");
+    let sample = stored_as(every_rung(""));
     // The environment of the held run, which its keys hold.
     let first = kept(&sample, &GATE).output();
     assert_json_exit(&first.unwrap(), 0);
@@ -170,7 +180,7 @@ fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
 /// compares the files, and no gate that could still have seen it is green.
 #[test]
 fn an_edit_at_any_moment_of_the_look_is_never_a_green_gate() {
-    let sample = stored("");
+    let sample = stored_as(every_rung(""));
     let calls = tempfile::tempdir().unwrap();
     let path = recording_git(calls.path());
     let env = [("PATH", path.as_str())];

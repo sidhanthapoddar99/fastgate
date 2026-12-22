@@ -42,14 +42,6 @@ pub(super) fn short(entry: &Entry) -> &str {
         .unwrap_or(&entry.key)
 }
 
-/// A group's name as a box's title: `Target web`.
-pub(super) fn title(group: &str) -> String {
-    let mut chars = group.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
 /// Whether someone set it anywhere, so it stands out from what nobody changed.
 pub(super) fn is_set(entry: &Entry) -> bool {
     !entry.set.is_empty()

@@ -8,7 +8,7 @@ mod tests;
 use crate::catalogue::Integration;
 use crate::cx::{Agents, Cx};
 use crate::pages::{
-    Column, Copied, Detail, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile,
+    Column, Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, RowKey, Section, Tile,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -142,7 +142,7 @@ impl PageModel for Integrations {
         self.groups().iter().map(section).collect()
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, _: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, _: Drawn<'_>) -> Vec<Line<'static>> {
         let Some(step) = self.steps.get(at) else {
             return Vec::new();
         };

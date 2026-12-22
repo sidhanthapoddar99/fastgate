@@ -8,7 +8,7 @@ use crate::pages::analytics::data::Data;
 use crate::pages::analytics::say::{self, hours};
 use crate::pages::analytics::sums::{Slot, Sums};
 use crate::pages::analytics::timeline::{self, slot};
-use crate::pages::{Column, Detail, Room, Section};
+use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, Layers, Stack, area, scaled};
 use crate::widgets::label;
@@ -222,6 +222,7 @@ pub(in crate::pages::analytics) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,
+    drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
@@ -232,19 +233,17 @@ pub(in crate::pages::analytics) fn cells(
         return vec![when, crate::pages::analytics::say::missing(t)];
     }
     let a = &s.all;
-    let mut cells = vec![when, Line::raw(threads_text(busy(s)))];
-    if !crate::pages::analytics::few(cx) {
-        cells.push(Line::raw(threads_text(a.cores())));
-    }
-    cells.push(gib(t, a.peak_most));
-    if !crate::pages::analytics::few(cx) {
-        cells.push(gib(t, a.reserved_most));
-    }
-    cells.push(match a.waited_memory {
-        0 => Line::from(t.span(Role::Dim, "0")),
-        n => Line::from(t.span(Role::Warn, format!("! {n}"))),
-    });
-    cells
+    drawn.row(|name, _| match name {
+        "When" => when.clone(),
+        "Threads" => Line::raw(threads_text(busy(s))),
+        "In runs" => Line::raw(threads_text(a.cores())),
+        "Used at most" => gib(t, a.peak_most),
+        "Reserved" => gib(t, a.reserved_most),
+        _ => match a.waited_memory {
+            0 => Line::from(t.span(Role::Dim, "0")),
+            n => Line::from(t.span(Role::Warn, format!("! {n}"))),
+        },
+    })
 }
 
 /// Whether memory is short, reserved and not used, or fine.

@@ -1,8 +1,8 @@
 //! Setup's choices: a row each with its pick, and a pop-up over the list that changes one.
 
 use super::{at_row, line, stage};
-use crate::app::mode::Mode;
-use crate::app::{Effect, Msg};
+use crate::app::mode::{Mode, SettingPage};
+use crate::app::{Effect, Msg, Work};
 use crate::testing::{Stage, story};
 use crate::theme::Scheme;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -30,7 +30,7 @@ fn find(shown: &str, text: &str) -> (u16, u16) {
 
 fn saves(stage: &Stage) -> Vec<(String, usize)> {
     let saved = stage.did.iter().filter_map(|e| match e {
-        Effect::SaveSetup { key, picked } => Some((key.clone(), *picked)),
+        Effect::Work(Work::SaveSetup { key, picked }) => Some((key.clone(), *picked)),
         _ => None,
     });
     saved.collect()
@@ -39,7 +39,7 @@ fn saves(stage: &Stage) -> Vec<(String, usize)> {
 /// The pick of the open pop-up's choice.
 fn picked(stage: &mut Stage) -> Option<usize> {
     match &stage.app().mode {
-        Mode::Setting(page) => page.choice.as_ref().map(|c| c.picked),
+        Mode::Setting(SettingPage::Choice(choice)) => Some(choice.picked),
         _ => None,
     }
 }

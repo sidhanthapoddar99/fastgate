@@ -1,7 +1,7 @@
 //! The menu and the page take turns with the keys: the menu's arrows go through the pages, Enter
 //! goes into the page, whose arrows move its rows, and Esc comes back out.
 
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, Over};
 use crate::pages::Page;
 use crate::testing::{Stage, story};
 
@@ -55,7 +55,13 @@ fn the_page_shows_no_selection_while_the_menu_has_the_keys() {
 fn help_from_the_menu_goes_back_to_the_menu() {
     let mut s = Stage::new(story());
     s.press("esc ?");
-    assert!(matches!(s.app().mode, Mode::Explaining { menu: true, .. }));
+    assert!(matches!(
+        s.app().mode,
+        Mode::Explaining {
+            over: Over::Menu,
+            ..
+        }
+    ));
     s.press("esc");
     assert!(matches!(s.app().mode, Mode::Menu));
 }

@@ -32,29 +32,36 @@ pub(super) fn all(setup: &Setup, cx: &Cx<'_>) -> Vec<Tile> {
             words.into_iter().map(|(_, v, c)| (v.into(), c.into())),
         );
     }
-    let tell = |widths: [u16; 4]| {
-        let room = |at: usize| usize::from(widths[at].saturating_sub(2));
-        [
-            version(cx, room(0)),
-            abilities(setup, cx, room(1)),
-            settings(setup, cx, room(2)),
-            machines(cx, widths == WIDE, room(3)),
-        ]
+    let others = others(cx);
+    let tell = |at: usize, widths: [u16; 4]| {
+        let room = usize::from(widths[at].saturating_sub(2));
+        match at {
+            0 => version(cx, &others, room),
+            1 => abilities(setup, cx, room),
+            2 => settings(setup, cx, room),
+            _ => machines(cx, widths == WIDE, room),
+        }
     };
-    // The narrowest width at which each tile's words are whole.
-    let whole = |at: usize, width: u16| {
-        let (_, value, context) = &tell([width; 4])[at];
-        let cut = |s: &Span<'_>| s.content.contains('…') || s.width() + 2 > usize::from(width);
-        !cut(value) && !cut(context)
-    };
-    let fewest: [u16; 4] = std::array::from_fn(|at| (4..40).find(|w| whole(at, *w)).unwrap_or(40));
     let widths = match () {
         () if cx.tiles_hold(&WIDE) => WIDE,
         () if cx.tiles_hold(&SMALL) => SMALL,
-        () if cx.tiles_hold(&fewest) => fewest,
-        () => [u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2; 4],
+        () => {
+            // The narrowest width at which each tile's words are whole.
+            let whole = |at: usize, width: u16| {
+                let (_, value, context) = tell(at, [width; 4]);
+                let cut =
+                    |s: &Span<'_>| s.content.contains('…') || s.width() + 2 > usize::from(width);
+                !cut(&value) && !cut(&context)
+            };
+            let fewest = |at| (4..40).find(|w| whole(at, *w)).unwrap_or(40);
+            let fewest: [u16; 4] = std::array::from_fn(fewest);
+            match cx.tiles_hold(&fewest) {
+                true => fewest,
+                false => [cx.even_tile(4); 4],
+            }
+        }
     };
-    let words = tell(widths);
+    let words: [Words; 4] = std::array::from_fn(|at| tell(at, widths));
     let heads: Vec<_> = words.iter().map(|w| w.0).zip(widths).collect();
     let told = words.into_iter().map(|(_, v, c)| (v.into(), c.into()));
     Tile::row(&heads, told)
@@ -62,9 +69,10 @@ pub(super) fn all(setup: &Setup, cx: &Cx<'_>) -> Vec<Tile> {
 
 type Words = (&'static str, Span<'static>, Span<'static>);
 
-fn version(cx: &Cx<'_>, room: usize) -> Words {
+/// `others`: how many older and newer versions ran.
+fn version(cx: &Cx<'_>, others: &Result<(usize, usize), Gap>, room: usize) -> Words {
     let t = cx.theme;
-    let context = match others(cx) {
+    let context = match *others {
         Err(Gap::Reading) => gap(t, &Gap::Reading),
         Err(_) => t.span(
             Role::Dim,

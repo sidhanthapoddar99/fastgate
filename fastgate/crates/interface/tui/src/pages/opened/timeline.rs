@@ -9,7 +9,7 @@ use super::words;
 use crate::app::opened::{OpenTarget, Opened, Spot};
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
-use crate::model::runs::{Silent, outcome, run_usual, run_waited, silent};
+use crate::model::runs::{Silent, cases_of, outcome, run_usual, run_waited, silent};
 use crate::model::spent::started;
 use crate::pages::Side;
 use crate::theme::{Phase, Role};
@@ -61,7 +61,7 @@ impl Timeline<'_> {
     fn head(&self) -> Line<'static> {
         // The wait in line is no part of the usual time, so that begins when the wait ends.
         let waited = run_waited(self.run);
-        let usual = run_usual(self.run, self.cx.runs()).and_then(|usual| Some(waited? + usual));
+        let usual = run_usual(self.run, self.cx).and_then(|usual| Some(waited? + usual));
         let text = axis(self.run.whole_ms, usual, self.columns.bar);
         let dim = |text: &str| self.cx.theme.span(Role::Dim, text.to_owned());
         let mut line = self.line(
@@ -161,19 +161,13 @@ impl Timeline<'_> {
     fn part(&self, mark: Span<'static>, name: &str, phases: &[Phase]) -> Line<'static> {
         let t = self.cx.theme;
         let parts = self.run.parts.read().copied().unwrap_or_default();
-        let took = |phase: Phase| match phase {
-            Phase::Waited => parts.waited_ms,
-            Phase::Ready => parts.ready_ms,
-            Phase::Finished => parts.finished_ms,
-            _ => 0,
-        };
         let whole = self.run.whole_ms;
         let start = match phases {
             [Phase::Ready] => parts.waited_ms,
             [Phase::Finished] => whole.saturating_sub(parts.finished_ms),
             _ => 0,
         };
-        let sizes: Vec<(Phase, u64)> = phases.iter().map(|p| (*p, took(*p))).collect();
+        let sizes: Vec<(Phase, u64)> = phases.iter().map(|p| (*p, p.of(&parts))).collect();
         let held = phases.contains(&Phase::Waited) && parts.waited_ms > 0;
         let held = held
             .then(|| words::held_by(self.run))
@@ -231,18 +225,12 @@ impl Timeline<'_> {
     fn result(&self, cost: &TargetCost) -> Line<'static> {
         let (sign, word, role) = outcome(&cost.status);
         let sign = self.cx.theme.span(role, format!("{sign} "));
-        let all = |c: &fastgate_status::CaseCounts| {
-            [c.passed, c.failed, c.skipped, c.not_run]
-                .map(u64::from)
-                .iter()
-                .sum::<u64>()
-        };
         let text = match &cost.cases {
             Some(c) if c.failed > 0 => {
                 format!(
                     "{} of {}",
                     fmt::number(c.failed.into()),
-                    fmt::number(all(c))
+                    fmt::number(cases_of(c))
                 )
             }
             Some(c) if cost.status == fastgate_status::outcome::PASSED => {

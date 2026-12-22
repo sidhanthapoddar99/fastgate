@@ -5,30 +5,26 @@ use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::sum::Sum;
 use crate::model::totals::parts as parts_of_runs;
-use crate::pages::{Tell, Told};
+use crate::pages::{Part, Tell, Told};
 use crate::say;
 use crate::widgets::dash;
 use ratatui::text::Line;
 
-pub(super) fn parts<'a>(cx: &Cx<'_>) -> [(&'static str, u16, Tell<Suggestion, Week<'a>>); 4] {
-    // Tiles the row does not hold at their own widths each take an even share of it, which is
-    // what the frame then draws.
-    let even = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
-    let ([first, second, third, last], spent) = match () {
-        () if cx.tiles_hold(&WIDE) => (WIDE, "Time spent on runs"),
-        () if cx.tiles_hold(&SMALL) => (SMALL, "Time on runs"),
-        () => ([even; 4], "Time on runs"),
+/// The tiles of a wide row and those of a smaller one.
+pub(super) fn parts<'a>() -> [[Part<Suggestion, Week<'a>>; 4]; 2] {
+    let set = |[first, second, third, last]: [u16; 4], spent| {
+        [
+            ("Best single change", first, best as Tell<_, _>),
+            ("Suggestions", second, many),
+            (spent, third, time),
+            ("Written by runs", last, written),
+        ]
     };
     [
-        ("Best single change", first, best),
-        ("Suggestions", second, many),
-        (spent, third, time),
-        ("Written by runs", last, written),
+        set([29, 25, 26, 29], "Time spent on runs"),
+        set([22, 15, 15, 28], "Time on runs"),
     ]
 }
-
-const WIDE: [u16; 4] = [29, 25, 26, 29];
-const SMALL: [u16; 4] = [22, 15, 15, 28];
 
 fn best(cx: &Cx<'_>, rows: &[Suggestion], _: &Week<'_>, room: usize) -> Told {
     let Some(s) = rows.first() else {

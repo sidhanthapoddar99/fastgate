@@ -50,10 +50,6 @@ impl Actions for Nothing {
         Err("the story has no logs".to_owned())
     }
 
-    fn about(&self, _: &str) -> Result<String, String> {
-        Err("the story has no config".to_owned())
-    }
-
     fn save_theme(&self, _: Scheme) -> Result<String, String> {
         Err("the story saves nothing".to_owned())
     }

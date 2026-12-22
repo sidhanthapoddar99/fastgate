@@ -21,9 +21,15 @@ use ratatui::text::{Line, Span};
 /// The column of the names in front of the facts.
 pub(super) const NAME: u16 = 13;
 
-pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> Detail {
+/// `old`: as in [`super::row::set`], so the detail says what the list beside it leaves out.
+pub(super) fn detail(
+    cx: &Cx<'_>,
+    row: &Row,
+    run: &CommandRun,
+    (old, room): (bool, Room),
+) -> Detail {
     let t = cx.theme;
-    let set = super::row::set(cx, false);
+    let set = super::row::set(cx, old);
     let beside = super::row::told(cx, row, run, (set, room.width));
     let which = Which {
         project: &run.project,

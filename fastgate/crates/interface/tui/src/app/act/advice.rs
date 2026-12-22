@@ -3,7 +3,7 @@
 //! fastgate's defaults hold, and a better default of a later version arrives by itself.
 
 use crate::app::mode::{SettingPage, Step};
-use crate::app::{App, Effect, Need, Notice};
+use crate::app::{App, Effect, Need, Notice, Work};
 use crate::cx::{Catalogued, Offered};
 use crate::pages::setup::advice::{self, Advice};
 use crate::pages::{Enter, Page};
@@ -24,11 +24,11 @@ impl App {
             self.say("Saving…");
             // The theme is kept in the view's own file.
             return match choice.theme {
-                true => vec![Effect::SaveSetup {
+                true => vec![Effect::Work(Work::SaveSetup {
                     picked: choice.recommended,
                     key,
-                }],
-                false => vec![Effect::TakeAdvice(vec![key])],
+                })],
+                false => vec![Effect::Work(Work::TakeAdvice(vec![key]))],
             };
         }
         let Some(entry) = self.selected_entry() else {
@@ -40,7 +40,7 @@ impl App {
             Advice::Decides(who) => self.say(&format!("Nothing is recommended here ({who}).")),
             Advice::Take(_) => {
                 self.say("Saving…");
-                return vec![Effect::TakeAdvice(vec![entry.key])];
+                return vec![Effect::Work(Work::TakeAdvice(vec![entry.key]))];
             }
         }
         Vec::new()
@@ -62,10 +62,8 @@ impl App {
             self.say("Every setting is on its recommended option already.");
             return;
         }
-        self.step(Step::Set(Box::new(SettingPage {
-            advice: Some(advice::Preview { offers, top: 0 }),
-            ..SettingPage::default()
-        })));
+        let preview = advice::Preview { offers, top: 0 };
+        self.step(Step::Set(SettingPage::Advice(preview)));
     }
 
     fn gives_advice(&mut self) -> bool {
@@ -94,6 +92,9 @@ impl App {
             )),
         });
         self.need = Need::Document;
-        vec![Effect::ReadSetup, Effect::ReadSettings]
+        vec![
+            Effect::Work(Work::ReadSetup),
+            Effect::Work(Work::ReadSettings),
+        ]
     }
 }

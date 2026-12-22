@@ -4,13 +4,19 @@
 use crate::pages::{Item, Sort, Val};
 use std::cmp::Ordering;
 
+/// Whether the text of a row is one that `find` looks for: it has every word.
+pub(crate) fn finds(find: &str) -> impl Fn(&str) -> bool {
+    let find = find.to_lowercase();
+    let words: Vec<String> = find.split_whitespace().map(str::to_owned).collect();
+    move |text| words.iter().all(|w| text.contains(w))
+}
+
 /// The places in `items` to list. `sort` names the value to order by and whether the largest
 /// stands first. Both stay inside a group.
 pub(crate) fn listed(items: &[Item], sort: Option<(usize, &Sort)>, find: &str) -> Vec<usize> {
-    let find = find.to_lowercase();
-    let words: Vec<&str> = find.split_whitespace().collect();
+    let found = finds(find);
     let mut rows: Vec<usize> = (0..items.len())
-        .filter(|i| words.iter().all(|w| items[*i].find.contains(w)))
+        .filter(|i| found(&items[*i].find))
         .collect();
     if let Some((by, sort)) = sort {
         rows.sort_by(|a, b| {

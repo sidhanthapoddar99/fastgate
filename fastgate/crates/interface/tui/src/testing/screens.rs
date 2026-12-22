@@ -1,7 +1,7 @@
 //! Screens as committed text, and the rules that every screen keeps at every size.
 
 use super::Stage;
-use crate::theme::{Role, Scheme, Theme};
+use crate::theme::{Scheme, Theme};
 use fastgate_status::{Part, Status};
 use ratatui::buffer::Buffer;
 use std::path::PathBuf;
@@ -45,41 +45,39 @@ pub(crate) fn committed(file: &str, screens: &[(String, String)]) {
     );
 }
 
-/// [`fits_in`] each of the nine themes.
+/// [`fits_in`] the three ways a page is drawn: in colours of its own, in the terminal's own and
+/// without any. Which colours they are changes no page but Setup, which names the theme.
 pub(crate) fn fits(doc: &Status, keys: &str) {
-    for scheme in Scheme::ALL {
-        fits_in(scheme, doc, keys);
+    for theme in [
+        Theme::exact(Scheme::Violet),
+        Theme::exact(Scheme::Terminal),
+        Theme::plain(Scheme::Violet),
+    ] {
+        fits_in(theme, doc, keys);
     }
 }
 
-/// Draws what these keys show, at every size in the theme `scheme`, with 24-bit colour, with 256
-/// colours and with none. It fails when drawing panics, when a page gives more than it has room
-/// for, when a word is too faint to read, or when nothing says that the parts are unknown.
-pub(crate) fn fits_in(scheme: Scheme, doc: &Status, keys: &str) {
+/// Draws what these keys show, at every size in `theme`. It fails when drawing panics, when a page
+/// gives more than it has room for, when a word is too faint to read, or when nothing says that
+/// the parts are unknown.
+pub(crate) fn fits_in(theme: Theme, doc: &Status, keys: &str) {
     let unread = matches!(doc.queue, Part::Unknown { .. })
         && matches!(doc.commands, Some(Part::Unknown { .. }));
-    let themes = [
-        Theme::exact(scheme),
-        Theme::table(scheme),
-        Theme::plain(scheme),
-    ];
-    for theme in themes {
-        for (width, height) in SIZES {
-            let mut stage = Stage::new(doc.clone()).theme(theme);
-            // The keys meet the size they are pressed at.
-            stage.styled(width, height);
-            stage.press(keys);
-            let at = format!("{keys} at {width} by {height} in {}", scheme.name());
-            let buffer = stage.styled(width, height);
-            readable(&buffer, &theme, &at);
-            room(&mut stage, &at);
-            if unread && scheme == Scheme::Violet {
-                let text = stage.screen(width, height);
-                let said = ["unknown", "the store is locked"]
-                    .iter()
-                    .any(|w| text.contains(w));
-                assert!(said, "{at}: nothing says that it is unknown\n{text}");
-            }
+    for (width, height) in SIZES {
+        let mut stage = Stage::new(doc.clone()).theme(theme);
+        // The keys meet the size they are pressed at.
+        stage.styled(width, height);
+        stage.press(keys);
+        let at = format!("{keys} at {width} by {height} in {theme:?}");
+        let buffer = stage.styled(width, height);
+        readable(&buffer, &theme, &at);
+        room(&mut stage, &at);
+        if unread {
+            let text = stage.screen(width, height);
+            let said = ["unknown", "the store is locked"]
+                .iter()
+                .any(|w| text.contains(w));
+            assert!(said, "{at}: nothing says that it is unknown\n{text}");
         }
     }
 }
@@ -87,7 +85,7 @@ pub(crate) fn fits_in(scheme: Scheme, doc: &Status, keys: &str) {
 /// The colour of the empty part of a bar is too faint for a word.
 fn readable(buffer: &Buffer, theme: &Theme, at: &str) {
     let faint = theme.rail().fg;
-    if theme.is_plain() || faint == theme.style(Role::Dim).fg {
+    if theme.is_plain() {
         return;
     }
     for cell in buffer.content() {
@@ -170,7 +168,14 @@ fn room(stage: &mut Stage, at: &str) {
         let columns = &shown.sections[boxed.group].columns;
         let widths = widths(columns, boxed.area.width.saturating_sub(SIDES));
         for row in boxed.rows.iter().take(200) {
-            let cells = shown.model.row(&cx, shown.rows[*row], &widths);
+            let cells = shown.model.row(
+                &cx,
+                shown.rows[*row],
+                crate::pages::Drawn {
+                    columns,
+                    widths: &widths,
+                },
+            );
             assert_eq!(
                 cells.len(),
                 columns.len(),

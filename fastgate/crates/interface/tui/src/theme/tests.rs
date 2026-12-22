@@ -128,6 +128,31 @@ fn signs_and_parts_that_stand_side_by_side_never_share_a_colour() {
 }
 
 #[test]
+fn no_word_has_the_colour_of_the_empty_part_of_a_bar() {
+    let roles = [
+        Role::Text,
+        Role::Dim,
+        Role::Accent,
+        Role::Ok,
+        Role::Warn,
+        Role::Bad,
+        Role::Measure,
+        Role::Info,
+    ];
+    let agents = ["Claude Code", "Codex", "Antigravity", "Grok"];
+    // Enough names to meet every colour a project can have.
+    let projects: Vec<String> = (0..64).map(|n| format!("project-{n}")).collect();
+    for t in every() {
+        let words = roles.iter().map(|role| t.style(*role));
+        let words = words.chain(agents.iter().filter_map(|agent| t.agent(agent)));
+        let words = words.chain(projects.iter().map(|project| t.project(project)));
+        for word in words {
+            assert_ne!(word.fg, t.rail().fg, "{t:?}");
+        }
+    }
+}
+
+#[test]
 fn the_colours_of_a_legend_can_be_told_apart_in_every_theme() {
     for t in every() {
         let name = t.scheme.name();

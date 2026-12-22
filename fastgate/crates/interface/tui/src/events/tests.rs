@@ -7,7 +7,7 @@ use crate::testing::{placed, story};
 use fastgate_status::Part;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::sync::atomic::{AtomicU64, Ordering};
-use world::{Hands, key, play, pressed, real};
+use world::{Does, Frames, Hands, Stories, app, key, play, pressed, real};
 
 const NEVER: u32 = u32::MAX;
 
@@ -388,4 +388,74 @@ fn r_without_another_program_in_place_says_why_and_hands_nothing_over() {
     let played = play(NEVER, presses, real);
     assert!(played.ended.is_ok());
     assert_eq!(played.handed, 0);
+}
+
+/// One of each request, each after the one before it, so a new one does not compile without a
+/// place here.
+fn every_work() -> Vec<Work> {
+    let after = |work: &Work| {
+        Some(match work {
+            Work::SaveTheme(_) => Work::ReadSetup,
+            Work::ReadSetup => Work::SaveSetup {
+                key: "theme".into(),
+                picked: 1,
+            },
+            Work::SaveSetup { .. } => Work::TakeAdvice(vec!["build.linker".into()]),
+            Work::TakeAdvice(_) => Work::ReadSettings,
+            Work::ReadSettings => Work::ReadIntegrations,
+            Work::ReadIntegrations => Work::ReadLists,
+            Work::ReadLists => Work::ReadConfigFile("/no/such.toml".into()),
+            Work::ReadConfigFile(_) => Work::SaveSetting {
+                layer: crate::catalogue::Layer::Global,
+                key: "general.check-updates".into(),
+                change: crate::catalogue::Change::Remove,
+            },
+            Work::SaveSetting { .. } => Work::Mark {
+                project: "harbor".into(),
+                key: "slow".into(),
+                status: "addressed".into(),
+            },
+            Work::Mark { .. } => return None,
+        })
+    };
+    let first = Work::SaveTheme(crate::Scheme::Blue);
+    std::iter::successors(Some(first), after).collect()
+}
+
+#[test]
+fn each_save_holds_up_the_end_until_its_answer_and_nothing_else_does() {
+    let mut saves = Vec::new();
+    for work in every_work() {
+        let source = Stories {
+            read: Arc::default(),
+            panics_at: NEVER,
+        };
+        let (mut links, inbox) = Links::start(source, Arc::new(Does::default())).expect("threads");
+        let mut screen = Frames {
+            frames: Vec::new(),
+            sent: Vec::new(),
+            handed: 0,
+            after: |_: &str| {},
+        };
+        let mut app = app();
+        let (name, saving) = (format!("{work:?}"), work.saves());
+        let effect = Effect::Work(work);
+        app.count_saves(std::slice::from_ref(&effect));
+        let quits = links.perform(effect, &mut screen).expect("it is sent");
+        assert!(!quits);
+        assert_eq!(links.holds_up().is_some(), saving, "{name}");
+        assert_eq!(app.saving, usize::from(saving), "{name}");
+        // The reader's mail is no answer.
+        let answer = inbox
+            .iter()
+            .find(|mail| !matches!(mail, Mail::Document | Mail::Said(Msg::Updates(_))));
+        let answer = links
+            .message(answer.expect("an answer"))
+            .expect("it goes on");
+        app.take(answer.expect("a message"));
+        assert!(links.holds_up().is_none(), "{name}");
+        assert_eq!(app.saving, 0, "{name}");
+        saves.extend(saving.then_some(name));
+    }
+    assert_eq!(saves.len(), 5, "{saves:?}");
 }

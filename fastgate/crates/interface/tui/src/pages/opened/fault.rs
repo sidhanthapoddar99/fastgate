@@ -1,6 +1,7 @@
 //! What broke in a run: how many tests, which targets failed without one, and the first failure.
 
 use crate::fmt;
+use crate::model::runs::cases_of;
 use fastgate_status::outcome;
 use fastgate_status::{CommandFailure, CommandRun, TargetCost};
 
@@ -30,10 +31,7 @@ pub(crate) fn tests_failed(run: &CommandRun) -> (u64, Option<u64>) {
         match &t.cases {
             Some(c) => {
                 failed += u64::from(c.failed);
-                all += [c.passed, c.failed, c.skipped, c.not_run]
-                    .map(u64::from)
-                    .iter()
-                    .sum::<u64>();
+                all += cases_of(c);
             }
             None => {
                 failed += met(&t.target);

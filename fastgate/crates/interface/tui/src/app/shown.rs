@@ -1,7 +1,7 @@
 //! The open page worked out: its rows in order and its sections.
 
 use super::trail::Choice;
-use super::{App, Effect, Need, listing};
+use super::{App, Ask, Effect, Need, Work, listing};
 use crate::pages::runs::window::{self as runs_window, NEAR};
 use crate::pages::{Enter, Fixed, Item, Page, PageModel, Paged, RowKey, Section};
 use fastgate_status::{RunsAnchor, RunsAsk};
@@ -89,7 +89,7 @@ impl App {
         self.ask_updates(effects);
         if self.page == Page::Integrations && self.agents == crate::cx::Agents::NotAsked {
             self.agents = crate::cx::Agents::Reading;
-            effects.push(Effect::ReadIntegrations);
+            effects.push(Effect::Work(Work::ReadIntegrations));
         }
         // The list asked for is known before the page is made, so a window of another list is not
         // taken for it.
@@ -99,28 +99,19 @@ impl App {
         self.scroll();
         let cases = self.page == Page::Speed;
         if cases != (before == Page::Speed) {
-            effects.push(Effect::ReadCases(cases));
+            effects.push(Effect::Ask(Ask::Cases(cases)));
         }
         let activity = self.page == Page::Analytics;
         if activity != (before == Page::Analytics) {
-            effects.push(Effect::ReadActivity(activity));
+            effects.push(Effect::Ask(Ask::Activity(activity)));
         }
         if self.runs_of != self.scope.project {
             self.runs_of.clone_from(&self.scope.project);
-            effects.push(Effect::ReadRunsOf(self.runs_of.clone()));
+            effects.push(Effect::Ask(Ask::RunsOf(self.runs_of.clone())));
         }
         self.runs_asked = self.runs_window();
         if self.runs_asked != asked {
-            effects.push(Effect::ReadRunsWindow(self.runs_asked.clone()));
-        }
-        let row = self.position();
-        let row = row.and_then(|row| self.shown.as_ref()?.item(row));
-        if let Some(key) = row
-            .and_then(|item| item.key.as_setting())
-            .map(str::to_owned)
-            && self.asked.insert(key.clone())
-        {
-            effects.push(Effect::About(key));
+            effects.push(Effect::Ask(Ask::RunsWindow(self.runs_asked.clone())));
         }
     }
 

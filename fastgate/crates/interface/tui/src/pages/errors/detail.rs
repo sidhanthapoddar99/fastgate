@@ -46,7 +46,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         (1, place(cx, row, room)),
         (1, worktrees(cx, row, few, room)),
         (2, told(t, "Met", &met(cx, row), room.width, NAME)),
-        (3, named(t, "Also in", tests)),
+        (3, under(t, ("Also in", NAME), tests)),
         (4, log(cx, newest, room)),
         (0, again),
         (3, open(cx, row, room.width)),
@@ -112,9 +112,9 @@ fn why(t: &Theme, read: &Read, (width, most): (u16, usize), headed: bool) -> Vec
     if let Some(sides) = &read.sides {
         let inner = width.saturating_sub(NAME);
         let compared = say::failure::compared(t, sides, inner);
-        lines.extend(named(
+        lines.extend(under(
             t,
-            "Compared",
+            ("Compared", NAME),
             some(t, compared, (shown, inner, most)),
         ));
     }
@@ -145,15 +145,6 @@ fn said(cx: &Cx<'_>, (name, text): (&str, &str), room: Room, most: usize) -> Vec
         )],
         most => told_in(cx.theme, (name, text), (width, NAME), most),
     }
-}
-
-/// A part over several lines, named at its first.
-fn named(t: &Theme, name: &str, values: Vec<Line<'static>>) -> Vec<Line<'static>> {
-    let names = std::iter::once(name).chain(std::iter::repeat(""));
-    let lines = names.zip(values);
-    lines
-        .map(|(name, value)| label(t, name, NAME, value.spans))
-        .collect()
 }
 
 /// At most `rows` of these lines. The last one says how many more there are.

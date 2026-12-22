@@ -8,9 +8,9 @@ use crate::pages::analytics::data::{Data, Starter};
 use crate::pages::analytics::say::{self, amount, share_bar, who};
 use crate::pages::analytics::sums::Sums;
 use crate::pages::analytics::timeline;
-use crate::pages::{Column, Detail, Room, Section};
+use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::Role;
-use crate::widgets::label;
+use crate::widgets::{dash, label};
 use ratatui::text::{Line, Span};
 
 /// The column of the names at the left of each line.
@@ -112,32 +112,29 @@ pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-fn dash(cx: &Cx<'_>) -> Line<'static> {
-    Line::from(cx.theme.span(Role::Dim, "—"))
-}
-
-pub(in crate::pages::analytics) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
-    let t = cx.theme;
+pub(in crate::pages::analytics) fn cells(
+    cx: &Cx<'_>,
+    s: &Starter,
+    drawn: Drawn<'_>,
+) -> Vec<Line<'static>> {
     let h = s.habits.as_ref();
-    let mut cells = vec![who(t, &s.name), Line::raw(fmt::number(s.sums.runs))];
-    if !crate::pages::analytics::few(cx) {
-        let sessions = h.and_then(|h| h.sessions).filter(|n| *n > 0);
-        cells.push(sessions.map_or_else(|| dash(cx), |n| Line::raw(fmt::number(n))));
-        let each = h
-            .zip(sessions)
-            .map(|(h, n)| h.runs_in_sessions as f64 / n as f64);
-        cells.push(each.map_or_else(|| dash(cx), |e| Line::raw(format!("{e:.1}"))));
-        cells.push(
+    let sessions = h.and_then(|h| h.sessions).filter(|n| *n > 0);
+    let known = |text: Option<String>| text.map_or_else(|| dash(cx.theme).into(), Line::raw);
+    drawn.row(|name, _| match name {
+        "Who" => who(cx.theme, &s.name),
+        "Runs" => Line::raw(fmt::number(s.sums.runs)),
+        "Sessions" => known(sessions.map(fmt::number)),
+        "A session" => {
+            let each = h.zip(sessions);
+            known(each.map(|(h, n)| format!("{:.1}", h.runs_in_sessions as f64 / n as f64)))
+        }
+        "Between" => known(
             h.and_then(|h| h.gap_ms)
-                .map_or_else(|| dash(cx), |g| Line::raw(format!("~{}", fmt::took(g)))),
-        );
-    }
-    cells.push(Line::raw(say::share(s.sums.red(), s.sums.runs)));
-    cells.push(
-        h.and_then(|h| h.to_green)
-            .map_or_else(|| dash(cx), |g| Line::raw(format!("{g:.1}"))),
-    );
-    cells
+                .map(|g| format!("~{}", fmt::took(g))),
+        ),
+        "Red" => Line::raw(say::share(s.sums.red(), s.sums.runs)),
+        _ => known(h.and_then(|h| h.to_green).map(|g| format!("{g:.1}"))),
+    })
 }
 
 pub(in crate::pages::analytics) fn detail(

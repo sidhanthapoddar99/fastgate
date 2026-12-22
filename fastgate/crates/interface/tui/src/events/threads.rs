@@ -151,8 +151,9 @@ impl Links {
 
 pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sender<Mail>) {
     for work in todo {
+        let saves = work.saves();
         let done = match work {
-            Work::Save(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
+            Work::SaveTheme(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
             Work::Mark {
                 project,
                 key,
@@ -160,10 +161,6 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
             } => Msg::Marked {
                 saved: actions.set_suggestion(&project, &key, &status),
                 status,
-            },
-            Work::About(key) => Msg::About {
-                read: actions.about(&key),
-                key,
             },
             Work::ReadSetup => Msg::Offered(actions.setup_choices()),
             Work::SaveSetup { key, picked } => Msg::SetupSaved {
@@ -190,6 +187,10 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 layer,
                 key,
             },
+        };
+        let done = match saves {
+            true => Msg::Saved(Box::new(done)),
+            false => done,
         };
         if mail.send(Mail::Said(done)).is_err() {
             return;

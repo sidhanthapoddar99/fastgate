@@ -44,15 +44,15 @@ pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
     }
 }
 
-type Tell = pages::Tell<Row, Sums>;
+type Part = pages::Part<Row, Sums>;
 
-const SMALL: &[(&str, u16, Tell)] = &[
+const SMALL: &[Part] = &[
     ("Usual run", 20, usual),
     ("Getting slower", 22, slower),
     ("Build, test", 18, split),
     (REUSED, 20, saved),
 ];
-const WIDE: &[(&str, u16, Tell)] = &[
+const WIDE: &[Part] = &[
     ("Usual run", 23, usual),
     ("Getting slower", 25, slower),
     ("Build against test", 25, split),
@@ -60,20 +60,9 @@ const WIDE: &[(&str, u16, Tell)] = &[
     (REUSED, 21, saved),
 ];
 
-/// Five tiles where the row holds them at their own widths, else four. Four that it does not
-/// hold each take an even share of the row, and say what fits in it.
+/// Five tiles, or four in a smaller row.
 pub(super) fn tiles(cx: &Cx<'_>, rows: &[Row], sums: &Result<Sums, Gap>) -> Vec<Tile> {
-    let widths = |parts: &[(&str, u16, Tell)]| parts.iter().map(|part| part.1).collect::<Vec<_>>();
-    let parts = match () {
-        () if cx.tiles_hold(&widths(WIDE)) => WIDE.to_vec(),
-        () if cx.tiles_hold(&widths(SMALL)) => SMALL.to_vec(),
-        () => {
-            let room = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
-            let even = |&(label, _, tell): &(&'static str, u16, Tell)| (label, room, tell);
-            SMALL.iter().map(even).collect()
-        }
-    };
-    pages::tiles(cx, rows, sums, &parts)
+    pages::fitted(cx, rows, sums, [WIDE, SMALL])
 }
 
 fn usual(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {

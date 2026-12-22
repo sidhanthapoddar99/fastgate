@@ -4,7 +4,7 @@
 use crate::app::act::{Act, By};
 use crate::app::keys::{self, Where};
 use crate::app::log::LogState;
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, SettingPage};
 use crate::app::opened::{Opened, Pane};
 use crate::app::{App, Notice, Shown};
 use crate::copy::Takes;
@@ -104,25 +104,25 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Quit, "quit", 2),
         ],
         Mode::Opened(run) => of_run(run, at),
-        Mode::Setting(page) if page.choice.is_some() => vec![
+        Mode::Setting(SettingPage::Choice(_)) => vec![
             at(select, "pick", 1),
             at(Act::Enter, "save", 0),
             at(Act::Back, "close", 0),
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
-        Mode::Setting(page) if page.advice.is_some() => vec![
+        Mode::Setting(SettingPage::Advice(_)) => vec![
             at(Act::Enter, "save", 0),
             at(Act::Back, "change nothing", 0),
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
-        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => vec![
+        Mode::Setting(SettingPage::Editor(e)) if e.typing => vec![
             at(Act::Keep, "done", 0),
             at(Act::Cursor(1), "cursor", 2),
             at(Act::Back, "stop typing", 1),
         ],
-        Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.edits()) => vec![
+        Mode::Setting(SettingPage::Editor(e)) if e.edits() => vec![
             at(select, "select", 1),
             at(Act::Enter, "choose", 0),
             at(Act::Save, "save", 0),

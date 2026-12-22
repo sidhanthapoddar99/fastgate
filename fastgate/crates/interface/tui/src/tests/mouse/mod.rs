@@ -1,7 +1,7 @@
 //! The mouse: a click on a menu entry opens its page, a click on a row selects it and a second
 //! click opens it, and the wheel scrolls what is under it.
 
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, Over};
 use crate::pages::Page;
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::testing::{Stage, story};
@@ -63,7 +63,13 @@ fn a_click_on_a_menu_entry_opens_its_page_with_the_menu_holding_the_keys() {
     // The entry, with its key, not the heading of the same name.
     let help = entry(&mut s, "Help             ?");
     s.mouse(CLICK, help);
-    assert!(matches!(s.app().mode, Mode::Explaining { menu: true, .. }));
+    assert!(matches!(
+        s.app().mode,
+        Mode::Explaining {
+            over: Over::Menu,
+            ..
+        }
+    ));
     let runs = entry(&mut s, "Runs");
     s.mouse(CLICK, runs);
     assert_eq!(s.app().page, Page::Runs);

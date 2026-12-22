@@ -2,8 +2,8 @@
 //! and a config file's row opens its text, read only, scrolled and its path copied.
 
 use crate::app::Msg;
-use crate::app::message::Effect;
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, SettingPage};
+use crate::app::{Effect, Work};
 use crate::pages::{Page, RowKey};
 use crate::shell::layout::{Body, Piece};
 use crate::testing::{Stage, story};
@@ -58,10 +58,9 @@ fn a_first_click_selects_a_row_and_a_second_click_opens_it() {
     assert!(matches!(stage.app().mode, Mode::Page), "only selected");
     assert_eq!(stage.app().position(), Some(at));
     click(&mut stage, cell);
-    let Mode::Setting(page) = &stage.app().mode else {
-        panic!("the second click opens it");
+    let Mode::Setting(SettingPage::Editor(_)) = &stage.app().mode else {
+        panic!("the second click opens the setting's editor");
     };
-    assert!(page.editor.is_some(), "the setting's editor");
 }
 
 #[test]
@@ -82,7 +81,11 @@ fn a_file_row_opens_its_text_read_only_and_c_copies_its_path() {
     click(&mut stage, cell);
     stage.press("enter");
     let path = stage.app().file_path().expect("the file's box is open");
-    assert!(stage.did.contains(&Effect::ReadConfigFile(path.clone())));
+    assert!(
+        stage
+            .did
+            .contains(&Effect::Work(Work::ReadConfigFile(path.clone())))
+    );
     let read = crate::testing::catalogue::text(&path);
     let first = read.clone().expect("the story has its text");
     let shown = stage.screen(SIZE.0, SIZE.1);

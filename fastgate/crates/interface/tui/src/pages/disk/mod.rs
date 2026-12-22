@@ -13,16 +13,17 @@ mod rows;
 mod tests;
 mod tiles;
 
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::sum::Ratio;
 use crate::pages::{
-    Copied, Detail, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section, Tile, Val,
+    Copied, Detail, Drawn, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section, Tile, Val,
 };
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::filled;
+use columns::NAMES;
 use ratatui::text::{Line, Span};
 use rows::{Amount, Row, What, place, together};
 
@@ -129,33 +130,31 @@ impl PageModel for Disk {
         vec![section("Who wrote", true), section("This disk", false)]
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let row = &self.rows[at];
-        let picked = place(cx.scope.range);
-        let ranges = columns::shown(cx);
         // The range looked at stands out from the others, or the one that holds the same days.
-        let bright = ranges.iter().rposition(|r| place(*r) <= picked);
+        let near = &NAMES[..=place(cx.scope.range)];
+        let bright = near.iter().rfind(|name| drawn.has(name));
         // A project has its dot; the other rows keep its place, so the names stand in one line.
         let dot = match &row.what {
             What::Project(id) => Some(cx.theme.project(id)),
             _ => None,
         };
-        let mut cells = vec![crate::widgets::dotted(dot, row.name.clone())];
-        for (i, range) in ranges.iter().enumerate() {
-            let text = row.wrote[place(*range)].show();
-            cells.push(match Some(i) == bright {
-                true => cell(cx, text),
-                false => Line::from(cx.theme.span(Role::Dim, text)),
-            });
-        }
-        if cx.width != Width::Compact {
-            let width = widths.get(cells.len()).copied().unwrap_or(0);
-            cells.push(share(cx, row, width));
-            cells.push(cell(cx, row.runs.map_or_else(|| "—".into(), fmt::number)));
-        }
-        cells.push(cell(cx, a_run(row)));
-        cells.push(cell(cx, row.folders.show()));
-        cells
+        drawn.row(|name, width| match name {
+            "Who wrote" => crate::widgets::dotted(dot, row.name.clone()),
+            "Share" => share(cx, row, width),
+            "Runs" => cell(cx, row.runs.map_or_else(|| "—".into(), fmt::number)),
+            "A run" => cell(cx, a_run(row)),
+            "Folders" => cell(cx, row.folders.show()),
+            range => {
+                let at = NAMES.iter().position(|name| *name == range);
+                let text = at.map_or_else(String::new, |at| row.wrote[at].show());
+                match bright == Some(&range) {
+                    true => cell(cx, text),
+                    false => Line::from(cx.theme.span(Role::Dim, text)),
+                }
+            }
+        })
     }
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {

@@ -2,7 +2,7 @@
 //! Enter does in each.
 
 use super::{GLOBAL, IN_FORCE, line, rows_of, stage, to};
-use crate::app::{Effect, Msg};
+use crate::app::{Effect, Msg, Work};
 use crate::catalogue::{Change, Layer, Value};
 use crate::testing::{Stage, newer, placed, story};
 use crate::theme::{Role, Scheme, Theme};
@@ -101,11 +101,11 @@ fn the_day_s_look_is_turned_off_in_the_global_file() {
     let mut stage = at(current(), "setting:general.check-updates", SIZE);
     assert!(is_drawn_in(&stage, DAILY, "●", Role::Ok));
     stage.press("enter down enter");
-    let saved = Effect::SaveSetting {
+    let saved = Effect::Work(Work::SaveSetting {
         layer: Layer::Global,
         key: "general.check-updates".into(),
         change: Change::Set(Value::Flag(false)),
-    };
+    });
     assert!(stage.did.contains(&saved), "{:?}", stage.did);
     assert!(line(&screen(&stage), DAILY).contains("○ off"));
     assert!(is_drawn_in(&stage, DAILY, "○", Role::Dim));

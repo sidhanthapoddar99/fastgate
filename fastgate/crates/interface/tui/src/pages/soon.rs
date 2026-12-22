@@ -1,7 +1,9 @@
 //! The pages of what fastgate will do next: each says what it will be, and reads nothing.
 
 use crate::cx::Cx;
-use crate::pages::{Column, Copied, Detail, Enter, Fixed, Page, PageModel, Room, Section, Tile};
+use crate::pages::{
+    Column, Copied, Detail, Drawn, Enter, Fixed, Page, PageModel, Room, Section, Tile,
+};
 use crate::theme::Role;
 use crate::widgets::wrapped;
 use ratatui::text::Line;
@@ -51,7 +53,7 @@ impl PageModel for Soon {
         vec![Section::new(title, false, vec![Column::rest("What")])]
     }
 
-    fn row(&self, _: &Cx<'_>, _: usize, _: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, _: &Cx<'_>, _: usize, _: Drawn<'_>) -> Vec<Line<'static>> {
         Vec::new()
     }
 

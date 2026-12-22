@@ -241,8 +241,9 @@ pub(crate) trait PageModel {
     fn heading(&self, _at: usize) -> Option<&'static str> {
         None
     }
-    /// One line per column of the row's section. Called only for rows on the screen.
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>>;
+    /// One line for each column drawn, those of the row's section. Called only for rows on the
+    /// screen.
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>>;
     /// The page's items are a window of a longer list that the store found and ordered, so they
@@ -325,7 +326,7 @@ impl RowKey {
         Self(format!("target:{project}\u{1f}{kind}\u{1f}{target}"))
     }
 
-    /// A setting's row. While it is selected, what the setting does is asked for.
+    /// A setting's row.
     pub(crate) fn setting(key: &str) -> Self {
         Self(format!("{SETTING}{key}"))
     }
@@ -409,20 +410,41 @@ pub(crate) struct Tile {
 pub(crate) type Told = (Line<'static>, Line<'static>);
 /// What a tile says, from the page's rows and its sums, in so many cells.
 pub(crate) type Tell<R, S> = fn(&Cx<'_>, &[R], &S, usize) -> Told;
+/// A tile's label, its width and what it says.
+pub(crate) type Part<R, S> = (&'static str, u16, Tell<R, S>);
 
 /// The page's key numbers. Without the sums each says why.
 pub(crate) fn tiles<R, S>(
     cx: &Cx<'_>,
     rows: &[R],
     sums: &Result<S, Gap>,
-    parts: &[(&str, u16, Tell<R, S>)],
+    parts: &[Part<R, S>],
 ) -> Vec<Tile> {
-    let told = |(_, width, tell): &(&str, u16, Tell<R, S>)| match sums {
+    let told = |(_, width, tell): &Part<R, S>| match sums {
         Ok(sums) => tell(cx, rows, sums, usize::from(width - 2)),
         Err(missing) => (Line::from(gap(cx.theme, missing)), Line::default()),
     };
     let heads: Vec<(&str, u16)> = parts.iter().map(|(l, w, _)| (*l, *w)).collect();
     Tile::row(&heads, parts.iter().map(told))
+}
+
+/// The [`tiles`] of the first set where the row holds them at their own widths, else those of the
+/// second, which each take an even share of a row that does not hold them either: the frame draws
+/// it so.
+pub(crate) fn fitted<R, S>(
+    cx: &Cx<'_>,
+    rows: &[R],
+    sums: &Result<S, Gap>,
+    sets: [impl AsRef<[Part<R, S>]>; 2],
+) -> Vec<Tile> {
+    let [wide, small] = sets.each_ref().map(AsRef::as_ref);
+    let holds = |set: &[Part<R, S>]| cx.tiles_hold(&set.iter().map(|p| p.1).collect::<Vec<_>>());
+    if let Some(set) = [wide, small].into_iter().find(|set| holds(set)) {
+        return tiles(cx, rows, sums, set);
+    }
+    let even = cx.even_tile(small.len() as u16);
+    let even = small.iter().map(|&(label, _, tell)| (label, even, tell));
+    tiles(cx, rows, sums, &even.collect::<Vec<_>>())
 }
 
 impl Tile {
@@ -464,6 +486,25 @@ impl Section {
             note: None,
             columns,
         }
+    }
+}
+
+/// The columns a table drew, and the cells each has.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn<'a> {
+    pub(crate) columns: &'a [Column],
+    pub(crate) widths: &'a [u16],
+}
+
+impl Drawn<'_> {
+    pub(crate) fn has(self, name: &str) -> bool {
+        self.columns.iter().any(|c| c.name == name)
+    }
+
+    /// The line `cell` gives for each column, from its name and its cells.
+    pub(crate) fn row(self, cell: impl Fn(&str, u16) -> Line<'static>) -> Vec<Line<'static>> {
+        let drawn = self.columns.iter().zip(self.widths);
+        drawn.map(|(c, width)| cell(c.name, *width)).collect()
     }
 }
 

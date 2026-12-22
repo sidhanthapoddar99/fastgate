@@ -4,15 +4,17 @@
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::look::{Colour, Look, Measure};
+use crate::model::runs::outcome;
 use crate::pages::analytics::data::Data;
 use crate::pages::analytics::say::{self, amount, measured, who};
 use crate::pages::analytics::sums::{Slot, Sums};
 use crate::pages::analytics::timeline::{self, slot};
-use crate::pages::{Column, Detail, Room, Section};
+use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, scaled};
 use crate::widgets::stacks::{self, Bar, bars, cursor};
 use crate::widgets::{label, told};
+use fastgate_status::outcome as result;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -116,30 +118,36 @@ fn parts(cx: &Cx<'_>, data: &Data, s: &Slot, look: Look) -> Vec<Part> {
             .iter()
             .map(|(p, sums)| part(cx.facts.names.project(p), of(sums), t.project(p)))
             .collect(),
-        (Colour::Result, Measure::Runs) => vec![
-            part("passed".into(), s.all.passed as f64, t.style(Role::Ok)),
-            part("failed".into(), s.all.failed as f64, t.style(Role::Bad)),
-            part(
-                "stopped".into(),
-                s.all.interrupted as f64,
-                t.style(Role::Warn),
-            ),
-            part("not run".into(), s.all.not_run as f64, t.style(Role::Dim)),
-        ],
+        (Colour::Result, Measure::Runs) => by_result(&s.all)
+            .map(|((_, word, role), n)| part(word.into(), n as f64, t.style(role)))
+            .into(),
         (Colour::Result, _) => vec![part("all".into(), of(&s.all), t.style(Role::Measure))],
     }
 }
 
-/// The key on the edge: every part drawn in any bar of the range, in the bars' order, or the
-/// result signs.
+/// How many runs ended each way, in the order the bars stack them, each with its sign, word and
+/// colour.
+fn by_result(a: &Sums) -> [((&'static str, &'static str, Role), u64); 4] {
+    [
+        (result::PASSED, a.passed),
+        (result::FAILED, a.failed),
+        (result::INTERRUPTED, a.interrupted),
+        (result::NOT_RUN, a.not_run),
+    ]
+    .map(|(word, n)| (outcome(word), n))
+}
+
+/// The key on the edge: every part drawn in any bar of the range, in the bars' order, or the sign
+/// of every result met in it.
 fn key(cx: &Cx<'_>, data: &Data, look: Look) -> Line<'static> {
     let t = cx.theme;
     if look.colour == Colour::Result {
-        return Line::from(vec![
-            t.span(Role::Ok, "✓ passed  "),
-            t.span(Role::Bad, "✗ failed  "),
-            t.span(Role::Warn, "! stopped"),
-        ]);
+        let met = by_result(&data.now).into_iter().filter(|r| r.1 > 0);
+        let named: Vec<[Span<'_>; 1]> = met
+            .map(|((sign, word, role), _)| [t.span(role, format!("{sign} {word}"))])
+            .collect();
+        // One space, so all four fit beside the title of a day or a week in the smallest window.
+        return Line::from(named.join(&Span::raw(" ")));
     }
     let mut named: Vec<(String, Style)> = Vec::new();
     let held = data.slots.iter().filter(|s| s.held);
@@ -211,6 +219,7 @@ pub(in crate::pages::analytics) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,
+    drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
@@ -221,20 +230,18 @@ pub(in crate::pages::analytics) fn cells(
         return vec![when, crate::pages::analytics::say::missing(t)];
     }
     let a = &s.all;
-    let red = match a.red() {
-        0 => Line::from(t.span(Role::Dim, "0")),
-        n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
-    };
-    let mut cells = vec![when, Line::raw(fmt::number(a.runs)), red];
-    if !crate::pages::analytics::few(cx) {
-        cells.push(measured_cell(t, a, Measure::Tests));
-    }
-    cells.push(Line::raw(fmt::took(a.whole_ms)));
-    if !crate::pages::analytics::few(cx) {
-        cells.push(measured_cell(t, a, Measure::Cpu));
-        cells.push(Line::raw(fmt::took(a.saved_ms)));
-    }
-    cells
+    drawn.row(|name, _| match name {
+        "When" => when.clone(),
+        "Runs" => Line::raw(fmt::number(a.runs)),
+        "Red" => match a.red() {
+            0 => Line::from(t.span(Role::Dim, "0")),
+            n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
+        },
+        "Tests run" => measured_cell(t, a, Measure::Tests),
+        "Time" => Line::raw(fmt::took(a.whole_ms)),
+        "Processor" => measured_cell(t, a, Measure::Cpu),
+        _ => Line::raw(fmt::took(a.saved_ms)),
+    })
 }
 
 /// A measure in a cell: the amount, `+` when some runs are not counted, or `unknown`.
@@ -341,16 +348,10 @@ fn part_line(
     line
 }
 
-/// `41: ✓ 35 ✗ 5 ! 1`.
+/// `41: ✓ 35 ✗ 5 – 1`.
 fn results(t: &Theme, a: &Sums) -> Vec<Span<'static>> {
     let mut spans = vec![Span::raw(format!("{}:", fmt::number(a.runs)))];
-    let signs = [
-        ("✓", a.passed, Role::Ok),
-        ("✗", a.failed, Role::Bad),
-        ("!", a.interrupted, Role::Warn),
-        ("–", a.not_run, Role::Dim),
-    ];
-    for (sign, n, role) in signs.into_iter().filter(|s| s.1 > 0) {
+    for ((sign, _, role), n) in by_result(a).into_iter().filter(|r| r.1 > 0) {
         spans.push(t.span(role, format!(" {sign} {n}")));
     }
     spans

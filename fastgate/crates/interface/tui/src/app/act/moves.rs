@@ -2,7 +2,7 @@
 
 use super::By;
 use crate::app::App;
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, SettingPage};
 use crate::app::trail::Choice;
 use crate::pages::opened;
 use crate::shell::detail::Laid;
@@ -25,24 +25,21 @@ impl App {
             Mode::Explaining { .. } => self.shift_help(by),
             // The menu's arrows turn the page; nothing in the page moves.
             Mode::Menu => {}
-            Mode::Setting(page) => {
-                if let Some(file) = &mut page.file {
+            Mode::Setting(page) => match page {
+                SettingPage::Words => {}
+                SettingPage::Choice(choice) => super::setting::pick_by(choice, by),
+                SettingPage::Editor(editor) => super::setting::edit_by(editor, by),
+                SettingPage::File(file) => {
                     let rows = crate::shell::over::file::rows(self.size);
                     super::file::scroll_by(file, by, rows);
                 }
-                if let Some(preview) = &mut page.advice {
+                SettingPage::Advice(preview) => {
                     let rows = crate::shell::over::advice::rows(self.size);
                     // The first line in view goes no further than fills the box.
                     let tops = preview.offers.len().saturating_sub(rows) + 1;
                     preview.top = moved(preview.top, tops, rows, by);
                 }
-                if let Some(choice) = &mut page.choice {
-                    super::setting::pick_by(choice, by);
-                }
-                if let Some(editor) = &mut page.editor {
-                    super::setting::edit_by(editor, by);
-                }
-            }
+            },
         }
     }
 

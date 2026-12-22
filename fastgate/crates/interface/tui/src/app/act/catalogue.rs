@@ -4,7 +4,7 @@
 
 use crate::app::mode::edit::{self, Editor};
 use crate::app::mode::{Mode, SettingPage, Step};
-use crate::app::{App, Effect, Need, Notice};
+use crate::app::{App, Effect, Need, Notice, Work};
 use crate::catalogue::{Catalogue, Change, Entry, From, Kind, Layer, Saved};
 use crate::cx::Catalogued;
 use crate::pages::Page;
@@ -25,7 +25,7 @@ impl App {
         if self.catalogue == Catalogued::NotAsked {
             self.catalogue = Catalogued::Reading;
         }
-        effects.push(Effect::ReadSettings);
+        effects.push(Effect::Work(Work::ReadSettings));
     }
 
     /// Takes the settings the program read.
@@ -41,23 +41,17 @@ impl App {
     /// it, else the editor for this page's layer. A row that is no setting shows its own words.
     pub(super) fn entry_page(&self) -> SettingPage {
         self.selected_entry()
-            .map_or_else(SettingPage::default, |entry| self.page_for(entry))
+            .map_or(SettingPage::Words, |entry| self.page_for(entry))
     }
 
     /// The pop-up of one setting on the page that is open.
     pub(super) fn page_for(&self, entry: Entry) -> SettingPage {
         let setup = entry.setup.as_deref().and_then(|k| self.offered_choice(k));
         if let (Page::Global, Some(choice)) = (self.page, setup) {
-            return SettingPage {
-                choice: Some(choice),
-                ..SettingPage::default()
-            };
+            return SettingPage::Choice(Box::new(choice));
         }
         let (layer, why) = self.layer_for(&entry);
-        SettingPage {
-            editor: Some(Box::new(Editor::new(entry, layer, why))),
-            ..SettingPage::default()
-        }
+        SettingPage::Editor(Box::new(Editor::new(entry, layer, why)))
     }
 
     pub(super) fn selected_entry(&self) -> Option<Entry> {
@@ -100,9 +94,7 @@ impl App {
 
     /// A change to the open editor alone.
     pub(super) fn editor(&mut self, change: impl FnOnce(&mut Editor)) {
-        if let Mode::Setting(page) = &mut self.mode
-            && let Some(editor) = &mut page.editor
-        {
+        if let Mode::Setting(SettingPage::Editor(editor)) = &mut self.mode {
             change(editor);
         }
     }
@@ -110,8 +102,8 @@ impl App {
     /// `s`: saves what the pop-up shows, the open choice of setup included.
     pub(super) fn save_shown(&mut self) -> Vec<Effect> {
         let change = match &mut self.mode {
-            Mode::Setting(page) if page.choice.is_some() => return self.save_pick(),
-            Mode::Setting(page) => page.editor.as_mut().and_then(|e| e.save()),
+            Mode::Setting(SettingPage::Choice(_)) => return self.save_pick(),
+            Mode::Setting(SettingPage::Editor(editor)) => editor.save(),
             _ => None,
         };
         change.map_or_else(Vec::new, |c| self.send_setting(c))
@@ -119,10 +111,7 @@ impl App {
 
     /// Sends the editor's change to the program and keeps the pop-up open for its answer.
     pub(super) fn send_setting(&mut self, change: Change) -> Vec<Effect> {
-        let Mode::Setting(page) = &mut self.mode else {
-            return Vec::new();
-        };
-        let Some(editor) = page.editor.as_mut() else {
+        let Mode::Setting(SettingPage::Editor(editor)) = &mut self.mode else {
             return Vec::new();
         };
         let Some((layer, _)) = editor.layer.clone() else {
@@ -133,7 +122,7 @@ impl App {
         editor.typing = false;
         let key = editor.entry.key.clone();
         self.say("Saving…");
-        vec![Effect::SaveSetting { layer, key, change }]
+        vec![Effect::Work(Work::SaveSetting { layer, key, change })]
     }
 
     /// Says what a save did and closes the pop-up; a refusal stays in the pop-up beside the value
@@ -144,16 +133,13 @@ impl App {
         key: &str,
         saved: Result<Saved, String>,
     ) -> Vec<Effect> {
-        let open = match &mut self.mode {
-            Mode::Setting(page) => page
-                .editor
-                .as_deref_mut()
-                .filter(|e| e.entry.key == key && e.layer.as_ref().map(|(l, _)| *l) == Some(layer)),
-            _ => None,
-        };
-        let (open, sent) = match open {
-            Some(editor) => (true, editor.sent.take()),
-            None => (false, None),
+        let (open, sent) = match &mut self.mode {
+            Mode::Setting(SettingPage::Editor(e))
+                if e.entry.key == key && e.layer.as_ref().is_some_and(|(l, _)| *l == layer) =>
+            {
+                (true, e.sent.take())
+            }
+            _ => (false, None),
         };
         match saved {
             Err(why) if open => {
@@ -169,7 +155,7 @@ impl App {
             }
         }
         self.need = Need::Document;
-        vec![Effect::ReadSettings]
+        vec![Effect::Work(Work::ReadSettings)]
     }
 
     fn saved_words(&self, layer: Layer, key: &str, sent: Option<Change>, saved: &Saved) -> String {

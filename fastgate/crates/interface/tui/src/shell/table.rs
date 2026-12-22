@@ -5,7 +5,7 @@ use crate::app::mode::Mode;
 use crate::app::{App, Shown};
 use crate::cx::Cx;
 use crate::fmt;
-use crate::pages::{Column, Section};
+use crate::pages::{Column, Drawn, Section};
 use crate::shell::layout::{Body, Boxed, Piece, gap, widths};
 use crate::theme::{Role, Theme};
 use crate::widgets::filled;
@@ -84,7 +84,14 @@ fn one(
                     let whole = Rect::new(inner.x - 1, y, inner.width + 1, 1);
                     highlight::row(t, buf, whole, why);
                 }
-                let cells = shown.model.row(cx, shown.rows[row], &widths);
+                let cells = shown.model.row(
+                    cx,
+                    shown.rows[row],
+                    Drawn {
+                        columns,
+                        widths: &widths,
+                    },
+                );
                 cells_line(columns, (&widths, gap), cells)
             }
         };

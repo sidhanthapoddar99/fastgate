@@ -6,7 +6,7 @@ use crate::app::Start;
 use crate::copy::Takes;
 use crate::shell;
 use crate::testing::{NOW, placed, story};
-use crate::theme::Theme;
+use crate::theme::{Scheme, Theme};
 use crate::updates::{InPlace, Updates};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// Gives the story until it is told to panic.
 pub(super) struct Stories {
     pub(super) read: Arc<AtomicU32>,
-    panics_at: u32,
+    pub(super) panics_at: u32,
 }
 
 impl Source for Stories {
@@ -53,9 +53,6 @@ pub(super) struct Does {
 impl Actions for Does {
     fn log(&self, _: &Path, _: usize) -> Result<LogText, String> {
         Err("no log here".into())
-    }
-    fn about(&self, _: &str) -> Result<String, String> {
-        Ok("What it does.".into())
     }
     fn save_theme(&self, _: Scheme) -> Result<String, String> {
         std::thread::sleep(Duration::from_millis(100));
@@ -137,7 +134,7 @@ pub(super) struct Frames<F: FnMut(&str)> {
     pub(super) sent: Vec<String>,
     /// How often the terminal was given to another program.
     pub(super) handed: u32,
-    after: F,
+    pub(super) after: F,
 }
 
 impl<F: FnMut(&str)> Screen for Frames<F> {

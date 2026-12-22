@@ -33,17 +33,7 @@ pub(super) fn lines(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
 }
 
 fn sizes(parts: &CommandParts) -> [u64; 5] {
-    Phase::ALL.map(|phase| took(parts, phase))
-}
-
-fn took(parts: &CommandParts, phase: Phase) -> u64 {
-    match phase {
-        Phase::Waited => parts.waited_ms,
-        Phase::Ready => parts.ready_ms,
-        Phase::Built => parts.built_ms,
-        Phase::Tested => parts.tested_ms,
-        Phase::Finished => parts.finished_ms,
-    }
+    Phase::ALL.map(|phase| phase.of(parts))
 }
 
 /// Each part that took time with its sign and its length, in as many lines as they need.
@@ -51,7 +41,7 @@ fn legend(cx: &Cx<'_>, parts: &CommandParts, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let mut lines = vec![Line::default()];
     for phase in Phase::ALL {
-        let ms = took(parts, phase);
+        let ms = phase.of(parts);
         if ms == 0 {
             continue;
         }
@@ -85,7 +75,7 @@ pub(crate) fn means(phase: Phase) -> &'static str {
 }
 
 fn tip(run: &CommandRun, phase: Phase, parts: &CommandParts) -> Tip {
-    let ms = took(parts, phase);
+    let ms = phase.of(parts);
     let share = fmt::percent(ms, run.whole_ms);
     let share = share.map_or_else(String::new, |share| format!(", {share} of the run"));
     let held = run.wait_kind.as_deref().and_then(say::wait);
@@ -103,7 +93,7 @@ pub(crate) fn whole(run: &CommandRun) -> Option<Tip> {
     let parts = run.parts.read()?;
     let mut tip = Tip::new("Where the time went").fact("In all", fmt::took(run.whole_ms));
     for phase in Phase::ALL {
-        let ms = took(parts, phase);
+        let ms = phase.of(parts);
         if ms > 0 {
             let share = fmt::percent(ms, run.whole_ms).unwrap_or_default();
             tip = tip.fact(name(phase), format!("{}, {share}", fmt::took(ms)));

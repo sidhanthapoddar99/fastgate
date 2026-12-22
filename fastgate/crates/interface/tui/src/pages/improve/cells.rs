@@ -100,18 +100,15 @@ impl Improve {
         match (&s.unit, &s.project) {
             (Some(unit), Some(name)) => {
                 let dot = Some(cx.theme.project(&unit.project));
-                dotted(dot, fit(name, width.saturating_sub(2)))
+                dotted(dot, fmt::fit(name, usize::from(width).saturating_sub(2)))
             }
             // The dot's room stays, so every name starts in one column.
-            (None, Some(name)) => dotted(None, fit(name, width.saturating_sub(2))),
+            (None, Some(name)) => {
+                dotted(None, fmt::fit(name, usize::from(width).saturating_sub(2)))
+            }
             (_, None) => Line::from(dash(cx.theme)),
         }
     }
-}
-
-/// A name cut to the room with an ellipsis, so a cut name never reads as another.
-fn fit(name: &str, width: u16) -> String {
-    fmt::fit(name, width.into())
 }
 
 /// Its status in words: open ones in the colour of what is left to do, closed ones dim. One worked
