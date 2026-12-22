@@ -39,8 +39,9 @@ impl Room {
 
     /// The memory `t` starts with at least: its ask, or what is free when that is at least three
     /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
-    /// programs always hold some of the machine's memory, so the rest of it may never be free.
-    pub(in crate::schedule) fn settled(&self, t: &Ticket) -> u64 {
+    /// programs always hold some of the memory of the machine or of a container, so the rest of it
+    /// may never be free. `bound` is the least room a cgroup above the run leaves.
+    pub(in crate::schedule) fn settled(&self, t: &Ticket, bound: Option<u64>) -> u64 {
         let asked = t.ask.memory;
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
@@ -50,7 +51,7 @@ impl Room {
         if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
             return asked;
         }
-        let free = u64::try_from(self.available_to(t));
+        let free = u64::try_from(self.available_to(t)).map(|free| bound.unwrap_or(free).min(free));
         match free {
             Ok(free) if free >= asked - asked / 4 => asked.min(free).max(growth.min_memory),
             _ => asked,
@@ -71,7 +72,7 @@ impl Room {
         bound: Option<u64>,
         kept: u64,
     ) -> u64 {
-        let asked = self.settled(t);
+        let asked = self.settled(t, bound);
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
         };
@@ -131,6 +132,6 @@ pub fn live_width(
     let room = Room::new(&budget, machine, leases);
     let mut extra = ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling - current, 0);
-    let offer = room.fits(&extra).unwrap_or_default();
+    let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(budget.threads.saturating_sub(held)))
 }

@@ -225,6 +225,44 @@ fn an_ask_for_the_whole_budget_starts_while_the_system_holds_a_little() {
     assert_eq!(granted(&start(26 * GIB, &whole)), None);
 }
 
+/// The same where a container's own limit, and not the machine, holds the little: 1 GiB, of which
+/// other programs in it always use some.
+#[test]
+fn an_ask_for_a_whole_container_starts_while_others_in_it_hold_a_little() {
+    const MIB: u64 = 1 << 20;
+    let start = |used: u64, edit: &dyn Fn(&mut Ticket)| {
+        let mut ticket = growing("a", (1, 1), 0);
+        ticket.ask.memory = 896 * MIB;
+        edit(&mut ticket);
+        let dir = PathBuf::from("/sys/fs/cgroup");
+        ticket.bounds = vec![dir.clone()];
+        let read = Ok(CgroupMemory {
+            max: 1024 * MIB,
+            used: used * MIB,
+        });
+        let bounds = vec![Bound { dir, read }];
+        let waiter = Waiter {
+            ticket,
+            bounds,
+            waits: true,
+        };
+        let m = machine();
+        match &plan(&budget(&m), &m, &[], &[waiter], 1_000).entries[0].1 {
+            Verdict::Granted { memory, .. } => Some(*memory / MIB),
+            Verdict::Waits { reason, .. } => {
+                assert!(matches!(reason, Reason::Cgroup { .. }), "{reason:?}");
+                None
+            }
+        }
+    };
+    assert_eq!(start(100, &|_| {}), Some(896));
+    assert_eq!(start(170, &|_| {}), Some(854));
+    // Less than three quarters of its ask is free.
+    assert_eq!(start(400, &|_| {}), None);
+    // A person's own number is never lowered.
+    assert_eq!(start(170, &|t| t.ask.grow = None), None);
+}
+
 #[test]
 fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     let m = machine();
