@@ -292,7 +292,8 @@ fn run_warnings(
         return Ok(Vec::new());
     }
     crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked, || {
-        opened.repo()?.tracked()
+        // The package check lists the checkout beside this.
+        opened.repo()?.first_tracked()
     })
 }
 

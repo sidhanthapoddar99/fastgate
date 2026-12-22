@@ -180,6 +180,17 @@ impl Repo {
         }
     }
 
+    /// The files under the project root that Git tracks, relative to it and sorted, from the same
+    /// one listing as [`Repo::first_candidates`]. A reader beside another reader of the checkout
+    /// takes this, so Git is asked once whichever of them comes first. [`Repo::tracked`] reads the
+    /// index alone, which is cheaper where no one else needs the listing.
+    pub fn first_tracked(&self) -> fastgate_diag::Result<Vec<String>> {
+        match self.listing()?.tracked_names() {
+            Some(names) => Ok(self.below_root(names)),
+            None => self.tracked(),
+        }
+    }
+
     /// As [`Repo::first_candidates`], without the tracked files that are gone from disk.
     pub fn first_files(&self) -> fastgate_diag::Result<Vec<String>> {
         self.on_disk(self.first_candidates()?)
