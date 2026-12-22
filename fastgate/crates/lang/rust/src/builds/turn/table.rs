@@ -103,7 +103,7 @@ impl Table {
                 work,
                 passes,
             } => next.long(member, (place, work), passes)?,
-            Ask::Case { place, each, cap } => next.case(member, place, (each, cap))?,
+            Ask::Case { place, each } => next.case(member, place, each)?,
         };
         Ok((next, answer))
     }
@@ -273,7 +273,7 @@ impl Table {
         &mut self,
         member: &str,
         place: u32,
-        (each, cap): (u64, u32),
+        each: u64,
     ) -> Result<Answer, String> {
         let bytes = self.allowance.charge(each);
         if bytes > self.allowance.memory {
@@ -282,12 +282,8 @@ impl Table {
                 "the run's memory cannot fund a launch of {each} MiB"
             ));
         }
-        // Whoever gets a slot, or may take none, holds back nobody.
+        // Whoever gets a slot holds back nobody.
         self.waits_no_more(member, place);
-        let running = self.cases.get(member).map_or(0, |room| room.slots);
-        if running >= cap.max(1) {
-            return Ok(Answer::Wait);
-        }
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let later = self.free(false);
         let mut before = self.waiting.range(..place);
@@ -320,13 +316,11 @@ impl Table {
         Ok(())
     }
 
-    /// The run's threads: `slots`, or as few as what is held and the widest suite in line allow,
-    /// because a suite would wait forever for more slots than the run has.
+    /// The run's threads: `slots`, or as few as what is held and the widest work in line allow,
+    /// because it would wait forever for more slots than the run has.
     fn widen(&mut self, slots: u32) -> Answer {
         let asked = |(_, work): &(String, Long)| match work {
-            Long::Suite { slots, .. } => *slots,
-            // A build takes what the run has.
-            Long::Build { .. } => 0,
+            Long::Suite { slots, .. } | Long::Build { slots, .. } => *slots,
         };
         let widest = self.line.values().map(asked).max().unwrap_or(0);
         self.slots = slots.max(self.held(true).slots).max(widest).max(1);

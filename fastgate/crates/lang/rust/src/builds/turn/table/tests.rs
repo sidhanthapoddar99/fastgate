@@ -54,11 +54,7 @@ fn long(place: u32, work: Long) -> Ask<'static> {
 }
 
 fn case(place: u32) -> Ask<'static> {
-    Ask::Case {
-        place,
-        each: CASE,
-        cap: u32::MAX,
-    }
+    Ask::Case { place, each: CASE }
 }
 
 const CASE_ENDED: Ask<'static> = Ask::CaseEnded { bytes: CASE };
@@ -274,58 +270,80 @@ fn walk(table: Table, actors: &[Actor]) -> usize {
     seen.len()
 }
 
-#[test]
-fn no_order_of_work_and_deaths_breaks_a_rule() {
+/// Walks through every order of `actors` on a run that is short of memory, on one that has plenty and
+/// on a plain one, each with a thread for one test and for three.
+fn holds(actors: &[Actor]) {
     let plain = Allowance {
         memory: 4096 * MIB,
         most: Some(512 * MIB),
     };
     let amounts = [2048, 4096, 9216].map(|mib| gate(mib * MIB));
-    let docs = |place, slots| doctests(place, 2, slots);
-    let doctest_beside = |place| Ask::Case {
-        place,
-        each: JOB,
-        cap: 2,
-    };
     for allowance in amounts.into_iter().chain([plain]) {
         for slots in [1, 3] {
-            let table = || Table::new(allowance, slots);
-            let small = suite(2, 1, 1024 * MIB);
-            let wide = |place| suite(place, 3, 9 * 1024 * MIB);
-            let worlds = [
-                &[
-                    ("a", build(0, 4)),
-                    ("a", case(0)),
-                    ("b", build(1, 2)),
-                    ("b", case(1)),
-                ][..],
-                &[
-                    ("a", build(0, 4)),
-                    ("b", docs(1, 4)),
-                    ("b", case(1)),
-                    ("s", small),
-                ],
-                &[
-                    ("a", build(1, 4)),
-                    ("s", wide(0)),
-                    ("t", small),
-                    ("b", case(3)),
-                ],
-                &[
-                    ("s", wide(1)),
-                    ("a", case(0)),
-                    ("b", case(2)),
-                    ("b", case(2)),
-                ],
-                &[
-                    ("a", doctest_beside(0)),
-                    ("b", case(1)),
-                    ("s", small),
-                    ("c", docs(3, 2)),
-                ],
-            ]
-            .map(|actors| walk(table(), actors));
-            assert!(worlds.iter().all(|count| *count > 100), "{worlds:?}");
+            let count = walk(Table::new(allowance, slots), actors);
+            assert!(count > 100, "{count}");
         }
     }
+}
+
+fn small(place: u32) -> Ask<'static> {
+    suite(place, 1, 1024 * MIB)
+}
+
+fn wide(place: u32) -> Ask<'static> {
+    suite(place, 3, 9 * 1024 * MIB)
+}
+
+#[test]
+fn no_order_of_two_builds_and_their_cases_breaks_a_rule() {
+    holds(&[
+        ("a", build(0, 4)),
+        ("a", case(0)),
+        ("b", build(1, 2)),
+        ("b", case(1)),
+    ]);
+}
+
+#[test]
+fn no_order_of_a_build_doctests_and_a_suite_breaks_a_rule() {
+    holds(&[
+        ("a", build(0, 4)),
+        ("b", doctests(1, 2, 4)),
+        ("b", case(1)),
+        ("s", small(2)),
+    ]);
+}
+
+#[test]
+fn no_order_of_two_suites_and_a_build_breaks_a_rule() {
+    holds(&[
+        ("a", build(1, 4)),
+        ("s", wide(0)),
+        ("t", small(2)),
+        ("b", case(3)),
+    ]);
+}
+
+#[test]
+fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
+    holds(&[
+        ("s", wide(1)),
+        ("a", case(0)),
+        ("b", case(2)),
+        ("b", case(2)),
+    ]);
+}
+
+#[test]
+fn no_order_of_doctests_beside_cases_breaks_a_rule() {
+    let beside = Ask::Case {
+        place: 0,
+        each: JOB,
+    };
+    holds(&[
+        ("a", beside),
+        ("b", case(1)),
+        ("s", small(2)),
+        ("c", doctests(3, 2, 2)),
+    ]);
 }

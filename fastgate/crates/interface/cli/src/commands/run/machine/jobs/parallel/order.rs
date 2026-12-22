@@ -66,7 +66,15 @@ pub(super) fn backfill(
     })
 }
 
-/// The earliest expected release among the jobs already running. Jobs chosen
+/// Whether the suite `id` may start before an earlier one that waits for its slots: only while
+/// another suite holds them for longer than `id` runs. Test cases end soon, so
+/// a suite that waits for them alone lets none pass.
+pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Duration>) -> bool {
+    batch.shares.iter().any(|(_, share)| share.held() > Some(0))
+        && backfill(batch, id, None, active)
+}
+
+/// The earliest expected release among the suites already running. Jobs chosen
 /// in this wave are longest first, so a shorter one can finish alongside them.
 /// An unknown or overdue active job may release its threads immediately.
 fn window(batch: &Batch) -> Duration {
@@ -74,6 +82,7 @@ fn window(batch: &Batch) -> Duration {
     batch
         .active
         .keys()
+        .filter(|id| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0))
         .map(|id| {
             let Some(time) = batch.times.get(id.names().0) else {
                 return Duration::ZERO;

@@ -3,7 +3,6 @@
 mod parallel;
 mod reports;
 mod share;
-mod spare;
 mod suites;
 #[cfg(test)]
 mod tests;

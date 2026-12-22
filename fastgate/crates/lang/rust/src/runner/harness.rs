@@ -178,7 +178,7 @@ struct Listed {
 }
 
 /// Lists every binary twice, all cases and then the ignored ones, with up to `width` calls at
-/// once, each with the memory of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
+/// once, each on the slot of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
 /// call: one not yet started never starts, so its slot stays empty, and one already running is
 /// stopped and gives an error. Only slots after a failure can be empty or stopped, and judging
 /// ends at that failure, so neither is ever read.
@@ -194,11 +194,11 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = match member.memory(crate::jobs::CASE_BYTES, stop) {
-            Ok(Some(memory)) => {
+        let result = match member.wait(crate::jobs::CASE_BYTES, stop) {
+            Ok(Some(launch)) => {
                 let mut ended = Ended::NotStarted;
                 let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);
-                match memory.end(ended) {
+                match launch.end(ended) {
                     Ok(()) => result,
                     Err(why) => Err(incomplete(ctx, why)),
                 }

@@ -170,19 +170,9 @@ fn a_free_slot_goes_to_the_first_target_that_waits() {
     assert!(starts(&mut table, "b", case(1)), "a waits no more");
 }
 
-/// A target that got a slot, reached its cap or has no case left holds nobody back.
+/// A target that got a slot or has no case left holds nobody back.
 #[test]
 fn a_target_that_can_start_nothing_holds_nobody_back() {
-    let capped = Ask::Case {
-        place: 0,
-        each: CASE,
-        cap: 1,
-    };
-    let mut at_cap = table(64 * GIB, 4);
-    assert!(starts(&mut at_cap, "a", capped));
-    assert!(!starts(&mut at_cap, "a", capped));
-    assert!(starts(&mut at_cap, "b", case(1)));
-
     let mut empty = table(64 * GIB, 2);
     for _ in 0..2 {
         assert!(starts(&mut empty, "b", case(1)));
@@ -199,7 +189,6 @@ fn a_launch_that_only_a_suite_keeps_waiting_holds_back_no_smaller_one() {
     let doctest = Ask::Case {
         place: 0,
         each: JOB,
-        cap: 8,
     };
     let mut table = table(8 * GIB, 8);
     assert!(starts(&mut table, "s", suite(3, 2, 8 * GIB - CASE)));

@@ -296,19 +296,19 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
-    (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
+    stream: Option<&Stream<'_>>,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<BuiltTarget> {
     if let (Some(group), Some(own)) = (&settings.group, &planned.own) {
         let target = (settings, &**group, own);
-        let built = super::group::build(ctx, target, planned, (member, stream), funding)?;
+        let built = super::group::build(ctx, target, planned, stream, funding)?;
         if let Some(built) = built {
             return Ok(built);
         }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
-    alone(ctx, settings, planned, (member, stream, funding))
+    alone(ctx, settings, planned, (stream, funding))
 }
 
 /// A build of the target's own packages, in its turn among the run's builds and as wide as the run's
@@ -317,11 +317,7 @@ fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
-    (member, stream, funding): (
-        &super::pool::slots::Member,
-        Option<&Stream<'_>>,
-        Option<&Funding>,
-    ),
+    (stream, funding): (Option<&Stream<'_>>, Option<&Funding>),
 ) -> fastgate_diag::Result<BuiltTarget> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
@@ -335,7 +331,7 @@ fn alone(
         &placed,
         &extra_env,
         funding,
-        (Some(member), stream),
+        stream,
         (metadata, (&target_dir, &build_dir)),
         planned.compiler,
         false,
@@ -424,18 +420,20 @@ pub(super) fn guarded_build(
     argv: &[String],
     extra_env: &[(String, String)],
     funding: Option<&Funding>,
-    (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
+    stream: Option<&Stream<'_>>,
     (metadata, folders): (&Metadata, (&Path, &Path)),
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
     followed_live: bool,
     deadline: Instant,
 ) -> fastgate_diag::Result<GuardedBuild> {
+    use super::shared::turn::{fund, whole_run};
     use crate::stale_guard::{MAX_CALLS, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
     // Call 1 takes the run's turn before it probes `rustc -vV` and takes Step 1's snapshot, so
     // Step 1 always observes the settled records of the build before it.
-    let first = funded(ctx, funding, member, deadline)?;
+    let turn = || fund(ctx, funding, (whole_run(ctx), 0), deadline);
+    let first = turn()?;
     let collect_observed = !matches!(
         ctx.builder_compiler,
         fastgate_run::contract::BuilderCompiler::Skip
@@ -529,7 +527,7 @@ pub(super) fn guarded_build(
             &mut retry_lock,
             |session| {
                 let limit = (deadline, std::thread::sleep as fn(std::time::Duration));
-                super::shared::wait_for(ctx, &session.retry_lock_path(), member, None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), None, limit)
             },
             || super::clock::real(deadline),
             |why| incomplete(ctx, why),
@@ -538,8 +536,7 @@ pub(super) fn guarded_build(
         if !again {
             break;
         }
-        let again = funded(ctx, funding, member, deadline)?;
-        captured = compiled(again, retry_stream.as_ref(), &on_retry_exit)?;
+        captured = compiled(turn()?, retry_stream.as_ref(), &on_retry_exit)?;
     }
 
     let mut guard = guard();
@@ -551,21 +548,6 @@ pub(super) fn guarded_build(
         stale_guard: guard.report(ctx.root),
         observed_inputs: collect_observed.then(|| guard.observed_inputs()),
     })
-}
-
-/// Waits for the turn and the memory of a build that lends `member`'s slots meanwhile. A build with
-/// no member is the only one of its run.
-fn funded(
-    ctx: &RunCtx<'_>,
-    funding: Option<&Funding>,
-    member: Option<&super::pool::slots::Member>,
-    deadline: Instant,
-) -> fastgate_diag::Result<Funded> {
-    use super::shared::turn::{fund, whole_run};
-    match member {
-        Some(member) => fund(ctx, funding, whole_run(ctx), Some(member), deadline),
-        None => Ok(Funded::own()),
-    }
 }
 
 impl BuildMessages {

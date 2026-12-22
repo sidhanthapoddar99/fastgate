@@ -31,10 +31,7 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     (settings, group, own): (&RustBuild, &RustGroup, &BTreeSet<String>),
     planned: &Planned<'_>,
-    stream: (
-        &super::pool::slots::Member,
-        Option<&super::cargo::Stream<'_>>,
-    ),
+    stream: Option<&super::cargo::Stream<'_>>,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
@@ -53,7 +50,7 @@ pub(super) fn build(
         return Ok(None);
     }
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
-    let quiet = stream.1.map(|stream| stream.quiet);
+    let quiet = stream.map(|stream| stream.quiet);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
     let shared_out = if group.only_held {
@@ -62,7 +59,7 @@ pub(super) fn build(
             &argv,
             &extra_env,
             funding,
-            (Some(stream.0), stream.1),
+            stream,
             (metadata, (&target_dir, &build_dir)),
             planned.compiler,
             false,

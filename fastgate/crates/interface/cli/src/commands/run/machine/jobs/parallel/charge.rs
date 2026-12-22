@@ -45,12 +45,17 @@ impl Charge {
             return Ok(());
         }
         if needed < batch.width {
-            driver.lease.narrow(needed)?;
-            self.events = None;
-            batch.width = needed;
+            // The table gives up its slots before the run gives up the threads they stand for.
+            let needed = batch.suites.width(needed).map_err(super::fault)?;
+            if needed < batch.width {
+                driver.lease.narrow(needed)?;
+                self.events = None;
+                batch.width = needed;
+            }
         } else if released && let Some(events) = &self.events {
             batch.width = events.grow(driver.lease, batch.width, needed)?;
             batch.peak_width = batch.peak_width.max(batch.width);
+            batch.suites.width(batch.width).map_err(super::fault)?;
             if batch.width >= events.ceiling() {
                 self.events = None;
             }
@@ -66,7 +71,7 @@ fn owns_grant(driver: &Driver<'_, '_>) -> bool {
 }
 
 /// A queued job can use its ceiling. An already running command keeps
-/// exactly its initial width. The case pool can still use spare slots.
+/// exactly its initial width. A Rust target's cases can use every slot of the run.
 pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch) -> u32 {
     let mut pending = 0u32;
     let mut pool = false;
@@ -75,8 +80,7 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
         let state = batch.graph.state(id);
         if matches!(state, Some(State::Ready | State::Submitted)) {
             let kind = &config.runs[id.run_name()].kind;
-            // The first pass runs before submission. A ready pool can still
-            // lend its funded slots even when this leaf has its own cap.
+            // Each case of a Rust target takes its own slot, so the run keeps them all.
             pool |= super::borrows_slots(kind);
             let ceiling = fastgate_run::width::leaf_width(kind);
             demand = demand.saturating_add(ceiling);
@@ -91,6 +95,6 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
     if pending == 0 && batch.active.is_empty() {
         return 0;
     }
-    // Includes stranded and pooled shares, and slots occupied after a worker died.
+    // Includes stranded shares.
     batch.held().into_iter().fold(pending, u32::saturating_add)
 }

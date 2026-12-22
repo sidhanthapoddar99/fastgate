@@ -5,7 +5,7 @@ const GIB: u64 = 1 << 30;
 fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
     let dir = tempfile::tempdir().expect("a folder");
     let run = Folder::claim(&dir.path().join("run")).expect("claimed");
-    let turns = Turns::open(&run, Allowance { memory, most: None }).expect("made");
+    let turns = Turns::open(&run, Allowance { memory, most: None }, 8).expect("made");
     (dir, run, turns)
 }
 
@@ -22,12 +22,12 @@ fn full(turns: &Turns) -> bool {
 #[test]
 fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
     let (_dir, run, turns) = turns(4 * GIB);
-    let build = turns.line("a", 0).ready(8).unwrap().expect("all is free");
+    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("all is free");
     assert_eq!(build.jobs(), Some(1), "it leaves room for one case");
     assert!(full(&turns));
     build.end().unwrap();
     assert!(!full(&turns));
-    let build = turns.line("a", 0).ready(8).unwrap().expect("free again");
+    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("free again");
     let why = build.keep("its call's processes could not be shown gone");
     assert_eq!(
         why,
@@ -37,7 +37,7 @@ fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
         memory: 0,
         most: None,
     };
-    let other = Turns::open(&run, unlike).expect("another worker's view");
+    let other = Turns::open(&run, unlike, 1).expect("another worker's view");
     let refused = other
         .launch(("b", 1), GIB)
         .expect_err("nothing of the run starts");
@@ -64,7 +64,7 @@ fn a_dropped_grant_stops_the_run() {
 #[test]
 fn a_wait_under_way_ends_when_a_grant_is_kept() {
     let (_dir, _run, turns) = turns(3 * GIB);
-    let build = turns.line("a", 0).ready(1).unwrap().expect("free");
+    let build = turns.line("a", 0).ready(1, 0).unwrap().expect("free");
     let (asked, ask) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| {
@@ -119,13 +119,13 @@ fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let case = turns.launch(("b", 1), 3 * GIB).unwrap().expect("free");
     let mut first = turns.line("a", 0);
-    assert!(first.ready(8).unwrap().is_none(), "it waits for the case");
+    assert!(first.ready(8, 0).unwrap().is_none(), "it waits for the case");
     let mut second = turns.line("c", 1);
-    assert!(second.ready(1).unwrap().is_none(), "a has the turn");
+    assert!(second.ready(1, 0).unwrap().is_none(), "a has the turn");
     drop(first);
     case.end().unwrap();
     assert!(
-        second.ready(1).unwrap().expect("its turn").end().is_ok(),
+        second.ready(1, 0).unwrap().expect("its turn").end().is_ok(),
         "the turn went on to c"
     );
 }
@@ -138,7 +138,7 @@ fn a_loss_is_final_for_everyone() {
         memory: 0,
         most: None,
     };
-    let other = Turns::open(&run, unlike).expect("the same table");
+    let other = Turns::open(&run, unlike, 1).expect("the same table");
     assert!(!full(&other));
     turns
         .settle("a", Some("its processes may still run"))
@@ -156,7 +156,7 @@ fn a_table_that_cannot_be_trusted_is_an_error() {
     for bad in ["", "{", &good.replacen("\"version\":2", "\"version\":3", 1)] {
         turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
         assert!(turns.launch(("a", 0), GIB).is_err(), "{bad}");
-        assert!(turns.line("a", 0).ready(1).is_err(), "{bad}");
+        assert!(turns.line("a", 0).ready(1, 0).is_err(), "{bad}");
     }
     turns.folder.remove(TABLE).unwrap();
     assert!(turns.launch(("a", 0), GIB).is_err());
@@ -201,7 +201,7 @@ fn whoever_holds_a_grant_may_not_wait() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let panics = || std::panic::catch_unwind(|| turns.waits("a slot")).is_err();
     let case = turns.launch(("a", 0), GIB).unwrap().expect("free");
-    let build = turns.line("a", 0).ready(1).unwrap().expect("free");
+    let build = turns.line("a", 0).ready(1, 0).unwrap().expect("free");
     assert!(panics());
     case.end().unwrap();
     assert!(panics(), "it still holds the build");
@@ -218,7 +218,7 @@ fn whoever_holds_a_grant_may_not_wait() {
 fn a_worker_that_kept_a_grant_waits_for_nothing_more() {
     let (_dir, _run, first) = turns(4 * GIB);
     let (_dir, _run, other) = turns(4 * GIB);
-    let build = first.line("a", 0).ready(1).unwrap().expect("free");
+    let build = first.line("a", 0).ready(1, 0).unwrap().expect("free");
     let kept = build.keep("its processes may still run");
     assert_eq!(first.waits("a slot"), Err(kept), "it ends");
     assert_eq!(other.waits("a slot"), Ok(()), "another run goes on");
@@ -235,6 +235,7 @@ fn a_refusal_is_read_while_a_writer_holds_the_lock() {
             memory: 4 << 30,
             most: None,
         },
+        8,
     )
     .expect("the table");
     assert_eq!(turns.refusal(), Ok(None));

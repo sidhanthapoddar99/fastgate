@@ -51,15 +51,14 @@ pub(crate) enum Ask<'a> {
     },
     /// The long work of the member's worker and every process of it are gone, or it waits no more.
     LongEnded,
-    /// The slot and the memory of one launch that takes at most `each` bytes, while the member has
-    /// fewer than `cap` launches.
-    Case { place: u32, each: u64, cap: u32 },
+    /// The slot and the memory of one launch that takes at most `each` bytes.
+    Case { place: u32, each: u64 },
     /// A launch that was given `bytes` is gone with every process of it.
     CaseEnded { bytes: u64 },
     /// The member has no launch to start now, so it holds back no other.
     NoCase { place: u32 },
     /// The run has this many threads from now on. The answer's slots are what the table could
-    /// come down to: no fewer than are held, or than the widest suite in line needs.
+    /// come down to: no fewer than are held, or than the widest work in line needs.
     Width { slots: u32 },
     /// The coordinator has shown that every process of the member is gone.
     Gone,

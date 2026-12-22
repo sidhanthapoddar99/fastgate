@@ -13,14 +13,13 @@ mod lock_wait;
 pub(crate) use lock_wait::blocked;
 mod native;
 mod pool;
-pub use pool::slots::{Lending, SpareSlots};
 mod pretty;
 pub(crate) mod shared;
 mod test_profile;
 
+use crate::builds::turn::Turns;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::owned;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
     BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
@@ -231,19 +230,7 @@ impl RustRunner<'_> {
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
-        // A pass that ran before on this target leaves the pool before this one joins it, so the
-        // target never holds two widths of slots.
-        ctx.afterwards.run(&|line| ctx.launcher.note(line));
-        // Joined before the build, so the slots stay lent while another target builds for this one.
-        let allowance = self.funding.as_ref().and_then(|funding| funding.allowance);
-        let own = |funding: &crate::jobs::Funding| (funding.member.clone(), funding.place);
-        let own = self.funding.as_ref().map(own);
-        let turns = allowance
-            .map(|allowance| crate::builds::turn::Turns::open(ctx.invocation_folder, allowance))
-            .transpose()
-            .map_err(|why| incomplete(ctx, why))?;
-        let member = pool::slots::Member::join(ctx.width, ctx.invocation_folder, deadline)
-            .sharing(turns.zip(own));
+        let member = self.member(ctx, width, deadline)?;
         let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
         let mut executed = self.native(
             ctx,
@@ -257,11 +244,24 @@ impl RustRunner<'_> {
         if let Ok(executed) = &mut executed {
             executed.faults.extend(closed.unwrap_or_default());
         }
-        // Lending the target's idle slots is the run's work, not the target's, so it waits until
-        // the target's report is made.
-        ctx.afterwards
-            .defer(move |note| lend_until_unneeded(&member, note));
         executed
+    }
+
+    /// The target's place among the run's targets, with at most `width` launches at once.
+    fn member(
+        &self,
+        ctx: &RunCtx<'_>,
+        width: u32,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<pool::slots::Member> {
+        let open = |funding: &crate::jobs::Funding| {
+            let (allowance, slots) = (funding.allowance?, funding.width);
+            let turns = Turns::open(ctx.invocation_folder, allowance, slots);
+            Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
+        };
+        let run = self.funding.as_ref().and_then(open).transpose();
+        let run = run.map_err(|why| incomplete(ctx, why))?;
+        Ok(pool::slots::Member::new(width, run, deadline))
     }
 
     /// Whether the target runs a case its inventory lists.
@@ -299,7 +299,6 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        width: u32,
         inventory: harness::Inventory,
     ) -> Executed {
         let jobs = inventory
@@ -308,7 +307,7 @@ impl RustRunner<'_> {
             .filter(|case| self.allowed(filter, &case.id))
             .cloned()
             .collect();
-        let run = pool::execute(pool, jobs, width, sink);
+        let run = pool::execute(pool, jobs, sink);
         self.settle(run, filter, phase, inventory)
     }
 
@@ -361,21 +360,6 @@ impl RustRunner<'_> {
             run.rows.extend(inventory.skipped);
         }
         result(ids, run.rows, run.faults)
-    }
-}
-
-/// Lends the target's slots while another target of the run wants one, then leaves the pool
-/// once every lent slot is back.
-fn lend_until_unneeded(member: &pool::slots::Member, note: &dyn Fn(&str)) {
-    let lingered = member.linger(|| owned::stopping() || owned::launches_blocked());
-    if !lingered.is_zero() {
-        note(&format!(
-            "native pool: lent this target's slots to the run's other targets for {:.6}s",
-            lingered.as_secs_f64()
-        ));
-    }
-    if !member.leave() {
-        note("native pool: a lent slot was still in use at the target's deadline");
     }
 }
 

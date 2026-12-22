@@ -306,7 +306,7 @@ fn run_call(
             &mut retry_lock,
             |session| {
                 let limit = (step.deadline, std::thread::sleep as fn(Duration));
-                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), None, limit)
             },
             || super::clock::real(step.deadline),
             not_run,

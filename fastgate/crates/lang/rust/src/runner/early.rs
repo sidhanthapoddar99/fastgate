@@ -3,9 +3,8 @@
 //! another target of the run builds the group, from that build's live copy. Each test binary the
 //! target takes is listed and its cases join the target's queue at once.
 //!
-//! Cargo holds the target's own slots while it builds, so an early case runs only on a slot that
-//! a target of the run lends, the target's own included while it waits for another target's
-//! build. The run never runs more than its width.
+//! An early case takes a test slot of the run, as every case does, so the run never runs more than
+//! its width.
 //!
 //! Nothing that ran early counts until the build is judged. A binary's early cases count only when
 //! the build gives the target exactly that binary, still the same file with the same variables,
@@ -29,7 +28,7 @@ use std::time::{Duration, Instant};
 
 /// How long the reader waits for Cargo's next piece before it checks whether the build ended.
 const TICK: Duration = Duration::from_millis(20);
-/// How often the reader looks for a lent slot to list a binary on.
+/// How often the reader asks for a slot to list a binary on.
 const SLOT_TICK: Duration = Duration::from_millis(10);
 
 /// The watch that copies each piece of Cargo's stdout to the reader, and the reader's end.
@@ -199,7 +198,7 @@ impl Early<'_, '_> {
             .is_none_or(|(own, targets)| super::group::takes(own, targets, artifact))
     }
 
-    /// Lists `binary` on a lent slot and adds the cases the target runs.
+    /// Lists `binary` on a slot of the run and adds the cases the target runs.
     fn start(
         &self,
         binary: Binary,
@@ -207,30 +206,27 @@ impl Early<'_, '_> {
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
-        let (slot, memory) = loop {
+        let launch = loop {
             if done.load(Ordering::Acquire) || super::clock::now() >= self.deadline {
+                self.member.rest().ok()?;
                 return None;
             }
-            // It holds neither while it waits for the other.
-            if let Some(slot) = self.member.borrow()
-                && let Some(memory) = self.member.memory(crate::jobs::CASE_BYTES, &|| true).ok()?
-            {
-                break (slot, memory);
+            if let Some(launch) = self.member.launch(crate::jobs::CASE_BYTES).ok()? {
+                break launch;
             }
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(SLOT_TICK);
         };
         let Some(_active) = self.quiet.enter() else {
             // A failed return stops the run inside `end`, and an early start only steps aside.
-            let _ = memory.end(Ended::NotStarted);
+            let _ = launch.end(Ended::NotStarted);
             return None;
         };
         let binary = Arc::new(binary);
         let mut ended = Ended::NotStarted;
         let choice = (self.choice, self.deadline);
         let listed = harness::discover_one(self.ctx, &binary, choice, &mut ended);
-        drop(slot);
-        memory.end(ended).ok()?;
+        launch.end(ended).ok()?;
         let Inventory { cases, .. } = listed.ok()?;
         let cases: Vec<_> = cases
             .into_iter()

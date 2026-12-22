@@ -19,8 +19,7 @@
 mod kept;
 pub(super) mod turn;
 
-use super::cargo::{GuardedBuild, Stream, capture, guarded_build, run_build};
-use super::pool::slots::{Member, Ready};
+use super::cargo::{GuardedBuild, Stream, capture, guarded_build};
 use crate::jobs::Funding;
 use crate::metadata::{proof, runner::Metadata};
 use crate::stale_guard::ObservedInputs;
@@ -112,7 +111,7 @@ pub(super) fn build(
     metadata: &Metadata,
     (target_dir, build_dir): (&Path, &Path),
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
-    (member, stream): (&Member, Option<&Stream<'_>>),
+    stream: Option<&Stream<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Built> {
     let call = Shared {
@@ -125,7 +124,7 @@ pub(super) fn build(
         keeps: |built| !built.end.killed,
         guard: Some((metadata, target_dir, build_dir, compiler_cell)),
     };
-    shared(ctx, &call, (Some(member), stream), deadline)
+    shared(ctx, &call, stream, deadline)
 }
 
 /// Cargo's metadata answer for `argv`: the one an earlier run kept while a new call would say the
@@ -153,7 +152,7 @@ pub(super) fn metadata(
 /// own folder, which holds every target's own folder.
 fn this_run(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_diag::Result<Built> {
     let Some(run) = ctx.folder.path().parent() else {
-        let made = fresh(ctx, argv, &[], None, (None, None), None, false, deadline)?;
+        let made = fresh(ctx, argv, &[], None, None, None, false, deadline)?;
         return Ok(Built {
             made,
             shared_build: None,
@@ -170,15 +169,14 @@ fn this_run(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_di
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
         guard: None,
     };
-    shared(ctx, &call, (None, None), deadline)
+    shared(ctx, &call, None, deadline)
 }
 
-/// `call`, shared through its record. `member` is the target's place in the run's case pool, whose
-/// slots are lent while another target makes the record; `stream` sees Cargo's output as it comes.
+/// `call`, shared through its record. `stream` sees Cargo's output as it comes.
 fn shared(
     ctx: &RunCtx<'_>,
     call: &Shared<'_>,
-    (member, stream): (Option<&Member>, Option<&Stream<'_>>),
+    stream: Option<&Stream<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Built> {
     let argv = call.argv;
@@ -190,7 +188,7 @@ fn shared(
             argv,
             call.extra_env,
             call.funding,
-            (member, stream),
+            stream,
             call.guard,
             false,
             deadline,
@@ -232,7 +230,6 @@ fn shared(
     let Some(_held) = wait_for(
         ctx,
         &lock,
-        member,
         tail.as_mut(),
         (deadline, super::clock::wait),
     )?
@@ -268,7 +265,7 @@ fn shared(
         argv,
         call.extra_env,
         call.funding,
-        (member, shown.as_ref()),
+        shown.as_ref(),
         call.guard,
         followed_live,
         deadline,
@@ -364,7 +361,7 @@ fn fresh(
     argv: &[String],
     extra_env: &[(String, String)],
     funding: Option<&Funding>,
-    (member, stream): (Option<&Member>, Option<&Stream<'_>>),
+    stream: Option<&Stream<'_>>,
     guard: Option<(
         &Metadata,
         &Path,
@@ -380,53 +377,30 @@ fn fresh(
             argv,
             extra_env,
             funding,
-            (member, stream),
+            stream,
             (metadata, (target_dir, build_dir)),
             compiler_cell,
             followed_live,
             deadline,
         );
     }
-    let captured = if let Some(member) = member {
-        let funded = turn::fund(ctx, funding, turn::whole_run(ctx), Some(member), deadline)?;
-        run_build(ctx, argv, extra_env, funded, deadline, stream, None)?
-    } else {
-        // A question compiles nothing, so it waits for no build and has the run's own priority.
-        capture(ctx, argv, extra_env, deadline, MAX_OUTPUT)?
-    };
+    // A question compiles nothing, so it waits for no build and has the run's own priority.
     Ok(GuardedBuild {
-        captured,
+        captured: capture(ctx, argv, extra_env, deadline, MAX_OUTPUT)?,
         compiler: None,
         stale_guard: None,
         observed_inputs: None,
     })
 }
 
-/// Waits for the first slot a target whose build ended can go on on.
-pub(super) fn take_back(
-    ctx: &RunCtx<'_>,
-    member: &Member,
-    deadline: Instant,
-) -> fastgate_diag::Result<Ready> {
-    if let Some(ready) = member.take_any() {
-        return Ok(ready);
-    }
-    super::remaining(ctx, deadline)?;
-    Err(super::incomplete(
-        ctx,
-        "no test slot came free for the target",
-    ))
-}
-
 /// Waits for the lock at `path`, of a record or of a build folder's retries, until the target's own
 /// deadline; `None` when the lock file cannot be opened, so the target builds without it. While
-/// another target holds it, it lends `member`'s slots, which stay lent, and follows `tail`. `sleep`
+/// another target holds it, it follows `tail`. `sleep`
 /// says whose time the wait is: a wait for another target of this run leaves the target's own clock
 /// alone.
 pub(super) fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,
-    member: Option<&Member>,
     mut tail: Option<&mut Tail<'_>>,
     (deadline, sleep): (Instant, fn(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
@@ -442,9 +416,6 @@ pub(super) fn wait_for(
             Err(std::fs::TryLockError::Error(_)) => return Ok(None),
         }
         let wait = super::remaining(ctx, deadline)?;
-        if let Some(member) = member {
-            member.give_all();
-        }
         if let Some(tail) = tail.as_deref_mut() {
             tail.follow();
         }

@@ -3,7 +3,7 @@
 //! cases that did not start early join the queue.
 
 use super::{
-    Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, remaining, unbuilt,
+    Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, unbuilt,
 };
 use fastgate_diag::Diagnostic;
 use fastgate_run::case::CaseId;
@@ -75,23 +75,17 @@ impl RustRunner<'_> {
             database,
             member,
             quiet: &quiet,
-            cap: self
-                .settings
-                .threads
-                .map_or(usize::MAX, |threads| threads.get() as usize)
-                .min(ctx.resource_case_limit() as usize),
             doctests: beside.as_ref(),
             edited: &edited,
         };
         let fed = pool::execute_fed(&pool, sink, |feed| self.feed(feed, &early, planned));
-        let mut native = self.judged(&pool, filter, phase, sink, planned.width, fed)?;
+        let mut native = self.judged(&pool, filter, phase, sink, fed)?;
         let begun = beside.and_then(docs::beside::Doctests::into_begun);
         self.doctests(
             ctx,
             filter,
             phase,
             sink,
-            member,
             planned,
             &mut native,
             begun,
@@ -107,7 +101,6 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        width: u32,
         fed: pool::Fed<fastgate_diag::Result<Fed>>,
     ) -> fastgate_diag::Result<Executed> {
         let Some(outcome) = fed.feed else {
@@ -135,7 +128,7 @@ impl RustRunner<'_> {
                 "native pool: the cases that started before the build ended could not be \
                  vouched for, so every case runs again",
             );
-            let mut again = self.run_cases(pool, filter, phase, sink, width, inventory);
+            let mut again = self.run_cases(pool, filter, phase, sink, inventory);
             let mut faults = fed.run.faults;
             faults.append(&mut again.faults);
             again.faults = faults;
@@ -158,7 +151,6 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &Phase,
         sink: &mut dyn ResultSink,
-        member: &pool::slots::Member,
         planned: &Planned<'_>,
         native: &mut Executed,
         begun: Option<docs::Begun>,
@@ -182,15 +174,6 @@ impl RustRunner<'_> {
             docs::append(ctx, native, docs);
             return;
         }
-        // Doctests run on the target's own width, so its slots come back from other targets.
-        if !member.take_all() {
-            native
-                .faults
-                .push(*remaining(ctx, planned.deadline).err().unwrap_or_else(|| {
-                    incomplete(ctx, "could not take back the target's own test slots")
-                }));
-            return;
-        }
         let docs = self.doctest_pass(ctx, filter, sink, planned, planned.width, None);
         docs::append(ctx, native, docs);
     }
@@ -209,10 +192,9 @@ impl RustRunner<'_> {
         begun: Option<docs::Begun>,
     ) -> Executed {
         let take = || {
-            let own = |_: &crate::jobs::Funding| tests;
+            let jobs = |_: &crate::jobs::Funding| tests;
             let funding = self.funding.as_ref();
-            // The slots are back already, and stay: the call runs up to `tests` doctests at once.
-            super::shared::turn::fund(ctx, funding, own, None, planned.deadline)
+            super::shared::turn::fund(ctx, funding, (jobs, tests), planned.deadline)
         };
         let turns = docs::Turns { tests, take: &take };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);
@@ -225,7 +207,7 @@ impl RustRunner<'_> {
     /// for is discarded.
     fn feed(
         &self,
-        feed: &pool::Feed<'_, '_>,
+        feed: &pool::Feed<'_>,
         early: &early::Early<'_, '_>,
         planned: &Planned<'_>,
     ) -> fastgate_diag::Result<Fed> {
@@ -244,7 +226,7 @@ impl RustRunner<'_> {
 
     fn build_and_list(
         &self,
-        feed: &pool::Feed<'_, '_>,
+        feed: &pool::Feed<'_>,
         early: &early::Early<'_, '_>,
         planned: &Planned<'_>,
     ) -> fastgate_diag::Result<Fed> {
@@ -261,9 +243,6 @@ impl RustRunner<'_> {
                 });
             }
         };
-        // The run's other targets may still use the slots it lent while it waited for its turn to
-        // build, so it lists on the first slot it gets.
-        let slots = super::shared::take_back(ctx, early.member, deadline)?;
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
         let binaries: Vec<_> = binaries
@@ -275,7 +254,6 @@ impl RustRunner<'_> {
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
             let _runs = super::clock::running();
-            let width = width.min(u32::try_from(slots.width).unwrap_or(u32::MAX));
             harness::discover(
                 ctx,
                 &binaries,
@@ -284,9 +262,8 @@ impl RustRunner<'_> {
                 deadline,
             )?
         };
-        drop(slots);
         match started {
-            Some(started) => self.start_rest(feed, early, width, (&started, &binaries), &inventory),
+            Some(started) => self.start_rest(feed, early, (&started, &binaries), &inventory),
             // A follower that stopped unexpectedly may have added cases it cannot account for.
             None => feed.discard(),
         }
@@ -302,7 +279,7 @@ impl RustRunner<'_> {
     /// unexpectedly.
     fn build_following(
         &self,
-        feed: &pool::Feed<'_, '_>,
+        feed: &pool::Feed<'_>,
         early: &early::Early<'_, '_>,
         planned: &Planned<'_>,
     ) -> (fastgate_diag::Result<Built>, Option<Vec<early::Started>>) {
@@ -311,7 +288,7 @@ impl RustRunner<'_> {
                 early.ctx,
                 &self.settings.build,
                 planned,
-                (early.member, stream),
+                stream,
                 self.funding.as_ref(),
             )
         };
@@ -334,14 +311,13 @@ impl RustRunner<'_> {
         })
     }
 
-    /// Judges the early binaries against the build, then adds the cases still to run and starts
-    /// the target's own workers. Under fail-fast, or once the queue stopped, a stale binary's
+    /// Judges the early binaries against the build, then adds the cases still to run and may start
+    /// the doctest call beside them. Under fail-fast, or once the queue stopped, a stale binary's
     /// result may have stopped the run, and only a fresh start can tell, so the feeder discards.
     fn start_rest(
         &self,
-        feed: &pool::Feed<'_, '_>,
+        feed: &pool::Feed<'_>,
         early: &early::Early<'_, '_>,
-        width: u32,
         (started, binaries): (&[early::Started], &[Arc<cargo::Binary>]),
         inventory: &harness::Inventory,
     ) {
@@ -361,15 +337,7 @@ impl RustRunner<'_> {
             ));
         }
         feed.forget(&checked.stale);
-        let jobs = inventory
-            .cases
-            .iter()
-            .filter(|case| allowed(&case.id))
-            .count();
-        let doctests = feed.outlast_doctests(width, &checked.rest);
-        feed.add(checked.rest);
-        feed.close();
-        feed.start_home(width, jobs, doctests);
+        feed.rest(checked.rest);
         feed.release(checked.stale);
     }
 }

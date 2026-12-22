@@ -35,10 +35,20 @@ const MOST_BYTES: usize = 1 << 20;
 /// A change takes well under a millisecond. A lock that stays held this long never comes back.
 const LOCKED_FOR: Duration = Duration::from_secs(10);
 
-/// The test slots of a run are lock files of its targets, so the table counts none.
-const SLOTS: u32 = u32::MAX;
-/// The place of a suite, behind every build: it leaves the line at once when it cannot start.
-const LAST: u32 = u32::MAX;
+/// What a suite of another runner, or the run's shared steps, takes for as long as it runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Suite {
+    /// Its place in the run's order.
+    pub place: u32,
+    pub slots: u32,
+    /// Its processes, which take at most `each` bytes. Of no known size, it is charged none, and
+    /// the run's hard limit alone holds it.
+    pub processes: u32,
+    pub each: u64,
+    /// It may start before an earlier suite that waits, because it ends before that one could
+    /// start.
+    pub passes: bool,
+}
 
 /// The run's table.
 #[derive(Debug, Clone)]
@@ -132,15 +142,21 @@ pub(crate) struct Line<'t> {
 }
 
 impl Line<'_> {
-    /// The turn and the memory of a build of at most `width` jobs, or `None` while it waits.
-    pub(crate) fn ready(&mut self, width: u32) -> Result<Option<Grant>, String> {
+    /// The turn and the memory of a build of at most `width` jobs, with `slots` test slots for the
+    /// doctests it runs itself, or `None` while it waits.
+    pub(crate) fn ready(&mut self, width: u32, slots: u32) -> Result<Option<Grant>, String> {
         let work = Long::Build {
             width,
-            slots: 0,
+            slots,
             each: JOB_BYTES,
             beside: CASE_BYTES,
         };
-        let Answer::Granted(room) = self.turns.long(self.member, self.place, work)? else {
+        let ask = Ask::Long {
+            place: self.place,
+            work,
+            passes: false,
+        };
+        let Answer::Granted(room) = self.turns.ask(self.member, ask)? else {
             return Ok(None);
         };
         self.granted = true;
@@ -161,9 +177,10 @@ impl Drop for Line<'_> {
 }
 
 impl Turns {
-    /// The table of the run in folder `run`, whose work shares `allowance`. The first to open it
+    /// The table of the run in folder `run`, whose work shares `allowance` and `slots` test slots,
+    /// one for each of its threads. The first to open it
     /// makes it, which is the coordinator before it starts a worker, or a run's only process.
-    pub fn open(run: &Folder, allowance: Allowance) -> Result<Self, String> {
+    pub fn open(run: &Folder, allowance: Allowance, slots: u32) -> Result<Self, String> {
         let made = run.claim_child(FOLDER);
         let new = made.is_ok();
         let folder = made.or_else(|_| Folder::open_private(&run.path().join(FOLDER)))?;
@@ -173,7 +190,7 @@ impl Turns {
         if new {
             // Under the lock, as every change: a look waits for the table instead of finding none.
             let _lock = turns.lock()?;
-            turns.write(&Table::new(allowance, SLOTS))?;
+            turns.write(&Table::new(allowance, slots))?;
         }
         Ok(turns)
     }
@@ -220,7 +237,7 @@ impl Turns {
         }
     }
 
-    /// The memory of one launch of `member`, the target at `place` in the run's order, that takes at
+    /// The slot and the memory of one launch of `member`, the target at `place` in the run's order, that takes at
     /// most `each` bytes, or `None` while it is not free. One that no longer waits says so with
     /// [`Turns::no_launch`].
     pub(crate) fn launch(
@@ -228,8 +245,7 @@ impl Turns {
         (member, place): (&str, u32),
         each: u64,
     ) -> Result<Option<Grant>, String> {
-        let cap = u32::MAX;
-        Ok(match self.ask(member, Ask::Case { place, each, cap })? {
+        Ok(match self.ask(member, Ask::Case { place, each })? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
             Answer::Wait => None,
         })
@@ -240,31 +256,35 @@ impl Turns {
         self.ask(member, Ask::NoCase { place }).map(drop)
     }
 
-    /// Takes the memory of a suite of `processes` that take at most `each` bytes. It is held until
-    /// the coordinator settles `member`. `false` while it is not free.
-    pub fn suite(&self, member: &str, processes: u32, each: u64) -> Result<bool, String> {
+    /// Takes the slots and the memory of a suite. They are held until the coordinator settles
+    /// `member`. `false` while they are not free: the suite then stands in line under its name until
+    /// it asks again or leaves with [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<bool, String> {
         let work = Long::Suite {
-            slots: 0,
-            processes,
-            each,
+            slots: suite.slots,
+            processes: suite.processes,
+            each: suite.each,
         };
-        let answer = self.long(member, LAST, work)?;
-        if answer == Answer::Wait {
-            self.ask(member, Ask::LongEnded)?;
-        }
-        Ok(answer != Answer::Wait)
+        let ask = Ask::Long {
+            place: suite.place,
+            work,
+            passes: suite.passes,
+        };
+        Ok(self.ask(member, ask)? != Answer::Wait)
     }
 
-    fn long(&self, member: &str, place: u32, work: Long) -> Result<Answer, String> {
-        let passes = false;
-        self.ask(
-            member,
-            Ask::Long {
-                place,
-                work,
-                passes,
-            },
-        )
+    /// The suite `member` waits no more, so it keeps no room.
+    pub fn no_suite(&self, member: &str) -> Result<(), String> {
+        self.ask(member, Ask::LongEnded).map(drop)
+    }
+
+    /// The run has `slots` threads from now on, or as many as the answer says, when more are held
+    /// or asked for.
+    pub fn width(&self, slots: u32) -> Result<u32, String> {
+        match self.ask("", Ask::Width { slots })? {
+            Answer::Granted(room) => Ok(room.slots),
+            Answer::Wait => Ok(slots),
+        }
     }
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.
