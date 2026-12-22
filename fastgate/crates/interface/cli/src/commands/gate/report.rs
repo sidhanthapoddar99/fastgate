@@ -14,11 +14,13 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 
 mod costs;
+mod day_old;
 mod insights;
 mod publish;
 mod timing;
 mod vulnerabilities;
 
+pub(super) use day_old::DayOld;
 pub(super) use publish::Kept;
 
 #[cfg(test)]
@@ -122,6 +124,9 @@ pub(super) struct Report {
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
+    /// What the gate answered from the passes of targets that always run.
+    #[serde(skip)]
+    pub(super) day_old: Option<DayOld>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
     #[serde(skip)]
@@ -310,6 +315,7 @@ impl Report {
             origin: None,
             kept: None,
             packages: None,
+            day_old: None,
             judged: None,
             show_insights: false,
             measured_insight_work: false,

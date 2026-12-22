@@ -157,6 +157,15 @@ impl Run<'_> {
     /// Remembers that each of `asked` failed over the files as they are now, in a run that looked
     /// for no pass. One without a key has no pass that a later run could find.
     pub fn failed(mut self, asked: Vec<Asked>) {
+        let (always, asked): (Vec<_>, Vec<_>) = asked
+            .into_iter()
+            .partition(|(name, ..)| self.always_runs(name));
+        for (name, ..) in &always {
+            self.remember_always_failed(name);
+        }
+        if asked.is_empty() {
+            return;
+        }
         let asked = self.placed(asked);
         let Ok(listing) = self.moment(&asked, false) else {
             return;

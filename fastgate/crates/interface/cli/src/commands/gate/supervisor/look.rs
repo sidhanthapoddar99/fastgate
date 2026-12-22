@@ -2,14 +2,15 @@
 //!
 //! It runs the worker's own rungs without a grant, so nothing starts. It can say that the whole gate
 //! is green, or nothing at all: a unit that is left, a finding, a fault or a doubt goes to the worker,
-//! which reports it as ever. So it tells and records nothing before it is sure of every rung.
+//! which reports it as ever. Only a gate that has nothing else to run may answer from the day-old
+//! pass of a unit that always runs, so only the look here does. It tells and records nothing before it is sure of every rung.
 
 use super::work::{Left, NATIVE, Work};
 use super::{Coordinator, fault};
 use crate::commands::gate::{
     limits,
     plan::{Inputs, Mode},
-    report::{RUNGS, Row, TESTS},
+    report::{DayOld, RUNGS, Report, Row, TESTS},
     run_selected_tests,
 };
 use crate::commands::native_check::pick::{self, Pick};
@@ -19,10 +20,10 @@ use crate::runview::{EmptyPlan, Picked, nothing_to_run};
 use fastgate_base::RunId;
 use fastgate_cache::ordinary::Results;
 use fastgate_queue::launch::Interrupt;
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, always_runs};
 use fastgate_workspace::config::Reuse;
-use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::select::Rung;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -83,16 +84,11 @@ impl Selected {
         picked.map(|picked| picked.as_ref().map_or(&[][..], |picked| &picked.targets))
     }
 
-    /// Whether stored passes could answer every unit.
+    /// Whether stored passes could answer every native unit. A command unit may always keep one.
     fn may_be_answered(&self, inputs: &Inputs) -> bool {
-        let target = |name: &String| inputs.loaded.project.target.get(name);
-        let never = |name: &String| {
-            target(name).is_some_and(|unit| unit.value.cache_inputs == CacheInputs::Never)
-        };
         (0..2)
             .filter_map(|index| self.native(index))
             .all(|pick| pick.may_be_answered(&inputs.checked))
-            && !self.targets().flatten().any(never)
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -146,7 +142,7 @@ impl Work<'_, '_> {
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(&self.inputs.loaded, picked);
-        let answered = tests.look(self.queue, self.drawn);
+        let answered = tests.look_at_all(self.queue, self.drawn);
         if tests.left(&answered).targets.is_empty() {
             Ok((picked, answered))
         } else {
@@ -184,6 +180,26 @@ impl Work<'_, '_> {
 type Answer = Result<Vec<(usize, Row)>, BTreeSet<String>>;
 
 impl Coordinator<'_, '_> {
+    /// What answers every test target of the gate: `answered`, or a second look with the day-old
+    /// passes when only targets that always run are left. `None` when something has to run.
+    pub(super) fn answered_whole<'c>(
+        &self,
+        tests: &Tests<'_>,
+        answered: &'c Answered,
+    ) -> Option<Cow<'c, Answered>> {
+        let left = tests.left(answered).targets;
+        if left.is_empty() {
+            return Some(Cow::Borrowed(answered));
+        }
+        let always = |name: &String| always_runs(tests.loaded, name);
+        if !tests.whole || !left.iter().all(always) {
+            return None;
+        }
+        let all = tests.look_at_all(&self.queue, &BTreeSet::new());
+        let whole = tests.left(&all).targets.is_empty();
+        whole.then_some(Cow::Owned(all))
+    }
+
     /// The rows of a gate whose test rung `answered` settles whole, when stored passes answer
     /// every other rung too. Otherwise the units that the look drew for a verification sample.
     /// An interrupted look has no rows.
@@ -193,6 +209,7 @@ impl Coordinator<'_, '_> {
         answered: &Answered,
         (run, binding): (&RunId, &str),
         interrupt: &Interrupt,
+        report: &mut Report,
     ) -> Result<Answer, Failure> {
         let _span = fastgate_base::trace::span("gate_reuse");
         let none = BTreeSet::new();
@@ -225,9 +242,15 @@ impl Coordinator<'_, '_> {
         if interrupt.requested() {
             return Ok(Ok(Vec::new()));
         }
+        let commands = found.iter().filter_map(|found| found.commands.as_ref());
+        let looks = commands.map(|(_, answered)| answered).chain([answered]);
+        let day_old = DayOld::of(&self.inputs.loaded, looks);
         let mut rows: Vec<_> = found.into_iter().map(|found| work.told(found)).collect();
         rows.push(work.told_tests(tests.picked));
         let passed = rows.iter().all(|(_, row)| row.status.passes());
+        if passed {
+            report.day_old = day_old;
+        }
         Ok(if passed { Ok(rows) } else { Err(none) })
     }
 

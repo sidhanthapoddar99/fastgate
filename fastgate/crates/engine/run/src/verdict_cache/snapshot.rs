@@ -141,6 +141,11 @@ impl Snapshot {
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
+        if let Some(name) = self.moved_fact(after) {
+            return Err(Unkeyable::new(format!(
+                "{name} counts for a target that always runs, and it changed during the command"
+            )));
+        }
         if self.facts != after.facts {
             return Err(Unkeyable::new(
                 "the packages or their test targets changed during the command".into(),
@@ -389,7 +394,8 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
-        let wide = if computed || reach.needs_checkout {
+        let everything = check.is_none() && super::always_runs(loaded, target);
+        let wide = if computed || reach.needs_checkout || everything {
             listing.checkout(until())?
         } else if whole_reach {
             listing.reaching_all(&loaded.project, target, until())?
@@ -397,6 +403,9 @@ impl Reader<'_> {
             None
         };
         let listing = wide.as_deref().unwrap_or(listing);
+        if everything {
+            facts.extend(listing.everything(until())?);
+        }
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (run, &ignored, promised.as_slice());
@@ -438,7 +447,7 @@ impl Reader<'_> {
                 elsewhere: &elsewhere,
             },
             over: match ignored {
-                _ if computed => Over::Whole(Sees::Everything),
+                _ if computed || everything => Over::Whole(Sees::Everything),
                 Ignored::Everything => Over::Whole(Sees::Everything),
                 Ignored::OwnPackages => Over::Whole(Sees::Folders),
             },

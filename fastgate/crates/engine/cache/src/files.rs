@@ -5,6 +5,7 @@
 //! says that nothing moved since, because a file can change while the others are read.
 
 mod changes;
+pub(crate) mod everything;
 mod git;
 mod handoff;
 pub mod ignored;

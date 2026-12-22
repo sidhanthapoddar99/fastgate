@@ -210,6 +210,11 @@ impl Results {
         pass.is_some_and(|row| row.saved >= when)
     }
 
+    /// When the pass that `key` finds was stored.
+    pub fn saved(&self, key: &VerdictKey) -> Option<SystemTime> {
+        self.receipt(&key.selector).map(|row| row.saved)
+    }
+
     pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
         let mut cases: Vec<_> = cases.into_iter().collect();
         cases.sort_unstable();
