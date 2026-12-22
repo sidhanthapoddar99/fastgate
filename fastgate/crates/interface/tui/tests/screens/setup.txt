@@ -10,19 +10,19 @@
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ · !2  │ │▌Colours of the live v…  violet          ✓ recommended            │
  │ ·     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ ·     │ │ tier                    ·                              …ER  +1   │
+ │ ·     │ │ tier                    ·               ✓ recommended  …ER  +1   │
  │ 8     │ │                                                                  │
  │▌9 !1  │ │ Updates                                                          │
- │ ·     │ │ Check once a day        ● on                           …efault   │
+ │ ·     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │ ·     │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
- │       │ │ budget                  ·                              …al  +1   │
- │       │ │ threads                 ·                              …roject   │
- ╰───────╯ │ lint.fix                ·                              … local   │
+ │       │ │ budget                  ·               ✓ recommended  …al  +1   │
+ │       │ │ threads                 ·               up to project  …roject   │
+ ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
 
- ↑↓ select  Enter change  / find  c copy                      ? explain  q quit
+ ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
 === Global, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
@@ -35,35 +35,35 @@
  │ Analytics        6 │ │ SETTING                                        HERE              RECOMMENDED    IN FORCE, … │▐
  │ Improve          7 │ │▌Colours of the live view                       violet            ✓ recommended              │▐
  │ Vulnerable    !2 · │ │ Tips after a run                               on                ✓ recommended  …  global   │▐
- │ Remote CI        · │ │ tier                                           ·                                …TIER  +1   │▐
+ │ Remote CI        · │ │ tier                                           ·                 ✓ recommended  …TIER  +1   │▐
  │ Slop guard       · │ │                                                                                             │▐
  │                    │ │ Updates                                                                                     │▐
- │ Settings           │ │ Check once a day                               ● on                             … default   │▐
+ │ Settings           │ │ Check once a day                               ● on              ✓ recommended  … default   │▐
  │ In force         8 │ │ Check for updates now                          you have 0.1.230                             │▐
  │▌Global        !1 9 │ │ Install update                                 no update found                              │▐
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Project local    · │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Export           · │ │ budget                                         ·                                …ocal  +1   │▐
- │                    │ │ threads                                        ·                                … project   │
- │ Help             ? │ │ lint.fix                                       ·                                …ct local   │
- │ Integrations     · │ │ format.mode                                    ·                                … default   │
- │                    │ │ typecheck.budget                               ·                                … default   │
- │ Machine            │ │ warnings.unowned-paths                         ·                                … default   │
+ │ Export           · │ │ budget                                         ·                 ✓ recommended  …ocal  +1   │
+ │                    │ │ threads                                        ·                 up to project  … project   │
+ │ Help             ? │ │ lint.fix                                       ·                 ✓ recommended  …ct local   │
+ │ Integrations     · │ │ format.mode                                    ·                 ✓ recommended  … default   │
+ │                    │ │ typecheck.budget                               ·                 ✓ recommended  … default   │
+ │ Machine            │ │ warnings.unowned-paths                         ·                 ✓ recommended  … default   │
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ ━━━━━━━━━━╸━━╸──── │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────╮
  │ 18.8/23.1/32       │ │ Cores tests may use                            24 cores (75%)    ✓ recommended  …  global   │
- │                    │ │ Rust builds in memory                          off               ✓ recommended  unset       │
- │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ ━━━━━━━━━━━╸────── │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
- │ 18.6/41.3/64.0 GiB │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter w… │
+ │                    │ │ The cores kept free, while one run is alone    keep              ✓ recommended              │
+ │ Memory         65% │ │ Priority of builds and tests                   normal            ✓ recommended              │
+ │ ━━━━━━━━━━━╸────── │ │ Rust builds in memory                          off               ✓ recommended  unset       │
+ │ 18.6/41.3/64.0 GiB │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Writes    212 MB/s │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter w… │
  │                    │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
- │ Writes    212 MB/s │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
- │                    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
- │ fastgate slot-3    │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
- │ ○ this project     │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- ╰────────────────────╯ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
+ │ ○ this project     │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
+ ╰────────────────────╯ │ ✓ on       How worn the disk is                  the disk says so itself, and no password … │
 
- ↑↓ select  Enter change  / find  c copy                                                              ? explain  q quit
+ ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                ? explain  q quit
 === Global, 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
@@ -76,53 +76,53 @@
  │ Analytics        6 │ │ SETTING                                                  HERE              RECOMMENDED    IN FORCE, FROM                            │▐
  │ Improve          7 │ │▌Colours of the live view                                 violet            ✓ recommended                                            │▐
  │ Vulnerable    !2 · │ │ Tips after a run                                         on                ✓ recommended  no  global                                │▐
- │                    │ │ tier                                                     ·                                full  FASTGATE_TIER  +1                   │▐
+ │                    │ │ tier                                                     ·                 ✓ recommended  full  FASTGATE_TIER  +1                   │▐
  │ Remote CI        · │ │                                                                                                                                     │▐
  │ Slop guard       · │ │ Updates                                                                                                                             │▐
- │                    │ │ Check once a day                                         ● on                             yes  default                              │▐
+ │                    │ │ Check once a day                                         ● on              ✓ recommended  yes  default                              │▐
  │ Settings           │ │ Check for updates now                                    you have 0.1.230                                                           │▐
  │ In force         8 │ │ Install update                                           no update found                                                            │▐
  │▌Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Project          · │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Project local    · │ │ budget                                                   ·                                4m  project local  +1                     │▐
- │ Export           · │ │ threads                                                  ·                                8  project                                │▐
- │                    │ │ lint.fix                                                 ·                                yes  project local                        │▐
- │ Help             ? │ │ format.mode                                              ·                                check  default                            │▐
- │ Integrations     · │ │ typecheck.budget                                         ·                                5m  default                               │▐
- │                    │ │ warnings.unowned-paths                                   ·                                yes  default                              │▐
+ │ Project local    · │ │ budget                                                   ·                 ✓ recommended  4m  project local  +1                     │▐
+ │ Export           · │ │ threads                                                  ·                 up to project  8  project                                │▐
+ │                    │ │ lint.fix                                                 ·                 ✓ recommended  yes  project local                        │▐
+ │ Help             ? │ │ format.mode                                              ·                 ✓ recommended  check  default                            │▐
+ │ Integrations     · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │▐
+ │                    │ │ warnings.unowned-paths                                   ·                 ✓ recommended  yes  default                              │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │                    │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │                    │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │▐
- │                    │ │ Rust builds in memory                                    off               ✓ recommended  unset                                     │▐
+ │                    │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │
+ │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
+ │                    │ │ Rust builds in memory                                    off               ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
- │ Machine            │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
- │ Processor      72% │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
- │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
- │ 18.8/23.1/32       │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Memory         65% │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ ━━━━━━━━━━━╸────── │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
- │ 18.6/41.3/64.0 GiB │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
+ │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Processor      72% │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ 18.8/23.1/32       │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │                    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Memory         65% │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ ━━━━━━━━━━━╸────── │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ 18.6/41.3/64.0 GiB │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │ Writes    212 MB/s │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
  │                    │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
- │ Writes    212 MB/s │ │ clean-old-builds                                         2                                2  global                                 │
- │                    │ │ cache.env-mode                                           ·                                strict  default                           │
- │ fastgate slot-3    │ │ log.keep                                                 100                              100  global                               │
- │ ○ this project     │ │ db.path                                                  ·                                unset                                     │
- ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ fastgate slot-3    │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
+ │ ○ this project     │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │
+ ╰────────────────────╯ │ log.keep                                                 100               50             100  global                               │
 
- ↑↓ select  Enter change  / find  c copy                                                                                                      ? explain  q quit
+ ↑↓ select  Enter change  / find  c copy  d recommended  D all of them                                                                        ? explain  q quit
 === Global, at its end, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
  │ Errors        ✗2 3 │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
- │                    │ │ clean-old-builds                               2                                2  global   │
- │ Speed            4 │ │ cache.env-mode                                 ·                                … default   │
- │ Disk             5 │ │ log.keep                                       100                              …  global   │
- │ Analytics        6 │ │ db.path                                        ·                                unset       │
+ │                    │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
+ │ Speed            4 │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
+ │ Disk             5 │ │ log.keep                                       100               50             …  global   │
+ │ Analytics        6 │ │ db.path                                        ·                 ✓ recommended  unset       │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Vulnerable    !2 · │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
  │ Remote CI        · │ │ Build folders                 213 GB in 9 checkouts                                         │
@@ -135,25 +135,25 @@
  │ Project local    · │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Export           · │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮▐
+ │ Help             ? │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮
  │ Integrations     · │ │ Nothing is experimental in this version.                                                    │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Machine            │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
  │ Processor      72% │ │ Rust                                                                                        │▐
- │ ━━━━━━━━━━╸━━╸──── │ │ no-deps                                        ·                                … default   │▐
- │ 18.8/23.1/32       │ │ test.doctests                                  ·                                … project   │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ no-deps                                        ·                 ✓ recommended  … default   │▐
+ │ 18.8/23.1/32       │ │ test.doctests                                  ·                 ✓ recommended  … project   │▐
  │                    │ │                                                                                             │▐
  │ Memory         65% │ │ Python                                                                                      │▐
- │ ━━━━━━━━━━━╸────── │ │ paths                                          ·                                unset       │▐
+ │ ━━━━━━━━━━━╸────── │ │ paths                                          ·                 up to project  unset       │▐
  │ 18.6/41.3/64.0 GiB │ │                                                                                             │▐
  │                    │ │ TypeScript                                                                                  │▐
- │ Writes    212 MB/s │ │ runner                                         ·                                … default   │▐
+ │ Writes    212 MB/s │ │ runner                                         ·                 ✓ recommended  … default   │▐
  │                    │ │                                                                                             │▐
  │ fastgate slot-3    │ │ Go                                                                                          │▐
- │ ○ this project     │ │▌tags                                           ·                                unset       │▐
+ │ ○ this project     │ │▌tags                                           ·                 up to project  unset       │▐
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
 
- ↑↓ select  Enter open  / find  c copy                                                                ? explain  q quit
+ ↑↓ select  Enter open  / find  c copy  d recommended  D all of them                                  ? explain  q quit
 === Nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
@@ -162,23 +162,23 @@
  │ 3 ?   │ │ 0.1.230   │ │ unknown     │ │ 2 set here  │ │ none               │▐
  │ 4     │ │ unknown   │ │ unknown     │ │ of 17       │ │ runs stay here     │▐
  │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
- │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
+ │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ · ?   │ │▌Colours of the live v…  violet          ✓ recommended            │
  │ ·     │ │ Tips after a run        on              ✓ recommended  …global   │
- │ ·     │ │ tier                    ·                              …ER  +1   │
+ │ ·     │ │ tier                    ·               ✓ recommended  …ER  +1   │
  │ 8     │ │                                                                  │
  │▌9     │ │ Updates                                                          │
- │ ·     │ │ Check once a day        ● on                           …efault   │
+ │ ·     │ │ Check once a day        ● on            ✓ recommended  …efault   │
  │ ·     │ │ Check for updates now   0.1.230                                  │
  │ ·     │ │ Install update          none found                               │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
- │       │ │ budget                  ·                              …al  +1   │
- │       │ │ threads                 ·                              …roject   │
- ╰───────╯ │ lint.fix                ·                              … local   │
+ │       │ │ budget                  ·               ✓ recommended  …al  +1   │
+ │       │ │ threads                 ·               up to project  …roject   │
+ ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
 
- ↑↓ select  Enter change  / find  c copy                      ? explain  q quit
+ ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
 === In force, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  In force   What is in force here, and who set it?       ~/projects/fastgate/.worktrees/slot-3

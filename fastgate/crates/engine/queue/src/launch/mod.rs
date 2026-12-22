@@ -70,11 +70,15 @@ pub const FALLBACK_WARNING: &str = "process-group containment is in use without 
 /// The CPU class a run's slice is weighted for.
 pub(crate) fn cpu_class(
     class: fastgate_schedule::model::Class,
+    low: bool,
 ) -> fastgate_exec::isolation::types::CpuClass {
     use fastgate_exec::isolation::types::CpuClass;
-    match class {
-        fastgate_schedule::model::Class::Edit => CpuClass::Edit,
-        fastgate_schedule::model::Class::Suite => CpuClass::Suite,
+    use fastgate_schedule::model::Class;
+    match (class, low) {
+        (Class::Edit, false) => CpuClass::Edit,
+        (Class::Suite, false) => CpuClass::Suite,
+        (Class::Edit, true) => CpuClass::LowEdit,
+        (Class::Suite, true) => CpuClass::LowSuite,
     }
 }
 
@@ -317,12 +321,7 @@ impl Lease {
             Some((slice, cap)) => {
                 let Some(owned) =
                     self.submit_slice(slice, &registration, ack_name, deadline, || {
-                        create(
-                            slice,
-                            ack_name,
-                            cap,
-                            scope::weight(cpu_class(self.record().ticket.who.class)),
-                        )
+                        create(slice, ack_name, cap, scope::weight(self.cpu_class()))
                     })?
                 else {
                     return self.cancel_unstarted(&registration, &ack, deadline, None);
@@ -563,6 +562,9 @@ impl Lease {
             self.record().ticket.registration(),
             startup,
         );
+        if self.low && owns {
+            tail.insert(0, launcher::LOW.into());
+        }
         if let Some(bytes) = write_cap {
             tail.splice(..0, [launcher::WRITE_CAP.into(), bytes.to_string().into()]);
         }

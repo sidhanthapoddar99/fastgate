@@ -24,8 +24,13 @@ impl Spare {
 
     /// The threads of killed workers on which a case of another target still runs. They went back
     /// to the run with the worker, but nothing may start on them until those cases end.
-    pub(super) fn orphaned(&self) -> u32 {
+    pub(in super::super) fn orphaned(&self) -> u32 {
         SpareSlots::orphaned(&self.run)
+    }
+
+    /// The threads that are lent now.
+    pub(in super::super) fn threads(&self) -> u32 {
+        self.threads
     }
 
     /// Whether any thread is lent now.
@@ -35,7 +40,7 @@ impl Spare {
 
     /// Takes every lent thread back. Nobody starts a case on them after; a case that runs on one
     /// counts as [`Spare::orphaned`] until it ends.
-    pub(super) fn recall(&mut self) {
+    pub(in super::super) fn recall(&mut self) {
         self.lent.clear();
         self.threads = 0;
     }

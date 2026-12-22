@@ -2,7 +2,7 @@
 
 mod external;
 mod growth;
-pub use growth::{CapacityEvents, LOOKS_AGAIN};
+pub use growth::{CapacityEvents, LOOKS_AGAIN, Use};
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
@@ -37,6 +37,11 @@ pub struct Lease {
     pub(crate) own_command: bool,
     /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
     pub(crate) watch: Option<crate::launch::Watch>,
+    /// Whether its command gives way to the other programs of the machine.
+    pub(crate) low: bool,
+    /// The threads the verified enclosing registration still had when this was read, where they
+    /// are fewer than its grant.
+    remaining: Option<u32>,
 }
 
 impl Lease {
@@ -54,16 +59,36 @@ impl Lease {
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
         if record.registered == Some(registration.seq)
-            && remaining
-                < record
-                    .remaining_threads
-                    .or(record.expanded_threads)
-                    .unwrap_or(self.threads())
+            && remaining < record.charged_width(self.threads())
         {
             record.remaining_threads = Some(remaining);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())
+    }
+
+    /// The most threads the run may ever use on the memory it has.
+    pub fn width_limit(&self) -> u32 {
+        self.record.width_limit(self.runner_memory())
+    }
+
+    /// The threads that are left of the grant: fewer than it once the run gave some to another.
+    pub fn threads_left(&self) -> u32 {
+        self.remaining
+            .map_or(self.threads(), |left| left.min(self.threads()))
+    }
+
+    /// The threads of the grant, or `None` when the run went below them for another run or its
+    /// record cannot tell.
+    pub fn held_threads(&self) -> Option<u32> {
+        let record = self.store.registered_launch(&self.registration()).ok()?;
+        (!record.gave_way).then_some(self.threads())
+    }
+
+    /// Whether the run had more threads than its grant at some time, or its record cannot tell.
+    pub fn borrowed(&self) -> bool {
+        let record = self.store.registered_launch(&self.registration());
+        record.map_or(true, |record| record.borrowed)
     }
 
     pub(crate) fn held(
@@ -89,6 +114,8 @@ impl Lease {
             waited,
             own_command: false,
             watch: Some(watch),
+            low: queue.low,
+            remaining: None,
         }
     }
 
@@ -160,6 +187,11 @@ impl Lease {
         self.record.ticket.explicit_share()
     }
 
+    /// The CPU class the run's own unit is weighted for.
+    pub(crate) fn cpu_class(&self) -> fastgate_exec::isolation::types::CpuClass {
+        crate::launch::cpu_class(self.record.ticket.who.class, self.low)
+    }
+
     /// Whether the lease ends with this process, because the launcher started it and waits for it.
     /// Any other holder, such as a run in a shell that holds the lease, can end long before it.
     pub fn is_own_command(&self) -> bool {
@@ -171,7 +203,7 @@ impl Lease {
         crate::machine::units::systemd::lease::applied(
             root,
             self.runner_memory(),
-            crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
+            crate::scope::weight(self.cpu_class()),
         )
     }
 
@@ -442,6 +474,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         return Ok(None);
     };
     let runner_memory = launch.runner_memory(&record)?;
+    let remaining = launch.remaining_threads;
     // The queue counts more threads for the run as soon as it was promised their memory. Until the
     // run has that memory a command inside it starts on no more than the memory there is pays for.
     let funded = record.width_limit(runner_memory);
@@ -462,6 +495,8 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         waited: Duration::ZERO,
         own_command: false,
         watch: None,
+        low: queue.low,
+        remaining,
     }))
 }
 

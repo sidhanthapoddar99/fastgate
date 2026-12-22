@@ -145,7 +145,7 @@ fn sharers(pace: Pace, threads: u32, waiting: usize) -> usize {
 
 /// The first one's part when `free` threads go round one at a time, each taking no more than its
 /// `widest`.
-fn first_part(free: u32, widest: &[u32]) -> u32 {
+pub(super) fn first_part(free: u32, widest: &[u32]) -> u32 {
     let mut parts = vec![0_u32; widest.len()];
     let mut left = free;
     while left > 0 {

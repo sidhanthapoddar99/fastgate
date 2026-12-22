@@ -241,6 +241,7 @@ impl Starter<'_> {
                 &mut grant.lease,
             )?,
             coordinator: None,
+            borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
                 lane.as_ref()
                     .map(|held| held.lane.clone())
@@ -342,7 +343,10 @@ impl Starter<'_> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
         if !work.audit {
-            forecast::record(history, &finished, judged, &work.picked.targets);
+            // Only a loan needs to know what each thread used.
+            let threads = self.queue.limits.lends.then(|| lease.held_threads());
+            let ran = (work.picked.targets.as_slice(), threads.flatten());
+            forecast::record(history, &finished, judged, ran);
         }
         if let Some(timing) = &mut timings
             && let [target] = work.picked.targets.as_slice()

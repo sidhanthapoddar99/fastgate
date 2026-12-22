@@ -307,6 +307,11 @@ fn render(
     if let Some(reused) = reused_whole(&merged.rows) {
         document["targets"][0]["reused"] = reused;
     }
+    let workers = merged.packets.iter().map(|packet| &packet.worker.document);
+    let cached = workers.map(|worker| &worker["targets"][0]["cached_by_go"]);
+    if let Some(cached) = crate::runview::cached::joined(cached) {
+        document["targets"][0]["cached_by_go"] = cached;
+    }
     measured(&mut document["targets"][0], &merged, wall);
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
@@ -643,6 +648,7 @@ impl Merge {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TargetShare;
     use super::*;
     use crate::frame::emit::JOB_REPORT_LIMIT;
     use std::collections::BTreeMap;
@@ -747,6 +753,24 @@ mod tests {
         batch.width = 8;
         assert!(batch.active.is_empty());
         assert_eq!(super::super::charge::demand(&config, &batch), 8);
+    }
+
+    /// A build runs on the share of its own target first, never on that of another one.
+    #[test]
+    fn the_threads_in_use_are_every_share_and_what_a_build_takes_beyond_its_own() {
+        let mut batch = report_batch();
+        let mut starts = |name: &str, width| {
+            let id = JobId::Target(name.into());
+            let run = fastgate_base::RunId::generate();
+            batch.active.insert(id.clone(), run.clone());
+            batch.shares.insert(id, TargetShare::Started { width });
+            run.as_str().to_owned()
+        };
+        let builder = starts("builder", 2);
+        starts("other", 6);
+        assert_eq!(batch.used(None), 8);
+        assert_eq!(batch.used(Some((builder.clone(), 1))), 8);
+        assert_eq!(batch.used(Some((builder, 8))), 14);
     }
 
     #[test]

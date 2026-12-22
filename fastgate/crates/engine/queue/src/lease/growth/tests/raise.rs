@@ -5,13 +5,20 @@ use super::*;
 /// A live run on one thread with 4 GiB that may grow to 16, whose slice is not there, so systemd
 /// never raises its limit.
 fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
-    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
+    sliceless(store, false, 0)
+}
+
+/// The same run, worth `wanted` bytes on any width, on a machine that may lend its reserve.
+fn sliceless(store: &Store, lends: bool, wanted: u64) -> (Lease, CapacityEvents) {
+    let limits = model::Limits::fixture(GIB / 4).lending(lends);
+    let mut q = Queue::new(store.clone(), limits);
     q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
     let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
     ticket.ask.threads_min = 1;
     ticket.ask.grow = Some(model::Growth {
         per_thread: 2 * GIB,
         most: 16 * GIB,
+        wanted,
         ..Default::default()
     });
     ticket.ask = ticket.ask.granted(4 * GIB);
@@ -146,4 +153,57 @@ fn a_smaller_raise_leaves_a_higher_promise_charged() {
         assert_eq!(record.promised_memory, left);
         assert_eq!(record.charged_memory(lease.record()).unwrap(), 16 * GIB);
     }
+}
+
+/// A run that borrows takes its usual part first, with the memory for it. When its limit does not go
+/// up, the loan goes as far as the memory the run has, and a limit that may still come stays charged.
+#[test]
+fn a_loan_neither_uses_a_promise_nor_drops_one_that_can_come_true() {
+    let asked = [
+        (false, None, Limit::Unreachable),
+        (true, Some(16 * GIB), Limit::Awaited),
+    ];
+    for (asked, promise, limit) in asked {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path()).unwrap();
+        let (lease, events) = sliceless(&store, true, 0);
+        if asked {
+            let mut promised = store.registered_launch(&lease.registration()).unwrap();
+            promised.promised_memory = promise;
+            let admission = store.admission().unwrap();
+            store
+                .write_launch(&admission, lease.run(), &promised)
+                .unwrap();
+            *lock(&events.limit) = Limit::Awaited;
+        }
+        let now = Use {
+            width: 1,
+            wanted: 8,
+        };
+        let next = events.adjust(&lease, now, |_| Ok::<_, Box<fastgate_diag::Diagnostic>>(1));
+        assert_eq!(next.unwrap(), 2, "4 GiB hold two threads");
+        assert_eq!(*lock(&events.limit), limit);
+        let record = store.registered_launch(&lease.registration()).unwrap();
+        assert_eq!(
+            (record.expanded_threads, record.promised_memory),
+            (Some(2), promise)
+        );
+        assert!(store.scan().unwrap().damaged.is_empty());
+    }
+}
+
+/// The memory of some runs is planned once, as a gate's is for all of its rungs. Such a run takes
+/// threads as far as that memory reaches and asks for no more.
+#[test]
+fn a_run_that_keeps_its_memory_takes_threads_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (lease, _) = sliceless(&store, false, 8 * GIB);
+    let limits = model::Limits::fixture(GIB / 4);
+    let mut events = lease.capacity_events(&limits, false, || {}).unwrap();
+    events.queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    assert_eq!(events.grow(&lease, 1, 8), 2);
+    let record = store.registered_launch(&lease.registration()).unwrap();
+    assert_eq!(record.promised_memory, None);
+    assert_eq!(*lock(&events.limit), Limit::Fixed);
 }

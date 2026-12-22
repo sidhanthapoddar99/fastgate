@@ -184,16 +184,12 @@ fn a_run_stopped_with_all_it_may_get_does_not_wait_for_all_of_it() {
     }
 }
 
-/// A run that used 8 GiB asks for 10, and three quarters of that are less than 8.
-#[test]
-fn a_run_waits_a_while_for_what_an_earlier_one_used() {
+/// A run that ended well and used `peak` bytes.
+fn used(peak: u64) -> crate::history::MeasuredRun {
     use crate::launch::{Ended, Finished};
-    let dir = tempfile::tempdir().expect("temp");
-    let mut queue = queue(dir.path(), 32);
-    queue.limits.starve_after = STARVES;
     let used = crate::history::Measured {
         at_ms: 1,
-        peak: 8 * GIB,
+        peak,
         cpu_usec: None,
         wall_ms: 1,
     };
@@ -211,10 +207,18 @@ fn a_run_waits_a_while_for_what_an_earlier_one_used() {
         temp: None,
         unmeasured: None,
     };
-    let run = crate::history::MeasuredRun::judged(&finished, 0).expect("measured");
+    crate::history::MeasuredRun::judged(&finished, 0).expect("measured")
+}
+
+/// A run that used 8 GiB asks for 10, and three quarters of that are less than 8.
+#[test]
+fn a_run_waits_a_while_for_what_an_earlier_one_used() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut queue = queue(dir.path(), 32);
+    queue.limits.starve_after = STARVES;
     let mut request = sized(&queue, dir.path());
     let history = queue.size_from_history(&mut request, "work").unwrap();
-    history.record_whole(run).unwrap();
+    history.record_whole(used(8 * GIB), None).unwrap();
     for (free, waits) in [(31, true), (32, false), (36, false)] {
         let floor = 3 * GIB / 2;
         queue.probe = Probe::Fixed(Machine::fixed(8, 32 * GIB, free * GIB / 4 + floor));
@@ -261,5 +265,24 @@ fn a_stopped_run_on_a_large_machine_gets_twice_its_cap_too() {
         assert_eq!(request.ask.memory, cap * GIB);
         let lease = queue.admit(request, Wait::No, &mut |_| {}).expect("starts");
         assert_eq!(lease.memory(), 2 * cap * GIB);
+    }
+}
+
+/// What earlier runs say about a loan is in the ask of a run only where the machine lends, so a queue
+/// that lends nothing holds the same entries as before.
+#[test]
+fn only_a_machine_that_lends_tells_a_run_what_its_threads_used() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut queue = queue(dir.path(), 32);
+    let history = queue.size_from_history(&mut sized(&queue, dir.path()), "work");
+    let history = history.unwrap();
+    history.record_whole(used(6 * GIB), Some(6)).unwrap();
+    for (lends, measured) in [(false, false), (true, true)] {
+        queue.limits.lends = lends;
+        let mut request = sized(&queue, dir.path());
+        queue.size_from_history(&mut request, "work").unwrap();
+        let entry = serde_json::to_value(&request.ask).unwrap();
+        assert_eq!(entry["grow"]["measured"].is_u64(), measured, "{entry}");
+        assert_eq!(entry["no_loan"], serde_json::Value::Null);
     }
 }

@@ -2,6 +2,7 @@
 //! `exec` passes the lease's width down, measures the run, and a
 //! run inside another run takes no second share.
 
+mod borrowing;
 mod cgroups;
 mod claims;
 mod exec;

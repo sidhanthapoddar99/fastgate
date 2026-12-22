@@ -106,7 +106,9 @@
         "cpu": "25%",
         "memory-floor": "1.5GiB",
         "disk-floor": "5%",
-        "starve-after": "10m"
+        "starve-after": "10m",
+        "idle-cores": "keep",
+        "priority": "normal"
       }
     },
     "retention": {
@@ -824,9 +826,49 @@
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
           "default": "10m"
+        },
+        "idle-cores": {
+          "$ref": "#/$defs/IdleCores",
+          "description": "What happens to the CPU threads `cpu` keeps free while one run is alone on the machine.",
+          "default": "keep"
+        },
+        "priority": {
+          "$ref": "#/$defs/RunPriority",
+          "description": "How the programs a run starts share busy cores with the other programs of the machine.",
+          "default": "normal"
         }
       },
       "description": "`[reserve]`: the machine's reserve and the queue's rules."
+    },
+    "IdleCores": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "keep",
+          "description": "The reserve stays free, also when nothing else runs."
+        },
+        {
+          "type": "string",
+          "const": "lend",
+          "description": "A run that is alone also uses the reserve, less what other programs use. When another run\ncomes, it goes down to an even part as its targets end, so it then takes longer."
+        }
+      ],
+      "description": "What a run that is alone may do with the threads the reserve keeps free."
+    },
+    "RunPriority": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "normal",
+          "description": "The priority of the shell that started fastgate. Rust builds are a step lower."
+        },
+        {
+          "type": "string",
+          "const": "low",
+          "description": "Builds, tests and checks give way to every other program when the cores are full.\nContainers keep the priority Docker gives them."
+        }
+      ],
+      "description": "The priority of the programs a run starts."
     },
     "RetentionSection": {
       "type": "object",

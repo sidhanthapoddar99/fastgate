@@ -46,6 +46,22 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
         assert_eq!(record.promised_memory, None);
         assert_eq!(*lock(&events.limit), Limit::Known);
     }
+    // A run that borrowed looks for no usual part, and hears of such a limit all the same.
+    let mut lending = scoped(&lease.store);
+    lending.limits = lending.limits.lending(true);
+    let events = lease.subscribe(lending, 2, || {}).unwrap();
+    let promised = written(&lease, |record| record.promised_memory = Some(16 * GIB));
+    assert_eq!(promised.raise(16 * GIB, Duration::from_secs(10)), Ok(true));
+    *lock(&events.limit) = Limit::Awaited;
+    events.borrowed.store(true, Ordering::Release);
+    let now = Use {
+        width: 1,
+        wanted: 2,
+    };
+    let next = events.adjust(&lease, now, |_| Ok::<_, Box<fastgate_diag::Diagnostic>>(1));
+    assert_eq!(next.unwrap(), 1, "the peer holds the other");
+    assert_eq!(lease.runner_memory(), 16 * GIB);
+
     std::fs::write(root.path().join("done"), "").unwrap();
     let finished = started.wait().unwrap();
     assert!(

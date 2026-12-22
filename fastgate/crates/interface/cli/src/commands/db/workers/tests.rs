@@ -404,7 +404,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         unmeasured: None,
     };
     history("pass")
-        .record_whole(MeasuredRun::judged(&sample, 0).unwrap())
+        .record_whole(MeasuredRun::judged(&sample, 0).unwrap(), Some(4))
         .unwrap();
     history("old").record_stop(10 * PROCESS).unwrap();
     history("retry").record_stop(4 * PROCESS).unwrap();

@@ -243,9 +243,8 @@ impl Store {
                             Ok(()) => {
                                 remaining_threads = record.remaining_threads;
                                 promised = record.promised_memory;
-                                grown_ms = record
-                                    .expanded_threads
-                                    .map(|_| self.unchanged_ms(lease.run()));
+                                grown_ms = (record.expanded_threads.is_some() || record.gave_way)
+                                    .then(|| self.unchanged_ms(lease.run()));
                             }
                             Err(d) => scan.damaged.push(damaged(
                                 &self.lease_path(lease.run()),

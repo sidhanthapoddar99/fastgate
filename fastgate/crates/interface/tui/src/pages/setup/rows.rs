@@ -2,7 +2,7 @@
 
 use super::ability::Ability;
 use super::parts::{self, Look, files, storage, updates};
-use super::{Place, Setup, Shelf, detail, look, setting};
+use super::{Place, Setup, Shelf, advice, detail, look, setting};
 use crate::catalogue::Entry;
 use crate::cx::{Cx, Width};
 use crate::pages::{Column, Section};
@@ -47,7 +47,7 @@ fn ability_columns(cx: &Cx<'_>) -> Vec<Column> {
 struct Widths {
     name: u16,
     here: u16,
-    /// Whether fastgate recommends this pick, on the page with setup's choices.
+    /// What fastgate recommends, on the machine's page.
     mark: Option<u16>,
     from: u16,
 }
@@ -70,13 +70,19 @@ impl Widths {
             .choices
             .iter()
             .map(|c| fmt::cells(&look::recommends(cx, c).content));
+        let marks = marks.chain(
+            setup
+                .entries
+                .iter()
+                .map(|e| fmt::cells(&advice::span(cx, &advice::of(e), true).content)),
+        );
         let froms = setup.entries.iter().map(|e| from_cells(setup, cx, e));
         Self {
             // A choice's title may take half of the list, so it reads whole.
             name: most(names.chain(titles)).clamp(12, (cx.list / 2).max(32)),
             // A page's own value may take a third of the list, so a list or a command reads whole.
             here: most(heres.chain(picks)).clamp(6, (cx.list / 3).max(24)),
-            mark: (!setup.choices.is_empty()).then(|| most(marks).clamp(11, 24)),
+            mark: (setup.shelf == Shelf::Machine).then(|| most(marks).clamp(11, 24)),
             from: most(froms).clamp(8, 28),
         }
     }
@@ -299,8 +305,8 @@ fn entry_cells(setup: &Setup, cx: &Cx<'_>, entry: &Entry, widths: &[u16]) -> Vec
     }
     let room = usize::from(widths.last().copied().unwrap_or(0));
     let mut row = vec![name, value];
-    // Nothing is recommended for a setting; its column stays empty so the values line up.
-    row.extend((widths.len() > 3).then(Line::default));
+    let advised = || Line::from(advice::span(cx, &advice::of(entry), !set));
+    row.extend((widths.len() > 3).then(advised));
     row.push(force(setup, cx, entry, room));
     row
 }

@@ -10,7 +10,7 @@ use fastgate_run::placement::Placement;
 pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
-mod forecast;
+pub(super) mod forecast;
 mod growth;
 mod jobs;
 pub(super) mod look;
@@ -544,7 +544,7 @@ pub(super) fn gate_launch(
     home: &Home,
     queue: &Queue,
     lease: &Lease,
-    work: &Work<'_>,
+    (work, borrows): (&Work<'_>, bool),
     databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session, Sink};
@@ -562,6 +562,7 @@ pub(super) fn gate_launch(
             work.run_id,
         )?)?),
         lane: None,
+        borrows,
         answered: work.answered.cloned().unwrap_or_default(),
     };
     let report =

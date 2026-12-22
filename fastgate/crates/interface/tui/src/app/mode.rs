@@ -21,6 +21,8 @@ pub(crate) struct SettingPage {
     pub(crate) editor: Option<Box<edit::Editor>>,
     /// A config file's text, shown only.
     pub(crate) file: Option<FileBox>,
+    /// The recommended options that Enter would take, all of them.
+    pub(crate) advice: Option<crate::pages::setup::advice::Preview>,
 }
 
 /// A config file shown as text: what it is, its text once read, and the first line in view.

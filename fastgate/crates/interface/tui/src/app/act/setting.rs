@@ -69,6 +69,12 @@ impl App {
         let Mode::Setting(page) = &mut self.mode else {
             return Vec::new();
         };
+        if let Some(preview) = page.advice.take() {
+            self.step(Step::Close);
+            self.say("Saving…");
+            let keys = preview.offers.into_iter().map(|offer| offer.key).collect();
+            return vec![Effect::TakeAdvice(keys)];
+        }
         if let Some(editor) = &mut page.editor {
             let change = editor.enter();
             return change.map_or_else(Vec::new, |c| self.send_setting(c));

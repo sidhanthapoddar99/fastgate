@@ -458,6 +458,7 @@ fn explicit_exec_cutoff_child() {
             shared_memory: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         },
         cap: parent.record().ticket.cap,
         expected_ms: None,

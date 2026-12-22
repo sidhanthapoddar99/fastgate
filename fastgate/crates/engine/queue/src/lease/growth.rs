@@ -3,8 +3,11 @@
 //! inside it, use it.
 //! Only a registered coordinator can publish a higher worker limit.
 
+mod lend;
 mod limit;
 mod offer;
+
+pub use lend::Use;
 
 use super::Lease;
 use crate::store::{LaunchRecord, Stage};
@@ -31,17 +34,23 @@ pub struct CapacityEvents {
     queue: crate::Queue,
     registration: model::Registration,
     ceiling: u32,
+    /// The threads of the usual budget, which every growth but a loan stays within.
+    usual: u32,
+    /// What [`Self::borrows`] says.
+    borrowed: AtomicBool,
     limit: Mutex<Limit>,
 }
 
 impl Lease {
-    /// Subscribe before the first check, so a simultaneous release cannot be missed.
+    /// Subscribe before the first check, so a simultaneous release cannot be missed. Without
+    /// `more_memory` the run takes threads only as far as the memory it has reaches.
     pub fn capacity_events(
         &self,
         limits: &model::Limits,
+        more_memory: bool,
         wake: impl Fn() + Send + 'static,
     ) -> Option<CapacityEvents> {
-        let memory = match self.raises() {
+        let memory = match more_memory && self.raises() {
             true => u64::MAX,
             false => self.runner_memory(),
         };
@@ -49,8 +58,18 @@ impl Lease {
         if ceiling <= self.threads() {
             return None;
         }
-        let queue = crate::Queue::new(self.store.clone(), *limits);
-        self.subscribe(queue, ceiling, wake)
+        let limits = limits.lending(limits.lends && self.may_borrow());
+        let queue = crate::Queue::new(self.store.clone(), limits);
+        let events = self.subscribe(queue, ceiling, wake)?;
+        if !more_memory {
+            *lock(&events.limit) = Limit::Fixed;
+        }
+        Some(events)
+    }
+
+    /// Whether the run may have threads of the reserve, on a machine that lends them.
+    pub fn may_borrow(&self) -> bool {
+        !self.record.ticket.ask.no_loan
     }
 
     /// Whether the run's memory may grow: its lease says so, and its limit is a slice's own.
@@ -64,7 +83,7 @@ impl Lease {
     }
 
     /// What the launch record says of a run that has `width` threads now.
-    fn borrowed(&self, width: u32) -> Option<u32> {
+    fn expansion(&self, width: u32) -> Option<u32> {
         (width > self.threads()).then_some(width)
     }
 
@@ -76,7 +95,12 @@ impl Lease {
     ) -> Option<CapacityEvents> {
         let machine = queue.machine().ok()?;
         let budget = self.record.ticket.policy.budget(&machine);
-        let ceiling = ceiling.min(budget.threads);
+        let lends = queue.limits.lends;
+        let most = match lends {
+            true => machine.threads,
+            false => budget.threads,
+        };
+        let ceiling = ceiling.min(most);
         if ceiling <= self.threads() {
             return None;
         }
@@ -86,7 +110,7 @@ impl Lease {
         let pending = Arc::new(AtomicBool::new(false));
         let sent = pending.clone();
         let handler = move |event: notify::Result<Event>| {
-            if event.map_or(true, |event| changed(&event, &own))
+            if event.map_or(true, |event| changed(&event, &own, lends))
                 && !sent.swap(true, Ordering::AcqRel)
             {
                 wake();
@@ -103,13 +127,16 @@ impl Lease {
             queue,
             registration: self.registration(),
             ceiling,
+            usual: budget.threads,
+            borrowed: AtomicBool::new(false),
             limit: Mutex::new(Limit::Known),
         })
     }
 }
 
-/// Ignore reads from the capacity check itself, ticket heartbeats and our own publication.
-fn changed(event: &Event, own: &std::path::Path) -> bool {
+/// Ignore reads from the capacity check itself, ticket heartbeats and our own publication. A new
+/// ticket matters only to a run that `lends`: it may wait for threads this one borrowed.
+fn changed(event: &Event, own: &std::path::Path, lends: bool) -> bool {
     if event.need_rescan() {
         return true;
     }
@@ -130,7 +157,9 @@ fn changed(event: &Event, own: &std::path::Path) -> bool {
                         .extension()
                         .is_some_and(|ext| ext == "json" || ext == "run")
             }
-            EventKind::Create(_) => path.extension().is_some_and(|ext| ext == "run"),
+            EventKind::Create(_) => path
+                .extension()
+                .is_some_and(|ext| ext == "run" || lends && ext == "json"),
             _ => false,
         }
     })
@@ -199,6 +228,7 @@ impl CapacityEvents {
             return Ok(width);
         }
         record.expanded_threads = Some(next);
+        record.borrowed |= self.lends() && next > lease.threads();
         record.promised_memory = record
             .promised_memory
             .max((memory > held).then_some(memory));
@@ -226,6 +256,12 @@ impl LaunchRecord {
         }
         lease.grant.threads = threads;
         Ok(())
+    }
+
+    /// The threads the ledger charges a run of `grant` for.
+    pub(crate) fn charged_width(&self, grant: u32) -> u32 {
+        let changed = self.remaining_threads.or(self.expanded_threads);
+        changed.unwrap_or(grant)
     }
 
     fn effective_width(&self, lease: &model::Lease) -> Result<u32> {

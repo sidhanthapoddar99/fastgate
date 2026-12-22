@@ -58,6 +58,32 @@ pub fn save(
     Ok(saved(file, true, in_force))
 }
 
+/// Takes every one of `keys` out of the global file in one write, so fastgate's defaults hold for
+/// them, keeping its comments and every other key. It gives back the file, or `None` when it held
+/// none of them. Nothing is written when the config would not load after the change.
+pub fn unset(options: &LoadOptions, keys: &[String]) -> Result<Option<PathBuf>, String> {
+    let home = options.home.as_deref();
+    let places = Places::new(home, None);
+    let file = places
+        .file(Layer::Global)
+        .ok_or_else(|| outside(Layer::Global))?;
+    let old = current(&file, Layer::Global)?;
+    let mut new = old.clone();
+    for key in keys {
+        let steps = key_path::steps(key)?;
+        let path: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+        new = edit::edited_at(&new, &path, None)?;
+    }
+    if edit::same_values(&old, &new) {
+        return Ok(None);
+    }
+    check(options, Layer::Global, &file, &new)?;
+    // A write whose folder flush failed has still landed, so it is not tried again.
+    let _landed =
+        fastgate_base::fs::atomic::write(&file, new.as_bytes()).map_err(|d| d.to_string())?;
+    Ok(Some(file))
+}
+
 /// Where in its file a key stands.
 enum Within<'a> {
     /// The keys that lead to it.

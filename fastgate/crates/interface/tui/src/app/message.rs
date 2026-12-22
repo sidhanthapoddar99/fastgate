@@ -65,6 +65,12 @@ pub(crate) enum Msg {
         key: String,
         saved: Result<crate::catalogue::Saved, String>,
     },
+    /// The recommended options of these keys were taken: the file written, `None` when nothing
+    /// changed.
+    AdviceTaken {
+        keys: Vec<String>,
+        saved: Result<Option<String>, String>,
+    },
     /// One setup choice was saved at option `picked`, in these files.
     SetupSaved {
         key: String,
@@ -90,6 +96,8 @@ pub(crate) enum Effect {
         key: String,
         picked: usize,
     },
+    /// The recommended options of these keys of the machine's file, in one write.
+    TakeAdvice(Vec<String>),
     /// Every setting, with its value in each layer.
     ReadSettings,
     /// The agents fastgate's skill can be added to.

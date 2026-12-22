@@ -64,7 +64,7 @@ pub(super) struct Offer {
 }
 
 /// What this machine can offer and what it has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Machine {
     /// Whether old Rust builds can be cleaned here: Linux only.
     pub(super) cleans_builds: bool,
@@ -78,13 +78,17 @@ pub(super) struct Machine {
     pub(super) memory_gib: Option<u64>,
     /// The memory in use now in whole GiB, when it could be read.
     pub(super) used_gib: Option<u64>,
+    /// `reserve.cpu` as the global file holds it now; `None` for fastgate's default.
+    pub(super) reserve_cpu: Option<String>,
 }
 
 /// Every choice this machine offers, in the order the screen asks them.
-pub(super) fn defs(machine: Machine) -> Vec<Def> {
+pub(super) fn defs(machine: &Machine) -> Vec<Def> {
     let mut defs = vec![
         each::theme(),
-        each::reserve(&machine),
+        each::reserve(machine),
+        each::idle_cores(machine),
+        each::priority(),
         each::insights(),
         each::passes(),
     ];
@@ -93,7 +97,7 @@ pub(super) fn defs(machine: Machine) -> Vec<Def> {
         defs.push(each::old_builds_keep());
     }
     if let Some(gib) = machine.ram_gib {
-        defs.push(each::ram(gib, &machine));
+        defs.push(each::ram(gib, machine));
     }
     defs
 }

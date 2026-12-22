@@ -67,6 +67,13 @@ impl Suites {
         Ok(self.lost.is_some())
     }
 
+    /// The run of the worker whose build runs now, and its compiler jobs; none before the run's
+    /// memory is known. With `most`, a later build starts with no more jobs than that.
+    pub(super) fn building(&self, most: Option<u32>) -> Result<Option<(String, u32)>, String> {
+        let turns = self.turns.as_ref();
+        turns.map_or(Ok(None), |turns| turns.building(most))
+    }
+
     /// The run's table, for a worker's start to look at it once more just before it begins.
     pub(super) fn table(&self) -> Option<Turns> {
         self.turns.clone()

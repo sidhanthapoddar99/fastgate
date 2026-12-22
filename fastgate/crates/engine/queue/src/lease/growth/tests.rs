@@ -66,6 +66,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
         .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
     assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert!(!lease.borrowed(), "nothing is lent here");
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.charged_threads(), 6);
@@ -78,6 +79,60 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     lease.narrow(3).unwrap();
     assert_eq!(store.scan().unwrap().leases[0].charged_threads(), 3);
     assert_eq!(events.grow(&lease, 3, 8), 3);
+}
+
+/// The width of a run after a peer ended. It has a part of the usual budget, on memory that holds
+/// three threads by plan and more by what its last run used.
+fn width_after_a_release(no_loan: bool) -> u32 {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4).lending(true));
+    q.probe = Probe::Fixed(Machine::fixed(6, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", 6, 12 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.no_loan = no_loan;
+    ticket.ask.grow = Some(model::Growth {
+        per_thread: 4 * GIB,
+        measured: 5 * GIB / 3,
+        most: 32 * GIB,
+        ..Default::default()
+    });
+    ticket.ask.borrow_by_measure();
+    let record = model::Lease::fixture(ticket, 3);
+    let file = {
+        let mut launch = LaunchRecord::for_ticket(&record.ticket);
+        launch.stage = Stage::Running;
+        let admission = store.admission().unwrap();
+        store
+            .write_lease_with_launch(&admission, &record, &launch)
+            .unwrap()
+    };
+    let lease = Lease::held(&q, record, file, Duration::ZERO, 12 * GIB);
+    let ceiling = lease.width_limit();
+    if ceiling <= lease.threads() {
+        return lease.threads();
+    }
+    let peer = store
+        .write_ticket(
+            &store.admission().unwrap(),
+            &Ticket::fixture("peer", 3, GIB),
+        )
+        .unwrap();
+    let events = lease.subscribe(q, ceiling, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 3, 6), 3);
+    assert!(!lease.borrowed());
+    drop(peer);
+    let width = events.grow(&lease, 3, 6);
+    assert_eq!(lease.borrowed(), width > 3, "more threads than its grant");
+    width
+}
+
+/// The measure says little about a run that was stopped on more threads than its grant, so it may
+/// not widen it within the usual budget either.
+#[test]
+fn a_run_that_may_not_borrow_grows_by_its_plan_alone() {
+    assert_eq!(width_after_a_release(false), 6);
+    assert_eq!(width_after_a_release(true), 3);
 }
 
 /// The run's result waits for the thread that looks, so a look must not wait for the lock when the
@@ -302,12 +357,11 @@ fn invalid_expansion_leaves_other_registrations_visible_but_blocks_admission() {
 fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
     use notify::event::{CreateKind, RemoveKind, RenameMode};
     use std::path::Path;
-    let wakes = |kind, path: &str| {
-        changed(
-            &Event::new(kind).add_path(path.into()),
-            Path::new("leases/own.run"),
-        )
+    let wakes_with = |lends, kind, path: &str| {
+        let event = Event::new(kind).add_path(path.into());
+        changed(&event, Path::new("leases/own.run"), lends)
     };
+    let wakes = |kind, path| wakes_with(false, kind, path);
     let modify = EventKind::Modify(ModifyKind::Any);
     let rename = EventKind::Modify(ModifyKind::Name(RenameMode::To));
     let remove = EventKind::Remove(RemoveKind::File);
@@ -325,6 +379,11 @@ fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
     assert!(wakes(close(AccessMode::Write), "leases/peer.json"));
     assert!(wakes(modify, "leases/peer.json"));
     assert!(wakes(remove, "tickets/peer.json"));
+    assert!(
+        wakes_with(true, create, "tickets/peer.json"),
+        "a new waiter"
+    );
+    assert!(!wakes(create, "tickets/peer.json"), "it can give nothing");
     assert!(wakes(remove, "leases/peer.json"));
     for kind in [create, rename, modify] {
         assert!(wakes(kind, "leases/peer.run"), "{kind:?}");
@@ -402,6 +461,8 @@ fn populated_parent() -> LaunchRecord {
         expanded_memory: None,
         promised_memory: None,
         remaining_threads: Some(4),
+        gave_way: true,
+        borrowed: true,
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
     }
@@ -428,6 +489,8 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         expanded_memory: None,
         promised_memory: None,
         remaining_threads: None,
+        gave_way: false,
+        borrowed: false,
         external_memory: None,
         external_services: Default::default(),
     };

@@ -152,6 +152,7 @@ pub(crate) fn request(root: &Path) -> Request {
             locks: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         },
     }
 }
@@ -163,6 +164,7 @@ pub(crate) fn queue(db_dir: &Path) -> Queue {
         disk_floor: Amount::Count(0),
         memory_floor: Amount::Count(1 << 30),
         starve_after: Duration::from_secs(600),
+        lends: false,
     };
     let mut queue = Queue::new(queue_store(db_dir), limits);
     queue.probe = fastgate_queue::Probe::Fixed(Machine::fixed(8, 16 << 30, 16 << 30));

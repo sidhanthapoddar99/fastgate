@@ -132,6 +132,20 @@ impl Actions for Nothing {
         Ok(vec![super::choices::FILE.to_owned()])
     }
 
+    fn take_advice(&self, keys: &[String]) -> Result<Option<String>, String> {
+        let mut choices = fastgate_base::sync::lock(&self.choices);
+        for choice in choices.iter_mut().filter(|c| keys.contains(&c.key)) {
+            choice.picked = choice.recommended;
+        }
+        let mut settings = fastgate_base::sync::lock(&self.settings);
+        for key in keys {
+            let remove = crate::catalogue::Change::Remove;
+            let global = crate::catalogue::Layer::Global;
+            drop(super::catalogue::save(&mut settings, global, key, remove));
+        }
+        Ok(Some(super::choices::FILE.to_owned()))
+    }
+
     fn stop_asked(&self) -> bool {
         false
     }

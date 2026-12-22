@@ -81,6 +81,19 @@ fastgate fills in only `{junit}` and `{file}` in a command, so read the variable
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
 
+From 0.6.2, two more keys of `[reserve]` say what fastgate leaves to a machine at work. They are for the user to choose, on the live view's Global page or in `fastgate setup`:
+
+```toml
+[reserve]
+idle-cores = "lend"  # a run that is alone may also use the threads the reserve keeps free
+priority = "low"     # builds, tests and checks give way to every other program
+```
+
+- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. A run of a single target borrows only when that is a Rust target, because every other tool reads its width once, as it starts. A gate with one test target does not borrow. A loan brings no memory. A run borrows only as many threads as the memory it has holds: by the 2 to 4 GiB planned for each thread until, with `lend` set, a green run or gate of the same targets ran them all itself, and by what each thread used there from then on. So the first run of a selection may stay at its usual width, and so does the next one after a stop for memory.
+- When a second run comes, the first starts nothing above its even part of the usual budget and gives threads back as its running targets, or the cases of a single Rust target, end. The second run starts then, not at the end of the first, but it can wait for one long target. The first run gets slower.
+- `priority` is `normal` by default. With `low`, everything a run starts has a lower priority: `nice` 10 on Linux and macOS, "below normal" on Windows. Rust builds are a step lower still. A container keeps the priority Docker gives it. A test with a tight time limit can run over it while other programs work.
+- Do not set `lend` without `low` on a machine someone works at: a run then takes every core at the same priority as the desktop.
+
 From 0.3.4, one command can change the reserve for itself with `--set reserve.cpu=<value>`, `--set reserve.memory=<value>` or `--set reserve.memory-floor=<value>`, with the values `[reserve]` takes. `run`, `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take them. On a machine kept for one job, such as a CI runner, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Other runs' grants, `[share]` and the process's own limits still apply, and no pass key changes. Elsewhere, ask the user first, because the reserve is the room the user and other agents work in. `fastgate config show --set reserve.cpu=0` names the flag as the source, and `run --json` has the settings in force as `reserve` (`08_json-and-exit-codes.md`).
 
 ## Run another command in the queue

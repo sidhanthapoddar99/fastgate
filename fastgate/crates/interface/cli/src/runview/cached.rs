@@ -18,6 +18,13 @@ pub(super) fn document(cases: &[Judged]) -> Option<Value> {
     (!packages.is_empty()).then(|| json!({"packages": packages.len(), "cases": replayed().count()}))
 }
 
+/// The `cached_by_go` of a split target, from those of its parts.
+pub(crate) fn joined<'a>(parts: impl Iterator<Item = &'a Value> + Clone) -> Option<Value> {
+    let sum = |key: &str| -> u64 { parts.clone().filter_map(|part| part[key].as_u64()).sum() };
+    let packages = sum("packages");
+    (packages > 0).then(|| json!({"packages": packages, "cases": sum("cases")}))
+}
+
 /// `12 packages cached by Go`, over the given targets of a report.
 pub(crate) fn text<'a>(targets: impl IntoIterator<Item = &'a Value>) -> Option<String> {
     let packages: u64 = targets

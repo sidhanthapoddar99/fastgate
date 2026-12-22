@@ -77,6 +77,14 @@ Runs
 - **`fastgate db session` starts on a machine with less than 10 GiB.** It asked for all that such a machine may give, which is never free. It now starts from three quarters of that, and so it does under a `[share] memory` below 8 GiB.
 - For Rust builds in RAM, `fastgate doctor` proposes up to a quarter of the machine's memory, on machines of 32 GB or more, and `fastgate setup` suggests a quarter of the memory disk's free room. Neither has a fixed most any more.
 
+Settings
+
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its running tests end, and then takes longer. The extra cores bring no memory, so on a machine with little memory for each core the first run of the same targets only measures, and the next one borrows. A run of a single target borrows when that is a Rust target; any other tool, and a gate with one test target, keeps the width it starts with. The default stays `keep`.
+- **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
+- The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
+- `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
+- Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
+
 ## 0.6.1
 
 Gate

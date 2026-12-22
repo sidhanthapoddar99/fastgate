@@ -20,6 +20,8 @@ const ASKED_AGAIN: Duration = Duration::from_millis(100);
 pub(super) enum Limit {
     /// The queue knows it, so the run may ask for more.
     Known,
+    /// The run keeps the memory it has and never asks.
+    Fixed,
     /// systemd was asked, and nobody has seen the limit go up, or the queue could not be told that it
     /// did. The promise stays charged, because the limit is up or systemd may still raise it.
     Awaited,
@@ -57,7 +59,7 @@ impl CapacityEvents {
         let awaited = record.promised_memory.filter(|_| *limit == Limit::Awaited);
         let arrived = awaited.filter(|memory| record.is_limited_to(*memory));
         let mut now = record.clone();
-        now.expanded_threads = lease.borrowed(width);
+        now.expanded_threads = lease.expansion(width);
         if let Some(memory) = arrived {
             now.confirm(memory);
         } else if *limit == Limit::Unreachable {
@@ -104,7 +106,7 @@ impl CapacityEvents {
         let mut record = lease.store.registered_launch(&lease.registration())?;
         match memory {
             Some(memory) => record.confirm(memory),
-            None => record.expanded_threads = lease.borrowed(width),
+            None => record.expanded_threads = lease.expansion(width),
         }
         lease.store.write_launch(&admission, lease.run(), &record)
     }

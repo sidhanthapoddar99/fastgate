@@ -25,6 +25,7 @@ fn a_red_run_counts_only_with_a_result_for_every_case() {
     let whole = Some(Judged {
         exit: 1,
         reused: Vec::new(),
+        cached: false,
     });
     let passed = target("passed", 0, 0);
     assert_eq!(judged(&[passed, red.clone()], Value::Null, 1), whole);
@@ -199,7 +200,7 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
         let (_, history) = sized();
         // The use comes first, because a complete run that fits a stop ends it.
         if let Some(gib) = uses {
-            history.record_whole(used(gib * GIB)).unwrap();
+            history.record_whole(used(gib * GIB), None).unwrap();
         }
         if let Some(gib) = stopped {
             history.record_stop(gib * GIB).unwrap();
@@ -270,4 +271,24 @@ fn a_run_stopped_again_hears_what_the_next_one_really_does() {
     let says = "an earlier run already had 12.0 GiB, about the most its limits allow";
     assert!(told.contains(says), "{told}");
     assert!(told.contains("fewer threads"), "{told}");
+}
+
+/// A split target's own row names a pass only when every part reused one.
+#[test]
+fn a_target_with_one_reused_part_did_not_do_all_of_its_work() {
+    let mut split = target("passed", 0, 0);
+    assert!(super::used_all(&split));
+    split["parts"] = json!([{"reused": {"origin": "run-1"}}, {"reused": null}]);
+    assert!(!super::used_all(&split));
+}
+
+/// Go's cached cases leave the run fresh, as before, but its memory is not that of all its work.
+#[test]
+fn cases_from_gos_cache_say_nothing_about_a_threads_memory() {
+    let mut go = target("passed", 0, 0);
+    assert!(super::used_all(&go));
+    go["cached_by_go"] = json!({"cases": 3});
+    assert!(!super::used_all(&go));
+    let read = judged(&[go], Value::Null, 0).expect("a whole run");
+    assert!(read.fresh(&["go".into()]) && read.cached);
 }

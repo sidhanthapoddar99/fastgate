@@ -205,6 +205,14 @@ pub struct Ask {
     /// that does not know the field plans with the least the run may get.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grow: Option<Growth>,
+    /// It borrows no threads of the reserve, because an earlier run like it was stopped for its
+    /// memory after it had.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_loan: bool,
+}
+
+fn unmeasured(memory: &u64) -> bool {
+    *memory == 0
 }
 
 /// Memory that follows the threads a run is granted, because a run on a quarter of the machine's
@@ -225,6 +233,10 @@ pub struct Growth {
     pub base: u64,
     pub per_thread: u64,
     pub most: u64,
+    /// The memory each thread used in earlier runs, with headroom; 0 while nothing measured it. It
+    /// says how many threads a run may borrow on the memory it has, never what memory it gets.
+    #[serde(default, skip_serializing_if = "unmeasured")]
+    pub measured: u64,
     /// What the run is worth giving on any number of threads, once that much is free: more than a
     /// thread's part. The run never waits for it. 0 when nothing says so.
     #[serde(default)]

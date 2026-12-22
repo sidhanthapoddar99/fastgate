@@ -2,6 +2,7 @@
 //! in view, each with the place that set it.
 
 mod ability;
+pub(crate) mod advice;
 mod detail;
 mod explain;
 mod look;

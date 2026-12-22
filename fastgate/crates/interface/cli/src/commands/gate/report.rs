@@ -335,6 +335,18 @@ fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
 }
 
 impl Report {
+    /// Whether the gate is green and its worker ran every target of `targets` itself.
+    pub(super) fn ran_fresh(&self, targets: &[String]) -> bool {
+        let tests = self.rungs[2].details.as_ref();
+        let ran = |name: &String| {
+            let found = tests.and_then(|details| {
+                rows(details, "targets").find(|target| target["name"] == name.as_str())
+            });
+            found.is_some_and(crate::commands::run::used_all)
+        };
+        self.exit() == 0 && !targets.is_empty() && targets.iter().all(ran)
+    }
+
     pub(super) fn new(mode: &Mode<'_>) -> Self {
         Self {
             mode: mode.name().into(),

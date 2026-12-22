@@ -91,7 +91,7 @@ fn manual(cores: u64) -> Vec<Offer> {
         .collect()
 }
 
-fn count(n: u64) -> String {
+pub(super) fn count(n: u64) -> String {
     if n == 1 {
         "1 core".to_owned()
     } else {
@@ -109,7 +109,7 @@ fn written(value: &Setting) -> Option<String> {
 }
 
 /// The cores the queue leaves free for `value`, by the queue's own rule.
-fn kept(value: &str, cores: u64) -> Option<u64> {
+pub(super) fn kept(value: &str, cores: u64) -> Option<u64> {
     let amount: Amount = parse(value, Unit::Threads).ok()?;
     Some(fastgate_schedule::model::reserved_threads(amount, cores))
 }

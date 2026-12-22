@@ -407,3 +407,19 @@ fn a_place_belongs_to_one_build_and_a_build_has_a_job() {
             .contains("two builds wait at place 1")
     );
 }
+
+/// A run that became narrower holds the builds of workers it started before to its new width. A
+/// build that runs keeps its jobs, and a wider run lets the next one be wider again.
+#[test]
+fn a_build_starts_within_the_width_the_run_has_by_then() {
+    let mut table = Table::new(gate(64 * JOB), JOB, CASE);
+    assert_eq!(granted(&mut table, "a", build(0, 16)), Some(16));
+    table = table.within(6);
+    assert_eq!(table.building(), Some(("a", 16)));
+    granted(&mut table, "a", Ask::BuildEnded);
+    assert_eq!(table.building(), None);
+    assert_eq!(granted(&mut table, "b", build(1, 16)), Some(6));
+    granted(&mut table, "b", Ask::BuildEnded);
+    table = table.within(12);
+    assert_eq!(granted(&mut table, "c", build(2, 16)), Some(12));
+}

@@ -193,7 +193,7 @@ fn what_earlier_runs_show_is_kept_beside_the_container() {
         if stops {
             history.record_stop(8 * GIB).unwrap();
         } else {
-            history.record_whole(used(8 * GIB)).unwrap();
+            history.record_whole(used(8 * GIB), None).unwrap();
         }
         for free in [11 * GIB, 12 * GIB - 1, 12 * GIB] {
             let waits = (free < 12 * GIB).then_some(12 * GIB);

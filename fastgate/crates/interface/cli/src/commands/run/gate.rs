@@ -7,6 +7,7 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
+use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Lease, Queue};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::Request;
@@ -48,6 +49,20 @@ pub(in crate::commands) fn gate_request(
     Ok(request)
 }
 
+/// What gates of the same tests used before, told to `request` when this one may borrow threads.
+pub(in crate::commands) fn gate_history(
+    queue: &Queue,
+    loaded: &Loaded,
+    project: &ProjectId,
+    picked: &Picked,
+    request: &mut Request,
+) -> Result<Option<WorkloadHistory>, Failure> {
+    let opened = Checkout::new(&loaded.root);
+    let run = request.run.clone();
+    let work = work(loaded, project, picked, &run, &opened);
+    machine::forecast::gate(queue, &work, request)
+}
+
 fn size_suite(
     queue: &Queue,
     work: &machine::Work<'_>,
@@ -86,6 +101,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub whole: bool,
     /// The commit checked out, `None` when it could not be read.
     pub commit: Option<&'a str>,
+    /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
+    pub borrows: bool,
 }
 
 impl Tests<'_> {
@@ -163,6 +180,7 @@ impl Tests<'_> {
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
+            let work = (work, self.borrows);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }

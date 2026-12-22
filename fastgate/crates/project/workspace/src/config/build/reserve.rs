@@ -91,6 +91,28 @@ mod tests {
     }
 
     #[test]
+    fn the_two_rules_for_a_busy_machine_are_words_and_unset_means_as_before() {
+        use crate::config::global::{IdleCores, RunPriority};
+        let dir = tempfile::tempdir().unwrap();
+        let read = |text: &str| {
+            std::fs::write(dir.path().join("fastgate.toml"), text).unwrap();
+            crate::config::load_global(dir.path()).map(|loaded| {
+                let reserve = loaded.global.reserve;
+                (reserve.idle_cores.value, reserve.priority.value)
+            })
+        };
+        let unset = (IdleCores::Keep, RunPriority::Normal);
+        assert_eq!(read("[reserve]\ncpu = \"25%\"\n").unwrap(), unset);
+        assert_eq!(
+            read("[reserve]\nidle-cores = \"lend\"\npriority = \"low\"\n").unwrap(),
+            (IdleCores::Lend, RunPriority::Low)
+        );
+        for wrong in ["idle-cores = \"all\"", "idle-cores = true", "priority = 10"] {
+            assert!(read(&format!("[reserve]\n{wrong}\n")).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_hand_built_bad_value_is_an_error() {
         let mut r = Reserve::default();
         r.memory_floor.value = "lots".into();

@@ -65,7 +65,7 @@ impl CapacityEvents {
     /// lasts. A run that waits for the full share of another project gets nothing from this one. One
     /// that waits for a lock of this run starts only once this run has ended, and so it finds the
     /// room of this run too. A run that holds a slot does not grow.
-    fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
+    pub(super) fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
         if scan.tickets.is_empty() {
             return Some(Vec::new());
         }

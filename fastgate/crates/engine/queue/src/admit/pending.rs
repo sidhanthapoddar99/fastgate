@@ -396,7 +396,10 @@ impl Queue {
                 memory,
                 reserve,
             }) => {
-                let ticket = within::project_claim(t.clone(), &scan)?;
+                let mut ticket = within::project_claim(t.clone(), &scan)?;
+                if self.limits.lends {
+                    ticket.ask.borrow_by_measure();
+                }
                 let kept = self.limits.budget(&machine)?.kept();
                 Ok(Planned::Grant(Box::new(Offer {
                     kept: ticket.policy.shared.unwrap_or(kept),

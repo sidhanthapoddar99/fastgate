@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 pub(super) const GATE_MEMORY_HIGH: &str = "--gate-memory-high";
 pub(super) const WRITE_CAP: &str = "--write-cap";
 pub(super) const SCOPE_MEMORY: &str = "--scope-memory";
+/// The command, and all it starts, gives way to the other programs of the machine.
+pub(super) const LOW: &str = "--low";
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +233,7 @@ struct Options {
     /// The memory limit of the launcher's scope.
     scope_memory: Option<u64>,
     write_cap: Option<u64>,
+    low: bool,
 }
 
 impl Options {
@@ -247,12 +250,17 @@ impl Options {
         };
         let (scope_memory, args) = Self::bytes(args, SCOPE_MEMORY)?;
         let (write_cap, args) = Self::bytes(args, WRITE_CAP)?;
+        let (low, args) = match args {
+            [flag, rest @ ..] if flag == LOW => (true, rest),
+            _ => (false, args),
+        };
         Some((
             Self {
                 foreground,
                 memory_high,
                 scope_memory,
                 write_cap,
+                low,
             },
             args,
         ))
@@ -585,7 +593,7 @@ impl Call {
         Ok(crate::machine::units::LeaseAsk {
             registration: format!("{}.{}", self.registration.run, self.registration.seq),
             memory: lease.grant.memory,
-            class: super::cpu_class(lease.ticket.who.class),
+            class: super::cpu_class(lease.ticket.who.class, self.options.low),
         })
     }
 
@@ -897,8 +905,8 @@ impl Call {
         deadline: Option<Instant>,
     ) -> Result<(Payload, Pending), String> {
         super::check_time(deadline, None).map_err(|d| d.cause)?;
-        let handoff =
-            Handoff::prepare(&self.ack, resources.unit.clone()).map_err(|e| e.to_string())?;
+        let handoff = Handoff::prepare(&self.ack, resources.unit.clone(), self.options.low)
+            .map_err(|e| e.to_string())?;
         let mut cmd = handoff.command(&self.executable, &self.command);
         if let Some(temp) = &resources.temp {
             temp.env(&mut cmd);
@@ -1025,6 +1033,11 @@ mod tests {
         assert_eq!(call.watch, None);
         assert_eq!(call.startup.opening, startup.opening);
         assert_eq!(call.startup.memory, StartWindow::No);
+        assert!(!call.options.low);
+        // The options stand in this order before the rest.
+        v.splice(..0, [WRITE_CAP, "7", LOW].map(Into::into));
+        let call = Call::parse(&v).expect("parses with its options");
+        assert_eq!((call.options.write_cap, call.options.low), (Some(7), true));
         v.retain(|a| a != "--");
         assert!(Call::parse(&v).is_none(), "no `--`");
         assert!(Tree::parse("slice:relative".as_ref()).is_none());

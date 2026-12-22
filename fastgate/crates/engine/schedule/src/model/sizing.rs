@@ -17,6 +17,7 @@ impl Ask {
             locks: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         }
     }
 
@@ -34,6 +35,19 @@ impl Ask {
         self.memory = self.memory.saturating_add(bytes).min(ceiling);
         if let Some(growth) = self.grow.as_mut().filter(|growth| growth.wanted > 0) {
             growth.wanted = growth.wanted.saturating_add(bytes).min(ceiling);
+        }
+    }
+
+    /// Lets the granted run borrow threads on what each one used in earlier runs, where its plan
+    /// has more for each. Its memory stays as it was granted. The plan's own number changes,
+    /// because every reader of the lease, one of an older version too, checks its width with that.
+    /// A run that may not borrow keeps its plan, for the usual growth too.
+    pub fn borrow_by_measure(&mut self) {
+        if self.no_loan {
+            return;
+        }
+        if let Some(growth) = self.grow.as_mut().filter(|growth| growth.measured > 0) {
+            growth.per_thread = growth.per_thread.min(growth.measured);
         }
     }
 

@@ -41,12 +41,30 @@ fn asks_because(history: &WorkloadHistory, first: u64, request: &Request) -> Opt
     (!shown.is_empty()).then(|| shown.join(", and "))
 }
 
+/// The history of a gate's tests, for a gate that may borrow threads. It sizes no memory: a gate
+/// gets what it got before anything was measured.
+pub(in crate::commands::run) fn gate(
+    queue: &Queue,
+    work: &Work<'_>,
+    request: &mut Request,
+) -> Result<Option<WorkloadHistory>, Failure> {
+    if !queue.limits.lends || work.picked.targets.is_empty() {
+        return Ok(None);
+    }
+    let Some(key) = key(work, request) else {
+        return Ok(None);
+    };
+    Ok(Some(queue.borrow_from_history(request, &key)?))
+}
+
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Judged {
     exit: u8,
     /// The targets that reused an earlier pass, for all of their parts or for some.
     reused: Vec<String>,
+    /// Go's own cache answered cases, which used no memory.
+    cached: bool,
 }
 
 impl Judged {
@@ -59,17 +77,17 @@ impl Judged {
             1 => nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran),
             _ => false,
         };
-        let origin = |row: &serde_json::Value| row["reused"]["origin"].is_string();
-        let part = |row: &serde_json::Value| {
-            let parts = row["parts"].as_array();
-            parts.is_some_and(|parts| parts.iter().any(origin))
-        };
         let reused = targets
             .iter()
-            .filter(|target| origin(target) || part(target))
+            .filter(|target| !ran_whole(target))
             .filter_map(|target| Some(target["name"].as_str()?.to_owned()))
             .collect();
-        whole.then_some(Self { exit, reused })
+        let cached = targets.iter().any(cached_by_go);
+        whole.then_some(Self {
+            exit,
+            reused,
+            cached,
+        })
     }
 
     /// Whether the run did all the work of the targets `picked` itself. The report also holds the
@@ -78,6 +96,23 @@ impl Judged {
     fn fresh(&self, picked: &[String]) -> bool {
         !picked.iter().any(|name| self.reused.contains(name))
     }
+}
+
+/// Whether the target reused no pass, and none of its parts did. Its own row names a pass only when
+/// every part reused one.
+fn ran_whole(target: &serde_json::Value) -> bool {
+    let reused = |row: &serde_json::Value| row["reused"]["origin"].is_string();
+    let mut parts = target["parts"].as_array().into_iter().flatten();
+    !reused(target) && !parts.any(reused)
+}
+
+fn cached_by_go(target: &serde_json::Value) -> bool {
+    target["cached_by_go"]["cases"].as_u64() > Some(0)
+}
+
+/// Whether the target did all of its work, so the memory of the run is that of the whole target.
+pub(in crate::commands) fn used_all(target: &serde_json::Value) -> bool {
+    ran_whole(target) && !cached_by_go(target)
 }
 
 /// Whether a run that stopped at its first failure had no case, part or target left by then.
@@ -99,18 +134,19 @@ fn every_case_ran(target: &serde_json::Value) -> bool {
     }
 }
 
-/// Teaches the next run of the targets `picked` what this one used.
+/// Teaches the next run of the targets `picked` what this one used, and what each of its `threads`
+/// did, when they are known.
 pub(super) fn record(
     history: Option<WorkloadHistory>,
     finished: &Finished,
     judged: Option<Judged>,
-    picked: &[String],
+    (picked, threads): (&[String], Option<u32>),
 ) {
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
         let _ = if judged.fresh(picked) {
-            history.record_whole(sample)
+            history.record_whole(sample, threads.filter(|_| !judged.cached))
         } else {
             history.record_pass(sample)
         };

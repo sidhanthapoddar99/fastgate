@@ -90,6 +90,11 @@ impl fastgate_tui::Actions for Local {
         Ok(files.iter().map(|f| f.display().to_string()).collect())
     }
 
+    fn take_advice(&self, keys: &[String]) -> Result<Option<String>, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::catalogue::take_advice(&located.path, keys)
+    }
+
     fn settings(&self) -> Result<fastgate_tui::catalogue::Catalogue, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
         super::catalogue::read(&located.path)
@@ -222,7 +227,7 @@ impl fastgate_tui::Actions for Local {
 }
 
 /// What went wrong, in the words of each fault.
-fn said(failure: crate::frame::spec::Failure) -> String {
+pub(super) fn said(failure: crate::frame::spec::Failure) -> String {
     let causes: Vec<String> = failure.0.into_iter().map(|fault| fault.cause).collect();
     causes.join("; ")
 }

@@ -7,6 +7,7 @@ use crate::testing::{Stage, blank, committed, fits, story};
 use crate::theme::{Scheme, Theme};
 use fastgate_status::{Capability, Part, Status, Switch};
 
+mod advice;
 mod lists;
 mod look;
 mod scroll;
