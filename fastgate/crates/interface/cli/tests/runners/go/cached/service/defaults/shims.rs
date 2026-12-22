@@ -142,3 +142,27 @@ command = ["go", "test", "./..."]
         "{doc}"
     );
 }
+
+/// Two commands in one folder can choose different versions by their own variables, so each has an
+/// answer of its own.
+#[test]
+fn a_version_that_only_one_target_sets_reaches_only_its_go() {
+    let guard = without_a_version(
+        r#"
+[target.none]
+runner = "command"
+cache-inputs = "never"
+command = ["sh", "-c", 'test -z "${GOFLAGS+x}"']
+[target.own]
+runner = "command"
+cache-inputs = "never"
+command = ["sh", "-c", 'test "$GOFLAGS" = -count=1']
+env = { MISE_GO_VERSION = "1" }
+"#,
+    );
+    let mise = "#!/bin/sh\ntest -n \"$MISE_GO_VERSION\" && echo\n";
+    common::write_script(&guard.dir.path().join("bin/mise"), mise);
+    let (doc, code) = guard.check(&["none", "own"]);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+}

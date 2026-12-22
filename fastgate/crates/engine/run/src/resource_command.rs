@@ -1,4 +1,5 @@
 //! Resource command construction shared by probes and launches.
+use fastgate_cache::declared::{Which, manager_reads};
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
 use std::{collections::BTreeMap, path::Path};
 
@@ -143,28 +144,50 @@ pub(crate) fn program(
         .map_err(|_| "resource command path is not UTF-8".into())
 }
 
-/// What the programs of a step are looked up with: `env` and each of the step's own values that is
-/// the same for every copy. A folder, a port or an ID of one copy chooses no version of a program,
-/// so a version manager is asked without them.
-pub(crate) fn lookup_environment(
-    cmd: &ResourceCommand,
-    env: &BTreeMap<String, String>,
-    vars: &Bindings<'_>,
-) -> Result<BTreeMap<String, String>, String> {
-    let alike = Bindings {
-        identity: vars.identity,
-        memory: vars.memory,
-        ..Bindings::default()
-    };
-    let mut known = env.clone();
-    for (name, value) in &cmd.env {
-        if let Ok(value) = alike.expand(&value.value) {
-            known.insert(name.clone(), value);
-        } else if name == "PATH" {
-            return Err("resource PATH depends on instance values".into());
+/// What the programs of a step are looked up with.
+pub(crate) struct Lookup {
+    /// The variables that are the same for every copy of the resource.
+    pub(crate) env: BTreeMap<String, String>,
+    /// A variable with a value of its own for each copy that a version manager can choose by.
+    open: Option<String>,
+}
+
+impl Lookup {
+    /// `env` and the step's own values. A folder, a port or an ID of one copy says nothing of a
+    /// program's version, so a value that holds one is left out.
+    pub(crate) fn new(
+        cmd: &ResourceCommand,
+        env: &BTreeMap<String, String>,
+        vars: &Bindings<'_>,
+    ) -> Result<Self, String> {
+        let alike = Bindings {
+            identity: vars.identity,
+            memory: vars.memory,
+            ..Bindings::default()
+        };
+        let (mut env, mut open) = (env.clone(), None);
+        for (name, value) in &cmd.env {
+            if let Ok(value) = alike.expand(&value.value) {
+                env.insert(name.clone(), value);
+            } else if name == "PATH" {
+                return Err("resource PATH depends on instance values".into());
+            } else if manager_reads(name) {
+                open = Some(name.clone());
+            }
+        }
+        Ok(Self { env, open })
+    }
+
+    /// Asks a version manager through `ask`, unless each copy could get another answer.
+    pub(crate) fn which<'a>(
+        &'a self,
+        ask: &'a Which<'a>,
+    ) -> impl Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a {
+        |manager, name| match &self.open {
+            Some(variable) => Err(format!("`{variable}` is different for each copy")),
+            None => ask(manager, name),
         }
     }
-    Ok(known)
 }
 
 /// Only an option assignment splits at equals. A positional filename

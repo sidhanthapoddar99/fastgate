@@ -1,7 +1,7 @@
 //! A command resource needs fresh evidence before any consumer can reuse a pass.
 mod inputs;
 use super::Run;
-use crate::resource_command::{command, environment, identity, lookup_environment, program};
+use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
@@ -105,9 +105,14 @@ impl Run<'_> {
     ) -> Result<(), String> {
         use fastgate_cache::declared;
         let root = &self.loaded.root;
-        let launched = lookup_environment(cmd, env, &vars)?;
-        let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
-        let which = super::around::which(&self.answers, root, (&effective, &launched));
+        let lookup = Lookup::new(cmd, env, &vars)?;
+        let effective: Vec<_> = lookup
+            .env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let ask = super::around::which(&self.answers, root, (&effective, &lookup.env));
+        let which = lookup.which(&*ask);
         let search = declared::search(&effective);
         let words = crate::resource_command::evidence_words(cmd, &vars);
         let mut tools = super::inner_tools(root, &search, &words)?;
@@ -117,7 +122,7 @@ impl Run<'_> {
         tools.insert(cmd.run.value[0].clone());
         for name in tools {
             let chain = declared::interpreter_chain(&name, until, |name| {
-                declared::program(root, &search, name, &*which)
+                declared::program(root, &search, name, &which)
             })
             .map_err(|e| e.0)?;
             paths.extend(chain);

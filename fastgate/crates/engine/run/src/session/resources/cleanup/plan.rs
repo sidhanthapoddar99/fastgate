@@ -1,6 +1,6 @@
 //! Only the original command and its verified inputs can retire an instance.
 use super::super::proof;
-use crate::resource_command::{command, environment, lookup_environment};
+use crate::resource_command::{Lookup, command, environment};
 use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
 use fastgate_cache::declared;
 use fastgate_workspace::{
@@ -126,12 +126,13 @@ impl Step {
         Ok(())
     }
 
+    /// `links` is a folder to make for links to programs, beside the resource's own data.
     fn pin(
         root: &Path,
         step: &ResourceCommand,
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
-        names: &[PathBuf],
+        (names, links): (&[PathBuf], &Path),
     ) -> Result<Self, String> {
         let name = &step.run.value[0];
         let cmd = command(root, step, name, env, vars)?;
@@ -148,8 +149,10 @@ impl Step {
                 );
             }
         }
-        let known = lookup_environment(step, &environment(), vars)?;
-        let which = proof::remembered(root, &known);
+        // `env` has this copy's folder too. Without it the question is the same for every copy.
+        let lookup = Lookup::new(step, &environment(), vars)?;
+        let ask = proof::remembered(root, &lookup.env);
+        let which = lookup.which(&ask);
         let untold = |name: &str, why: &str| proof::untold(step, name, why);
         let (tool, look) = Self::programs(root, (name, &args), &env, &which, &untold)?;
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
@@ -162,7 +165,7 @@ impl Step {
             names,
         )?;
         let search = env.get_mut("PATH").ok_or(CHANGED)?;
-        if let Some(direct) = look.direct(root, (*search).as_ref())? {
+        if let Some(direct) = look.direct(root, (*search).as_ref(), links)? {
             *search = direct;
             let (_, again) = Self::programs(root, (&tool, &args), &env, &no_manager, &untold)?;
             if again.tools != look.tools {
@@ -246,7 +249,7 @@ impl Plan {
         dir: &Claimed,
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
-        retained: Option<&Claimed>,
+        (parent, kept): (&Claimed, bool),
     ) -> Result<Self, String> {
         let root = &loaded.root;
         let spec = &loaded.project.resource[name].value;
@@ -258,7 +261,7 @@ impl Plan {
             names.retain(|name| !name.starts_with(area));
         }
         let mut steps = Vec::new();
-        let (commands, copy_stops) = if retained.is_some() {
+        let (commands, copy_stops) = if kept {
             (
                 &spec.release.as_ref().ok_or("missing release")?.value,
                 spec.stop.as_slice(),
@@ -269,7 +272,8 @@ impl Plan {
         // The retained tree also supplies each copy's stop. A checkout
         // tool found through PATH may not be named by an input pattern.
         for cmd in commands.iter().chain(copy_stops) {
-            steps.push(Step::pin(root, cmd, &env, vars, &names)?);
+            let links = parent.path().join(format!("programs-{}", steps.len()));
+            steps.push(Step::pin(root, cmd, &env, vars, (&names, &links))?);
         }
         if steps.is_empty() && spec.release.is_none() {
             return Err("missing resource stop command".into());
@@ -290,9 +294,7 @@ impl Plan {
         );
         // An idle service can outlive the checkout edit that invalidated it.
         // Seal the original release inputs before it starts.
-        let snapshot = retained
-            .map(|parent| parent.claim_child("release"))
-            .transpose()?;
+        let snapshot = kept.then(|| parent.claim_child("release")).transpose()?;
         let mut plan = Self {
             root: root.clone(),
             checkout: checkout(root)?,

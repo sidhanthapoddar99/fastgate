@@ -1,32 +1,36 @@
 //! A version manager with a stand-in for one program, `keep`. It runs a shell script, which finds
-//! the version that started it in `KEPT`.
+//! the version that started it in `KEPT`. The program `neighbour` says which folder it is from.
 use crate::common::write_script;
 use std::{fs, os::unix::fs::symlink};
 
 pub(super) struct Manager {
     dir: tempfile::TempDir,
-    /// The search path, with the stand-in in front and version 2 behind it.
+    /// The search path, with the stand-in in front, then the folder `first`, which has only a
+    /// `neighbour`, and version 2 behind it.
     pub(super) search: String,
 }
 
 impl Manager {
-    /// It chooses version 1 in the project, and version 2 in any other folder.
+    /// It chooses version 1 in the project, and version 3 in any other folder.
     pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().display();
-        for version in ["1", "2", "3"] {
-            fs::create_dir(dir.path().join(version)).unwrap();
-            write_script(
-                &dir.path().join(version).join("keep"),
-                &format!("#!/bin/sh\nKEPT={version} exec sh \"$@\"\n"),
-            );
+        for folder in ["first", "1", "2", "3"] {
+            let folder_at = dir.path().join(folder);
+            fs::create_dir(&folder_at).unwrap();
+            let says = format!("#!/bin/sh\necho {folder}\n");
+            write_script(&folder_at.join("neighbour"), &says);
+            if folder != "first" {
+                let runs = format!("#!/bin/sh\nKEPT={folder} exec sh \"$@\"\n");
+                write_script(&folder_at.join("keep"), &runs);
+            }
         }
         write_script(
             &dir.path().join("mise"),
             &format!(
                 r#"#!/bin/sh
 choose() {{
-    if test -e fastgate.toml; then cat '{at}/chosen'; else echo '{at}/2/keep'; fi
+    if test -e fastgate.toml; then cat '{at}/chosen'; else echo '{at}/3/keep'; fi
 }}
 if test "$(basename "$0")" = mise; then
     test "$1 $2" = 'which keep' && echo "$PWD" >> '{at}/asked' && choose
@@ -39,7 +43,7 @@ exec "$program" "$@"
         );
         fs::create_dir(dir.path().join("shims")).unwrap();
         symlink(dir.path().join("mise"), dir.path().join("shims/keep")).unwrap();
-        let search = format!("{at}/shims:{at}/2:/usr/local/bin:/usr/bin:/bin");
+        let search = format!("{at}/shims:{at}/first:{at}/2:/usr/local/bin:/usr/bin:/bin");
         let this = Self { dir, search };
         this.choose("1");
         this

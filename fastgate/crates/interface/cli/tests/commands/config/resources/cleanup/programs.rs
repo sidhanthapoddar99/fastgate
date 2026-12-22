@@ -25,6 +25,8 @@ fn events(stop: &str, search: &str, shebang: &str, made: impl FnOnce(&Path)) -> 
         let (doc, out) = p.json(RUN, &[env, &[("PATH", &search)]].concat());
         assert!(out.status.success(), "{stop}: {doc:#}");
         said = fs::read_to_string(path.join("events")).unwrap();
+        let area = p.home.path().join(".fastgate/resources");
+        assert_eq!(fs::read_dir(area).unwrap().count(), 0, "{stop}");
     });
     said
 }
@@ -74,6 +76,22 @@ fn stop_goes_past_a_stand_in_that_has_no_version() {
     for stop in FORMS {
         let said = events(stop, &manager.search, "/usr/bin/env keep", |_| ());
         assert_eq!(said, "start\ntest\nstop 2\n", "{stop}");
+    }
+}
+
+/// Only the program that a stop names is taken from behind a stand-in without a version. What else
+/// is in that folder stays behind the folders before it.
+#[test]
+fn a_program_behind_a_stand_in_brings_no_neighbour_forward() {
+    let manager = Manager::idle();
+    let named = "[sh, -c, 'neighbour && keep stop.sh']";
+    for stop in FORMS.into_iter().chain([named]) {
+        let said = events(stop, &manager.search, "/usr/bin/env keep", |root| {
+            let script = fs::read_to_string(root.join("stop.sh")).unwrap();
+            let also = "neighbour >> \"$STORE/events\"\necho stop";
+            fs::write(root.join("stop.sh"), script.replace("echo stop", also)).unwrap();
+        });
+        assert_eq!(said, "start\ntest\nfirst\nstop 2\n", "{stop}");
     }
 }
 
@@ -166,6 +184,43 @@ fn a_pass_is_kept_behind_a_stand_in_and_follows_its_choice() {
             let (doc, out) = p.json(RUN, &env);
             assert!(out.status.success(), "{doc:#}");
             assert_eq!(doc["targets"][0]["cache"]["state"], "fresh", "{doc:#}");
+        });
+    }
+}
+
+/// A manager finds its versions through some variables. When a step gives each copy its own value of
+/// one, nobody can tell the program behind a stand-in, and any other program is known as before.
+#[test]
+fn a_home_of_its_own_for_each_copy_leaves_a_managers_choice_open() {
+    let manager = Manager::new();
+    let system = "/usr/local/bin:/usr/bin:/bin";
+    for (variable, search, told) in [
+        ("HOME", manager.search.as_str(), false),
+        ("MISE_DATA_DIR", &manager.search, false),
+        ("STATE", &manager.search, true),
+        ("HOME", system, true),
+    ] {
+        let program = if search == system { "sh" } else { "keep" };
+        let own = format!("[{program}, start.sh]\n    env:\n      {variable}: '{{dir}}/own'");
+        fixture(|p, path, env| {
+            change(p, |s| s.replace("[sh, start.sh]\n    env:", &own));
+            let env = [env, &[("PATH", search)]].concat();
+            for state in ["fresh", if told { "reused" } else { "fresh" }] {
+                let (doc, out) = p.json(RUN, &env);
+                assert!(out.status.success(), "{doc:#}");
+                assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc:#}");
+                let why = doc["targets"][0]["cache"].to_string();
+                assert_eq!(why.contains(&format!("`{variable}`")), !told, "{doc:#}");
+            }
+            let own = own.replace("start.sh", "stop.sh");
+            change(p, |s| s.replace("[sh, stop.sh]\n    env:", &own));
+            let (doc, out) = p.json(RUN, &env);
+            assert_eq!(out.status.code(), Some(if told { 0 } else { 3 }), "{doc:#}");
+            assert!(!path.join("owner").exists());
+            let said = doc["diagnostics"].to_string();
+            for part in ["`keep`", &format!("`{variable}`"), "full path"] {
+                assert_eq!(said.contains(part), !told, "{part}: {said}");
+            }
         });
     }
 }

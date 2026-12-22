@@ -91,27 +91,42 @@ impl Look {
         Ok(())
     }
 
-    /// The search path on which each name finds its program without a version manager: the
-    /// program's folder goes in front of the stand-in's. `None` when no manager had a say.
-    pub(super) fn direct(&self, root: &Path, search: &OsStr) -> Result<Option<String>, String> {
+    /// The search path on which each name finds its program without a version manager. A version
+    /// that a manager chose has a folder of its own, which goes in front of the stand-in's, as the
+    /// manager does it too. A folder of the search path has other names in it, which stay where they
+    /// are: only the program comes to the front, by a link in the new folder `links`. `None` when no
+    /// manager had a say.
+    pub(super) fn direct(
+        &self,
+        root: &Path,
+        search: &OsStr,
+        links: &Path,
+    ) -> Result<Option<String>, String> {
         if self.behind.is_empty() {
             return Ok(None);
         }
         let mut parts: Vec<PathBuf> = std::env::split_paths(search).collect();
         let place = |parts: &[PathBuf], dir: &Path| parts.iter().position(|p| root.join(p) == dir);
-        // What a manager chose comes before a folder of the search path, which holds more names.
-        let folders: BTreeSet<_> = self
-            .behind
-            .iter()
-            .filter_map(|(stand_in, program)| {
-                let dir = program.parent()?;
-                Some((place(&parts, dir).is_some(), stand_in.parent()?, dir))
-            })
-            .collect();
-        for (_, stand_ins, dir) in &folders {
-            if let Some(at) = place(&parts, stand_ins) {
-                parts.insert(at, (*dir).to_owned());
+        let (mut chosen, mut linked) = (BTreeSet::new(), Vec::new());
+        for (stand_in, program) in &self.behind {
+            let dir = program.parent().ok_or(CHANGED)?;
+            match place(&parts, dir) {
+                None => _ = chosen.insert((stand_in.parent(), dir)),
+                Some(_) => linked.push((stand_in.file_name().ok_or(CHANGED)?, program)),
             }
+        }
+        for (stand_ins, dir) in chosen {
+            if let Some(at) = stand_ins.and_then(|folder| place(&parts, folder)) {
+                parts.insert(at, dir.to_owned());
+            }
+        }
+        if !linked.is_empty() {
+            let failed = |why| format!("cannot link the programs of a stop: {why}");
+            std::fs::create_dir(links).map_err(failed)?;
+            for (name, program) in linked {
+                fastgate_base::fs::link::symlink(program, &links.join(name)).map_err(failed)?;
+            }
+            parts.insert(0, links.to_owned());
         }
         let search = std::env::join_paths(parts).map_err(|_| CHANGED)?;
         Ok(Some(search.into_string().map_err(|_| CHANGED)?))

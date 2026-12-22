@@ -4,7 +4,7 @@ mod cache;
 use super::{ResourceFault, proof, worker::Worker};
 use crate::{
     machine::WorkCheck,
-    resource_command::{command, lookup_environment, private_area, program},
+    resource_command::{Lookup, command, private_area, program},
     verdict_cache::ask_managers,
 };
 use fastgate_base::fs::claimed::Claimed;
@@ -189,12 +189,14 @@ impl Worker<'_> {
         env: &Env,
         vars: &Bindings<'_>,
     ) -> Result<Chains, String> {
-        let known = lookup_environment(step, env, vars)?;
-        let search = known
+        let lookup = Lookup::new(step, env, vars)?;
+        let search = lookup
+            .env
             .get("PATH")
             .ok_or("missing resource tool search path")?
             .as_ref();
-        let which = ask_managers(self.root, &known);
+        let ask = ask_managers(self.root, &lookup.env);
+        let which = lookup.which(&ask);
         let words = crate::resource_command::evidence_words(step, vars);
         // The direct program remains known even when its inner command
         // is opaque. Only a live handoff can rely on partial evidence.

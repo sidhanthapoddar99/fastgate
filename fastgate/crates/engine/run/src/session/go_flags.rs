@@ -7,7 +7,7 @@ use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -201,12 +201,17 @@ fn context(cwd: &Path, go: &str, env: &Env) -> String {
     hash.update(cwd.as_os_str().as_encoded_bytes());
     hash.update([0]);
     hash.update(go.as_bytes());
-    for name in SETTINGS
+    let chooses = |name: &&str| fastgate_cache::declared::manager_reads(name);
+    let names: BTreeSet<_> = SETTINGS
         .into_iter()
         .chain(["GOENV", "GOROOT", "GOTOOLCHAIN", "GOWORK"])
-    {
+        .chain(env.keys().map(String::as_str).filter(chooses))
+        .collect();
+    for name in names {
         hash.update([0]);
         if let Some(value) = lookup(env, name) {
+            hash.update(name.as_bytes());
+            hash.update([0]);
             hash.update(value.as_bytes());
         }
     }
