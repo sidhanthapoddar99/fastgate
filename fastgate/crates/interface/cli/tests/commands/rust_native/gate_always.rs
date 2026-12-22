@@ -54,6 +54,13 @@ impl Always {
         always
     }
 
+    /// Writes a file of the checkout, and the folders it needs.
+    fn write(&self, path: &str, text: &str) {
+        let path = self.sample.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
     fn json(&self, args: &[&str], exit: i32) -> Value {
         assert_json_exit(&kept(&self.sample, args).output().unwrap(), exit)
     }
@@ -126,15 +133,21 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
     assert_eq!(always.runs(), before.map(|ran| ran + 2));
 }
 
+/// After each change the units run again, and the gate after that answers from their new passes.
+fn each_makes_the_units_run_again(always: &Always, moves: &[(&str, &dyn Fn())]) {
+    always.at_once("nothing changed");
+    for (why, change) in moves {
+        change();
+        always.runs_again(why);
+        always.at_once(why);
+    }
+}
+
 #[test]
-fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
+fn a_file_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
     let always = Always::new();
-    let root = always.sample.dir.path();
-    let write = |path: &str, text: &str| {
-        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-        fs::write(root.join(path), text).unwrap();
-    };
-    let moves: [(&str, &dyn Fn()); 12] = [
+    let write = |path: &str, text: &str| always.write(path, text);
+    let moves: [(&str, &dyn Fn()); 5] = [
         ("an ignored file", &|| write("private/list.txt", "two\n")),
         ("a new ignored file", &|| write("private/deep/new.txt", "")),
         // No other target's key holds these two.
@@ -143,8 +156,17 @@ fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
             write("target/debug/helper", "#!/bin/sh\n")
         }),
         ("a file no unit names", &|| write("unread.txt", "text\n")),
+    ];
+    each_makes_the_units_run_again(&always, &moves);
+}
+
+#[test]
+fn what_git_would_answer_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let root = always.sample.dir.path();
+    let moves: [(&str, &dyn Fn()); 4] = [
         ("Git's attributes", &|| {
-            write(".git/info/attributes", "*.rs -diff\n")
+            always.write(".git/info/attributes", "*.rs -diff\n")
         }),
         ("a setting of Git", &|| {
             git(root, &["config", "diff.renames", "false"])
@@ -153,25 +175,30 @@ fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
         ("a branch named like a folder of Git", &|| {
             git(root, &["branch", "logs/secret"]);
         }),
+    ];
+    each_makes_the_units_run_again(&always, &moves);
+}
+
+#[test]
+fn what_git_reads_elsewhere_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let shared = always.outside.path().join("shared");
+    let moves: [(&str, &dyn Fn()); 3] = [
         ("a linked file of Git", &|| {
-            fs::write(always.outside.path().join("shared"), "one\n").unwrap();
-            let exclude = root.join(".git/info/exclude");
+            fs::write(&shared, "one\n").unwrap();
+            let exclude = always.sample.dir.path().join(".git/info/exclude");
             let _ = fs::remove_file(&exclude);
-            std::os::unix::fs::symlink(always.outside.path().join("shared"), exclude).unwrap();
+            std::os::unix::fs::symlink(&shared, exclude).unwrap();
         }),
         ("what that link leads to", &|| {
-            fs::write(always.outside.path().join("shared"), "# two\n").unwrap();
+            fs::write(&shared, "# two\n").unwrap();
         }),
         ("the objects of another repository", &|| {
             let objects = always.outside.path().display();
-            write(".git/objects/info/alternates", &format!("{objects}\n"));
+            always.write(".git/objects/info/alternates", &format!("{objects}\n"));
         }),
     ];
-    for (why, change) in moves {
-        change();
-        always.runs_again(why);
-        always.at_once(why);
-    }
+    each_makes_the_units_run_again(&always, &moves);
 }
 
 #[test]

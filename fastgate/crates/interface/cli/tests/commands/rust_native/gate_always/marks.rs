@@ -174,26 +174,42 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
 }
 
 /// A step belongs to every target that needs it, also to one that the run did not select.
-#[test]
-fn a_step_that_failed_ends_the_pass_of_every_unit_that_needs_it() {
+fn a_failed_step_ends_the_pass_of_every_unit_that_needs_it(args: &[&str]) {
     let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
     let always = Always::needing("needs = ['made']\n", step, ("", ""));
     let broken = always.outside.path().join("broken");
-    let one: &[&str] = &["run", "probe", "--json"];
-    for args in RUNS.into_iter().chain([one]) {
-        let before = always.runs();
-        always.gate(0);
-        assert_eq!(always.runs(), before, "the passes answer before {args:?}");
-        fs::write(&broken, "").unwrap();
-        always.json(args, 3);
-        fs::remove_file(&broken).unwrap();
-        assert_eq!(
-            always.runs(),
-            before,
-            "the step keeps the units from starting"
-        );
-        always.runs_again("the step had failed");
-    }
+    let before = always.runs();
+    always.gate(0);
+    assert_eq!(always.runs(), before, "the passes answer before {args:?}");
+    fs::write(&broken, "").unwrap();
+    always.json(args, 3);
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(
+        always.runs(),
+        before,
+        "the step keeps the units from starting"
+    );
+    always.runs_again("the step had failed");
+}
+
+#[test]
+fn a_step_that_failed_in_a_run_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[0]);
+}
+
+#[test]
+fn a_step_that_failed_in_a_run_without_the_cache_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[1]);
+}
+
+#[test]
+fn a_step_that_failed_in_a_gate_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[2]);
+}
+
+#[test]
+fn a_step_that_failed_ends_the_pass_of_a_unit_the_run_did_not_select() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(&["run", "probe", "--json"]);
 }
 
 /// The unit that the run selected gets a new pass, so the gate starts both only when the other one,
