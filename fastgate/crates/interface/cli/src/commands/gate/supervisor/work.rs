@@ -19,9 +19,8 @@ use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, toolset};
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -131,24 +130,37 @@ impl Work<'_, '_> {
                 let outcome = self.test(lease, tests.take().expect("one test rung"), memory);
                 Ok(Row::outcome("run", outcome, start.elapsed()))
             }
-            _ => Ok(self.check_row(lease, start)),
+            _ => Ok(self.check_rung(lease, start)),
         }
     }
 
-    /// The row of the check rung, selected from the tree as this rung finds it, not as the tests
-    /// found it.
-    fn check_row(&self, lease: &Lease, start: Instant) -> Row {
-        let current = match self.inputs.current(self.args, self.mode) {
-            Ok(current) => current,
-            Err(failure) => return Row::outcome("check", Err(failure), start.elapsed()),
-        };
-        let row = Row::outcome("check", current.check(), start.elapsed());
-        let commands = current.commands(self.mode, &[Rung::Check], None);
-        let commands = (&current.loaded, commands.transpose());
-        match self.commands_row(lease, commands, start) {
-            Some(commands) => row.with_commands(commands),
+    /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
+    /// the worker selected from while no process ran since.
+    fn check_rung(&self, lease: &Lease, start: Instant) -> Row {
+        if !self.moved.get() {
+            return self.check_row(lease, self.inputs, start);
+        }
+        match self.inputs.current(self.args, self.mode) {
+            Ok(current) => self.check_row(lease, &current, start),
+            Err(failure) => Row::outcome("check", Err(failure), start.elapsed()),
+        }
+    }
+
+    /// The row of the check rung, with its command units, selected from `inputs`.
+    fn check_row(&self, lease: &Lease, inputs: &Inputs, start: Instant) -> Row {
+        let row = Row::outcome("check", inputs.check(), start.elapsed());
+        let commands = inputs.commands(self.mode, &[Rung::Check], None);
+        match self.commands_row(lease, (inputs, commands.transpose()), start) {
+            Some((commands, _)) => row.with_commands(commands),
             None => row,
         }
+    }
+
+    /// Notes that a process ran which may have changed a file, a tool or its settings, so nothing
+    /// that was read before it is used again.
+    fn process_ran(&self) {
+        self.moved.set(true);
+        toolset::forget();
     }
 
     /// The row of native rung `index`, lint or typecheck, joined to its command units.
@@ -169,14 +181,11 @@ impl Work<'_, '_> {
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
-        let commands = (&self.inputs.loaded, commands.transpose());
+        let commands = (self.inputs, commands.transpose());
         let commands = self.commands_row(lease, commands, start);
-        let ran = commands.is_some();
-        if ran {
-            self.moved.set(true);
-            if let Some(clippy) = clippy.as_deref() {
-                clippy.ran();
-            }
+        let ran = commands.as_ref().is_some_and(|(_, ran)| *ran);
+        if ran && let Some(clippy) = clippy.as_deref() {
+            clippy.ran();
         }
         let lent = clippy.as_deref().filter(|clippy| clippy.lent());
         let native = match (lent, ran, picks) {
@@ -186,7 +195,7 @@ impl Work<'_, '_> {
             _ => native,
         };
         Ok(match commands {
-            Some(commands) => native.with_commands(commands),
+            Some((commands, _)) => native.with_commands(commands),
             None => native,
         })
     }
@@ -199,30 +208,42 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    /// The row of the rung's command units, run by the test runner inside the gate's lease.
+    /// The row of the rung's command units, run by the test runner inside the gate's lease, and
+    /// whether one of them ran instead of answering from its stored pass.
     fn commands_row(
         &self,
         lease: &Lease,
-        (loaded, commands): (&Loaded, Option<Result<Picked, Failure>>),
+        (inputs, commands): (&Inputs, Option<Result<Picked, Failure>>),
         start: Instant,
-    ) -> Option<Row> {
-        let outcome = commands?.and_then(|picked| {
-            let tests = self.tests(loaded, &picked);
+    ) -> Option<(Row, bool)> {
+        let picked = commands?;
+        if !self.moved.get() {
+            inputs.repo.offer_listing();
+        }
+        let mut ran = false;
+        let outcome = picked.and_then(|picked| {
+            let tests = self.tests(inputs, &picked);
             let answered = tests.look(self.queue, self.drawn);
-            tests.run(self.ctx, (self.queue, lease), (&answered, false))
+            ran = !tests.left(&answered).targets.is_empty();
+            let outcome = tests.run(self.ctx, (self.queue, lease), (&answered, false));
+            if ran {
+                self.process_ran();
+            }
+            outcome
         });
-        Some(Row::outcome("run", outcome, start.elapsed()))
+        Some((Row::outcome("run", outcome, start.elapsed()), ran))
     }
 
-    /// The run of `picked`, test targets or the command units of a rung.
-    pub(super) fn tests<'t>(&'t self, loaded: &'t Loaded, picked: &'t Picked) -> run::Tests<'t> {
+    /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
+    pub(super) fn tests<'t>(&'t self, inputs: &'t Inputs, picked: &'t Picked) -> run::Tests<'t> {
         run::Tests {
             args: self.args,
-            loaded,
+            loaded: &inputs.loaded,
             picked,
             home: self.home,
             project: self.project,
             whole: !self.mode.test_only(),
+            commit: inputs.head().ok().flatten(),
         }
     }
 
@@ -297,7 +318,7 @@ impl Work<'_, '_> {
         };
         // A rung that stopped may have started a tool first, and nothing says it did not.
         if outcome.as_ref().ok().is_none_or(|(_, ran)| *ran) {
-            self.moved.set(true);
+            self.process_ran();
         }
         let outcome = outcome.map(|(outcome, _)| {
             let outcome = outcome.diagnostics(chosen.notes);
@@ -323,10 +344,13 @@ impl Work<'_, '_> {
                 insight_receipts: Some(&receipts),
                 ..self.ctx.clone()
             };
+            let tests = self.tests(self.inputs, &picked);
             let given = (self.answered, self.moved.get());
-            let outcome =
-                self.tests(&self.inputs.loaded, &picked)
-                    .run(&ctx, (self.queue, lease), given)?;
+            let outcome = tests.run(&ctx, (self.queue, lease), given);
+            if !tests.left(self.answered).targets.is_empty() {
+                self.process_ran();
+            }
+            let outcome = outcome?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

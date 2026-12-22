@@ -48,7 +48,7 @@ pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool};
+pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool, toolset};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
@@ -553,7 +553,8 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
-        self.answers.next_phase();
+        let ran = ended_targets.iter().any(|target| target.reused.is_none());
+        self.answers.targets_ended(ran);
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -1219,7 +1220,7 @@ impl Run<'_> {
     /// A target of a multi-target serial run ran its commands, which may have changed a tool that
     /// the next target's key names.
     pub(crate) fn commands_ran(&mut self) {
-        self.answers.next_phase();
+        self.answers.targets_ended(true);
         self.makes_build_folders = false;
     }
 }

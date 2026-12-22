@@ -8,6 +8,7 @@
 mod databases;
 mod kept;
 mod shared;
+pub mod toolset;
 
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
@@ -205,8 +206,8 @@ impl Answers {
     /// Begins confirming matched warm passes without ending the coordinator's recording phase.
     /// Workers using imported metadata reset completely so they ask tools fresh. Local lookups
     /// move all cached answers into `earlier` alongside only sound stamps, so unstamped probes
-    /// (such as version managers and Go settings) are asked fresh on confirmation while sound
-    /// stamps and settled questions can verify cleanly.
+    /// (such as version managers and Go settings) are asked again on confirmation, mise only for the
+    /// folders that settle its answers, while sound stamps and settled questions can verify cleanly.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
         if self.has_shared() {
@@ -267,6 +268,15 @@ impl Answers {
             self.earlier = Earlier::of(moment, local, shared, stamps, shared_stamps, false);
         }
         self.recorded = None;
+    }
+
+    /// Begins a new phase after targets ended. Once a command `ran` for one of them, nothing that
+    /// mise said before is used again.
+    pub(super) fn targets_ended(&mut self, ran: bool) {
+        if ran {
+            toolset::forget();
+        }
+        self.next_phase();
     }
 
     /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
@@ -466,15 +476,8 @@ impl Answers {
                     .insert(asked, entry);
                 return outcome;
             }
-            #[cfg(test)]
-            {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                if !self.run_delay.is_zero() {
-                    std::thread::sleep(self.run_delay);
-                }
-            }
             let pre = shared::capture_pre_state(query, env);
-            let result = run(query, env, limit);
+            let result = self.told(query, (effective, env), limit);
             if let Some(entry) =
                 shared::capture_entry(&self.keys, query, effective, env, &result, pre.as_ref())
             {
@@ -522,6 +525,36 @@ impl Answers {
             result
         })
         .clone()
+    }
+
+    /// What the tool says now. Mise says which program it starts once while no command runs: later
+    /// looks ask it only for the folders that settle its answers.
+    fn told(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        limit: Duration,
+    ) -> Result<String, String> {
+        let question = toolset::folders_of(query).and_then(|asked| {
+            let folders = self.ask_within(&asked, effective, env, limit).ok()?;
+            let key = shared::key_digest(&self.keys, &asked, effective);
+            toolset::Question::new(key, folders, Path::new(&query.program), &query.args[1])
+        });
+        if let Some(known) = question.as_ref().and_then(toolset::Question::known) {
+            return known;
+        }
+        #[cfg(test)]
+        {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if !self.run_delay.is_zero() {
+                std::thread::sleep(self.run_delay);
+            }
+        }
+        let answer = run(query, env, limit);
+        if let Some(question) = question {
+            question.keep(&answer);
+        }
+        answer
     }
 }
 

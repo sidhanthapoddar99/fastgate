@@ -733,7 +733,7 @@ mod manager_handoff {
             "use std::io::Write;\n\
              fn main() {{\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
-                 writeln!(f, \"call\").unwrap();\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"call\").unwrap(); }}\n\
                  print!(\"{{}}\", std::fs::read_to_string({:?}).unwrap());\n\
              }}\n",
             calls_log, winner
@@ -970,7 +970,7 @@ mod manager_handoff {
                      let cwd = std::env::current_dir().unwrap();\n\
                      let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
                      let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
-                     writeln!(f, \"{{name}}\").unwrap();\n\
+                     if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"{{name}}\").unwrap(); }}\n\
                      let w = std::path::Path::new({:?}).join(format!(\"winner-{{name}}\"));\n\
                      print!(\"{{}}\", std::fs::read_to_string(w).unwrap());\n\
                  }}\n",
