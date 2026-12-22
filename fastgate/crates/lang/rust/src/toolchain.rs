@@ -28,7 +28,12 @@ pub struct Launch {
 
 impl Launch {
     pub(crate) fn rustc(&self) -> PathBuf {
-        self.bin.join("rustc")
+        self.beside("rustc")
+    }
+
+    /// The toolchain's program `name`.
+    pub(crate) fn beside(&self, name: &str) -> PathBuf {
+        self.bin.join(name)
     }
 
     fn installed(&self, tool: Tool) -> Vec<PathBuf> {
@@ -375,6 +380,21 @@ pub(crate) fn query_rustc_version(
     }
     let text = String::from_utf8(out.stdout).ok()?;
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// Turns this process, which stood in for a tool, into the tool. It comes back only with an error.
+#[cfg(unix)]
+pub(crate) fn become_it(tool: &mut Command) -> std::io::Error {
+    fastgate_base::launch::replace(tool)
+}
+
+/// Windows cannot replace a running program, so the tool runs as a child and its code is passed on.
+#[cfg(not(unix))]
+pub(crate) fn become_it(tool: &mut Command) -> std::io::Error {
+    match fastgate_base::launch::status(tool) {
+        Ok(ended) => std::process::exit(ended.code().unwrap_or(1)),
+        Err(why) => why,
+    }
 }
 
 #[cfg(test)]

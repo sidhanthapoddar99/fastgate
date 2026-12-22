@@ -32,7 +32,9 @@ pub(super) fn read(
         let source = root.join(&artifact.source);
         let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
         read.extend(paths.iter().filter_map(|path| {
-            let local = path.strip_prefix(root).ok()?;
+            // What a build script wrote is no source.
+            let source = !path.starts_with(build_dir);
+            let local = source.then(|| path.strip_prefix(root).ok()).flatten()?;
             (local.extension()? == "rs").then(|| slashed(local))
         }));
         let built_for = (artifact.outputs.iter())
@@ -53,7 +55,8 @@ pub(super) fn read(
             absent_is_unset,
         };
         let modules = modules::checked(root, &source, &paths, &facts, &mut sources);
-        checked.extend(modules.iter().map(|path| slashed(path)));
+        let sources = (modules.iter()).filter(|path| !root.join(path).starts_with(build_dir));
+        checked.extend(sources.map(|path| slashed(path)));
     }
     Ok(Inputs {
         read: read.into_iter().collect(),

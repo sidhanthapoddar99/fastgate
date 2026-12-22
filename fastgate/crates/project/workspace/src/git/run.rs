@@ -103,6 +103,7 @@ pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<
 /// Whether Git ignores `folder` itself and tracks nothing in it. Git then names the folder and does
 /// not look into it, so the answer costs the same for any size. When only rules for what is in it
 /// match, Git names those files too, and a file that no rule matches could still come.
+/// A folder inside such a folder is ignored with it.
 pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
     let (Some(parent), Some(name)) = (
         folder.parent(),
@@ -121,8 +122,12 @@ pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
         "--",
         &literal,
     ];
-    let listed = git(parent, &args, &[])?;
-    Ok(listed.stdout == format!("{name}/\0").as_bytes())
+    match git(parent, &args, &[]) {
+        Ok(listed) => Ok(listed.stdout == format!("{name}/\0").as_bytes()),
+        // Git cannot answer from inside a folder that it ignores.
+        Err(_) if ignored_whole(parent).unwrap_or(false) => Ok(true),
+        Err(why) => Err(why),
+    }
 }
 
 /// As [`git`], reading `index` instead of the checkout's own index when one is given.

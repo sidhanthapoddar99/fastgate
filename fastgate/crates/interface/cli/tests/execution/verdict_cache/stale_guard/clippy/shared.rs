@@ -77,7 +77,7 @@ fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
     let mut config = before
         .replace(
             "\"mathlib/**\"",
-            "\"macros/**\", \"outside/**\", \"mathlib/**\"",
+            "\"clippy.toml\", \"macros/**\", \"outside/**\", \"mathlib/**\"",
         )
         .replace("1GiB", "8GiB")
         + rust;
@@ -160,7 +160,7 @@ fn clippy_of_a_whole_workspace_builds_in_the_folder_of_its_tests() {
     let sample = workspace(true, RUST, &[""]);
     // In a cold checkout, Clippy makes the folder, and what it writes there is no input that moved.
     let (rc, doc) = run(&sample, &["gate", "--all"]);
-    assert_eq!(rc, 0, "{doc}");
+    assert_eq!(rc, 0, "{}", doc["rungs"][0]);
     assert_eq!(outside_checked(&sample), (1, 0));
     // An unchanged tree answers from its passes, so the build folder counts as no input.
     let (rc, doc) = run(&sample, &["gate", "--all"]);
@@ -260,10 +260,55 @@ fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
         }
         crate::common::commit(root, "the setup of the case");
         let (rc, doc) = run(&sample, &LINT);
-        assert_eq!(rc, 0, "{what}: {doc}");
+        assert_eq!(rc, 0, "{what}: {}", doc["diagnostics"]);
         assert_eq!(lints(&doc)[0].0, "passed", "{what}: {doc}");
         let places = if suits { (1, 0) } else { (0, 1) };
         assert_eq!(outside_checked(&sample), places, "{what}");
         assert_eq!(root.join("target").exists(), suits, "{what}");
+    }
+}
+
+/// Clippy names a config that it read to Cargo, and never one that was not there yet.
+#[test]
+fn a_new_clippy_config_is_never_answered_by_an_older_build() {
+    for rust in [RUST, COMMAND] {
+        let sample = workspace(true, rust, &[""]);
+        let config = sample.dir.path().join("clippy.toml");
+        for strict in [false, true, false] {
+            if strict {
+                fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+            } else {
+                let _ = fs::remove_file(&config);
+            }
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, i32::from(strict), "{doc}");
+            let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+            assert_eq!(found(&doc["units"][0]).contains(&rule), strict, "{doc}");
+        }
+    }
+}
+
+/// A Clippy that starts Cargo in another way than fastgate knows is no evidence.
+#[test]
+fn the_stand_in_for_cargo_refuses_another_driver() {
+    let folder = tempfile::tempdir().unwrap();
+    let (link, driver) = (folder.path().join("link"), folder.path().join("driver"));
+    fastgate_base::fs::link::symlink(&driver, &link).unwrap();
+    for (word, given) in [("check", Some("/other")), ("build", None), ("check", None)] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"));
+        command.arg(word).env("FASTGATE_CLIPPY_DRIVER", &link);
+        command.env_remove("RUSTC_WORKSPACE_WRAPPER");
+        if let Some(given) = given {
+            command.env("RUSTC_WORKSPACE_WRAPPER", given);
+        } else if word == "build" {
+            command.env("RUSTC_WORKSPACE_WRAPPER", &driver);
+        }
+        let out = command.output().unwrap();
+        assert!(!out.status.success(), "{word} {given:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.starts_with("error: this Clippy does not start Cargo"),
+            "{said}"
+        );
     }
 }

@@ -42,6 +42,7 @@ cache-inputs = "declared"
 "#;
 
 const LIB: &str = "mod child;\npub fn value() -> i32 {\n    1\n}\n";
+const CARGO_CLIPPY: &str = include_str!("rust_native/cargo-clippy.sh");
 const CARGO: &str = include_str!("rust_native/cargo.sh");
 const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
@@ -82,7 +83,7 @@ fn configure_project(sample: Sample) -> Sample {
         ("cargo", CARGO),
         ("rustfmt", RUSTFMT),
         ("rustc", "#!/bin/sh\nexit 1\n"),
-        ("cargo-clippy", "#!/bin/sh\nexit 1\n"),
+        ("cargo-clippy", CARGO_CLIPPY),
         ("clippy-driver", "#!/bin/sh\nexit 1\n"),
     ] {
         write_script(&bin.join(name), contents);

@@ -94,6 +94,14 @@ fn what_a_run_builds_is_no_change() {
     member.write("tool/target/.rustc_info.json", "{}");
     let deeper = |build: &Build| build.write("tool/target/debug/x", "");
     assert!(!member.holds("", &[], deeper).unwrap(), "at any depth");
+    let nested = Build::new();
+    nested.write("tmp/one/.rustc_info.json", "{}");
+    nested.write(".gitignore", "/target\n/tmp\n");
+    let inside = |build: &Build| build.write("tmp/one/debug/x", "");
+    assert!(
+        !nested.holds("", &[], inside).unwrap(),
+        "in an ignored folder"
+    );
 }
 
 #[test]

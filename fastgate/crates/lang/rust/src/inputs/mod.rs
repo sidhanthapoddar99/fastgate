@@ -38,6 +38,18 @@ pub fn clippy_inputs(
     ))
 }
 
+/// Every file that Clippy may take its own config from when it checks `unit`, there or not.
+pub(crate) fn clippy_configs(
+    unit: &Unit,
+    root: &Path,
+    project_files: &[String],
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut configs = shared_configs(unit, root)?;
+    let _ = packages::watch(unit, root, project_files, &mut configs)?;
+    configs.retain(|path| path.ends_with("clippy.toml") || path.ends_with(".clippy.toml"));
+    Ok(configs)
+}
+
 /// The project files under the package folders, in their order. A package outside the checkout
 /// holds none. A sorted list keeps each folder's files together, so each folder is one range found
 /// by search; any other order looks up each file's few folders.
