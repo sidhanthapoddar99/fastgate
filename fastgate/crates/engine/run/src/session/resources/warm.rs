@@ -155,6 +155,7 @@ struct Setup<'a> {
 impl Setup<'_> {
     fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
         Worker {
+            name: self.name,
             published: &workers.published,
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
@@ -227,6 +228,7 @@ impl Setup<'_> {
                 return Err("prepared service release failed. Verify ownership and run fastgate resources gc".into());
             }
             let mut retiring = kept.clone();
+            let mut dead = None;
             if let Some(proof) = kept.kept.as_ref().and_then(|v| v.proof.as_ref())
                 && matches!(stop.phase, Phase::Ready { .. })
                 && stop.cleanup_scope.is_none()
@@ -239,11 +241,12 @@ impl Setup<'_> {
                 let (identity, current) = self.evidence(&worker, self.verified)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
-                if &current == proof
-                    && worker
+                let unready = (&current == proof).then(|| {
+                    worker
                         .generation_steps(self.spec, kept, &self.spec.ready, identity.as_deref())
-                        .is_ok()
-                {
+                        .err()
+                });
+                if let Some(None) = unready {
                     let shared = self.handoff(&worker, identity.as_deref())?;
                     if self.evidence(&worker, None)? != (identity.clone(), current) {
                         return Err("prepared service changed during readiness".into());
@@ -257,11 +260,21 @@ impl Setup<'_> {
                     return Err("prepared service probe retirement unconfirmed".into());
                 }
                 worker.remaining()?;
+                dead = unready.flatten();
             }
+            let kill = dead.take_if(|why| why.is_kill());
             if self.guard.pinned()? {
+                // Its other borrowers give it back. A new server would meet the same limit.
+                if let Some(kill) = kill {
+                    return Err(kill);
+                }
                 return Ok(None);
             }
-            self.release(&retiring, workers)?;
+            let released = self.release(&retiring, workers)?;
+            // The inputs are the same, so a new server would meet the same limit.
+            if let Some(kill) = kill.or(released.filter(|_| dead.is_some())) {
+                return Err(kill);
+            }
             // A replacement has a new folder and publications of its own.
             workers.generations.clear();
             workers.published.take();
@@ -336,8 +349,8 @@ impl Setup<'_> {
                 if !worker.interrupted()
                     && !worker.uncertain.load(std::sync::atomic::Ordering::Acquire)
                 {
-                    let released = self.release(&recorded, workers).err();
-                    return Err(why.then(released));
+                    let released = self.release(&recorded, workers);
+                    return Err(why.then(released.unwrap_or_else(Some)));
                 }
                 return Err(why);
             }
@@ -354,7 +367,11 @@ impl Setup<'_> {
         Ok((ready, identity, shared))
     }
 
-    fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), ResourceFault> {
+    fn release(
+        &self,
+        entry: &Entry,
+        workers: &Workers,
+    ) -> Result<Option<ResourceFault>, ResourceFault> {
         let cancelled = || {
             self.grant.cancelled()
                 || self

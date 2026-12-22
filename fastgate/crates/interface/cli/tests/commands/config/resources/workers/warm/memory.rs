@@ -106,3 +106,45 @@ fn without_the_key_no_command_learns_a_size() {
         }
     });
 }
+
+/// A server that was killed between two runs. The next run gives it back and fails, because a new
+/// one would meet the same limit. The run after that starts a new one.
+#[test]
+fn a_kept_server_that_was_killed_is_released_and_not_rebuilt_in_the_same_run() {
+    warm(&format!("memory: 64MiB\n{SERVICE}"), |p, root, _, env| {
+        let script = ".fastgate/resources/scripts/service.sh";
+        let killed = TOOL.replace(
+            "    echo \"probe $g\" >> \"$EVENTS/log\"\n",
+            "    echo \"probe $g\" >> \"$EVENTS/log\"\n    \
+             test ! -f \"$s/killed\" || { echo 'killed for memory' >&2; exit 1; }\n",
+        );
+        common::write(p.dir.path(), script, &killed);
+        common::commit(p.dir.path(), "a server that can be killed");
+        run(p, RUN, env);
+        let status = p.json(&["resources", "status", "--json"], env).0;
+        let kept = status["resources"].as_array().unwrap().len();
+        assert_eq!(kept, 1, "{status}");
+        let area = p.home.path().join(".fastgate/resources");
+        let mut marked = 0;
+        for entry in fs::read_dir(area).unwrap() {
+            let data = entry.unwrap().path().join("data");
+            if data.join("owner").exists() {
+                fs::write(data.join("killed"), "").unwrap();
+                marked += 1;
+            }
+        }
+        assert_eq!(marked, 1);
+        let (doc, out) = p.json(RUN, env);
+        assert!(!out.status.success(), "{doc:#}");
+        let said = doc["diagnostics"].to_string();
+        assert!(
+            said.contains("`web` was killed for memory. Its file sets `memory` to 64.0 MiB"),
+            "{said}"
+        );
+        assert_eq!(entries(root, "build").len(), 1, "no second server");
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+        run(p, RUN, env);
+        assert_eq!(entries(root, "build").len(), 2);
+        run(p, GC, env);
+    });
+}

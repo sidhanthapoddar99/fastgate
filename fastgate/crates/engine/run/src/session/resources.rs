@@ -108,6 +108,21 @@ pub(super) struct Workers {
     capture: Arc<Session>,
 }
 
+/// How the workers of a launch ended.
+pub(super) struct Ended {
+    /// What was not proved gone, or ended wrongly. It stays charged where it was charged.
+    faults: Vec<ResourceFault>,
+    /// The services that were killed for memory, and given back like any other.
+    kills: Vec<ResourceFault>,
+}
+
+impl Ended {
+    fn all(mut self) -> Vec<ResourceFault> {
+        fault::add_kills(&mut self.faults, self.kills);
+        self.faults
+    }
+}
+
 fn remove_private(folder: &Claimed) -> Result<(), String> {
     let id = folder.identity();
     let path = folder.path();
@@ -148,13 +163,13 @@ impl Workers {
         req: &Request<'_>,
         grant: Option<&dyn ResourceGrant>,
         gone: bool,
-    ) -> Vec<ResourceFault> {
+    ) -> Ended {
         let uncertain = self.uncertain.clone();
-        let faults = self.retire(grant, gone);
+        let (_, ended) = self.finish_proved(grant, gone, true);
         if !gone || uncertain.load(std::sync::atomic::Ordering::Acquire) {
             req.scratch.retain_for_recovery();
         }
-        faults
+        ended
     }
 
     /// Hides the secrets among `values` from now on.
@@ -177,6 +192,7 @@ impl Workers {
         Some(self.protect(ended.fault()))
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
         self.finish(grant, borrower_gone, true)
     }
@@ -187,7 +203,7 @@ impl Workers {
         borrower_gone: bool,
         case: bool,
     ) -> Vec<ResourceFault> {
-        self.finish_proved(grant, borrower_gone, case).1
+        self.finish_proved(grant, borrower_gone, case).1.all()
     }
 
     fn finish_proved(
@@ -195,7 +211,7 @@ impl Workers {
         grant: Option<&dyn ResourceGrant>,
         borrower_gone: bool,
         case: bool,
-    ) -> (bool, Vec<ResourceFault>) {
+    ) -> (bool, Ended) {
         let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
         self.folders.append(&mut state.folders);
         if state.setup_uncertain {
@@ -203,6 +219,7 @@ impl Workers {
                 .store(true, std::sync::atomic::Ordering::Release);
         }
         let mut faults = state.faults;
+        let mut kills = Vec::new();
         // A server can exit early and still prove its tree gone.
         let server_faults = self.stop_servers();
         let (retired, why) = if case {
@@ -218,8 +235,10 @@ impl Workers {
             && let Some(grant) = grant
         {
             for entry in self.held.iter().rev() {
-                if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
-                    faults.push(why.within(|why| format!("{} remains charged: {why}", entry.name)));
+                match cleanup::retire(grant, entry, &self.capture) {
+                    Ok(kill) => kills.extend(kill),
+                    Err(why) => faults
+                        .push(why.within(|why| format!("{} remains charged: {why}", entry.name))),
                 }
             }
         } else if !self.held.is_empty() {
@@ -247,14 +266,18 @@ impl Workers {
         let proved = borrower_gone
             && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
             && faults.is_empty();
-        (
-            proved,
-            server_faults
+        let hidden = |faults: Vec<_>| {
+            faults
                 .into_iter()
-                .chain(faults)
                 .map(|fault| self.protect(fault))
-                .collect(),
-        )
+                .collect()
+        };
+        let faults = server_faults.into_iter().chain(faults).collect();
+        let ended = Ended {
+            faults: hidden(faults),
+            kills: hidden(kills),
+        };
+        (proved, ended)
     }
 }
 
@@ -305,10 +328,10 @@ pub(super) fn prepare(
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
-        if !cleanup.is_empty() {
+        if !cleanup.faults.is_empty() {
             serial.block_admission();
         }
-        return Err(why.then(cleanup));
+        return Err(why.then(cleanup.all()));
     }
     workers
         .loss
@@ -443,6 +466,7 @@ impl<'a> Batch<'a> {
         copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
+                name,
                 published: &workers.published,
                 uncertain: &workers.uncertain,
                 servers: &mut workers.servers,

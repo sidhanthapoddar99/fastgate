@@ -80,6 +80,7 @@ impl Batch<'_> {
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
         let worker = Worker {
+            name,
             published: &workers.published,
             root: &self.loaded.root,
             file: self.loaded.resource_path(name),
@@ -211,6 +212,7 @@ impl Workers {
             None => handoff.claim_child("data")?,
         };
         let mut worker = Worker {
+            name,
             published: &self.published,
             root: &loaded.root,
             file: loaded.resource_path(name),
