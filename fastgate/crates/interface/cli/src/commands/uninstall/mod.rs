@@ -223,8 +223,8 @@ fn refusal(held: Entries) -> Option<String> {
     (kept > 0).then(|| {
         format!(
             "{kept} services that projects on this machine prepared for later runs are still up, \
-             so nothing was removed; `fastgate resources status` lists them, and `fastgate \
-             resources gc` releases them, then uninstall again"
+             so nothing was removed; `fastgate resources gc` releases them and names each one that \
+             needs the command from another fastgate home, then uninstall again"
         )
     })
 }

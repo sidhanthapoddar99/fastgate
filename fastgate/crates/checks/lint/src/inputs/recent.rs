@@ -28,7 +28,6 @@ use rustix::time::{ClockId, clock_getres, clock_gettime};
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::collections::{BTreeSet, HashSet};
-#[cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::io;
 #[cfg(target_os = "linux")]
@@ -228,6 +227,8 @@ impl Scanner<'_> {
             }
             at(&child, self.check_file(&child, &meta))?;
             match kind {
+                FileType::Directory | FileType::Symlink
+                    if private(OsStr::from_bytes(name.to_bytes())) => {}
                 FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
@@ -355,6 +356,13 @@ fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
         return Err(changed("a native input changed during the check"));
     }
     Ok(())
+}
+
+/// Whether a scan that lists a folder sees the entry `name` and goes no further, because the name
+/// says that it can hold credentials. A folder `.env` is often a Python environment, and a link
+/// `.env` leads to the file of another checkout. No project keeps a `.cswap`, so that one is refused.
+fn private(name: &OsStr) -> bool {
+    fastgate_base::forbidden(Path::new(name)) && !name.eq_ignore_ascii_case(".cswap")
 }
 
 /// Refuses a path that is not absolute, climbs to a parent or names a credential file.

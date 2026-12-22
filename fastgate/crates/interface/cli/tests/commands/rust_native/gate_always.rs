@@ -54,6 +54,13 @@ impl Always {
         always
     }
 
+    /// Writes a file of the checkout, and the folders it needs.
+    fn write(&self, path: &str, text: &str) {
+        let path = self.sample.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
     fn json(&self, args: &[&str], exit: i32) -> Value {
         assert_json_exit(&kept(&self.sample, args).output().unwrap(), exit)
     }
@@ -126,15 +133,21 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
     assert_eq!(always.runs(), before.map(|ran| ran + 2));
 }
 
+/// After each change the units run again, and the gate after that answers from their new passes.
+fn each_makes_the_units_run_again(always: &Always, moves: &[(&str, &dyn Fn())]) {
+    always.at_once("nothing changed");
+    for (why, change) in moves {
+        change();
+        always.runs_again(why);
+        always.at_once(why);
+    }
+}
+
 #[test]
-fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
+fn a_file_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
     let always = Always::new();
-    let root = always.sample.dir.path();
-    let write = |path: &str, text: &str| {
-        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-        fs::write(root.join(path), text).unwrap();
-    };
-    let moves: [(&str, &dyn Fn()); 12] = [
+    let write = |path: &str, text: &str| always.write(path, text);
+    let moves: [(&str, &dyn Fn()); 5] = [
         ("an ignored file", &|| write("private/list.txt", "two\n")),
         ("a new ignored file", &|| write("private/deep/new.txt", "")),
         // No other target's key holds these two.
@@ -143,8 +156,17 @@ fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
             write("target/debug/helper", "#!/bin/sh\n")
         }),
         ("a file no unit names", &|| write("unread.txt", "text\n")),
+    ];
+    each_makes_the_units_run_again(&always, &moves);
+}
+
+#[test]
+fn what_git_would_answer_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let root = always.sample.dir.path();
+    let moves: [(&str, &dyn Fn()); 4] = [
         ("Git's attributes", &|| {
-            write(".git/info/attributes", "*.rs -diff\n")
+            always.write(".git/info/attributes", "*.rs -diff\n")
         }),
         ("a setting of Git", &|| {
             git(root, &["config", "diff.renames", "false"])
@@ -153,25 +175,30 @@ fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
         ("a branch named like a folder of Git", &|| {
             git(root, &["branch", "logs/secret"]);
         }),
+    ];
+    each_makes_the_units_run_again(&always, &moves);
+}
+
+#[test]
+fn what_git_reads_elsewhere_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let shared = always.outside.path().join("shared");
+    let moves: [(&str, &dyn Fn()); 3] = [
         ("a linked file of Git", &|| {
-            fs::write(always.outside.path().join("shared"), "one\n").unwrap();
-            let exclude = root.join(".git/info/exclude");
+            fs::write(&shared, "one\n").unwrap();
+            let exclude = always.sample.dir.path().join(".git/info/exclude");
             let _ = fs::remove_file(&exclude);
-            std::os::unix::fs::symlink(always.outside.path().join("shared"), exclude).unwrap();
+            std::os::unix::fs::symlink(&shared, exclude).unwrap();
         }),
         ("what that link leads to", &|| {
-            fs::write(always.outside.path().join("shared"), "# two\n").unwrap();
+            fs::write(&shared, "# two\n").unwrap();
         }),
         ("the objects of another repository", &|| {
             let objects = always.outside.path().display();
-            write(".git/objects/info/alternates", &format!("{objects}\n"));
+            always.write(".git/objects/info/alternates", &format!("{objects}\n"));
         }),
     ];
-    for (why, change) in moves {
-        change();
-        always.runs_again(why);
-        always.at_once(why);
-    }
+    each_makes_the_units_run_again(&always, &moves);
 }
 
 #[test]
@@ -259,6 +286,60 @@ fn a_gate_with_work_left_runs_the_units_that_always_run() {
     let text = fs::read_to_string(&source).unwrap();
     fs::write(&source, format!("{text}\n// a comment\n")).unwrap();
     always.runs_again("an edit of the code");
+}
+
+/// A target that asks a tool for the tests that failed last, so no pass answers for it.
+const BLOCKER: &str = "\n[target.other]\nboundary = 'lane-style'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'sh ask.sh; true']\ncache-inputs = 'never'\n";
+const LAST_FAILED: &str = "if test -e nowhere; then pytest --lf; fi\n";
+
+/// One unit that no pass can answer for makes the others run too, although nothing moved. The gate
+/// says which one it was, and the others do not claim that they have no pass.
+#[test]
+fn a_gate_names_the_unit_that_keeps_the_others_from_their_day_old_passes() {
+    let other = format!("{BLOCKER}rung = 'check'\n");
+    let always = Always::needing("", &other, ("", LAST_FAILED));
+    let before = always.runs();
+    let doc = always.gate(0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 1), "{doc:#}");
+    conforms(&always.sample, &["gate"], &doc);
+    let again = &doc["always_run_again"];
+    assert_eq!(again["because"], serde_json::json!(["other"]), "{doc:#}");
+    let mut named = again["targets"].as_array().unwrap().clone();
+    named.sort_by_key(Value::to_string);
+    assert_eq!(named, ["probe", "scan"], "{doc:#}");
+    let line = again["line"].as_str().unwrap();
+    assert!(line.contains("Here other had to"), "{line}");
+    let rungs = doc["rungs"].as_array().unwrap();
+    let check = rungs.iter().find(|rung| rung["name"] == "check").unwrap();
+    let units = check["details"]["commands"]["targets"].as_array().unwrap();
+    let scan = units.iter().find(|unit| unit["name"] == "scan");
+    let scan = scan.unwrap_or_else(|| panic!("{check:#}"));
+    let why = scan["cache"]["why"].as_str().unwrap();
+    assert!(
+        why.contains("only a gate with nothing else to run"),
+        "{why}"
+    );
+
+    // The test target fails, so the rung after it never runs: nothing there ran again.
+    fs::write(always.red(), "").unwrap();
+    let doc = always.gate(1);
+    assert!(doc["always_run_again"].is_null(), "{doc:#}");
+    fs::remove_file(always.red()).unwrap();
+    always.gate(0);
+
+    // After an edit no pass matches, so nothing kept these two from one.
+    always.sample.write("unread.txt", "text\n");
+    let doc = always.gate(0);
+    assert!(doc["always_run_again"].is_null(), "{doc:#}");
+}
+
+#[test]
+fn a_gate_names_a_test_target_that_keeps_the_others_from_their_day_old_passes() {
+    let always = Always::needing("", BLOCKER, ("", LAST_FAILED));
+    let doc = always.gate(0);
+    let again = &doc["always_run_again"];
+    assert_eq!(again["because"], serde_json::json!(["other"]), "{doc:#}");
+    assert_eq!(again["targets"], serde_json::json!(["probe"]), "{doc:#}");
 }
 
 /// What a script asks Git is in the pass's key, and what it asks a container engine is what the

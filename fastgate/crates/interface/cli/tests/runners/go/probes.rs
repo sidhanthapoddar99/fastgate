@@ -234,7 +234,7 @@ GOTOOLCHAIN = 'local'
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
             command.env_remove(name);
         }
-        command.env("GOCACHE", super::seed::cache(sample.home.path()));
+        command.env("GOCACHE", crate::common::go_seed::cache(sample.home.path()));
         let out = command
             .current_dir(dir)
             .args(["run", "go", "--json", "--why"])
@@ -345,7 +345,7 @@ GOTOOLCHAIN = 'local'
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
             command.env_remove(name);
         }
-        command.env("GOCACHE", super::seed::cache(sample.home.path()));
+        command.env("GOCACHE", crate::common::go_seed::cache(sample.home.path()));
         let out = command
             .current_dir(dir)
             .args(["run", "go", "--json", "--why"])
@@ -565,7 +565,7 @@ fn run_kept_with_path(
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
     }
-    command.env("GOCACHE", super::seed::cache(sample.home.path()));
+    command.env("GOCACHE", crate::common::go_seed::cache(sample.home.path()));
     let out = command
         .env("PATH", path)
         .current_dir(dir)

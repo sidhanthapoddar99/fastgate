@@ -146,6 +146,37 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     }
 }
 
+/// Such a folder is often a Python environment, and such a link leads to the main checkout's file.
+/// The scan looks at the entry itself and goes no further.
+#[test]
+fn a_folder_or_link_with_a_private_name_is_seen_and_not_entered() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let mut roots = Roots::default();
+    roots.tree(root.clone());
+    fs::create_dir_all(root.join(".env/bin")).unwrap();
+    fs::create_dir(root.join(".env.local")).unwrap();
+    rustix::fs::mkfifoat(CWD, root.join(".env/bin/pipe"), Mode::RUSR | Mode::WUSR).unwrap();
+    fs::create_dir(root.join("app")).unwrap();
+    symlink("../.env", root.join("app/.env")).unwrap();
+    symlink("nowhere", root.join("app/.env.test")).unwrap();
+    let scan = |from| window(from, LeftOut::default()).verify(&roots, &[], &[]);
+    assert!(!scan((i64::MAX, 0)).unwrap(), "the pipe was not seen");
+
+    let made = root.join("app/.env.test");
+    let from = after_the_stamps_of(&[&root, &root.join("app"), &root.join(".env"), &made]);
+    assert!(scan(from).is_ok());
+    let later = File::open(root.join(".env")).unwrap();
+    later
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(scan(from).is_err(), "the folder itself changed");
+
+    let account = root.join("app/.cswap");
+    fs::create_dir(&account).unwrap();
+    assert!(scan((i64::MAX, 0)).is_err());
+}
+
 #[test]
 fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
     let project = tempfile::tempdir().unwrap();

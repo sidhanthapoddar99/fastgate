@@ -4,7 +4,7 @@
 use super::said;
 use crate::app::Msg;
 use crate::app::keys::{TABLE, Where};
-use crate::testing::{HOME, NOW, Stage, blank, busy, committed, fits, fresh, sample, story};
+use crate::testing::{HOME, NOW, Stage, blank, busy, committed, fits_in, fresh, sample, story};
 use crate::theme::{Role, Scheme, Theme};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
@@ -62,8 +62,8 @@ fn every_page_keeps_its_colours() {
     committed("colours", &sums.collect::<Vec<_>>());
 }
 
-#[test]
-fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
+/// Every page and every layer fits at every size in the theme `scheme`.
+fn everything_fits_in(scheme: Scheme) {
     for keys in [
         "1",
         "2",
@@ -80,17 +80,46 @@ fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
         "2 ?",
         "2 c",
     ] {
-        fits(&story(), keys);
+        fits_in(scheme, &story(), keys);
     }
     for doc in [sample(), blank(), fresh()] {
         // In force reads the settings, not the document, so Global stands for the settings here.
         for keys in ["1", "2", "3", "4", "5", "6", "7", "9", "1 ?"] {
-            fits(&doc, keys);
+            fits_in(scheme, &doc, keys);
         }
     }
     for keys in ["2 end", "3 end", "4 end", "p end"] {
-        fits(&busy(), keys);
+        fits_in(scheme, &busy(), keys);
     }
+}
+
+/// One test for each theme, so they run side by side, and one that no theme is left out.
+macro_rules! everything_fits {
+    ($($test:ident: $scheme:ident,)*) => {
+        $(
+            #[test]
+            fn $test() {
+                everything_fits_in(Scheme::$scheme);
+            }
+        )*
+
+        #[test]
+        fn every_theme_has_a_test_that_everything_fits() {
+            assert_eq!([$(Scheme::$scheme),*], Scheme::ALL);
+        }
+    };
+}
+
+everything_fits! {
+    everything_fits_in_violet: Violet,
+    everything_fits_in_blue: Blue,
+    everything_fits_in_green: Green,
+    everything_fits_in_dark: Dark,
+    everything_fits_in_grey: Grey,
+    everything_fits_in_onyx: Onyx,
+    everything_fits_in_abyss: Abyss,
+    everything_fits_in_ember: Ember,
+    everything_fits_in_terminal: Terminal,
 }
 
 /// Every key the screen names changes the state or says something, wherever it is named.

@@ -1,58 +1,127 @@
 //! Give each Go fixture a build cache that already holds the standard library's compiled packages,
-//! so a test compiles only its own code. One seed per toolchain and recipe is published once under
-//! the test build's folder and never written again. A fixture's cache links the seed's outputs and
-//! copies its index entries: Go rewrites an index entry in place, but never an output whose hash
-//! matches, and the seed's outputs are read-only so a write to one fails loudly.
+//! so a test compiles only its own code. One seed per toolchain, recipe and [`Library`] is published
+//! once under the test build's folder and never written again. A fixture's cache links the seed's
+//! outputs and copies its index entries: Go rewrites an index entry in place, but never an output
+//! whose hash matches, and the seed's outputs are read-only so a write to one fails loudly.
 
+use super::Sample;
+use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
 use std::{
     fs::{self, File},
+    io::{ErrorKind, Read},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
     time::SystemTime,
 };
 
-/// The folder that holds the seed and every fixture home that links it, on one filesystem.
-pub(super) const DISK: &str = env!("CARGO_TARGET_TMPDIR");
+/// The folder that holds the seeds and every fixture home that links one, on one filesystem.
+const DISK: &str = env!("CARGO_TARGET_TMPDIR");
 
-/// The Go build cache of the fixture whose home is `home`, seeded on first use. It goes away
-/// with the home.
-pub(super) fn cache(home: &Path) -> PathBuf {
+/// How the standard library was compiled. Go keys the two apart, so each is a seed with a lock of
+/// its own, and a test waits only for the one it builds with.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Library {
+    /// With `-trimpath`, as fastgate's Go runner builds unless a project says otherwise.
+    Trimmed,
+    /// Without it, as a bare `go test` builds.
+    Ordinary,
+}
+
+impl Library {
+    pub(crate) const ALL: [Self; 2] = [Self::Trimmed, Self::Ordinary];
+
+    pub(crate) fn flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Trimmed => &["-trimpath"],
+            Self::Ordinary => &[],
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Trimmed => "trimmed",
+            Self::Ordinary => "ordinary",
+        }
+    }
+
+    /// Where this toolchain's seed of the library is, once it is published.
+    fn seed(self) -> PathBuf {
+        static RECIPE: OnceLock<String> = OnceLock::new();
+        let recipe = RECIPE.get_or_init(recipe);
+        Path::new(DISK).join(format!("go-stdlib-{recipe}-{}", self.name()))
+    }
+}
+
+/// A sample whose home can link a seed.
+pub(crate) fn sample() -> Sample {
+    fs::create_dir_all(DISK).expect("the test build's folder");
+    Sample::with_home(tempfile::tempdir_in(DISK).expect("Go cache home beside the seed"))
+}
+
+/// The Go build cache of the fixture whose home is `home`, which holds the trimmed library. It goes
+/// away with the home.
+pub(crate) fn cache(home: &Path) -> PathBuf {
+    cache_of(home, &[Library::Trimmed])
+}
+
+/// [`cache`], which holds `libraries` too.
+pub(crate) fn cache_of(home: &Path, libraries: &[Library]) -> PathBuf {
     let cache = home.join("go-cache");
-    if !cache.is_dir() {
-        seed_into(&cache);
+    for library in libraries {
+        let filled = home.join(format!("go-cache-{}", library.name()));
+        if !filled.exists() {
+            fill(&cache, *library);
+            fs::write(filled, []).unwrap();
+        }
     }
     cache
 }
 
-/// Seeds the cache a test chose itself, such as fastgate's own cache folder for the project.
-pub(super) fn prepare_private(cache: impl FnOnce() -> PathBuf) {
-    let cache = cache();
-    seed_into(&cache);
+/// Fills [`project_cache`].
+pub(crate) fn fill_project(sample: &Sample) {
+    fill_private(&project_cache(sample));
+}
+
+/// fastgate's own Go cache of the sample's project, which a run uses when no `GOCACHE` is set.
+pub(crate) fn project_cache(sample: &Sample) -> PathBuf {
+    let git = sample.dir.path().join(".git").canonicalize().unwrap();
+    let project = ProjectId::from_git_common_dir(&git);
+    let home = Home::open(&Located {
+        path: sample.home.path().join("fastgate"),
+        source: Source::Variable,
+    })
+    .expect("initialise the private Go fixture home");
+    home.cache_dir(CacheShare::Go, &project).unwrap().0
+}
+
+/// Fills a cache that a test chose itself.
+pub(crate) fn fill_private(cache: &Path) {
+    fill(cache, Library::Trimmed);
     // Go itself must prove that it opened the cache at this destination.
     assert!(!cache.join("README").exists());
 }
 
 /// Fills `cache` from this toolchain's seed, which it holds against a prune while it reads it.
-fn seed_into(cache: &Path) {
-    static SEED: OnceLock<PathBuf> = OnceLock::new();
-    let seed = SEED.get_or_init(stdlib_seed);
+fn fill(cache: &Path, library: Library) {
+    let seed = library.seed();
     loop {
         let held = lock(&seed.with_extension("lock"), Hold::Shared);
-        if complete(seed) {
-            link_entries(seed, cache);
+        if complete(&seed) {
+            link_entries(&seed, cache);
             return;
         }
-        // A test build of another version of this file pruned it.
+        // Nobody published it yet, or a test build of another version of this file pruned it.
         drop(held);
-        publish(seed);
+        publish(&seed, library);
     }
 }
 
-fn stdlib_seed() -> PathBuf {
-    let root = Path::new(DISK);
-    fs::create_dir_all(root).expect("create the Go fixture artifact folder");
-    let home = tempfile::tempdir_in(root).expect("a home for go env");
+/// What the seeds are built from: this file and the toolchain.
+fn recipe() -> String {
+    fs::create_dir_all(DISK).expect("create the Go fixture artifact folder");
+    let home = tempfile::tempdir_in(DISK).expect("a home for go env");
     let tool = go(home.path(), home.path())
         .args([
             "env",
@@ -64,14 +133,9 @@ fn stdlib_seed() -> PathBuf {
         ])
         .output()
         .expect("identify the Go fixture toolchain");
-    assert!(tool.status.success(), "{}", crate::common::stderr(&tool));
-    let recipe = include_bytes!("seed.rs").as_slice();
-    let key = crate::common::digest(&[recipe, &tool.stdout].concat());
-    let seed = root.join(format!("go-stdlib-{key}"));
-    if !complete(&seed) {
-        publish(&seed);
-    }
-    seed
+    assert!(tool.status.success(), "{}", super::stderr(&tool));
+    let recipe = include_bytes!("go_seed.rs").as_slice();
+    super::digest(&[recipe, &tool.stdout].concat())
 }
 
 /// The file a seed gets last, before it is published: a folder without it is not a seed.
@@ -83,8 +147,8 @@ fn complete(seed: &Path) -> bool {
 
 /// Builds and runs one empty test, so the seed holds what every `go test` compiles beside its own
 /// package, the test main's packages included. Then removes the seeds of other versions of this
-/// file, so a test build keeps one seed and not one per edit.
-fn publish(seed: &Path) {
+/// file, so a test build keeps one seed of each library and not one per edit.
+fn publish(seed: &Path, library: Library) {
     let _lock = lock(&seed.with_extension("lock"), Hold::Exclusive);
     if complete(seed) {
         return;
@@ -108,17 +172,14 @@ fn publish(seed: &Path) {
         "package seed\nimport \"testing\"\nfunc TestSeed(t *testing.T) {}\n",
     )
     .unwrap();
-    // Ordinary and trimmed builds use different action keys.
-    for flags in [&["-trimpath"][..], &[][..]] {
-        let out = go(staging.path(), &cache)
-            .current_dir(&module)
-            .args(["test", "-p=2", "-count=1"])
-            .args(flags)
-            .arg(".")
-            .output()
-            .expect("compile the Go stdlib fixture");
-        assert!(out.status.success(), "{}", crate::common::stderr(&out));
-    }
+    let out = go(staging.path(), &cache)
+        .current_dir(&module)
+        .args(["test", "-p=2", "-count=1"])
+        .args(library.flags())
+        .arg(".")
+        .output()
+        .expect("compile the Go stdlib fixture");
+    assert!(out.status.success(), "{}", super::stderr(&out));
     for (path, output) in entries(&cache) {
         if output {
             let mut permissions = fs::metadata(&path).unwrap().permissions();
@@ -131,29 +192,34 @@ fn publish(seed: &Path) {
     prune(root, seed);
 }
 
-/// Removes every other seed that no test is reading, holding its lock until the seed is gone. Its
-/// lock file stays, because a test that waits on it may hold it open.
+/// Removes the seeds of every other recipe than that of `kept` that no test is reading, holding a
+/// seed's lock until it is gone. Its lock file stays, because a test that waits on it may hold it
+/// open.
 fn prune(root: &Path, kept: &Path) {
+    // The name without its library.
+    let recipe = |path: &Path| Some(path.to_str()?.rsplit_once('-')?.0.to_owned());
     for entry in fs::read_dir(root).expect("list the Go fixture artifact folder") {
         let path = entry.unwrap().path();
         let other = path
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("go-stdlib-") && !name.ends_with(".lock"));
-        if !other || path == kept || !path.is_dir() {
+        if !other || recipe(&path) == recipe(kept) || !path.is_dir() {
             continue;
         }
-        let Ok(held) = File::options()
-            .create(true)
-            .append(true)
-            .open(path.with_extension("lock"))
-        else {
-            continue;
-        };
-        if held.try_lock().is_ok() {
-            discard(root, &path);
-        }
-        drop(held);
+        discard_unread(root, &path);
+    }
+}
+
+/// Removes the seed at `path`, unless a test reads it. The other library's publisher prunes too, so
+/// the seed can be gone by the time its lock comes.
+fn discard_unread(root: &Path, path: &Path) {
+    let lock = path.with_extension("lock");
+    let Ok(held) = File::options().create(true).append(true).open(lock) else {
+        return;
+    };
+    if held.try_lock().is_ok() && path.is_dir() {
+        discard(root, path);
     }
 }
 
@@ -165,7 +231,7 @@ fn discard(root: &Path, path: &Path) {
 }
 
 /// `go` with its home, temporary files and settings in `home`, and its build cache in `cache`.
-fn go(home: &Path, cache: &Path) -> Command {
+pub(crate) fn go(home: &Path, cache: &Path) -> Command {
     let mut command = Command::new("go");
     command
         .env_clear()
@@ -203,7 +269,7 @@ fn lock(path: &Path, hold: Hold) -> File {
 }
 
 /// Every file in the cache's hash buckets, and whether it is an output, which Go never rewrites.
-fn entries(cache: &Path) -> Vec<(PathBuf, bool)> {
+pub(crate) fn entries(cache: &Path) -> Vec<(PathBuf, bool)> {
     let mut found = Vec::new();
     for bucket in fs::read_dir(cache).expect("read the Go stdlib cache") {
         let bucket = bucket.unwrap();
@@ -223,6 +289,19 @@ fn entries(cache: &Path) -> Vec<(PathBuf, bool)> {
     found
 }
 
+/// How many packages Go compiled into `cache` itself: the archives there that link no seed's.
+pub(crate) fn compiled_in(cache: &Path) -> usize {
+    let outputs = entries(cache).into_iter().filter(|(_, output)| *output);
+    let own = outputs.filter(|(path, _)| fs::metadata(path).unwrap().nlink() == 1);
+    let archives = own.filter(|(path, _)| {
+        let mut head = Vec::new();
+        let file = File::open(path).unwrap();
+        file.take(7).read_to_end(&mut head).unwrap();
+        head == b"!<arch>"
+    });
+    archives.count()
+}
+
 /// Fills `cache` from `seed`: each output as a link, each index entry as a copy of its own, and a
 /// record that the cache was trimmed now.
 fn link_entries(seed: &Path, cache: &Path) {
@@ -231,12 +310,15 @@ fn link_entries(seed: &Path, cache: &Path) {
         let destination = cache.join(relative);
         fs::create_dir_all(destination.parent().unwrap()).unwrap();
         if output {
-            fs::hard_link(&path, &destination).unwrap_or_else(|error| {
-                panic!(
+            match fs::hard_link(&path, &destination) {
+                Ok(()) => {}
+                // An output is named by its content, so the other library's is the same.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!(
                     "link the Go seed into {}, which must sit under {DISK}: {error}",
                     cache.display()
-                )
-            });
+                ),
+            }
         } else {
             fs::copy(&path, &destination).unwrap();
         }
@@ -286,7 +368,8 @@ fn a_new_seed_removes_the_old_ones_no_test_reads() {
         fs::write(path.join("00/sample-d"), "compiled archive").unwrap();
         path
     };
-    let (old, read, kept) = (seed("old"), seed("read"), seed("new"));
+    let (old, read) = (seed("old-trimmed"), seed("read-trimmed"));
+    let (kept, beside) = (seed("new-trimmed"), seed("new-ordinary"));
     let _reading = lock(&read.with_extension("lock"), Hold::Shared);
     prune(root.path(), &kept);
     assert!(!old.exists());
@@ -298,11 +381,45 @@ fn a_new_seed_removes_the_old_ones_no_test_reads() {
     left.sort();
     assert_eq!(
         left,
-        ["go-stdlib-new", "go-stdlib-read"],
+        [
+            "go-stdlib-new-ordinary",
+            "go-stdlib-new-trimmed",
+            "go-stdlib-read-trimmed"
+        ],
         "nothing half removed stays"
     );
-    assert!(read.join("00/sample-d").is_file());
-    assert!(kept.join("00/sample-d").is_file());
+    for left in [read, kept, beside] {
+        assert!(left.join("00/sample-d").is_file(), "{}", left.display());
+    }
+}
+
+/// Two publishers can both list an old seed before either removes it.
+#[test]
+fn a_seed_that_another_publisher_removed_first_is_no_fault() {
+    let root = tempfile::tempdir_in(DISK).unwrap();
+    let seed = root.path().join("go-stdlib-old-trimmed");
+    fs::create_dir_all(&seed).unwrap();
+    discard_unread(root.path(), &seed);
+    assert!(!seed.exists());
+    discard_unread(root.path(), &seed);
+}
+
+/// While another test builds the ordinary library, one that needs the trimmed library goes on.
+#[test]
+fn a_fixture_waits_for_no_library_but_its_own() {
+    let root = tempfile::tempdir_in(DISK).unwrap();
+    fill(&root.path().join("published"), Library::Trimmed);
+    let lock_file = Library::Ordinary.seed().with_extension("lock");
+    let building = lock(&lock_file, Hold::Exclusive);
+    let (send, filled) = std::sync::mpsc::channel();
+    let cache = root.path().join("cache");
+    std::thread::spawn(move || {
+        fill(&cache, Library::Trimmed);
+        send.send(()).unwrap();
+    });
+    let went_on = filled.recv_timeout(std::time::Duration::from_secs(60));
+    drop(building);
+    went_on.expect("the trimmed library came while the ordinary one was held");
 }
 
 #[test]
@@ -314,68 +431,4 @@ fn a_seed_counts_only_once_it_is_complete() {
     assert!(!complete(&seed), "a folder cut short is no seed");
     fs::write(seed.join(COMPLETE), []).unwrap();
     assert!(complete(&seed));
-}
-
-#[test]
-fn a_go_fixture_compiles_only_its_own_package() {
-    let sample =
-        super::project("package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n");
-    compiles_only_the_fixture(&sample, &cache(sample.home.path()));
-}
-
-/// Go trims every entry unused for five days when it closes a cache it has not trimmed today, so a
-/// seed older than that must not lose a fixture the entries its first command left unused.
-#[test]
-fn a_fixture_cache_keeps_entries_older_than_go_trims() {
-    let sample =
-        super::project("package fixture\nimport \"testing\"\nfunc TestQuiet(t *testing.T) {}\n");
-    let cache = cache(sample.home.path());
-    let month_ago = SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
-    for (path, output) in entries(&cache) {
-        if !output {
-            File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(month_ago)
-                .unwrap();
-        }
-    }
-    compiles_only_the_fixture(&sample, &cache);
-}
-
-/// Runs the fixture's tests in `cache`, trimmed and then ordinary, and checks that each compiled
-/// only the fixture's package and its test main.
-#[track_caller]
-fn compiles_only_the_fixture(sample: &super::Sample, cache: &Path) {
-    for flags in [&["-trimpath"][..], &[][..]] {
-        let out = go(sample.home.path(), cache)
-            .current_dir(sample.dir.path())
-            .args(["test", "-x", "-p=2", "-count=1"])
-            .args(flags)
-            .arg(".")
-            .output()
-            .expect("run go test");
-        let log = crate::common::stderr(&out);
-        assert!(out.status.success(), "{log}");
-        assert_eq!(
-            compiled(&log),
-            ["example.test/fixture", "main"],
-            "{flags:?}"
-        );
-    }
-}
-
-/// The packages `go test -x` compiled, by the import path each compile names.
-fn compiled(log: &str) -> Vec<&str> {
-    let mut packages: Vec<_> = log
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            words.next()?.ends_with("/compile").then_some(())?;
-            words.skip_while(|word| *word != "-p").nth(1)
-        })
-        .collect();
-    packages.sort_unstable();
-    packages
 }

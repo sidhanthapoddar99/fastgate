@@ -5,6 +5,7 @@ use super::Walk;
 use crate::files::Stop;
 use crate::files::ignored::{name, python};
 use fastgate_base::fs::regular;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -97,5 +98,15 @@ pub fn runs(name: &str, meta: &fs::Metadata) -> bool {
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
     #[cfg(windows)]
     let executable = meta.is_file() && ending == Some("exe");
-    executable || matches!(ending, Some("dll" | "so" | "dylib" | "wasm"))
+    executable || library(ending)
+}
+
+/// Whether the name alone says that a program starts the file or loads it.
+pub(in crate::files::ignored) fn runs_by_name(path: &Path) -> bool {
+    let ending = path.extension().and_then(OsStr::to_str);
+    library(ending) || cfg!(windows) && ending == Some("exe")
+}
+
+fn library(ending: Option<&str>) -> bool {
+    matches!(ending, Some("dll" | "so" | "dylib" | "wasm"))
 }

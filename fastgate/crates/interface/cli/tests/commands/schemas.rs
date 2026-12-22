@@ -156,72 +156,91 @@ fn examples(c: &Value, key: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-fn every_example_exits_as_it_says_and_passes_its_commands_schema() {
-    let catalog = common::catalog();
-    let help = validator(&bundled("help.json"));
-    let commands = catalog["commands"].as_array().expect("commands");
-    let workers = std::env::var("RUST_TEST_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(2)
-        .clamp(1, 3);
-    let failures = example_failures(commands, workers, |command, path| {
-        check_examples(command, path, &help);
-    });
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
+/// One test for each command of the catalog, so the slowest command alone sets how long they take.
+macro_rules! every_example_exits_as_it_says_and_passes_its_commands_schema {
+    ($($name:ident: $path:literal;)*) => {
+        mod every_example_exits_as_it_says_and_passes_its_commands_schema {
+            $(#[test]
+            fn $name() {
+                super::check_examples_of($path);
+            })*
 
-fn example_failures(
-    commands: &[Value],
-    workers: usize,
-    check: impl Fn(&Value, &str) + Sync,
-) -> Vec<String> {
-    fastgate_lint::pool::each(commands, workers, |command| {
-        let path = command["path"].as_str().expect("path");
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(command, path)))
-            .err()
-            .map(|failure| {
-                let message = failure
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| failure.downcast_ref::<&str>().copied())
-                    .unwrap_or("the example check panicked");
-                format!("{path}: {message}")
-            })
-    })
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-#[test]
-fn parallel_example_failures_are_reported_in_catalog_order() {
-    let commands = [
-        serde_json::json!({"path": "first"}),
-        serde_json::json!({"path": "second"}),
-    ];
-    let (send, receive) = std::sync::mpsc::channel();
-    let receive = std::sync::Mutex::new(receive);
-    let failures = example_failures(&commands, 2, |_, path| {
-        if path == "first" {
-            receive
-                .lock()
-                .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(30))
-                .expect("the second example runs while the first is waiting");
-            panic!("first example failure");
+            #[test]
+            fn every_command_has_a_test() {
+                let catalog = crate::common::catalog();
+                let commands = catalog["commands"].as_array().expect("commands");
+                let paths = commands.iter().map(|command| command["path"].as_str().expect("path"));
+                assert_eq!([$($path),*].to_vec(), paths.collect::<Vec<_>>());
+            }
         }
-        send.send(()).unwrap();
-        panic!("second example failure");
-    });
-    assert_eq!(
-        failures,
-        [
-            "first: first example failure",
-            "second: second example failure"
-        ]
-    );
+    };
+}
+
+every_example_exits_as_it_says_and_passes_its_commands_schema! {
+    plan: "plan";
+    run: "run";
+    gate: "gate";
+    merge: "merge";
+    times: "times";
+    improve: "improve";
+    improve_set: "improve set";
+    status: "status";
+    last: "last";
+    tui: "tui";
+    tui_theme: "tui theme";
+    why: "why";
+    help: "help";
+    explain: "explain";
+    schema: "schema";
+    check: "check";
+    drift: "drift";
+    lint: "lint";
+    typecheck: "typecheck";
+    vulnerabilities: "vulnerabilities";
+    vulnerabilities_refresh: "vulnerabilities refresh";
+    vulnerabilities_show: "vulnerabilities show";
+    init: "init";
+    config: "config";
+    config_show: "config show";
+    config_explain: "config explain";
+    config_schema: "config schema";
+    config_migrate: "config migrate";
+    doctor: "doctor";
+    home: "home";
+    home_init: "home init";
+    home_status: "home status";
+    setup: "setup";
+    update: "update";
+    uninstall: "uninstall";
+    cache: "cache";
+    cache_status: "cache status";
+    cache_prune: "cache prune";
+    db: "db";
+    db_status: "db status";
+    db_gc: "db gc";
+    db_session: "db session";
+    db_copy: "db copy";
+    db_drop: "db drop";
+    resources: "resources";
+    resources_status: "resources status";
+    resources_gc: "resources gc";
+    wrap_db: "wrap-db";
+    queue: "queue";
+    queue_why: "queue why";
+    queue_cancel: "queue cancel";
+    queue_exec: "queue exec";
+    report: "report";
+    report_draft: "report draft";
+    report_send: "report send";
+    export: "export";
+}
+
+fn check_examples_of(path: &str) {
+    let catalog = common::catalog();
+    let mut commands = catalog["commands"].as_array().expect("commands").iter();
+    let command = commands.find(|command| command["path"] == path);
+    let command = command.unwrap_or_else(|| panic!("the catalog has no command `{path}`"));
+    check_examples(command, path, &validator(&bundled("help.json")));
 }
 
 fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {

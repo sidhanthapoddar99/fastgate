@@ -219,6 +219,28 @@ impl Store {
         Ok(abandoned)
     }
 
+    /// The abandoned services without a handle that begins with `prefix`, each with who asked for
+    /// it. This ends none of them, because only the home that made a handle can check it.
+    pub fn abandoned_elsewhere(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(fastgate_schedule::model::Who, BTreeSet<String>)>> {
+        let _lock = self.admission()?;
+        let scan = self.scan()?;
+        let mut found = Vec::new();
+        for path in scan.unattended.iter().chain(&scan.retiring) {
+            let Some(lease) = self.read_lease(path)? else {
+                continue;
+            };
+            let launch = self.service_launch(&lease.ticket.registration())?;
+            let handles = launch.external_services;
+            if !handles.iter().any(|key| key.starts_with(prefix)) {
+                found.push((lease.ticket.who, handles));
+            }
+        }
+        Ok(found)
+    }
+
     /// Reclaim the abandoned owner's existing lease lock for the complete
     /// ordered batch. A concurrent collector or a live starter wins outright.
     pub fn claim_service_recovery(
