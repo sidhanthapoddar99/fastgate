@@ -3,18 +3,24 @@
 //! One question decides for each target: did this run look its pass up? If it did, and starts the
 //! target although a pass matches, the run has the last word on those files. The start ends the
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
-//! end stores a new one, unless another run was red or started it meanwhile. A pass that the run
-//! found but could not use, because a file beside the key had moved, is over other files and stays,
-//! so it answers again when that file is put back. If it did not look, as
-//! under a filter, the start says nothing: such a run keeps no pass, so a green end would cost the
-//! next run the whole target. Any end but a green one then ends the passes over the files as they
-//! are at that moment, and every pass of the target when one of its files was written since the
-//! target began.
+//! end stores a new one, unless another run was red or started it meanwhile. A step, a build or
+//! another program can write an input after the look and before the test reads it, so an end that
+//! is not green ends the passes over the files as they are then too. A pass that the run found but
+//! could not use, because a file beside the key had moved, is over other files. It stays while that
+//! file still is another one at the end, so it answers again when the file is put back.
 //!
-//! Five limits are accepted. Four are of a run that did not look:
-//! - One that is stopped before its target ended leaves the older pass, which stands on a green run
-//!   of its own. The stop can come from the user, from another target's failure or from a shared
-//!   service that died.
+//! If it did not look, as under a filter, the start says nothing: such a run keeps no pass, so a
+//! green end would cost the next run the whole target. Any end but a green one then ends the passes
+//! over the files as they are at that moment, and every pass of the target when one of its files
+//! was written since the target began. Such a run can be gone before its target ended. So it notes
+//! that the target runs and whether a case of it failed, and the process that outlives it ends the
+//! pass unless only a stop ended the target.
+//!
+//! Six limits are accepted. Four are of a run that did not look:
+//! - One that is stopped before its target ended, and before a case of it failed, leaves the older
+//!   pass, which stands on a green run of its own. The stop can come from the user, from another
+//!   target's failure or from a shared service of another one that died. The same goes for one
+//!   whose every process is killed at once, the one that the user started included.
 //! - A target that deletes a file Git does not track, which no index of the checkout had seen,
 //!   leaves the pass that knew the file. Only the times of folders would tell, and many tools move
 //!   those in every run.
@@ -26,12 +32,18 @@
 //!   copy that keeps times, such as Python's `shutil.copy2`, does that. A folder that is put in
 //!   the place of another one does it too.
 //!
-//! The fifth is of any run. The store deletes its oldest entries when it is over its size limit,
+//! The fifth is of a run that looked. A file that is another one at the look and at the end, and was
+//! put back only while the test read it, leaves the pass over that text. Every edit during a red run
+//! would cost the target all its passes otherwise.
+//!
+//! The sixth is of any run. The store deletes its oldest entries when it is over its size limit,
 //! the marks among them. A mark that is written and deleted while another run of the target is
 //! under way does not reach that run. It takes a full store of newer passes, or a checkout whose
 //! limit keeps none.
 
-use super::Run;
+use super::{Pending, Run, Snapshot};
+use crate::session::{TargetReport, ended_red};
+use fastgate_cache::Unkeyable;
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -39,6 +51,10 @@ use std::time::SystemTime;
 pub enum Mark {
     /// Its first process is about to start.
     Start,
+    /// A case of it failed, and it still runs. Only a run that did not look says so.
+    Failing,
+    /// It ended, and its older pass stands. Only a run that did not look says so.
+    Kept,
     /// It ended, and not green. It began at the time `since`, or with the run when there is none.
     Red { since: Option<SystemTime> },
 }
@@ -50,6 +66,8 @@ impl Run<'_> {
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
         match mark {
             Mark::Start => self.mark_start(target),
+            // The start of a target that was looked up says all of it.
+            Mark::Failing | Mark::Kept => self.pending.contains_key(target),
             Mark::Red { .. } => self.mark_red(target),
         }
     }
@@ -70,6 +88,36 @@ impl Run<'_> {
         self.store
             .remember_failure_beside(&pending.moved, &pending.failed, at, self.run_id);
         true
+    }
+
+    /// Remembers each red end of `ends`, which are those of the targets that were looked up, with the
+    /// files as each left them.
+    pub(super) fn mark_red_ends<'e>(
+        &self,
+        ends: impl Iterator<Item = (&'e TargetReport, &'e (Pending, Result<Snapshot, Unkeyable>))>,
+    ) {
+        for (target, (pending, after)) in ends.filter(|(target, _)| ended_red(target)) {
+            self.mark_red_after(&target.name, pending, after.as_ref());
+        }
+    }
+
+    /// Remembers the red end of `target`, looked up as `pending`, for its files as `after` finds them
+    /// too, when they are not those of the look. Where nothing keys them any more, nobody knows
+    /// which pass the end contradicts, so every pass of the target goes.
+    fn mark_red_after(
+        &self,
+        target: &str,
+        pending: &Pending,
+        after: Result<&Snapshot, &Unkeyable>,
+    ) {
+        let now = after.ok();
+        let now = now.and_then(|after| self.keys(target, &pending.environment, after));
+        match now {
+            Some(now) if now.failed.selector == pending.failed.selector => {}
+            Some(now) => self.store.remember_failure(&now.failed, self.run_id),
+            // A store that cannot be written keeps its passes, as after any other failure.
+            None => drop(self.store.end_verdicts(target, self.run_id)),
+        }
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

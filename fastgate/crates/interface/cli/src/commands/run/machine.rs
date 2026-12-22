@@ -14,6 +14,7 @@ mod forecast;
 mod growth;
 mod jobs;
 pub(super) mod look;
+mod lost;
 #[cfg(test)]
 mod retirement_tests;
 mod starter;
@@ -388,6 +389,8 @@ pub(super) struct Work<'a> {
     pub write_cap: Option<u64>,
     /// The project's Git checkout, opened once for the whole command.
     pub checkout: &'a project::Checkout,
+    /// The command's arguments, which say how its config is read again.
+    pub args: Option<&'a clap::ArgMatches>,
     /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
     /// config with; `None` when the run reuses nothing.
     pub reuse: Option<&'a clap::ArgMatches>,
@@ -586,6 +589,9 @@ pub(super) fn gate_launch(
             &mut |_| interrupt.requested(),
         )
         .exit;
+    if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
+        work.settle_open_ends(home, lease, interrupt.requested());
+    }
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
         ObservedExit::Exited(None) if interrupt.requested() => 130,
@@ -828,6 +834,14 @@ pub(in crate::commands) fn sweep_after_worker(
     ) {
         let _retire = fastgate_base::trace::span("scope_retire");
         fastgate_exec::scratch::Scratch::sweep_only(warnings);
+    }
+}
+
+impl Supervised {
+    /// Whether the run's worker ended by itself and reported a green run.
+    fn green(&self) -> bool {
+        matches!(self, Self::Ended(finished, ..)
+            if matches!(&finished.ended, Ended::Exited(status) if status.success()))
     }
 }
 

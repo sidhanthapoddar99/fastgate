@@ -31,12 +31,13 @@ pub use parts::{PartReport, StopReason, reused_part};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
 pub use steps::Prepared;
 
+use crate::case::Reported;
 use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
 use crate::verdict::{CaseStatus, Judged, TargetStatus};
-use crate::verdict_cache;
+use crate::verdict_cache::{self, Mark};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
@@ -732,23 +733,54 @@ fn launch(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| {
-        if !cache.is_some_and(|cache| cache.mark(t.name, mark)) {
+        let looked = cache.is_some_and(|cache| cache.mark(t.name, mark));
+        if !looked {
             (req.mark)(&[t.name], mark);
         }
+        looked
     };
     let since = Some(SystemTime::now());
-    mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
-    let leaf = start(req, t, stage, cache.as_deref_mut());
+    let looked = mark(cache.as_deref_mut(), Mark::Start);
+    let mut failing = false;
+    let progress = &mut *stage.progress;
+    let mut watched = |event: Event<'_>| {
+        if !looked && !failing && case_failed(&event) {
+            failing = true;
+            (req.mark)(&[t.name], Mark::Failing);
+        }
+        progress(event);
+    };
+    let mut stage = Stage {
+        serial: stage.serial,
+        watch: stage.watch,
+        done: stage.done,
+        progress: &mut watched,
+        phase: stage.phase,
+    };
+    let leaf = start(req, t, &mut stage, cache.as_deref_mut());
+    if looked {
+        stage.serial.settled(t.name);
+    }
     if ended_red(&leaf.report) {
-        mark(cache, verdict_cache::Mark::Red { since });
+        mark(cache, Mark::Red { since });
+    } else if !looked {
+        (req.mark)(&[t.name], Mark::Kept);
     }
     leaf
+}
+
+/// Whether `event` is the red result of a case, which no later event takes back.
+fn case_failed(event: &Event<'_>) -> bool {
+    let Event::Case(case) = event else {
+        return false;
+    };
+    matches!(case.result.reported, Reported::Failed | Reported::TimedOut)
 }
 
 /// Whether a target that was launched ended red: it did not end green, whatever the fault. Two ends
 /// say nothing of its tests: a filter that matched none of them, and a stop of the whole run. A
 /// failed case counts in both.
-fn ended_red(report: &TargetReport) -> bool {
+pub(crate) fn ended_red(report: &TargetReport) -> bool {
     let failed = |case: &Judged| case.status == CaseStatus::Failed;
     let green = report.status == TargetStatus::Passed;
     report.cases.iter().any(failed) || !(green || report.filter_missed || owned::stopping())

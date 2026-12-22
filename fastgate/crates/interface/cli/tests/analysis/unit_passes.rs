@@ -6,6 +6,8 @@ mod checker;
 mod first_look;
 mod keys;
 mod links;
+#[cfg(target_os = "linux")]
+mod lost;
 mod outside;
 mod search_path;
 mod told;
