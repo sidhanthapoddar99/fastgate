@@ -28,6 +28,8 @@ const FOLDER: &str = ".rust-build-turn";
 const TABLE: &str = "table.json";
 /// The lock is a file of its own and never replaced, so all who take it take the same one.
 const LOCK: &str = "lock";
+/// The first refusal's reason, written once and never replaced, so it is read without the lock.
+const REFUSED: &str = "refused";
 /// A table takes less than a hundred bytes for each worker.
 const MOST_BYTES: usize = 1 << 20;
 /// A change takes well under a millisecond. A lock that stays held this long never comes back.
@@ -228,11 +230,12 @@ impl Turns {
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.
     ///
-    /// It takes no lock, so a stop never waits for a writer: every write replaces the whole table,
-    /// so the read sees the old one or the new one, and a refusal is final, so one written after
-    /// the read is seen by the next look.
+    /// It takes no lock, so a look never waits for a writer. It reads the refusal's own file, which
+    /// is written once, before the table that refuses, and never replaced, so no writer renames it
+    /// under the read; a refusal written after the read is seen by the next look.
     pub fn refusal(&self) -> Result<Option<String>, String> {
-        Ok(self.read()?.refused().map(str::to_owned))
+        let bytes = self.folder.read_bounded(REFUSED, MOST_BYTES)?;
+        Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
     /// The coordinator's word on the worker of `member`, which ended: all its processes are gone,
@@ -257,6 +260,11 @@ impl Turns {
         let _lock = self.lock()?;
         let table = self.read()?;
         let (next, answer) = table.next(member, ask)?;
+        if table.refused().is_none()
+            && let Some(why) = next.refused()
+        {
+            self.folder.write_once(REFUSED, why.as_bytes())?;
+        }
         if next != table {
             self.write(&next)?;
         }

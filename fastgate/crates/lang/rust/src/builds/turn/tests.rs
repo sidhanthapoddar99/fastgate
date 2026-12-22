@@ -220,3 +220,29 @@ fn a_worker_that_kept_a_grant_waits_for_nothing_more() {
     assert_eq!(first.waits("a slot"), Err(kept), "it ends");
     assert_eq!(other.waits("a slot"), Ok(()), "another run goes on");
 }
+
+/// A refusal is read without the table's lock, so a stuck writer that holds it delays no look.
+#[test]
+fn a_refusal_is_read_while_a_writer_holds_the_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let run = Folder::claim(&dir.path().join("run")).expect("the run's folder");
+    let turns = Turns::open(
+        &run,
+        Allowance {
+            memory: 4 << 30,
+            most: None,
+        },
+    )
+    .expect("the table");
+    assert_eq!(turns.refusal(), Ok(None));
+    turns
+        .settle("a", Some("its processes were not shown gone"))
+        .unwrap();
+    let _writer = turns.lock().expect("the lock");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        turns.refusal(),
+        Ok(Some("its processes were not shown gone".into()))
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
