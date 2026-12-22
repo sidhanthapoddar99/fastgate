@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::{Duration, Instant};
 
+mod ancestry;
 mod tree;
 
 pub use tree::{presence, sweep};
@@ -167,7 +168,9 @@ pub fn signal_descendants_best_effort(
 ) -> (std::collections::BTreeSet<u32>, Option<String>) {
     let me = std::process::id();
     signal_candidates(candidates, me, |pid| {
-        signal_pinned(pid, sig, "cannot be signalled", |_| has_ancestor(pid, me))
+        signal_pinned(pid, sig, "cannot be signalled", |_| {
+            ancestry::has_ancestor(pid, me)
+        })
     })
 }
 
@@ -190,24 +193,6 @@ fn signal_candidates(
         }
     }
     (delivered, first_error)
-}
-
-fn has_ancestor(mut pid: u32, root: u32) -> Result<bool, String> {
-    let mut birth = u64::MAX;
-    let mut seen = std::collections::BTreeSet::new();
-    while seen.insert(pid)
-        && let Some(task) = task_of(pid)?
-    {
-        if task.started > birth || task.parent < 2 {
-            break;
-        }
-        if task.parent == root {
-            return Ok(true);
-        }
-        birth = task.started;
-        pid = task.parent;
-    }
-    Ok(false)
 }
 
 /// A live acknowledged command can still anchor its group after its launcher dies. If the

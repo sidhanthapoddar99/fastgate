@@ -13,6 +13,9 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = fastgate_lang_rust::runner::stand_in_for_rustdoc() {
         return code;
     }
+    if let Some(code) = fastgate_lang_rust::clippy::stand_in_for_cargo() {
+        return code;
+    }
     if let Some(code) = fastgate_lang_cmake::stand_in() {
         return code;
     }

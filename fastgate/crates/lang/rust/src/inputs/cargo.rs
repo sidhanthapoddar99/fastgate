@@ -21,6 +21,22 @@ pub(super) fn watch_from(
     Ok(home)
 }
 
+/// Whether a config that Cargo reads from `cwd` names `build.<key>`. One that cannot be read may.
+pub(crate) fn names_build(
+    cwd: &Path,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+    key: &str,
+) -> bool {
+    let mut named = false;
+    let read = Sources::default().collect(cwd, get, |_, config| {
+        named |= config
+            .get("build")
+            .is_some_and(|build| build.get(key).is_some());
+        Ok(())
+    });
+    named || read.is_err()
+}
+
 /// Cargo configs in merge order, alongside absent candidates watched for later creation.
 #[derive(Default)]
 pub(crate) struct Sources {

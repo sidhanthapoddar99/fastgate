@@ -43,6 +43,10 @@ pub(crate) struct Session {
     /// What `rustc -vV` answers and which wrappers stand before it. The caller sets it, because it
     /// can ask while the session begins.
     pub(crate) compiler: CompilerStamp,
+    /// The config that Clippy takes for each package, for a build by Clippy.
+    pub(crate) clippy_configs: crate::clippy::configs::Configs,
+    /// Whether a crate was built here without its config, so its findings say nothing.
+    pub(crate) without_config: bool,
     rustc_info_before: Option<RustcInfoSnap>,
     outputs: Outputs,
     first_party: FirstParty,

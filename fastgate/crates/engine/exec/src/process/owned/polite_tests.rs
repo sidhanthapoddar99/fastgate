@@ -208,7 +208,11 @@ fn stops(dir: &Path, script: &str, late: Duration) -> Duration {
 #[test]
 fn a_stop_asks_a_child_that_runs_beside_the_slice() {
     alone("a_stop_asks_a_child_that_runs_beside_the_slice", |dir| {
-        let script = "trap 'echo > asked; exit' TERM; sleep 30 & echo > ready; wait";
+        // The shell's child says it is ready itself, once it runs a program of its own: a signal
+        // that comes between its fork and that start goes to the trap it still has from its
+        // parent, and is lost.
+        let script = "trap 'echo > asked; exit' TERM; \
+                      sh -c 'echo > ready; exec sleep 30' & wait";
         let took = stops(dir, script, Duration::ZERO);
         assert!(dir.join("asked").exists(), "it was killed and never asked");
         assert!(took < Duration::from_secs(5), "took {took:?}");

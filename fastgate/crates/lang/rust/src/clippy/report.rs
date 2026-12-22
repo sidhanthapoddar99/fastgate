@@ -36,7 +36,13 @@ enum Record {
     CompilerMessage {
         message: Message,
     },
-    BuildScriptExecuted,
+    BuildScriptExecuted {
+        #[serde(default)]
+        package_id: String,
+        /// What the script sets for the compiler of its package.
+        #[serde(default)]
+        env: Vec<(String, String)>,
+    },
     BuildFinished {
         success: bool,
     },
@@ -75,10 +81,12 @@ struct Span {
     is_primary: bool,
 }
 
+/// What Clippy said of the packages in `selected`, when it lints those in `linted`.
 pub(crate) fn read(
     output: &str,
     place: Place<'_>,
     selected: &BTreeSet<String>,
+    linted: &BTreeSet<String>,
 ) -> Result<Clippy, String> {
     let mut artifacts = Vec::new();
     let mut findings = Vec::new();
@@ -112,7 +120,18 @@ pub(crate) fn read(
                 }
             }
             Record::CompilerMessage { message } => findings.extend(finding(message, place)?),
-            Record::BuildScriptExecuted => {}
+            Record::BuildScriptExecuted { package_id, env } => {
+                // Cargo tells this on every build, so also when the crate is fresh.
+                let chooses = |(name, _): (String, String)| {
+                    fastgate_base::env::fold_name(name) == crate::inputs::CLIPPY_CONF_DIR
+                };
+                if linted.contains(&package_id) && env.into_iter().any(chooses) {
+                    return Err(format!(
+                        "cannot tell which config Clippy takes for `{package_id}`, because its build \
+                         script sets CLIPPY_CONF_DIR; set it under `[env]` in Cargo's config instead"
+                    ));
+                }
+            }
             Record::BuildFinished { success } => {
                 if lines.next().is_some() {
                     return Err("Cargo output follows its build-finished record".into());
@@ -209,7 +228,7 @@ mod tests {
             r#"{"reason":"build-finished","success":true}"#,
         )
         .replace(r#""src_path":"/"#, &format!(r#""src_path":"{ROOT}"#));
-        let report = read(&output, place(), &selected()).expect("Cargo report");
+        let report = read(&output, place(), &selected(), &selected()).expect("Cargo report");
         assert!(report.success);
         assert_eq!(report.artifacts.len(), 2);
         assert_eq!(report.artifacts[0].source, "workspace/src/lib.rs");
@@ -231,7 +250,7 @@ mod tests {
 {"reason":"compiler-message","message":{"level":"error","code":null,"message":"could not find a native library","spans":[{"file_name":"<unknown>","line_start":1,"column_start":1,"is_primary":true}]}}
 {"reason":"compiler-message","message":{"level":"failure-note","code":null,"message":"For more information, try rustc --explain","spans":[]}}
 {"reason":"build-finished","success":false}"#;
-        let report = read(output, place(), &selected()).expect("Cargo report");
+        let report = read(output, place(), &selected(), &selected()).expect("Cargo report");
         assert!(!report.success);
         assert!(report.artifacts.is_empty());
         let [warning, error] = report.findings.as_slice() else {
@@ -259,9 +278,33 @@ mod tests {
             ),
         ] {
             assert!(
-                read(&output, place(), &selected()).is_err(),
+                read(&output, place(), &selected(), &selected()).is_err(),
                 "accepted {output:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_build_script_may_not_choose_the_config_of_a_checked_crate() {
+        let own = "path+file:///repo#example@0.1.0";
+        let run = |package: &str, name: &str| {
+            let script = serde_json::json!({
+                "reason": "build-script-executed",
+                "package_id": package,
+                "env": [["OTHER", "1"], [name, "/rules"]],
+            });
+            let done = r#"{"reason":"build-finished","success":true}"#;
+            read(
+                &format!("{script}\n{done}\n"),
+                place(),
+                &selected(),
+                &selected(),
+            )
+            .map(drop)
+        };
+        let why = run(own, "CLIPPY_CONF_DIR").unwrap_err();
+        assert!(why.contains("CLIPPY_CONF_DIR"), "{why}");
+        run(own, "ANOTHER").unwrap();
+        run("path+file:///repo#other@0.1.0", "CLIPPY_CONF_DIR").unwrap();
     }
 }

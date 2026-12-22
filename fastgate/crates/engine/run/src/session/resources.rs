@@ -299,7 +299,7 @@ pub(super) fn prepare(
         return Err("resource acquisition cancelled".into());
     }
     loaded.resource_shape(t.run)?;
-    let count = copies::launch_count(loaded, grant, t, t.case_width(req))?;
+    let count = copies::launch_count(loaded, grant, t, req)?;
     let until = Instant::now()
         .checked_add(t.run.timeout)
         .ok_or("resource deadline overflow")?;

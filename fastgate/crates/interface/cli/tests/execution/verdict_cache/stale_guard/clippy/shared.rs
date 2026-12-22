@@ -1,0 +1,403 @@
+//! Every Clippy unit of a workspace builds in one folder, the one of the workspace's tests when that
+//! suits, so what several builds need is compiled once. No finding may go missing for it, whichever
+//! build comes first and whoever started it.
+
+use super::{CLIPPY_CONFIG, clippy_workspace, commit_workspace, host_rustup_home};
+use super::{lints, run_native_json_with};
+use crate::common::{RUN_MEMORY, Sample};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MEMBERS: &str =
+    "[workspace]\nresolver = '3'\nmembers = ['macros', 'mathlib', 'leaf']\nexclude = ['outside']\n";
+/// A finding of Clippy alone, and one of the compiler, which a test build has too and lets pass.
+const FOUND: &str = "fn found(x: i32) -> i32 {\n    x + 0\n}\n";
+const MACROS: &str = "#[proc_macro]\npub fn three(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n    \"3\".parse().unwrap()\n}\n";
+const SCRIPT: &str = "fn main() {\n    let out = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());\n    std::fs::write(out.join(\"made.rs\"), \"pub const MADE: i32 = 4;\").unwrap();\n    println!(\"cargo::rerun-if-changed=build.rs\");\n}\n";
+/// Its feature, which only `leaf` turns on, holds a finding of its own.
+const MATHLIB: &str = "include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\npub fn sum() -> i32 {\n    MADE + outside::zero()\n}\n#[cfg(feature = \"extra\")]\npub fn extra(x: i32) -> i32 {\n    return x;\n}\n";
+const LEAF: &str = "pub fn check() -> i32 {\n    mathlib::sum() + macros::three!()\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(super::check(), 7);\n    }\n}\n";
+/// Every finding of the workspace, by its file.
+const ALL: [(&str, &str); 7] = [
+    ("macros/src/lib.rs", "clippy::identity_op"),
+    ("macros/src/lib.rs", "dead_code"),
+    ("mathlib/build.rs", "clippy::identity_op"),
+    ("mathlib/build.rs", "dead_code"),
+    ("mathlib/src/lib.rs", "clippy::identity_op"),
+    ("mathlib/src/lib.rs", "clippy::needless_return"),
+    ("mathlib/src/lib.rs", "dead_code"),
+];
+
+const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
+const COMMAND: &str =
+    "[target.unit]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
+const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
+
+/// A workspace with a proc macro, a crate with a build script and a feature, a crate that uses both
+/// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
+/// `units` holds the arguments of each Clippy unit.
+fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
+    let sample = clippy_workspace("", "");
+    let root = sample.dir.path();
+    let manifest = |name: &str, more: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}")
+    };
+    let source = |text: &str| match clean {
+        true => text.replace("    return x;\n", "    x\n"),
+        false => format!("{text}{FOUND}"),
+    };
+    let mathlib = "[features]\nextra = []\n[dependencies]\noutside = { path = '../outside' }\n";
+    let leaf = "[dependencies]\nmacros = { path = '../macros' }\nmathlib = { path = '../mathlib', features = ['extra'] }\n";
+    for (file, text) in [
+        ("Cargo.toml", MEMBERS.to_owned()),
+        (
+            "macros/Cargo.toml",
+            manifest("macros", "[lib]\nproc-macro = true\n"),
+        ),
+        ("macros/src/lib.rs", source(MACROS)),
+        ("mathlib/Cargo.toml", manifest("mathlib", mathlib)),
+        ("mathlib/build.rs", source(SCRIPT)),
+        ("mathlib/src/lib.rs", source(MATHLIB)),
+        ("leaf/Cargo.toml", manifest("leaf", leaf)),
+        ("leaf/src/lib.rs", LEAF.to_owned()),
+        ("outside/Cargo.toml", manifest("outside", "")),
+        (
+            "outside/src/lib.rs",
+            "pub fn zero() -> i32 {\n    0\n}\n".to_owned(),
+        ),
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let (before, _) = CLIPPY_CONFIG.split_once("[target.test]").unwrap();
+    let mut config = before
+        .replace(
+            "\"mathlib/**\"",
+            "\"clippy.toml\", \"macros/**\", \"outside/**\", \"mathlib/**\"",
+        )
+        .replace("1GiB", "8GiB")
+        + rust;
+    for (at, args) in units.iter().enumerate() {
+        config += &format!(
+            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
+        );
+    }
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    commit_workspace(root);
+    sample
+}
+
+/// Runs fastgate with room for a Rust case.
+fn run(sample: &Sample, args: &[&str]) -> (i32, Value) {
+    run_native_json_with(sample, args, &[RUN_MEMORY])
+}
+
+/// What a person types in the workspace.
+fn by_hand(sample: &Sample, args: &[&str]) {
+    let out = std::process::Command::new("cargo")
+        .args(args)
+        .env("RUSTUP_HOME", host_rustup_home())
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .current_dir(sample.dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The findings of one unit, by file and rule.
+fn found(unit: &Value) -> BTreeSet<(&str, &str)> {
+    let findings = unit["findings"].as_array().unwrap().iter();
+    let named = findings.filter_map(|one| Some((one["file"].as_str()?, one["rule"].as_str()?)));
+    named.collect()
+}
+
+fn of(files: &[&str]) -> BTreeSet<(&'static str, &'static str)> {
+    let wanted = |(file, _): &&(&str, &str)| files.iter().any(|name| file.starts_with(name));
+    ALL.iter().filter(wanted).copied().collect()
+}
+
+/// Every file below `dir` whose name starts with `name` and that ends with `end`.
+fn files(dir: &Path, name: &str, end: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (path, file) = (entry.path(), entry.file_name());
+        let file = file.to_string_lossy();
+        if entry.file_type().unwrap().is_dir() {
+            found.extend(files(&path, name, end));
+        } else if file.starts_with(name) && file.ends_with(end) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// How many times Clippy checked the crate outside the workspace, in the checkout and in the home.
+fn outside_checked(sample: &Sample) -> (usize, usize) {
+    let count = |dir: &Path| {
+        let all = files(dir, "liboutside-", ".rmeta");
+        let names: BTreeSet<_> = all.iter().filter_map(|path| path.file_name()).collect();
+        // A test build leaves the library beside its metadata, and a check has metadata alone.
+        let checked = |name: &&&std::ffi::OsStr| {
+            let library = Path::new(name).with_extension("rlib");
+            files(dir, &library.to_string_lossy(), ".rlib").is_empty()
+        };
+        names.iter().filter(checked).count()
+    };
+    (count(sample.dir.path()), count(sample.home.path()))
+}
+
+#[test]
+fn clippy_of_a_whole_workspace_builds_in_the_folder_of_its_tests() {
+    let sample = workspace(true, RUST, &[""]);
+    // In a cold checkout, Clippy makes the folder, and what it writes there is no input that moved.
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 0, "{doc}");
+    assert_eq!(outside_checked(&sample), (1, 0));
+    // An unchanged tree answers from its pass, so the build folder counts as no input.
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 0, "{doc}");
+    assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+}
+
+#[test]
+fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
+    for tests_first in [false, true] {
+        let sample = workspace(false, RUST, &[""]);
+        let tests = || {
+            let (rc, doc) = run(&sample, &TESTS);
+            assert_eq!(rc, 0, "tests first {tests_first}: {doc}");
+            assert!(doc["targets"][0]["stale_build_guard"].is_null(), "{doc}");
+        };
+        if tests_first {
+            tests();
+        }
+        // The second look finds everything built.
+        for _ in 0..2 {
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 1, "tests first {tests_first}: {doc}");
+            let unit = &doc["units"][0];
+            assert_eq!(found(unit), ALL.into(), "tests first {tests_first}: {doc}");
+            assert!(unit["stale_build_guard"].is_null(), "{doc}");
+            tests();
+        }
+        assert_eq!(outside_checked(&sample), (1, 0));
+    }
+}
+
+/// Clippy with `--no-deps` skips a crate that nobody asked for, and Cargo keeps that build.
+#[test]
+fn a_clippy_call_that_a_person_typed_hides_no_finding() {
+    let sample = workspace(false, RUST, &[""]);
+    by_hand(
+        &sample,
+        &["clippy", "--no-deps", "--all-targets", "-p", "leaf"],
+    );
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 1, "{doc}");
+    assert_eq!(found(&doc["units"][0]), ALL.into(), "{doc}");
+    assert_eq!(outside_checked(&sample), (1, 0));
+}
+
+#[test]
+fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() {
+    let [leaf, macros, mathlib] =
+        ["leaf", "macros", "mathlib"].map(|name| format!("\"--package={name}\""));
+    let mut own_mathlib = of(&["mathlib"]);
+    // Alone, `mathlib` has no `extra`.
+    own_mathlib.remove(&("mathlib/src/lib.rs", "clippy::needless_return"));
+    // The compiler warns about a dependency too. Clippy's own rules look only at what was asked for.
+    let mut of_dependencies: BTreeSet<_> = ALL.into();
+    of_dependencies.retain(|(_, rule)| *rule == "dead_code");
+    let expected = [of_dependencies, of(&["macros"]), own_mathlib, ALL.into()];
+    for (rust, places) in [(RUST, (1, 0)), (COMMAND, (0, 1))] {
+        let sample = workspace(false, rust, &[&leaf, &macros, &mathlib, ""]);
+        for _ in 0..2 {
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 1, "{doc}");
+            for (unit, expected) in doc["units"].as_array().unwrap().iter().zip(&expected) {
+                assert_eq!(&found(unit), expected, "{unit}");
+            }
+        }
+        assert_eq!(outside_checked(&sample), places, "{rust}");
+    }
+}
+
+#[test]
+fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
+    let at = |name: &str, dir: &str| {
+        RUST.replace("target.unit", &format!("target.{name}"))
+            + &format!("target-dir = \"{dir}\"\n")
+    };
+    let one = at("unit", "target/one");
+    let two = format!("{one}{}", at("other", "target/two"));
+    for (what, rust, ignored, wrapped, suits) in [
+        ("another folder", one.as_str(), "/target\n", false, true),
+        ("two folders", &two, "/target\n", false, false),
+        ("a folder that Git lists", RUST, "/other\n", false, false),
+        ("a wrapper of the compiler", RUST, "/target\n", true, false),
+    ] {
+        let sample = workspace(true, rust, &[""]);
+        let root = sample.dir.path();
+        fs::write(root.join(".gitignore"), format!("{ignored}/{what}\n")).unwrap();
+        if wrapped {
+            // Clippy never runs through the project's wrapper, so one that fails does no harm.
+            fs::create_dir(root.join(".cargo")).unwrap();
+            let config = "[build]\nrustc-wrapper = \"false\"\n";
+            fs::write(root.join(".cargo/config.toml"), config).unwrap();
+        }
+        crate::common::commit(root, "the setup of the case");
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, 0, "{what}: {}", doc["diagnostics"]);
+        assert_eq!(lints(&doc)[0].0, "passed", "{what}: {doc}");
+        let places = if suits { (1, 0) } else { (0, 1) };
+        assert_eq!(outside_checked(&sample), places, "{what}");
+        assert_eq!(root.join("target").exists(), suits, "{what}");
+    }
+}
+
+/// Clippy names a config that it read to Cargo, and never one that was not there yet.
+#[test]
+fn a_new_clippy_config_is_never_answered_by_an_older_build() {
+    for rust in [RUST, COMMAND] {
+        let sample = workspace(true, rust, &[""]);
+        let config = sample.dir.path().join("clippy.toml");
+        for strict in [false, true, false] {
+            if strict {
+                fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+            } else {
+                let _ = fs::remove_file(&config);
+            }
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, i32::from(strict), "{doc}");
+            let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+            assert_eq!(found(&doc["units"][0]).contains(&rule), strict, "{doc}");
+        }
+    }
+}
+
+/// A Clippy that starts Cargo in another way than fastgate knows is no evidence.
+#[test]
+fn the_stand_in_for_cargo_refuses_another_driver() {
+    let folder = tempfile::tempdir().unwrap();
+    let (link, driver) = (folder.path().join("link"), folder.path().join("driver"));
+    fastgate_base::fs::link::symlink(&driver, &link).unwrap();
+    for (word, given) in [("check", Some("/other")), ("build", None), ("check", None)] {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"));
+        command.arg(word).env("FASTGATE_CLIPPY_DRIVER", &link);
+        command.env_remove("RUSTC_WORKSPACE_WRAPPER");
+        if let Some(given) = given {
+            command.env("RUSTC_WORKSPACE_WRAPPER", given);
+        } else if word == "build" {
+            command.env("RUSTC_WORKSPACE_WRAPPER", &driver);
+        }
+        let out = command.output().unwrap();
+        assert!(!out.status.success(), "{word} {given:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            said.starts_with("error: this Clippy does not start Cargo"),
+            "{said}"
+        );
+    }
+}
+
+/// What a build script writes during the check is no source that moved, also when a finding is in it.
+#[test]
+fn a_finding_in_a_file_that_a_build_script_wrote_is_a_finding() {
+    let sample = workspace(true, RUST, &[""]);
+    let script = sample.dir.path().join("mathlib/build.rs");
+    for (more, rule) in [("fn left() {}", Some("dead_code")), ("fn left( {}", None)] {
+        let text = SCRIPT.replace("= 4;", &format!("= 4; {more}"));
+        fs::write(&script, text).unwrap();
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, 1, "{doc}");
+        let findings = doc["units"][0]["findings"].as_array().unwrap();
+        let there = findings.iter().any(|one| {
+            let file = one["file"].as_str().unwrap_or_default();
+            file.ends_with("/out/made.rs") && (rule.is_none() || one["rule"].as_str() == rule)
+        });
+        assert!(there, "{doc}");
+    }
+}
+
+/// Clippy tells Cargo nothing of a config that is not there, so what it builds while the config is
+/// away must not answer once the config is back, whether the file went or a folder above it.
+#[cfg(unix)]
+#[test]
+fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
+    for (folder, fallback) in [(false, false), (true, false), (true, true)] {
+        let sample = workspace(true, RUST, &[""]);
+        let root = sample.dir.path();
+        let aside = tempfile::tempdir().unwrap();
+        let (rules, held) = (aside.path().join("rules"), aside.path().join("held"));
+        fs::create_dir(&rules).unwrap();
+        let config = rules.join("clippy.toml");
+        fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+        let moved = if folder { &rules } else { &config };
+        // The variable that is there already wins over the one in Cargo's config.
+        if fallback {
+            fs::create_dir_all(root.join(".cargo")).unwrap();
+            fs::create_dir(aside.path().join("fallback")).unwrap();
+            let folder = aside.path().join("fallback");
+            let named = format!("[env]\nCLIPPY_CONF_DIR = {folder:?}\n");
+            fs::write(root.join(".cargo/config.toml"), named).unwrap();
+        }
+        // One crate is Clippy's to check, and the build script of the crate below it runs after
+        // fastgate chose the driver's path and before Clippy.
+        let away = format!(
+            "fn main() {{\n    std::fs::rename({moved:?}, {held:?}).unwrap();\n    let _ = std::fs::create_dir({rules:?});\n}}\n"
+        );
+        fs::write(root.join("outside/build.rs"), away).unwrap();
+        let members = MEMBERS.replace("'macros', 'mathlib', 'leaf'", "'mathlib'");
+        fs::write(root.join("Cargo.toml"), members).unwrap();
+        fs::remove_file(root.join("mathlib/build.rs")).unwrap();
+        let source = "pub fn sum(x: i32) -> i32 {\n    x + outside::zero()\n}\n";
+        fs::write(root.join("mathlib/src/lib.rs"), source).unwrap();
+        let env = [RUN_MEMORY, ("CLIPPY_CONF_DIR", rules.to_str().unwrap())];
+        let (rc, doc) = run_native_json_with(&sample, &LINT, &env);
+        assert_eq!(rc, 3, "{doc}");
+        if folder {
+            fs::remove_dir(&rules).unwrap();
+        }
+        fs::rename(&held, moved).unwrap();
+        for _ in 0..2 {
+            let (rc, doc) = run_native_json_with(&sample, &LINT, &env);
+            assert_eq!(rc, 1, "{folder} {fallback} {doc}");
+            let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+            assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
+        }
+    }
+}
+
+/// With `no-deps = false`, Clippy also lints the crates of the workspace below the one it is asked
+/// for, each with its own config.
+#[test]
+fn a_new_config_counts_for_a_crate_that_is_linted_as_a_dependency() {
+    let rust = format!("[rust]\nno-deps = false\n\n{COMMAND}");
+    let sample = workspace(true, &rust, &["\"--package=leaf\""]);
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 0, "{doc}");
+    let config = sample.dir.path().join("mathlib/clippy.toml");
+    fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 1, "{doc}");
+    let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+    assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
+    fs::remove_file(&config).unwrap();
+
+    let script = SCRIPT.replace(
+        "fn main() {\n",
+        "fn main() {\n    println!(\"cargo::rustc-env=CLIPPY_CONF_DIR=/\");\n",
+    );
+    fs::write(sample.dir.path().join("mathlib/build.rs"), script).unwrap();
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 3, "{doc}");
+}

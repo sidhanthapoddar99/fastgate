@@ -46,17 +46,10 @@ pub(super) fn environment(
 
 /// Whether a variable or a Cargo config names the rustdoc Cargo starts. One that cannot be read may.
 fn names_rustdoc(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
-    let mut named = [RUSTDOC, "CARGO_BUILD_RUSTDOC"]
+    [RUSTDOC, "CARGO_BUILD_RUSTDOC"]
         .iter()
-        .any(|name| get(name).is_some());
-    let mut configs = crate::inputs::cargo::Sources::default();
-    let read = configs.collect(cwd, &get, |_, config| {
-        named |= config
-            .get("build")
-            .is_some_and(|build| build.get("rustdoc").is_some());
-        Ok(())
-    });
-    named || read.is_err()
+        .any(|name| get(name).is_some())
+        || crate::inputs::cargo::names_build(cwd, &get, "rustdoc")
 }
 
 /// Runs this process as Cargo's rustdoc, when it is one.
@@ -84,21 +77,7 @@ pub(in crate::runner) fn dispatch() -> Option<ExitCode> {
         .env_remove(DOCTEST_PACKAGES_ENV)
         .env_remove(RUSTDOC)
         .envs(fastgate_base::env::ASK_ONLY);
-    let why = become_it(&mut rustdoc);
+    let why = crate::toolchain::become_it(&mut rustdoc);
     eprintln!("fastgate: rustdoc could not start: {why}");
     Some(ExitCode::FAILURE)
-}
-
-#[cfg(unix)]
-fn become_it(rustdoc: &mut Command) -> std::io::Error {
-    fastgate_base::launch::replace(rustdoc)
-}
-
-/// Windows cannot replace a running program, so rustdoc runs as a child and its code is passed on.
-#[cfg(not(unix))]
-fn become_it(rustdoc: &mut Command) -> std::io::Error {
-    match fastgate_base::launch::status(rustdoc) {
-        Ok(ended) => std::process::exit(ended.code().unwrap_or(1)),
-        Err(why) => why,
-    }
 }

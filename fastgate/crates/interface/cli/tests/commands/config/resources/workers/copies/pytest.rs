@@ -141,7 +141,10 @@ fn whole_pytest_reserves_memory_for_the_entire_batch_before_start() {
         limited.push((common::LIGHT_JOBS.0, "1024"));
         let (doc, out) = p.json(RUN, &limited);
         assert!(
-            !out.status.success() && doc.to_string().contains("3 copies require"),
+            !out.status.success()
+                && doc
+                    .to_string()
+                    .contains("3 processes must run at once, and the run's memory funds 1"),
             "{doc}"
         );
         assert!(!root.join("events").exists());
