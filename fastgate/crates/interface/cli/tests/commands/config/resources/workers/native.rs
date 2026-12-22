@@ -227,5 +227,6 @@ fn individual_cases_reject_a_batch_before_any_resource_starts() {
 
 mod deadline;
 mod lifecycle;
+mod pool;
 
 mod shared_server;

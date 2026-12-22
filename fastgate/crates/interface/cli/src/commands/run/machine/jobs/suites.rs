@@ -115,6 +115,14 @@ impl Suites {
     }
 }
 
+/// The slots a suite holds on `threads` threads: one for each, but no more than a pool of `planned`
+/// processes has workers, because its controller only waits for them.
+pub(super) fn slots(threads: u32, planned: Option<u32>) -> u32 {
+    planned
+        .map_or(threads, |count| threads.min(count.saturating_sub(1)))
+        .max(1)
+}
+
 /// How many processes a suite starts on `threads` threads. A batch of a range has its count,
 /// `planned`, in the run's plan, and a `fixed` batch counts its controller among its threads.
 /// Workers a database broker serves have a `controller` beside them, one worker too. Any other
@@ -163,6 +171,23 @@ mod tests {
             assert_eq!(
                 counted, processes,
                 "{threads} {planned:?} {fixed} {controller}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pool_holds_a_slot_for_each_worker_that_memory_funds() {
+        for (threads, planned, slots) in [
+            (4, None, 4),
+            (4, Some(3), 2),
+            (4, Some(5), 4),
+            (2, Some(5), 2),
+            (4, Some(1), 1),
+        ] {
+            assert_eq!(
+                super::slots(threads, planned),
+                slots,
+                "{threads} {planned:?}"
             );
         }
     }

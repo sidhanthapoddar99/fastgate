@@ -74,6 +74,9 @@ pub(crate) struct DatabaseWork {
     /// The complete private batches funded by the root grant, by test leaf.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub copies: std::collections::BTreeMap<String, u32>,
+    /// The most workers that the memory funds in a pool whose databases the run serves.
+    #[serde(default)]
+    pub served: u32,
     pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,

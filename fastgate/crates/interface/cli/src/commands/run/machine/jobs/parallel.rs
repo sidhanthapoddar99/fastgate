@@ -635,29 +635,40 @@ impl Driver<'_, '_> {
         Ok(runs)
     }
 
-    /// The slots the leaf `id` holds while it runs on `threads` threads: none for a Rust target,
-    /// and for a pool whose workers each get a copy the workers the run's memory funds.
+    /// The slots the leaf `id` holds while it runs on `threads` threads: none for a Rust target.
     fn slots(&self, id: &JobId, threads: u32) -> u32 {
         let name = id.run_name();
         if self.is_rust(id) {
             return 0;
         }
-        let workers = self.planned(name).map(|count| count.saturating_sub(1));
-        workers
-            .map_or(threads, |workers| threads.min(workers))
-            .max(1)
+        super::suites::slots(threads, self.planned(name, threads))
     }
 
-    /// The processes of the pool `name`, its controller included, when the run planned them.
-    fn planned(&self, name: &str) -> Option<u32> {
-        let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
-        plan.and_then(|work| work.copies.get(name)).copied()
+    fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
+        self.ctx.run_worker.as_ref().and_then(|p| p.databases())
+    }
+
+    /// The copies of the pool `name`, its controller's included, when the run planned them.
+    fn copies(&self, name: &str) -> Option<u32> {
+        self.databases()?.copies.get(name).copied()
+    }
+
+    /// The processes of the pool `name` on `threads` threads, its controller included, as far as
+    /// the run's memory funds them: one for each copy, or the workers the run serves databases to.
+    fn planned(&self, name: &str, threads: u32) -> Option<u32> {
+        let kind = &self.work.loaded.config.runs[name].kind;
+        let served = || {
+            kind.suite().filter(|suite| suite.runs_controller())?;
+            let most = self.databases()?.served;
+            (most > 0).then(|| threads.min(most) + 1)
+        };
+        self.copies(name).or_else(served)
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
     fn processes(&self, name: &str, threads: u32) -> u32 {
         let loaded = self.work.loaded;
-        let planned = self.planned(name);
+        let planned = self.planned(name, threads);
         let run = &loaded.config.runs[name];
         let fixed = loaded.copy_width(run) > 1;
         let controller = run
@@ -706,7 +717,7 @@ impl Driver<'_, '_> {
                 id.clone(),
                 kind,
                 order::service_share(self.work.loaded, &batch.times, id),
-                self.planned(name).map_or_else(
+                self.copies(name).map_or_else(
                     || self.work.loaded.copy_width(&config.runs[name]),
                     |count| count - 1,
                 ),

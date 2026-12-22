@@ -330,6 +330,7 @@ pub(in crate::commands) fn reserve(
         runner: pool.runner,
         protected: split.protected,
         copies: split.copies,
+        served: split.broker_workers,
         filter: filter.cloned(),
         targets: selection.to_vec(),
         checkers,
