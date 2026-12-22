@@ -211,11 +211,14 @@ impl Driver<'_, '_> {
     /// stopped it, or the run's table refused further work. A table that cannot be read refuses
     /// too, because memory it may hold for live processes is not known.
     fn refuses_start(&self, job: &TargetJob, abort: &AtomicBool, table: Option<&Turns>) -> bool {
-        let stop = fastgate_base::sync::lock(&self.stop);
-        self.interrupt.requested()
-            || abort.load(Ordering::Acquire)
-            || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
-            || table.is_some_and(|table| !matches!(table.refusal(), Ok(None)))
+        let stopped = || {
+            let stop = fastgate_base::sync::lock(&self.stop);
+            self.interrupt.requested()
+                || abort.load(Ordering::Acquire)
+                || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
+        };
+        // The table is read with the stop's lock released, so a stop never waits for the read.
+        stopped() || table.is_some_and(|table| !matches!(table.refusal(), Ok(None))) || stopped()
     }
 
     /// Sends the lock probe of a command leaf's worker, born at `birth` as `pid`.

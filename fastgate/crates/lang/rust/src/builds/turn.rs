@@ -227,8 +227,11 @@ impl Turns {
     }
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.
+    ///
+    /// It takes no lock, so a stop never waits for a writer: every write replaces the whole table,
+    /// so the read sees the old one or the new one, and a refusal is final, so one written after
+    /// the read is seen by the next look.
     pub fn refusal(&self) -> Result<Option<String>, String> {
-        let _lock = self.lock()?;
         Ok(self.read()?.refused().map(str::to_owned))
     }
 
