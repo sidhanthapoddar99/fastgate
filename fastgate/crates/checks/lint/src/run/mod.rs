@@ -68,8 +68,6 @@ pub struct Control<'a> {
     pub report_budget: Option<&'a ReportBudget>,
     /// The words in front of the unit's tool, such as those that lower its priority.
     pub front: &'a [String],
-    /// Keep the inherited mask when siblings have no coordinated CPU placement.
-    pub inherit_affinity: bool,
     /// The files that every call of the running unit's tool starts, found once with its inputs.
     pub bound: Option<Bound<'a>>,
     /// The invoking command's pre-launch evidence, held through publication.

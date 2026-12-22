@@ -2,6 +2,8 @@
 
 use super::{ALL, Project};
 use crate::common::{conforms, document, stdout};
+use std::ffi::OsStr;
+use std::path::Path;
 
 #[test]
 fn why_explains_a_unit_of_the_lint_and_typecheck_rungs() {
@@ -28,7 +30,45 @@ fn a_gate_says_why_a_unit_ran() {
     project.write("app/a.py", "a = 3\n");
     project.write("app/b.py", "b = 3\n");
     let text = stdout(&project.run(&["gate", "--all"]));
-    let line = "  py, ty ran: there is no matching verified pass";
+    let line = "  py, ty ran: there is no matching verified pass (changed: files). ";
     assert!(text.contains(line), "{text}");
     assert!(text.contains("  ts reused from "), "{text}");
+}
+
+/// The first gate in a new worktree runs every unit when the shell there has another `PATH`, and
+/// one line says so for all of them.
+#[test]
+fn a_first_gate_in_a_worktree_names_what_differs_from_another_one() {
+    let project = Project::new();
+    let places = tempfile::tempdir().unwrap();
+    let places = fastgate_base::path::canonical(places.path()).unwrap();
+    let [one, two, tools] = ["one", "two", "tools"].map(|name| places.join(name));
+    project.worktree(&one);
+    project.worktree(&two);
+    std::fs::create_dir(&tools).unwrap();
+    std::fs::write(tools.join("note"), "").unwrap();
+    let host = std::env::var_os("PATH").unwrap();
+    let longer = std::env::split_paths(&host).chain([tools]);
+    let longer = std::env::join_paths(longer).unwrap();
+    let ran = |place: &Path, search: &OsStr, args: &[&str]| {
+        let mut command = project.sample.kept_command();
+        command.current_dir(place).env("PATH", search).args(args);
+        stdout(&command.output().unwrap())
+    };
+    let alone = "there is no matching verified pass (no earlier run of it is recorded in this \
+                 checkout";
+    let text = ran(&one, &host, &["gate", "--all"]);
+    let line = format!("  py, ts, ty ran: {alone}). ");
+    assert!(text.contains(&line), "{text}");
+    let text = ran(&two, &longer, &["gate", "--all"]);
+    let differs = format!(
+        "{alone}, and the last run in `{}` differs in ",
+        one.display()
+    );
+    assert!(text.contains(&format!("ran: {differs}")), "{text}");
+    for unit in ALL {
+        let text = ran(&two, &longer, &["why", unit]);
+        assert!(text.contains(&format!("cache: {differs}")), "{text}");
+        assert!(text.contains("the environment variable PATH). "), "{text}");
+    }
 }

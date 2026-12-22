@@ -362,6 +362,7 @@ mod tests {
                 preparation: None,
                 ignored_pass: None,
                 changed_environment: Default::default(),
+                compared_with: None,
                 origin: Some("run-1".into()),
                 unwatched: Vec::new(),
                 protected_unwatched: 0,

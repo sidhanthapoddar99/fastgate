@@ -3,7 +3,6 @@
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!("fastgate runs on Linux, macOS and Windows");
 
-pub mod affinity;
 pub mod capabilities;
 pub mod disk;
 pub mod isolation;
