@@ -440,25 +440,15 @@ impl Whole {
         changed.take(limit).collect()
     }
 
-    /// Whether a file of the key, or an ignored one it counts, was written at or after `since`.
+    /// Whether a file of the key, or an ignored one it counts, was written at or after `since`, or
+    /// any name came to the checkout or went from it. The key holds only files that are there now,
+    /// and one that is gone can have counted by its name, behind a link or as a tool's config.
     pub(super) fn written_since(&self, since: (i64, i64)) -> bool {
-        let written = self.kept.files.written_since(moment(since));
-        written
-            .iter()
-            .any(|path| self.opens(path) || self.misses(path))
-            || self.ignored_since(since, |_| true).is_some()
-    }
-
-    /// Whether the target's scope counts the file at `path`, which is gone. The key holds only files
-    /// that are there, so it cannot say.
-    fn misses(&self, path: &Path) -> bool {
         let files = &self.kept.files;
-        let tracking = path.to_str().map(|name| files.tracking(name));
-        let scope = self.parent_scope.as_ref().zip(tracking);
-        files
-            .file(path)
-            .is_none_or(|file| file.kind == Kind::Absent)
-            && scope.is_some_and(|(scope, tracking)| scope.needs(path, tracking))
+        let written = files.written_since(moment(since));
+        written.iter().any(|path| self.opens(path))
+            || self.ignored_since(since, |_| true).is_some()
+            || files.renamed_since(moment(since))
     }
 }
 

@@ -216,3 +216,38 @@ fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
         project.settled("ts", "it lost its program and failed");
     }
 }
+
+/// The key of a check holds the name of every file in the checkout, and the content of its configs.
+/// So a failure over one set of files says nothing of the set that is there when it ends.
+#[test]
+fn a_check_that_fails_while_a_name_comes_or_goes_ends_its_pass() {
+    let project = Project::new();
+    let base = "{\"compilerOptions\":{}}\n";
+    project.write("web/tsconfig.json", "{\"extends\":\"../out/base.json\"}\n");
+    project.write("out/base.json", base);
+    project.write(".git/aside/sub/input.md", "one\n");
+    project.settled("ts", "the first check");
+    for (during, name, text) in [
+        ("rm ../notes.md\n", "notes.md", Some("one\n")),
+        ("echo new > ../extra.md\n", "extra.md", None),
+        // The file in the folder keeps the times it had elsewhere.
+        ("mv ../.git/aside ../aside\n", "aside", None),
+        // Git ignores this one, and the check reads it as a config.
+        ("rm ../out/base.json\n", "out/base.json", Some(base)),
+    ] {
+        project.write(".git/fail", "");
+        project.write(".git/during", during);
+        let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
+        assert_ne!(exit, 0, "{during}: {doc}");
+        project.write(".git/during", "true\n");
+        fs::remove_file(project.root().join(".git/fail")).expect("removed");
+        match text {
+            Some(text) => project.write(name, text),
+            None => {
+                let away = project.root().join(format!(".git/away-{name}"));
+                fs::rename(project.root().join(name), &away).expect("the check made it");
+            }
+        }
+        project.settled("ts", during);
+    }
+}

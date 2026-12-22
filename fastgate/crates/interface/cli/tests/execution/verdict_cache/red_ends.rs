@@ -14,6 +14,7 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
                     if [ -e 'GIT/slow' ]; then sleep 60; fi\n\
                     if [ -e 'GIT/writes' ]; then echo x > data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/deletes' ]; then rm data/input.txt; exit 1; fi\n\
+                    if [ -e 'GIT/reaches' ]; then rm data/beside/value.txt; exit 1; fi\n\
                     [ ! -e 'GIT/fail' ]\n";
 
 /// A run that checks the stored pass, and one that looks for none.
@@ -124,6 +125,25 @@ fn a_failure_that_deletes_a_tracked_file_ends_the_pass_that_knew_it() {
     // The checkout itself made the file and its folder just now, which a file's time can lag.
     std::thread::sleep(std::time::Duration::from_millis(100));
     run_at(&project, &tree, &["--no-cache", "t"], (&["deletes"], 1));
+    project.fresh_once("the test failed over this file and deleted it");
+}
+
+/// The file lies in another boundary, and the target reaches it through a link alone.
+#[cfg(unix)]
+#[test]
+fn a_failure_that_deletes_a_file_behind_a_link_ends_the_pass_that_knew_it() {
+    let project = project(
+        "[boundary.code]\npaths = ['note', 'data/**']\n[boundary.beside]\npaths = ['beside/**']\n\
+         [target.t]\nboundary = 'code'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
+    );
+    for name in ["value.txt", "other.txt"] {
+        project.write(&format!("beside/{name}"), "one");
+    }
+    std::os::unix::fs::symlink("../beside", project.root().join("data/beside")).expect("a link");
+    commit(project.root(), "a link to another boundary");
+    project.fresh_once("the first run");
+    run(&project, &["--no-cache", "t"], &["reaches"], 1);
+    project.write("beside/value.txt", "one");
     project.fresh_once("the test failed over this file and deleted it");
 }
 

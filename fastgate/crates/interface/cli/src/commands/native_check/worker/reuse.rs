@@ -205,9 +205,20 @@ impl<'a> Ground<'a> {
             return;
         };
         if let Some(mut verdicts) = ground.verdicts() {
+            // Its key would leave out a config that stood when the check began and is gone.
+            let before = observed.baseline();
+            let gone = |file: &String| {
+                before.identities.has_file(file) && !loaded.root.join(file).exists()
+            };
+            let loses = |name: &str| {
+                before
+                    .configs
+                    .get(name)
+                    .is_some_and(|all| all.iter().any(gone))
+            };
             let names = whole.iter().map(|job| job.unit.name.clone());
             let (keyed, unkeyed): (Vec<_>, _) =
-                names.partition(|name| ground.checks.contains_key(name));
+                names.partition(|name| ground.checks.contains_key(name) && !loses(name));
             let asked = keyed
                 .into_iter()
                 .map(|name| (name, ground.environment.clone(), Vec::new()));

@@ -8,7 +8,7 @@ use super::stamp::{self, Stamp};
 use super::{Files, STALE, store};
 use crate::Unkeyable;
 use crate::declared::Scopes;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -175,10 +175,49 @@ impl Files {
     }
 
     /// The files that were written at or after `when`, with whatever content. The index can be
-    /// older than an edit from before `when`, so it cannot say that a file is as it was then. A
-    /// file that is gone is named only when Git tracks it or the index knew it.
+    /// older than an edit from before `when`, so it cannot say that a file is as it was then.
     pub fn written_since(&self, when: SystemTime) -> Vec<PathBuf> {
-        self.since(when, |_, _| true)
+        let after = stamp::time(when);
+        self.those(|_, seen| seen.newest() >= Some(after))
+    }
+
+    /// Whether a name came to the files that Git lists, or went from them, at or after `when`.
+    pub fn renamed_since(&self, when: SystemTime) -> bool {
+        let after = stamp::time(when);
+        let mut folders = HashMap::new();
+        // A folder that is gone lost its names.
+        let mut moved = |folder: &Path| {
+            let asked = folders.entry(folder.to_owned());
+            *asked.or_insert_with(|| {
+                let now = Stamp::at(&self.root.join(folder)).ok().flatten();
+                now.is_none_or(|(_, stamp)| stamp.newest() >= after)
+            })
+        };
+        // An index that was written later can hold the new name already.
+        let before = self.kept.as_ref().filter(|kept| kept.written <= when);
+        let stood = |name: &str| {
+            let table = before.map(|kept| &kept.table);
+            let at = table.and_then(|table| Some(table.seen[table.position(name)?]));
+            at.is_some_and(|seen| seen.is_none_or(|seen| seen.kind != Kind::Absent))
+        };
+        let known = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
+        let unlisted = known.filter(|name| self.table.position(name).is_none());
+        let unlisted = unlisted.map(|name| (name.as_str(), None));
+        self.table.rows().chain(unlisted).any(|(name, seen)| {
+            let mut lost = || Path::new(name).parent().is_some_and(&mut moved);
+            let there = match seen {
+                Some(seen) => seen.kind != Kind::Absent,
+                // The look did not read it, so only the disk can say.
+                None => !lost() || self.root.join(name).symlink_metadata().is_ok(),
+            };
+            if !there {
+                return lost();
+            }
+            // A file keeps its times when a folder above it is moved to here.
+            !stood(name)
+                && (seen.is_some_and(|seen| seen.newest() >= Some(after))
+                    || Path::new(name).ancestors().skip(1).any(&mut moved))
+        })
     }
 
     fn since(&self, when: SystemTime, counts: impl Fn(&str, &Seen) -> bool) -> Vec<PathBuf> {
@@ -196,14 +235,10 @@ impl Files {
             let folder = folder.and_then(Result::ok).flatten();
             folder.is_none_or(|(_, stamp)| stamp.newest() >= after)
         };
-        // Git still lists a tracked file that is gone, also when no index knew it.
-        let listed = self.table.rows().map(|(path, _)| path);
-        let known = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
-        let gone = listed.chain(known.map(String::as_str));
+        let gone = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
         let gone = gone.filter(|path| !there(path) && lost(path));
         changed.extend(gone.map(PathBuf::from));
         changed.sort_unstable();
-        changed.dedup();
         changed
     }
 
