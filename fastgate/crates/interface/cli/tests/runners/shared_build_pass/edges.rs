@@ -44,15 +44,13 @@ fn reads_data() {{
     }
     let a = root.join("target/.fastgate-started-leaf");
     let b = root.join("target/.fastgate-started-leaf2");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while (!a.exists() || !b.exists()) && std::time::Instant::now() < deadline {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !a.exists() || !b.exists() {
+        assert!(std::time::Instant::now() < deadline, "no case started beside the build");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    if a.exists() && b.exists() {
-        std::fs::write(root.join("mathlib/data.txt"), "bad\n").unwrap();
-        let _ = std::fs::create_dir_all(once.parent().unwrap());
-        std::fs::write(&once, "1").unwrap();
-    }
+    std::fs::write(root.join("mathlib/data.txt"), "bad\n").unwrap();
+    std::fs::write(&once, "1").unwrap();
 }
 "#;
     let checkout = Checkout::new(&config, &crates, |root| {

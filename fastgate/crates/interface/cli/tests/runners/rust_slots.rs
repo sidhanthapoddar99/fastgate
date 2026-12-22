@@ -2,7 +2,7 @@
 //! is free for every Rust target of the run that still runs or starts later, whatever the order,
 //! and the run never uses more slots than its share has threads.
 
-use super::rust_pool::{log, workspace};
+use super::rust_pool::{builds_until, log, step_until, workspace};
 use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
@@ -176,11 +176,15 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
     let (child, _runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
     // `first` makes this file as it leaves the pool, and lends nothing from then on.
     let deadline = Instant::now() + Duration::from_secs(100);
-    while find(sample.home.path(), ".left").is_none() && Instant::now() < deadline {
+    let left = || find(sample.home.path(), ".left").is_some();
+    while !left() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+    let left = left();
+    // The run ends before the test judges, because `late` waits for this file without a bound.
     write(root, "go", "");
     let (doc, exit) = judged(child);
+    assert!(left, "`first` never left the pool: {doc}");
     assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "late")));
     assert_eq!(target(&doc, "late")["cases"]["passed"], 4, "{doc}");
 }
@@ -229,8 +233,9 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
 }
 
 /// `first`'s worker is killed while `later` runs a case. Once its processes are gone, its three
-/// threads are `later`'s, whose first four cases need the whole share at once. `later` builds until
-/// `first` runs a case on each of them, so none of `later`'s cases starts on one before.
+/// threads are `later`'s, whose first four cases need the whole share at once. `later` starts once
+/// `first` runs a case on each of them, so none of `later`'s cases starts on one before, and those
+/// cases end only with their worker.
 ///
 /// `first`'s three cases run beside `later`'s build at its full width of four compiler jobs, so the
 /// run asks for that memory from its start, 4 × 2 GiB and 3 × 1.5 GiB, and waits for it rather
@@ -263,25 +268,14 @@ fn kills_its_worker() {
 #[test] fn c() { runs("c"); std::thread::sleep(std::time::Duration::from_secs(60)); }
 "#;
     let later = filling(8);
-    let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
-         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\ntarget-dir = 'target-later'\n",
-        &[("first", first), ("later", later.as_str())],
+    let config = format!(
+        "[share]\ncpu = '4'\n{}\
+         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nthreads = 3\n\
+         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
+         target-dir = 'target-later'\nneeds = ['running']\n",
+        step_until("running", &["runs-a", "runs-b", "runs-c"]),
     );
-    write(
-        sample.dir.path(),
-        "later/build.rs",
-        r#"fn main() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let runs = || ["a", "b", "c"].iter().all(|case| root.join(format!("runs-{case}")).exists());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !runs() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#,
-    );
+    let sample = workspace(&config, &[("first", first), ("later", later.as_str())]);
     let room = ("FG_TEST_COLD_MEMORY_MIB", "12800");
     let (doc, exit) = run_with(&sample, &["first", "later"], &[room]);
     let memory = doc["admission"]["memory_bytes"].as_u64();
@@ -469,19 +463,6 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("atail"), "setup", "{doc}");
     assert_eq!(started("borrower"), "setup", "{doc}");
     assert_eq!(started("third"), "threads", "{doc}");
-}
-
-/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
-/// the workspace has every file of `files`, which cases of the run write.
-fn builds_until(root: &Path, package: &str, files: &[&str]) {
-    let script = format!(
-        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
-         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
-         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ return; }}\n        \
-         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
-         panic!(\"the cases it waits for never started\");\n}}\n"
-    );
-    write(root, &format!("{package}/build.rs"), &script);
 }
 
 /// A Rust target with a build folder of its own, whose build runs `jobs` compiler jobs, so the run's

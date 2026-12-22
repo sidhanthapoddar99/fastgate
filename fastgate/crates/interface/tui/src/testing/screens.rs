@@ -45,35 +45,40 @@ pub(crate) fn committed(file: &str, screens: &[(String, String)]) {
     );
 }
 
-/// Draws what these keys show, at every size and in the nine themes, with 24-bit colour, with 256
+/// [`fits_in`] each of the nine themes.
+pub(crate) fn fits(doc: &Status, keys: &str) {
+    for scheme in Scheme::ALL {
+        fits_in(scheme, doc, keys);
+    }
+}
+
+/// Draws what these keys show, at every size in the theme `scheme`, with 24-bit colour, with 256
 /// colours and with none. It fails when drawing panics, when a page gives more than it has room
 /// for, when a word is too faint to read, or when nothing says that the parts are unknown.
-pub(crate) fn fits(doc: &Status, keys: &str) {
+pub(crate) fn fits_in(scheme: Scheme, doc: &Status, keys: &str) {
     let unread = matches!(doc.queue, Part::Unknown { .. })
         && matches!(doc.commands, Some(Part::Unknown { .. }));
-    for scheme in Scheme::ALL {
-        let themes = [
-            Theme::exact(scheme),
-            Theme::table(scheme),
-            Theme::plain(scheme),
-        ];
-        for theme in themes {
-            for (width, height) in SIZES {
-                let mut stage = Stage::new(doc.clone()).theme(theme);
-                // The keys meet the size they are pressed at.
-                stage.styled(width, height);
-                stage.press(keys);
-                let at = format!("{keys} at {width} by {height} in {}", scheme.name());
-                let buffer = stage.styled(width, height);
-                readable(&buffer, &theme, &at);
-                room(&mut stage, &at);
-                if unread && scheme == Scheme::Violet {
-                    let text = stage.screen(width, height);
-                    let said = ["unknown", "the store is locked"]
-                        .iter()
-                        .any(|w| text.contains(w));
-                    assert!(said, "{at}: nothing says that it is unknown\n{text}");
-                }
+    let themes = [
+        Theme::exact(scheme),
+        Theme::table(scheme),
+        Theme::plain(scheme),
+    ];
+    for theme in themes {
+        for (width, height) in SIZES {
+            let mut stage = Stage::new(doc.clone()).theme(theme);
+            // The keys meet the size they are pressed at.
+            stage.styled(width, height);
+            stage.press(keys);
+            let at = format!("{keys} at {width} by {height} in {}", scheme.name());
+            let buffer = stage.styled(width, height);
+            readable(&buffer, &theme, &at);
+            room(&mut stage, &at);
+            if unread && scheme == Scheme::Violet {
+                let text = stage.screen(width, height);
+                let said = ["unknown", "the store is locked"]
+                    .iter()
+                    .any(|w| text.contains(w));
+                assert!(said, "{at}: nothing says that it is unknown\n{text}");
             }
         }
     }
