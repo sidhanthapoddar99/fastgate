@@ -2,7 +2,8 @@
 //! seconds: the one-minute load average lags, and a reserve read from it can be overcommitted for
 //! a minute. So every admission of a run that has no parent reads `/proc/stat` and each running
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
-//! a stored reading without ever sleeping for a fixed window.
+//! a stored reading. It waits for a short window only when no stored reading serves and the guess it
+//! would use instead cuts the grant.
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
@@ -90,6 +91,13 @@ impl Store {
         let busy = measure(&mut ring)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
+    }
+
+    /// Drops every reading, because a lease has ended. No later look names it, so what it used since
+    /// an older reading would count as work outside fastgate, and the next run would start on too
+    /// few threads for its whole life.
+    pub(super) fn forget_cpu(&self) -> fastgate_diag::Result<()> {
+        super::entries::remove(&self.root.join(FILE))
     }
 
     /// The ring's bytes, read without following a link or blocking, and bounded. A file that
@@ -329,10 +337,13 @@ fn measure_from(
     wait: impl FnOnce(std::time::Duration),
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
     let (now, running) = read(leases)?;
-    if !holds_fresh(ring, now.boot_ms) && load_would_lower(&now, load1, running, leases) {
+    let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
+    if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
         // The load average trails the machine by a minute, so it still carries a run that just
-        // ended. Measure a short window instead of letting it cut the grant. A quiet machine,
-        // or a ring with a fresh reading, is admitted at once.
+        // ended, and a platform without a runnable count gives half its threads. Measure a short
+        // window instead of letting such a guess cut the grant for the run's whole life. A quiet
+        // machine, or a ring with a reading to measure from, is admitted at once.
+        ring.readings.retain(|r| is_base(r, now.boot_ms, running));
         keep(ring, now);
         wait(std::time::Duration::from_millis(EVERY_MS));
         let (later, running) = read(leases)?;
@@ -393,21 +404,24 @@ fn measure_with(
     busy
 }
 
-/// Whether the ring holds a reading from the last `KEEP_MS`. One younger than `MIN_MS` was just
-/// taken by another look, which waited for its own window if it needed one.
-fn holds_fresh(ring: &Ring, boot_ms: u64) -> bool {
-    ring.readings.iter().any(|r| {
-        boot_ms
-            .checked_sub(r.boot_ms)
-            .is_some_and(|age| age <= KEEP_MS)
-    })
+/// Whether a reading of this age can be measured against. Without a count of running threads, a
+/// long window can hide a recent burst, so there it must be short.
+fn is_base(r: &Reading, boot_ms: u64, running: Option<u32>) -> bool {
+    let oldest = running.map_or(2 * WINDOW_MS, |_| KEEP_MS);
+    boot_ms
+        .checked_sub(r.boot_ms)
+        .is_some_and(|age| age <= oldest)
 }
 
-/// Whether the load fallback would count work outside fastgate, and so lower a grant. Only the
-/// load and the runnable count say so here: the bounded grant of a platform without that count
-/// is a rule, not a reading, and no window is waited for it.
-fn load_would_lower(now: &Reading, load1: f64, running: Option<u32>, leases: &[Live]) -> bool {
-    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, None);
+/// Whether the fallback without a reading would count work outside fastgate, and so lower a grant.
+fn guess_would_lower(
+    now: &Reading,
+    load1: f64,
+    running: Option<u32>,
+    leases: &[Live],
+    unmeasured_cap: Option<(u32, u32)>,
+) -> bool {
+    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, unmeasured_cap);
     outside >= 0.5
 }
 

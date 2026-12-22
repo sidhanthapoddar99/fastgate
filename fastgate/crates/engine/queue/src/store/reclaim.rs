@@ -111,6 +111,14 @@ impl Store {
                 continue;
             };
             let witness = self.pend_launch(path)?;
+            // A child's CPU stays in its parent's count, and a service that holds no threads was
+            // never counted as a lease, so neither spoils a reading when it ends.
+            let uncounted = |lease: fastgate_schedule::model::Lease| {
+                lease.ticket.parent.is_some() || lease.grant.threads == 0
+            };
+            if !self.read_lease(path).ok().flatten().is_some_and(uncounted) {
+                self.forget_cpu()?;
+            }
             // Unavailable broker evidence must keep its objects, without stranding queue room.
             let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
