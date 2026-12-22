@@ -1,8 +1,13 @@
 //! Serialize memory retirements under admission. Work that survived the last retirement only gets
 //! another decision after retirement finishes or loses ownership proof, and memory is sampled again.
+//!
+//! Every launcher runs the same election, so a fault in it must never read as a reason to stop the
+//! run of the launcher that met it: they would all stop. A candidate whose record cannot be read is
+//! passed over, and a decision that cannot be written still stands, because the next launcher to
+//! look comes to the same one for as long as the elected run is there.
 
 use super::open::read_small;
-use super::{LaunchRecord, Presence, Store};
+use super::{LaunchRecord, Liveness, Presence, Store};
 use crate::launch::Watch;
 use crate::machine::procs::Signal;
 use crate::machine::units::group::members as group;
@@ -95,19 +100,22 @@ impl Store {
             match self.takeover(victim) {
                 Ok(Some(record)) => {
                     if matches!(current, Retirement::Stopping { .. }) {
-                        self.write_memory_state(&Retirement::Recovering {
+                        // Without it the decision on file still names this run.
+                        let _ = self.write_memory_state(&Retirement::Recovering {
                             boot: boot.to_owned(),
                             victim: victim.clone(),
                             why: why.to_owned(),
-                        })?;
+                        });
                     }
                     match self.retire_orphan(victim, &record) {
                         Ok(Orphan::Gone) => {}
                         Ok(Orphan::UnverifiedTree) => {
                             // Kernel presence keeps the lease charged. Release only the
-                            // retirement decision so the next poll takes a fresh sample.
-                            self.write_memory_state(&Retirement::Watching)?;
-                            return Ok(None);
+                            // retirement decision so the next poll takes a fresh sample. When
+                            // that cannot be written, this look goes on to a new decision.
+                            if self.write_memory_state(&Retirement::Watching).is_ok() {
+                                return Ok(None);
+                            }
                         }
                         // A failed probe keeps the retirement pending. Never make another
                         // launcher stop its own run because recovery failed.
@@ -119,20 +127,34 @@ impl Store {
             }
         }
         let next = match poll {
-            Some((_, watch)) => self.elect(watch)?,
+            Some((caller, watch)) => self.elect(caller, watch)?,
             None => Retirement::Watching,
         };
         if !matches!(
             (&current, &next),
             (Retirement::Watching, Retirement::Watching)
-        ) {
-            self.write_memory_state(&next)?;
+        ) && self.write_memory_state(&next).is_err()
+        {
+            self.stop_unwritten(caller, &next);
         }
         Ok(caller.and_then(|r| reason(&next, r)))
     }
 
-    fn elect(&self, watch: &Watch) -> Result<Retirement> {
-        let scan = self.scan()?;
+    /// Acts on a decision that could not be written. The elected run's own launcher stops it, once
+    /// it looks and elects it too. A run whose launcher is gone is stopped here, because no later
+    /// look would find the decision and take it over.
+    fn stop_unwritten(&self, caller: Option<&Registration>, decision: &Retirement) {
+        if let Some((_, victim, _)) = decision.victim()
+            && caller != Some(victim)
+            && let Ok(Some(record)) = self.takeover(victim)
+        {
+            // What is left of it keeps its charge, and the next look elects it again.
+            let _ = self.retire_orphan(victim, &record);
+        }
+    }
+
+    fn elect(&self, caller: &Registration, watch: &Watch) -> Result<Retirement> {
+        let scan = self.scan_leases()?;
         // A private start floor can wake the watcher. Only published protections
         // can authorize stopping a different root under the admission lock.
         let floor = scan
@@ -147,13 +169,14 @@ impl Store {
             Err(why) => Some(why),
         };
         match why {
-            Some(why) => self.choose_retirement(scan.leases.iter().map(|l| &l.lease), why),
+            Some(why) => self.choose_retirement(caller, scan.leases.iter().map(|l| &l.lease), why),
             None => Ok(Retirement::Watching),
         }
     }
 
     fn choose_retirement<'a>(
         &self,
+        caller: &Registration,
         leases: impl Iterator<Item = &'a Lease>,
         why: String,
     ) -> Result<Retirement> {
@@ -163,21 +186,12 @@ impl Store {
         eligible.sort_unstable_by_key(|l| std::cmp::Reverse(l.grant.order));
         for lease in eligible {
             let victim = lease.ticket.registration();
-            let launch = self.registered_launch(&victim)?;
-            if !matches!(
-                crate::store::LaunchPhase::read(&launch),
-                crate::store::LaunchPhase::Started { .. }
-            ) || self.launch_presence(&launch) == Presence::Absent
-            {
-                continue;
-            }
-            let Some(ack) = launch.ack.as_deref() else {
-                continue;
+            let stoppable = match self.registered_launch(&victim) {
+                Ok(launch) => self.stoppable(&victim, &launch),
+                // Only its own launcher still knows that this run is there and can stop it.
+                Err(_) => victim == *caller,
             };
-            if crate::launch::acknowledged_end(self, &victim.run, victim.seq, ack) {
-                continue;
-            }
-            if !self.can_retire_tree(&victim, &launch) {
+            if !stoppable {
                 continue;
             }
             return Ok(Retirement::Stopping {
@@ -187,6 +201,18 @@ impl Store {
             });
         }
         Ok(Retirement::Watching)
+    }
+
+    /// Whether `launch` shows a run that has started, has not ended, and can be stopped.
+    fn stoppable(&self, victim: &Registration, launch: &LaunchRecord) -> bool {
+        matches!(
+            crate::store::LaunchPhase::read(launch),
+            crate::store::LaunchPhase::Started { .. }
+        ) && self.launch_presence(launch) != Presence::Absent
+            && launch.ack.as_deref().is_some_and(|ack| {
+                !crate::launch::acknowledged_end(self, &victim.run, victim.seq, ack)
+            })
+            && self.can_retire_tree(victim, launch)
     }
 
     /// A committed retirement applies through the final acknowledgement even if the child exited
@@ -206,8 +232,18 @@ impl Store {
     /// Only a dead, positively identified supervisor permits signalling an orphan. A legacy
     /// slice without a supervisor or ownership proof can relinquish the election without a signal.
     fn takeover(&self, victim: &Registration) -> std::result::Result<Option<LaunchRecord>, ()> {
-        let Some(record) = self.retirement_record(victim).map_err(|_| ())? else {
-            return Ok(None);
+        let record = match self.retirement_record(victim) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Ok(None),
+            // Nothing says what is left of the run, so nothing here can signal it. Its starter's
+            // lock says whether it is still being stopped. Once that is free, the lease keeps its
+            // charge, and the decision ends, or it would hold back every later one.
+            Err(_) => {
+                return match super::liveness(&self.lease_path(&victim.run)) {
+                    Liveness::Dead | Liveness::Gone => Ok(None),
+                    _ => Err(()),
+                };
+            }
         };
         if record.supervisor.is_none()
             && record.slice_dir.is_some()
