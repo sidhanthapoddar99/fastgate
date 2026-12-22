@@ -1,5 +1,7 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+#[cfg(test)]
+mod changes_tests;
 pub mod compiled;
 pub mod ignored;
 pub mod learned;
@@ -29,6 +31,10 @@ pub struct VerdictNote {
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "ChangedEnvironment::is_unchanged")]
     pub changed_environment: ChangedEnvironment,
+    /// The other worktree whose last decision the two lists above compare with, when this checkout
+    /// had none on record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_ignored: Option<ignored::Changes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,7 +100,7 @@ impl<'de> Deserialize<'de> for ChangedEnvironment {
     }
 }
 
-/// The key parts that changed since the previous cache decision in this checkout.
+/// The key parts that changed since an earlier cache decision of the target.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VerdictDiff {
     pub parts: Vec<String>,
@@ -120,6 +126,47 @@ struct Retained {
     environment: Option<BTreeMap<String, String>>,
 }
 
+impl Retained {
+    fn changes(self, keys: &[&VerdictKey]) -> VerdictDiff {
+        let nearest = self.parts.and_then(|previous| {
+            let each = keys
+                .iter()
+                .map(|key| (differing(&key.parts, &previous), key));
+            each.min_by_key(|(parts, _)| parts.len())
+        });
+        let Some((parts, key)) = nearest else {
+            return VerdictDiff {
+                ignored_pass: self.ignored_pass,
+                ..Default::default()
+            };
+        };
+        let environment = if parts.iter().any(|part| part == "environment") {
+            let names = self
+                .environment
+                .map(|was| differing(&key.environment, &was));
+            let names = names.filter(|names| !names.is_empty());
+            names.map_or(ChangedEnvironment::Unknown, ChangedEnvironment::Names)
+        } else {
+            ChangedEnvironment::Unchanged
+        };
+        VerdictDiff {
+            parts,
+            environment,
+            ignored_pass: self.ignored_pass,
+        }
+    }
+}
+
+/// The names that `now` and `was` hold different values for, or that only one of them holds, sorted.
+fn differing(now: &BTreeMap<String, String>, was: &BTreeMap<String, String>) -> Vec<String> {
+    let names: BTreeSet<_> = now.keys().chain(was.keys()).collect();
+    let names = names.into_iter();
+    names
+        .filter(|name| now.get(*name) != was.get(*name))
+        .cloned()
+        .collect()
+}
+
 impl Results {
     pub fn read_verdict_note(
         home: &Home,
@@ -142,54 +189,39 @@ impl Results {
         read::<Retained>(&self.note_path(root, target))?.parts
     }
 
-    pub fn verdict_changes(&self, root: &Path, target: &str, key: &VerdictKey) -> VerdictDiff {
-        let Some(retained) = read::<Retained>(&self.note_path(root, target)) else {
-            return VerdictDiff::default();
+    /// What changed since the last decision on `target` in this checkout. `None` when no decision is
+    /// on record. `keys` are those of the target's builds, which differ only in their action: the
+    /// one nearest to that decision counts, so another build of the same target is no change.
+    pub fn verdict_changes(
+        &self,
+        root: &Path,
+        target: &str,
+        keys: &[&VerdictKey],
+    ) -> Option<VerdictDiff> {
+        let retained = read::<Retained>(&self.note_path(root, target))?;
+        Some(retained.changes(keys))
+    }
+
+    /// As [`Self::verdict_changes`] since the most recent decision in the checkouts `roots`, with
+    /// the place of its checkout there. It looks at one name for each checkout and reads the newest
+    /// note alone, or the next one when that holds no key.
+    pub fn verdict_changes_elsewhere<'r>(
+        &self,
+        roots: impl Iterator<Item = &'r Path>,
+        target: &str,
+        keys: &[&VerdictKey],
+    ) -> Option<(usize, VerdictDiff)> {
+        let written = |(place, root)| {
+            let path = self.note_path(root, target);
+            let at = path.symlink_metadata().ok()?.modified().ok()?;
+            Some((at, place, path))
         };
-        let ignored_pass = retained.ignored_pass;
-        let Some(previous) = retained.parts else {
-            return VerdictDiff {
-                ignored_pass,
-                ..Default::default()
-            };
-        };
-        let parts: Vec<String> = key
-            .parts
-            .keys()
-            .chain(previous.keys())
-            .filter(|name| key.parts.get(*name) != previous.get(*name))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .cloned()
-            .collect();
-        let environment = if parts.iter().any(|part| part == "environment") {
-            match retained.environment {
-                Some(prev_env) => {
-                    let names: Vec<String> = key
-                        .environment
-                        .keys()
-                        .chain(prev_env.keys())
-                        .filter(|name| key.environment.get(*name) != prev_env.get(*name))
-                        .collect::<BTreeSet<_>>()
-                        .into_iter()
-                        .cloned()
-                        .collect();
-                    if names.is_empty() {
-                        ChangedEnvironment::Unknown
-                    } else {
-                        ChangedEnvironment::Names(names)
-                    }
-                }
-                None => ChangedEnvironment::Unknown,
-            }
-        } else {
-            ChangedEnvironment::Unchanged
-        };
-        VerdictDiff {
-            parts,
-            environment,
-            ignored_pass,
-        }
+        let mut notes: Vec<_> = roots.enumerate().filter_map(written).collect();
+        notes.sort_unstable();
+        notes.into_iter().rev().find_map(|(_, place, path)| {
+            let retained = read::<Retained>(&path).filter(|note| note.parts.is_some())?;
+            Some((place, retained.changes(keys)))
+        })
     }
 
     pub fn keep_verdict_note(
@@ -279,6 +311,7 @@ mod tests {
                     preparation: None,
                     ignored_pass: None,
                     changed_environment: ChangedEnvironment::Unchanged,
+                    compared_with: None,
                     origin: None,
                     unwatched: Vec::new(),
                     protected_unwatched: 0,
@@ -298,7 +331,7 @@ mod tests {
                 ("ADDED", "new"),
             ],
         );
-        let diff = store.verdict_changes(root, "t", &second);
+        let diff = store.verdict_changes(root, "t", &[&second]).unwrap();
         assert_eq!(diff.parts, vec!["environment"]);
         assert_eq!(
             diff.environment,
@@ -327,7 +360,7 @@ mod tests {
         .unwrap();
 
         let second = key(store, root, &[("VAR", "two")]);
-        let diff = store.verdict_changes(root, "t", &second);
+        let diff = store.verdict_changes(root, "t", &[&second]).unwrap();
         assert_eq!(diff.parts, vec!["environment"]);
         assert_eq!(diff.environment, ChangedEnvironment::Unknown);
         assert_eq!(
@@ -335,7 +368,7 @@ mod tests {
             Some("environment variables changed: unknown")
         );
 
-        let same = store.verdict_changes(root, "t", &first);
+        let same = store.verdict_changes(root, "t", &[&first]).unwrap();
         assert!(same.parts.is_empty());
         assert_eq!(same.environment, ChangedEnvironment::Unchanged);
     }
@@ -351,6 +384,7 @@ mod tests {
             preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Unchanged,
+            compared_with: None,
             origin: Some("r1".into()),
             unwatched: Vec::new(),
             protected_unwatched: 0,
@@ -369,6 +403,7 @@ mod tests {
             preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Unknown,
+            compared_with: None,
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,
@@ -390,6 +425,7 @@ mod tests {
             preparation: None,
             ignored_pass: None,
             changed_environment: ChangedEnvironment::Names(vec!["FOO".into()]),
+            compared_with: None,
             origin: None,
             unwatched: Vec::new(),
             protected_unwatched: 0,

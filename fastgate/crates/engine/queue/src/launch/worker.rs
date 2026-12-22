@@ -19,7 +19,8 @@ impl Lease {
     fn prove_own_command(&self) -> Result<()> {
         let registration = self.record().ticket.registration();
         let launch = self.store.registered_launch(&registration)?;
-        if launch.runner_memory(self.record())? != self.runner_memory() {
+        // The coordinator may have grown the run since this process read its lease.
+        if launch.runner_memory(self.record())? < self.runner_memory() {
             return Err(refused("the runner's memory reservation changed"));
         }
         if !matches!(

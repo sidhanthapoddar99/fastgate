@@ -17,6 +17,8 @@ mod tested;
 mod timed;
 mod unbuilt;
 mod width;
+#[cfg(target_os = "linux")]
+mod wrapped;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
 

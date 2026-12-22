@@ -73,6 +73,16 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::Threads { need, free } => {
             format!("it needs {} and {free} {} free", threads(*need), are(*free))
         }
+        Reason::Narrow {
+            need,
+            free,
+            within_ms,
+        } => format!(
+            "it waits for {}, {free} {} free, and it starts on what is free within {}",
+            threads(*need),
+            are(*free),
+            fastgate_base::format::duration(*within_ms)
+        ),
         Reason::Slot { name, need, free } => {
             format!("it needs {need} of `{name}` and {free} {} free", are(*free))
         }

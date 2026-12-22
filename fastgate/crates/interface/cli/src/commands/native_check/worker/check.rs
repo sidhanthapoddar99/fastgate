@@ -9,7 +9,7 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
-use fastgate_lang_rust::{clippy, jobs::JOB_BYTES};
+use fastgate_lang_rust::clippy;
 use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::run::BuildReads;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
@@ -187,7 +187,6 @@ pub(in crate::commands::native_check) fn check(
         Control {
             home: Some(home),
             project: Some(project),
-            inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
             before_child: Some(&work_check),
             build_reads: Some(&build_reads),
@@ -219,8 +218,7 @@ pub(in crate::commands::native_check) fn check(
     // The first lane's compiler jobs have their memory. A second one gets what is left, and only
     // cores the first leaves free: its tools yield to the others.
     let front = fastgate_exec::producer::yielding();
-    let spare = (lease.memory() / JOB_BYTES).saturating_sub(threads as u64);
-    let spare = threads.min(usize::try_from(spare).unwrap_or(threads));
+    let spare = schedule::lanes::jobs_beside(lease);
     let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
     let place = |job: &Job<'_>| {
         beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?

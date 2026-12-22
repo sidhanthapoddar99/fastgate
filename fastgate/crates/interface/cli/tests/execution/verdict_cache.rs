@@ -14,6 +14,7 @@ mod containers;
 mod coordinator;
 mod created;
 mod environment;
+mod first_here;
 mod git_calls;
 mod holes;
 mod left_behind;

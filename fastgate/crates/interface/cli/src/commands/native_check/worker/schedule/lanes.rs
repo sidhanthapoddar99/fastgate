@@ -1,12 +1,20 @@
 //! Which unit starts next, and which may run beside another one.
 
 use fastgate_base::sync::lock;
+use fastgate_queue::Lease;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// The lane that runs with the whole width of the grant.
 pub(in super::super) const FIRST: usize = 0;
+
+/// The compiler jobs of the second lane. Those of the first have their memory, so this one gets what
+/// they leave of the memory the run's own processes may use. The containers of a gate are part of
+/// its grant, but not of that.
+pub(in super::super) fn jobs_beside(lease: &Lease) -> usize {
+    fastgate_lang_rust::jobs::beside(lease.threads() as usize, lease.runner_memory())
+}
 
 /// Calls `work` once with each unit of `order` and its lane. The first lane takes them in that
 /// order. A second lane takes the next unit that may run beside the running one: one that builds, in
@@ -170,5 +178,42 @@ mod tests {
             assert!(beside == [unit] || beside.iter().all(|unit| unit % 2 == 0));
             lock(&running).retain(|other| *other != unit);
         });
+    }
+}
+
+/// Only a run in a slice of its own keeps its containers outside its limit.
+#[cfg(all(test, target_os = "linux"))]
+mod beside_containers {
+    use super::jobs_beside;
+    use fastgate_queue::{Probe, Queue, Store};
+    use fastgate_schedule::{Limits, Machine, Request, Wait};
+
+    const GIB: u64 = 1 << 30;
+    const CASE: &str = "commands::native_check::worker::schedule::lanes::beside_containers::\
+        the_second_lane_takes_nothing_of_what_a_gate_keeps_for_its_containers";
+
+    #[test]
+    fn the_second_lane_takes_nothing_of_what_a_gate_keeps_for_its_containers() {
+        let dir = tempfile::tempdir().unwrap();
+        if !Store::uses_private_fixture() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", CASE, "--nocapture"])
+                .env(fastgate_base::env::PRIVATE_QUEUE_ENV, dir.path())
+                .status();
+            assert!(status.unwrap().success());
+            return;
+        }
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let mut queue = Queue::new(store, Limits::test_defaults());
+        queue.probe = Probe::Fixed(Machine::fixed(8, 32 * GIB, 32 * GIB));
+        queue.cgroups.clear();
+        assert!(queue.enclosing_for_run(false).unwrap().is_none());
+        let gate = Request::fixture("gate", 6, 97 * GIB / 4);
+        let mut lease = queue.admit(gate, Wait::No, &mut |_| {}).unwrap();
+        assert_eq!(jobs_beside(&lease), 6, "a gate without containers");
+        lease.reserve_copies(12 * GIB).unwrap();
+        // 12.25 GiB hold the six jobs of the first lane, one huge crate and four more jobs.
+        assert_eq!(jobs_beside(&lease), 4);
+        lease.release().unwrap();
     }
 }

@@ -124,7 +124,8 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
     if crate::common::guard_off() {
         return;
     }
-    for (per_thread, expected) in [("256", "1"), ("0", "3")] {
+    // With a size for each thread, the threads it takes bring their memory.
+    for per_thread in ["256", "0"] {
         let s = sample();
         crate::common::write_project(s.dir.path().join("fastgate.toml"), GROW).unwrap();
         let peer = Bg::held(
@@ -168,7 +169,7 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
             std::fs::read_to_string(s.dir.path().join("width"))
                 .unwrap()
                 .trim(),
-            expected,
+            "3",
             "{doc}"
         );
     }

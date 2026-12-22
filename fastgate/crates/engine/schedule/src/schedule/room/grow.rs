@@ -1,7 +1,8 @@
 //! How far a grant grows past its ask, from the room as it is before the grant is taken.
 
 use super::{Room, as_i64};
-use crate::model::Ticket;
+use crate::model::{Growth, Ticket};
+use crate::schedule::{Bound, Live};
 
 /// Memory and threads that are free at one level: the machine, a project's share or a checkout's.
 struct Free {
@@ -53,7 +54,10 @@ impl Room {
         }
         let free = u64::try_from(self.available_to(t)).map(|free| bound.unwrap_or(free).min(free));
         match free {
-            Ok(free) if free >= asked - asked / 4 => asked.min(free).max(growth.min_memory),
+            Ok(free) if free >= asked - asked / 4 => {
+                let least = growth.min_memory.max(growth.known.min(asked));
+                asked.min(free).max(least)
+            }
             _ => asked,
         }
     }
@@ -134,4 +138,93 @@ pub fn live_width(
     extra.ask = crate::model::Ask::resources(ceiling - current, 0);
     let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(budget.threads.saturating_sub(held)))
+}
+
+/// The width of a live run and the memory for it, when other runs released threads. The memory is
+/// what the run would get if it started now on that width, so growing takes no more than starting
+/// late does: at every level at most half of what is free above its first ask. `used` is what the
+/// programs of the run hold now without their file cache, which the machine counts as free already.
+/// `bounds` are the cgroups above the run and above the process that asked for it. Without the
+/// memory for a thread the run does not take it, and a limit that cannot be read gives it none.
+pub fn live_growth(
+    machine: &crate::model::Machine,
+    leases: &[Live],
+    (own, used): (&Live, u64),
+    bounds: &[Bound],
+    ceiling: u32,
+) -> (u32, u64) {
+    let (current, held) = (own.charged_threads(), own.lease.grant.memory);
+    let width = live_width(machine, leases, own, ceiling);
+    let funded = |memory| width.min(own.lease.width_limit(memory)).max(current);
+    let Some((waiter, growth)) = starting_now(own, bounds) else {
+        return (funded(held), held);
+    };
+    let others: Vec<_> = leases
+        .iter()
+        .filter(|live| live.lease.run() != own.lease.run())
+        .cloned()
+        .collect();
+    let Some(bound) = room_above(&waiter, (own, used), &others) else {
+        return (funded(held), held);
+    };
+    // What the run itself uses now is no load beside it.
+    let mut machine = machine.clone();
+    machine.memory_available = machine.memory_available.saturating_add(used);
+    machine.busy_threads = (machine.busy_threads - own.cpu_threads.unwrap_or(0.0)).max(0.0);
+    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
+    let budget = waiter.ticket.policy.budget(&machine).strictest(kept);
+    let room = Room::new(&budget, &machine, &others);
+    let memory = room.grown(&waiter.ticket, width, bound, 0).max(held);
+    let next = funded(memory);
+    let needed = growth
+        .base
+        .saturating_add(growth.per_thread.saturating_mul(next.into()));
+    (next, memory.min(needed.max(growth.wanted)).max(held))
+}
+
+/// `own` as if it asked now, with what it may still grow to, or `None` when its memory may not grow.
+/// It asks for no more than it holds, so where nothing is free it gets nothing new.
+fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter, Growth)> {
+    let mut ticket = own.lease.ticket.clone();
+    let growth = ticket.ask.grow?;
+    let held = own.lease.grant.memory;
+    ticket.ask.memory = ticket.ask.memory.min(held);
+    ticket.ask.grow = Some(Growth {
+        most: growth.live?,
+        min_memory: growth.min_memory.min(held),
+        ..growth
+    });
+    let waiter = crate::schedule::Waiter {
+        ticket,
+        bounds: bounds.to_vec(),
+        patience: crate::schedule::Patience::None,
+    };
+    Some((waiter, growth))
+}
+
+/// The least room the cgroups of `waiter` leave `own` beside `others`: `Some(None)` without any,
+/// and `None` when one cannot be read. Only a cgroup that holds the run's slice counts what the run
+/// uses, so only there is that use its own to spend again.
+fn room_above(
+    waiter: &crate::schedule::Waiter,
+    (own, used): (&Live, u64),
+    others: &[Live],
+) -> Option<Option<u64>> {
+    let spent = crate::schedule::spent_under(others, std::slice::from_ref(waiter));
+    let mut least = None;
+    for bound in &waiter.bounds {
+        let read = bound.read.as_ref().ok()?;
+        let taken = spent
+            .get(&bound.dir)
+            .map_or(0, |spent| spent.other(&waiter.ticket));
+        let inside = own
+            .slice
+            .as_ref()
+            .is_some_and(|dir| dir.starts_with(&bound.dir));
+        let used = if inside { used } else { 0 };
+        let room = read.max.saturating_sub(read.used.saturating_sub(used));
+        let room = room.saturating_sub(taken);
+        least = Some(least.map_or(room, |least: u64| least.min(room)));
+    }
+    Some(least)
 }

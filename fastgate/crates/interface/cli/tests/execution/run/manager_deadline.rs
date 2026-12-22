@@ -1,11 +1,12 @@
-use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+/// systemd has 20 s to make a target's slice, whatever the target's own limit is.
 #[test]
-fn guard_and_queue_manager_calls_receive_the_target_start_budget() {
+fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     if guard_off() {
         return;
     }
@@ -42,7 +43,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 
-    // The first unit the run makes, its target's slice, ends with the target's budget.
+    // A slice that systemd never makes ends the run, and a shorter limit does not end it sooner.
     config("4s");
     let target = |call: &Call| {
         let unit = call.first.as_deref().unwrap_or_default();
@@ -59,7 +60,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     let asked = bus.calls_to("StartTransientUnit");
     assert!(asked.iter().any(target), "the run asked for {asked:?}");
     assert!(
-        (Duration::from_secs(2)..Duration::from_secs(16)).contains(&wall),
+        (Duration::from_secs(20)..Duration::from_secs(36)).contains(&wall),
         "{wall:?}"
     );
 }
@@ -252,11 +253,16 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
     ).expect("config");
-    let out = interrupt_when_ready(
+    let mut asked = None;
+    let out = interrupt_at_barrier(
         s.command().args(["run", "t", "--json"]).envs(fx.env()),
         &s.dir.path().join("ready"),
+        || asked = Some(Instant::now()),
     );
+    let took = asked.expect("the interrupt was sent").elapsed();
     assert_eq!(code(&out), 130, "{}", stdout(&out));
+    // The launcher kills a run that takes its whole grace, before it can report and clean up.
+    assert!(took < fastgate_queue::launch::GRACE, "{took:?}");
     let output: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
     assert_eq!(output["ok"], false);
     assert!(

@@ -4,24 +4,21 @@
 //! systemd must refuse goes before anything is read, because no unit by that name can exist.
 
 use super::fault::{Fault, Kind};
-use super::{SliceClaim, client, manager, name, stop_object};
+use super::{RetirementError, SliceClaim, client, manager, name, stop_object};
 use rustix::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Instant;
 
 /// Retires the slice a scratch `record` names, or says why not and what kind of reason it is.
 pub(crate) fn recover(run: &str, record: &str) -> Result<(), Fault> {
-    let deadline = client::default_deadline();
-    recover_with(run, record, deadline, |object, pin| {
-        stop_object(object, pin, deadline)
-    })
+    recover_with(run, record, client::default_deadline(), stop_object)
 }
 
 pub(super) fn recover_with(
     run: &str,
     record: &str,
     deadline: Instant,
-    stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+    stop: impl FnOnce(&str, &OwnedFd, Instant) -> Result<(), RetirementError>,
 ) -> Result<(), Fault> {
     let unchecked = |why: &str| Fault::new(Kind::Unchecked, why);
     let claim: SliceClaim = serde_json::from_str(record)

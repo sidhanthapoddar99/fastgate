@@ -172,6 +172,27 @@ pub(crate) fn start_unit(
     call(method, &submission(name, properties), end).map(drop)
 }
 
+/// Changes the properties of live `units`, for as long as each lives. The requests go out together,
+/// so a slow answer about one unit does not keep the next from being asked for.
+pub(crate) fn set_properties<const N: usize>(
+    units: [(&str, Properties<'_>); N],
+    end: Instant,
+) -> Result<(), CallError> {
+    let method = Method {
+        object: ROOT,
+        interface: MANAGER,
+        name: "SetUnitProperties",
+    };
+    let requests = units
+        .into_iter()
+        .map(|(name, properties)| request(method, &(name, true, properties)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let replies = call_all(&requests, end)?;
+    replies
+        .into_iter()
+        .try_for_each(|reply| accepted(reply).map(drop))
+}
+
 /// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
 /// of its own, which closes with the answer, as one from a new client process does. That the
 /// answer counts what a client that is now gone had sent rests on the bus serving the older client

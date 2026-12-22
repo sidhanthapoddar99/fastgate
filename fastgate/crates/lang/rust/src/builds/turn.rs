@@ -180,6 +180,18 @@ impl Turns {
         Ok(turns)
     }
 
+    /// The run got more memory, and its work shares `allowance` from now on. Every wait for memory
+    /// looks at the table again, so none has to be told.
+    pub fn raise(&self, allowance: Allowance) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let table = self.read()?;
+        let next = table.raised(allowance);
+        if next != table {
+            self.write(&next)?;
+        }
+        Ok(())
+    }
+
     /// Every wait for something that another part of the run may hold asks here first, and again
     /// on each look. An error ends the wait: this process kept a grant, so what it waits for may
     /// never come. A fault of another process ends it through the table's refusal.

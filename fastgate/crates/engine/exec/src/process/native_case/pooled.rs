@@ -7,6 +7,7 @@
 //! [`close_idle`], ends the rest before the group's retirement is checked.
 
 mod exchange;
+pub(super) mod wrapped;
 
 use super::wire::{self, Order};
 use super::{CLEANUP, Finished, Request, WORKER, finished, stopped};
@@ -20,16 +21,24 @@ use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Child, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use wrapped::Setting;
 
-/// Supervisors with no case, each with no child left.
+/// Supervisors with no case, each with no child left, the one that waits longest first.
 static IDLE: Mutex<Vec<Supervisor>> = Mutex::new(Vec::new());
+
+/// The most supervisors under a wrap that wait for a case. A target of many packages has a setting
+/// for each, and the pool must not hold one more process for every package it is done with.
+const MOST_WRAPPED: usize = 64;
 
 struct Supervisor {
     child: Option<Child>,
     control: UnixStream,
+    /// What its cases inherit from it, when it started under a wrap.
+    setting: Option<Setting>,
 }
 
 impl Supervisor {
@@ -46,6 +55,7 @@ impl Supervisor {
         Ok(Self {
             child: Some(child),
             control,
+            setting: None,
         })
     }
 
@@ -126,20 +136,61 @@ pub(super) fn close_idle() -> Result<(), String> {
         .fold(Ok(()), Result::and)
 }
 
-fn take() -> io::Result<Supervisor> {
-    loop {
-        let Some(supervisor) = lock(&IDLE).pop() else {
-            return Supervisor::start();
-        };
-        if !supervisor.ended() {
+/// A supervisor for the case: one under its wrap where the wrap can carry one, else a plain one,
+/// which starts the wrap with the case.
+fn take(request: &Request<'_>) -> io::Result<Supervisor> {
+    if let Some(setting) = Setting::of(request) {
+        if let Some(supervisor) = waiting(Some(&setting)) {
+            return Ok(supervisor);
+        }
+        if let Some(supervisor) = setting.start(request)? {
             return Ok(supervisor);
         }
     }
+    waiting(None).map_or_else(Supervisor::start, Ok)
+}
+
+/// The supervisor of this setting that had a case last.
+fn waiting(setting: Option<&Setting>) -> Option<Supervisor> {
+    loop {
+        let supervisor = {
+            let mut idle = lock(&IDLE);
+            let at = idle
+                .iter()
+                .rposition(|supervisor| supervisor.setting.as_ref() == setting)?;
+            idle.remove(at)
+        };
+        if !supervisor.ended() {
+            return Some(supervisor);
+        }
+    }
+}
+
+/// Keeps a supervisor for the next case, and ends the one that waits longest under a wrap when
+/// there are too many.
+fn give_back(supervisor: Supervisor) {
+    let surplus = {
+        let mut idle = lock(&IDLE);
+        idle.push(supervisor);
+        let mut wrapped = idle
+            .iter()
+            .enumerate()
+            .filter(|(_, one)| one.setting.is_some());
+        let oldest = wrapped.next().map(|(at, _)| at);
+        let many = wrapped.count() >= MOST_WRAPPED;
+        oldest.filter(|_| many).map(|at| idle.remove(at))
+    };
+    drop(surplus);
 }
 
 /// Runs one case on a supervisor of the pool. Apart from the result, whether every process the
 /// case started is shown gone: before the case was sent, or by the supervisor's own answer.
 pub(super) fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
+    let supervisor = match take(&request) {
+        Ok(supervisor) => supervisor,
+        // Nothing of the case was sent.
+        Err(why) => return (Err(why), true),
+    };
     let limit = Instant::now()
         .checked_add(request.cap)
         .and_then(|end| end.checked_add(request.grace))
@@ -147,7 +198,7 @@ pub(super) fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
     let Some(limit) = limit else {
         return (Err(io::Error::other("case timeout overflow")), true);
     };
-    let (mut supervisor, stdout, stderr) = match send(&request) {
+    let (mut supervisor, stdout, stderr) = match send(&request, supervisor) {
         Ok(sent) => sent,
         Err((why, retired)) => return (Err(why), retired),
     };
@@ -158,7 +209,7 @@ pub(super) fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
     };
     let error = match outcome {
         Ok(outcome) => {
-            lock(&IDLE).push(supervisor);
+            give_back(supervisor);
             let [stdout, stderr] = exchange.captured;
             return (Ok(finished(outcome, stdout, stderr)), true);
         }
@@ -172,12 +223,11 @@ pub(super) fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
 
 type Sent = (Supervisor, std::io::PipeReader, std::io::PipeReader);
 
-/// Takes a supervisor and sends it the case. An error says whether the case was not yet sent, so
+/// Sends the supervisor the case. An error says whether the case was not yet sent, so
 /// that nothing of it can run.
-fn send(request: &Request<'_>) -> Result<Sent, (io::Error, bool)> {
+fn send(request: &Request<'_>, supervisor: Supervisor) -> Result<Sent, (io::Error, bool)> {
     let _start = fastgate_base::trace::agg_span("case_start");
     let unsent = |why| (why, true);
-    let supervisor = take().map_err(unsent)?;
     let (stdout, stdout_write) = std::io::pipe().map_err(unsent)?;
     let (stderr, stderr_write) = std::io::pipe().map_err(unsent)?;
     let order = Order {
@@ -188,6 +238,18 @@ fn send(request: &Request<'_>) -> Result<Sent, (io::Error, bool)> {
         cwd: request.cwd,
         argv: request.argv,
         environment: request.environment,
+    };
+    let order = match supervisor.setting {
+        None => order,
+        // The case inherits all the rest, as the wrap left it.
+        Some(_) => Order {
+            isolated: false,
+            removed: &[],
+            cwd: Path::new(""),
+            argv: &request.argv[request.wrap..],
+            environment: &[],
+            ..order
+        },
     };
     fastgate_base::trace::record_child_process();
     // On an error the supervisor is dropped, which stops its case and retires it, but a case it
