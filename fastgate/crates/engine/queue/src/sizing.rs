@@ -13,7 +13,8 @@ pub const MIN_COLD_MEMORY: u64 = 256 << 20;
 const FIRST_MEMORY: u64 = 4 << 30;
 /// What each thread it is granted adds, once that is more than the first ask.
 const THREAD_MEMORY: u64 = 2 << 30;
-/// The most one run grows to, or asks for because an earlier run was stopped.
+/// The most one run waits for, because an earlier one was stopped or needed it. A grant passes it
+/// only with memory that is free anyway.
 const MOST_MEMORY: u64 = 32 << 30;
 const FIRST_SETTING: &str = "FG_TEST_COLD_MEMORY_MIB";
 const THREAD_SETTING: &str = "FG_TEST_THREAD_MEMORY_MIB";
@@ -49,18 +50,20 @@ impl crate::Queue {
             .fixture_setting(THREAD_SETTING)
             .or(fixture.is_none().then_some(THREAD_MEMORY));
         if let Some(per_thread) = per_thread.filter(|_| self.child_memory_budget().is_none()) {
-            let most = self.most_memory(request)?;
+            let (_, wide) = self.stable_capacity(request)?;
+            let most = wide.min(MOST_MEMORY);
             request.ask.grow = Some(Growth {
                 per_thread,
                 most,
+                wide,
                 ..Default::default()
             });
         }
         Ok(())
     }
 
-    /// The most memory `request`'s run may be given with nothing else running.
-    pub fn most_memory(&self, request: &Request) -> fastgate_diag::Result<u64> {
+    /// The most memory `request`'s run asks for, however much an earlier run needed.
+    pub fn most_asked(&self, request: &Request) -> fastgate_diag::Result<u64> {
         let (_, memory) = self.stable_capacity(request)?;
         Ok(memory.min(MOST_MEMORY))
     }
@@ -80,7 +83,7 @@ impl crate::Queue {
         if let Some(need) = history.needs()
             && self.child_memory_budget().is_none()
         {
-            least = need.min(self.most_memory(request)?);
+            least = need.min(self.most_asked(request)?);
             request.ask.memory = request.ask.memory.max(least);
         }
         if let Some(estimate) = history.estimate() {

@@ -170,6 +170,11 @@ pub(in crate::commands::native_check) fn check(
     })?;
     let work_check = lease.capture_check(serial);
     let build_reads = BuildReads::default();
+    let build_folders = fastgate_lang_rust::clippy::of_tests(
+        &loaded.root,
+        jobs.iter().map(|job| job.unit),
+        loaded.config.runs.values(),
+    );
     let ctx = check_context(
         loaded,
         pick,
@@ -182,6 +187,7 @@ pub(in crate::commands::native_check) fn check(
             session: Some(&session),
             before_child: Some(&work_check),
             build_reads: Some(&build_reads),
+            build_folders: Some(&build_folders),
             ..Control::default()
         },
     );

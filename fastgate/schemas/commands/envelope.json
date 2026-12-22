@@ -466,7 +466,11 @@
           "description": "Whether a pass was looked up and kept, and why. Only a unit of tsc, mypy or ty has one."
         },
         "millis": { "$ref": "#/$defs/check-count" },
-        "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" }
+        "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" },
+        "waited_for_build_in": {
+          "type": "string",
+          "description": "The Cargo build folder that another build, such as the tests' or an editor's, held first, so `millis` counts that wait. Absent when Clippy did not wait."
+        }
       }
     },
     "native-finding": {

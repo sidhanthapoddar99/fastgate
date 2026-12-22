@@ -9,6 +9,22 @@ Gate
 
 ## 0.5.3
 
+Lint and type checks
+
+- **Clippy builds in the folder where the workspace's Rust tests build**, and all Clippy units of a workspace share that folder, whichever packages they pick. A crate from outside the workspace is checked once for all of them, not once for each unit. Without such a folder, the units share one in fastgate's home.
+- A `clippy.toml` that is new, or that was away during an earlier check, now always counts. Before, Clippy could answer from a build made without it and hide its findings.
+- A lint beside a test build of the same checkout waits for Cargo's lock. The unit then says which folder it waited for, also as `waited_for_build_in` in `--json`. Such a lint is slower than before: beside a `cargo` build of fastgate's own source it took 67 s instead of 45 s, while that build took 15 s instead of 21 to 29 s.
+
+Busy machines
+
+- On Linux, fastgate now asks systemd itself, over a connection it keeps. Before, it started a `systemctl` or `busctl` process for nearly every question. A small lint run with two rustfmt units started 18 of them and now starts 1. This helps most while many runs keep systemd busy.
+- A run that starts right after another one gets all the threads the machine has free. Before, the CPU time of the run that had just ended could count as other programs' work, and the next run kept fewer threads for its whole life.
+- On a large machine a run gets memory for all of its threads. Before, no run got more than 32 GiB, so a machine with 96 threads ran at most 21 Rust tests at once. Past 32 GiB a run takes at most half of the memory that is free, and it never waits for that part. Where fastgate may use 64 GiB or less, nothing changes, and neither does it for runs with a pool of databases or copies.
+
+Runs
+
+- Stopping a run no longer sometimes waits its whole 10 seconds. A process whose parent had just ended is now asked to stop too.
+
 Databases
 
 - A run that comes in the moment an idle `[database]` server stops itself now waits and starts the server again. It could end with FG7003, "the broker cannot verify the contents of" the server's container.

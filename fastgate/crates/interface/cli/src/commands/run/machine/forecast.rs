@@ -93,9 +93,17 @@ pub(super) fn after_stop(
     if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
         return None;
     }
-    let most = queue.most_memory(asked).ok()?;
+    let most = queue.most_asked(asked).ok()?;
     let cap = lease.runner_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
+    if cap > most {
+        return Some(format!(
+            "the run already had {}, and the next run waits for no more than {}. Run it on fewer \
+             threads (`threads` on the target, or `[share] cpu`)",
+            bytes(cap),
+            bytes(most)
+        ));
+    }
     // A run starts with a little less than the most when other programs hold the rest.
     if cap >= most - most / 8 {
         return Some(format!(

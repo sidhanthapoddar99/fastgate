@@ -183,6 +183,12 @@ impl Session {
         loc.ensure_resolved()?;
         let (root, outputs) = (&self.workspace_root, &self.outputs);
         let read = inputs::unit_inputs(&loc, root, outputs, after_cache)?;
+        // The compiler names the config that Clippy read, and never one that was away.
+        let compiled = loc.kind != Kind::ScriptRun;
+        if compiled && !self.clippy_configs.fit(&loc.package_root, &read.paths) {
+            self.without_config = true;
+            return Err("Clippy did not read the config of its package".into());
+        }
         let unseen = read
             .paths
             .iter()

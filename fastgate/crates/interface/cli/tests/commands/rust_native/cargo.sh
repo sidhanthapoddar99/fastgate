@@ -90,16 +90,19 @@ case "$1" in
     printf ']}\n'
     ;;
   clippy)
+    test "$2" = "--version"
+    printf 'clippy 0.1.100 (20ddd01716 2026-11-25)\n'
+    ;;
+  check)
     shift
-    if [ "$1" = "--version" ]; then
-      printf 'clippy 0.1.100 (20ddd01716 2026-11-25)\n'
-      exit 0
-    fi
+    # The driver runs through a link that no other kind of call has.
+    case "$RUSTC_WORKSPACE_WRAPPER" in */clippy-*/clippy-driver) ;; *) exit 2 ;; esac
+    test "$CARGO" = "$0"
     if [ -n "${FG_FIXTURE_CLIPPY_INVOCATIONS:-}" ]; then
       printf '%s\n' clippy >> "$FG_FIXTURE_CLIPPY_INVOCATIONS"
     fi
     test "$CARGO_BUILD_WARNINGS" = deny
-    test "${RUSTC_WRAPPER+x}:$RUSTC_WRAPPER" = x:
+    test -z "${RUSTC_WRAPPER+x}"
     test -n "$CARGO_TARGET_DIR"
     test "$CARGO_TARGET_DIR" != "$PWD/target"
     if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
@@ -107,6 +110,9 @@ case "$1" in
     fi
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
     case " $* " in *' -- '*) exit 2 ;; esac
+    if grep -q 'another-build-first' src/lib.rs; then
+      printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
+    fi
     # Before any failure, so a check can both fail and move its source.
     if grep -q 'change-during-check' src/lib.rs; then
       printf '// modified by fixture compiler\n' >> src/lib.rs
