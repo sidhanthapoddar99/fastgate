@@ -31,6 +31,34 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     );
 }
 
+/// A run that has waited for its own window sets the readings aside that another run was not there
+/// for, unless no later one can begin a window. A run in its first second sets none aside.
+#[test]
+fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
+    let aged = |age_ms: u64| Live {
+        lease: fixture_lease("peer", 4),
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms,
+        slice: None,
+    };
+    let kept = |ages: &[u64], readings: &[u64]| {
+        let mut ring = Ring {
+            readings: readings.iter().map(|ms| at(*ms, 0, 0)).collect(),
+            ..Ring::default()
+        };
+        let leases: Vec<Live> = ages.iter().copied().map(aged).collect();
+        let early = ring.take_early(10_000, &leases);
+        assert_eq!(early.len() + ring.readings.len(), readings.len());
+        let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
+        kept
+    };
+    assert_eq!(kept(&[60_000, 4_900], &[5_000, 9_500]), [9_500]);
+    assert_eq!(kept(&[60_000, 900], &[5_000, 9_500]), [5_000, 9_500]);
+    assert_eq!(kept(&[4_900], &[5_000, 9_900]), [5_000, 9_900]);
+}
+
 pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
     Reading {
         since_ms: None,
