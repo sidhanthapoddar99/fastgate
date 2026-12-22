@@ -7,6 +7,7 @@ mod handoff;
 mod links;
 mod listing;
 mod managers;
+mod owned;
 mod programs;
 mod stamps;
 mod verdict_tools;
@@ -68,6 +69,7 @@ pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Which, manager_reads};
+pub(crate) use owned::Owned;
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::{interpreter, interpreter_chain};
@@ -189,6 +191,36 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
         }
         units.extend(covered);
     }
+}
+
+/// The globs of the files that select `targets` by the config's `reads`: their own, those of each
+/// unit they cover, and what a target that they follow reads or writes again. `opens` is what a
+/// check tool opens, which already says what its unit reads.
+fn config_reads(
+    compiled: &Compiled,
+    targets: &BTreeSet<&str>,
+    opens: Option<&Opens>,
+) -> Vec<Pattern> {
+    let (model, units) = (compiled.model(), covered_units(compiled, targets));
+    let own = units.iter().filter_map(|unit| model.targets.get(*unit));
+    let followed = units.iter().filter(|_| opens.is_none());
+    let followed = followed.filter_map(|unit| compiled.leads().followed.get(*unit));
+    let followed = followed
+        .flatten()
+        .flat_map(|name| model.targets[name].inputs());
+    own.flat_map(|unit| &unit.reads)
+        .chain(followed)
+        .cloned()
+        .collect()
+}
+
+/// The globs of the files that `targets`, or a unit that they cover, write again during a run.
+fn config_rewrites(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
+    let (model, units) = (compiled.model(), covered_units(compiled, targets));
+    let units = units.iter().filter_map(|unit| model.targets.get(*unit));
+    units
+        .flat_map(|unit| unit.rewrites.iter().cloned())
+        .collect()
 }
 
 pub struct RunInputs {

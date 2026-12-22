@@ -1,9 +1,11 @@
 //! Selection, one test per step of the algorithm, on small models built in code.
 
 use crate::selection::common::{M, changes, plan, run};
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
-    Changes, Fate, Outcome, Place, SelectionKind, Why, explain, full, select,
+    Changes, Fate, Outcome, Place, SelectionKind, Why, deciding_rules, explain, full, select,
 };
+use std::collections::BTreeSet;
 
 /// The shape of a large monorepo's map in small: docs ignored first, ordered owners, a group that reaches,
 /// a group that selects, a covered target and an opt-in one.
@@ -47,6 +49,44 @@ fn an_owner_and_everything_it_reaches_are_selected() {
     let p = plan(&c, &["apps/service/src/lib.rs"]);
     assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(run(&p), ["service", "service-db"]);
+}
+
+/// The key of a target asks the rules this way round, so both must give the same answer.
+#[test]
+fn the_rules_that_lead_to_a_target_are_the_ones_that_select_it() {
+    let c = harbor_like().compile();
+    let mut selected = 0;
+    for path in [
+        "Cargo.lock",
+        "README.md",
+        "apps/agent-protocol/README.md",
+        "apps/api/notes.md",
+        "apps/database/schema.sql",
+        "apps/service/src/lib.rs",
+        "apps/web/README.md",
+        "apps/web/src/layout/grid.ts",
+        "apps/web/src/main.ts",
+        "scripts/common/env.sh",
+        "unowned.txt",
+    ] {
+        let deciding = deciding_rules(&c, path, Tracking::Tracked);
+        let leads = c.leads().rules.iter();
+        let led = leads.filter(|(_, rules)| deciding.iter().any(|rule| rules.contains(rule)));
+        let mut led: Vec<_> = led.map(|(target, _)| target.as_str()).collect();
+        // Only a full look at the names tells that a rule leads to an opt-in target.
+        assert_eq!(led.contains(&"canvas"), path.contains("database"), "{path}");
+        led.retain(|target| *target != "canvas");
+        let plan = plan(&c, &[path]);
+        // A target that another one runs for is selected too.
+        let covered = plan
+            .covered
+            .iter()
+            .map(|covered| covered.target.name.as_str());
+        let chosen: BTreeSet<_> = plan.run_names().chain(covered).collect();
+        assert_eq!(led, chosen.into_iter().collect::<Vec<_>>(), "{path}");
+        selected += led.len();
+    }
+    assert!(selected > 0);
 }
 
 #[test]

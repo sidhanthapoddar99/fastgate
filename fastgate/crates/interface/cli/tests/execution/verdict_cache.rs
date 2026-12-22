@@ -25,6 +25,8 @@ mod moved;
 mod narrowed;
 mod observed;
 mod own_output;
+#[cfg(unix)]
+mod owned;
 mod programs;
 mod reads_table;
 mod red_ends;

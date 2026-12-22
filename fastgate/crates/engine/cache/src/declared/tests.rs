@@ -115,6 +115,11 @@ command = ["/bin/sh", "test.sh"]
         !same_key(&before, &self.keyed().unwrap())
     }
 
+    /// Has Git track every file, also those the fixture told it to ignore.
+    fn track(&self) {
+        git(&self.project.root, &["add", "--force", "--all"]);
+    }
+
     fn write(&self, path: &str, text: &str) {
         let path = self.project.root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -362,16 +367,8 @@ fn a_fully_excluded_linked_directory_allows_a_declared_run_hit() {
 #[test]
 fn a_file_outside_the_exclusion_still_invalidates_the_run() {
     let fixture = linked_dependencies(EXCLUDED_TREE);
-    let passed = prime_run(&fixture);
-    fs::write(
-        fixture
-            .project
-            .root
-            .join("app/node_modules-copy/source.txt"),
-        "after",
-    )
-    .unwrap();
-    assert!(misses(&fixture, &passed));
+    fixture.track();
+    assert!(fixture.moves("app/node_modules-copy/source.txt", "after"));
 }
 
 #[cfg(unix)]
@@ -391,19 +388,39 @@ fn independent_reads_and_owners_still_stamp_files_in_an_excluded_tree() {
         r#""app/node_modules/read.*""#,
         "\n[[rule]]\npaths = [\"app/node_modules/owned.*\"]\nowner = \"t\"\n",
     );
-    let root = fixture.project.root.join("app/node_modules");
-    fs::create_dir(&root).unwrap();
-    for name in ["read.txt", "owned.txt", "excluded.txt"] {
-        fs::write(root.join(name), name).unwrap();
+    let names = ["read.txt", "owned.txt", "excluded.txt"];
+    let at = |name: &str| format!("app/node_modules/{name}");
+    for name in names {
+        fixture.write(&at(name), "before");
     }
-    let inputs = fixture.run_inputs().unwrap();
-    let has = |name: &str| {
-        let path = Path::new("app/node_modules").join(name);
-        inputs.iter().any(|input| input.key().0 == path)
+    fixture.track();
+    let moved = names.map(|name| fixture.moves(&at(name), "after"));
+    assert_eq!(moved, [true, true, false]);
+}
+
+/// A run whose command is computed looks at the whole checkout, where the config's rules count as
+/// they do in a look over one target's files.
+#[test]
+fn a_look_at_the_whole_checkout_holds_the_same_owned_files() {
+    let fixture = owned_tree(EXCLUDED_TREE, "", "");
+    fixture.write("app/node_modules/excluded.txt", "before");
+    fixture.track();
+    let files = || {
+        let request = fixture.request(&fixture.project.root, &[]);
+        let listing = look(&request).unwrap();
+        let derived = Derived::default();
+        let mut wide = collect_shared_verdict(&request, &derived, &listing, deadline()).unwrap();
+        let outputs = listing.outputs(&request).unwrap();
+        wide.scope_to_boundary(&request, "t", &outputs).unwrap();
+        let narrow = fixture.keyed().unwrap();
+        assert_eq!(wide.whole().parts()[0], narrow.whole().parts()[0]);
+        narrow.whole().parts()[0]
     };
-    assert!(has("read.txt"));
-    assert!(has("owned.txt"));
-    assert!(!has("excluded.txt"));
+    let before = files();
+    fixture.write("app/node_modules/excluded.txt", "after");
+    assert_eq!(before, files());
+    fixture.write("app/node_modules-copy/source.txt", "after");
+    assert_ne!(before, files());
 }
 
 mod git_ignore;

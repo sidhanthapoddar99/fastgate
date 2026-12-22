@@ -7,11 +7,12 @@ mod database;
 mod shape;
 
 use crate::boundary::Tracking;
+use crate::select::leads::Leads;
 use crate::select::matcher::{PatternSet, RuleMatcher};
 use crate::select::model::{DEFAULT_SET, GroupEdges, Model, Name, RuleAction};
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A model whose globs compiled and whose names all refer to something.
 #[derive(Debug, Clone)]
@@ -29,6 +30,8 @@ struct CompiledModel {
     /// Each test database that a target names, by name, with the targets that name it.
     databases: BTreeMap<String, (database::Matcher, Vec<String>)>,
     ignore_untracked: PatternSet,
+    /// Worked out when first asked.
+    leads: OnceLock<Leads>,
 }
 
 impl Compiled {
@@ -88,6 +91,7 @@ impl Compiled {
                     reads,
                     databases,
                     ignore_untracked,
+                    leads: OnceLock::new(),
                 }),
             }),
             _ => Err(faults),
@@ -107,6 +111,11 @@ impl Compiled {
 
     pub fn rules(&self) -> &RuleMatcher {
         &self.data.rules
+    }
+
+    /// What leads from a change to each target.
+    pub fn leads(&self) -> &Leads {
+        self.data.leads.get_or_init(|| Leads::of(self.model()))
     }
 
     /// The targets whose `reads` or `rewrites` match the path or name a folder above it, each with

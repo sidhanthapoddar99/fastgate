@@ -58,7 +58,8 @@ impl Files {
         let look = look(&self.root, &self.exclude, until);
         let mut list = list(&self.repo, &look)?;
         let head = list.heads != self.heads;
-        let scan = scan(look, &mut list, &self.table, self.scopes.clone())?;
+        let scopes = (self.scopes.clone(), self.owners.get());
+        let (scan, owners) = scan(look, &mut list, &self.table, scopes)?;
         let (read, stale) = (scan.read, scan.stale);
         let table = scan.finish()?;
         let mut moved = moved(&self.table, &table);
@@ -95,6 +96,7 @@ impl Files {
             trees: list.trees,
             nested: list.nested,
             table,
+            owners,
             links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
@@ -119,7 +121,17 @@ impl Files {
         let index = self.kept.as_ref().map(|kept| &kept.table);
         let was = hints.map(|hints| &hints.table).or(index).unwrap_or(&empty);
         let look = look(&self.root, &self.exclude, until);
-        let scan = scan::widen(look, &self.table, was, scopes.as_deref(), self.untracked());
+        let given = scopes
+            .as_ref()
+            .map(|scopes| self.given(scopes.owned(), until));
+        let given = given.transpose()?;
+        let needs = |at: usize, path: &str| match (&scopes, &given) {
+            (Some(scopes), Some(given)) => {
+                given(at) || scopes.needs(Path::new(path), self.tracking(path))
+            }
+            _ => true,
+        };
+        let scan = scan::widen(look, &self.table, was, &needs);
         let (read, mut unwritten) = (scan.read, self.unwritten + scan.stale);
         if unwritten > STALE {
             self.write(&scan);
@@ -137,6 +149,7 @@ impl Files {
             trees: self.trees.clone(),
             nested: self.nested.clone(),
             table: scan.finish()?,
+            owners: self.owners.clone(),
             links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),

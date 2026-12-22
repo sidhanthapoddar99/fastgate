@@ -2,14 +2,16 @@
 
 use super::Stop;
 use super::list::List;
+use super::owners::Owners;
 use super::pool::each;
 use super::seen::{Kind, Look, Seen};
 use super::stamp::quiet_before;
+use crate::declared::Scopes;
 use crate::outputs::excluded;
 use fastgate_workspace::boundary::Tracking;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Instant, SystemTime};
 
 /// What a look found at each path.
@@ -121,8 +123,8 @@ pub(super) fn scan(
     look: Look,
     list: &mut List,
     was: &Table,
-    scopes: Option<Arc<crate::declared::Scopes>>,
-) -> Result<Scan, Stop> {
+    (scopes, earlier): (Option<Arc<Scopes>>, Option<&Arc<Owners>>),
+) -> Result<(Scan, OnceLock<Arc<Owners>>), Stop> {
     #[cfg(test)]
     super::tests::after_git_lists();
     let _timer = fastgate_base::trace::span("cache_checkout_stamps");
@@ -131,6 +133,11 @@ pub(super) fn scan(
     let refused = std::mem::take(&mut list.refused);
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
     let untracked = Arc::clone(&list.trees[0].untracked);
+    let owners = match &scopes {
+        Some(scopes) => Owners::of(scopes.owned(), (&paths, &untracked), earlier, until)?,
+        None => None,
+    };
+    let kept = owners.clone().map(OnceLock::from).unwrap_or_default();
     let places = Arc::new((0..paths.len()).collect());
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
@@ -139,8 +146,10 @@ pub(super) fn scan(
             return Err(Stop::Refused(why.clone()));
         }
         // Keep names for the read watch, but never manufacture a digest for omitted bytes.
-        let needs = |scope: &Arc<crate::declared::Scopes>| {
-            scope.needs(Path::new(path), Tracking::of(untracked.contains(path)))
+        let needs = |scope: &Arc<Scopes>| {
+            let owners = owners.as_ref();
+            owners.is_some_and(|owners| owners.lead(at, scope.owned()))
+                || scope.needs(Path::new(path), Tracking::of(untracked.contains(path)))
         };
         if scopes.as_ref().is_some_and(|scope| !needs(scope)) {
             let full = look.root.join(path);
@@ -159,12 +168,13 @@ pub(super) fn scan(
         stale += usize::from(fresh && seen.is_some_and(|seen| seen.quiet));
         Ok(seen)
     });
-    Ok(Scan {
+    let scan = Scan {
         rows: rows.collect(),
         paths,
         read,
         stale,
-    })
+    };
+    Ok((scan, kept))
 }
 
 /// What is at `path` now, the file Git vouches for if it does, and whether the look read it. `hint`
@@ -185,23 +195,20 @@ fn row(
     Ok(((!lifted).then_some(found), read))
 }
 
-/// The rows of `table`, a finished look's, with each path that `scopes` needs and the look left
-/// out looked at now. `was` saves reading a file whose stamps still vouch. Git is not asked again:
-/// the paths are the look's, and a path it refused stays refused. A credential file has its row
-/// already, because every scope needs one. `untracked` is the look's own answer from Git, so a
-/// path counts here as it did in the look.
+/// The rows of `table`, a finished look's, with each path that the look left out and that `needs`
+/// accepts, by its place in the list and its name, looked at now. `was` saves reading a file whose
+/// stamps still vouch. Git is not asked again: the paths are the look's, and a path it refused
+/// stays refused. A credential file has its row already, because every scope needs one.
 pub(super) fn widen(
     look: Look,
     table: &Table,
     was: &Table,
-    scopes: Option<&crate::declared::Scopes>,
-    untracked: &BTreeSet<String>,
+    needs: &dyn Fn(usize, &str) -> bool,
 ) -> Scan {
     let _timer = fastgate_base::trace::span("cache_checkout_stamps");
     let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
         let wanted = seen.is_none() && !table.refused.contains_key(path);
-        let tracking = Tracking::of(untracked.contains(path));
-        (wanted && scopes.is_none_or(|scope| scope.needs(Path::new(path), tracking))).then_some(at)
+        (wanted && needs(at, path)).then_some(at)
     };
     let places: Arc<Vec<usize>> = Arc::new(table.rows().enumerate().filter_map(left_out).collect());
     let (until, paths, known) = (look.until, Arc::clone(&table.paths), was.clone());

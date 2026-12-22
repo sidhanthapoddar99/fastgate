@@ -106,7 +106,7 @@ A pass rests on two looks at the files the target counts, one before its run and
 - A file only written, or new during the run, costs nothing. A test can make, read and remove scratch files, and rewrite a report it never reads.
 - What could not be watched, such as a folder the account cannot read, more than 4,096 folders or lost events, gives one FG2051 warning per run and never keeps a pass from being stored.
 
-No file Git lists is watched, docs in a lane included: any program on the machine, such as an agent's search, may read one while a test runs. A test that reads a listed file outside its lane, or a default-ignored listed file such as a doc, must name it in `paths`, `include` or `reads`; until then an edit to it reuses the pass. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout and prints the line for each such file (`02_config.md` § `fastgate check`). Observation only adds checks. It never removes a declared input or selects a target for `--changed`. A hit starts no test and watches nothing. Metadata checks and attempts to open missing files go unseen. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
+No file Git lists is watched, docs in a lane included: any program on the machine, such as an agent's search, may read one while a test runs. A test that reads a listed file outside its lane and not given to it by a `[[rule]]`, or a default-ignored listed file such as a doc, must name it in `paths`, `include` or `reads`; until then an edit to it reuses the pass. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout and prints the line for each such file (`02_config.md` § `fastgate check`). Observation only adds checks. It never removes a declared input or selects a target for `--changed`. A hit starts no test and watches nothing. Metadata checks and attempts to open missing files go unseen. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
 
 A pass is independent of the machine grant. If a test depends on granted resources, pin them in the project or disable reuse for that target.
 
@@ -507,7 +507,7 @@ With `"declared"`, the project promises to name the target’s inputs. The targe
 
 You must name these in `reads`:
 
-- each file that a test opens outside its packages, including files Git ignores,
+- each file that a test opens outside its packages, including files Git ignores. A tracked file that a `[[rule]]` gives to the target counts already (`02_config.md` § Selection: from changed paths to targets);
 - a file that only documentation tests read, when it is outside the package or Git ignores it;
 - a file in the checkout that the build script of a registry or vendored package watches. Run `touch` on it after an edit that keeps its old time, because Cargo does not run that script again otherwise.
 
@@ -518,7 +518,7 @@ You need not name these, because fastgate finds them itself:
 - for Rust: the packages the target tests, every local package they reach by path, the workspace's `Cargo.toml` and `Cargo.lock`, Cargo's configs and the `rust-toolchain` file;
 - every file that the compiler or a build script read, also an ignored one;
 - for CMake: every file that its compilers, CMake itself and the project's `file()` calls read;
-- the files behind a link to a folder inside a package, and the text of a link to a folder that Git ignores, whatever its name.
+- the files behind a link to a folder inside a package and the text of a link to a folder that Git ignores, whatever its name.
 
 No pass is stored, and the reason names the cause, when:
 
