@@ -249,4 +249,12 @@ mod tests {
         assert!(super::cpu_ticks_from(1, 100, 40, 0).is_err());
         assert!(super::cpu_ticks_from(0, u64::MAX, 1, 8).is_err());
     }
+
+    /// Another version of fastgate on this machine reads the same records with `sysinfo`'s clock.
+    #[test]
+    fn it_counts_from_the_same_moment_as_whole_seconds_do() {
+        let seconds = sysinfo::System::uptime().expect("the uptime") * 1_000;
+        let off = super::boot_ms().abs_diff(seconds);
+        assert!(off <= 3_000, "{off} ms apart");
+    }
 }

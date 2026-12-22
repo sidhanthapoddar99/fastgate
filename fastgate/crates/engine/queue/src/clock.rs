@@ -19,13 +19,4 @@ mod tests {
         let off = u128::from(counted).abs_diff(real.as_millis());
         assert!(off <= 40, "{counted} ms counted in {real:?}");
     }
-
-    /// Another version of fastgate on this machine reads the same records with `sysinfo`'s clock.
-    #[cfg(not(target_os = "linux"))]
-    #[test]
-    fn it_counts_from_the_same_moment_as_whole_seconds_do() {
-        let seconds = sysinfo::System::uptime().expect("the uptime") * 1_000;
-        let off = boot_ms().abs_diff(seconds);
-        assert!(off <= 3_000, "{off} ms apart");
-    }
 }
