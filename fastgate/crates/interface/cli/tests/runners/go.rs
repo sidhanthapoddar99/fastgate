@@ -1,7 +1,7 @@
 //! Real Go test inventory and results through the guarded CLI.
 
+use crate::common::go_seed::{self, Library};
 use crate::common::{Sample, code, fixture, git, stdout, write};
-use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ mod headers;
 mod probes;
 mod rests;
 mod reuse;
-mod seed;
+mod seeded;
 mod stale;
 
 const CONFIG: &str = "
@@ -31,8 +31,7 @@ GOTOOLCHAIN = 'local'
 const TRIMMED: &str = "Go builds `go` with -trimpath";
 
 fn project(test: &str) -> Sample {
-    let home = tempfile::tempdir_in(seed::DISK).expect("Go cache home beside the seed");
-    let sample = Sample::with_home(home);
+    let sample = go_seed::sample();
     let dir = sample.dir.path();
     crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
     write(dir, "go.mod", "module example.test/fixture\n\ngo 1.24\n");
@@ -57,7 +56,7 @@ fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Val
         dir,
         args,
         env,
-        Some(&seed::cache(sample.home.path())),
+        Some(&go_seed::cache(sample.home.path())),
     )
 }
 
@@ -133,7 +132,7 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     assert!(stdout(&checked).contains(TRIMMED), "{}", stdout(&checked));
     let name = "example.test/fixture TestSame";
-    seed::prepare_private(|| initialise_project_cache(&sample));
+    go_seed::fill_project(&sample);
     let before = crate::common::build_notes::own_names(dir, &[]);
     let (doc, exit) = run_with_cache(&sample, dir, &["--case", name], &[], None);
     assert_eq!(exit, 0, "{doc}");
@@ -164,24 +163,13 @@ fn project_cache(sample: &Sample) -> PathBuf {
         .join("go")
 }
 
-fn initialise_project_cache(sample: &Sample) -> PathBuf {
-    let git = sample.dir.path().join(".git").canonicalize().unwrap();
-    let project = ProjectId::from_git_common_dir(&git);
-    let home = Home::open(&Located {
-        path: sample.home.path().join("fastgate"),
-        source: Source::Variable,
-    })
-    .expect("initialise the private Go fixture home");
-    home.cache_dir(CacheShare::Go, &project).unwrap().0
-}
-
 #[test]
 fn go_respects_the_inherited_cache_and_filters_by_substring() {
     let sample = project(
         "package fixture\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestDrop(t *testing.T) { t.Fatal(\"excluded test ran\") }\n",
     );
     let cache = sample.home.path().join("custom-go-cache");
-    seed::prepare_private(|| cache.clone());
+    go_seed::fill_private(&cache);
     let (doc, exit) = run_with_cache(
         &sample,
         sample.dir.path(),
@@ -237,6 +225,7 @@ fn go_trimpath_setting_preserves_runtime_caller_paths() {
     let checked = sample.run(&["check", "--json"]);
     assert_eq!(code(&checked), 0, "{}", stdout(&checked));
     assert!(!stdout(&checked).contains(TRIMMED));
+    go_seed::cache_of(sample.home.path(), &[Library::Ordinary]);
     let (doc, exit) = run(&sample, dir, &[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(
@@ -251,6 +240,7 @@ fn go_honours_trimpath_from_target_and_inherited_goflags() {
     let config = dir.join("fastgate.toml");
     let inherit = CONFIG.replace("GOFLAGS = ''", "");
     crate::common::write_project(&config, inherit).expect("inherit GOFLAGS");
+    go_seed::cache_of(sample.home.path(), &[Library::Ordinary]);
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath=false")]);
     assert_eq!(exit, 0, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is disabled by inherited GOFLAGS"));
