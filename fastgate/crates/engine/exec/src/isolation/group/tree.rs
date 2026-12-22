@@ -15,6 +15,7 @@ use fastgate_base::proc::stat_path;
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
+use std::time::Instant;
 
 static CHILD_OWNERSHIP: RwLock<()> = RwLock::new(());
 
@@ -168,6 +169,32 @@ pub fn sample_writes(final_read: bool) -> Result<u64, String> {
 pub(crate) fn leftovers() -> (Vec<Live>, Option<String>) {
     let scan = scan();
     (scan.live(), scan.errors.into_iter().next())
+}
+
+/// What one look at this process's children and their trees found.
+#[derive(Debug, Default)]
+pub(crate) struct Look {
+    pub live: BTreeSet<u32>,
+    /// The direct children that ended and were not collected yet.
+    pub ended: BTreeSet<u32>,
+    /// Every process could be read.
+    pub whole: bool,
+}
+
+/// Looks until `end`. A look that ran out of time gives what it saw, and is not whole.
+pub(crate) fn look_until(end: Instant) -> Look {
+    let look = move || Ok(scan_until(Some(end)));
+    let Ok(scan) = fastgate_base::bounded_io::with_deadline(look) else {
+        return Look::default();
+    };
+    Look {
+        live: scan.live().into_iter().map(|process| process.pid).collect(),
+        ended: (scan.procs.iter())
+            .filter(|(_, task)| task.parent == scan.own && !task.runs())
+            .map(|(&pid, _)| pid)
+            .collect(),
+        whole: scan.errors.is_empty(),
+    }
 }
 
 /// Once known groups are signalled or seen to have ended, reap adopted children and
@@ -335,16 +362,29 @@ fn kill_passes(
 
 /// Every process that can be read, and why any other could not.
 fn scan() -> Scan {
+    scan_until(None)
+}
+
+/// As [`scan`], until `end`: what it had no time to read is one of its errors.
+fn scan_until(end: Option<Instant>) -> Scan {
     let mut scan = Scan {
         own: std::process::id(),
         procs: BTreeMap::new(),
         errors: Vec::new(),
     };
     match table::entries(|path| std::fs::read(path)) {
-        Ok(entries) => entries.for_each(|entry| match entry {
-            Ok((pid, task)) => drop(scan.procs.insert(pid, task)),
-            Err(why) => scan.errors.push(why),
-        }),
+        Ok(entries) => {
+            for entry in entries {
+                if end.is_some_and(|end| Instant::now() >= end) {
+                    scan.errors.push("no time was left to read /proc".into());
+                    break;
+                }
+                match entry {
+                    Ok((pid, task)) => drop(scan.procs.insert(pid, task)),
+                    Err(why) => scan.errors.push(why),
+                }
+            }
+        }
         Err(why) => scan.errors.push(why),
     }
     scan
