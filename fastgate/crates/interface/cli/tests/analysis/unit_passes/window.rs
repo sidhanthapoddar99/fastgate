@@ -197,24 +197,22 @@ fn a_drawn_check_that_gives_no_verdict_ends_the_pass_it_was_to_test() {
 #[test]
 fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
     let project = Project::new();
-    let fails = |others: &[&str]| {
-        // A failure of the other check first would stop this one before it lost anything.
+    let fails = |units: &[&str]| {
         let loses = "test -e tsc && mv tsc ../.git/tsc && : > ../.git/fail\n";
         project.write(".git/during", loses);
-        let words = [&["typecheck", "ts"], others, &["--no-cache", "--json"]].concat();
+        let words = [&["typecheck"], units, &["--no-cache", "--json"]].concat();
         let (doc, exit) = document(&project.run(&words));
         assert_ne!(exit, 0, "{doc}");
-        fs::rename(
-            project.root().join(".git/tsc"),
-            project.root().join("web/tsc"),
-        )
-        .expect("back");
+        let (gone, there) = (".git/tsc", "web/tsc");
+        let back = fs::rename(project.root().join(gone), project.root().join(there));
+        back.unwrap_or_else(|why| panic!("{why}, {units:?}: {doc}"));
         fs::remove_file(project.root().join(".git/fail")).expect("removed");
         project.write(".git/during", "true\n");
     };
     project.settled("ts", "the first check");
-    for others in [&[][..], &["py"]] {
-        fails(others);
+    // Alone nothing is left that can be keyed, and with the others something is.
+    for units in [&["ts"][..], &[]] {
+        fails(units);
         project.settled("ts", "it lost its program and failed");
     }
 }
