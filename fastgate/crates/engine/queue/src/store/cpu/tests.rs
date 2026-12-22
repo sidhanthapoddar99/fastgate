@@ -198,23 +198,56 @@ fn a_run_admitted_soon_after_a_busy_one_gets_its_full_grant() {
     );
 }
 
-/// A platform without a count of running threads would start on half its threads, so it measures the
-/// short window too, and a quiet machine gives every thread.
+/// An admission that waited leaves a reading to measure from, so the next one, a moment later, does
+/// not wait as well.
 #[test]
-fn a_platform_without_a_running_count_measures_before_it_halves_a_grant() {
+fn the_admission_after_one_that_waited_takes_no_wait() {
+    let mut ring = Ring::default();
     let first = sample_at(5_000, 0, 10_000);
     let later = sample_at(5_250, 0, 10_200);
-    let mut readings = vec![first, later].into_iter();
-    let measured = measure_from(
-        &mut Ring::default(),
-        &mut [],
-        0.0,
-        Some((8, 0)),
-        |_| Ok((readings.next().expect("a reading"), None)),
-        |_| (),
-    )
+    measured_from(&mut ring, 4.0, Some(1), vec![first, later]);
+    let next = sample_at(5_260, 0, 10_208);
+    let ((busy, window), reads, _) = measured_from(&mut ring, 4.0, Some(1), vec![next]);
+    assert_eq!((reads, window), (1, Some(260)));
+    assert!(busy < 1e-9, "{busy}");
+}
+
+/// A status read, or an admission that needed no wait, leaves one reading that is too young to
+/// measure from. The next admission waits for its window and does not guess.
+#[test]
+fn a_reading_too_young_to_measure_from_does_not_stand_for_a_window() {
+    let now = sample_at(5_100, 0, 10_080);
+    let later = sample_at(5_350, 0, 10_280);
+    let mut looked = Ring::default();
+    look(&mut looked, &mut [], 4.0, None, |_| {
+        Ok((sample_at(5_000, 0, 10_000), Some(1)))
+    })
     .expect("measured");
-    assert_eq!(measured, (0.0, Some(250)));
+    let mut quiet = Ring::default();
+    measured_from(&mut quiet, 0.0, Some(1), vec![sample_at(5_000, 0, 10_000)]);
+    for mut ring in [looked, quiet] {
+        let readings = vec![now.clone(), later.clone()];
+        let ((busy, window), reads, _) = measured_from(&mut ring, 4.0, Some(1), readings);
+        assert_eq!((reads, window), (2, Some(350)));
+        assert!(busy < 1e-9, "{busy}");
+    }
+}
+
+/// A platform without a count of running threads would start on half its threads, so it measures the
+/// short window too, and a quiet machine gives every thread.
+/// So does a ring whose reading is too old for such a platform to measure from.
+#[test]
+fn a_platform_without_a_running_count_measures_before_it_halves_a_grant() {
+    let old = Ring {
+        readings: vec![sample_at(1_000, 0, 6_800)],
+        ..Ring::default()
+    };
+    for mut ring in [Ring::default(), old] {
+        let first = sample_at(5_000, 0, 10_000);
+        let later = sample_at(5_250, 0, 10_200);
+        let ((busy, window), reads, _) = measured_from(&mut ring, 0.0, None, vec![first, later]);
+        assert_eq!((busy, window, reads), (0.0, Some(250), 2));
+    }
 }
 
 /// A reader such as the status view reads its ring as it is: on a stale ring and a loaded
@@ -797,11 +830,15 @@ mod machine_counters {
     }
 
     /// A child's CPU stays in its parent's count, so only a lease of its own spoils a reading.
+    /// Nor does a kept service, which holds no threads and is counted as no lease.
     #[test]
     fn a_lease_that_ended_drops_the_readings_unless_a_parent_counts_it() {
         let mut lease = super::super::super::entries::tests::lease("ended", 1, 256 << 20);
         let after_top = readings_after_reclaim(&lease, sample(1_000));
         assert!(after_top.is_empty(), "{after_top:?}");
+        let mut service = super::super::super::entries::tests::lease("service", 1, 256 << 20);
+        service.grant.threads = 0;
+        assert_eq!(readings_after_reclaim(&service, sample(1_000)).len(), 1);
         lease.ticket.seq = 2;
         lease.ticket.parent = Some(fastgate_schedule::model::Registration {
             run: fastgate_base::RunId::new("parent").expect("run"),
@@ -930,27 +967,5 @@ mod machine_counters {
             written <= 1 + elapsed / EVERY_MS,
             "{written} writes in {looks} looks over {elapsed} ms"
         );
-    }
-
-    #[test]
-    fn admission_takes_no_fixed_sleep_for_cpu_reading() {
-        let temp = tempfile::tempdir().expect("temp");
-        let store = Store::at(&temp.path().join("queue")).expect("store");
-        let admission = store.admission().expect("admission");
-
-        // A first look seeds the ring. Whether it measured a short window depends on this host's
-        // load, which a test cannot hold still; the no-wait rule for a quiet host and for a
-        // peer's own load is tested with readings handed in.
-        store
-            .sample_cpu(&admission, &mut [], 0.0, None)
-            .expect("first look");
-
-        // Immediate follow-up while the stored reading is younger than MIN_MS:
-        // must also take no fixed sleep.
-        let before = pauses();
-        store
-            .sample_cpu(&admission, &mut [], 0.0, None)
-            .expect("follow-up look");
-        assert_eq!(pauses(), before, "follow-up look with young reading slept");
     }
 }
