@@ -22,7 +22,7 @@ fn lost_answer() -> Answer {
 
 /// Every call but a read of a unit's properties, which the real manager answers.
 fn requests() -> Rule {
-    Rule::when(|call| call.member != "GetAll")
+    Rule::when(|call| !call.reads())
 }
 
 /// A bus in the sample's runtime folder on which every request gets `answer`.

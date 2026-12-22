@@ -15,8 +15,17 @@ pub struct Call {
     pub args: String,
     /// The first argument, when it is a string.
     pub first: Option<String>,
+    /// The property a `Get` call reads.
+    pub property: Option<String>,
     /// The process ID of the client, as the socket reported it.
     pub client: Option<i32>,
+}
+
+impl Call {
+    /// Whether the call reads a unit's properties.
+    pub fn reads(&self) -> bool {
+        matches!(self.member.as_str(), "Get" | "GetAll")
+    }
 }
 
 type Hook = Box<dyn Fn(&Call) + Send + Sync>;
@@ -30,7 +39,7 @@ pub enum Value {
     Invocation(String),
 }
 
-/// The properties in the answer to a `GetAll` call.
+/// The properties in the answer to a `GetAll` call, or the one in the answer to a `Get` call.
 #[derive(Default)]
 pub struct Properties(pub(crate) HashMap<String, OwnedVariant>);
 
@@ -74,7 +83,8 @@ pub enum Answer {
     Empty,
     /// A reply that holds one object path.
     Path(String),
-    /// A reply that holds these properties, to a `GetAll` call.
+    /// The unit's properties: all of them to a `GetAll` call, and the one asked for to a `Get`
+    /// call, which is refused as the manager does when it is not among these.
     Properties(Vec<(&'static str, Value)>),
     /// An error reply. busctl prints it as `Call failed: <message>`.
     Error { name: String, message: String },
@@ -109,6 +119,11 @@ impl Rule {
         Self::when(move |call| call.member == member)
     }
 
+    /// Takes every read of a unit's properties.
+    pub fn reads() -> Self {
+        Self::when(Call::reads)
+    }
+
     /// Takes every call.
     pub fn any() -> Self {
         Self::when(|_| true)
@@ -137,7 +152,7 @@ impl Rule {
         Self { answer, ..self }
     }
 
-    /// Changes the real manager's answer to a forwarded `GetAll` call.
+    /// Changes the real manager's answer to a forwarded read of properties.
     pub fn edit(self, edit: impl Fn(&Call, &mut Properties) + Send + Sync + 'static) -> Self {
         Self {
             edit: Some(Box::new(edit)),

@@ -219,7 +219,7 @@ fn await_empty_linked_slice(dir: &Path) {
 
 /// The reads of a scope's properties.
 pub(crate) fn scope_reads() -> Rule {
-    Rule::on("GetAll").and(|call| call.path.ends_with("_2escope"))
+    Rule::reads().and(|call| call.path.ends_with("_2escope"))
 }
 
 impl Drop for RefusedStop {

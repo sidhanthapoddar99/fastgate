@@ -1,6 +1,7 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -44,16 +45,16 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     // The guard's first question, about the root slice, ends with the target's budget.
     config("4s");
     let root = "/org/freedesktop/systemd1/unit/_2d_2eslice";
-    let silent = Rule::on("GetAll").and(move |call| call.path == root);
+    let silent = Rule::reads().and(move |call| call.path == root);
     let silent = silent.answer(Answer::Hang);
     let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
     let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
-    let reads = bus.calls_to("GetAll");
+    let calls = bus.calls();
     assert!(
-        reads.iter().any(|call| call.path == root),
+        calls.iter().any(|call| call.reads() && call.path == root),
         "the guard asked"
     );
     assert!(
@@ -82,16 +83,18 @@ timeout = "30s"
     let command = s.dir.path().join("command-probe");
     let [hidden, shown, gated] = [&first, &verified, &command].map(Clone::clone);
     let touch = |path: &std::path::Path| std::fs::write(path, "").expect("mark the probe");
-    let bus = FakeSystemd::start(vec![scope_reads().edit(move |_, scope| {
-        let owner = scope.text("Description").unwrap_or_default();
-        if owner.starts_with("fastgate ") && owner.ends_with("/0") {
+    // The launcher's scope has no invocation ID in the first answer, which asks for it twice.
+    let asked = AtomicU32::new(0);
+    let bus = FakeSystemd::start(vec![scope_reads().edit(move |call, scope| {
+        let unit = call.path.rsplit('/').next().unwrap_or_default();
+        if unit.starts_with('w') {
             touch(&gated);
-        } else if owner.starts_with("fast-gate launch ") && scope.invoked() {
-            if hidden.exists() {
-                touch(&shown);
-            } else {
+        } else if unit.starts_with('l') && scope.invoked() {
+            if asked.fetch_add(1, Ordering::Relaxed) < 2 {
                 touch(&hidden);
                 scope.set("InvocationID", &Value::Invocation(String::new()));
+            } else {
+                touch(&shown);
             }
         }
     })])
@@ -127,9 +130,10 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         "settlement renewed the budget: {wall:?}"
     );
     assert_eq!(
-        bus.calls_to("GetAll")
+        bus.calls_to("Get")
             .iter()
             .filter(|call| call.path.ends_with("_2escope"))
+            .filter(|call| call.property.as_deref() == Some("ControlGroupId"))
             .count(),
         1
     );

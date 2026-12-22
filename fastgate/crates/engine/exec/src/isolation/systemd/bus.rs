@@ -4,7 +4,6 @@
 use super::cgroup::manager::manager_runtime;
 use super::client::{elapsed, valid_invocation};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 use std::{fmt, io};
@@ -64,23 +63,30 @@ pub(crate) fn call(
     body: &(impl Serialize + DynamicType),
     end: Instant,
 ) -> Result<Message, CallError> {
+    let reply = call_all(&[request(method, body)?], end)?.pop();
+    accepted(reply.expect("one reply for each request"))
+}
+
+/// Sends `requests` at once on a kept connection, and waits until `end` for the answer to each,
+/// which can be an error reply.
+fn call_all(requests: &[Message], end: Instant) -> Result<Vec<Message>, CallError> {
     let kept = idle().pop();
     if let Some(mut link) = kept {
-        match exchange(&mut link, method, body, end) {
+        match exchange(&mut link, requests, end) {
             // The bus went away since the last call, and another may serve its place now. Nothing
             // was sent, so the call can go out again.
             Err(CallError::Unsent(_)) => idle().clear(),
-            reply => return kept_open(link, reply?),
+            replies => return kept_open(link, replies?),
         }
     }
     let mut link = connect(end)?;
-    let reply = exchange(&mut link, method, body, end)?;
-    kept_open(link, reply)
+    let replies = exchange(&mut link, requests, end)?;
+    kept_open(link, replies)
 }
 
-fn kept_open(link: Link, reply: Message) -> Result<Message, CallError> {
+fn kept_open(link: Link, replies: Vec<Message>) -> Result<Vec<Message>, CallError> {
     idle().push(link);
-    accepted(reply)
+    Ok(replies)
 }
 
 fn connect(end: Instant) -> Result<Link, CallError> {
@@ -90,22 +96,27 @@ fn connect(end: Instant) -> Result<Link, CallError> {
     Link::open(&manager_runtime().join("bus"), end).map_err(CallError::Unsent)
 }
 
-/// Sends the call on `link` and takes its reply, which can be an error reply.
-fn exchange(
-    link: &mut Link,
+fn request(
     method: Method<'_>,
     body: &(impl Serialize + DynamicType),
-    end: Instant,
 ) -> Result<Message, CallError> {
-    if end <= Instant::now() {
-        return Err(CallError::Unsent(elapsed()));
-    }
-    let request = Message::method_call(method.object, method.name)
+    Message::method_call(method.object, method.name)
         .destination(SERVICE)
         .interface(method.interface)
         .build(body)
-        .map_err(|why| CallError::Unsent(io::Error::other(why)))?;
-    link.call(&request, end)
+        .map_err(|why| CallError::Unsent(io::Error::other(why)))
+}
+
+/// Sends the calls on `link` and takes their replies, which can be error replies.
+fn exchange(
+    link: &mut Link,
+    requests: &[Message],
+    end: Instant,
+) -> Result<Vec<Message>, CallError> {
+    if end <= Instant::now() {
+        return Err(CallError::Unsent(elapsed()));
+    }
+    link.call(requests, end)
 }
 
 fn accepted(reply: Message) -> Result<Message, CallError> {
@@ -172,8 +183,8 @@ pub(crate) fn holds(name: &str, end: Instant) -> Result<bool, String> {
         name: "GetUnit",
     };
     let asked = connect(end)
-        .and_then(|mut link| exchange(&mut link, method, &(name,), end))
-        .and_then(accepted);
+        .and_then(|mut link| exchange(&mut link, &[request(method, &(name,))?], end))
+        .and_then(|mut replies| accepted(replies.pop().expect("one reply for the request")));
     match asked {
         Ok(_) => Ok(true),
         Err(CallError::Refused(why)) if why == format!("Unit {name} not loaded.") => Ok(false),
@@ -183,30 +194,86 @@ pub(crate) fn holds(name: &str, end: Instant) -> Result<bool, String> {
     }
 }
 
-/// The properties `names` of `unit`, one `Name=value` line each, all from one answer. A name the
-/// manager does not know has no line, and a unit it does not know reads `LoadState=not-found`.
+/// The properties `names` of `unit`, one `Name=value` line each. A name the manager does not know
+/// has no line, and a unit it does not know reads `LoadState=not-found`.
+///
+/// It asks for each value alone, because the manager computes every value it is asked for, and
+/// some of the hundred it has for a unit take it a walk through the unit files or the cgroup. The
+/// values can then come from different moments. When `InvocationID` is one of them, it is the first
+/// and the last value asked for, and all are read again when it changed in between, so they all
+/// belong to one activation of the unit, or to none.
 pub(crate) fn properties(unit: &str, names: &[&str], end: Instant) -> Result<String, String> {
-    let object = unit_object(unit);
-    let method = Method {
-        object: &object,
-        interface: PROPERTIES,
-        name: "GetAll",
-    };
     let failed = |why: String| format!("cannot read {unit} from systemd: {why}");
-    // An empty interface name asks for the properties of all of the unit's interfaces.
-    let reply = call(method, &("",), end).map_err(|why| failed(why.to_string()))?;
-    let body = reply.body();
-    let all: HashMap<&str, Variant<'_>> =
-        body.deserialize().map_err(|why| failed(why.to_string()))?;
-    let mut text = String::new();
-    for name in names {
-        if let Some(value) = all.get(name) {
-            let value = plain(name, value)
-                .ok_or_else(|| failed(format!("{name} has an unexpected value")))?;
-            text.push_str(&format!("{name}={value}\n"));
-        }
+    let mut asked = names.to_vec();
+    let activation = names.len() > 1 && names.contains(&INVOCATION);
+    if activation {
+        asked.retain(|name| *name != INVOCATION);
+        asked.insert(0, INVOCATION);
+        asked.push(INVOCATION);
     }
-    Ok(text)
+    let requests = asked
+        .iter()
+        .map(|name| property_request(unit, name))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|why| failed(why.to_string()))?;
+    loop {
+        let replies = call_all(&requests, end).map_err(|why| failed(why.to_string()))?;
+        let values = asked
+            .iter()
+            .zip(&replies)
+            .map(|(name, reply)| property_line(name, reply))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)?;
+        if activation && values.first() != values.last() {
+            continue;
+        }
+        return Ok(names
+            .iter()
+            .filter_map(|name| values[asked.iter().position(|asked| asked == name)?].as_deref())
+            .collect());
+    }
+}
+
+const INVOCATION: &str = "InvocationID";
+
+/// The properties that every kind of unit has. The others belong to the unit's own kind.
+const COMMON: [&str; 5] = ["Description", "LoadState", "ActiveState", "Job", INVOCATION];
+
+fn property_request(unit: &str, name: &str) -> Result<Message, CallError> {
+    let interface = if COMMON.contains(&name) {
+        UNIT.to_owned()
+    } else {
+        kind_interface(unit)
+    };
+    let method = Method {
+        object: &unit_object(unit),
+        interface: PROPERTIES,
+        name: "Get",
+    };
+    request(method, &(interface, name))
+}
+
+/// The interface of the unit's own kind: `org.freedesktop.systemd1.Slice` for `a.slice`.
+fn kind_interface(unit: &str) -> String {
+    let kind = unit.rsplit('.').next().unwrap_or_default();
+    let (first, rest) = kind.split_at(usize::from(kind.is_char_boundary(1)));
+    format!("{SERVICE}.{}{rest}", first.to_ascii_uppercase())
+}
+
+/// The line of property `name` from the answer to its request, or `None` when the manager has no
+/// such property.
+fn property_line(name: &str, reply: &Message) -> Result<Option<String>, String> {
+    if reply.message_type() == Type::Error {
+        let header = reply.header();
+        return match header.error_name().map(|error| error.as_str()) {
+            Some("org.freedesktop.DBus.Error.UnknownProperty") => Ok(None),
+            _ => Err(CallError::Refused(error_message(reply)).to_string()),
+        };
+    }
+    let body = reply.body();
+    let value: Variant<'_> = body.deserialize().map_err(|why| why.to_string())?;
+    let value = plain(name, &value).ok_or_else(|| format!("{name} has an unexpected value"))?;
+    Ok(Some(format!("{name}={value}\n")))
 }
 
 /// A property's value as one line of text, or `None` when it has not the type systemd gives it.

@@ -77,7 +77,7 @@ fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
     };
     let refused = Answer::error("org.freedesktop.DBus.Error.Failed", "fixture: no reset");
     vec![
-        Rule::on("GetAll").answer(Answer::Properties(failed_scope(shown))),
+        Rule::reads().answer(Answer::Properties(failed_scope(shown))),
         match mode {
             "replaced" => lookup.before(write("successor failed\n")),
             _ => lookup,
