@@ -246,3 +246,26 @@ fn a_refusal_is_read_while_a_writer_holds_the_lock() {
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
+
+/// The build that asks first waits for the target that started before it, and takes the turn when
+/// that one stays silent.
+#[test]
+fn a_silent_target_holds_up_a_build_for_a_moment_only() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    for (member, place) in [("a", 0), ("b", 1)] {
+        turns.starts(member, place).unwrap();
+    }
+    let mut line = turns.line("b", 1);
+    assert!(line.ready(1).unwrap().is_none(), "a may be about to build");
+    let first = turns
+        .line("a", 0)
+        .ready(1)
+        .unwrap()
+        .expect("its place is first");
+    first.end().unwrap();
+    line.ready(1).unwrap().expect("a has spoken").end().unwrap();
+    turns.starts("a", 0).unwrap();
+    let mut late = turns.line("b", 1);
+    late.since = Instant::now().checked_sub(GIVES_WAY).expect("a time");
+    late.ready(1).unwrap().expect("it waited").end().unwrap();
+}

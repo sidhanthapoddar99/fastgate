@@ -48,9 +48,18 @@ struct World {
     lost: bool,
 }
 
+/// A build that waited long enough for the silent ones.
+fn build(place: u32, width: u32) -> Ask<'static> {
+    Ask::Build {
+        place,
+        width,
+        yields: false,
+    }
+}
+
 fn ask(table: &Table, (member, work): Actor) -> Result<(Table, Answer), String> {
     let ask = match work {
-        Work::Build { place, width } => Ask::Build { place, width },
+        Work::Build { place, width } => build(place, width),
         Work::Case => Ask::Case { each: CASE },
         Work::Suite { processes } => Ask::Suite {
             processes,
@@ -252,13 +261,47 @@ fn granted(table: &mut Table, member: &str, ask: Ask<'_>) -> Option<u64> {
 #[test]
 fn the_first_started_target_in_line_builds_next() {
     let mut table = Table::new(gate(16 << 30), JOB, CASE);
-    let ask = |place| Ask::Build { place, width: 8 };
+    let ask = |place| build(place, 8);
     assert_eq!(granted(&mut table, "a", ask(5)), Some(7));
     assert_eq!(granted(&mut table, "c", ask(2)), None);
     assert_eq!(granted(&mut table, "b", ask(1)), None);
     granted(&mut table, "a", Ask::BuildEnded);
     assert_eq!(granted(&mut table, "c", ask(2)), None, "b goes first");
     assert_eq!(granted(&mut table, "b", ask(1)), Some(7));
+}
+
+/// A free turn stays free for a target that started earlier and has not asked yet, until that one
+/// asks for anything or ends, or the build has waited long enough. A later target holds up no one.
+#[test]
+fn a_build_gives_way_to_an_earlier_target_that_is_still_silent() {
+    let yields = |place| Ask::Build {
+        place,
+        width: 8,
+        yields: true,
+    };
+    let started = || {
+        let mut table = Table::new(gate(16 << 30), JOB, CASE);
+        for (member, place) in [("long", 0), ("short", 1), ("last", 2)] {
+            granted(&mut table, member, Ask::Starts { place });
+        }
+        assert_eq!(granted(&mut table, "short", yields(1)), None);
+        table
+    };
+    let mut table = started();
+    assert_eq!(granted(&mut table, "long", yields(0)), Some(7));
+    assert_eq!(granted(&mut table, "short", yields(1)), None);
+    granted(&mut table, "long", Ask::BuildEnded);
+    assert_eq!(granted(&mut table, "short", yields(1)), Some(7));
+    for speaks in [Ask::Case { each: CASE }, Ask::Gone] {
+        let mut table = started();
+        granted(&mut table, "long", speaks);
+        assert!(
+            granted(&mut table, "short", yields(1)).is_some(),
+            "{speaks:?}"
+        );
+    }
+    let mut table = started();
+    assert_eq!(granted(&mut table, "short", build(1, 8)), Some(7));
 }
 
 /// A build leaves room for one case, such as one whose program Cargo has already linked, and
@@ -272,11 +315,11 @@ fn a_build_leaves_room_for_one_case() {
         (JOB, 1, 1),
     ] {
         let mut table = Table::new(gate(memory), JOB, CASE);
-        let build = Ask::Build { place: 0, width };
+        let build = build(0, width);
         assert_eq!(granted(&mut table, "a", build), Some(jobs), "{memory}");
     }
     let mut table = Table::new(gate(16 << 30), JOB, CASE);
-    granted(&mut table, "a", Ask::Build { place: 0, width: 8 });
+    granted(&mut table, "a", build(0, 8));
     let case = Ask::Case { each: CASE };
     assert_eq!(
         granted(&mut table, "a", case),
@@ -288,7 +331,7 @@ fn a_build_leaves_room_for_one_case() {
 #[test]
 fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
     let mut table = Table::new(gate(9 << 30), JOB, CASE);
-    let (case, build) = (Ask::Case { each: CASE }, Ask::Build { place: 0, width: 8 });
+    let (case, build) = (Ask::Case { each: CASE }, build(0, 8));
     for _ in 0..3 {
         assert_eq!(granted(&mut table, "b", case), Some(CASE));
     }
@@ -309,7 +352,7 @@ fn cases_go_on_while_suites_leave_no_room_for_a_build() {
         each: 512 * MIB,
     };
     assert_eq!(granted(&mut table, "s", suite), Some(6656 * MIB));
-    let build = Ask::Build { place: 0, width: 8 };
+    let build = build(0, 8);
     assert_eq!(granted(&mut table, "a", build), None);
     let case = Ask::Case { each: CASE };
     assert_eq!(granted(&mut table, "b", case), Some(CASE));
@@ -340,7 +383,7 @@ fn a_plain_run_charges_a_case_its_threads_part_at_most() {
 #[test]
 fn too_little_memory_and_memory_nobody_held_are_errors() {
     let tight = Table::new(gate(CASE - 1), JOB, CASE);
-    let build = Ask::Build { place: 0, width: 1 };
+    let build = build(0, 1);
     let why = |ask| tight.next("a", ask).expect_err("refused");
     assert!(why(build).contains("cannot fund one compiler job"));
     assert!(why(Ask::Case { each: CASE }).contains("cannot fund a launch"));
@@ -352,15 +395,9 @@ fn too_little_memory_and_memory_nobody_held_are_errors() {
 #[test]
 fn a_place_belongs_to_one_build_and_a_build_has_a_job() {
     let mut table = Table::new(gate(16 << 30), JOB, CASE);
-    assert_eq!(
-        granted(&mut table, "a", Ask::Build { place: 0, width: 0 }),
-        Some(1)
-    );
-    assert_eq!(
-        granted(&mut table, "b", Ask::Build { place: 1, width: 4 }),
-        None
-    );
-    let twice = table.next("c", Ask::Build { place: 1, width: 4 });
+    assert_eq!(granted(&mut table, "a", build(0, 0)), Some(1));
+    assert_eq!(granted(&mut table, "b", build(1, 4)), None);
+    let twice = table.next("c", build(1, 4));
     assert!(
         twice
             .expect_err("refused")

@@ -34,6 +34,11 @@ const REFUSED: &str = "refused";
 const MOST_BYTES: usize = 1 << 20;
 /// A change takes well under a millisecond. A lock that stays held this long never comes back.
 const LOCKED_FOR: Duration = Duration::from_secs(10);
+/// How long a build leaves a free turn to a target that the run started before it and that has not
+/// asked yet. Targets that start together ask within hundredths of a second of each other, and the
+/// one that comes second waits for a whole build. A target that builds nothing, or that waits for a
+/// build of another one, may stay silent, so this ends.
+const GIVES_WAY: Duration = Duration::from_millis(500);
 
 /// The run's table.
 #[derive(Debug, Clone)]
@@ -123,14 +128,19 @@ pub(crate) struct Line<'t> {
     turns: &'t Turns,
     member: &'t str,
     place: u32,
+    since: Instant,
     granted: bool,
 }
 
 impl Line<'_> {
     /// The turn and the memory of a build of at most `width` jobs, or `None` while it waits.
     pub(crate) fn ready(&mut self, width: u32) -> Result<Option<Grant>, String> {
-        let place = self.place;
-        let answer = self.turns.ask(self.member, Ask::Build { place, width })?;
+        let build = Ask::Build {
+            place: self.place,
+            width,
+            yields: self.since.elapsed() < GIVES_WAY,
+        };
+        let answer = self.turns.ask(self.member, build)?;
         let Answer::Granted(jobs) = answer else {
             return Ok(None);
         };
@@ -202,12 +212,19 @@ impl Turns {
         text
     }
 
+    /// The run starts `member`, a target that may build, as number `place`. It is said before the
+    /// target's worker starts, so a later target's build sees it.
+    pub fn starts(&self, member: &str, place: u32) -> Result<(), String> {
+        self.ask(member, Ask::Starts { place }).map(drop)
+    }
+
     /// A build of `member`, whose target the run started as number `place`.
     pub(crate) fn line<'t>(&'t self, member: &'t str, place: u32) -> Line<'t> {
         Line {
             turns: self,
             member,
             place,
+            since: Instant::now(),
             granted: false,
         }
     }
