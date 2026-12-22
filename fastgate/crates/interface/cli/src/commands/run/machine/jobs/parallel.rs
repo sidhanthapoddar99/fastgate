@@ -123,6 +123,8 @@ struct Batch {
     timing_bytes: usize,
     trace_stages: usize,
     spans: BTreeMap<JobId, JobSpan>,
+    /// How many workers the run started, one started again included, so each has a place of its own.
+    started: u32,
     interrupted: bool,
     /// Workers proved to have executed when asked to stop. A submission
     /// alone cannot prove whether a worker reached exec before the interrupt.
@@ -195,6 +197,7 @@ impl Driver<'_, '_> {
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
+            started: 0,
             interrupted: false,
             stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
@@ -577,7 +580,7 @@ impl Driver<'_, '_> {
                     build: borrows_slots(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
                             threads: batch.width,
-                            place: u32::try_from(batch.spans.len()).unwrap_or(u32::MAX),
+                            place: batch.started,
                         },
                     ),
                     builds: batch.builds.clone(),
@@ -610,6 +613,7 @@ impl Driver<'_, '_> {
                 };
                 batch.shares.insert(id.clone(), share(funded, step)?);
                 launched?;
+                batch.started += 1;
                 batch.active.insert(id.clone(), run.clone());
                 batch.spans.insert(
                     id.clone(),

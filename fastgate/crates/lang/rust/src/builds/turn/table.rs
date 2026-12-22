@@ -59,6 +59,8 @@ enum Phase {
 pub(super) enum Ask<'a> {
     /// The coordinator starts the member, as number `place` of the run, and it may build.
     Starts { place: u32 },
+    /// The member waits for another member's build, so it asks for none itself now.
+    Quiet,
     /// The turn and the memory of a build of at most `width` compiler jobs. The first ask puts it
     /// in line at `place`. While it `yields`, a silent target with an earlier place keeps the turn
     /// free, because that one builds first if it asks too.
@@ -127,6 +129,7 @@ impl Table {
                 next.silent.insert(place, member.to_owned());
                 Answer::Granted(0)
             }
+            Ask::Quiet => Answer::Granted(0),
             Ask::BuildEnded => next.build_ended(member),
             Ask::CaseEnded { bytes } => next.case_ended(member, bytes)?,
             Ask::Gone => next.gone(member),
@@ -175,6 +178,8 @@ impl Table {
         let first = self.line.keys().next() == Some(&place);
         if self.turn.is_none() && first && !(yields && earlier) {
             self.line.remove(&place);
+            // It waited for them once, so no later build does again.
+            self.silent.retain(|silent, _| *silent > place);
             let (member, phase) = (member.to_owned(), Phase::Collects);
             self.turn = Some(Turn { member, phase });
         }

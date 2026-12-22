@@ -229,14 +229,14 @@ fn shared(
     let live = folder.join(format!("{name}.live"));
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
-    let Some(_held) = wait_for(
-        ctx,
-        &lock,
-        member,
-        tail.as_mut(),
-        (deadline, super::clock::wait),
-    )?
-    else {
+    let mut shares = call.funding.filter(|_| is_build);
+    let sleep = |time| {
+        if let Some(funding) = shares.take() {
+            turn::quiet(ctx, funding);
+        }
+        super::clock::wait(time);
+    };
+    let Some(_held) = wait_for(ctx, &lock, member, tail.as_mut(), (deadline, sleep))? else {
         return unshared();
     };
     let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);
@@ -428,7 +428,7 @@ pub(super) fn wait_for(
     path: &Path,
     member: Option<&Member>,
     mut tail: Option<&mut Tail<'_>>,
-    (deadline, sleep): (Instant, fn(Duration)),
+    (deadline, mut sleep): (Instant, impl FnMut(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
     use fastgate_base::fs::flock::open_lock_file;
     crate::builds::turn::holds_none("a lock");

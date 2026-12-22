@@ -292,7 +292,7 @@ fn a_build_gives_way_to_an_earlier_target_that_is_still_silent() {
     assert_eq!(granted(&mut table, "short", yields(1)), None);
     granted(&mut table, "long", Ask::BuildEnded);
     assert_eq!(granted(&mut table, "short", yields(1)), Some(7));
-    for speaks in [Ask::Case { each: CASE }, Ask::Gone] {
+    for speaks in [Ask::Case { each: CASE }, Ask::Quiet, Ask::Gone] {
         let mut table = started();
         granted(&mut table, "long", speaks);
         assert!(
@@ -302,6 +302,9 @@ fn a_build_gives_way_to_an_earlier_target_that_is_still_silent() {
     }
     let mut table = started();
     assert_eq!(granted(&mut table, "short", build(1, 8)), Some(7));
+    granted(&mut table, "short", Ask::BuildEnded);
+    let next = granted(&mut table, "last", yields(2));
+    assert_eq!(next, Some(7), "one build waited for it, and no other does");
 }
 
 /// A build leaves room for one case, such as one whose program Cargo has already linked, and

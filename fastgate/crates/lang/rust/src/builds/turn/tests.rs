@@ -265,6 +265,11 @@ fn a_silent_target_holds_up_a_build_for_a_moment_only() {
     first.end().unwrap();
     line.ready(1).unwrap().expect("a has spoken").end().unwrap();
     turns.starts("a", 0).unwrap();
+    assert!(turns.line("b", 1).ready(1).unwrap().is_none());
+    turns.quiet("a");
+    let build = turns.line("b", 1).ready(1).unwrap();
+    build.expect("a waits for another build").end().unwrap();
+    turns.starts("a", 0).unwrap();
     let mut late = turns.line("b", 1);
     late.since = Instant::now().checked_sub(GIVES_WAY).expect("a time");
     late.ready(1).unwrap().expect("it waited").end().unwrap();
