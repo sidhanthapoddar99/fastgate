@@ -96,9 +96,9 @@ fn command() -> Command {
     Command::new("resources").about("External resources used by tests")
         .subcommand_required(true)
         .subcommand(Command::new("status").about("Show registered leases without starting any commands")
-            .long_about("List this home's resource reservations from the queue without running any resource command."))
+            .long_about("List this home's resource reservations from the queue without running any resource command. It also names each service that another fastgate home of this account left, with how to end it."))
         .subcommand(Command::new("gc").about("Reclaim resources of retired workers")
-            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation. It covers every project and checkout of this account, not only this one. Each release takes one free thread and does not wait for it: with none free the command exits 3 and that service stays, so run it again when `fastgate queue` shows a free thread."))
+            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation. It covers every project and checkout that uses this fastgate home, not only this one, and names each service that another home of this account left, with how to end it. Each release takes one free thread and does not wait for it: with none free the command exits 3 and that service stays, so run it again when `fastgate queue` shows a free thread."))
 }
 
 fn fault(why: impl Into<String>) -> Diagnostic {
@@ -108,10 +108,13 @@ fn fault(why: impl Into<String>) -> Diagnostic {
 fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let gc = args.subcommand_name() == Some("gc");
     let mut report = recovery::Report::default();
-    if let Some(home) = Home::existing(&fastgate_store::locate()?)?
-        && let Some(queue) = Store::existing(&home.path(Area::Queue))?
-    {
-        report.collect(&queue, &home, gc, &|| Ok(()))?;
+    let place = fastgate_store::locate()?;
+    let home = Home::existing(&place)?;
+    if let Some(queue) = Store::existing(&Area::Queue.path(&place.path))? {
+        if let Some(home) = &home {
+            report.collect(&queue, home, gc, &|| Ok(()))?;
+        }
+        report.look_elsewhere(&queue, home.as_ref())?;
     }
     Ok(report.outcome(gc))
 }

@@ -169,3 +169,22 @@ fn a_folder_that_appears_during_the_check_does_not_reach_the_tool() {
         assert!(late.is_dir(), "{unit} made the folder");
     }
 }
+
+/// `.env` is a common name for a Python environment, and in a worktree often a link to the file of
+/// the main checkout. Neither stops a check, and nothing in them is read.
+#[test]
+fn a_private_folder_or_link_in_the_checkout_neither_stops_a_check_nor_costs_its_pass() {
+    let project = project("");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join(".env"), "A=1\n").unwrap();
+    project.write(".git/info/exclude", ".env\n");
+    project.write(".env/lib/a.py", "a = 1\n");
+    fastgate_base::fs::link::symlink(
+        &outside.path().join(".env"),
+        &project.root().join("web/.env"),
+    )
+    .unwrap();
+    for unit in ALL {
+        project.settled(unit, "an environment and a link");
+    }
+}

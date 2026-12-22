@@ -45,6 +45,7 @@ fn with_fixture(service: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str
     let tools = tempfile::tempdir().unwrap();
     let log = tools.path().join("log");
     let p = project(service, &log);
+    container_memory(&p, LIGHT_SERVICE);
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [
