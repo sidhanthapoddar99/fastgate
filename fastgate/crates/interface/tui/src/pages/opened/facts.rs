@@ -38,7 +38,7 @@ fn told(value: impl Into<String>, context: impl Into<String>) -> Told {
 
 /// The whole time with the same mark as in the list of runs, and the usual time beside it.
 fn whole(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
-    let usual = run_usual(run, cx.runs());
+    let usual = run_usual(run, cx);
     let mut value = Line::raw(fmt::took(run.whole_ms));
     if say::usual::marked(run, usual) {
         value.push_span(cx.theme.span(Role::Warn, " ▲"));
@@ -117,7 +117,7 @@ fn written(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
         return told("—", "no target ran");
     }
     say::sum(cx.theme, &run_written(run), fmt::disk, cells, || {
-        let like: Vec<u64> = runs_like(run, cx.runs())
+        let like: Vec<u64> = runs_like(run, cx)
             .into_iter()
             .filter(|like| like.result == outcome::PASSED)
             .map(run_written)

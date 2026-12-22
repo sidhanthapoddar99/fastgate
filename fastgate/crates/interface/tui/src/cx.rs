@@ -11,7 +11,7 @@ use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
     QueueView, Share, Status, Vulnerabilities,
 };
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
 /// What `fastgate setup` offers on this machine, as the program read it for the view.
@@ -152,6 +152,8 @@ pub(crate) struct Cx<'a> {
 pub(crate) struct Facts {
     /// The Errors badge for each project filter the menu has shown.
     failing: RefCell<BTreeMap<Option<String>, usize>>,
+    /// The places of the listed runs by what they did, for whoever looks for runs like one.
+    pub(crate) by_work: OnceCell<Vec<usize>>,
     pub(crate) names: Names,
     pub(crate) time: Time,
     /// The project of the folder in view.
@@ -166,6 +168,7 @@ impl Facts {
         let names = Names::of(doc, home);
         Self {
             failing: RefCell::default(),
+            by_work: OnceCell::new(),
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,

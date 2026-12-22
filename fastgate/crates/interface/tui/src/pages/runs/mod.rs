@@ -7,8 +7,10 @@ mod row;
 mod tiles;
 pub(crate) mod window;
 
+use crate::app::listing::finds;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::runs::run_name;
 use crate::model::totals::{Range, outcomes};
 use crate::pages::said::Tip;
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Paged, Room, Section, Tile};
@@ -60,8 +62,8 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Ok(c) => {
             let o = outcomes(c, cx.scope.project.as_deref(), cx.scope.range.window());
             let rows = match window {
-                Some(w) => row::rows(cx, c, &w.runs, false),
-                None => row::rows(cx, c, &c.runs, true),
+                Some(w) => row::rows(cx, &w.runs, false),
+                None => row::rows(cx, &c.runs, true),
             };
             let counted = Counted {
                 counted: o.runs() + o.interrupted,
@@ -90,6 +92,13 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         counted,
     };
     (fixed, Box::new(runs))
+}
+
+/// Whether the page would list a run that `find` looks for, of the runs the document lists.
+pub(crate) fn any(cx: &Cx<'_>, find: &str) -> bool {
+    let found = finds(find);
+    let mut shown = cx.runs().iter().filter(|run| row::shows(cx, run));
+    shown.any(|run| found(&row::find(cx, run, &run_name(run))))
 }
 
 impl Runs {

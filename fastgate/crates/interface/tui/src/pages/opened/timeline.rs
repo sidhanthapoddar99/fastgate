@@ -61,7 +61,7 @@ impl Timeline<'_> {
     fn head(&self) -> Line<'static> {
         // The wait in line is no part of the usual time, so that begins when the wait ends.
         let waited = run_waited(self.run);
-        let usual = run_usual(self.run, self.cx.runs()).and_then(|usual| Some(waited? + usual));
+        let usual = run_usual(self.run, self.cx).and_then(|usual| Some(waited? + usual));
         let text = axis(self.run.whole_ms, usual, self.columns.bar);
         let dim = |text: &str| self.cx.theme.span(Role::Dim, text.to_owned());
         let mut line = self.line(

@@ -14,7 +14,7 @@ use crate::pages::{Column, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
 use crate::widgets::{bar, dash, label};
-use fastgate_status::{CommandFailure, CommandRun, Commands};
+use fastgate_status::{CommandFailure, CommandRun};
 use ratatui::text::{Line, Span};
 use std::path::Path;
 
@@ -28,17 +28,16 @@ pub(super) struct Row {
     pub(super) written: Sum,
 }
 
-/// The listed commands of the project and the range, newest first.
+/// Whether the project and the range the view shows have this run.
+pub(super) fn shows(cx: &Cx<'_>, run: &CommandRun) -> bool {
+    cx.shows_run(run) && run_in_range(cx, run)
+}
+
 /// The rows of `runs`, those the scope shows when `filter`: the store already chose a window's.
-pub(super) fn rows(
-    cx: &Cx<'_>,
-    c: &Commands,
-    runs: &[CommandRun],
-    filter: bool,
-) -> Vec<(Item, Row)> {
+pub(super) fn rows(cx: &Cx<'_>, runs: &[CommandRun], filter: bool) -> Vec<(Item, Row)> {
     let shown = runs.iter().enumerate();
     shown
-        .filter(|(_, run)| !filter || (cx.shows_run(run) && run_in_range(cx, run)))
+        .filter(|(_, run)| !filter || shows(cx, run))
         .map(|(at, run)| {
             let (name, written) = (run_name(run), run_written(run));
             let item = item(cx, run, &name, &written);
@@ -46,7 +45,7 @@ pub(super) fn rows(
                 at,
                 started_ms: run.started_ms,
                 name,
-                usual_ms: run_usual(run, &c.runs),
+                usual_ms: run_usual(run, cx),
                 written,
             };
             (item, row)
@@ -54,7 +53,8 @@ pub(super) fn rows(
         .collect()
 }
 
-fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
+/// The words the row of a run is found by.
+pub(super) fn find(cx: &Cx<'_>, run: &CommandRun, name: &str) -> String {
     let project = cx.facts.names.project(&run.project);
     let (_, result, _) = outcome(&run.result);
     let here = same_worktree(Path::new(&run.worktree), &cx.doc.folder);
@@ -67,12 +67,16 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
     find.extend(run.filter.as_deref());
     find.extend(here.then_some("here"));
     find.push(run.started_by.label());
-    let find = find.join(" ").to_lowercase();
+    find.join(" ").to_lowercase()
+}
+
+fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
+    let project = cx.facts.names.project(&run.project);
     let none = run.targets.is_empty() || written.unknown();
     Item {
         key: RowKey(format!("run:{}", run.id)),
         group: 0,
-        find,
+        find: find(cx, run, name),
         vals: vec![
             Val::Num(u64::try_from(run.started_ms).unwrap_or(0)),
             Val::Text(project.to_lowercase()),

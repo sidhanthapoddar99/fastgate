@@ -140,8 +140,18 @@ pub(crate) fn silent(r: &CommandRun) -> Option<Silent> {
     }
 }
 
-/// What ran and what was reused, in one order for equal runs.
-fn ran(r: &CommandRun) -> Vec<(&str, &str)> {
+/// What a run did, equal for runs that did the same.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Work<'a> {
+    /// Its project, command and filter.
+    asked: (&'a str, &'a str, Option<&'a str>),
+    /// What ran and what was reused, in one order.
+    ran: Vec<(&'a str, &'a str)>,
+    /// Its arguments, of a run that kept no target.
+    args: Option<&'a [String]>,
+}
+
+fn work(r: &CommandRun) -> Work<'_> {
     let reused = r.reused.iter().map(|t| ("reused", t.target.as_str()));
     let targets = r.targets.iter();
     let mut names: Vec<(&str, &str)> = targets
@@ -149,22 +159,32 @@ fn ran(r: &CommandRun) -> Vec<(&str, &str)> {
         .chain(reused)
         .collect();
     names.sort_unstable();
-    names
+    Work {
+        asked: (&r.project, &r.command, r.filter.as_deref()),
+        args: r.args.as_deref().filter(|_| names.is_empty()),
+        ran: names,
+    }
 }
 
-/// Runs that did the same work, without this one: the same project, command, filter and targets,
-/// and the same ones reused. A run that kept no target is like those that were asked the same.
-pub(crate) fn runs_like<'a>(r: &CommandRun, runs: &'a [CommandRun]) -> Vec<&'a CommandRun> {
-    let same = ran(r);
-    let like = |o: &&CommandRun| {
-        o.id != r.id
-            && o.project == r.project
-            && o.command == r.command
-            && o.filter == r.filter
-            && ran(o) == same
-            && (!same.is_empty() || o.args == r.args)
-    };
-    runs.iter().filter(like).collect()
+/// The places of the runs, those that did the same work side by side.
+fn by_work(runs: &[CommandRun]) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..runs.len()).collect();
+    places.sort_by_cached_key(|at| work(&runs[*at]));
+    places
+}
+
+/// The listed runs that did the same work, without this one: the same project, command, filter
+/// and targets, and the same ones reused. A run that kept no target is like those that were
+/// asked the same.
+pub(crate) fn runs_like<'a>(r: &CommandRun, cx: &Cx<'a>) -> Vec<&'a CommandRun> {
+    let runs = cx.runs();
+    let places = cx.facts.by_work.get_or_init(|| by_work(runs));
+    let same = work(r);
+    let from = places.partition_point(|at| work(&runs[*at]) < same);
+    let like = &places[from..];
+    let like = &like[..like.partition_point(|at| work(&runs[*at]) == same)];
+    let like = like.iter().map(|at| &runs[*at]);
+    like.filter(|o| o.id != r.id).collect()
 }
 
 /// How long it stood in line. `None`: not known.
@@ -179,8 +199,8 @@ pub(crate) fn run_worked(r: &CommandRun) -> Option<u64> {
 }
 
 /// The middle of at least 3 runs like it that passed, each without its wait in line.
-pub(crate) fn run_usual(r: &CommandRun, runs: &[CommandRun]) -> Option<u64> {
-    let like: Vec<u64> = runs_like(r, runs)
+pub(crate) fn run_usual(r: &CommandRun, cx: &Cx<'_>) -> Option<u64> {
+    let like: Vec<u64> = runs_like(r, cx)
         .into_iter()
         .filter(|r| r.result == outcome::PASSED)
         .filter_map(run_worked)
@@ -232,5 +252,66 @@ pub(crate) fn outcome(word: &str) -> (&'static str, &'static str, Role) {
         outcome::NO_TESTS => ("!", "no tests", Role::Warn),
         outcome::INTERRUPTED => ("–", "stopped", Role::Dim),
         _ => ("?", crate::fmt::UNKNOWN, Role::Dim),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Stage, story};
+
+    /// The runs like `r`, found by looking at every run.
+    fn walked<'a>(r: &CommandRun, runs: &'a [CommandRun]) -> Vec<&'a str> {
+        let did = |r: &CommandRun| {
+            let ran = r.targets.iter().map(|t| format!("{} {}", t.kind, t.target));
+            let reused = r.reused.iter().map(|t| format!("reused {}", t.target));
+            let mut did: Vec<String> = ran.chain(reused).collect();
+            did.sort();
+            did
+        };
+        let like = runs.iter().filter(|o| {
+            o.id != r.id
+                && (&o.project, &o.command, &o.filter) == (&r.project, &r.command, &r.filter)
+                && did(o) == did(r)
+                && (!did(r).is_empty() || o.args == r.args)
+        });
+        like.map(|o| o.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_runs_like_one_are_those_a_look_at_every_run_finds() {
+        let mut doc = story();
+        let Some(Part::Read(c)) = &mut doc.commands else {
+            panic!("the story has runs");
+        };
+        // Each run stands beside four others: its equal, one with a filter, and two that kept no
+        // target, of which one was asked something else.
+        for run in c.runs.clone() {
+            let changes: [fn(&mut CommandRun); 4] = [
+                |r| r.targets.reverse(),
+                |r| r.filter = Some("one".into()),
+                |r| (r.targets, r.reused) = (Vec::new(), Vec::new()),
+                |r| {
+                    (r.targets, r.reused) = (Vec::new(), Vec::new());
+                    r.args = Some(vec!["other".into()]);
+                },
+            ];
+            for (n, change) in changes.iter().enumerate() {
+                let mut other = run.clone();
+                other.id = format!("{}-{n}", run.id);
+                change(&mut other);
+                c.runs.push(other);
+            }
+        }
+        let mut stage = Stage::new(doc);
+        let cx = stage.app().cx().expect("a document");
+        let mut most = 0;
+        for run in cx.runs() {
+            let like = runs_like(run, &cx);
+            let like: Vec<&str> = like.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(like, walked(run, cx.runs()), "{}", run.id);
+            most = most.max(like.len());
+        }
+        assert!(most > 1, "some runs are like others");
     }
 }
