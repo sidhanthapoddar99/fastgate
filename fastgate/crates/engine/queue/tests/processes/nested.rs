@@ -63,8 +63,11 @@ fn inside_a_damaged_lease(damage: impl FnOnce(&mut serde_json::Value)) -> i32 {
         cmd.envs(vars).current_dir(root);
     }));
     await_file(root, "ready");
-    // Change the lease after the launcher checked its own identity and restore after nested
-    // admission, to test the nested reader independently.
+    // The command can run before its launcher has read the lease for the last time, to book the
+    // start. The launcher names the command only after that.
+    helper::command_pid(&started);
+    // Change the lease now and restore it after nested admission, to test the nested reader
+    // independently.
     std::fs::write(&path, serde_json::to_vec(&doc).expect("JSON")).expect("rewrite");
     std::fs::write(root.join("go"), "").expect("run nested admission");
     let _ = await_file(root, "result");
