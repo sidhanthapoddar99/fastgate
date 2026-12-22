@@ -1248,15 +1248,7 @@ impl Run<'_> {
 }
 
 fn unix_now() -> Option<(i64, i64)> {
-    unix_time(SystemTime::now())
-}
-
-fn unix_time(when: SystemTime) -> Option<(i64, i64)> {
-    let since = when.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some((
-        since.as_secs().try_into().ok()?,
-        i64::from(since.subsec_nanos()),
-    ))
+    fastgate_base::time::unix(SystemTime::now())
 }
 
 /// Whether the config these options load now is the one the run loaded. When every file the load

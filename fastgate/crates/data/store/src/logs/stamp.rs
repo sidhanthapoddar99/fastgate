@@ -14,6 +14,7 @@
 //! on its own folder at its end, for what its targets, tools and workers left there. A step log
 //! is in that folder too, so it counts twice: the threshold comes sooner, never later.
 
+use fastgate_base::fs::flock;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -127,26 +128,10 @@ fn parse(text: &str) -> Option<(SystemTime, u64)> {
     Some((pruned, written))
 }
 
-/// The stamp beside the retention lock, opened without following a link.
+/// The stamp beside the retention lock.
 fn open(root: &Path, options: &mut OpenOptions) -> io::Result<File> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // A FIFO in its place must not hold the writer.
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(options, 0x0020_0000);
-    let file = options.open(root.join(NAME))?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || fastgate_base::fs::file::is_link(&metadata) {
-        return Err(io::Error::other(
-            "the log retention stamp is not a plain file",
-        ));
-    }
-    Ok(file)
+    let refusal = "the log retention stamp is not a plain file";
+    flock::open_private(options, &root.join(NAME), refusal)
 }
 
 #[cfg(test)]

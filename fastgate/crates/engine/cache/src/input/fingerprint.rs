@@ -1,16 +1,9 @@
 use super::*;
 use fastgate_base::fs::{file, file::FileId};
 use sha1::Sha1;
-use std::time::Duration;
 
 mod absent;
 pub(in crate::input) mod compiled;
-
-/// A file's stat vouches for its bytes only once its change and modification times are older
-/// than this window and not in the future. A same-size rewrite in place within one filesystem
-/// timestamp tick keeps the inode, size and times, so a file touched more recently, or dated
-/// ahead of the clock, is hashed on every check, as Git does for racily clean entries.
-const QUIET_WINDOW: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Snapshot {
@@ -77,14 +70,11 @@ impl Revision {
         self.ctime >= boundary || self.mtime >= boundary
     }
 
+    /// Whether the times vouch for the bytes at `now`. A file touched within [`file::QUIET`], or
+    /// dated ahead of the clock, is hashed on every check.
     fn quiet_at(&self, now: SystemTime) -> bool {
         // Last-write time alone does not vouch for bytes on Windows.
-        if cfg!(windows) {
-            return false;
-        }
-        now.checked_sub(QUIET_WINDOW)
-            .and_then(stamp_of)
-            .is_some_and(|boundary| !self.modified_after(boundary))
+        !cfg!(windows) && !self.modified_after(file::quiet_before(now))
     }
 
     fn add_identity(&self, hash: &mut Sha256) {
@@ -129,14 +119,6 @@ impl Snapshot {
     fn same_input(&self, other: &Self) -> bool {
         (self.digest, &self.revision) == (other.digest, &other.revision)
     }
-}
-
-fn stamp_of(time: SystemTime) -> Option<(i64, i64)> {
-    let time = time.duration_since(UNIX_EPOCH).ok()?;
-    Some((
-        i64::try_from(time.as_secs()).ok()?,
-        time.subsec_nanos().into(),
-    ))
 }
 
 #[cfg(test)]
@@ -376,7 +358,7 @@ mod tests {
 
     // A check made this long after the fixture's writes sees them as quiet.
     fn later() -> SystemTime {
-        SystemTime::now() + QUIET_WINDOW * 5
+        SystemTime::now() + file::QUIET * 5
     }
 
     // Windows keeps no stat memo, because a last-write time alone does not vouch for bytes
@@ -465,7 +447,7 @@ mod tests {
         let root = fixture.path().canonicalize().unwrap();
         let path = root.join("input");
         fs::write(&path, "future").unwrap();
-        let ahead = later() + QUIET_WINDOW * 100;
+        let ahead = later() + file::QUIET * 100;
         File::options()
             .write(true)
             .open(&path)

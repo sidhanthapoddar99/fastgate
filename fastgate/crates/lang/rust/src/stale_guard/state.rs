@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const RECORD_HEADER: &str = "fg-guard-v3";
 const STORE_DIR: &str = ".fastgate-build-guard";
@@ -229,16 +228,6 @@ pub(super) fn touch_marker(output_dir: &Path) -> Option<Timestamp> {
 pub(super) fn read_mtime(path: &Path) -> Option<Timestamp> {
     let meta = fs::symlink_metadata(path).ok()?;
     meta.is_file().then(|| file::modified(&meta))
-}
-
-pub(super) fn now_timestamp() -> Timestamp {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    (
-        i64::try_from(dur.as_secs()).unwrap_or(i64::MAX),
-        i64::from(dur.subsec_nanos()),
-    )
 }
 
 fn encode_unit(rec: &UnitRecord) -> String {

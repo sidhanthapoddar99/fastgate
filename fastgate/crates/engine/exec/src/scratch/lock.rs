@@ -2,10 +2,10 @@
 //! one per run folder, which its owner holds while it uses the folder.
 
 use super::runtime::outside_account;
-use fastgate_base::fs::flock::FileLock;
-use std::fs::{File, OpenOptions};
+use fastgate_base::fs::flock::{FileLock, open_private_lock};
+use std::fs::File;
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub(super) const ROOT_LOCK: &str = ".sweep-lock";
@@ -93,14 +93,7 @@ impl ScratchLock {
 
 pub(super) fn lock_file(path: &Path) -> io::Result<File> {
     outside_account(path)?;
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
+    open_private_lock(path, "the scratch lock is not a plain file")
 }
 
 #[cfg(test)]

@@ -3,16 +3,13 @@
 use super::Claimed;
 use crate::fs::file::{id_from_file, is_link};
 use crate::fs::regular;
+use crate::fs::windows_rules as rules;
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
     os::windows::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
 };
-
-const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-const SHARE_READ_WRITE: u32 = 0x0000_0003;
 
 pub(super) fn claim(path: &Path) -> Result<Claimed, String> {
     std::fs::create_dir(path).map_err(|why| at(path, &why))?;
@@ -128,8 +125,8 @@ fn artifact(folder: &Claimed, name: &str) -> Result<PathBuf, String> {
 fn pin(path: &Path) -> io::Result<File> {
     let directory = OpenOptions::new()
         .access_mode(0)
-        .share_mode(SHARE_READ_WRITE)
-        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+        .share_mode(rules::PINNED_DIR_SHARE)
+        .custom_flags(rules::FILE_FLAG_BACKUP_SEMANTICS | rules::FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let metadata = directory.metadata()?;
     if is_link(&metadata) || !metadata.is_dir() {
