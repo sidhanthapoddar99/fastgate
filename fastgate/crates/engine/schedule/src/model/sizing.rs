@@ -17,6 +17,7 @@ impl Ask {
             locks: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         }
     }
 
@@ -34,6 +35,19 @@ impl Ask {
         self.memory = self.memory.saturating_add(bytes).min(ceiling);
         if let Some(growth) = self.grow.as_mut().filter(|growth| growth.wanted > 0) {
             growth.wanted = growth.wanted.saturating_add(bytes).min(ceiling);
+        }
+    }
+
+    /// Lets the granted run borrow threads on what each one used in earlier runs, where its plan
+    /// has more for each. Its memory stays as it was granted. The plan's own number changes,
+    /// because every reader of the lease, one of an older version too, checks its width with that.
+    /// A run that may not borrow keeps its plan, for the usual growth too.
+    pub fn borrow_by_measure(&mut self) {
+        if self.no_loan {
+            return;
+        }
+        if let Some(growth) = self.grow.as_mut().filter(|growth| growth.measured > 0) {
+            growth.per_thread = growth.per_thread.min(growth.measured);
         }
     }
 
@@ -115,13 +129,20 @@ mod tests;
 const ANY_WIDTH: u64 = 32 << 30;
 
 impl super::Ask {
-    /// The ask as the record of a granted run keeps it. The most it could grow to has done its work
-    /// by then, and in a record it only says from which memory on the run may borrow any width.
-    /// Programs of every version read that number, so the limit is written there: a rule that only
-    /// newer ones know would make the record look damaged to the others.
-    pub fn granted(mut self) -> Self {
+    /// The ask as the record of a run that was granted `memory` keeps it. The most it could grow to
+    /// has done its work by then, and in a record it only says from which memory on the run may
+    /// borrow any width. Programs of every version read that number, so the limit is written there:
+    /// a rule that only newer ones know would make the record look damaged to the others. A run
+    /// whose memory may grow with its width goes past every limit an older program could check, so
+    /// that one reads what the run started with, and the limit itself stands in `live`.
+    pub fn granted(mut self, memory: u64) -> Self {
+        let own = self.shared_memory.is_empty() && self.external_minimum() == 0;
         if let Some(growth) = &mut self.grow {
-            growth.most = growth.most.min(ANY_WIDTH);
+            growth.live = (own && memory < growth.most).then_some(growth.most);
+            growth.most = match growth.live {
+                Some(_) => memory,
+                None => growth.most.min(ANY_WIDTH),
+            };
         }
         self
     }
@@ -139,8 +160,13 @@ impl super::Lease {
             return current;
         }
         let mut limit = ask.threads_max;
+        // A runner that shares its grant with services has less than `most`, and never more.
+        let most = |growth: super::Growth| match growth.live {
+            Some(live) if runner_memory >= growth.most => live.min(ANY_WIDTH),
+            _ => growth.most,
+        };
         if let Some(growth) = ask.grow
-            && runner_memory < growth.most
+            && runner_memory < most(growth)
             && let Some(funded) = runner_memory.checked_div(growth.per_thread)
         {
             limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));

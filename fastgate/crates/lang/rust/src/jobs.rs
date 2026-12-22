@@ -65,6 +65,15 @@ pub struct Funding {
     pub allowance: Option<Allowance>,
 }
 
+impl Funding {
+    /// The threads that a test program is told: the target's part, as far as the memory that the run
+    /// had when the target started holds a case for each.
+    pub(crate) fn told(&self) -> u32 {
+        let holds = |allowance: Allowance| allowance.width(self.part, CASE_BYTES);
+        self.allowance.map_or(self.part, holds)
+    }
+}
+
 /// The compiler jobs a funded build runs: the funded jobs, or fewer when the target's own
 /// variables ask for fewer.
 pub(crate) fn within(funded: u32, configured: &BTreeMap<String, String>) -> u32 {

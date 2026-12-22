@@ -73,6 +73,15 @@ impl Table {
         }
     }
 
+    /// The table of a run that shares `allowance` from now on, which is never less than before.
+    pub(super) fn raised(&self, allowance: Allowance) -> Self {
+        let mut next = self.clone();
+        if allowance.memory > next.allowance.memory {
+            next.allowance = allowance;
+        }
+        next
+    }
+
     pub(super) fn known(&self) -> bool {
         self.version == VERSION
     }

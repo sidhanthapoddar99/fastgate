@@ -11,7 +11,7 @@
 //! program takes that place: it puts the link where the driver was, and becomes the real Cargo.
 
 use super::configs::Configs;
-use crate::toolchain::Launch;
+use crate::toolchain::{Launch, program_file};
 use fastgate_base::env::CLIPPY_DRIVER_ENV;
 use fastgate_lint::language::Toolchain;
 use fastgate_workspace::check::Tool;
@@ -62,7 +62,7 @@ impl Kind<'_> {
 /// end's own real path.
 pub(super) fn real(launch: &Launch) -> std::io::Result<PathBuf> {
     let front = fastgate_base::path::canonical(launch.beside("cargo-clippy"))?;
-    Ok(front.with_file_name(DRIVER))
+    Ok(front.with_file_name(program_file(DRIVER)))
 }
 
 /// Clippy's front end, started so that its driver runs through a link.
@@ -83,7 +83,7 @@ impl<'a> Linked<'a> {
         folder: &Path,
         keep_wrapper_out: bool,
     ) -> std::io::Result<Self> {
-        let link = folder.join(DRIVER);
+        let link = folder.join(program_file(DRIVER));
         match fastgate_base::fs::link::symlink(driver, &link) {
             Err(why) if why.kind() != std::io::ErrorKind::AlreadyExists => return Err(why),
             _ => {}
@@ -143,7 +143,7 @@ pub(super) fn dispatch() -> Option<ExitCode> {
         return Some(ExitCode::FAILURE);
     };
     eprintln!("{TAKEN}");
-    let cargo = driver.with_file_name("cargo");
+    let cargo = driver.with_file_name(program_file("cargo"));
     let mut command = Command::new(&cargo);
     command
         .args(words)

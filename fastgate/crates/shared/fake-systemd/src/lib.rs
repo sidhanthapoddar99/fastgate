@@ -17,6 +17,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Names the runtime folder of the manager a test build of fastgate uses.
 pub const MANAGER_ENV: &str = "FG_TEST_MANAGER";
@@ -143,6 +144,30 @@ impl Drop for FakeSystemd {
         self.shared.stop();
         // A connection wakes the accept loop, which then sees it was stopped.
         let _ = std::os::unix::net::UnixStream::connect(self.dir.path().join("bus"));
+    }
+}
+
+/// Stops the unit that `call` names through the real manager and waits until the manager knows it no
+/// longer. As a hook before a forwarded Stop, it makes that Stop come too late, as one does when
+/// the unit ended in between.
+pub fn end_unit(call: &Call) {
+    let ask = |method: &str, args: &[&str]| {
+        Command::new("busctl")
+            .env("XDG_RUNTIME_DIR", real_runtime())
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .args(["--user", method, "org.freedesktop.systemd1", &call.path])
+            .arg("org.freedesktop.systemd1.Unit")
+            .args(args)
+            .output()
+            .expect("busctl runs")
+            .status
+            .success()
+    };
+    assert!(ask("call", &["Stop", "s", "fail"]), "stop {}", call.path);
+    let end = Instant::now() + Duration::from_secs(20);
+    while ask("get-property", &["Id"]) {
+        assert!(Instant::now() < end, "{} did not end", call.path);
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

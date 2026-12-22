@@ -43,7 +43,8 @@ impl RustRunner<'_> {
         };
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
-        let part = funding.map_or(planned.width, |funding| funding.part.min(planned.width));
+        let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
+        let part = part.min(planned.width);
         let binaries = configured(binaries, &runtime, part);
         ctx.launcher
             .authorize_native_cases(super::clock::real(deadline))?;

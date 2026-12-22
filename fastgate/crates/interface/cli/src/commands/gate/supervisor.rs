@@ -6,7 +6,7 @@ use super::{
     report::{Kept, Report},
 };
 use crate::commands::cache::old_builds::AfterAnswer;
-use crate::commands::{queue, run};
+use crate::commands::{open_ends, queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -14,8 +14,9 @@ use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
+use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::{
-    Lease, Queue,
+    Finished, Lease, Queue,
     launch::{Interrupt, Role, StartWait},
 };
 use fastgate_schedule::{Cap, Class, Wait};
@@ -323,7 +324,9 @@ impl Coordinator<'_, '_> {
         }
         // The queue is asked once, for what the stored passes left.
         let (project, admission) = (self.project, self.admission);
-        let request = run::gate_request(queue, loaded, project, &left, &id, admission, warnings)?;
+        let mut request =
+            run::gate_request(queue, loaded, project, &left, &id, admission, warnings)?;
+        let history = run::gate_history(queue, loaded, project, &left, &mut request)?;
         if interrupt.requested() {
             report.interrupt_worker();
             return Ok(());
@@ -360,7 +363,40 @@ impl Coordinator<'_, '_> {
             drawn,
             databases,
         };
-        launch_worker(&mut lease, &plan, timeout, interrupt, report, warnings)
+        let learns = history.map(|history| Learns {
+            history,
+            targets: left.targets,
+        });
+        let ran = launch_worker(
+            &mut lease, &plan, timeout, interrupt, report, warnings, learns,
+        );
+        if ran.is_err() || report.exit() != 0 {
+            let place = (self.home, self.project);
+            open_ends::end_lost(place, id.as_str(), interrupt.requested());
+        }
+        ran
+    }
+}
+
+/// What a gate that may borrow threads teaches the next one with the same tests.
+struct Learns {
+    history: WorkloadHistory,
+    /// The targets that no stored pass answered before the gate asked the queue.
+    targets: Vec<String>,
+}
+
+impl Learns {
+    /// Records a stop at the gate's own cap, or a green gate that settled, cleaned up and ran all of these targets fresh.
+    /// A history that cannot be written leaves the next gate at its usual width.
+    fn record(self, lease: &Lease, stopped: bool, green: Option<MeasuredRun>, report: &Report) {
+        if stopped {
+            // Only a gate that may borrow learns.
+            let _ = self.history.record_runner_stop(lease, true);
+        } else if let Some(sample) = green
+            && report.ran_fresh(&self.targets)
+        {
+            let _ = self.history.record_whole(sample, lease.held_threads());
+        }
     }
 }
 
@@ -371,6 +407,7 @@ fn launch_worker(
     interrupt: &Interrupt,
     report: &mut Report,
     warnings: &mut Vec<Diagnostic>,
+    learns: Option<Learns>,
 ) -> Result<(), Failure> {
     // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
     // gate so far, and the worker's report goes on after it.
@@ -393,11 +430,18 @@ fn launch_worker(
         run::sweep_after_worker(finished, warnings);
     }
     report.await_stages();
+    let finished = launched.as_ref().ok().and_then(Option::as_ref);
+    let stopped = finished.is_some_and(Finished::stopped_at_cap);
+    let green = finished.and_then(|finished| MeasuredRun::judged(finished, 0));
     let capture = (capture, known.len() as u64);
     // The worker's verdicts settle from its report before its servers retire, so neither a slow
     // cleanup nor an interrupt during it changes them, and a failed cleanup adds to them.
     let settled = settle::settle(report, capture, launched, interrupt, lease.runner_memory());
     let cleanup = crate::commands::db::retire_workers(lease);
+    if let Some(learns) = learns {
+        let green = green.filter(|_| settled.is_ok() && cleanup.is_ok());
+        learns.record(lease, stopped, green, report);
+    }
     match (settled, cleanup) {
         (Ok(()), cleanup) => cleanup,
         (Err(failure), Ok(())) => Err(failure),

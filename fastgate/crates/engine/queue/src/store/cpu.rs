@@ -4,8 +4,11 @@
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
 //! a stored reading. When none serves and the guess it would use instead cuts the grant, it looks
 //! back over the command's own start, and it waits for a window only when that does not show an idle
-//! machine.
+//! machine. A reading can also be too old to show how busy the other runs of fastgate are. Then the
+//! new run waits for a window itself, after it has released the admission lock.
 
+#[cfg(test)]
+pub(crate) mod fake;
 mod idle;
 
 use super::{Admission, Store, io};
@@ -27,6 +30,8 @@ const MIN_MS: u64 = 200;
 const KEEP_MS: u64 = 10_000;
 /// A new reading joins the ring only this long after the newest one.
 const EVERY_MS: u64 = 250;
+/// How long a run waits for a window that begins with a reading of its own.
+pub(crate) const SHORT_WINDOW: std::time::Duration = std::time::Duration::from_millis(EVERY_MS);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Reading {
@@ -59,6 +64,30 @@ struct Ring {
     boot_id: String,
 }
 
+impl Ring {
+    /// Takes out the readings from before the last run that started or took more threads, when a later
+    /// one can begin a window. A window in which a run did not have its threads all the time charges
+    /// that run all of them. A run that has had them for less than a second is charged them on any
+    /// window, so it does not count.
+    fn take_early(&mut self, boot_ms: u64, leases: &[Live]) -> Vec<Reading> {
+        let youngest = leases
+            .iter()
+            .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
+            .map(Live::had_ms)
+            .min();
+        let age = |r: &Reading| boot_ms.saturating_sub(r.boot_ms);
+        let early = |r: &Reading| youngest.is_some_and(|youngest| age(r) > youngest);
+        if !(self.readings.iter()).any(|r| !early(r) && age(r) >= MIN_MS) {
+            return Vec::new();
+        }
+        let (early, later) = std::mem::take(&mut self.readings)
+            .into_iter()
+            .partition(early);
+        self.readings = later;
+        early
+    }
+}
+
 impl Store {
     /// Measures the CPU for admission over the last stored window: sets each lease's
     /// `cpu_threads`, and returns the busy threads and the window length in ms. Readings older
@@ -76,6 +105,25 @@ impl Store {
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap))
+    }
+
+    /// As [`Store::sample_cpu`], for a run that has waited for a window of its own: it measures from
+    /// a reading that every other run was there for. Only this run does, because such a window is
+    /// short, and one that waits for its turn can wait for a longer one.
+    pub(crate) fn sample_own_window(
+        &self,
+        _: &Admission,
+        leases: &mut [Live],
+        load1: f64,
+        unmeasured_cap: Option<(u32, u32)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| {
+            let early = ring.take_early(boot_ms(), leases);
+            let measured = measure(ring, leases, load1, unmeasured_cap);
+            // The other runs measure from them.
+            ring.readings.splice(0..0, early);
+            measured
+        })
     }
 
     /// As [`Store::sample_cpu`], for a reader such as `fastgate queue`: one reading against the
@@ -154,6 +202,10 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
+    #[cfg(test)]
+    if let Some(set) = fake::reading(leases) {
+        return Ok(set);
+    }
     let own_us = machine::own_cpu_us();
     let before = lease_counters(leases);
     let since_ms = Some(boot_ms());
@@ -347,9 +399,18 @@ fn measure(
     )
 }
 
+/// Waits until the reading this run has just stored is a window old. Call it with the admission lock
+/// released, so no other run waits for it too.
+pub(crate) fn wait_for_window() {
+    pause(SHORT_WINDOW);
+}
+
 fn pause(window: std::time::Duration) {
     #[cfg(test)]
-    tests::PAUSES.with(|p| p.set(p.get() + 1));
+    {
+        tests::PAUSES.with(|p| p.set(p.get() + 1));
+        fake::note_wait();
+    }
     std::thread::sleep(window);
 }
 

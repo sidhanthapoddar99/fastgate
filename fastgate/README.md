@@ -185,7 +185,8 @@ programs. `fastgate setup` and the live view's Global page show both.
 
 - `idle-cores = "lend"` lets a run that is alone use the threads the reserve
   keeps free, less what other programs use. When a second run comes, the first
-  goes down to its even part as its running targets end. The default is `keep`.
+  goes down to its even part as its running tests end. A run of a single target
+  borrows only when that is a Rust target. The default is `keep`.
 - `priority = "low"` makes everything a run starts give way to other programs.
   The default is `normal`. Containers keep the priority Docker gives them.
 

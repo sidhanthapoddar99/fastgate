@@ -107,9 +107,9 @@ fn verify_job(job: &TargetJob, loaded: &Loaded, lease: &Lease) -> Result<(), Fai
         || !(1..=lease.threads()).contains(&job.threads)
         || job
             .build
-            // The run may have become narrower since it started this worker. Its table of builds then
-            // holds the build to the new width.
-            .is_some_and(|build| !(job.threads..=lease.width_limit()).contains(&build.threads))
+            // It is told the most threads the run may get. The run's table holds its builds and cases
+            // to those the run has at any moment.
+            .is_some_and(|build| !(job.threads..=lease.width_ceiling()).contains(&build.threads))
     {
         return Err(machine::unleased());
     }

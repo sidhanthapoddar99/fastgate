@@ -449,3 +449,45 @@ fn the_threads_in_use_are_every_slot_and_the_jobs_of_a_build() {
     assert_eq!(jobs(&mut table, "b", build(2, 6)), Some(6));
     assert_eq!(used(&mut table), 3 + 6);
 }
+
+/// A run that lends its cases more slots takes back those that no case uses at once. The others
+/// count as in use until the case on each ended, also when the worker of that case was killed.
+#[test]
+fn a_run_takes_back_free_slots_at_once_and_the_others_as_their_cases_end() {
+    let mut table = table(64 * JOB, 2);
+    let width = |table: &mut Table, slots| {
+        let room = granted(table, "run", Ask::Width { slots });
+        room.expect("an answer").slots
+    };
+    let start = |table: &mut Table, member: &str, place, asked| {
+        let asks = (0..asked).filter(|_| starts(table, member, case(place)));
+        asks.count()
+    };
+    assert_eq!(start(&mut table, "a", 0, 2), 2);
+    assert_eq!(width(&mut table, Some(6)), 2);
+    assert_eq!(start(&mut table, "b", 1, 3), 3, "on the slots it was lent");
+    assert_eq!(width(&mut table, Some(2)), 5, "one of the four came back");
+    for left in [4, 3] {
+        granted(&mut table, "a", CASE_ENDED);
+        assert_eq!(width(&mut table, None), left);
+        assert_eq!(start(&mut table, "a", 0, 1), 0);
+    }
+    granted(&mut table, "b", Ask::Gone);
+    assert_eq!(width(&mut table, None), 0, "its worker is shown gone");
+    assert_eq!(start(&mut table, "a", 0, 3), 2);
+}
+
+/// Threads alone let no more cases run than the memory holds, and memory alone no more than there
+/// are threads.
+#[test]
+fn a_run_that_grows_runs_more_cases_once_it_has_the_memory_for_them_too() {
+    let mut table = table(CASE, 1);
+    let start = |table: &mut Table| starts(table, "a", case(0));
+    assert!(start(&mut table) && !start(&mut table));
+    granted(&mut table, "run", Ask::Width { slots: Some(3) });
+    assert!(!start(&mut table), "no memory");
+    table = table.raised(gate(4 * CASE));
+    assert!(start(&mut table) && start(&mut table));
+    assert!(!start(&mut table), "no thread");
+    assert_eq!(table.raised(gate(CASE)), table, "it never shrinks");
+}

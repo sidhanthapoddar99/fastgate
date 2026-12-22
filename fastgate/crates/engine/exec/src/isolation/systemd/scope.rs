@@ -219,15 +219,13 @@ impl RunSlice {
         if Instant::now() >= deadline {
             return Err("the runner slice stop deadline elapsed".into());
         }
-        self.stop_with(deadline, |object, pin| {
-            retire_unit::stop_runner(object, pin, deadline)
-        })
+        self.stop_with(deadline, retire_unit::stop_runner)
     }
 
     fn stop_with(
         &self,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd, Instant) -> Result<(), RetirementError>,
     ) -> Result<(), String> {
         // A confirmed start bound this pin to this invocation. An interrupted start must
         // still prove ownership through the manager before it can stop anything.
@@ -235,9 +233,7 @@ impl RunSlice {
             return self.claim.stop_bound(pin, invocation, deadline, stop);
         }
         self.claim
-            .recover(&self.dir, deadline, |object, pin| {
-                stop_object(object, pin, deadline)
-            })
+            .recover(&self.dir, deadline, stop_object)
             .map_err(|fault| fault.why)
     }
 }
@@ -367,26 +363,32 @@ impl Slice {
         name::component('w', &format!("{}/{n}", self.name)) + ".scope"
     }
 
+    /// Makes this slice where it is missing and puts the child `pid` in a new scope of it, as
+    /// [`Slice::start_scope`] does.
+    ///
+    /// systemd gets [`PLACEMENT`] for both together, whatever the command's own limit is: a short one
+    /// would end commands that were never late, and with a long one a start job that fails after
+    /// systemd took the call would be waited for, because it is reported to nobody.
+    pub(crate) fn place(&self, pid: u32) -> Result<PathBuf, String> {
+        self.place_until(pid, Instant::now() + PLACEMENT)
+    }
+
+    fn place_until(&self, pid: u32, deadline: Instant) -> Result<PathBuf, String> {
+        self.prepare(deadline)?;
+        self.start_scope(pid, deadline)
+    }
+
     /// Puts this process's child `pid`, a startup shell that nobody let go yet, in a new scope of
     /// this slice, and returns the scope's folder once the shell is in it. The scope is set to end
     /// as a whole when the kernel kills one of its processes for memory, before the gate opens,
     /// because it starts with `OOMPolicy=continue`, and this process watches it. After an error
     /// the child must be killed, because it has no scope.
-    ///
-    /// systemd gets [`PLACEMENT`] for it, whatever the command's own limit is: a short one would end
-    /// commands that were never late, and with a long one a start job that fails after systemd took
-    /// the call would be waited for, because it is reported to nobody.
-    pub fn start_scope(&self, pid: u32) -> Result<PathBuf, String> {
-        self.start_scope_within(pid, PLACEMENT)
-    }
-
-    fn start_scope_within(&self, pid: u32, placement: Duration) -> Result<PathBuf, String> {
+    fn start_scope(&self, pid: u32, deadline: Instant) -> Result<PathBuf, String> {
         self.not_retired()?;
         let early = || format!("producer {pid} ended before it entered a scope");
         if ended(pid) {
             return Err(early());
         }
-        let deadline = Instant::now() + placement;
         let unit = self.next_scope();
         let description = format!("fastgate {}", self.logical);
         let properties = self.scope_properties(&description, pid, io_available());
@@ -428,7 +430,7 @@ impl Slice {
     }
 }
 
-/// How long systemd may take to answer the call for a command's scope and to put the command in it.
+/// How long systemd may take to make a command's slice and its scope and to put the command in it.
 /// Under a very full machine this takes seconds; a target's own limit can be an hour.
 const PLACEMENT: Duration = Duration::from_secs(20);
 
@@ -525,5 +527,7 @@ fn missing(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod argv_snapshot;
+#[cfg(test)]
+mod late_stop_tests;
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,8 @@
 
 use super::emit::Printed;
 use fastgate_base::RunId;
+use fastgate_base::sync::lock;
+use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::schedule::{Reason, Verdict};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -18,6 +20,8 @@ pub(crate) struct Waits {
     tickets: Mutex<BTreeMap<String, TicketWait>>,
     /// Reads the queue for the run's own view while it waits, at most once a second.
     place: Mutex<Place>,
+    /// Why a run asks for as much memory as it does, when something of an earlier run says so.
+    memory: Mutex<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for Waits {
@@ -64,7 +68,43 @@ impl Waits {
             live,
             tickets: Mutex::new(BTreeMap::new()),
             place: Mutex::default(),
+            memory: Mutex::default(),
         }
+    }
+
+    /// Every wait of `run` for memory also says `why` it asks for so much.
+    pub(crate) fn asks_memory_because(&self, run: &RunId, why: String) {
+        lock(&self.memory).insert(run.as_str().to_owned(), why);
+    }
+
+    /// `text`, which says why `run` waits, and why it asks for so much when it waits for memory.
+    fn told(&self, run: &str, reason: &Reason, text: String) -> String {
+        let memory = matches!(
+            reason,
+            Reason::Memory { .. }
+                | Reason::Floor { .. }
+                | Reason::Cgroup { .. }
+                | Reason::ShareMemory { .. }
+        );
+        match lock(&self.memory).get(run).filter(|_| memory) {
+            Some(why) => format!("{text}; {why}"),
+            None => text,
+        }
+    }
+
+    /// `fault`, which ended the wait of `run`. When the time ended while it waited for memory, it
+    /// also says why the run asks for so much.
+    pub(crate) fn not_admitted(&self, run: &RunId, mut fault: Box<Diagnostic>) -> Box<Diagnostic> {
+        let last = lock(&self.tickets)
+            .get(run.as_str())
+            .map(|ticket| ticket.last.reason.clone());
+        if fault.code.id == code::COMMAND_NOT_RUN.id
+            && let Some(reason) = last
+        {
+            let cause = std::mem::take(&mut fault.cause);
+            fault.cause = self.told(run.as_str(), &reason, cause);
+        }
+        fault
     }
 
     /// As [`Waits::observe`], and a run's own view also learns its place in `queue`.
@@ -79,9 +119,9 @@ impl Waits {
         let Some(live) = self.live.as_ref().filter(|live| live.reads_queue()) else {
             return;
         };
-        if !matches!(verdict, Verdict::Waits { .. }) {
+        let Verdict::Waits { reason, .. } = verdict else {
             return;
-        }
+        };
         let mut place = self
             .place
             .lock()
@@ -105,9 +145,13 @@ impl Waits {
                 fastgate_analytics::timings::target_stats(timings.as_ref()?, project, target);
             stats.ok().flatten().map(|s| s.p50_ms as u64)
         };
-        if let Ok(Some(wait)) =
+        if let Ok(Some(mut wait)) =
             reader.read(queue, run.as_str(), &usual, fastgate_base::time::now_ms())
         {
+            // A run that starts at its next check waits for nothing.
+            if wait.place > 0 {
+                wait.why = self.told(run.as_str(), reason, wait.why);
+            }
             live.queue(wait);
         }
     }
@@ -133,7 +177,7 @@ impl Waits {
     }
 
     fn record(&self, run: &str, target: &str, reason: &Reason, place: usize, now: Instant) {
-        let detail = fastgate_schedule::reason::reason_text(reason);
+        let detail = self.told(run, reason, fastgate_schedule::reason::reason_text(reason));
         let sample = Sample {
             elapsed_ms: now.saturating_duration_since(self.started).as_millis() as u64,
             place,
@@ -240,5 +284,33 @@ fn same_check(before: &Reason, current: &Reason) -> bool {
         }
         (Damaged { run: a }, Damaged { run: b }) => a == b,
         _ => std::mem::discriminant(before) == std::mem::discriminant(current),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_for_memory_says_what_an_earlier_run_asks_it_for() {
+        let run = RunId::new("next").unwrap();
+        let waits = Waits::new(None);
+        waits.asks_memory_because(&run, "an earlier run was stopped".into());
+        let reasons = [
+            (Reason::Memory { need: 2, free: 1 }, true),
+            (Reason::Threads { need: 2, free: 1 }, false),
+        ];
+        for (reason, told) in reasons {
+            waits.observe(&run, "t", &Verdict::Waits { reason, place: 1 });
+            let evidence = waits.evidence();
+            let detail = evidence["next"]["last"]["detail"].as_str().unwrap();
+            assert_eq!(detail.contains("; an earlier run was stopped"), told);
+            // So does the error when its time ends in that wait, and no other error.
+            for (code, says) in [(&code::COMMAND_NOT_RUN, told), (&code::CANCELLED, false)] {
+                let end = waits.not_admitted(&run, Diagnostic::error(code, "it ended").boxed());
+                let why = "it ended; an earlier run was stopped";
+                assert_eq!(end.cause, if says { why } else { "it ended" });
+            }
+        }
     }
 }

@@ -3,7 +3,12 @@
 //! holds now.
 
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 use std::{fmt, io};
+
+/// How long a refused or unsent Stop may still race with an end that systemd had already begun. A
+/// refusal ends nothing, so waiting out the whole deadline would only delay the caller.
+pub(crate) const COLLECTION_GRACE: Duration = Duration::from_secs(1);
 
 /// What a failed manager call proved about submission.
 #[derive(Debug)]
@@ -76,6 +81,17 @@ impl RetirementError {
     /// A Stop job may be queued, so collection can still unlink the cgroup until the cutoff.
     pub fn stop_may_be_queued(&self) -> bool {
         self.stage == RetirementStage::StopUnconfirmed
+    }
+
+    /// Until when the unit can still be seen to end after this failure. A Stop that may have
+    /// reached the manager is followed until `deadline`. After any other failure only an end already
+    /// under way can remove the cgroup, so the wait is short.
+    pub fn follow_until(&self, deadline: Instant) -> Instant {
+        if self.stop_may_be_queued() {
+            deadline
+        } else {
+            deadline.min(Instant::now() + COLLECTION_GRACE)
+        }
     }
 }
 

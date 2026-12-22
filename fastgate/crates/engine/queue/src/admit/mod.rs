@@ -2,7 +2,7 @@
 //! queue with a ticket until it does.
 
 mod beside;
-mod child;
+pub(crate) mod child;
 mod estimate;
 mod pending;
 mod plan;
@@ -14,9 +14,9 @@ mod within;
 
 use plan::above_bound;
 // The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
-pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{Caller, plan_budget, plan_observed};
+pub(crate) use plan::{bounds_above, budget};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
 
@@ -185,12 +185,32 @@ impl Queue {
         })
     }
 
+    /// As [`Queue::measured`], for a run that has waited for a window of its own.
+    fn measured_after_window(
+        &self,
+        a: &Admission,
+        scan: &mut Scan,
+    ) -> fastgate_diag::Result<Machine> {
+        self.machine_with(scan, |leases, load1, cap| {
+            self.store.sample_own_window(a, leases, load1, cap)
+        })
+    }
+
     /// As [`Queue::measured`], for a reader that shows the queue: one reading against the stored
     /// ring, never admission's short window, so it holds up no admission.
     pub(crate) fn looked(&self, a: &Admission, scan: &mut Scan) -> fastgate_diag::Result<Machine> {
         self.machine_with(scan, |leases, load1, cap| {
             self.store.look_cpu(a, leases, load1, cap)
         })
+    }
+
+    /// Whether the machine this queue reads keeps the CPU counters that a lease is measured against.
+    fn counts_cpu(&self) -> bool {
+        #[cfg(test)]
+        if crate::store::fake_cpu::is_set() {
+            return true;
+        }
+        matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS
     }
 
     /// The machine now, with the CPU `sample` measures for `scan`'s leases where the host keeps
@@ -205,7 +225,7 @@ impl Queue {
         ) -> fastgate_diag::Result<(f64, Option<u64>)>,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
-        if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
+        if self.counts_cpu() {
             let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
             (machine.busy_threads, machine.cpu_window_ms) = sample(
                 &mut scan.leases,
@@ -394,13 +414,14 @@ impl Queue {
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
-    /// `waits` for its turn or not. Gives the machine it planned on too, so a grant records the
-    /// reserve of the reading that admitted it.
+    /// still waits as long as `patience` says for a better width, and may have `measured` a window of
+    /// its own. Gives the machine it planned on too, so a grant records the reserve of the reading that
+    /// admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
-        waits: bool,
+        (patience, measured): (fastgate_schedule::schedule::Patience, bool),
         disk: &crate::disk::ProbeSet,
     ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
@@ -420,23 +441,13 @@ impl Queue {
         present.extend(scan.damaged.iter().filter_map(|d| RunId::new(&d.run).ok()));
         present.insert(own.run.clone());
         self.store.forget_cancels(&present)?;
-        let mut tickets: Vec<Ticket> = scan
-            .tickets
-            .iter()
-            // A pending waiter can require exactly the bytes released
-            // by cleanup. Only existing grants compete with that helper.
-            .filter(|t| {
-                !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run)
-            })
-            .cloned()
-            .collect();
-        tickets.extend(scan.returned_tickets());
-        tickets.push(own.clone());
+        let tickets = waiting_with(own, &scan);
         self.store.sample_child_rooms(&mut scan, &tickets);
         // A child's grant comes out of its parent's, so what else keeps the machine busy changes
         // nothing for it, and a look at that can take a quarter second.
         let machine = match own.allocation_parent() {
             Some(_) => self.machine()?,
+            None if measured => self.measured_after_window(a, &mut scan)?,
             None => {
                 let spare = tickets.iter().map(|t| t.policy.kept.threads).min();
                 self.measured(a, &mut scan, spare)?
@@ -450,7 +461,7 @@ impl Queue {
         let recorded = tickets.clone();
         let caller = plan::Caller {
             run: &own.run,
-            waits,
+            patience,
         };
         let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
         #[cfg(test)]
@@ -478,6 +489,21 @@ impl Queue {
         };
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
+}
+
+/// The runs that `own` is planned among, itself the last of them.
+fn waiting_with(own: &Ticket, scan: &Scan) -> Vec<Ticket> {
+    let mut tickets: Vec<Ticket> = scan
+        .tickets
+        .iter()
+        // A pending waiter can require exactly the bytes released
+        // by cleanup. Only existing grants compete with that helper.
+        .filter(|t| !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run))
+        .cloned()
+        .collect();
+    tickets.extend(scan.returned_tickets());
+    tickets.push(own.clone());
+    tickets
 }
 
 /// The budget in one line, for messages.

@@ -152,6 +152,7 @@ pub(crate) fn request(root: &Path) -> Request {
             locks: Default::default(),
             alone: false,
             grow: None,
+            no_loan: false,
         },
     }
 }

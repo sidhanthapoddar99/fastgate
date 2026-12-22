@@ -7,6 +7,7 @@
 use super::Work;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
@@ -73,13 +74,39 @@ pub(super) fn keyed(
 }
 
 /// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
-/// that count as unknown when they were written after `since`. Each can have one for itself and one below the steps of every target it is a part of.
+/// that count as unknown when they were written after `since`. Each can have one for itself and one
+/// below the steps of every target it is a part of.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: &[(String, String)],
     place: (&Path, &Config, &Languages<'_>),
     (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
 ) {
+    let (asked, unkeyed) = red_jobs(leaves, lease, place);
+    verdicts.failed(asked, &unkeyed, Some(since));
+}
+
+/// The same in the process that started the run, which may stand outside its lease. The lease gives
+/// the run a temporary folder of its own, which no key holds.
+pub(in crate::commands::run) fn failed_below(
+    leaves: &[&str],
+    lease: &[(String, String)],
+    place: (&Path, &Config, &Languages<'_>),
+    (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
+) {
+    let (mut asked, unkeyed) = red_jobs(leaves, lease, place);
+    for (_, env, _) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
+        env.remove("TMPDIR");
+    }
+    verdicts.failed(asked, &unkeyed, Some(since));
+}
+
+/// Every pass that one of `leaves` can have, and the leaves that nothing can key.
+fn red_jobs(
+    leaves: &[&str],
+    lease: &[(String, String)],
+    place: (&Path, &Config, &Languages<'_>),
+) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
     let above = |leaf: &str| -> BTreeSet<Vec<String>> {
         let parents = place.1.runs.values().filter(|run| {
             matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == leaf))
@@ -96,7 +123,7 @@ pub(in crate::commands::run) fn failed(
             }
         }
     }
-    verdicts.failed(asked, &unkeyed, Some(since));
+    (asked, unkeyed)
 }
 
 /// When the run `id` was answered: at the starter's look, or else after the run began.

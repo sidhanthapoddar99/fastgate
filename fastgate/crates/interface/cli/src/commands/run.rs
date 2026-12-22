@@ -29,7 +29,8 @@ pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
 pub(crate) mod per_file;
-pub(super) use gate::{Tests, gate_request};
+pub(super) use gate::{Tests, gate_history, gate_request};
+pub(super) use machine::forecast::used_all;
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
@@ -575,6 +576,19 @@ struct Started<'a> {
     fresh: bool,
 }
 
+impl Started<'_> {
+    /// The notes of the whole run that this process works for.
+    fn open_ends(&self) -> super::open_ends::OpenEnds<'_> {
+        let whole = self.job.map(|job| job.coordinator.run.as_str());
+        super::open_ends::OpenEnds {
+            home: self.home,
+            project: self.work.project,
+            lease: self.machine.lease().run().as_str(),
+            run: whole.unwrap_or(self.work.run_id),
+        }
+    }
+}
+
 type TargetResults = (
     Report,
     Option<record::Pending>,
@@ -597,7 +611,8 @@ fn targets(
     let alone = || fastgate_lang_rust::jobs::Funding {
         member: work.run_id.to_owned(),
         width: most,
-        part: most,
+        // It may lose what it gets later, or get it only once its cases are told.
+        part: run.machine.width(),
         place: 0,
         alone: true,
         allowance,

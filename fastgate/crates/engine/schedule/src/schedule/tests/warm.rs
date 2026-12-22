@@ -101,7 +101,7 @@ fn warm_memory_in_an_ancestor_needs_the_same_project_and_allowance() {
                     used: 0,
                 }),
             }],
-            waits: true,
+            patience: Patience::Its,
         };
         let plan = plan(
             &budget(&m),

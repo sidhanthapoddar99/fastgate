@@ -48,7 +48,10 @@ mod services;
 pub use services::KeptService;
 
 pub use board::Board;
+#[cfg(test)]
+pub(crate) use cpu::fake as fake_cpu;
 pub use cpu::{CpuWindow, note_start};
+pub(crate) use cpu::{SHORT_WINDOW, wait_for_window};
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};

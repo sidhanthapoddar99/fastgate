@@ -307,6 +307,11 @@ fn render(
     if let Some(reused) = reused_whole(&merged.rows) {
         document["targets"][0]["reused"] = reused;
     }
+    let workers = merged.packets.iter().map(|packet| &packet.worker.document);
+    let cached = workers.map(|worker| &worker["targets"][0]["cached_by_go"]);
+    if let Some(cached) = crate::runview::cached::joined(cached) {
+        document["targets"][0]["cached_by_go"] = cached;
+    }
     measured(&mut document["targets"][0], &merged, wall);
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;

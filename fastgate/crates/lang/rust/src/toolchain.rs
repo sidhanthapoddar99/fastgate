@@ -9,6 +9,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod asked;
+pub use asked::{Answer, know_late, late};
+pub(crate) use asked::{Get, ask, beside_rustup, chooses_compiler, lacks, would_install};
+
 /// Cargo treats an empty CARGO_HOME as unset and resolves a relative value from its cwd.
 pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     get("CARGO_HOME")
@@ -33,6 +37,11 @@ fn system() -> String {
     format!("{}-{system}", std::env::consts::ARCH)
 }
 
+/// The file name of the program `name` on this system, such as `rustc.exe` on Windows.
+pub(crate) fn program_file(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// A pinned toolchain's `bin` folder, which a lint tool runs from.
 pub struct Launch {
     bin: PathBuf,
@@ -45,7 +54,7 @@ impl Launch {
 
     /// The toolchain's program `name`.
     pub(crate) fn beside(&self, name: &str) -> PathBuf {
-        self.bin.join(name)
+        self.bin.join(program_file(name))
     }
 
     fn installed(&self, tool: Tool) -> Vec<PathBuf> {
@@ -53,13 +62,13 @@ impl Launch {
             Tool::Clippy => &["cargo", "cargo-clippy", "clippy-driver", "rustc"],
             _ => &["rustfmt", "cargo", "rustc"],
         };
-        names.iter().map(|name| self.bin.join(name)).collect()
+        names.iter().map(|name| self.beside(name)).collect()
     }
 }
 
 impl Toolchain for Launch {
     fn program(&self, tool: Tool) -> PathBuf {
-        self.bin.join(tool.executable())
+        self.beside(tool.executable())
     }
 
     fn files(&self, tool: Tool) -> Vec<PathBuf> {
@@ -84,7 +93,7 @@ impl Toolchain for Launch {
             command.env("RUSTUP_TOOLCHAIN", name);
         }
         command
-            .env("RUSTC", self.bin.join("rustc"))
+            .env("RUSTC", self.rustc())
             .env("RUSTC_WRAPPER", "")
             .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
@@ -157,7 +166,7 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
 /// the first of [`crate::pass::TOOLCHAIN_FILES`] in the nearest folder that holds one, and the one
 /// without `.toml` holds either a single line, which is the channel alone, or TOML.
-pub(crate) fn pin(cwd: &Path) -> Option<String> {
+pub fn pin(cwd: &Path) -> Option<String> {
     let path = cwd
         .ancestors()
         .flat_map(|folder| crate::pass::TOOLCHAIN_FILES.map(|name| folder.join(name)))
@@ -176,13 +185,30 @@ pub(crate) fn pin(cwd: &Path) -> Option<String> {
 /// What the compiler that a Cargo in `cwd` starts says of itself, with the variables in `set` over
 /// this process's own. The compiler is asked, because a variable, an override of rustup's, a Cargo
 /// config and a version manager's shim can each choose another than the toolchain file does.
-pub fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
-    let get = |name: &str| {
+pub(crate) fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
+    ask_compiler(cwd, set).version()
+}
+
+/// As [`compiler`], for a caller that must know why there is no answer.
+pub fn ask_compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Answer {
+    let get = over_own(set);
+    let given: Vec<_> = set.clone().into_iter().collect();
+    asked::ask_of_cargo(cwd, &cargo_programs(cwd, &get).rustc, &get, &given)
+}
+
+/// Whether the compiler that a Cargo in `cwd` starts with the variables in `set` is one of rustup's
+/// own programs.
+pub(crate) fn starts_rustup(cwd: &Path, set: &BTreeMap<String, String>) -> bool {
+    let get = over_own(set);
+    asked::starts_rustup(cwd, &cargo_programs(cwd, &get).rustc, &get)
+}
+
+/// The variables in `set` over this process's own.
+fn over_own(set: &BTreeMap<String, String>) -> impl Fn(&str) -> Option<OsString> {
+    |name| {
         let own = fastgate_base::env::lookup(set, name).map(OsString::from);
         own.or_else(|| std::env::var_os(name))
-    };
-    let given: Vec<_> = set.clone().into_iter().collect();
-    resolve_cargo_compiler(cwd, get, &given, None).version
+    }
 }
 
 /// The channel that the toolchain file for `cwd` pins and the release that `compiler` says it is, when
@@ -194,10 +220,14 @@ pub fn off_pin(cwd: &Path, compiler: &str) -> Option<(String, String)> {
 }
 
 /// Whether `channel` always names the same compiler: a release, or a channel of one day.
-pub(crate) fn names_a_release(channel: &str) -> bool {
-    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
-    let year = |part: &str| part.len() == 4 && digits(part);
-    channel.starts_with(|c: char| c.is_ascii_digit()) || channel.split('-').nth(1).is_some_and(year)
+pub fn names_a_release(channel: &str) -> bool {
+    channel.starts_with(|c: char| c.is_ascii_digit()) || names_a_day(channel)
+}
+
+/// Whether `channel` is the one of a day, such as `nightly-2026-12-01`.
+fn names_a_day(channel: &str) -> bool {
+    let year = |part: &str| part.len() == 4 && part.bytes().all(|b| b.is_ascii_digit());
+    channel.split('-').nth(1).is_some_and(year)
 }
 
 /// Whether the compiler that says `said` is the one that `channel`, which names a release, means. A
@@ -207,7 +237,7 @@ pub(crate) fn is_channel(channel: &str, said: &str) -> bool {
     if !channel.starts_with(|c: char| c.is_ascii_digit()) {
         let own = installed(channel).and_then(|at| {
             let rustc = at.join("bin/rustc");
-            query_rustc_version(&at, rustc.as_os_str(), &[])
+            ask(&at, rustc.as_os_str(), &[]).version()
         });
         return own.as_deref() == Some(said);
     }
@@ -237,9 +267,14 @@ fn said_line<'a>(said: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn rustup_home() -> Option<PathBuf> {
-    let get = |name: &str| std::env::var_os(name).filter(|path| !path.is_empty());
-    let set = get("RUSTUP_HOME").map(PathBuf::from);
-    set.or_else(|| user_home(get).map(|home| home.join(".rustup")))
+    home_of_rustup(&|name| std::env::var_os(name))
+}
+
+/// Rustup's home with the variables `get`.
+fn home_of_rustup(get: &Get<'_>) -> Option<PathBuf> {
+    let set = get("RUSTUP_HOME").filter(|path| !path.is_empty());
+    set.map(PathBuf::from)
+        .or_else(|| user_home(get).map(|home| home.join(".rustup")))
 }
 
 /// The folder of the installed toolchain that rustup means by `channel` on this machine: of that
@@ -266,9 +301,7 @@ pub(crate) struct CompilerStamp {
     pub wrappers: Option<String>,
 }
 
-/// Resolves Cargo's effective compiler (`RUSTC`, `CARGO_BUILD_RUSTC`, `build.rustc` in Cargo's
-/// config merge order, else `rustc` on PATH) and active wrappers (`RUSTC_WRAPPER`,
-/// `CARGO_BUILD_RUSTC_WRAPPER`, `build.rustc-wrapper`, and the workspace wrapper).
+/// Resolves Cargo's effective compiler and active wrappers.
 ///
 /// Reuses `known_version` when the verdict cache already asked the exact same compiler.
 pub(crate) fn resolve_cargo_compiler(
@@ -277,11 +310,36 @@ pub(crate) fn resolve_cargo_compiler(
     extra_env: &[(String, String)],
     known_version: Option<&str>,
 ) -> CompilerStamp {
+    let programs = cargo_programs(cwd, &get);
+    let named = [
+        ("w", programs.wrapper.as_deref()),
+        ("ww", programs.workspace_wrapper.as_deref()),
+    ];
+    let wrappers = format_wrappers(cwd, &get, named);
+    let version = match known_version {
+        Some(known) if !programs.rustc_from_config => Some(known.to_owned()),
+        _ => asked::ask_of_cargo(cwd, &programs.rustc, &get, extra_env).version(),
+    };
+    CompilerStamp { version, wrappers }
+}
+
+/// The programs that Cargo compiles with, by name or path: the compiler (`RUSTC`,
+/// `CARGO_BUILD_RUSTC`, `build.rustc` in Cargo's config merge order, else `rustc` on PATH) and the
+/// active wrappers (`RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WRAPPER`, `build.rustc-wrapper`, and the
+/// workspace wrapper).
+struct Programs {
+    rustc: String,
+    rustc_from_config: bool,
+    wrapper: Option<String>,
+    workspace_wrapper: Option<String>,
+}
+
+fn cargo_programs(cwd: &Path, get: &Get<'_>) -> Programs {
     let mut cfg_rustc: Option<String> = None;
     let mut cfg_wrapper: Option<String> = None;
     let mut cfg_ws_wrapper: Option<String> = None;
     let mut sources = crate::inputs::cargo::Sources::default();
-    let _ = sources.collect(cwd, &get, |path, doc| {
+    let _ = sources.collect(cwd, get, |path, doc| {
         let base = path.parent().and_then(Path::parent).unwrap_or(cwd);
         if let Some(build) = doc.get("build").and_then(toml::Value::as_table) {
             if let Some(val) = build.get("rustc").and_then(toml::Value::as_str) {
@@ -309,32 +367,24 @@ pub(crate) fn resolve_cargo_compiler(
 
     let rustc_from_env = env_non_empty("RUSTC").or_else(|| env_non_empty("CARGO_BUILD_RUSTC"));
     let cfg_rustc = cfg_rustc.filter(|s| !s.is_empty());
-    let rustc_prog = rustc_from_env
-        .clone()
-        .or_else(|| cfg_rustc.clone())
-        .unwrap_or_else(|| "rustc".to_owned());
+    let rustc_from_config = rustc_from_env.is_none() && cfg_rustc.is_some();
+    let rustc = rustc_from_env.or(cfg_rustc);
 
     let wrapper = env_opt("RUSTC_WRAPPER")
         .or_else(|| env_opt("CARGO_BUILD_RUSTC_WRAPPER"))
         .or(cfg_wrapper)
         .filter(|s| !s.is_empty());
-    let ws_wrapper = env_opt("RUSTC_WORKSPACE_WRAPPER")
+    let workspace_wrapper = env_opt("RUSTC_WORKSPACE_WRAPPER")
         .or_else(|| env_opt("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"))
         .or(cfg_ws_wrapper)
         .filter(|s| !s.is_empty());
 
-    let named = [("w", wrapper.as_deref()), ("ww", ws_wrapper.as_deref())];
-    let wrappers = format_wrappers(cwd, &get, named);
-
-    let version = if let Some(known) = known_version
-        && (rustc_from_env.is_some() || cfg_rustc.is_none())
-    {
-        Some(known.to_owned())
-    } else {
-        query_rustc_version(cwd, rustc_prog.as_ref(), extra_env)
-    };
-
-    CompilerStamp { version, wrappers }
+    Programs {
+        rustc: rustc.unwrap_or_else(|| "rustc".to_owned()),
+        rustc_from_config,
+        wrapper,
+        workspace_wrapper,
+    }
 }
 
 fn resolve_config_prog(base: &Path, value: &str) -> String {
@@ -448,27 +498,6 @@ fn stamp_copy(tag: &str, prog: &str, place: Option<PathBuf>) -> String {
     )
 }
 
-/// What `program -vV` prints in `cwd` with `extra_env` added: its whole output, or `None` when the
-/// call failed or printed nothing.
-pub(crate) fn query_rustc_version(
-    cwd: &Path,
-    program: &OsStr,
-    extra_env: &[(String, String)],
-) -> Option<String> {
-    let mut cmd = Command::new(program);
-    cmd.arg("-vV").current_dir(cwd);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    cmd.envs(fastgate_base::env::ASK_ONLY);
-    let out = fastgate_base::launch::output(&mut cmd).ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(out.stdout).ok()?;
-    (!text.trim().is_empty()).then_some(text)
-}
-
 /// Turns this process, which stood in for a tool, into the tool. It comes back only with an error.
 #[cfg(unix)]
 pub(crate) fn become_it(tool: &mut Command) -> std::io::Error {
@@ -535,6 +564,25 @@ mod tests {
         let named = Path::new(".").join("bin").join("wrap");
         assert!(stamp(named.to_str().unwrap(), &[relative, absolute]).is_some());
         assert_eq!(stamp("", &[relative]), Some(String::new()));
+    }
+
+    /// Windows gives each program the ending `.exe`, and no file has the bare name there.
+    #[test]
+    fn a_toolchains_programs_are_looked_up_by_their_file_names_on_this_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().to_owned();
+        for name in ["cargo", "cargo-clippy", "clippy-driver", "rustc", "rustfmt"] {
+            let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            std::fs::write(bin.join(file), "").unwrap();
+        }
+        let launch = Launch { bin };
+        for tool in [Tool::Clippy, Tool::Rustfmt] {
+            let mut programs = launch.installed(tool);
+            programs.extend([launch.program(tool), launch.rustc()]);
+            for program in programs {
+                assert!(program.is_file(), "{}", program.display());
+            }
+        }
     }
 
     /// Lint takes its toolchain from the file rustup takes: in the nearest folder that holds one,
@@ -627,17 +675,6 @@ mod tests {
             release(&said("1.102.0-nightly")).as_deref(),
             Some("1.102.0-nightly of 2026-11-30")
         );
-    }
-
-    /// A version is what a `-vV` call that succeeded printed, and nothing else answers.
-    #[cfg(unix)]
-    #[test]
-    fn a_version_is_what_a_successful_call_printed() {
-        let dir = tempfile::tempdir().unwrap();
-        let ask = |program: &str| query_rustc_version(dir.path(), OsStr::new(program), &[]);
-        assert_eq!(ask("echo").as_deref(), Some("-vV\n"));
-        assert_eq!(ask("false"), None, "a call that failed");
-        assert_eq!(ask("true"), None, "a call that said nothing");
     }
 
     #[test]

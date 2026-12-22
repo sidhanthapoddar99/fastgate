@@ -12,6 +12,26 @@ use std::time::{Duration, Instant};
 /// loaded machine may take all of it, and only a producer that never starts is a fault.
 const CASE_BUDGET: Duration = Duration::from_mins(3);
 
+/// A script for `sh` that kills the fastgate process that `nth`, a word of the shell, counts from it
+/// upwards, 1 being the nearest. The caller must have that many of its own above the script.
+#[cfg(target_os = "linux")]
+pub(crate) fn kills_fastgate(nth: &str) -> String {
+    let program = r#"
+import os, signal, sys
+pid, found = os.getpid(), []
+while pid > 1:
+    pid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
+    try:
+        name = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+    except OSError:
+        continue
+    if name.startswith("fastgate"):
+        found.append(pid)
+os.kill(found[int(sys.argv[1]) - 1], signal.SIGKILL)
+"#;
+    format!("python3 - \"{nth}\" <<'PY'{program}PY\nsleep 60\n")
+}
+
 pub(crate) fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
     interrupt_at_barrier(command, ready, || {})
 }

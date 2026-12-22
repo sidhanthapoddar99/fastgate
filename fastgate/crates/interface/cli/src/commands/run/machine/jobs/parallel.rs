@@ -164,18 +164,19 @@ enum WorkerEvent {
     Prepared(Box<retry::Done>),
 }
 
-/// The threads that a Rust target of at most `cap` names to its tests in a run of `width` that was
-/// `granted` so many. What the run got beyond its grant it can lose before the worker looks, and
-/// the worker takes no job for more than its run has.
-fn named(cap: u32, width: u32, granted: u32) -> u32 {
-    cap.min(width).min(granted).max(1)
+/// The threads of a run of `width` that it has until its work ends, when it was `granted` so many. A
+/// run that `borrows` can lose what it got beyond its grant before a worker looks, and the worker
+/// takes no job for more than its run has.
+fn kept(width: u32, granted: u32, borrows: bool) -> u32 {
+    let most = if borrows { granted } else { u32::MAX };
+    width.min(most).max(1)
 }
 
 /// The threads that a suite is told of the `threads` it would get, when it holds `slots` of the run's.
 /// A pool of few workers holds fewer slots than it has threads. The queue may charge the run for no
-/// more than its grant and what is held, so of the rest the suite is told what is [`named`].
-fn told(threads: u32, slots: u32, (width, granted): (u32, u32)) -> u32 {
-    named(threads, width, granted).max(slots)
+/// more than it has [`kept`] and what is held, so of the rest the suite is told what is kept.
+fn told(threads: u32, slots: u32, kept: u32) -> u32 {
+    threads.min(kept).max(slots)
 }
 
 /// The part of the run's `threads` for the cases of each of `targets` Rust targets. A case may call
@@ -186,21 +187,20 @@ fn part(threads: u32, targets: usize) -> u32 {
 
 #[cfg(test)]
 #[test]
-fn a_rust_target_names_no_thread_that_its_run_can_lose() {
-    assert_eq!(named(u32::MAX, 8, 6), 6, "two of the eight are borrowed");
-    assert_eq!(named(u32::MAX, 3, 6), 3, "the run gave three back");
-    assert_eq!(named(2, 8, 6), 2);
-    assert_eq!(named(u32::MAX, 0, 6), 1);
+fn a_target_is_told_no_thread_that_its_run_can_lose() {
+    assert_eq!(kept(8, 6, true), 6, "two of the eight are borrowed");
+    assert_eq!(kept(3, 6, true), 3, "the run gave three back");
+    assert_eq!(kept(0, 6, true), 1);
+    assert_eq!(kept(8, 1, false), 8, "what a run grows by stays its own");
 }
 
 #[cfg(test)]
 #[test]
 fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
-    let borrowed = (12, 8);
-    assert_eq!(told(12, 2, borrowed), 8, "a pool of two workers");
-    assert_eq!(told(12, 10, borrowed), 10, "the run stays charged for ten");
-    assert_eq!(told(12, 12, borrowed), 12, "a suite of a slot a thread");
-    assert_eq!(told(6, 2, borrowed), 6, "within the grant");
+    assert_eq!(told(12, 2, 8), 8, "a pool of two workers");
+    assert_eq!(told(12, 10, 8), 10, "the run stays charged for ten");
+    assert_eq!(told(12, 12, 8), 12, "a suite of a slot a thread");
+    assert_eq!(told(6, 2, 8), 6, "within what the run keeps");
 }
 
 impl Driver<'_, '_> {
@@ -276,6 +276,9 @@ impl Driver<'_, '_> {
         } else {
             Ok(())
         };
+        if driven.is_err() || retired.is_err() || fastgate_diag::exit_code(&batch.warnings) != 0 {
+            self.end_borrowed(&batch, &dir);
+        }
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -304,6 +307,29 @@ impl Driver<'_, '_> {
             batch.warnings.extend(builds::settle(cache, passed));
         }
         report::render_selection(self, &dir, &mut batch)
+    }
+
+    /// Ends the older pass of each started leaf that used a shared service, in a run that could not
+    /// vouch for its services to the end. A leaf's own worker sees only its own end. One that hands
+    /// back a pass of its own was looked up, so its start ended the older one.
+    fn end_borrowed(&self, batch: &Batch, dir: &fastgate_base::fs::claimed::Claimed) {
+        if self.interrupt.requested() {
+            return;
+        }
+        let loaded = self.work.loaded;
+        let looked = |id: &JobId| match batch.results.get(id) {
+            Some(Settled::Judged(packet)) => {
+                let evidence = packet.worker.evidence.as_ref();
+                evidence.is_some_and(|evidence| evidence.deferred.is_some())
+            }
+            _ => false,
+        };
+        let started = batch.spans.keys().filter(|id| !looked(id));
+        let borrowed = started
+            .map(JobId::run_name)
+            .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
+        let leaves = borrowed.map(str::to_owned).collect();
+        self.work.end_passes(self.home, dir, &leaves, self.lease);
     }
 
     /// Place the builds left after reuse.
@@ -416,6 +442,10 @@ impl Driver<'_, '_> {
                                         Err(fault("a local supervisor panicked"))
                                     });
                                     let result = result.unwrap_or_else(Settled::Unjudged);
+                                    if let Settled::Stopped(_) = result {
+                                        let what = format!("{}-{}", job.run, id.run_name());
+                                        self.work.open_ends(self.home, self.lease).stopped(&what);
+                                    }
                                     let _ = send.send(WorkerEvent::Finished(
                                         id,
                                         job.run,
@@ -779,9 +809,9 @@ impl Driver<'_, '_> {
         });
         let mut widths =
             fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
-        let run = (batch.width, self.lease.threads());
+        let kept = self.kept(batch);
         for (id, threads) in &mut widths {
-            *threads = told(*threads, self.slots(id, *threads), run);
+            *threads = told(*threads, self.slots(id, *threads), kept);
         }
         widths.extend(self.rust_widths(batch, rust));
         widths
@@ -791,7 +821,13 @@ impl Driver<'_, '_> {
         super::super::is_rust(&self.work.loaded.config.runs[id.run_name()].kind)
     }
 
-    /// The Rust targets of `ready` that start now, and the threads each [`named`] to its tests. How
+    /// The threads that a target which starts now can count on.
+    fn kept(&self, batch: &Batch) -> u32 {
+        let borrows = self.limits.lends && self.lease.may_borrow();
+        kept(batch.width, self.lease.threads(), borrows)
+    }
+
+    /// The Rust targets of `ready` that start now, and the threads each names to its tests. How
     /// many cases run at once is the table's to say. Each worker takes memory before its first build,
     /// so there are never more of them than the run has threads.
     fn rust_widths<'i>(
@@ -800,10 +836,10 @@ impl Driver<'_, '_> {
         ready: impl Iterator<Item = &'i JobId>,
     ) -> BTreeMap<JobId, u32> {
         let running = batch.active.keys().filter(|id| self.is_rust(id)).count();
+        let kept = self.kept(batch);
         let named = |id: &JobId| {
             let kind = &self.work.loaded.config.runs[id.run_name()].kind;
-            let cap = fastgate_run::width::leaf_width(kind);
-            (id.clone(), named(cap, batch.width, self.lease.threads()))
+            (id.clone(), fastgate_run::width::leaf_width(kind).min(kept))
         };
         let more = (batch.width as usize).saturating_sub(running);
         ready.take(more).map(named).collect()
@@ -819,7 +855,7 @@ impl Driver<'_, '_> {
             true => batch.graph.nodes().filter(left).count(),
             false => 1,
         };
-        part(named(u32::MAX, batch.width, self.lease.threads()), targets)
+        part(self.kept(batch), targets)
     }
 
     /// Keeps what the shared steps made, for the leaves that need them, and gives back their slots.

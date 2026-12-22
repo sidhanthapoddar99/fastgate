@@ -2,7 +2,7 @@
 
 mod external;
 mod growth;
-pub use growth::{CapacityEvents, Use};
+pub use growth::{CapacityEvents, LOOKS_AGAIN, Use};
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
@@ -24,7 +24,7 @@ pub struct Lease {
     pub(crate) slice: Option<crate::scope::Slice>,
     record: model::Lease,
     /// The verified slice ceiling. The durable grant includes any external services too.
-    runner_memory: u64,
+    runner_memory: std::sync::atomic::AtomicU64,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -69,13 +69,26 @@ impl Lease {
 
     /// The most threads the run may ever use on the memory it has.
     pub fn width_limit(&self) -> u32 {
-        self.record.width_limit(self.runner_memory)
+        self.record.width_limit(self.runner_memory())
     }
 
     /// The threads that are left of the grant: fewer than it once the run gave some to another.
     pub fn threads_left(&self) -> u32 {
         self.remaining
             .map_or(self.threads(), |left| left.min(self.threads()))
+    }
+
+    /// The threads of the grant, or `None` when the run went below them for another run or its
+    /// record cannot tell.
+    pub fn held_threads(&self) -> Option<u32> {
+        let record = self.store.registered_launch(&self.registration()).ok()?;
+        (!record.gave_way).then_some(self.threads())
+    }
+
+    /// Whether the run had more threads than its grant at some time, or its record cannot tell.
+    pub fn borrowed(&self) -> bool {
+        let record = self.store.registered_launch(&self.registration());
+        record.map_or(true, |record| record.borrowed)
     }
 
     pub(crate) fn held(
@@ -93,7 +106,7 @@ impl Lease {
             store: queue.store.clone(),
             launcher: queue.launcher.clone(),
             slice: None,
-            runner_memory: record.grant.memory,
+            runner_memory: record.grant.memory.into(),
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -231,10 +244,13 @@ impl Lease {
 
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
     pub fn verify_capture_scope(&self) -> fastgate_diag::Result<()> {
-        let record = self
-            .store
-            .registered_launch(&self.record.ticket.registration())?;
-        verify_capture_scope(record, self.runner_memory())
+        let verify = || {
+            let record = self.store.registered_launch(&self.registration())?;
+            verify_capture_scope(record, &self.record)
+        };
+        // Without the admission lock the limit can go up after the record was read. What the queue
+        // charges goes up before the limit, so the next record covers it.
+        verify().or_else(|_| verify())
     }
 
     /// A reusable check for starting another producer under this verified lease.
@@ -289,7 +305,7 @@ impl Lease {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
-        let memory = self.runner_memory();
+        let lease = self.record.clone();
         let inherited = self.is_inherited();
         let claims = self
             .claim_files
@@ -314,7 +330,7 @@ impl Lease {
                         &includes_claim,
                     )?;
                     if direct && !wait_for_memory {
-                        verify_capture_scope(record, memory)?;
+                        verify_capture_scope(record, &lease)?;
                     }
                     Ok(admission)
                 })?;
@@ -380,8 +396,9 @@ impl Lease {
 
 fn verify_capture_scope(
     record: crate::store::LaunchRecord,
-    memory: u64,
+    lease: &model::Lease,
 ) -> fastgate_diag::Result<()> {
+    let charged = record.charged_memory(lease)?;
     let Some(dir) = record.slice_dir else {
         return Ok(()); // The capture performs the no-swap check for a fallback lease.
     };
@@ -393,7 +410,7 @@ fn verify_capture_scope(
             return Err("the capture is outside its enclosing lease's slice".into());
         }
         let _pinned = record.slice_ownership.pin(&dir)?;
-        crate::scope::verify_memory_cap(&dir, memory).map(|_| ())
+        crate::scope::verify_memory_cap(&dir, charged).map(|_| ())
     };
     verify().map_err(|why| {
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why).into()
@@ -456,17 +473,21 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let Some(mut record) = store.read_lease(&path)? else {
         return Ok(None);
     };
-    launch.apply_width(&mut record)?;
     let runner_memory = launch.runner_memory(&record)?;
     let remaining = launch.remaining_threads;
+    // The queue counts more threads for the run as soon as it was promised their memory. Until the
+    // run has that memory a command inside it starts on no more than the memory there is pays for.
+    let funded = record.width_limit(runner_memory);
+    launch.apply_width(&mut record)?;
+    record.grant.threads = record.grant.threads.min(funded);
     if launch.external_memory.is_some() {
-        verify_capture_scope(launch, runner_memory)?;
+        verify_capture_scope(launch, &record)?;
     }
     Ok(Some(Lease {
         store: store.clone(),
         launcher: queue.launcher.clone(),
         slice: None,
-        runner_memory,
+        runner_memory: runner_memory.into(),
         record,
         file: None,
         claim_files: Vec::new(),

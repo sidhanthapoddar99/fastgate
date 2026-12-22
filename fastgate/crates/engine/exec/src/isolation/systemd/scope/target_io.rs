@@ -1,7 +1,9 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
+use super::claim::events::ended_meanwhile;
 use super::{PLACEMENT, RunSlice, Slice, SliceClaim, StartFailure};
-use crate::isolation::systemd::{cgroup, scope_kills};
+use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
+use crate::isolation::systemd::scope_kills;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
@@ -14,9 +16,10 @@ use std::time::{Duration, Instant};
 pub(super) const PROBE_LIMIT: Duration = Duration::from_secs(2);
 
 impl Slice {
-    /// One independent case below this target's verified slice and inherited limits.
+    /// One independent case below this target's verified slice and inherited limits. `deadline` can be
+    /// the target's own, so systemd gets [`PLACEMENT`] at most to make the slice.
     pub fn case(&self, index: usize, deadline: Instant) -> Result<Self, String> {
-        self.prepare(Some(deadline))?;
+        self.prepare(deadline.min(Instant::now() + PLACEMENT))?;
         match self.activation.get() {
             Some(Ok(target)) => Ok(target.target(index)),
             _ => Err("the target's case slice has no verified parent".into()),
@@ -94,10 +97,8 @@ impl Slice {
     }
 
     /// Explicitly create the target slice while its first producer is still gated. A wrapper
-    /// may put sibling scopes in it, so the target slice itself needs an invocation. A command
-    /// gives no `deadline`, because its own limit says nothing about systemd, which then gets
-    /// [`PLACEMENT`].
-    pub fn prepare(&self, deadline: Option<Instant>) -> Result<(), String> {
+    /// may put sibling scopes in it, so the target slice itself needs an invocation.
+    pub(super) fn prepare(&self, deadline: Instant) -> Result<(), String> {
         self.not_retired()?;
         self.activation
             .get_or_init(|| {
@@ -111,16 +112,14 @@ impl Slice {
                     bind_scope: self.launcher.clone(),
                     pin: None,
                 };
-                let target = target
-                    .activate(
-                        deadline.unwrap_or_else(|| Instant::now() + PLACEMENT),
-                        |_| Ok(()),
-                    )
-                    .map_err(|failure| match failure {
-                        StartFailure::Unsubmitted(why)
-                        | StartFailure::Retired(why)
-                        | StartFailure::Uncertain(why) => why,
-                    })?;
+                let target =
+                    target
+                        .activate(deadline, |_| Ok(()))
+                        .map_err(|failure| match failure {
+                            StartFailure::Unsubmitted(why)
+                            | StartFailure::Retired(why)
+                            | StartFailure::Uncertain(why) => why,
+                        })?;
                 // Before the first producer's gate opens, so a stop knows every slice with work.
                 if let Some(made) = &self.made {
                     made.add(target.clone(), Instant::now() + PROBE_LIMIT);
@@ -166,12 +165,12 @@ impl Slice {
         if gone {
             return Ok(());
         }
-        super::retire_invocation(
-            target.claim.invocation().expect("bound target invocation"),
-            deadline,
-        )
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        let invocation = target.claim.invocation().expect("bound target invocation");
+        let Err(failed) = super::retire_invocation(invocation, answer_by(deadline)) else {
+            return Ok(());
+        };
+        let pin = target.pin.as_ref().expect("bound target slice");
+        ended_meanwhile(pin, failed, deadline).map_err(|error| error.to_string())
     }
 
     /// The CPU time the slice's processes have used, `usage_usec` in its `cpu.stat`, in

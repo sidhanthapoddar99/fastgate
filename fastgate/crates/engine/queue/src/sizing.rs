@@ -5,9 +5,22 @@ use crate::history::WorkloadHistory;
 use crate::store::Store;
 use fastgate_schedule::model::Growth;
 use fastgate_schedule::request::Request;
+use std::time::Duration;
 
 /// Minimum useful cold allocation for a runner.
 pub const MIN_COLD_MEMORY: u64 = 256 << 20;
+
+/// How long a run that may wait for `patience` waits for what earlier runs showed that it needs,
+/// before it starts on less: until it counts as starved after `starves`, or for half its time.
+pub fn known_for(starves: Duration, patience: Duration) -> Duration {
+    starves.min(patience / 2)
+}
+
+/// Whether a run that may get `most` waits for `least` at all. Not when that is within a tenth of
+/// `most`: other programs may hold that much for good, and waiting could bring little more.
+pub fn worth_waiting(least: u64, most: u64) -> bool {
+    least > 0 && least < most - most / 10
+}
 
 /// What a run asks for before anything has measured it.
 const FIRST_MEMORY: u64 = 4 << 30;
@@ -65,8 +78,10 @@ impl crate::Queue {
     }
 
     /// Sizes `request` from the recent runs of its workload `key`: it asks for at least what they
-    /// show it needs, may get what they show it wants, and forecasts its live use from their peaks. The caller records how the run
-    /// ended in the history it gets back.
+    /// show it needs, waits a while rather than start with less than was too little or was used, may
+    /// get what they show it wants, and forecasts its live use from their peaks. All of it is the
+    /// runner's own. The caller adds the services beside it, and records how the run ended in the
+    /// history it gets back.
     pub fn size_from_history(
         &self,
         request: &mut Request,
@@ -87,12 +102,40 @@ impl crate::Queue {
                 ..Default::default()
             });
             growth.wanted = history.wants().unwrap_or(0).min(most);
+            growth.known = history.least(most);
         }
+        self.allow_loan(request, &history);
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, least);
         }
         request.pace = history.pace();
         Ok(history)
+    }
+
+    /// Tells `request` only what it may borrow by the recent runs of its workload `key`: it asks for
+    /// and gets the same memory. The caller records the run in the history it gets back.
+    pub fn borrow_from_history(
+        &self,
+        request: &mut Request,
+        key: &str,
+    ) -> fastgate_diag::Result<WorkloadHistory> {
+        let history = self
+            .store
+            .workload_history(&request.project, key, request.class)?;
+        self.allow_loan(request, &history);
+        Ok(history)
+    }
+
+    /// On a machine that lends, tells `request` what each thread of the runs in `history` used and
+    /// whether it may borrow any.
+    fn allow_loan(&self, request: &mut Request, history: &WorkloadHistory) {
+        if !self.limits.lends {
+            return;
+        }
+        request.ask.no_loan = history.stopped_on_loan();
+        if let Some(growth) = &mut request.ask.grow {
+            growth.measured = history.each_thread().unwrap_or(0);
+        }
     }
 }
 

@@ -56,19 +56,22 @@ fn live(t: Ticket, threads: u32) -> Live {
     Live {
         lease: Lease::fixture(t, threads),
         memory_now: Some(memory),
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 60_000,
+        grown_ms: None,
         slice: None,
     }
 }
 
+/// Waiters that have used up their patience, so each starts on what it is offered.
 fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
     ts.into_iter()
         .map(|ticket| Waiter {
             ticket,
             bounds: Vec::new(),
-            waits: true,
+            patience: Patience::Since(60_000),
         })
         .collect()
 }

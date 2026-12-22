@@ -124,7 +124,8 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
     if crate::common::guard_off() {
         return;
     }
-    for (per_thread, expected) in [("256", "1"), ("0", "3")] {
+    // With a size for each thread, the threads it takes bring their memory.
+    for per_thread in ["256", "0"] {
         let s = sample();
         crate::common::write_project(s.dir.path().join("fastgate.toml"), GROW).unwrap();
         let peer = Bg::held(
@@ -168,7 +169,7 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
             std::fs::read_to_string(s.dir.path().join("width"))
                 .unwrap()
                 .trim(),
-            expected,
+            "3",
             "{doc}"
         );
     }
@@ -208,12 +209,20 @@ timeout = "10s"
 
 /// Three cases of one target end only once all three run at once, and so do two of its doctests. The
 /// run starts on the one thread that a peer leaves, so the second case starts after the peer ended,
-/// in the worker that began with one thread.
+/// in the worker that began with one thread. The run has the memory for them all from the start, or
+/// it starts with that of its one thread and gets the rest with the others.
 #[test]
 fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
     if crate::common::guard_off() {
         return;
     }
+    for (first, each) in [("6144", "0"), ("2048", "1536")] {
+        gains_threads_while_it_runs(first, each);
+    }
+}
+
+/// With `first` MiB of memory at the start, and `each` MiB for every thread it gets.
+fn gains_threads_while_it_runs(first: &str, each: &str) {
     let docs = (0..2).map(|n| {
         format!("/// ```\n/// marks::mark_and_wait(\"d{n}\", 5);\n/// ```\npub fn d{n}() {{}}\n")
     });
@@ -233,10 +242,8 @@ fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
     let run = s
         .command()
         .env(FIXED.0, FIXED.1)
-        // The memory of three cases, or of two compiler jobs and a case, from the start, because a run
-        // gains threads only on memory it has.
-        .env(crate::common::LIGHT_JOBS.0, "6144")
-        .env("FG_TEST_THREAD_MEMORY_MIB", "0")
+        .env(crate::common::LIGHT_JOBS.0, first)
+        .env("FG_TEST_THREAD_MEMORY_MIB", each)
         .envs(crate::common::fixture::tool_homes())
         .args(["run", "app", "other", "--no-cache", "--json"])
         .stdout(std::process::Stdio::piped())

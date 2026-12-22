@@ -28,10 +28,10 @@ struct Fit {
 }
 
 enum Why {
-    /// It is alone. Above `usual` it borrows.
+    /// It is alone. Above `usual` it borrows, and it still does while it holds more than its width.
     Alone { usual: u32 },
     /// It borrowed and others came. It is down once it holds no more than its width and nobody
-    /// waits, and from then on it grows and waits as every other run does.
+    /// waits for room it could take, and from then on it grows and waits as every other run does.
     Returns { waited_for: bool },
     /// It holds nothing of the reserve.
     Usual,
@@ -43,46 +43,75 @@ impl CapacityEvents {
         self.queue.limits.lends
     }
 
+    /// Whether the run holds threads of the reserve, or has not come down from them yet.
+    pub fn borrows(&self) -> bool {
+        self.borrowed.load(Ordering::Acquire)
+    }
+
     /// The width of the run from now on: more while it is alone, its even part once others came.
+    /// It first takes its part of the usual budget, with the memory for it, as every run does. A
+    /// loan brings no memory and changes nothing about a limit the run still waits for.
     ///
     /// `settle` gets that width before the ledger changes. It keeps what has not started yet
     /// within it and says how many threads the work holds then, which can be more. The ledger is
     /// charged for the width, or for what is held while that is more, and only a wider width ever
     /// raises it: threads that went back may be another run's by now.
-    ///
-    /// `None` when the queue could not be asked. Then `settle` was not called and the charge is as
-    /// it was, so the caller asks again.
     pub fn adjust<E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
         now: Use,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
-    ) -> std::result::Result<Option<u32>, E> {
+    ) -> std::result::Result<u32, E> {
+        self.adjust_while(lease, now, &|| true, settle)
+    }
+
+    /// As [`CapacityEvents::adjust`], but each wait for the lock ends as soon as `runs` says that the
+    /// work has ended. The run then keeps its width and its charge.
+    pub fn adjust_while<E: From<Box<Diagnostic>>>(
+        &self,
+        lease: &Lease,
+        now: Use,
+        runs: &dyn Fn() -> bool,
+        settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<u32, E> {
+        let width = match self.borrows() || now.width >= self.usual {
+            true => now.width,
+            false => self.grow_while(lease, now.width, now.wanted, runs),
+        };
+        let now = Use { width, ..now };
         self.pending.store(false, Ordering::Release);
-        self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
-            let fit = self.fitting(lease, admission, now);
-            let next = fit.as_ref().map_or(now.width, |fit| fit.width);
-            let held = settle(next)?.min(record.charged_width(lease.threads()));
-            if let Some(fit) = fit {
-                self.borrowed.store(fit.borrows(held), Ordering::Release);
-            }
-            charge(lease, admission, record, next.max(held))?;
-            Ok(next)
-        })
+        let settled =
+            |admission: &Admission, record: &mut LaunchRecord| -> std::result::Result<u32, E> {
+                let charged = record.charged_width(lease.threads());
+                self.settle(lease, admission, record, charged)?;
+                let fit = self.fitting(lease, admission, now);
+                let next = fit.as_ref().map_or(now.width, |fit| fit.width);
+                let gave_way =
+                    record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
+                let held = settle(next)?.min(charged);
+                if let Some(fit) = fit {
+                    self.borrowed.store(fit.borrows(held), Ordering::Release);
+                }
+                charge(lease, admission, record, (next.max(held), gave_way))?;
+                Ok(next)
+            };
+        let next = self.recorded(lease, runs, settled)?;
+        Ok(next.unwrap_or(now.width))
     }
 
     /// Does `change` to the launch record under the admission lock, or nothing while the queue is
-    /// out of reach or the run is not the one that runs.
+    /// out of reach, the run is not the one that runs, or its work ended.
     fn recorded<T, E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
+        runs: &dyn Fn() -> bool,
         change: impl FnOnce(&Admission, &mut LaunchRecord) -> std::result::Result<T, E>,
     ) -> std::result::Result<Option<T>, E> {
         let registration = lease.registration();
         if self.registration != registration {
             return Ok(None);
         }
-        let Ok(admission) = lease.store.admission() else {
+        let Ok(admission) = lease.admission_while(runs) else {
             return Ok(None);
         };
         let mut record = lease.store.registered_launch(&registration)?;
@@ -99,22 +128,34 @@ impl CapacityEvents {
         if !scan.damaged.is_empty() || scan.cancels.contains(&self.registration.run) {
             return None;
         }
+        let borrowed = self.borrows();
+        let own = scan.registered(&self.registration)?;
+        let alone = alone(&scan, own);
+        // It took its usual part already. Only a run that gave threads back takes them again below,
+        // so the machine is not measured twice.
+        if !borrowed && !alone && own.remaining_threads.is_none() {
+            return Some(Fit {
+                width: now.width,
+                why: Why::Usual,
+            });
+        }
         // The last CPU interval of a retired lease must not count as another program's work.
         store.reclaim(admission, &scan.dead).ok()?;
         let machine = self.queue.measured(admission, &mut scan, None).ok()?;
         let own = scan.registered(&self.registration)?.clone();
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
         let waiting = waiting(&scan, &leases);
-        let ceiling = now.wanted.min(self.ceiling);
+        // A loan brings no memory of its own.
+        let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
         let usual = own.lease.ticket.policy.budget(&machine).threads;
-        if waiting.is_empty() && schedule::beside(&leases, &own).next().is_none() {
+        if alone {
             let lent = schedule::lent_width(&machine, &leases, &own, ceiling);
             return Some(Fit {
                 width: lent.max(now.width.min(usual)),
                 why: Why::Alone { usual },
             });
         }
-        if self.borrowed.load(Ordering::Acquire) {
+        if borrowed {
             let part = |with: &[Ticket]| {
                 let part = schedule::even_part(&machine, &leases, &own, ceiling, with);
                 part.min(now.width)
@@ -125,20 +166,30 @@ impl CapacityEvents {
             return Some(Fit {
                 width: part(&served),
                 why: Why::Returns {
-                    waited_for: !waiting.is_empty(),
+                    waited_for: self.starting_beside(&machine, &mut scan).is_none(),
                 },
             });
         }
-        let may_grow = waiting.is_empty()
-            && own.charged_threads() == now.width
-            && (own.remaining_threads.is_none() || started(&machine, &leases, &own));
-        Some(Fit {
-            width: match may_grow {
-                true => regrown(&machine, &leases, own, ceiling).max(now.width),
-                false => now.width,
-            },
-            why: Why::Usual,
-        })
+        let may_grow = own.charged_threads() == now.width && started(&machine, &leases, &own);
+        let next = self.starting_beside(&machine, &mut scan);
+        let width = next.filter(|_| may_grow).map_or(now.width, |next| {
+            let aside = next
+                .iter()
+                .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
+            let leases: Vec<Live> = leases.into_iter().chain(aside).collect();
+            regrown(&machine, &leases, own, ceiling).max(now.width)
+        });
+        let why = Why::Usual;
+        Some(Fit { width, why })
+    }
+
+    /// The runs that start beside this one as soon as the lock or the slot they wait for comes free,
+    /// or `None` while one waits for room that this run could take.
+    fn starting_beside(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
+        if scan.returned_tickets().next().is_some() {
+            return None;
+        }
+        self.goes_first(machine, scan)
     }
 }
 
@@ -146,11 +197,17 @@ impl Fit {
     /// Whether the run, which holds `held` threads, still has to give some back.
     fn borrows(&self, held: u32) -> bool {
         match self.why {
-            Why::Alone { usual } => self.width.max(held) > usual,
+            Why::Alone { usual } => self.width > usual || held > self.width,
             Why::Returns { waited_for } => waited_for || held > self.width,
             Why::Usual => false,
         }
     }
+}
+
+/// Whether nobody else holds or waits for a part of the machine.
+fn alone(scan: &Scan, own: &Live) -> bool {
+    let leases: Vec<Live> = scan.charged_leases().cloned().collect();
+    waiting(scan, &leases).is_empty() && schedule::beside(&leases, own).next().is_none()
 }
 
 /// Whether every other run had the time to take the threads it can use of those given back. Only
@@ -183,16 +240,19 @@ fn charge(
     lease: &Lease,
     admission: &Admission,
     record: &mut LaunchRecord,
-    threads: u32,
+    (threads, gave_way): (u32, bool),
 ) -> Result<()> {
     let (expanded, remaining) = match threads.cmp(&lease.threads()) {
         Than::Greater => (Some(threads), None),
         Than::Equal => (None, None),
         Than::Less => (None, Some(threads.max(1))),
     };
-    if (record.expanded_threads, record.remaining_threads) == (expanded, remaining) {
+    let held = (record.expanded_threads, record.remaining_threads);
+    if (held, record.gave_way) == ((expanded, remaining), gave_way) {
         return Ok(());
     }
+    record.gave_way = gave_way;
+    record.borrowed |= expanded.is_some();
     (record.expanded_threads, record.remaining_threads) = (expanded, remaining);
     lease.store.write_launch(admission, lease.run(), record)
 }

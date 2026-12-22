@@ -427,8 +427,7 @@ impl Session {
             };
             let began = Instant::now();
             let held = slice
-                .prepare(None)
-                .and_then(|()| slice.start_scope(pid))
+                .place(pid)
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
             end.set(drain::later(deadline, began.elapsed()));
             unplaced.set(held.is_err());

@@ -64,6 +64,38 @@ fn a_changed_package_runs_and_the_others_do_not() {
     assert_eq!(doc["targets"][0]["cached_by_go"]["packages"], 1, "{doc}");
 }
 
+/// The parts run in workers of their own, and the target's row counts what Go answered in each.
+#[test]
+fn a_split_target_counts_what_go_answered_in_its_parts() {
+    let sample = named("Split", "");
+    let split = "
+[target.go]
+runner = 'parts'
+parts = ['leaf', 'peer']
+[target.leaf]
+runner = 'go'
+selection = 'opt-in'
+[target.leaf.env]
+GOENV = 'off'
+GOFLAGS = ''
+GOTOOLCHAIN = 'local'
+[target.peer]
+runner = 'command'
+selection = 'opt-in'
+command = ['true']
+";
+    let dir = sample.dir.path();
+    crate::common::write_project(dir.join("fastgate.toml"), split).expect("a split target");
+    let cached = || {
+        let (doc, exit) = run(&sample, dir, &[], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["targets"][0]["parts"].as_array().unwrap().len(), 2);
+        doc["targets"][0]["cached_by_go"].clone()
+    };
+    assert_eq!(cached(), Value::Null);
+    assert_eq!(cached(), json!({"packages": 1, "cases": 1}));
+}
+
 #[test]
 fn a_saved_time_over_the_budget_is_measured_again() {
     let sample = named("Slow", "time.Sleep(60 * time.Millisecond)");
