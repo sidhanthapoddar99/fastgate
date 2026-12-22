@@ -3,11 +3,13 @@
 //! the test cases. The fixtures count the jobs that really ran, from build scripts that log their
 //! spans, not the job count a build was started with.
 
+#[cfg(target_os = "linux")]
+mod growth;
+
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
     FIXED_QUEUE, LIGHT_JOBS, RUN_MEMORY, Sample, fixture, guard_off, target, write,
 };
-use crate::queue::{Bg, held::hold_script};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -630,70 +632,4 @@ fn a_build_is_wide_after_a_run_that_used_little_cpu() {
     run(&sample, &["service", "peer"]);
     let jobs = spans(root, "build-times");
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, SHARE), "{jobs:?}");
-}
-
-/// A run of one Rust target that starts while `peer` holds eleven of the twelve threads, with the
-/// memory `settings` give it. `peer` ends once the first case is done. Gives the cases that ran and
-/// when `peer` had ended.
-#[cfg(target_os = "linux")]
-fn beside_a_peer_that_ends(settings: &[(&str, &str)]) -> (Vec<Span>, f64) {
-    let sample = workspace(&rust("big"), &[("big", 0, 60)]);
-    let root = sample.dir.path();
-    let args = [
-        "queue",
-        "exec",
-        "--run",
-        "peer",
-        "--threads",
-        "11",
-        "--memory",
-        "128MiB",
-        "--",
-        "/bin/bash",
-        "-c",
-        &hold_script(),
-    ];
-    let peer = Bg::held(&sample, &args, &[FIXED_QUEUE]);
-    let mut run = sample.kept_command();
-    let run = run
-        .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
-        .envs(settings.iter().copied())
-        .args(["run", "big", "--json"])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("the run starts");
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !root.join("case-times").exists() && std::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    drop(peer);
-    let ended = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a clock")
-        .as_secs_f64();
-    let output = run.wait_with_output().expect("the run ends");
-    let (doc, exit) = crate::common::document(&output);
-    assert_eq!(exit, 0, "{doc}");
-    (spans(root, "case-times"), ended)
-}
-
-/// A focused run has one target and so no coordinator. It starts on the one thread its peer leaves
-/// free, and its cases take the others within seconds once the peer is gone.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_run_of_one_target_takes_the_threads_a_peer_gives_back() {
-    if guard_off() {
-        return;
-    }
-    let (cases, ended) = beside_a_peer_that_ends(&[("FG_TEST_COLD_MEMORY_MIB", "12288")]);
-    assert_eq!(cases.len(), 60);
-    let before: Vec<_> = cases.iter().filter(|c| c.to < ended).cloned().collect();
-    assert_eq!(most(&before, 0.0), 1, "beside the peer: {cases:?}");
-    // On a busy machine a short case can end before the eighth has started.
-    let after = most(&cases, ended);
-    assert!(
-        (4..=8).contains(&after),
-        "12 GiB hold 8 cases of 1.5, not {after}: {cases:?}"
-    );
 }

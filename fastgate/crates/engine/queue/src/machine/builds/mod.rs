@@ -187,9 +187,12 @@ impl Lease {
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
         let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
-        if memory.is_none_or(|m| m.max == 0 || m.max > self.runner_memory())
-            || !cgroup::swap_off(&slice)
-        {
+        // Another process of the run may be growing it. What the queue charges goes up first, so a
+        // record read after the limit covers it.
+        let record = self.store.registered_launch(&registration);
+        let charged = record.and_then(|record| record.charged_memory(self.record()));
+        let charged = charged.map_err(|d| d.cause)?;
+        if memory.is_none_or(|m| m.max == 0 || m.max > charged) || !cgroup::swap_off(&slice) {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
         if !never_swapped(Path::new("/proc/swaps"), &slice) {

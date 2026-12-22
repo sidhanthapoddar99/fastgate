@@ -229,6 +229,11 @@ pub struct Growth {
     /// thread's part. The run never waits for it. 0 when nothing says so.
     #[serde(default)]
     pub wanted: u64,
+    /// In the record of a granted run: the most its memory may still grow to while it runs. `most`
+    /// is then what the run started with, because an older program reads that number alone, and
+    /// takes any width of a run that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

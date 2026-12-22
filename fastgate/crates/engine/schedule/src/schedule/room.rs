@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod grow;
-pub use grow::live_width;
+pub use grow::{live_growth, live_width};
 
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
 /// every task on the machine stalled on memory.

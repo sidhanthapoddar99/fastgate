@@ -12,7 +12,7 @@ use crate::store::{SHORT_WINDOW, Scan};
 use fastgate_diag::Result;
 use fastgate_schedule::Wait;
 use fastgate_schedule::model::{Machine, Pace, Ticket};
-use fastgate_schedule::schedule::{Live, Plan, Verdict};
+use fastgate_schedule::schedule::{Live, Patience, Plan, Reason, Verdict};
 use std::time::Instant;
 
 impl Queue {
@@ -21,7 +21,7 @@ impl Queue {
     pub(super) fn window_could_widen(
         &self,
         pending: &Pending,
-        (wait, windows): (Wait, u32),
+        (wait, patience, windows): (Wait, Patience, u32),
         (scan, plan, machine): (&Scan, &Plan, &Machine),
         disk: &crate::disk::ProbeSet,
     ) -> Result<bool> {
@@ -50,7 +50,7 @@ impl Queue {
         };
         let caller = Caller {
             run: &own.run,
-            waits: wait.deadline().is_some(),
+            patience,
         };
         let tickets = waiting_with(own, &scan);
         let plan = plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
@@ -59,10 +59,15 @@ impl Queue {
     }
 }
 
-/// The threads `plan` starts `own` on, or `None` when it does not start.
+/// The threads `plan` offers `own`, or `None` when it offers none. A run that waits for its floor was
+/// offered the threads that are free.
 fn threads(plan: &Plan, own: &Ticket) -> Option<u32> {
     match plan.verdict(&own.run) {
         Some(Verdict::Granted { threads, .. }) => Some(*threads),
+        Some(Verdict::Waits {
+            reason: Reason::Narrow { free, .. },
+            ..
+        }) => Some(*free),
         _ => None,
     }
 }

@@ -17,6 +17,7 @@ pub(in crate::commands) fn for_admission(
         | Reason::Cgroup { .. } => {}
         Reason::Slot { .. }
         | Reason::Threads { .. }
+        | Reason::Narrow { .. }
         | Reason::ShareThreads { .. }
         | Reason::Lock { .. }
         | Reason::RunsAlone
@@ -34,7 +35,9 @@ pub(in crate::commands) fn for_admission(
         }
         match reason {
             Reason::Slot { name, .. } => other.ask.slots.contains_key(name),
-            Reason::Threads { .. } | Reason::RunsAlone => lease.grant.threads > 0,
+            Reason::Threads { .. } | Reason::Narrow { .. } | Reason::RunsAlone => {
+                lease.grant.threads > 0
+            }
             Reason::ShareThreads { .. } => {
                 lease.grant.threads > 0 && other.who.project == ticket.who.project
             }

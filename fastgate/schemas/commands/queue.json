@@ -151,6 +151,7 @@
           "enum": [
             "pressure",
             "threads",
+            "narrow",
             "memory",
             "floor",
             "cgroup",

@@ -1,7 +1,7 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
-mod child;
+pub(crate) mod child;
 mod estimate;
 mod pending;
 mod plan;
@@ -13,9 +13,9 @@ mod within;
 
 use plan::above_bound;
 // The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
-pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{Caller, plan_budget, plan_observed};
+pub(crate) use plan::{bounds_above, budget};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
 
@@ -410,13 +410,14 @@ impl Queue {
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
-    /// `waits` for its turn or not, and may have `measured` a window of its own. Gives the machine it
-    /// planned on too, so a grant records the reserve of the reading that admitted it.
+    /// still waits as long as `patience` says for a better width, and may have `measured` a window of
+    /// its own. Gives the machine it planned on too, so a grant records the reserve of the reading that
+    /// admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
-        (waits, measured): (bool, bool),
+        (patience, measured): (fastgate_schedule::schedule::Patience, bool),
         disk: &crate::disk::ProbeSet,
     ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
@@ -456,7 +457,7 @@ impl Queue {
         let recorded = tickets.clone();
         let caller = plan::Caller {
             run: &own.run,
-            waits,
+            patience,
         };
         let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
         #[cfg(test)]

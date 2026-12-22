@@ -131,7 +131,7 @@ pub(super) fn after_stop(
         return None;
     }
     let most = queue.most_memory(asked).ok()?;
-    let cap = lease.runner_memory();
+    let cap = lease.most_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
     // The next run goes by all that earlier ones showed, not by this stop alone.
     let least = cap.max(history.map_or(0, |history| history.least(u64::MAX)));

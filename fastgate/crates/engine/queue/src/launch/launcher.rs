@@ -140,7 +140,7 @@ pub(super) struct Call {
 }
 
 impl Call {
-    fn parse(args: &[OsString]) -> Option<Self> {
+    pub(super) fn parse(args: &[OsString]) -> Option<Self> {
         let (options, args) = Options::parse(args)?;
         let [
             ack,
@@ -645,7 +645,7 @@ impl Call {
         Ok(Some((proof, owner)))
     }
 
-    fn check_start(
+    pub(super) fn check_start(
         &self,
         store: &Store,
         asked: &AtomicBool,
@@ -665,7 +665,9 @@ impl Call {
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
         };
-        if record != previous {
+        // A command inside a run goes by the run's own record, which changes whenever the run grows.
+        // What such a command needs of it is checked below, under the lock.
+        if self.tree != Tree::Child && record != previous {
             return Err(start_fault(
                 "the launch changed before authorization".into(),
             ));

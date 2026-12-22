@@ -9,7 +9,7 @@ fn waiter(t: Ticket) -> Waiter {
     Waiter {
         ticket: t,
         bounds: Vec::new(),
-        waits: true,
+        patience: Patience::Its,
     }
 }
 

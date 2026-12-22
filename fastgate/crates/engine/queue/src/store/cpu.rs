@@ -65,14 +65,15 @@ struct Ring {
 }
 
 impl Ring {
-    /// Takes out the readings from before the youngest run, when a later one can begin a window. A
-    /// window that a run was not there for all of charges that run all its threads. A run in its
-    /// first second is charged them on any window, so it does not count.
+    /// Takes out the readings from before the last run that started or took more threads, when a later
+    /// one can begin a window. A window in which a run did not have its threads all the time charges
+    /// that run all of them. A run that has had them for less than a second is charged them on any
+    /// window, so it does not count.
     fn take_early(&mut self, boot_ms: u64, leases: &[Live]) -> Vec<Reading> {
         let youngest = leases
             .iter()
             .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
-            .map(|l| l.age_ms)
+            .map(Live::had_ms)
             .min();
         let age = |r: &Reading| boot_ms.saturating_sub(r.boot_ms);
         let early = |r: &Reading| youngest.is_some_and(|youngest| age(r) > youngest);

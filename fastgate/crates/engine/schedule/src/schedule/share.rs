@@ -125,7 +125,7 @@ pub(super) fn usual(ticket: &Ticket, threads: u32) -> Option<u64> {
 /// The time a run that usually takes `usual` still needs. One that runs late is close to its end
 /// more often than not, so it counts for a quarter more. At twice its usual time nothing waits on
 /// it, because it may never end.
-fn left_of(usual: u64, age: u64) -> Option<u64> {
+pub(super) fn left_of(usual: u64, age: u64) -> Option<u64> {
     let late = || (age < usual.saturating_mul(2)).then_some(usual / 4);
     usual.checked_sub(age).or_else(late)
 }

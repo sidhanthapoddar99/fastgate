@@ -119,6 +119,17 @@ fn a_run_beside_an_idle_one_starts_wide_without_a_recent_reading() {
     assert_eq!((desk.width(24), reads_and_waits()), (22, ONE_WINDOW));
 }
 
+/// A suite that could start on one thread waits for its floor. It was offered a thread, so it measures
+/// as well, and does not wait until a whole window has passed.
+#[test]
+fn a_suite_that_waits_for_its_floor_beside_an_idle_run_measures_too() {
+    let desk = Desk::new(&peer_uses(2)).beside(23, 60_000);
+    let mut suite = run("new", 24);
+    suite.class = model::Class::Suite;
+    let lease = desk.admit(suite, hour()).expect("a lease");
+    assert_eq!((lease.threads(), reads_and_waits()), (22, ONE_WINDOW));
+}
+
 /// The only reading is the one that admitted the run beside it. A window from there on begins
 /// before that run, so it says too little about it.
 #[test]
