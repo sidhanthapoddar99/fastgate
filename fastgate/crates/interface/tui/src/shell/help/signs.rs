@@ -4,7 +4,7 @@ use crate::theme::{Phase, Role, Theme};
 use crate::widgets::{bar, filled, strip, wrapped};
 use ratatui::text::{Line, Span};
 
-const SIGNS: [(&str, Role, &str); 10] = [
+const SIGNS: [(&str, Role, &str); 11] = [
     ("✓", Role::Ok, "passed, or on"),
     ("✗", Role::Bad, "failed"),
     (
@@ -31,6 +31,7 @@ const SIGNS: [(&str, Role, &str); 10] = [
         "nobody measured it. Its reason is in this help",
     ),
     ("▌", Role::Accent, "the selected row, and what explains it"),
+    ("▎", Role::Dim, "the row under the mouse"),
 ];
 
 pub(super) fn signs(t: &Theme, room: u16) -> Vec<Line<'static>> {

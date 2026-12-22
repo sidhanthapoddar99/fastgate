@@ -15,10 +15,11 @@ use crate::theme::Role;
 use fastgate_status::CommandRun;
 pub(crate) use live::doing;
 use ratatui::text::Line;
-pub(crate) use went::whole;
+pub(crate) use targets::{never_started, target};
+pub(crate) use went::{means, whole};
 
 /// What a value says that this fastgate, or this machine, did not keep. It is never a 0.
-const NOT_KEPT: &str = "not recorded";
+pub(crate) const NOT_KEPT: &str = "not recorded";
 
 /// All that is kept of what a run did. Nothing for one that was stopped before it could say.
 pub(crate) fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {

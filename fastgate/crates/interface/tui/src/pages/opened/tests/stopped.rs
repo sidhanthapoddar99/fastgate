@@ -159,10 +159,8 @@ fn a_target_that_passed_before_the_stop_keeps_its_numbers_and_no_sum_is_whole() 
     );
     never(&screen, &["finished up", "all of them", "0ms"]);
     stage.press("tab");
-    says(
-        &stage.screen(120, 40),
-        &["── long ─", "▌ ran 9m 13s, then was stopped"],
-    );
+    let row = "it was stopped, its parts are unknown";
+    says(&stage.screen(160, 48), &["▌ long", "9m 13s", row]);
 }
 
 #[test]

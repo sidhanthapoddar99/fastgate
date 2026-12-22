@@ -250,3 +250,74 @@ fn the_bars_of_the_list_and_of_the_machine_say_what_they_show() {
         &["Processor, ", "In use", "fastgate  ", "Others"],
     );
 }
+
+/// The line of the four activities under the targets, where one stands.
+fn legend(screen: &str) -> Option<&str> {
+    let of_the_run = |line: &&str| line.contains("▓ built");
+    let any = |line: &&str| line.contains("▓ Build") || line.contains("█ Test");
+    screen.lines().find(|line| any(line) && !of_the_run(line))
+}
+
+/// Friday's failed gate in the box of details, changed like this.
+fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16)) -> Stage {
+    let mut doc = story();
+    let Some(Part::Read(commands)) = &mut doc.commands else {
+        panic!("the story has its commands");
+    };
+    let failed = |r: &fastgate_status::CommandRun| r.command == "gate" && r.result == "failed";
+    commands.runs.retain(failed);
+    commands.runs.truncate(1);
+    change(&mut commands.runs[0]);
+    let mut stage = stage(doc, size);
+    stage.press("2");
+    stage
+}
+
+#[test]
+fn the_targets_end_with_the_colours_that_their_bars_have() {
+    let screen = friday(|_| (), SIZE).screen(SIZE.0, SIZE.1);
+    in_order(&screen, &["targets", "lint ", "▓ Build   █ Test"]);
+    let line = legend(&screen).expect("a legend");
+    assert!(
+        !line.contains("Wait") && !line.contains("Others"),
+        "{screen}"
+    );
+    // The first own stage of a target that shares a build comes after a wait.
+    let waits = |run: &mut fastgate_status::CommandRun| {
+        let api = &mut run.targets[0];
+        api.start_ms = api.end_ms.map(|end| end - api.wall_ms / 2);
+        if let Part::Read(phases) = &mut api.phases {
+            (phases.build_ms, phases.lock_wait_ms) = (None, Some(0));
+            phases.test_ms = Some(api.wall_ms / 2);
+        }
+    };
+    let screen = friday(waits, SIZE).screen(SIZE.0, SIZE.1);
+    let line = legend(&screen).expect("a legend");
+    assert!(line.contains("· Wait   ▓ Build   █ Test"), "{screen}");
+}
+
+#[test]
+fn bars_without_a_known_part_have_no_legend() {
+    let unknown = |run: &mut fastgate_status::CommandRun| {
+        run.targets.truncate(1);
+        run.targets[0].kind = "test".into();
+        run.targets[0].phases = Part::Unknown {
+            why: "it was stopped".into(),
+        };
+    };
+    let screen = friday(unknown, SIZE).screen(SIZE.0, SIZE.1);
+    assert_eq!(legend(&screen), None, "{screen}");
+}
+
+#[test]
+fn the_mouse_over_a_target_marks_its_row_and_over_a_part_of_a_bar_marks_none() {
+    let mut stage = friday(|_| (), SIZE);
+    let marked = |screen: &str| screen.lines().filter(|line| line.contains('▎')).count();
+    let before = stage.screen(SIZE.0, SIZE.1);
+    assert_eq!(marked(&before), 0, "{before}");
+    let on = over(&mut stage, "✓ lint ");
+    assert_eq!(marked(&on), 1, "{on}");
+    has(&on, &["▎✓ lint "]);
+    let on = over(&mut stage, "▓▓▓▓▓▓▓▓▓▓▓▓▓▓");
+    assert_eq!(marked(&on), 0, "{on}");
+}

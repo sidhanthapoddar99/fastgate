@@ -3,6 +3,7 @@
 use super::stopped::with_three_before;
 use super::{SIZES, commands, friday, opened, says};
 use fastgate_status::{CommandParts, CommandRun, Part, Status, TargetPhases};
+use ratatui::crossterm::event::MouseEventKind;
 
 /// A run that stood in line this long and then worked this long.
 fn took(run: &mut CommandRun, waited_ms: u64, worked_ms: u64) {
@@ -106,11 +107,14 @@ fn a_bar_is_as_long_as_its_time_when_the_target_waited_for_a_shared_build() {
         let waited = b.matches('·').count() as f64 / width(&b) as f64;
         assert!((0.7..0.85).contains(&waited), "{waited}\n{screen}");
         assert!(!a.contains('·'), "{screen}");
-        assert_eq!(
-            screen.matches("for the shared build").count(),
-            1,
-            "{screen}"
-        );
-        says(&screen, &["· waited for the shared build 1.1s"]);
+        // Its row in the table says it, and without a table the mouse over its bar.
+        let place = super::row_of(&screen, "b ");
+        stage.mouse(MouseEventKind::Moved, place);
+        let over = stage.screen(size.0, size.1);
+        let told = match screen.contains("Targets  ") {
+            true => " 1.1s ",
+            false => "1.1s for a build it shares",
+        };
+        says(&over, &[told]);
     }
 }

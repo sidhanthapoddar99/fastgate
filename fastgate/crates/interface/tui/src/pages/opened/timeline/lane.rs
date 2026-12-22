@@ -1,8 +1,9 @@
 //! One target on the time line of its run.
 
-use crate::theme::{Phase, Role, Theme};
+use crate::model::spent::{Own, before, own};
+use crate::theme::{Activity, Phase, Role, Theme};
 use crate::widgets::bar;
-use fastgate_status::{CommandParts, Part, TargetCost};
+use fastgate_status::{CommandParts, TargetCost};
 use ratatui::text::Span;
 
 /// For a target whose time was measured and its parts were not.
@@ -20,57 +21,62 @@ fn place(cost: &TargetCost, whole: u64) -> Option<(u64, u64)> {
     }
 }
 
-/// The part of its time before its first own build or test, and what it did then. One build can
-/// serve several targets: all of them wait for it, and only the first says how long it took.
-pub(crate) fn before(cost: &TargetCost) -> (Phase, u64) {
-    let own = cost
-        .end_ms
-        .zip(cost.start_ms)
-        .map(|(e, s)| e.saturating_sub(s));
-    let ms = own.map_or(0, |own| cost.wall_ms.saturating_sub(own));
-    let shared = cost
-        .phases
-        .read()
-        .is_some_and(|p| p.build_ms.is_none() && p.test_ms.is_some() && p.lock_wait_ms.is_some());
-    (if shared { Phase::Waited } else { Phase::Ready }, ms)
+/// The bar of a target: where it starts, and its parts one after the other.
+struct Lane {
+    start: u64,
+    parts: Vec<(Phase, u64)>,
+    /// Nobody can say how its time divides, so the parts are one.
+    unsplit: bool,
 }
 
-/// Its time on the scale of the whole run: what came before its own work, built, then tested. A
-/// check only tests. Without a start there is no bar, because any place would be a guess.
-pub(crate) fn of(t: &Theme, cost: &TargetCost, whole: u64, cells: u16) -> Vec<Span<'static>> {
-    let Some((start, end)) = place(cost, whole) else {
-        return vec![Span::raw(" ".repeat(usize::from(cells)))];
-    };
-    if whole == 0 {
-        return vec![Span::raw(" ".repeat(usize::from(cells)))];
-    }
+/// What came before its own work, built, then tested, on the scale of the `whole` run in `cells`.
+/// `None` without a start, because any place would be a guess.
+fn laid(cost: &TargetCost, whole: u64, cells: u16) -> Option<Lane> {
+    let (start, end) = place(cost, whole).filter(|_| whole > 0)?;
     let span = end.saturating_sub(start).max(1);
     let (phase, ms) = before(cost);
     // Less than a cell would be drawn as a whole one.
     let drawn = ms.saturating_mul(cells.into()) >= whole;
     let ms = if drawn { ms.min(start) } else { 0 };
-    let (start, first) = (start - ms, (phase, ms));
-    let tested = [first, (Phase::Tested, span)];
-    if cost.kind != "test" {
-        return bar::lane(t, start, &tested, whole, cells);
-    }
-    let timed = cost.phases.read().map(|p| match (p.build_ms, p.test_ms) {
-        // It named no phase, as a plain command does. Its time counts as testing.
-        (None, None) => (0, 1),
-        (built, tested) => {
-            let built = built.unwrap_or(0);
-            (built, built + tested.unwrap_or(0))
+    let mut parts = vec![(phase, ms)];
+    let unsplit = match own(cost) {
+        // The two are sums, so they fill the target's own time in their proportion.
+        Own::Timed { built, tested } if built + tested > 0 => {
+            let both = u128::from(built) + u128::from(tested);
+            let built = (u128::from(span) * u128::from(built) / both) as u64;
+            parts.extend([(Phase::Built, built), (Phase::Tested, span - built)]);
+            false
         }
-    });
-    match timed {
-        Some((built, both @ 1..)) => {
-            // The two are sums, so they fill the target's own time in their proportion.
-            let built = (u128::from(span) * u128::from(built) / u128::from(both)) as u64;
-            let parts = [first, (Phase::Built, built), (Phase::Tested, span - built)];
-            bar::lane(t, start, &parts, whole, cells)
+        own => {
+            parts.push((Phase::Tested, span));
+            own != Own::Tested
         }
-        _ => unsplit(t, bar::lane(t, start, &tested, whole, cells)),
+    };
+    Some(Lane {
+        start: start - ms,
+        parts,
+        unsplit,
+    })
+}
+
+/// Its time on the scale of the whole run.
+pub(crate) fn of(t: &Theme, cost: &TargetCost, whole: u64, cells: u16) -> Vec<Span<'static>> {
+    let Some(lane) = laid(cost, whole, cells) else {
+        return vec![Span::raw(" ".repeat(usize::from(cells)))];
+    };
+    let drawn = bar::lane(t, lane.start, &lane.parts, whole, cells);
+    match lane.unsplit {
+        true => unsplit(t, drawn),
+        false => drawn,
     }
+}
+
+/// The activities whose colours that bar has.
+pub(crate) fn shows(cost: &TargetCost, whole: u64, cells: u16) -> Vec<Activity> {
+    let lane = laid(cost, whole, cells).filter(|lane| !lane.unsplit);
+    let parts = lane.map_or_else(Vec::new, |lane| lane.parts);
+    let timed = parts.into_iter().filter(|(_, ms)| *ms > 0);
+    timed.map(|(phase, _)| phase.activity()).collect()
 }
 
 /// The last part of the run, of which only the length is known.
@@ -104,9 +110,4 @@ pub(crate) fn untold(t: &Theme, parts: Option<&CommandParts>, cells: u16) -> Vec
         spans.push(t.span(Role::Measure, NO_PARTS.repeat(rest)));
     }
     spans
-}
-
-/// Whether the target says how long it built and how long it tested.
-pub(crate) fn timed(cost: &TargetCost) -> bool {
-    matches!(&cost.phases, Part::Read(p) if p.build_ms.is_some() || p.test_ms.is_some())
 }

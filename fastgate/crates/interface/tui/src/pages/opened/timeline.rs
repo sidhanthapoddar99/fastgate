@@ -5,64 +5,46 @@ mod axis;
 pub(crate) mod lane;
 mod rows;
 
-use super::chosen::started;
 use super::words;
-use crate::app::opened::{OpenTarget, Opened};
+use crate::app::opened::{OpenTarget, Opened, Spot};
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{Silent, outcome, run_usual, run_waited, silent};
+use crate::model::spent::started;
 use crate::pages::Side;
 use crate::theme::{Phase, Role};
 use crate::widgets::{bar, filled};
 use axis::axis;
 use fastgate_status::{CommandRun, TargetCost};
 use ratatui::text::{Line, Span};
-use rows::{Columns, Row, TOOK, rows};
+use rows::{Columns, TOOK};
+pub(super) use rows::{Row, rows};
 
-/// The time line in at most `most` rows, its head included. At least three rows are needed.
+/// The scale, and a line for each of these rows.
 pub(super) fn lines(
     cx: &Cx<'_>,
     opened: &Opened,
     run: &CommandRun,
-    width: u16,
-    most: usize,
+    (width, rows): (u16, &[Row]),
 ) -> Vec<Line<'static>> {
     let targets = opened.targets();
-    let columns = Columns::of(width, &targets);
-    let rows = rows(run, &targets, opened.target, most.saturating_sub(1));
     let line = Timeline {
         cx,
         run,
+        columns: Columns::of(width, &targets),
         targets: &targets,
-        selected: opened.shown(),
-        columns,
+        shown: opened.shown(),
     };
     let mut lines = vec![line.head()];
     lines.extend(rows.iter().map(|row| line.row(row)));
     lines
 }
 
-/// The target whose row stands at `line` of the time line in at most `most` rows, its head
-/// included. The rows come from the chosen target, so the mouse over another never moves them.
-pub(super) fn target_at(
-    opened: &Opened,
-    run: &CommandRun,
-    most: usize,
-    line: usize,
-) -> Option<usize> {
-    let targets = opened.targets();
-    let rows = rows(run, &targets, opened.target, most.saturating_sub(1));
-    match rows.get(line.checked_sub(1)?)? {
-        Row::Target(at) => Some(*at),
-        _ => None,
-    }
-}
-
 struct Timeline<'a> {
     cx: &'a Cx<'a>,
     run: &'a CommandRun,
     targets: &'a [OpenTarget<'a>],
-    selected: usize,
+    shown: Spot,
     columns: Columns,
 }
 
@@ -120,22 +102,26 @@ impl Timeline<'_> {
     fn row(&self, row: &Row) -> Line<'static> {
         let t = self.cx.theme;
         let dim = |text: &str| t.span(Role::Dim, text.to_owned());
-        let none = Span::raw("  ");
+        let marked = row.tells_of(self.shown);
+        let mark = match marked {
+            true => t.span(Role::Accent, "▌ "),
+            false => Span::raw("  "),
+        };
         match row {
-            Row::Target(at) => self.target(*at),
+            Row::Target(at) => self.target(mark, *at, marked),
             Row::Others(others) => self.line(
-                none,
+                mark,
                 dim(&format!("and {} more", others.len())),
                 self.others(others),
             ),
-            Row::Early => self.part(none, "waited, ready", &[Phase::Waited, Phase::Ready]),
-            Row::Waited => self.part(none, "waited", &[Phase::Waited]),
-            Row::Ready => self.part(none, "got ready", &[Phase::Ready]),
-            Row::Finished => self.part(none, "finished up", &[Phase::Finished]),
-            Row::Untold => self.untold(none),
+            Row::Early => self.part(mark, "waited, ready", &[Phase::Waited, Phase::Ready]),
+            Row::Waited => self.part(mark, "waited", &[Phase::Waited]),
+            Row::Ready => self.part(mark, "got ready", &[Phase::Ready]),
+            Row::Finished => self.part(mark, "finished up", &[Phase::Finished]),
+            Row::Untold => self.untold(mark),
             Row::Unknown => {
                 let why = self.run.parts.why().unwrap_or_default();
-                Line::from(vec![none, dim(&format!("{UNKNOWN}: {why}"))])
+                Line::from(vec![mark, dim(&format!("{UNKNOWN}: {why}"))])
             }
             Row::Reused => {
                 let saved = match words::saved(self.run) {
@@ -149,7 +135,7 @@ impl Timeline<'_> {
                     result: Line::from(vec![t.span(Role::Ok, "✓"), Span::raw(saved)]),
                     ..Cells::default()
                 };
-                self.line(none, dim("reused"), cells)
+                self.line(mark, dim("reused"), cells)
             }
         }
     }
@@ -206,16 +192,10 @@ impl Timeline<'_> {
         self.line(mark, t.span(Role::Dim, name.to_owned()), cells)
     }
 
-    fn target(&self, at: usize) -> Line<'static> {
+    fn target(&self, mark: Span<'static>, at: usize, marked: bool) -> Line<'static> {
         let t = self.cx.theme;
         let target = &self.targets[at];
-        let open = at == self.selected;
-        let mark = if open {
-            t.span(Role::Accent, "▌ ")
-        } else {
-            Span::raw("  ")
-        };
-        let name = match open {
+        let name = match marked {
             true => Span::styled(target.name.to_owned(), t.bold()),
             false => Span::raw(target.name.to_owned()),
         };

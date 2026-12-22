@@ -1,5 +1,5 @@
 //! Colours. A theme gives each role its colour: three weights of text, one accent, three signs,
-//! one colour for measures and five for the parts of a run. `terminal` uses the terminal's own 16
+//! one colour for measures and four for the parts of a run. `terminal` uses the terminal's own 16
 //! colours instead, so it follows the terminal's theme. A terminal without 24-bit colour gets the
 //! nearest entries of the 256-colour table, and one that asks for no colour gets none.
 
@@ -12,7 +12,7 @@ mod steps;
 mod tests;
 
 use palettes::{Palette, Rgb, Shade};
-pub(crate) use phase::Phase;
+pub(crate) use phase::{Activity, Phase};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 pub use scheme::Scheme;
@@ -246,14 +246,27 @@ impl Theme {
     }
 
     pub(crate) fn phase(&self, phase: Phase) -> Style {
+        self.activity(phase.activity())
+    }
+
+    fn activity(&self, activity: Activity) -> Style {
         let ansi = [
             Color::DarkGray,
             Color::Magenta,
-            Color::Magenta,
             Color::LightMagenta,
-            Color::DarkGray,
-        ][phase.place()];
-        Style::new().fg(self.shade(self.palette().phases[phase.place()], ansi))
+            Color::LightBlue,
+        ][activity.place()];
+        Style::new().fg(self.shade(self.palette().parts[activity.place()], ansi))
+    }
+
+    /// The sign of an activity as the bars draw it: its colour, or without colour the fill of
+    /// each part that counts under it.
+    pub(crate) fn swatch(&self, activity: Activity) -> Span<'static> {
+        let fills: String = match self.is_plain() {
+            true => activity.phases().map(Phase::glyph).collect(),
+            false => self.bar().to_owned(),
+        };
+        Span::styled(fills, self.activity(activity))
     }
 
     /// The end of a bar past its limit: bold amber marks, which say it without colour too.

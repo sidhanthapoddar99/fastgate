@@ -23,13 +23,16 @@ const APART: usize = 2;
 /// What a command and its button say.
 const COPIES: &str = "Click to copy";
 
-/// The tip of the place `at`: of a command, or on a page that shows its rows.
+/// The tip of the place `at`: of a command, on an opened run, or on a page that shows its rows.
 pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
     if !layout::fits(app.size) {
         return None;
     }
     if app.button_at(at) == Some(Button::Copy) {
         return Some(Tip::new(COPIES));
+    }
+    if let Some((time, line)) = app.time_at(at) {
+        return time.tip(line);
     }
     if !matches!(app.mode, Mode::Menu | Mode::Page) {
         return None;

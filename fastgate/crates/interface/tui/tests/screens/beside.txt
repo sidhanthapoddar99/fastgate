@@ -36,7 +36,7 @@
  │       │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s                │
  │       │ │ ▒ finished up 5s                                                                     │
  │       │ │                                                                                      │
- ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
+ ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 15 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                ? explain  q quit
 === Runs at 150 by 45 ===
@@ -82,7 +82,7 @@
  │                    │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                  │
  │ fastgate slot-3    │ │                                                                                                                           │
  │ ○ this project     │ │ ── What it used ───────────────────────────────────────────────────────────────────────────────────────────────────────── │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                                                  ? explain  q quit
 === Runs at 220 by 60 ===
@@ -125,7 +125,7 @@
  │                    │ │                                                                                                         │ │ ✓ vector        reused, saved 1m 44s                                                │
  │                    │ │                                                                                                         │ │ ✓ db-migrations reused, saved 49s                                                   │
  │                    │ │                                                                                                         │ │ ✓ types         reused, saved 1m 00s                                                │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │                 ▓ Build   █ Test                                                    │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │

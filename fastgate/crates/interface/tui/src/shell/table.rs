@@ -9,6 +9,7 @@ use crate::pages::{Column, Section};
 use crate::shell::layout::{Body, Boxed, Piece, gap, widths};
 use crate::theme::{Role, Theme};
 use crate::widgets::filled;
+use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, Head, count};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -34,8 +35,9 @@ pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
     }
     // While the menu has the keys, the page shows no selection.
     let at = app.position().filter(|_| !matches!(app.mode, Mode::Menu));
+    let under = app.row_under();
     for boxed in body.boxes.iter().filter(|b| body.in_view(b.area)) {
-        one(app, cx, (shown, body), boxed, at, buf);
+        one(app, cx, (shown, body), boxed, (at, under), buf);
     }
     let listed = body.boxes.iter().any(|b| b.area.intersects(body.empty));
     if let Some(instead) = shown
@@ -52,7 +54,7 @@ fn one(
     cx: &Cx<'_>,
     (shown, body): (&Shown, &Body),
     boxed: &Boxed,
-    at: Option<usize>,
+    (at, under): (Option<usize>, Option<usize>),
     buf: &mut Buffer,
 ) {
     let t = cx.theme;
@@ -77,8 +79,10 @@ fn one(
                 Line::from(super::menu::heading(t, words))
             }
             Piece::Row(row) => {
-                if at == Some(row) {
-                    select(t, buf, Rect::new(inner.x - 1, y, inner.width + 1, 1));
+                if let Some(why) = Why::of(row, at, under) {
+                    // From the space before the text to the edge.
+                    let whole = Rect::new(inner.x - 1, y, inner.width + 1, 1);
+                    highlight::row(t, buf, whole, why);
                 }
                 let cells = shown.model.row(cx, shown.rows[row], &widths);
                 cells_line(columns, (&widths, gap), cells)
@@ -93,16 +97,22 @@ fn one(
     }
 }
 
-/// The listed row at this place of the screen and the name of the column it lies in.
+/// The listed row drawn at this place of the page, up to the edges of its box.
+pub(crate) fn row_at(body: &Body, at: Position) -> Option<usize> {
+    let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
+    let inner = panel::inner(boxed.area);
+    let line = at.y.checked_sub(inner.y).filter(|l| *l < inner.height)?;
+    match boxed.lines.get(usize::from(line))? {
+        Piece::Row(row) => Some(*row),
+        Piece::Head | Piece::Gap | Piece::Heading(_) => None,
+    }
+}
+
+/// The same with the name of the column the place lies in.
 pub(super) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
     let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
     let inner = panel::inner(boxed.area);
-    if !inner.contains(at) {
-        return None;
-    }
-    let Piece::Row(row) = *boxed.lines.get(usize::from(at.y - inner.y))? else {
-        return None;
-    };
+    let row = row_at(body, at).filter(|_| inner.contains(at))?;
     let columns = &shown.sections.get(boxed.group)?.columns;
     let (widths, gap) = (widths(columns, inner.width), gap(inner.width));
     let mut x = inner.x;
@@ -139,12 +149,6 @@ fn note(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'stati
         return Line::from(t.span(Role::Dim, text));
     }
     section.note.clone().unwrap_or_default()
-}
-
-/// The mark and the background of the selected row, from the space before the text to the edge.
-pub(super) fn select(t: &Theme, buf: &mut Buffer, row: Rect) {
-    buf.set_style(row, t.selected());
-    buf.set_span(row.x, row.y, &t.span(Role::Accent, "▌"), 1);
 }
 
 fn cells_line(

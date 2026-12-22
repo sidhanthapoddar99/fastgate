@@ -76,6 +76,9 @@ The terminal view
 - **The live view restarts by itself after an update**, once you pause for 10 seconds, and opens where you were. `R` does it at once. A view older than 0.6.2 still needs `R` one last time.
 - Commands in the live view are coloured by word, and a click anywhere on a command copies it.
 - A run's details say when `--filter`, `--case` or `--no-cache` is why it reused nothing.
+- **An opened run has a table under its time line:** for each target, its busy threads and how long it waited, built and tested, with the whole run in the last row. The heading is the legend of the bars, and the mouse over a row tells the rest.
+- **The row under the mouse is highlighted in every list.** On an opened run, a bar and its table row light up together, and a click selects the target.
+- "Got ready" and "finished up" have a colour of their own, no longer close to "tested", and the targets in a run's details end with a legend.
 
 ## 0.6.1
 
