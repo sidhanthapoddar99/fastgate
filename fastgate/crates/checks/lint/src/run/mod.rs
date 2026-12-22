@@ -18,7 +18,7 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// What every unit of one run shares.
@@ -63,6 +63,9 @@ pub struct Control<'a> {
     pub receipts: Option<&'a inputs::receipt::FileReceipts>,
     /// Where a tool that is a build says what it read, when a pass may rest on it.
     pub build_reads: Option<&'a BuildReads>,
+    /// Where a tool that is a build may build inside the checkout, by the folder of the workspace
+    /// it checks. A scan of the checkout passes these folders by.
+    pub build_folders: Option<&'a BTreeMap<PathBuf, PathBuf>>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.

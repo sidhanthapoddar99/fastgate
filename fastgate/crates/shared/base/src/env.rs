@@ -196,8 +196,12 @@ pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
 /// Cargo starts with it stands in for rustdoc.
 pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 
+/// The link that Clippy's driver runs through. A fastgate that Clippy's front end starts with it
+/// stands in for Cargo.
+pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
+
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 38] = [
+pub const ALL: [&str; 39] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -236,6 +240,7 @@ pub const ALL: [&str; 38] = [
     DB_NAME_ENV,
     DB_SCHEMAS_ENV,
     DOCTEST_PACKAGES_ENV,
+    CLIPPY_DRIVER_ENV,
 ];
 
 /// Whether this platform reads a variable's name without regard to case, as Windows does. Code

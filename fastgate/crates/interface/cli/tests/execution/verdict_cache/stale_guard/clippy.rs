@@ -4,6 +4,7 @@
 //! stay clean without spurious retries.
 
 mod passes;
+mod shared;
 
 use super::{commit_workspace, write_with_restored_mtime};
 use crate::commands::schemas::{bundled, check, validator};

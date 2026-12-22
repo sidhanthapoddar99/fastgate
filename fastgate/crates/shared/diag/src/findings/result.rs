@@ -53,6 +53,9 @@ pub struct UnitResult {
     pub millis: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_build_guard: Option<Box<crate::StaleBuildGuard>>,
+    /// The Cargo build folder that another build held first, so `millis` counts that wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waited_for_build_in: Option<String>,
     #[serde(skip)]
     covered_paths: BTreeSet<String>,
     #[serde(skip)]
@@ -85,6 +88,7 @@ impl UnitResult {
             cache: None,
             millis: 0,
             stale_build_guard: None,
+            waited_for_build_in: None,
             covered_paths: BTreeSet::new(),
             input_witness: BTreeSet::new(),
             problems: Vec::new(),
