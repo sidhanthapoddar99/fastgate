@@ -39,14 +39,7 @@ fn fixture(recipe: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
         ),
     ]);
     common::commit(p.dir.path(), "prepared resource");
-    // Both copies and the runner fit a small part of the memory these tests share.
-    let home = p.home.path().join(".fastgate");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(
-        home.join("fastgate.toml"),
-        "[resources]\ncontainer-memory='64MiB'",
-    )
-    .unwrap();
+    container_memory(&p, LIGHT_SERVICE);
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [

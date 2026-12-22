@@ -35,13 +35,7 @@ const PRESSURE: &[&str] = &[
 ];
 
 fn large(p: &Project) {
-    let home = p.home.path().join(".fastgate");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(
-        home.join("fastgate.toml"),
-        "[resources]\ncontainer-memory='40GiB'",
-    )
-    .unwrap();
+    container_memory(p, "40GiB");
 }
 
 #[test]
@@ -143,7 +137,8 @@ fn expired_admission_still_commits_a_release_that_already_started() {
 }
 
 // The fixed machine has 128 GiB, an 8 GiB reserve
-// and a 1 GiB service. Leave 128 MiB for other work.
+// and a service of this size. Leave 128 MiB for other work.
+const KEPT_SERVICE: &str = "1GiB";
 const MEMORY: &[&str] = &[
     "queue",
     "exec",
@@ -160,6 +155,7 @@ const MEMORY: &[&str] = &[
 #[test]
 fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
     warm(SERVICE, |p, root, _, env| {
+        container_memory(p, KEPT_SERVICE);
         let mut fixed = env.to_vec();
         fixed.push(common::FIXED_QUEUE);
         let (listener, gate) = super::overlap::barrier();
@@ -236,6 +232,7 @@ fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
 #[test]
 fn warm_killed_collector_stays_charged_until_scope_recovery() {
     warm(SERVICE, |p, root, _, env| {
+        container_memory(p, KEPT_SERVICE);
         let (listener, gate) = super::overlap::barrier();
         let helper = TOOL.replace(
             "echo \"release",
