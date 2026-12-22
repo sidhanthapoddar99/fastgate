@@ -168,6 +168,51 @@ fn the_ignore_rules_that_worktrees_share_count_for_ty() {
     }
 }
 
+/// The file is back before the next check, so only the check that failed can tell that it went.
+#[test]
+fn a_check_that_fails_while_the_shared_ignore_rules_go_ends_its_pass() {
+    let project = Project::new();
+    git(project.root(), &["commit", "-qam", "the change"]);
+    let places = tempfile::tempdir().unwrap();
+    let place = places.path().join("one");
+    project.worktree(&place);
+    // The tool of the worktree listens to the first checkout, as its own `.git` is a file.
+    let shared = project.root().join(".git");
+    let tool = place.join("app/ty");
+    let text = fs::read_to_string(&tool).unwrap();
+    let text = text.replace("../.git/", &format!("{}/", shared.display()));
+    let during = format!("sh {}/during 2>/dev/null\n", shared.display());
+    assert!(text.contains(&during), "{text}");
+    let fails = format!("{during}[ ! -e {}/fail ] || exit 2\n", shared.display());
+    fs::write(&tool, text.replace(&during, &fails)).unwrap();
+    let rules = "# no rule\n";
+    project.write(".git/info/exclude", rules);
+    for answered in [false, true] {
+        assert_eq!(project.answered_in(&place, "ty"), answered, "before");
+    }
+    let exclude = shared.join("info/exclude");
+    project.write(".git/during", &format!("rm {}\n", exclude.display()));
+    project.write(".git/fail", "");
+    let mut command = project.sample.kept_command();
+    command.args([
+        "typecheck",
+        "ty",
+        "--changed",
+        "HEAD~1",
+        "--no-cache",
+        "--json",
+    ]);
+    let output = command.current_dir(&place).output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(!exclude.exists(), "the check removed the rules: {output:?}");
+    project.write(".git/during", "true\n");
+    fs::remove_file(shared.join("fail")).unwrap();
+    project.write(".git/info/exclude", rules);
+    for answered in [false, true] {
+        assert_eq!(project.answered_in(&place, "ty"), answered, "after");
+    }
+}
+
 /// TypeScript takes in each package of declarations in the folders above, though no file names it.
 #[test]
 fn declarations_installed_above_the_checkout_count() {

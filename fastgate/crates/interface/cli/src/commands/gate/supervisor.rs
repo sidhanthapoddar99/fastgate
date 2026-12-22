@@ -299,6 +299,10 @@ impl Coordinator<'_, '_> {
             commit: self.inputs.head().ok().flatten(),
         };
         let answered = tests.look(queue, &BTreeSet::new());
+        for said in run::other_rust::find(loaded, &picked.targets, &answered) {
+            warnings.push(said.warning);
+            report.other_rust.push(said.words);
+        }
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
         if selected && look::may_be_whole(&tests, &answered) {

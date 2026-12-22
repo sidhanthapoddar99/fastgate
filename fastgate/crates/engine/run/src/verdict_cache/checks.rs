@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 pub struct Check {
     pub inputs: PassInputs,
     pub opens: Opens,
+    /// The run that a failure is remembered for. Two checks of the same files that differ in what
+    /// changes no finding name the same one, so a failure of either ends the passes of both.
+    pub failed: fastgate_workspace::config::Run,
 }
 
 /// What one check that ran fresh showed.

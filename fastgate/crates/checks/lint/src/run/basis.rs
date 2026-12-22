@@ -14,6 +14,9 @@ use std::time::Duration;
 pub struct Basis {
     /// The program that starts, and then each word and setting that decides what it does.
     pub words: Vec<String>,
+    /// The words of the same check without kept state. The state changes no finding, so a failure
+    /// contradicts the passes of both.
+    pub stateless: Vec<String>,
     /// Files that count by content, wherever they lie: the programs, and the config files.
     pub files: Vec<PathBuf>,
     /// The kinds of the project's files that the tool opens.
@@ -28,6 +31,9 @@ pub struct Basis {
 pub fn basis(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Option<Basis> {
     let reads = tools::pass_reads(unit.tool)?;
     let (programs, files) = launch::starts(unit, root).ok()?;
+    let mut plain = unit.clone();
+    plain.incremental = false;
+    let stateless = words(&plain, root, &programs)?;
     let words = words(unit, root, &programs)?;
     let mut files: Vec<_> = files.into_iter().map(PathBuf::from).collect();
     let python = tools::environment_of(unit, root, &files);
@@ -42,6 +48,7 @@ pub fn basis(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Option<Bas
     files.extend(configs.filter(|path| path.is_file()));
     Some(Basis {
         words,
+        stateless,
         files,
         reads,
         python,

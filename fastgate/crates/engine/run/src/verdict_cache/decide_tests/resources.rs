@@ -284,8 +284,12 @@ fn resource_hit_rechecks_the_failure_generation() {
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let dir = c.claim("concurrent");
-        let run = c.run(&c.home, &dir, &languages);
-        run.failed(vec![("mail".into(), c.env.clone(), vec![])]);
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.failed(
+            vec![("mail".into(), c.env.clone(), vec![])],
+            &BTreeSet::new(),
+            None,
+        );
     });
     assert_eq!(got, ["copy", "plain"]);
 }

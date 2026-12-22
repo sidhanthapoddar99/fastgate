@@ -316,6 +316,16 @@ impl RunInputs {
             .unwrap_or_default()
     }
 
+    /// Whether an input was written at or after `boundary`, with whatever content.
+    pub fn written_since(&self, boundary: (i64, i64)) -> bool {
+        let whole = self.whole.as_ref();
+        whole.is_some_and(|whole| whole.written_since(boundary))
+            || self
+                .stamps
+                .iter()
+                .any(|stamp| stamp.changed_since(boundary))
+    }
+
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {

@@ -24,6 +24,7 @@ mod observed;
 mod own_output;
 mod programs;
 mod reads_table;
+mod red_ends;
 mod rewrites;
 mod rooted;
 mod runners;

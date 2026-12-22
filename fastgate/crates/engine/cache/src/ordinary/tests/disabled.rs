@@ -445,3 +445,39 @@ fn a_start_moves_the_key_of_its_own_run_and_forgets_no_failure() {
     store.remember_start([&mut key], of, "four");
     assert!(!same(&key), "a failure from before the start");
 }
+
+/// Nobody knows which files the failure was over, so it reaches the pass of a run under way too. It
+/// does not say that the target's files move.
+#[test]
+fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let look = || {
+        let mut key = failed.clone();
+        store.since_failure([&mut key], &failed, &v.root);
+        key
+    };
+    let under_way = look();
+    let store_pass = |key: &VerdictKey| {
+        v.remember(&attempt(store, &v.root, "t", key), key, "a")
+            .unwrap();
+    };
+    store_pass(&under_way);
+    store.end_verdicts("t", "red").unwrap();
+    assert!(!store.files_move("t"));
+    assert!(!store.same_failure(&under_way, &failed, &v.root));
+    store_pass(&under_way);
+    let key = look();
+    assert!(matches!(v.lookup(&key, 0), Lookup::Miss(_)));
+    assert!(store.same_failure(&key, &failed, &v.root));
+    store_pass(&key);
+    assert!(matches!(v.lookup(&look(), 0), Lookup::Hit(_)));
+    // The marks of a later failure and start stand behind it, and each keeps it.
+    store.remember_failure(&failed, "red");
+    let mut later = look();
+    assert!(!store.knows_marks(&key, &later));
+    assert!(store.knows_marks(&later, &key));
+    store.remember_shared_start([&mut later], &failed, "start");
+    assert!(store.same_failure(&later, &failed, &v.root));
+}

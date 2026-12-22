@@ -41,15 +41,6 @@ pub enum Always {
     Answers,
 }
 
-/// What a run remembers about a target that always runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
-    /// Its first process is about to start.
-    Start,
-    /// It ended, and not green.
-    Red,
-}
-
 /// Whether `target` sets `cache-inputs = "never"`.
 pub fn always_runs(loaded: &Loaded, target: &str) -> bool {
     let defined = loaded.project.target.get(target);
@@ -104,31 +95,6 @@ impl Run<'_> {
             facts: &[],
         };
         self.store.verdict_key(self.scope(), target, keyed)
-    }
-
-    /// Remembers that `target`, which always runs, was red.
-    pub fn remember_always_failed(&self, target: &str) {
-        self.store
-            .remember_failure(&self.always_failed(target), self.run_id);
-    }
-
-    /// Remembers `mark` of `target` when it always runs. The other targets need none, and a read
-    /// audit leaves the store as it is.
-    pub fn mark(&mut self, target: &str, mark: Mark) {
-        if self.audit || !self.always_runs(target) {
-            return;
-        }
-        if mark == Mark::Red {
-            return self.remember_always_failed(target);
-        }
-        let failed = self.always_failed(target);
-        let pending = self.pending.get_mut(target);
-        let keys = pending.map(|pending| (&mut pending.key, pending.grouped.as_mut()));
-        let keys = keys
-            .into_iter()
-            .flat_map(|(key, grouped)| [Some(key), grouped]);
-        let of = (&failed, self.loaded.root.as_path());
-        self.store.remember_start(keys.flatten(), of, self.run_id);
     }
 
     /// Why the pass that `key` finds no longer answers for `target`, when it always runs.

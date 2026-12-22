@@ -42,6 +42,29 @@ fn a_declared_file_that_the_run_creates_keeps_the_pass_for_the_next_run() {
     }
 }
 
+/// The other run began when the file was there and failed over it. The green one began earlier, so it
+/// does not answer for the file as that failure left it.
+#[test]
+fn a_failure_over_the_created_file_ends_the_pass_of_the_run_that_created_it() {
+    let extra = "rewrites = ['gen/made.txt']\nthreads = 2\n[share]\ncpu = '4'\nmemory = '2GiB'\n";
+    let mut project = creates(MAKES, extra);
+    project.capacity = Some(crate::common::FIXED_QUEUE);
+    project.write("note", &format!("{MAKES}{NOTE}[ ! -e 'GIT/fail' ]\n"));
+    commit(project.root(), "a suite that waits once its data is there");
+    let report = project.run_held(|project| {
+        fs::remove_file(project.git.join("hold")).expect("removed");
+        project.write(".git/fail", "");
+        let mut command = project.sample.kept_command();
+        let command = command.envs(project.capacity).args(["run", "t"]);
+        let out = command.output().expect("the binary runs");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        fs::remove_file(project.git.join("fail")).expect("removed");
+        project.write(".git/hold", "");
+    });
+    assert!(project.root().join("gen/made.txt").is_file(), "{report}");
+    project.fresh_once("another run failed over the created file");
+}
+
 /// With no line that declares the file, it is an input that the first run did not see.
 #[test]
 fn an_undeclared_file_that_the_run_creates_starts_the_next_run() {

@@ -1016,3 +1016,25 @@ A variable in `pass-env` counts for reuse, so another value makes the target run
 fastgate starts Cargo with `MISE_AUTO_INSTALL=0`, `MISE_NOT_FOUND_AUTO_INSTALL=0` and `RUSTUP_AUTO_INSTALL=0`, so a pinned toolchain is never installed. Cargo passes them on, so a Rust target's build scripts, rustdoc and doctests see them in either mode, whatever the shell sets. The test programs that fastgate starts itself, and every other runner's tests, do not get them.
 
 From 0.3.4, the test programs that the built-in Rust runner starts itself also get the `[env]` table of the Cargo config files that apply, as Cargo would give them, with `force` and `relative`. A variable that the target's environment already sets wins unless `force = true`, and fastgate's own `FASTGATE_*` variables are never replaced. So do not copy `[env]` into a target's `env`: the copy wins and drifts from the Cargo config. The names of the variables that apply count in the pass key.
+
+### Which Rust a run uses
+
+From 0.6.2, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both. To test another release on purpose:
+
+```toml
+# .fastgate/boundaries/<name>.toml: one target on another release
+[target.core-beta]
+runner = "rust"
+env = { RUSTUP_TOOLCHAIN = "beta" }
+```
+
+```toml
+# fastgate.toml: the shell chooses for every target, as a CI matrix with RUSTUP_TOOLCHAIN=beta does
+[cache]
+pass-env = ["RUSTUP_TOOLCHAIN"]
+```
+
+- Without that `pass-env` line, every job of such a matrix tests the pinned release and is green for that one alone.
+- A pin is a release, such as `1.100` or `1.100.0`, or a channel of one day, such as `nightly-2026-12-01`. With `channel = "stable"` or no file, the shell chooses as before.
+- A repository whose Rust targets do not all pin the same release keeps the shell's choice. FG6045 then names each target that another release built.
+- Clippy and rustfmt always use the pinned release.

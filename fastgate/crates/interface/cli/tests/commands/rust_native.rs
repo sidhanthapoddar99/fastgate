@@ -46,6 +46,8 @@ const CARGO_CLIPPY: &str = include_str!("rust_native/cargo-clippy.sh");
 const CARGO: &str = include_str!("rust_native/cargo.sh");
 const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
+#[cfg(unix)]
+mod beside;
 mod follow_ups;
 mod format_pass;
 #[cfg(unix)]

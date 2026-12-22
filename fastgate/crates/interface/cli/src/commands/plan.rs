@@ -140,7 +140,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
     if !loaded.project.resource.is_empty() && m.contains_id("changed") && rung(m) == Rung::Test {
         // Prove the same launch environment the test command would use.
-        super::run::session_environment::enter(&loaded.config)?;
+        super::run::session_environment::enter(&loaded.root, &loaded.config)?;
     }
     let compiled = &loaded.compiled;
     let mut warnings = loaded.warnings.clone();

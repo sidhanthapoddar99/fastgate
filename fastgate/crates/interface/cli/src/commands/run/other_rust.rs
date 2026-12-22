@@ -1,0 +1,123 @@
+//! What a result says of a Rust other than the one the project pins: the shell's, which the pinned
+//! one replaced, or one that still built the tests.
+
+use fastgate_diag::{Diagnostic, codes::run::OTHER_COMPILER};
+use fastgate_lang_rust::pinned::{Aside, VARIABLE, can_differ, project_chooses};
+use fastgate_lang_rust::toolchain;
+use fastgate_run::verdict_cache::Answered;
+use fastgate_workspace::config::{Loaded, Run, RunKind};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(in crate::commands) struct Said {
+    pub(in crate::commands) warning: Diagnostic,
+    /// The words for a verdict line.
+    pub(in crate::commands) words: String,
+}
+
+/// What to say of the Rust that `targets` build with. A target whose compiler the project's own
+/// config chooses has nothing to say.
+pub(in crate::commands) fn find(
+    loaded: &Loaded,
+    targets: &[String],
+    answered: &Answered,
+) -> Vec<Said> {
+    let config = &loaded.config;
+    let runs = targets.iter().filter_map(|name| {
+        let run = config.runs.get(name)?;
+        (starts_cargo(run) && !project_chooses(config, run)).then_some((name, run))
+    });
+    let runs: Vec<_> = runs.collect();
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    let pinned = crate::commands::gate::pinned_rust(|| None);
+    if let Some(aside) = pinned.and_then(|pinned| pinned.aside.as_ref()) {
+        return vec![replaced(aside)];
+    }
+    let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
+    let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
+    for (name, run) in runs {
+        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let compiler = match answered.compilers.get(name) {
+            Some(said) => Some(said.as_str()),
+            None if can_differ(pinned, cwd, run) => ask(&mut asked, cwd, run),
+            None => None,
+        };
+        let Some(said) = compiler else { continue };
+        let judged = judged.entry((cwd, said.to_owned()));
+        if let Some(pair) = judged.or_insert_with(|| toolchain::off_pin(cwd, said)) {
+            found.entry(pair.clone()).or_default().push(name);
+        }
+    }
+    found.iter().map(kept).collect()
+}
+
+fn starts_cargo(run: &Run) -> bool {
+    match &run.kind {
+        RunKind::Rust(_) => true,
+        RunKind::Command { argv, .. } => argv.first().is_some_and(|program| program == "cargo"),
+        _ => false,
+    }
+}
+
+type Asked<'a> = BTreeMap<(PathBuf, &'a BTreeMap<String, String>), Option<String>>;
+
+/// What the compiler of `run` says, asked once for each folder and set of variables. A `wrap` can
+/// choose any compiler, and only the target's own start runs it.
+fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> Option<&'m str> {
+    if !run.wrap.is_empty() {
+        return None;
+    }
+    let said = asked.entry((cwd.to_owned(), &run.env));
+    said.or_insert_with(|| toolchain::compiler(cwd, &run.env))
+        .as_deref()
+}
+
+/// The pinned Rust ran in place of the shell's.
+fn replaced(aside: &Aside) -> Said {
+    let Aside {
+        pinned,
+        used,
+        chose,
+        named,
+    } = aside;
+    let name = named.as_ref().unwrap_or(used);
+    let warning = Diagnostic::warning(
+        &OTHER_COMPILER,
+        format!(
+            "Rust {pinned}, which the project's rust-toolchain.toml pins, ran in place of {used}, \
+             which {chose} chose. To test with {used} on purpose, write \
+             `env = {{ {VARIABLE} = \"{name}\" }}` in the target"
+        ),
+    );
+    Said {
+        warning,
+        words: format!("pinned Rust {pinned}, not {used}"),
+    }
+}
+
+/// Another Rust built `targets`, because the pinned one could not take its place.
+fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
+    let named: Vec<_> = targets.iter().map(|name| format!("`{name}`")).collect();
+    let set = |name: &&&str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let chose = match ["RUSTC", "CARGO_BUILD_RUSTC", VARIABLE].iter().find(set) {
+        Some(name) => {
+            let value = std::env::var_os(name).unwrap_or_default();
+            format!("`{name}={}` in this shell chose it", value.display())
+        }
+        None => "a Cargo config, a `rustup override` or a version manager chose it".to_owned(),
+    };
+    let warning = Diagnostic::warning(
+        &OTHER_COMPILER,
+        format!(
+            "{} built with Rust {used}, and the project's rust-toolchain.toml pins {pinned}: \
+             {chose}. This result says nothing about {pinned}, which Clippy and rustfmt use",
+            named.join(", ")
+        ),
+    );
+    Said {
+        warning,
+        words: format!("Rust {used}, not the pinned {pinned}"),
+    }
+}

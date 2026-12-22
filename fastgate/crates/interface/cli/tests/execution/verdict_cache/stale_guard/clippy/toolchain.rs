@@ -1,0 +1,338 @@
+//! The Rust a project pins in its toolchain file builds its tests, whatever the shell chose, unless
+//! the project's own config names another. Clippy always runs from the file's.
+
+use super::shared::{LINT, RUST, TESTS, outside_checked, workspace};
+use super::{host_rustup_home, run_native_json_in};
+use crate::common::{self, RUN_MEMORY, Sample};
+use serde_json::Value;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+const OTHER: &str = "1.99.9";
+
+/// A rustup home with the sample's pinned toolchain and one named `other`, the same compiler under
+/// another release.
+fn two_toolchains() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let host = Path::new(&host_rustup_home()).to_owned();
+    let pinned = fs::read_dir(host.join("toolchains"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("1.100.1-")
+        })
+        .expect("the pinned toolchain is installed");
+    let toolchains = home.path().join("toolchains");
+    let bin = toolchains.join("other/bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(&pinned, toolchains.join(pinned.file_name().unwrap())).unwrap();
+    symlink(pinned.join("lib"), toolchains.join("other/lib")).unwrap();
+    for program in ["cargo", "rustdoc"] {
+        symlink(pinned.join("bin").join(program), bin.join(program)).unwrap();
+    }
+    let real = pinned.join("bin/rustc");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = -vV ]; then '{real}' -vV | sed 's/1\\.100\\.1/{OTHER}/'; else exec '{real}' \"$@\"; fi\n",
+        real = real.display()
+    );
+    fs::write(bin.join("rustc"), script).unwrap();
+    fs::set_permissions(bin.join("rustc"), fs::Permissions::from_mode(0o755)).unwrap();
+    home
+}
+
+/// A shell with the toolchains of `rustup` that chose `chosen`.
+fn shell<'a>(rustup: &'a Path, chosen: &'a str) -> [(&'a str, &'a str); 3] {
+    [
+        RUN_MEMORY,
+        ("RUSTUP_HOME", rustup.to_str().unwrap()),
+        ("RUSTUP_TOOLCHAIN", chosen),
+    ]
+}
+
+fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> Value {
+    let (rc, doc) = run_native_json_in(sample, sample.dir.path(), args, env);
+    assert_eq!(rc, 0, "{doc}");
+    doc
+}
+
+/// What the document says of a compiler that is not the pinned one.
+fn told(doc: &Value) -> Vec<&str> {
+    let all = doc["diagnostics"].as_array().unwrap().iter();
+    let ours = all.filter(|one| one["code"] == "FG6045");
+    ours.map(|one| one["cause"].as_str().unwrap()).collect()
+}
+
+/// The one warning of `doc`, which names both releases and `chose`, what chose the other one.
+fn set_aside(doc: &Value, chose: &str) {
+    let told = told(doc);
+    assert_eq!(told.len(), 1, "{doc}");
+    for part in [OTHER, "1.100.1", "rust-toolchain.toml", chose] {
+        assert!(told[0].contains(part), "{part}: {told:?}");
+    }
+}
+
+/// Two compilers in one folder compile every outside crate twice, and each run of one makes the
+/// other start over. A toolchain the target's own `env` names is the project's choice, so nothing
+/// warns of it.
+#[test]
+fn clippy_leaves_the_folder_of_tests_that_another_compiler_builds() {
+    let rust = format!("{RUST}env = {{ RUSTUP_TOOLCHAIN = \"other\" }}\n");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let env = shell(rustup.path(), "1.100.1");
+    for _ in 0..2 {
+        assert!(told(&run(&sample, &TESTS, &env)).is_empty());
+        run(&sample, &LINT, &env);
+        assert_eq!(outside_checked(&sample), (0, 1));
+    }
+}
+
+/// The pinned compiler builds, so its pass answers in every shell, and Clippy shares its folder.
+#[test]
+fn the_pinned_compiler_wins_over_the_shells() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let (other, pinned) = (
+        shell(rustup.path(), "other"),
+        shell(rustup.path(), "1.100.1"),
+    );
+    let unnamed = shell(rustup.path(), "");
+    let unit = ["run", "unit"];
+    let doc = run(&sample, &unit, &other);
+    set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
+    let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
+    assert!(told(&doc)[0].contains(line), "{doc}");
+    for (env, warns) in [(&other, true), (&pinned, false), (&unnamed, false)] {
+        let doc = run(&sample, &unit, env);
+        assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
+        assert_eq!(!told(&doc).is_empty(), warns, "{doc}");
+    }
+    run(&sample, &LINT, &other);
+    assert_eq!(outside_checked(&sample), (1, 0));
+}
+
+/// Rustup reads an override of a folder before the toolchain file.
+#[test]
+fn the_pinned_compiler_wins_over_a_rustup_override() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let folder = fs::canonicalize(sample.dir.path()).unwrap();
+    let settings = format!(
+        "version = \"12\"\n[overrides]\n\"{}\" = \"other\"\n",
+        folder.display()
+    );
+    fs::write(rustup.path().join("settings.toml"), settings).unwrap();
+    let env = shell(rustup.path(), "");
+    set_aside(&run(&sample, &["run", "unit"], &env), "rustup override");
+}
+
+/// A version manager's shim sets the toolchain itself, whatever variable it is given.
+#[test]
+fn the_pinned_compiler_wins_over_a_version_managers_shim() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let shims = tempfile::tempdir().unwrap();
+    let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let home = home.unwrap_or_else(|| std::env::home_dir().unwrap().join(".cargo"));
+    for program in ["cargo", "rustc", "rustdoc"] {
+        let real = home.join("bin").join(program);
+        let script = format!(
+            "#!/bin/sh\nRUSTUP_TOOLCHAIN=other exec '{}' \"$@\"\n",
+            real.display()
+        );
+        fs::write(shims.path().join(program), script).unwrap();
+        fs::set_permissions(
+            shims.path().join(program),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }
+    let search = std::env::var_os("PATH").unwrap();
+    let entries = std::iter::once(shims.path().to_owned()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let mut env = shell(rustup.path(), "").to_vec();
+    env.push(("PATH", search.to_str().unwrap()));
+    env.push(("CARGO_HOME", home.to_str().unwrap()));
+    let doc = run(&sample, &["run", "unit"], &env);
+    set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
+}
+
+/// A project that tests several releases lets the shell choose, in its own config.
+#[test]
+fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
+    let rust = format!("{RUST}[cache]\npass-env = [\"RUSTUP_TOOLCHAIN\"]\n");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    for (chosen, reused) in [("other", false), ("1.100.1", false), ("other", true)] {
+        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        assert!(told(&doc).is_empty(), "{doc}");
+        assert_eq!(
+            doc["targets"][0]["reused"].is_object(),
+            reused,
+            "{chosen}: {doc}"
+        );
+    }
+}
+
+/// What chooses the compiler of the build itself beats every toolchain, so the result says which one
+/// it stands for.
+#[test]
+fn a_run_names_a_compiler_that_the_pin_cannot_replace() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let rustc = rustup.path().join("toolchains/other/bin/rustc");
+    let mut env = shell(rustup.path(), "1.100.1").to_vec();
+    env.push(("RUSTC", rustc.to_str().unwrap()));
+    for _ in 0..2 {
+        let doc = run(&sample, &["run", "unit"], &env);
+        set_aside(&doc, "`RUSTC=");
+        assert!(told(&doc)[0].contains("`unit`"), "{doc}");
+    }
+}
+
+/// An agent reads the end of a gate, so the verdict line itself names both compilers.
+#[test]
+fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    // A busy machine could otherwise leave the gate too little memory for one Rust case.
+    let limits = ["--max-threads", "2", "--max-memory", "6GiB"];
+    let gate = [&["gate", "--test-all"][..], &limits].concat();
+    let mut env = shell(rustup.path(), "other").to_vec();
+    env.push(common::FIXED_QUEUE);
+    for _ in 0..2 {
+        set_aside(&run(&sample, &gate, &env), "`RUSTUP_TOOLCHAIN=other`");
+    }
+    env.extend([common::LIGHT_JOBS, ("CARGO_BUILD_JOBS", "2")]);
+    let out = sample.run_in(sample.dir.path(), &gate, &env);
+    let text = common::stdout(&out);
+    let verdict = text.lines().find(|line| line.starts_with("fastgate gate "));
+    let wanted = format!("pinned Rust 1.100.1, not {OTHER}");
+    assert!(verdict.unwrap().contains(&wanted), "{text}");
+}
+
+/// Removes the pinned toolchain from `rustup`, whose other one stays.
+fn uninstall(rustup: &Path) {
+    let pinned = fs::read_dir(rustup.join("toolchains")).unwrap();
+    let pinned = pinned.map(|entry| entry.unwrap().path());
+    for path in pinned.filter(|path| path.is_symlink()) {
+        fs::remove_file(path).unwrap();
+    }
+}
+
+/// A machine without the pinned release says which one is missing, and no other release answers.
+#[test]
+fn a_pinned_release_that_is_not_installed_stops_the_run() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    uninstall(rustup.path());
+    let env = shell(rustup.path(), "other");
+    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    assert_eq!(rc, 3, "{doc}");
+    let all = doc["diagnostics"].as_array().unwrap().iter();
+    let missing =
+        |one: &&Value| one["code"] == "FG6020" && one["cause"].to_string().contains("1.100.1");
+    assert!(all.filter(missing).count() > 0, "{doc}");
+}
+
+/// The compiler that `RUSTC` names builds although the pinned release is missing, so no result may
+/// say that the pinned one ran.
+#[test]
+fn a_missing_release_is_never_said_to_have_run() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    uninstall(rustup.path());
+    let other = rustup.path().join("toolchains/other/bin");
+    let search = std::env::var_os("PATH").unwrap();
+    let entries = std::iter::once(other.clone()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let mut env = shell(rustup.path(), "other").to_vec();
+    let rustc = other.join("rustc");
+    env.push(("RUSTC", rustc.to_str().unwrap()));
+    env.push(("PATH", search.to_str().unwrap()));
+    let (_, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    for cause in told(&doc) {
+        assert!(!cause.contains("ran in place of"), "{doc}");
+        assert!(cause.contains("`RUSTC="), "{doc}");
+    }
+    assert!(!told(&doc).is_empty(), "{doc}");
+}
+
+/// Another compiler than the one of the pinned day must not answer for it, and a compiler does not
+/// say which day's channel it came in.
+#[test]
+fn a_pinned_day_counts_like_a_pinned_release() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let file = sample.dir.path().join("rust-toolchain.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("1.100.1", "nightly-2026-12-01")).unwrap();
+    let toolchains = rustup.path().join("toolchains");
+    for entry in fs::read_dir(&toolchains).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_symlink() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let name = name.replace("1.100.1", "nightly-2026-12-01");
+            fs::rename(&path, toolchains.join(name)).unwrap();
+        }
+    }
+    let unit = ["run", "unit"];
+    set_aside(
+        &run(&sample, &unit, &shell(rustup.path(), "other")),
+        "=other`",
+    );
+    let doc = run(&sample, &unit, &shell(rustup.path(), ""));
+    assert!(told(&doc).is_empty(), "{doc}");
+}
+
+/// Every run pays for each question to a compiler. A pin costs an unchanged run one more than the
+/// key of its pass asks, and a project that pins nothing pays for none.
+#[test]
+fn a_pin_costs_an_unchanged_run_one_question() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let programs = tempfile::tempdir().unwrap();
+    let asked = programs.path().join("asked");
+    let search = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&search)
+        .map(|bin| bin.join("rustc"))
+        .find(|at| at.is_file())
+        .unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        asked.display(),
+        real.display()
+    );
+    let rustc = programs.path().join("rustc");
+    fs::write(&rustc, script).unwrap();
+    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755)).unwrap();
+    let entries = std::iter::once(programs.path().to_owned()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let questions = [true, false].map(|pinned| {
+        if !pinned {
+            fs::remove_file(sample.dir.path().join("rust-toolchain.toml")).unwrap();
+        }
+        let mut env = shell(rustup.path(), if pinned { "" } else { "1.100.1" }).to_vec();
+        env.push(("PATH", search.to_str().unwrap()));
+        run(&sample, &["run", "unit"], &env);
+        fs::write(&asked, "").unwrap();
+        let doc = run(&sample, &["run", "unit"], &env);
+        assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
+        fs::read_to_string(&asked).unwrap().lines().count()
+    });
+    assert_eq!(questions[0], questions[1] + 1, "{questions:?}");
+}
+
+/// The pin holds where the run asked for it. Cargo's config in another target's folder can still
+/// choose another compiler, and the result says so.
+#[test]
+fn a_target_that_builds_with_another_compiler_is_named_although_the_pin_holds() {
+    let rust =
+        format!("{RUST}cwd = \"leaf\"\n[target.all]\nboundary = \"sources\"\nrunner = \"rust\"\n");
+    let (sample, rustup) = (workspace(true, &rust, &[]), two_toolchains());
+    let rustc = rustup.path().join("toolchains/other/bin/rustc");
+    let dir = sample.dir.path().join("leaf/.cargo");
+    fs::create_dir(&dir).unwrap();
+    let text = format!("[build]\nrustc = \"{}\"\n", rustc.display());
+    fs::write(dir.join("config.toml"), text).unwrap();
+    let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), ""));
+    let told = told(&doc);
+    assert_eq!(told.len(), 1, "{doc}");
+    assert!(
+        told[0].contains(OTHER) && told[0].contains("`unit`"),
+        "{doc}"
+    );
+}

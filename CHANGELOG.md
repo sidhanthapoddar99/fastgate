@@ -7,6 +7,31 @@ Gate
 - **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Such a folder is one fastgate never opens, for example one under `.cswap`. The tools of these units now get the `PATH` that tests already get: without such folders, and without missing, empty and repeated ones. Before, the first gate of a second session ran them all again: 3.3 s instead of 0.4 s on vite. Each of these units runs once more after the update.
 - When only such a folder holds the program that one of these units starts first, the unit ends with exit 3 and names the folder. Before, it ended with "the native launch inputs could not be verified", or ran without keeping a pass.
 
+Speed
+
+- **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 157 to 138 s on an 8-core server.
+- **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
+
+Rust
+
+- **Changed: the Rust release that `rust-toolchain.toml` pins now wins over the shell's.** Before, `RUSTUP_TOOLCHAIN`, a `rustup override` or a version manager's shim could choose another one, and a gate could be green on a Rust that the project does not use. mise sets the variable in every shell when its global config names a Rust. The tests, the steps and every other Cargo call now use the pinned release, as Clippy and rustfmt already did. A run and a gate say once, with FG6045, which release they set aside, and the gate's last line names both.
+  - **A CI matrix that sets `RUSTUP_TOOLCHAIN=beta` needs one line** in `fastgate.toml`, or every job tests the pinned release:
+
+    ```toml
+    [cache]
+    pass-env = ["RUSTUP_TOOLCHAIN"]
+    ```
+  - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
+  - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
+  - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
+- Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
+
+Reuse
+
+- **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
+- A green run stores no pass when another run over the same files was red while it ran.
+- A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
+
 ## 0.6.1
 
 Gate
