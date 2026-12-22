@@ -6,7 +6,7 @@ mod cgroups;
 mod claims;
 mod exec;
 #[path = "../../../../engine/queue/tests/common/held.rs"]
-mod held;
+pub(crate) mod held;
 mod homes;
 mod orphans;
 mod refused_start;

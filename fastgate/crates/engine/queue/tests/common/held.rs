@@ -94,7 +94,7 @@ printf '\n' >&0
 "#;
 
 /// Publish readiness from the actual payload, then wait for the test's shutdown signal.
-pub(super) fn hold_script() -> String {
+pub(crate) fn hold_script() -> String {
     format!("{ANNOUNCE}IFS= read -r -t 45 line || :")
 }
 
