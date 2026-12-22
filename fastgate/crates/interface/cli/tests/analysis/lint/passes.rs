@@ -184,13 +184,33 @@ fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
     let plugin = outside.path().join("plugin.js");
     fs::write(&plugin, "").unwrap();
     fs::write(outside.path().join("base.json"), "{}").unwrap();
+    fs::write(outside.path().join("shared.ts"), "").unwrap();
+    write(outside.path(), "folder/index.js", "");
     let (plugin, folder) = (plugin.display(), outside.path().display());
     write(root, "web/rules.ts", "export default {}\n");
+    write(root, "web/more/index.ts", "export default {}\n");
+    write(root, "web/own.js", "module.exports = {}\n");
     for (file, inside, leading_out) in [
         (
             "web/oxlint.config.ts",
-            "import rules from './rules.ts'\n// it's fine: ['../*', '../../**']\n".to_owned(),
+            "import rules from './rules.js'\nimport more from './more'\n// it's fine: ['../*', '../../**']\n".to_owned(),
             format!("import rules from \"{plugin}\"\n"),
+        ),
+        // A name without its ending, one of a folder, and `.js` for a file in TypeScript.
+        (
+            "web/more/index.ts",
+            "export default {}\n".to_owned(),
+            format!("export * from '{folder}/shared'\n"),
+        ),
+        (
+            "web/more/index.ts",
+            "export default {}\n".to_owned(),
+            format!("export * from '{folder}/folder'\n"),
+        ),
+        (
+            "web/more/index.ts",
+            "export default {}\n".to_owned(),
+            format!("export * from '{folder}/shared.js'\n"),
         ),
         (
             "web/rules.ts",
@@ -199,8 +219,13 @@ fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
         ),
         (
             "web/.oxlintrc.json",
-            r#"{"$schema":"../node_modules/oxlint/schema.json","rules":{"no-restricted-imports":["error","../*"]}}"#.to_owned(),
+            r#"{"$schema":"../node_modules/oxlint/schema.json","jsPlugins":["./own"],"rules":{"no-restricted-imports":["error","../*"]}}"#.to_owned(),
             format!(r#"{{"jsPlugins":[{{"name":"own","specifier":"{plugin}"}}]}}"#),
+        ),
+        (
+            "web/own.js",
+            "module.exports = {}\n".to_owned(),
+            format!("module.exports = require('{folder}/shared')\n"),
         ),
         (
             "web/tsconfig.json",

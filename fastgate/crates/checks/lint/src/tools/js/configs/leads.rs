@@ -19,7 +19,7 @@ pub(super) fn is_project(config: &Path) -> bool {
 }
 
 /// Every module, plugin and place that `configs` lead to, each module followed to what it imports.
-/// A package is left out, because the installed packages count by themselves.
+/// A package of the checkout is left out, because the installed packages count by themselves.
 pub(crate) fn places(root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
     let files = configs.iter().map(|config| root.join(config));
     let (projects, mut left): (Vec<_>, Vec<_>) = files.partition(|file| is_project(file));
@@ -27,7 +27,8 @@ pub(crate) fn places(root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
     let mut seen: BTreeSet<PathBuf> = left.iter().cloned().collect();
     while let Some(config) = left.pop() {
         for place in names(&config) {
-            let package = place
+            let inside = place.strip_prefix(root).unwrap_or(Path::new(""));
+            let package = inside
                 .components()
                 .any(|part| part.as_os_str() == "node_modules");
             if !package && seen.insert(place.clone()) {
@@ -61,9 +62,9 @@ fn names(config: &Path) -> Vec<PathBuf> {
     }
     let text = read(config).ok().flatten().unwrap_or_default();
     if code {
-        // An import names its file whole, so a name of no file is another string.
-        let imports = quoted(&text).map(|name| beside(config, name));
-        return imports.filter(|place| place.is_file()).collect();
+        // A name of no file is another string, such as the pattern of a rule.
+        let names = quoted(&text).map(|name| beside(config, name));
+        return names.flat_map(|name| modules(&name)).collect();
     }
     let mut plugins = Vec::new();
     if let Ok(Some(JsonValue::Object(doc))) =
@@ -84,7 +85,30 @@ fn names(config: &Path) -> Vec<PathBuf> {
         }
     }
     let paths = plugins.iter().filter(|name| is_path(name));
-    paths.map(|name| beside(config, name)).collect()
+    let paths = paths.map(|name| beside(config, name));
+    let found = paths.flat_map(|name| match modules(&name) {
+        none if none.is_empty() => vec![name],
+        found => found,
+    });
+    found.collect()
+}
+
+/// The files that `name` can mean as a module: itself, itself with an ending, the TypeScript file
+/// behind a `.js` name, and what a folder says it holds. Which one wins depends on the loader, so
+/// each that exists counts.
+fn modules(name: &Path) -> Vec<PathBuf> {
+    let text = name.display().to_string();
+    let endings = CODE.iter().copied().chain(["json"]);
+    let mut files = vec![name.to_path_buf(), name.join("package.json")];
+    for ending in endings {
+        files.push(format!("{text}.{ending}").into());
+        files.push(name.join("index").with_extension(ending));
+    }
+    let ending = name.extension().and_then(|ending| ending.to_str());
+    let typed = ending.and_then(|ending| ending.strip_suffix("js"));
+    files.extend(typed.map(|kind| name.with_extension(format!("{kind}ts"))));
+    files.retain(|file| file.is_file());
+    files
 }
 
 fn is_path(name: &str) -> bool {
