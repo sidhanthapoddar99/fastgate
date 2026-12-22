@@ -40,7 +40,7 @@ A person may doubt a pass that looks odd and run it again. An agent takes the gr
 - **Everything counts:** your files, the tools and their versions, the settings and the environment.
 - **It looks twice.** The inputs are checked again after the run. If a file changed meanwhile, no pass is kept.
 - **It checks itself.** About one run in a hundred runs a skipped test anyway and compares.
-- **Unsure means run.** A target whose command uses SSH always runs. So does one whose command starts Docker, until you name the images it uses. fastgate does not see what a test reaches from its own code, such as a web service, so mark such a target with `cache-inputs = "never"`. It then runs every time, but for one case: a gate with nothing else to run answers for it from its last green run, for at most 24 hours, and says so.
+- **Unsure means run.** A target whose command uses SSH always runs. So does one whose command starts Docker, until you name the images it uses. fastgate does not see what a test reaches from its own code, such as a web service, so mark such a target with `cache-inputs = "never"`. It then runs every time, but for one case: a gate with nothing else to run answers for it from its last green run in a gate, for at most 24 hours, and says so.
 - **"Could not run" is never green.** It has its own exit code, 3.
 
 `fastgate why <target>` says why something ran or was skipped, and `--no-cache` runs everything.

@@ -9,7 +9,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 - What counts as a change
 - The reads table (`.fastgate/reads.toml`)
 - Targets that always run
-- Typecheck units
+- Lint, format and typecheck units
 - A gate with nothing else to run
 - What fastgate does not see
 - How fastgate checks itself
@@ -62,8 +62,8 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
-| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Typecheck, Clippy and rustfmt units) |
-| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Typecheck, Clippy and rustfmt units) |
+| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Lint, format and typecheck units) |
+| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Lint, format and typecheck units) |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
@@ -378,7 +378,7 @@ fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when 
 
 Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
-## Typecheck, Clippy and rustfmt units
+## Lint, format and typecheck units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
@@ -414,7 +414,7 @@ For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ign
 
 ## A gate with nothing else to run
 
-A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the run that made it. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
+A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the gate that ran it. A green `fastgate run` of the target keeps no such result. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
 
 The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
 
