@@ -1,7 +1,7 @@
 //! The passes of the units that always run. Only a gate with nothing else to run answers from one,
 //! and whatever a command could have read in the checkout makes the unit run again.
 
-use super::gate_look::{kept, stored};
+use super::gate_look::{every_rung, kept, sample_as};
 use super::{Sample, Value, fs};
 use crate::analysis::gate::packages::{LOCK, served_list};
 use crate::common::{assert_json_exit, conforms, git};
@@ -42,11 +42,12 @@ impl Always {
         let ask = ask.replace("{at}", &at.to_string());
         let units = units.replace("'echo ran", &format!("'{ask}echo ran"));
         let steps = steps.replace("{at}", &at.to_string());
-        let sample = stored(&(units + &steps));
-        sample.write(".gitignore", "target/\nprivate/\n");
-        sample.write("private/list.txt", "one\n");
-        sample.write("ask.sh", lines);
-        crate::common::commit(sample.dir.path(), "ignore a folder");
+        let files = [
+            (".gitignore", "target/\nprivate/\n"),
+            ("private/list.txt", "one\n"),
+            ("ask.sh", lines),
+        ];
+        let sample = sample_as(every_rung(&(units + &steps)), &files);
         let always = Self { sample, outside };
         // The first gate may build, which moves ignored files under the units. The second does not.
         always.gate(0);
@@ -355,7 +356,6 @@ const ASK: &str = "git status --short > /dev/null; sh ask.sh; ";
 #[test]
 fn a_unit_that_asks_git_and_a_container_engine_is_answered_until_the_checkout_moves() {
     let always = Always::asking(ASK, ASKS);
-    always.at_once("nothing changed");
     let root = always.sample.dir.path();
     let write = |text: &str| fs::write(root.join("unread.txt"), text).unwrap();
     let moves: [(&str, &dyn Fn()); 6] = [
@@ -370,11 +370,7 @@ fn a_unit_that_asks_git_and_a_container_engine_is_answered_until_the_checkout_mo
             fs::remove_file(root.join("unread.txt")).unwrap();
         }),
     ];
-    for (why, change) in moves {
-        change();
-        always.runs_again(why);
-        always.at_once(why);
-    }
+    each_makes_the_units_run_again(&always, &moves);
 }
 
 /// A green run of the tests that failed last says nothing about the others.
