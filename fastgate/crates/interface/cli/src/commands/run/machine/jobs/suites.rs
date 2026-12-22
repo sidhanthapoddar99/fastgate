@@ -2,8 +2,8 @@
 //! suites of other runners and of the shared steps, which run beside the Rust builds and cases, and
 //! what the end of each target frees.
 
-use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::RunId;
+use fastgate_base::fs::claimed::Claimed;
 use fastgate_lang_rust::builds::turn::{Suite, Turns};
 use fastgate_run::machine::Allowance;
 use fastgate_workspace::config::JobId;
@@ -75,7 +75,9 @@ impl Suites {
 
     /// The run has `slots` threads from now on. The threads it must keep, when more are in use.
     pub(super) fn width(&self, slots: u32) -> Result<u32, String> {
-        self.turns.as_ref().map_or(Ok(slots), |turns| turns.width(slots))
+        self.turns
+            .as_ref()
+            .map_or(Ok(slots), |turns| turns.width(slots))
     }
 
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the
@@ -170,7 +172,11 @@ mod tests {
         let (_dir, mut suites, _) = opened(4 * GIB);
         assert_eq!(suites.begin("a", suite(1, 3, GIB)), Ok(true));
         assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(false));
-        assert_eq!(suites.begin("unsized", suite(3, 2, 0)), Ok(false), "b first");
+        assert_eq!(
+            suites.begin("unsized", suite(3, 2, 0)),
+            Ok(false),
+            "b first"
+        );
         suites.end("a", None).expect("it ended");
         assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(true));
         assert_eq!(suites.begin("unsized", suite(3, 2, 0)), Ok(true));
@@ -201,7 +207,9 @@ mod tests {
         suites.end("a", Some("no proof")).expect("it is noted");
         assert_eq!(suites.begin("b", suite(2, 1, GIB)), Ok(false));
         assert_eq!(suites.begin("unsized", suite(3, 1, 0)), Ok(false));
-        let why = worker.suite("c", suite(4, 1, GIB)).expect_err("another worker stops");
+        let why = worker
+            .suite("c", suite(4, 1, GIB))
+            .expect_err("another worker stops");
         assert!(why.contains("no proof"), "{why}");
     }
 

@@ -26,7 +26,7 @@ use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
-use fastgate_workspace::config::{JobId, RunKind};
+use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -148,11 +148,6 @@ struct Batch {
     started_at: Option<(i64, i64)>,
     /// Median full-run duration by selected target.
     times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
-}
-
-/// Whether each test case of the target takes a slot of its own, so the target itself holds none.
-fn borrows_slots(kind: &RunKind) -> bool {
-    matches!(kind, RunKind::Rust(_))
 }
 
 enum WorkerEvent {
@@ -547,7 +542,7 @@ impl Driver<'_, '_> {
                     )?)?,
                     run: runs[id].clone(),
                     threads,
-                    build: borrows_slots(&config.runs[id.run_name()].kind).then_some(
+                    build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
                             threads: batch.width,
                             place: batch.places[id],
@@ -622,7 +617,7 @@ impl Driver<'_, '_> {
         order.sort_by_key(|(id, _)| batch.places[*id]);
         for (id, threads) in order {
             let run = &config.runs[id.run_name()];
-            if borrows_slots(&run.kind) {
+            if self.is_rust(id) {
                 runs.insert(id.clone(), RunId::generate());
                 continue;
             }
@@ -644,11 +639,13 @@ impl Driver<'_, '_> {
     /// and for a pool whose workers each get a copy the workers the run's memory funds.
     fn slots(&self, id: &JobId, threads: u32) -> u32 {
         let name = id.run_name();
-        if borrows_slots(&self.work.loaded.config.runs[name].kind) {
+        if self.is_rust(id) {
             return 0;
         }
         let workers = self.planned(name).map(|count| count.saturating_sub(1));
-        workers.map_or(threads, |workers| threads.min(workers)).max(1)
+        workers
+            .map_or(threads, |workers| threads.min(workers))
+            .max(1)
     }
 
     /// The processes of the pool `name`, its controller included, when the run planned them.
@@ -692,21 +689,13 @@ impl Driver<'_, '_> {
             return BTreeMap::new();
         }
         let (active, parallel) = (batch.held(), self.parallel_for(batch));
-        let kind = |id: &JobId| &config.runs[id.run_name()].kind;
-        let cases = |id: &JobId| {
-            let most = fastgate_run::width::leaf_width(kind(id));
-            (id.clone(), most.min(batch.width).max(1))
-        };
-        if !parallel && ready.peek().is_some_and(|id| borrows_slots(kind(id))) {
-            let first = ready.next().filter(|_| active.is_empty());
-            return first.map(cases).into_iter().collect();
+        let is_rust = |id: &&JobId| self.is_rust(id);
+        if !parallel && ready.peek().is_some_and(is_rust) {
+            let first = ready.next().filter(|_| batch.active.is_empty());
+            return self.rust_widths(batch, first.into_iter());
         }
-        let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(|id| borrows_slots(kind(id)));
-        // Each worker takes memory before its first build, so there are never more of them than
-        // the run has threads.
-        let running = batch.active.keys().filter(|id| borrows_slots(kind(id)));
-        let more = (batch.width as usize).saturating_sub(running.count());
-        let rust = rust.into_iter().take(if parallel { more } else { 0 });
+        let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
+        let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
         let backfill =
             |id: &JobId, first: Option<&JobId>| order::backfill(batch, id, first, &window);
@@ -725,8 +714,30 @@ impl Driver<'_, '_> {
         });
         let mut widths =
             fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
-        widths.extend(rust.map(cases));
+        widths.extend(self.rust_widths(batch, rust));
         widths
+    }
+
+    fn is_rust(&self, id: &JobId) -> bool {
+        super::super::is_rust(&self.work.loaded.config.runs[id.run_name()].kind)
+    }
+
+    /// The Rust targets of `ready` that start now, and how many cases each may run at once. Each
+    /// worker takes memory before its first build, so there are never more of them than the run has
+    /// threads.
+    fn rust_widths<'i>(
+        &self,
+        batch: &Batch,
+        ready: impl Iterator<Item = &'i JobId>,
+    ) -> BTreeMap<JobId, u32> {
+        let running = batch.active.keys().filter(|id| self.is_rust(id)).count();
+        let cases = |id: &JobId| {
+            let kind = &self.work.loaded.config.runs[id.run_name()].kind;
+            let most = fastgate_run::width::leaf_width(kind);
+            (id.clone(), most.min(batch.width).max(1))
+        };
+        let more = (batch.width as usize).saturating_sub(running);
+        ready.take(more).map(cases).collect()
     }
 
     /// Keeps what the shared steps made, for the leaves that need them, and gives back their slots.
@@ -740,10 +751,8 @@ impl Driver<'_, '_> {
         if let Some(note) = &mut prepared.seal.change
             && !batch.spans.is_empty()
         {
-            let mask = fastgate_run::session::run_redactor(
-                &self.work.loaded.config,
-                self.work.filter,
-            );
+            let mask =
+                fastgate_run::session::run_redactor(&self.work.loaded.config, self.work.filter);
             fastgate_run::verdict_cache::preparation_note::overlap(
                 note,
                 batch.spans.keys().map(JobId::run_name),

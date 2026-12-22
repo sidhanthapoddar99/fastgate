@@ -227,13 +227,7 @@ fn shared(
     let live = folder.join(format!("{name}.live"));
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
-    let Some(_held) = wait_for(
-        ctx,
-        &lock,
-        tail.as_mut(),
-        (deadline, super::clock::wait),
-    )?
-    else {
+    let Some(_held) = wait_for(ctx, &lock, tail.as_mut(), (deadline, super::clock::wait))? else {
         return unshared();
     };
     let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);

@@ -22,7 +22,11 @@ fn full(turns: &Turns) -> bool {
 #[test]
 fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
     let (_dir, run, turns) = turns(4 * GIB);
-    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("all is free");
+    let build = turns
+        .line("a", 0)
+        .ready(8, 0)
+        .unwrap()
+        .expect("all is free");
     assert_eq!(build.jobs(), Some(1), "it leaves room for one case");
     assert!(full(&turns));
     build.end().unwrap();
@@ -119,7 +123,10 @@ fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let case = turns.launch(("b", 1), 3 * GIB).unwrap().expect("free");
     let mut first = turns.line("a", 0);
-    assert!(first.ready(8, 0).unwrap().is_none(), "it waits for the case");
+    assert!(
+        first.ready(8, 0).unwrap().is_none(),
+        "it waits for the case"
+    );
     let mut second = turns.line("c", 1);
     assert!(second.ready(1, 0).unwrap().is_none(), "a has the turn");
     drop(first);

@@ -67,8 +67,8 @@ pub(super) fn backfill(
 }
 
 /// Whether the suite `id` may start before an earlier one that waits for its slots: only while
-/// another suite holds them for longer than `id` runs. Test cases end soon, so
-/// a suite that waits for them alone lets none pass.
+/// another suite holds them for longer than `id` runs. Test cases end soon, so a suite that waits for
+/// them alone lets none pass.
 pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Duration>) -> bool {
     batch.shares.iter().any(|(_, share)| share.held() > Some(0))
         && backfill(batch, id, None, active)

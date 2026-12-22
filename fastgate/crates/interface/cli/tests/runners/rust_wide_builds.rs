@@ -285,10 +285,10 @@ fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
 }
 
 /// `docs` ends its case soon and then runs its doctest, while the many cases of `busy` fill the
-/// memory and run on the slots `docs` lends. The doctest call must not hold the memory those cases
-/// wait for while it waits for the slots they hold.
+/// memory. The doctest call takes its slot and its memory together, so it never holds one while it
+/// waits for the other.
 #[test]
-fn a_doctest_call_and_the_cases_on_its_targets_slots_never_wait_for_each_other() {
+fn a_doctest_call_and_the_cases_of_another_target_never_wait_for_each_other() {
     if guard_off() {
         return;
     }

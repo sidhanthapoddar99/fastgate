@@ -81,7 +81,7 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
         if matches!(state, Some(State::Ready | State::Submitted)) {
             let kind = &config.runs[id.run_name()].kind;
             // Each case of a Rust target takes its own slot, so the run keeps them all.
-            pool |= super::borrows_slots(kind);
+            pool |= super::super::super::is_rust(kind);
             let ceiling = fastgate_run::width::leaf_width(kind);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {

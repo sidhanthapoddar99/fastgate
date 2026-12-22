@@ -97,8 +97,8 @@ impl Session {
         path
     }
 
-    /// Takes the retry lock for a caller that has no build lanes to lend while it waits. A check
-    /// that cannot have it before `deadline` gets an error, because it must not wait for ever.
+    /// Takes the retry lock for a check, which has no target's clock to stop meanwhile. A check that
+    /// cannot have it before `deadline` gets an error, because it must not wait for ever.
     pub(crate) fn take_retry_lock(
         &self,
         deadline: std::time::Instant,

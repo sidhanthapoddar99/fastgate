@@ -73,11 +73,7 @@ pub(super) struct Fed<R> {
 }
 
 /// Runs `jobs` as the run has slots for them.
-pub(super) fn execute(
-    pool: &Pool<'_, '_>,
-    jobs: Vec<Arc<Case>>,
-    sink: &mut dyn ResultSink,
-) -> Run {
+pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn ResultSink) -> Run {
     if jobs.is_empty() {
         return Run::default();
     }

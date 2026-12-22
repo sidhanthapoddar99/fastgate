@@ -269,12 +269,7 @@ impl Table {
         }
     }
 
-    fn case(
-        &mut self,
-        member: &str,
-        place: u32,
-        each: u64,
-    ) -> Result<Answer, String> {
+    fn case(&mut self, member: &str, place: u32, each: u64) -> Result<Answer, String> {
         let bytes = self.allowance.charge(each);
         if bytes > self.allowance.memory {
             let each = each >> 20;

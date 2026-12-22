@@ -389,10 +389,9 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
     in_turns(&spans, &shown);
 }
 
-/// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
-/// once `c` ran. `c`, a command that lends no slot, can start only on the thread `b` gave back, so the run passes only
-/// when a retired target's threads go back while another target still tests, not when the slowest
-/// one ends.
+/// On a 2-thread share, `a`'s case ends only once `c` ran, and `c` can start only on the slot that `b`
+/// gave back. So the run passes only when a target that is done gives its slot back while another
+/// still tests, not when the slowest one ends.
 #[test]
 fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
     let config = "[share]\ncpu = '2'\n\

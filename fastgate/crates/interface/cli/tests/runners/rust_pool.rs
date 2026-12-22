@@ -1,6 +1,5 @@
-//! A run's Rust targets share one pool of test slots: a target whose cases are done lends its
-//! slots to another that still has cases waiting, and each target keeps its own verdict, limits
-//! and report.
+//! A run's Rust targets share one pool of test slots: each case takes a slot from the run, whatever
+//! target it belongs to, and each target keeps its own verdict, limits and report.
 
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, fixture, target, write};
@@ -67,13 +66,10 @@ pub(super) fn log(row: &Value) -> String {
     fs::read_to_string(row["log"].as_str().expect("a log")).expect("the target's log")
 }
 
-/// `wide` gets three of the run's four threads and `narrow` one. `wide`'s four cases can only
-/// end once all four run at once, so one must run on the slot `narrow` lends once its own case is
-/// done. Each target runs its own Cargo, which holds the target's slots, so none of `wide`'s cases
-/// can start early on `narrow`'s slot and then wait, past Cargo's end, for cases that start only
-/// after it.
+/// `wide`'s four cases can only end once all four run at once, so they need every thread of the
+/// run, the one that `narrow`'s case had included.
 #[test]
-fn a_targets_cases_run_on_the_slot_another_target_lends_up_to_the_runs_width() {
+fn a_targets_cases_run_on_every_slot_that_another_target_leaves() {
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
          [target.wide]\nrunner = 'rust'\npackages = ['wide']\n\
@@ -100,18 +96,12 @@ fn a_targets_cases_run_on_the_slot_another_target_lends_up_to_the_runs_width() {
     assert_eq!(wide["cases"]["selected"], 4, "{doc}");
     assert_eq!(narrow["cases"]["passed"], 1, "{doc}");
     assert_eq!(narrow["cases"]["selected"], 1, "{doc}");
-    let wide_log = log(wide);
-    assert!(
-        wide_log.contains("of the cases ran on slots the run lent"),
-        "{wide_log}"
-    );
 }
 
 /// Each of `capped`'s cases holds a mark while it runs and fails if another holds it, so
-/// `capped` passes only when it never runs two cases at once: not on its own slot, not on the
-/// slots `spare` lends, and not while it moves from lent slots to its own.
+/// `capped` passes only when it never runs two cases at once, though the run has free slots.
 #[test]
-fn a_target_never_runs_more_cases_at_once_than_its_threads_on_lent_slots_too() {
+fn a_target_never_runs_more_cases_at_once_than_its_threads() {
     const ALONE: &str = r#"
 fn alone() {
     let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
@@ -185,8 +175,8 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
 
 /// `linked`'s build script waits up to 45 seconds for a mark that only `quick`'s case writes, and
 /// tells `linked`'s test whether it saw one. So `linked` passes only when `quick`'s case ran while
-/// Cargo was still building the group: as soon as Cargo linked `quick`'s tests, on a slot the run
-/// lent, before the build ended. Cargo gets as many jobs as the target that builds has threads,
+/// Cargo was still building the group: as soon as Cargo linked `quick`'s tests, before the
+/// build ended. Cargo gets as many jobs as the target that builds has threads,
 /// so each target has two: Cargo then builds `quick` while the build script waits, not after it.
 #[test]
 fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
@@ -309,19 +299,10 @@ fn sleepers(count: usize, seconds: u64) -> String {
 /// still has cases waiting when this one is done.
 const AFTER_ONE: &str = "#[test] fn quick() { marks::wait_for(1); }\n";
 
-/// The seconds a target's log says it lent its slots after its own cases, if it did.
-fn lingered(log: &str) -> Option<f64> {
-    let line = log
-        .lines()
-        .find(|line| line.contains("lent this target's slots to the run's other targets for"))?;
-    line.rsplit(' ').next()?.strip_suffix('s')?.parse().ok()
-}
-
-/// `docs` lends its slots to `busy`, whose queue outlasts `docs`'s time cap. `docs` needs them
-/// back for its doctests, so `busy` must start no further case on them once `docs` takes them
-/// back, or `docs` waits for `busy`'s whole queue and reaches its cap.
+/// The cases of `busy` could fill every slot for longer than `docs` may take in all. `docs` comes
+/// first in the run's order, so its doctest call gets the next free slot, not one of those cases.
 #[test]
-fn a_target_takes_its_lent_slots_back_for_its_doctests_while_another_still_has_cases() {
+fn a_targets_doctests_get_a_slot_while_another_still_has_cases() {
     let busy = sleepers(16, 3);
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
@@ -347,75 +328,10 @@ fn a_target_takes_its_lent_slots_back_for_its_doctests_while_another_still_has_c
     assert_eq!(busy["cases"]["passed"], 16, "{doc}");
 }
 
-/// `capped` runs one case at a time, so it can never use a slot `quick` lends. `quick` must
-/// leave once its own case is done, not stay to lend while `capped` works through its queue. It
-/// starts once `capped` runs a case, so it never runs its own on the one slot `capped` has.
+/// `quick` is over once its own case is, while `busy` still has many cases waiting, so its report
+/// holds only its own time and nothing of it stays for the others.
 #[test]
-fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
-    let capped = sleepers(4, 2);
-    let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [step.wait]\ncommand = ['sh', '-c', 'until [ -e case-marks/sleep-0 ]; do sleep 0.05; done']\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
-         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
-        &[("quick", AFTER_ONE), ("capped", capped.as_str())],
-    );
-    let (doc, exit) = run(&sample, &["quick", "capped"]);
-    let (quick, capped) = (target(&doc, "quick"), target(&doc, "capped"));
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(capped["cases"]["passed"], 4, "{doc}");
-    let quick_log = log(quick);
-    assert_eq!(lingered(&quick_log), None, "{quick_log}");
-}
-
-/// `busy` may run two cases at once and starts with one slot, so it reaches its cap on the slot
-/// `quick` lends. It wants no third slot then, but `quick` must stay: were it to leave, `busy` would
-/// run the rest of its queue one case at a time. `quick`'s build script waits for `busy`'s first
-/// case, so `busy` has its cases listed and waiting before `quick`'s own case can end.
-#[test]
-fn a_target_at_its_thread_cap_keeps_the_lent_slot_it_runs_on() {
-    let busy = sleepers(16, 1);
-    let sample = workspace(
-        "[share]\ncpu = '2'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 2\n\
-         [target.busy]\nrunner = 'rust'\npackages = ['busy']\nthreads = 2\n",
-        &[
-            (
-                "quick",
-                "#[test] fn quick() { std::thread::sleep(std::time::Duration::from_secs(2)); }\n",
-            ),
-            ("busy", busy.as_str()),
-        ],
-    );
-    fs::write(
-        sample.dir.path().join("quick/build.rs"),
-        r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while !marks.join("sleep-0").exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#,
-    )
-    .expect("build script");
-    let (doc, exit) = run(&sample, &["quick", "busy"]);
-    let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(busy["cases"]["passed"], 16, "{doc}");
-    let (quick_log, busy_log) = (log(quick), log(busy));
-    // `busy` has over ten seconds of cases left for its two slots when `quick`'s case ends.
-    let lent = lingered(&quick_log).unwrap_or(0.0);
-    assert!(
-        lent >= 3.0,
-        "quick lent for {lent} s: {quick_log}\n{busy_log}"
-    );
-}
-
-/// `quick` ends long before `busy` and lends its slot while `busy` still has cases waiting. That
-/// time is the run's, not `quick`'s, so `quick`'s report leaves it out: the two together fit the run.
-#[test]
-fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
+fn a_target_ends_with_its_own_cases_while_another_still_has_some() {
     let busy = sleepers(16, 2);
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
@@ -423,22 +339,13 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
          [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
         &[("quick", AFTER_ONE), ("busy", busy.as_str())],
     );
-    let began = std::time::Instant::now();
     let (doc, exit) = run(&sample, &["quick", "busy"]);
-    let whole = began.elapsed().as_secs_f64() * 1000.0;
     let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(busy["cases"]["passed"], 16, "{doc}");
-    let quick_log = log(quick);
-    let lent = lingered(&quick_log).unwrap_or_else(|| panic!("quick lent nothing: {quick_log}"));
-    assert!(lent >= 2.0, "{quick_log}");
-    let wall = quick["wall_ms"]
-        .as_f64()
-        .unwrap_or_else(|| panic!("no wall: {doc}"));
-    assert!(
-        wall + lent * 1000.0 <= whole,
-        "wall {wall} ms of {whole} ms holds the {lent} s lent: {doc}"
-    );
+    let wall = |row: &Value| row["wall_ms"].as_f64().expect("a wall time");
+    // Once `quick`'s case ended, `busy` has at least eleven cases of two seconds for four slots.
+    assert!(wall(quick) + 4_000.0 <= wall(busy), "{doc}");
 }
 
 /// The targets of the run, in the order their workers started.

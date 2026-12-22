@@ -107,7 +107,12 @@ impl Driver<'_, '_> {
 
     /// Takes the slots of the shared steps, whose worker's run is `run`. They start before every
     /// target, so the slots are free.
-    pub(super) fn fund_steps(&self, batch: &mut Batch, run: &str, width: u32) -> Result<(), Failure> {
+    pub(super) fn fund_steps(
+        &self,
+        batch: &mut Batch,
+        run: &str,
+        width: u32,
+    ) -> Result<(), Failure> {
         let steps = Suite {
             place: 0,
             slots: width,

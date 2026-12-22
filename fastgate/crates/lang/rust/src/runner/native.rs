@@ -2,9 +2,7 @@
 //! cases start as soon as Cargo reports it linked, then every built binary is listed and the
 //! cases that did not start early join the queue.
 
-use super::{
-    Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, unbuilt,
-};
+use super::{Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, unbuilt};
 use fastgate_diag::Diagnostic;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::{
@@ -81,15 +79,7 @@ impl RustRunner<'_> {
         let fed = pool::execute_fed(&pool, sink, |feed| self.feed(feed, &early, planned));
         let mut native = self.judged(&pool, filter, phase, sink, fed)?;
         let begun = beside.and_then(docs::beside::Doctests::into_begun);
-        self.doctests(
-            ctx,
-            filter,
-            phase,
-            sink,
-            planned,
-            &mut native,
-            begun,
-        );
+        self.doctests(ctx, filter, phase, sink, planned, &mut native, begun);
         Ok(native)
     }
 
