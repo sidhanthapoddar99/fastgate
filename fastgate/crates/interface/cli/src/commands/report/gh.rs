@@ -1,11 +1,13 @@
 //! The GitHub CLI, the only way a report reaches the network. It holds the person's own login,
 //! so fastgate stores and reads no token. Every call names fastgate's own repository, fixed here.
 
+use fastgate_base::launch;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{self, Read, Seek, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
+use tempfile::NamedTempFile;
 
 /// fastgate's own repository: reports go nowhere else.
 pub(super) const REPO: &str = "sidhanthapoddar99/fastgate";
@@ -21,6 +23,9 @@ const ASK: Duration = Duration::from_secs(20);
 
 /// How long creating the issue may take before it counts as failed.
 const CREATE: Duration = Duration::from_secs(90);
+
+/// The most of each output of `gh` that is read, far above any real answer.
+const READ_AT_MOST: u64 = 4 << 20;
 
 /// What `gh` can do here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -56,8 +61,7 @@ fn command(args: &[&str]) -> Option<Command> {
         .args(args)
         .env("GH_HOST", HOST)
         .env("GH_PROMPT_DISABLED", "1")
-        .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .stdin(Stdio::null());
+        .env("GH_NO_UPDATE_NOTIFIER", "1");
     Some(command)
 }
 
@@ -66,9 +70,8 @@ pub(super) fn reach() -> Reach {
     let Some(mut command) = command(&["auth", "status", "--hostname", HOST]) else {
         return Reach::Missing;
     };
-    command.stdout(Stdio::null()).stderr(Stdio::null());
-    match finish(&mut command, ASK, None) {
-        Some((true, _, _)) => Reach::LoggedIn,
+    match answer(&mut command, ASK, b"") {
+        Ok((true, ..)) => Reach::LoggedIn,
         _ => Reach::LoggedOut,
     }
 }
@@ -97,9 +100,8 @@ pub(super) fn similar(codes: &[String]) -> Vec<Issue> {
     let Some(mut command) = command(&args) else {
         return Vec::new();
     };
-    command.stdout(Stdio::piped()).stderr(Stdio::null());
-    match finish(&mut command, ASK, None).map(|(passed, out, _)| (passed, out)) {
-        Some((true, out)) => serde_json::from_slice(&out).unwrap_or_default(),
+    match answer(&mut command, ASK, b"") {
+        Ok((true, out, _)) => serde_json::from_slice(&out).unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -119,14 +121,7 @@ pub(super) fn create(title: &str, body: &str) -> Result<String, String> {
         "-",
     ];
     let mut command = command(&args).ok_or("gh is no longer on PATH")?;
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let Some((passed, out, err)) = finish(&mut command, CREATE, Some(body.as_bytes().to_vec()))
-    else {
-        return Err(format!(
-            "gh did not finish within {} seconds, so the issue may exist",
-            CREATE.as_secs()
-        ));
-    };
+    let (passed, out, err) = answer(&mut command, CREATE, body.as_bytes())?;
     let printed = String::from_utf8_lossy(&out);
     let url = printed.lines().rev().find(|l| l.starts_with("https://"));
     match (passed, url) {
@@ -140,44 +135,89 @@ pub(super) fn create(title: &str, body: &str) -> Result<String, String> {
 }
 
 /// Runs `command` to its end within `limit`, with `input` on its standard input: whether it
-/// passed, and what it printed on stdout and stderr. A call still running at the deadline is
-/// killed and counts as unanswered.
-fn finish(
+/// passed, and what it printed on stdout and stderr. Files stand for all three, because gh can
+/// leave a helper running that would hold a pipe open: the answer is whole when gh itself ends.
+fn answer(
     command: &mut Command,
     limit: Duration,
-    input: Option<Vec<u8>>,
-) -> Option<(bool, Vec<u8>, Vec<u8>)> {
-    if input.is_some() {
-        command.stdin(Stdio::piped());
-    }
-    let mut child = fastgate_base::launch::spawn(command).ok()?;
-    let writer = child.stdin.take().zip(input).map(|(mut pipe, bytes)| {
-        // The pipe closes when the thread ends, which tells gh the body is whole.
-        std::thread::spawn(move || pipe.write_all(&bytes))
-    });
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
-    let status = fastgate_base::launch::wait_until(&mut child, Instant::now() + limit).ok()?;
-    let Some(status) = status else {
+    input: &[u8],
+) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
+    let mut files = || {
+        let mut stdin = tempfile::tempfile()?;
+        stdin.write_all(input)?;
+        stdin.rewind()?;
+        // Read through a handle of its own, because a helper left behind may still write.
+        let (out, err) = (NamedTempFile::new()?, NamedTempFile::new()?);
+        command
+            .stdin(stdin)
+            .stdout(out.reopen()?)
+            .stderr(err.reopen()?);
+        Ok((out, err))
+    };
+    let files: io::Result<_> = files();
+    let (out, err) = files.map_err(|e| format!("no file could be made for gh: {e}"))?;
+    let mut child = launch::spawn(command).map_err(|e| format!("gh could not be started: {e}"))?;
+    let Ok(Some(status)) = launch::wait_until(&mut child, Instant::now() + limit) else {
         let _ = child.kill();
         let _ = child.wait();
-        return None;
+        return Err(format!(
+            "gh did not finish within {} seconds, so the issue may exist",
+            limit.as_secs()
+        ));
     };
-    let written = writer.is_none_or(|w| w.join().is_ok_and(|r| r.is_ok()));
-    Some((
-        status.success() && written,
-        out.join().ok()?,
-        err.join().ok()?,
-    ))
+    let read = |file: NamedTempFile| {
+        let mut bytes = Vec::new();
+        // What cannot be read is missing from the answer, and gh's status still stands.
+        let _ = file.as_file().take(READ_AT_MOST).read_to_end(&mut bytes);
+        bytes
+    };
+    Ok((status.success(), read(out), read(err)))
 }
 
-/// Reads a pipe to its end on its own thread, so a full pipe never stalls the child.
-fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
-        }
-        bytes
-    })
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    /// gh can leave a helper running that holds its output open, such as one that keeps a login.
+    #[test]
+    fn a_child_that_gh_leaves_behind_does_not_hold_the_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let mut gh = sh("cat; echo said >&2; sleep 30 & echo $! > \"$0\"");
+        gh.arg(&pid);
+        let began = Instant::now();
+        let answer = answer(&mut gh, Duration::from_secs(20), b"body");
+        let took = began.elapsed();
+        // The child is stopped by its recorded ID, so the test leaves nothing running.
+        let child = std::fs::read_to_string(&pid).unwrap();
+        let killed = Command::new("kill").arg(child.trim()).status().unwrap();
+        assert!(killed.success(), "the child outlived gh");
+        assert_eq!(answer, Ok((true, b"body".to_vec(), b"said\n".to_vec())));
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    #[test]
+    fn a_gh_that_does_not_end_is_stopped_at_its_limit() {
+        let began = Instant::now();
+        let why = answer(&mut sh("exec sleep 30"), Duration::from_secs(1), b"").unwrap_err();
+        assert!(why.ends_with("1 seconds, so the issue may exist"), "{why}");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn gh_reads_the_whole_body_and_its_words_on_both_streams_come_back() {
+        let mut gh = sh("cat; echo said >&2; exit 4");
+        // More than a pipe holds.
+        let body = "x".repeat(1 << 20);
+        let answer = answer(&mut gh, Duration::from_secs(30), body.as_bytes());
+        let (passed, out, err) = answer.expect("an answer");
+        assert!(!passed);
+        assert_eq!((out, err), (body.into_bytes(), b"said\n".to_vec()));
+    }
 }
