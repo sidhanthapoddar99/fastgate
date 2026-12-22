@@ -92,6 +92,42 @@ pub fn machine_charge(ticket: &Ticket, live: &[Live]) -> bool {
     holding_parent(ticket, live).is_none()
 }
 
+/// What the runs of fastgate hold of the machine's CPU, in threads. A child inside its live
+/// parent's grant is part of that parent.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CpuShares {
+    /// The widths they were granted.
+    pub granted: f64,
+    /// What their own counters measured over the window.
+    pub measured: f64,
+    /// The widths of those without a counter that had their threads for the whole window. The busy
+    /// time that no counter explains is theirs first, up to this.
+    pub unattributed: f64,
+    /// What those that did not have their threads for the whole window may still come to use.
+    pub starting: f64,
+}
+
+/// The CPU `leases` hold, measured over the last `window_ms`. The plan and the sampler both read
+/// it, so what one charges to a run is never outside work to the other.
+pub fn cpu_shares(leases: &[Live], window_ms: Option<u64>) -> CpuShares {
+    let mut shares = CpuShares::default();
+    for live in leases {
+        if !machine_charge(&live.lease.ticket, leases) {
+            continue;
+        }
+        let width = f64::from(live.charged_threads());
+        let used = live.cpu_threads.unwrap_or_default();
+        shares.granted += width;
+        shares.measured += used;
+        if !room::covered(window_ms, live) {
+            shares.starting += (width - used).max(0.0);
+        } else if live.cpu_threads.is_none() {
+            shares.unattributed += width;
+        }
+    }
+    shares
+}
+
 /// The live lease whose grant holds `ticket`: its exact allocation parent, registered before it,
 /// holding a lease that is more than claims. A run it holds is not charged to the machine again.
 pub fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live> {

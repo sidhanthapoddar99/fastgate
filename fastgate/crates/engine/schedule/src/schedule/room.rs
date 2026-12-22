@@ -419,7 +419,7 @@ impl Room {
     }
 }
 
-fn covered(window_ms: Option<u64>, live: &Live) -> bool {
+pub(super) fn covered(window_ms: Option<u64>, live: &Live) -> bool {
     window_ms.is_some_and(|window| live.can_share_cpu(window))
 }
 
@@ -427,32 +427,16 @@ fn covered(window_ms: Option<u64>, live: &Live) -> bool {
 /// With no host interval, keep the granted widths. Otherwise charge the host's measured
 /// total once, plus only the part of new grants that has not shown up yet.
 fn cpu_charges(machine: &Machine, leases: &[Live]) -> (i64, i64) {
-    let mut grants = 0;
-    let mut measured = 0.0;
-    let mut starting = 0.0;
-    let mut unknown = 0.0;
-    for live in leases {
-        if !super::machine_charge(&live.lease.ticket, leases) {
-            continue;
-        }
-        let width = live.charged_threads();
-        grants += i64::from(width);
-        let used = live.cpu_threads.unwrap_or_default();
-        measured += used;
-        if !covered(machine.cpu_window_ms, live) {
-            starting += (f64::from(width) - used).max(0.0);
-        } else if live.cpu_threads.is_none() {
-            // Without a slice counter, first assign unattributed busy time to this run,
-            // up to its ceiling. Only the remainder may consume the reserve.
-            unknown += f64::from(width);
-        }
-    }
-    let outside = (machine.busy_threads - measured - unknown).max(0.0).round() as i64;
-    let held = if machine.cpu_window_ms.is_some() {
+    let window = machine.cpu_window_ms;
+    let shares = super::cpu_shares(leases, window);
+    let (busy, measured) = (machine.busy_threads, shares.measured);
+    // Only what is left after the runs without a counter may consume the reserve.
+    let outside = (busy - measured - shares.unattributed).max(0.0).round() as i64;
+    let held = if window.is_some() {
         // Round the total once. Several small fractions can add up to a whole thread.
-        (machine.busy_threads.max(measured) + starting).round() as i64 - outside
+        (busy.max(measured) + shares.starting).round() as i64 - outside
     } else {
-        grants
+        shares.granted as i64
     };
     (held, outside)
 }

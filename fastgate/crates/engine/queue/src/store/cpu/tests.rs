@@ -533,6 +533,76 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
     ));
 }
 
+/// A run of `threads` threads that got them `age_ms` ago. An orphan is a child whose parent is gone.
+fn held(threads: u32, age_ms: u64, orphan: bool) -> Live {
+    let mut lease = fixture_lease("peer", threads);
+    if orphan {
+        let parent = fastgate_schedule::model::Ticket::fixture("gone", threads, 1);
+        lease.ticket.parent = Some(parent.registration());
+        lease.ticket.seq = parent.seq + 1;
+    }
+    Live {
+        lease,
+        memory_now: None,
+        promised: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms,
+        grown_ms: None,
+        slice: None,
+    }
+}
+
+/// Its four busy threads are its own grant, whichever way the machine is measured. Counted as work
+/// outside fastgate too, they would leave the next run none of the four threads that are free.
+#[test]
+fn a_child_whose_parent_is_gone_is_charged_once_as_any_other_run() {
+    use fastgate_schedule::schedule::Verdict;
+
+    // How the machine is measured, how long the child has run, the busy ticks of a long window
+    // when there is one, and the count of running threads when the platform has one.
+    let ways = [
+        ("no reading", 9_500, None, Some(5)),
+        ("a burst in a long window", 500, Some(4_000), Some(5)),
+        ("no count of running threads", 9_500, Some(36_000), None),
+    ];
+    for (way, age_ms, ticks, running) in ways {
+        for orphan in [false, true] {
+            let mut leases = [held(4, age_ms, orphan)];
+            let mut ring = Ring {
+                readings: ticks
+                    .map(|_| sample_at(1_000, 0, 100_000))
+                    .into_iter()
+                    .collect(),
+                ..Ring::default()
+            };
+            let now = sample_at(10_000, ticks.unwrap_or(0), 172_000);
+            let (busy, window) =
+                measure_with(&mut ring, now, &mut leases, 0.0, running, None, None);
+            let verdict = schedule_with((6, 2), &leases, true, busy, window, 0.0, 10_000);
+            assert!(
+                matches!(verdict, Verdict::Granted { threads: 4, .. }),
+                "{way}, orphan {orphan}: busy={busy}, {verdict:?}"
+            );
+        }
+    }
+}
+
+/// It had no thread before it started, so a window of its own begins after that, as beside any
+/// other run.
+#[test]
+fn a_child_whose_parent_is_gone_sets_the_readings_from_before_it_aside() {
+    for orphan in [false, true] {
+        let mut ring = Ring {
+            readings: vec![at(5_000, 0, 0), at(9_500, 0, 0)],
+            ..Ring::default()
+        };
+        let early = ring.take_early(10_000, &[held(4, 4_900, orphan)]);
+        let early: Vec<u64> = early.iter().map(|r| r.boot_ms).collect();
+        assert_eq!(early, [5_000], "orphan {orphan}");
+    }
+}
+
 #[test]
 fn long_window_just_inside_cutoff_respects_live_runnable_count() {
     use fastgate_schedule::schedule::Verdict;
