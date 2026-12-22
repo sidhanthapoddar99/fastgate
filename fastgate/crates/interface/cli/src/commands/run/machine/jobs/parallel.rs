@@ -95,6 +95,9 @@ struct Batch {
     services: fastgate_run::session::RunServices,
     /// Current funded width. Only the dispatch thread changes it.
     width: u32,
+    /// The most threads the run may get while it runs. A Rust worker lives through such a change, so
+    /// it is told this number, and the table of the run's slots holds it to the width at any moment.
+    most: u32,
     peak_width: u32,
     capacity_changed: bool,
     graph: Graph<RunId>,
@@ -171,6 +174,7 @@ impl Driver<'_, '_> {
         let mut batch = Batch {
             services: Default::default(),
             width: self.width,
+            most: self.width,
             peak_width: self.width,
             capacity_changed: true,
             graph,
@@ -284,6 +288,7 @@ impl Driver<'_, '_> {
         let abort = AtomicBool::new(false);
         let (send, receive) = mpsc::channel();
         let mut charge = charge::Charge::new(self, batch, send.clone());
+        batch.most = charge.most(batch.width);
         let result = thread::scope(|scope| {
             let result = (|| {
                 if let Some(steps) = steps {
@@ -548,7 +553,7 @@ impl Driver<'_, '_> {
                     threads,
                     build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
-                            threads: batch.width,
+                            threads: batch.most,
                             place: batch.places[id],
                         },
                     ),

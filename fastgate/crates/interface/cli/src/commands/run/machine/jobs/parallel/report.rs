@@ -702,6 +702,7 @@ mod tests {
         let batch = Batch {
             services: Default::default(),
             width: 1,
+            most: 1,
             peak_width: 1,
             capacity_changed: false,
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),

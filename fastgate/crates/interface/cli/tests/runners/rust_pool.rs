@@ -31,7 +31,7 @@ pub fn wait_for(count: usize) {
 "#;
 
 /// A workspace of the named crates with their test sources, each depending on `marks`.
-pub(super) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
+pub(crate) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     write(root, "fastgate.toml", &crate::common::bounded(config));

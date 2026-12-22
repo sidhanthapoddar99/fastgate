@@ -8,7 +8,8 @@ pub(super) struct Charge {
     /// What the last look saw: how many leaves had settled, and whether the shared steps ran. Either
     /// changing ends a charge, so the demand is counted again.
     settled: Option<(usize, bool)>,
-    /// The threads the run still held at the last look, while they are more than its width.
+    /// The threads the queue still charged the run for at the last look, while they are more than its
+    /// width. It never charges what the run holds beyond them, as the jobs of a build beside cases.
     over: Option<u32>,
 }
 
@@ -30,6 +31,12 @@ impl Charge {
             settled: None,
             over: None,
         }
+    }
+
+    /// The most threads that a run of `width` may get later.
+    pub(super) fn most(&self, width: u32) -> u32 {
+        let ceiling = self.events.as_ref().map(CapacityEvents::ceiling);
+        ceiling.map_or(width, |ceiling| ceiling.max(width))
     }
 
     pub(super) fn update(
@@ -55,13 +62,15 @@ impl Charge {
         if needed < batch.width && !is_gate(driver) && !borrowed {
             // The table gives up its slots before the run gives up the threads they stand for.
             let held = batch.suites.width(Some(needed)).map_err(super::fault)?;
-            let needed = needed.max(held).min(batch.width);
-            batch.suites.width(Some(needed)).map_err(super::fault)?;
-            if needed < batch.width {
-                driver.lease.narrow(needed)?;
+            let kept = needed.max(held).min(batch.width);
+            if kept != needed {
+                batch.suites.width(Some(kept)).map_err(super::fault)?;
+            }
+            if kept < batch.width {
+                driver.lease.narrow(kept)?;
                 self.events = None;
                 self.over = None;
-                batch.width = needed;
+                batch.width = kept;
             }
         } else if lends {
             self.borrow_or_return(driver, batch, needed, released)?;
@@ -113,7 +122,7 @@ impl Charge {
             })?;
             batch.peak_width = batch.peak_width.max(batch.width);
         }
-        self.over = (held > batch.width).then_some(held);
+        self.over = still_charged(held, width.max(self.over.unwrap_or(0)), batch.width);
         Ok(())
     }
 
@@ -134,6 +143,12 @@ impl Charge {
             })
             .map(drop)
     }
+}
+
+/// The threads a run stays charged for when they are more than its `width`: those it holds, of the
+/// `charged` ones.
+fn still_charged(held: u32, charged: u32, width: u32) -> Option<u32> {
+    Some(held.min(charged)).filter(|threads| *threads > width)
 }
 
 fn is_gate(driver: &Driver<'_, '_>) -> bool {
@@ -182,4 +197,24 @@ pub(super) fn demand(config: &fastgate_workspace::config::Config, batch: &Batch)
     }
     // Includes stranded shares.
     batch.held().into_iter().fold(pending, u32::saturating_add)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_charged;
+
+    /// Of a run that came down from 16 threads to 6, only an end that lowers the charge counts.
+    #[test]
+    fn what_a_build_holds_beyond_the_charge_is_no_reason_to_look_again() {
+        assert_eq!(still_charged(24, 16, 6), Some(16));
+        assert_eq!(
+            still_charged(23, 16, 6),
+            Some(16),
+            "the queue has nothing to give back"
+        );
+        assert_eq!(still_charged(9, 16, 6), Some(9));
+        assert_eq!(still_charged(14, 9, 6), Some(9), "the charge never rises");
+        assert_eq!(still_charged(6, 9, 6), None);
+        assert_eq!(still_charged(24, 16, 16), None);
+    }
 }

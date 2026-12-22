@@ -261,7 +261,14 @@ impl RustRunner<'_> {
         };
         let run = self.funding.as_ref().and_then(open).transpose();
         let run = run.map_err(|why| incomplete(ctx, why))?;
-        Ok(pool::slots::Member::new(width, run, deadline))
+        // The run can gain threads while the target runs, and its cases may use them then.
+        let most = |funding: &crate::jobs::Funding| {
+            fastgate_run::width::test_width(self.settings.threads, funding.width)
+                .min(ctx.resource_case_limit())
+        };
+        let funding = self.funding.as_ref().filter(|_| run.is_some());
+        let cap = funding.map_or(width, most);
+        Ok(pool::slots::Member::new(cap, run, deadline))
     }
 
     /// Whether the target runs a case its inventory lists.

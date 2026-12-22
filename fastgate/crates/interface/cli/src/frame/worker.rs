@@ -267,7 +267,7 @@ pub(crate) enum LogDirectory {
 /// A Rust target's place among the run's builds, which go one at a time, each on all its threads.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(crate) struct BuildShare {
-    /// The threads of the whole run.
+    /// The most threads the whole run may get. The table of its slots says how many it has now.
     pub threads: u32,
     /// How many targets the run started before this one. Of the builds that wait, the first
     /// started goes next, and the coordinator starts the longest target first.

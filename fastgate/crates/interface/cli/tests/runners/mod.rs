@@ -22,7 +22,7 @@ mod rust_one_call;
 mod rust_order;
 mod rust_overrides;
 mod rust_overrides_cases;
-mod rust_pool;
+pub(crate) mod rust_pool;
 mod rust_slots;
 mod rust_steps;
 mod rust_test_profile;
