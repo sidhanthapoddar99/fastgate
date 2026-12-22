@@ -142,7 +142,7 @@ impl CapacityEvents {
         }
         // The last CPU interval of a retired lease must not count as another program's work.
         store.reclaim(admission, &scan.dead).ok()?;
-        let machine = self.queue.measured(admission, &mut scan, None).ok()?;
+        let machine = self.queue.measured(admission, &mut scan).ok()?;
         let own = scan.registered(&self.registration)?.clone();
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
         let waiting = waiting(&scan, &leases);

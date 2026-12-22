@@ -28,7 +28,7 @@ impl CapacityEvents {
         let slice = scan.registered(&self.registration)?.slice.clone();
         let taken = || slice.as_deref().and_then(crate::machine::cgroup::taken);
         let before = taken().unwrap_or(0);
-        let machine = self.queue.measured(admission, &mut scan, None).ok()?;
+        let machine = self.queue.measured(admission, &mut scan).ok()?;
         let next = self.goes_first(&machine, &mut scan)?;
         let own = scan.registered(&self.registration)?;
         if own.charged_threads() != width {
