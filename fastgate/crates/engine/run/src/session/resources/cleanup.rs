@@ -109,7 +109,7 @@ impl<'a> Intent<'a> {
     ) -> Result<Self, String> {
         let mut entry = grant
             .owner("command/1")?
-            .intent(name, loaded.container_memory());
+            .intent(name, loaded.resource_memory(name));
         if let Some(warm) = warm {
             entry.pin = Some(warm.pin.clone());
         }

@@ -77,6 +77,9 @@ pub(crate) fn command(
             command.env(k, value);
         }
     }
+    if let Some(bytes) = vars.memory {
+        command.env("FASTGATE_MEMORY", bytes.to_string());
+    }
     Ok(command)
 }
 

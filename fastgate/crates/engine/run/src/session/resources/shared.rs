@@ -36,7 +36,7 @@ impl Worker<'_> {
         use sha2::{Digest, Sha256};
         let vars = fastgate_workspace::config::keys::resource::Bindings {
             identity,
-            ..Default::default()
+            ..spec.bindings()
         };
         let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
         let env = crate::resource_command::environment();

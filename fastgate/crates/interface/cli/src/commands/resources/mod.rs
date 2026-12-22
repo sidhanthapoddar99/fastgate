@@ -121,11 +121,11 @@ mod tests {
     #[test]
     fn container_reservation_funds_each_independent_consumer_and_respects_the_grant() {
         use super::funding::Budget;
-        let budget = Budget::for_counts([0, 2, 1], 1 << 30).unwrap();
+        let budget = Budget::for_copies([0, 2 << 30, 1 << 30]).unwrap();
         assert_eq!(budget.bytes, 3 << 30);
         assert!(budget.runner(3 << 30).is_err());
         assert_eq!(budget.runner(5 << 30).unwrap(), 2 << 30);
-        assert!(Budget::for_counts([2, 1], u64::MAX).is_err());
-        assert_eq!(Budget::for_counts([], u64::MAX).unwrap().bytes, 0);
+        assert!(Budget::for_copies([2, u64::MAX]).is_err());
+        assert_eq!(Budget::for_copies([]).unwrap().bytes, 0);
     }
 }

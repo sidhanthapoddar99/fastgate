@@ -78,6 +78,7 @@ impl Worker<'_> {
             port: Some(&port),
             output: None,
             identity: answer,
+            memory: spec.memory(),
         };
         copies.begin(&mut env);
         let mut entry = None;
@@ -103,7 +104,7 @@ impl Worker<'_> {
             (None, None) => return Ok(None),
             (None, Some(probe)) => probe,
         };
-        let vars = Bindings::default();
+        let vars = spec.bindings();
         let said = match program(self.root, probe, env, &vars) {
             Ok(tool) => {
                 let cmd = command(self.root, probe, &tool, env, &vars)?;

@@ -79,16 +79,17 @@ pub(crate) struct DatabaseWork {
 }
 
 impl DatabaseWork {
-    pub(crate) fn ordinary_slots(&self, cost: u64, total: usize) -> Option<usize> {
-        let charged = usize::try_from(self.pool_bytes / cost).ok()?;
-        let named = self
-            .copies
-            .values()
-            .try_fold(0usize, |n, count| n.checked_add(*count as usize))?;
-        if named > charged || !self.pool_bytes.is_multiple_of(cost) {
+    /// What is left of `total` for the services and copies outside the pools. `None` when the
+    /// pools' own charge does not cover the copies it names.
+    pub(crate) fn ordinary_memory(&self, loaded: &Loaded, total: u64) -> Option<u64> {
+        let named = self.copies.iter().try_fold(0u64, |sum, (name, count)| {
+            let each = loaded.pool_memory(loaded.config.runs.get(name)?)?;
+            sum.checked_add(each.checked_mul(u64::from(*count))?)
+        })?;
+        if named > self.pool_bytes {
             return None;
         }
-        total.checked_sub(charged)
+        total.checked_sub(self.pool_bytes)
     }
 }
 

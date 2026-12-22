@@ -72,7 +72,8 @@ pub trait ResourceGrant: Journal + Sync {
     fn pool_copies(&self, _: &str) -> Option<u32> {
         None
     }
-    fn slots(&self) -> usize {
+    /// The bytes that the run's services and private copies may hold together, its pools aside.
+    fn memory(&self) -> u64 {
         0
     }
     fn borrowed(&self, _: &str) -> Option<&SharedTicket> {

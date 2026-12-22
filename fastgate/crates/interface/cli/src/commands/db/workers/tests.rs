@@ -235,7 +235,7 @@ fn history_and_the_controller_survive_settling_and_growth() {
 }
 
 #[test]
-fn repeated_parts_leave_only_the_funded_slots_for_shared_servers() {
+fn repeated_parts_leave_only_the_funded_memory_for_shared_servers() {
     use fastgate_run::session::resource_order::{Claim, Claims};
     use fastgate_workspace::config::JobId;
     let (tmp, _) = fixture();
@@ -266,17 +266,22 @@ fn repeated_parts_leave_only_the_funded_slots_for_shared_servers() {
         filter: None,
         checkers: false,
     };
-    let available = work.ordinary_slots(PROCESS, 5).unwrap();
-    assert_eq!(work.ordinary_slots(PROCESS, 3), None);
+    let available = work.ordinary_memory(&loaded, 5 * PROCESS).unwrap();
+    assert_eq!(available, PROCESS);
+    assert_eq!(work.ordinary_memory(&loaded, 3 * PROCESS), None);
+    work.copies.insert("api".into(), 5);
+    let more = "the copies need more than the pools were charged";
+    assert_eq!(work.ordinary_memory(&loaded, 5 * PROCESS), None, "{more}");
+    work.copies.insert("api".into(), 2);
     work.copies.insert("more".into(), 3);
-    assert_eq!(work.ordinary_slots(PROCESS, 5), None);
+    assert_eq!(work.ordinary_memory(&loaded, 5 * PROCESS), None);
     let [a, b] = ["a", "b"].map(|parent| JobId::Part {
         parent: parent.into(),
         name: "api".into(),
     });
     let [x, y] = ["x", "y"].map(|n| JobId::Target(n.into()));
     let service = |name: &str| Claim {
-        shared: [name.to_owned()].into(),
+        shared: [(name.to_owned(), PROCESS)].into(),
         ..Default::default()
     };
     let jobs = vec![
@@ -434,4 +439,45 @@ fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
         panic!("a feasible run waited: {result:?}")
     };
     memory
+}
+
+/// How many copies the pool of `api` gets beside seven kept servers whose files hold `memory`.
+#[cfg(target_os = "linux")]
+fn copies_beside_seven_kept_servers(memory: &str) -> u32 {
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    let mut boundary = "paths=['**']\n[target.api]\nrunner='pytest'\nsplit=false\nthreads=8\n\
+        resources=['web']\n"
+        .to_owned();
+    let mut names = vec!["api".to_owned()];
+    for n in 0..7 {
+        let step = "[{run: ['true']}]";
+        let file = format!(
+            "{memory}inputs: []\nprepare: {step}\nready: {step}\nstart: {step}\nstop: {step}\n\
+             release: {step}\n"
+        );
+        fs::write(root.join(format!(".fastgate/resources/kept{n}.yaml")), file).unwrap();
+        boundary +=
+            &format!("[target.t{n}]\nrunner='command'\ncommand=['true']\nresources=['kept{n}']\n");
+        names.push(format!("t{n}"));
+    }
+    fs::write(root.join(".fastgate/boundaries/suite.toml"), boundary).unwrap();
+    let mut options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
+    options.home = Some(root.join("home"));
+    let loaded = fastgate_workspace::config::load(&options).unwrap();
+    let grant = 26_325_234_483;
+    let budget = Budget::selected(&loaded, &names, None).unwrap();
+    let pool = pools(&loaded, &names, false, None, 0).unwrap().unwrap();
+    let kept = budget.fit_after(grant, pool.minimum().unwrap()).unwrap();
+    assert_eq!(kept, budget.bytes, "every kept server stays funded");
+    pool.split(grant - kept, 7).unwrap().copies["api"]
+}
+
+/// The pool's copies take 3 GiB each, of half the memory the kept servers leave. A controller and
+/// two workers need 9 GiB of it.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_pool_gets_its_second_worker_when_the_kept_servers_say_what_they_use() {
+    assert_eq!(copies_beside_seven_kept_servers("memory: 1GiB\n"), 2);
+    assert_eq!(copies_beside_seven_kept_servers("memory: 768MiB\n"), 3);
 }

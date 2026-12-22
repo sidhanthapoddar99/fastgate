@@ -44,7 +44,7 @@ impl Run<'_> {
                 .inputs
                 .entry(name.clone())
                 .or_insert_with(|| Inputs::new(root, spec));
-            let proof = self.observe_resource(spec, &self.resources.inputs[name]);
+            let proof = self.observe_resource(name, spec, &self.resources.inputs[name]);
             self.resources.facts.insert(name.clone(), proof);
         }
     }
@@ -78,8 +78,12 @@ impl Run<'_> {
     ) -> Result<Vec<String>, String> {
         let until = super::snapshot::until();
         let mut paths = BTreeSet::new();
+        let vars = Bindings {
+            identity,
+            ..spec.bindings()
+        };
         for cmd in spec.commands() {
-            self.add_tools(cmd, env, identity, until, &mut paths)?;
+            self.add_tools(cmd, env, vars, until, &mut paths)?;
         }
         paths
             .into_iter()
@@ -95,17 +99,13 @@ impl Run<'_> {
         &self,
         cmd: &fastgate_workspace::config::keys::resource::ResourceCommand,
         env: &BTreeMap<String, String>,
-        identity: Option<&str>,
+        vars: Bindings<'_>,
         until: std::time::Instant,
         paths: &mut BTreeSet<PathBuf>,
     ) -> Result<(), String> {
         use fastgate_cache::declared;
         let root = &self.loaded.root;
         let mut launched = env.clone();
-        let vars = Bindings {
-            identity,
-            ..Default::default()
-        };
         // Per-instance data cannot choose a reusable toolchain. Only
         // shims require a fully known environment to resolve a version.
         let mut dynamic = false;
@@ -156,13 +156,8 @@ impl Run<'_> {
                 if grant.cancelled() {
                     return Err("identity requires an active worker".into());
                 }
-                let probe = command(
-                    root,
-                    cmd,
-                    &program(root, cmd, env, &Bindings::default())?,
-                    env,
-                    &Bindings::default(),
-                )?;
+                let vars = spec.bindings();
+                let probe = command(root, cmd, &program(root, cmd, env, &vars)?, env, &vars)?;
                 let check = grant.probe_check()?;
                 let capture =
                     fastgate_exec::process::capture::Session::under(None, |p| grant.scratch(p))
@@ -178,7 +173,12 @@ impl Run<'_> {
             .transpose()
     }
 
-    fn observe_resource(&self, spec: &ResourceDef, inputs: &Inputs) -> Result<Proof, String> {
+    fn observe_resource(
+        &self,
+        name: &str,
+        spec: &ResourceDef,
+        inputs: &Inputs,
+    ) -> Result<Proof, String> {
         if spec.cache.is_some() {
             return Err("cache: never".into());
         }
@@ -195,7 +195,7 @@ impl Run<'_> {
                 spec,
                 &Bindings {
                     identity: Some(value),
-                    ..Default::default()
+                    ..spec.bindings()
                 },
             );
             expanded.files(root)?
@@ -225,7 +225,7 @@ impl Run<'_> {
             std::env::consts::ARCH,
             spec,
             portable::settings(root, &env, &programs),
-            self.loaded.container_memory(),
+            self.loaded.resource_memory(name),
         );
         let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
         let digest = fastgate_base::hex::encode(

@@ -133,6 +133,18 @@ fn verify_worker_split(root: &Path) {
             .change_service("test/", 1, Some("test/intent"), None)
             .is_err()
     );
+    // Two large handles would pass a count of two. A large and a small one fit.
+    let size = |handle: &str| handle.rsplit('-').next()?.parse().ok();
+    let change = |old, new| lease.change_service_bytes("sized/", 2560, &size, old, new);
+    change(None, Some("sized/a-2048")).unwrap();
+    assert!(change(None, Some("sized/b-2048")).is_err());
+    assert!(change(None, Some("sized/unreadable")).is_err());
+    change(None, Some("sized/c-512")).unwrap();
+    assert!(change(None, Some("sized/d-1")).is_err());
+    change(Some("sized/a-2048"), None).unwrap();
+    change(None, Some("sized/b-2048")).unwrap();
+    change(Some("sized/b-2048"), None).unwrap();
+    change(Some("sized/c-512"), None).unwrap();
     assert!(store.abandoned_services().unwrap().is_empty());
     let services = store.registered_services().unwrap();
     assert!(

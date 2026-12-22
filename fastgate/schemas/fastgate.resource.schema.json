@@ -23,6 +23,11 @@
       "minimum": 1,
       "description": "Maximum live copies of one kept generation across all runs."
     },
+    "memory": {
+      "type": "string",
+      "description": "The most memory each copy, or the kept service, may use, such as `768MiB`. fastgate reserves\nthis much for it, in place of `container-memory` in the global config, and gives it to every\ncommand as `{memory}` and `FASTGATE_MEMORY`, in bytes. The commands must hold the service\nto it.",
+      "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
+    },
     "cache": {
       "$ref": "#/$defs/ResourceCache"
     },
@@ -176,7 +181,7 @@
       "required": [
         "run"
       ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     },
     "ResourceStart": {
       "type": "object",
@@ -204,7 +209,7 @@
       "required": [
         "run"
       ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     },
     "ResourceCache": {
       "type": "string",
