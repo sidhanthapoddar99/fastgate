@@ -80,7 +80,8 @@ fn warm_copy_places_are_atomic_across_runs() {
 fn warm_copy_capacity_is_whole_batches_within_one_run() {
     let (_dir, loaded, queue) = fixture("per-worker", 2, 5);
     let jobs = ["a", "b", "c"].map(job);
-    let mut session = RunServices::new(&loaded, jobs.clone().into_iter(), 6, false, None).unwrap();
+    let mut session =
+        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None).unwrap();
     assert_eq!(session.ready().len(), 2);
     session.claim(&loaded, &jobs[0]).unwrap();
     session.claim(&loaded, &jobs[1]).unwrap();
@@ -111,8 +112,14 @@ fn warm_copy_places_require_confirmed_worker_retirement() {
     let grant = crate::commands::resources::Grant::new(&loaded, &home, &project, None);
     for gone in [true, false] {
         let [a, b] = ["a", "b"].map(job);
-        let mut session =
-            RunServices::new(&loaded, [a.clone(), b.clone()].into_iter(), 4, false, None).unwrap();
+        let mut session = RunServices::new(
+            &loaded,
+            [a.clone(), b.clone()].into_iter(),
+            4 << 30,
+            false,
+            None,
+        )
+        .unwrap();
         session.claim(&loaded, &a).unwrap();
         assert!(!session.ready().contains(&b));
         let released = session.release(&grant, &a, gone);
@@ -138,7 +145,7 @@ fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
         let mut session = RunServices::new(
             &loaded,
             ["a", "b", "c"].map(job).into_iter(),
-            1,
+            1 << 30,
             false,
             None,
         )

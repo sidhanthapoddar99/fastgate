@@ -109,7 +109,7 @@ impl<'a> Intent<'a> {
     ) -> Result<Self, String> {
         let mut entry = grant
             .owner("command/1")?
-            .intent(name, loaded.container_memory());
+            .intent(name, loaded.resource_memory(name));
         if let Some(warm) = warm {
             entry.pin = Some(warm.pin.clone());
         }
@@ -246,6 +246,7 @@ pub fn recover_resource(
     capture: &Session,
     check: impl Fn(String) -> WorkCheck,
 ) -> Result<(), ResourceFault> {
+    // Whoever a killed service served is long done, so only the retirement counts here.
     if automatic
         && entry
             .stop
@@ -264,13 +265,15 @@ pub fn recover_resource(
     close(home, entry, journal, capture, Some(automatic), |key| {
         Ok(check(key))
     })
+    .map(drop)
 }
 
+/// Gives back `entry`, and says whether its service was killed for memory.
 pub(super) fn retire(
     grant: &dyn ResourceGrant,
     entry: &Entry,
     capture: &Session,
-) -> Result<(), ResourceFault> {
+) -> Result<Option<ResourceFault>, ResourceFault> {
     close(grant.home(), entry, grant, capture, None, |_| {
         grant.probe_check()
     })
@@ -283,7 +286,7 @@ pub(super) fn close(
     capture: &Session,
     recovery: Option<bool>,
     check: impl FnOnce(String) -> Result<WorkCheck, String>,
-) -> Result<(), ResourceFault> {
+) -> Result<Option<ResourceFault>, ResourceFault> {
     let stop = entry.stop.as_ref().ok_or("missing stop receipt")?;
     let path = path(home, entry);
     let key = entry.encode()?;
@@ -292,11 +295,13 @@ pub(super) fn close(
             .try_exists()
             .map_err(|_| "cannot inspect cleanup folder")?
     {
-        return Ok(journal.change(Some(&key), None)?);
+        journal.change(Some(&key), None)?;
+        return Ok(None);
     }
     let parent = Claimed::reopen_claim(&path, stop.folder)?;
     let _guard = lock(&parent)?;
     let mut current = key;
+    let mut killed = None;
     if let Phase::Ready { digest } = &stop.phase {
         let mut done = entry.clone();
         let retry = match &mut done.kept {
@@ -322,13 +327,21 @@ pub(super) fn close(
             .as_ref()
             .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
             .transpose()?;
-        if let Err(why) = execute(
+        let stopped = execute(
             &parent,
-            digest,
+            (&entry.name, digest),
             generation.as_ref(),
             capture,
             &*check(current.clone())?,
-        ) {
+        );
+        let why = match stopped {
+            Ok(kill) => {
+                killed = kill;
+                None
+            }
+            Err(why) => Some(why),
+        };
+        if let Some(why) = why {
             // A killed collector leaves a scope to drain, not a completed
             // attempt. Only a reported failure consumes the automatic retry.
             if let Some(kept) = done.kept.as_mut() {
@@ -373,16 +386,19 @@ pub(super) fn close(
     }
     erase::claimed(parent.path(), stop.folder)
         .map_err(|_| "cannot clear private resource files without crossing a mount")?;
-    Ok(journal.change(Some(&current), None)?)
+    journal.change(Some(&current), None)?;
+    Ok(killed)
 }
 
+/// Runs the pinned commands of `name`. A service that was killed for memory is given back all the
+/// same, and the fault for those it served is the answer.
 fn execute(
     parent: &Claimed,
-    expected: &str,
+    (name, expected): (&str, &str),
     generation: Option<&Claimed>,
     capture: &Session,
     check: fastgate_exec::process::capture::WorkCheck<'_>,
-) -> Result<(), ResourceFault> {
+) -> Result<Option<ResourceFault>, ResourceFault> {
     let bytes = parent
         .read_bounded(RECORD, MAX)?
         .ok_or("missing private stop plan")?;
@@ -391,7 +407,7 @@ fn execute(
     }
     let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
     let until = Instant::now() + Duration::from_secs(60);
-    let (mut failed, mut said) = (false, Vec::new());
+    let (mut failed, mut said, mut killed) = (false, Vec::new(), None);
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
     for cmd in plan.commands(parent, &copy, generation) {
         let cmd = match cmd {
@@ -413,6 +429,8 @@ fn execute(
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             failed = true;
             said.extend(output.last(&fault::secrets(&cmd)));
+        } else if killed.is_none() && !output.is_empty() {
+            killed = fault::kill(name, &cmd, output.last(&fault::secrets(&cmd))).err();
         }
     }
     if failed {
@@ -420,7 +438,7 @@ fn execute(
         let why = "resource stop failed. Check ownership and retry with fastgate resources gc";
         return Err(ResourceFault::new(why, said));
     }
-    Ok(())
+    Ok(killed)
 }
 
 #[cfg(all(test, target_os = "linux"))]

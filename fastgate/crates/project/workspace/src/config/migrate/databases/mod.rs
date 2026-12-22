@@ -25,6 +25,8 @@ pub(super) const HELPER_PATH: &str = ".fastgate/resources/scripts/postgres.sh";
 const SINCE: &str = "0.5.0";
 /// The first release that starts as many copies of a batch as the machine has room for.
 const RANGES_SINCE: &str = "0.5.1";
+/// The first release that reads the `memory` of a resource file.
+const MEMORY_SINCE: &str = "0.5.2";
 
 /// What the converter asks about the project around the files.
 pub(super) struct Project<'a> {
@@ -66,7 +68,9 @@ pub(super) fn convert(files: &[Old], project: &Project<'_>) -> Result<Vec<New>, 
         return Ok(Vec::new());
     }
     let main = docs.iter_mut().find(|(file, _)| file.role == Role::Main);
-    let since = if pools.is_empty() {
+    let since = if recipe::own_memory(project.db)?.is_some() {
+        MEMORY_SINCE
+    } else if pools.is_empty() {
         SINCE
     } else {
         RANGES_SINCE

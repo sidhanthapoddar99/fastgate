@@ -2,6 +2,7 @@
 
 use super::HELPER_PATH;
 use super::definition::Definition;
+use crate::config::build::database::docker_size;
 use crate::config::keys::database::{DbSection, HookDef, HookExpansion};
 use fastgate_base::hook_args::HookArgs;
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ pub(super) struct Recipe {
     pub above: Vec<String>,
     pub inputs: (Vec<String>, Vec<String>),
     pub identity: Step,
+    /// What the resource may use, where the machine set it.
+    pub memory: Option<String>,
     pub prepare: Vec<Step>,
     pub release: Vec<Step>,
     /// How many copies there may be, with the comments above it.
@@ -83,7 +86,7 @@ pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Rec
             db.name
         ));
     }
-    let mut recipe = base(db)?;
+    let mut recipe = base(db, machine)?;
     recipe.prepare = built(db, machine)?;
     recipe.release = vec![verb(&["release"])];
     let comments = db.comments(&["connections-per-case"]);
@@ -121,7 +124,7 @@ pub(super) fn pool(
     workers: u32,
     variable: &str,
 ) -> Result<Recipe, String> {
-    let mut recipe = base(db)?;
+    let mut recipe = base(db, machine)?;
     if let Some(why) = db.values.worker_error(variable) {
         return Err(format!("`database.{}` {why}", db.name));
     }
@@ -143,7 +146,26 @@ pub(super) fn pool(
     Ok(recipe)
 }
 
-fn base(db: &Definition) -> Result<Recipe, String> {
+/// The limit that the machine set for its servers, in the form of a resource's `memory`. None where
+/// it kept the default, which the helper keeps too.
+pub(super) fn own_memory(machine: Option<&DbSection>) -> Result<Option<String>, String> {
+    let default = DbSection::default().memory;
+    let Some(own) = machine
+        .map(|own| &own.memory)
+        .filter(|own| **own != default)
+    else {
+        return Ok(None);
+    };
+    let (count, unit) = docker_size(own).map_err(|why| format!("`db.memory`: {why}"))?;
+    Ok(Some(match unit {
+        'g' => format!("{count}GiB"),
+        'm' => format!("{count}MiB"),
+        'k' => format!("{count}KiB"),
+        _ => format!("{}KiB", count.div_ceil(1024)),
+    }))
+}
+
+fn base(db: &Definition, machine: Option<&DbSection>) -> Result<Recipe, String> {
     let values = &db.values;
     let at = format!("`database.{}`", db.name);
     if values.shards.value != 1 {
@@ -175,6 +197,7 @@ fn base(db: &Definition) -> Result<Recipe, String> {
                 .collect(),
             env: Vec::new(),
         },
+        memory: own_memory(machine)?,
         ..Recipe::default()
     })
 }
@@ -196,18 +219,19 @@ fn built(db: &Definition, machine: Option<&DbSection>) -> Result<Vec<Step>, Stri
         server.run.extend(["-c".to_owned(), setting.clone()]);
     }
     server.above = db.comments(&["settings", "initdb-args", "schemas", "shards"]);
-    let memory = machine.map_or_else(|| DbSection::default().memory, |own| own.memory.clone());
-    server.above.extend([
-        format!("# This server may use {memory} of memory. The queue holds `container-memory` of the global"),
-        "# config for it, 1GiB when unset: set that to as much, or a lower MEMORY in this step.".into(),
-    ]);
+    if own_memory(machine)?.is_none() {
+        let memory = DbSection::default().memory;
+        server.above.extend([
+            format!("# This server may use {memory} of memory. The queue holds `container-memory` of the global"),
+            "# config for it, 1GiB when unset. Set `memory` in this file, and both are that size.".into(),
+        ]);
+    }
     let mut env = vec![("SCHEMAS".to_owned(), values.schemas.value.join(" "))];
     if !values.initdb_args.is_empty() {
         env.push(("INITDB".into(), values.initdb_args.join(" ")));
     }
     if let Some(machine) = machine.filter(|own| **own != DbSection::default()) {
         server.above.push("# These limits come from [db] in the global config of the machine that converted this file.".into());
-        env.push(("MEMORY".into(), machine.memory.clone()));
         env.push(("DATA".into(), machine.tmpfs.clone()));
         env.push(("IDLE".into(), (machine.idle_stop_minutes * 60).to_string()));
     }

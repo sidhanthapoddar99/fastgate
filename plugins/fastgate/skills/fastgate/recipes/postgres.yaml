@@ -9,6 +9,10 @@ inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
 identity:
   run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
 
+# What the server may use and what the queue reserves for it, its data folder in memory included.
+# From fastgate 0.5.2. A server that needs more is killed, and the run then names this key.
+memory: 1GiB
+
 # Once for each set of inputs. DATABASE_URL reaches the steps after the server's.
 prepare:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}", -c, max_connections=200]

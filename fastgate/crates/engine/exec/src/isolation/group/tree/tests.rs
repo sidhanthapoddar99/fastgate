@@ -58,6 +58,31 @@ mod stat_tests {
         let procs = BTreeMap::from([(2, proc(1)), (3, proc(2)), (4, proc(3)), (9, proc(8))]);
         assert_eq!(descendants(1, &procs), BTreeSet::from([2, 3, 4]));
     }
+
+    /// A chain of 2,000 below process 1. The table is read and indexed, and then time runs out
+    /// ten steps into the walk.
+    #[test]
+    fn a_look_whose_time_runs_out_while_it_walks_the_tree_is_not_whole() {
+        const CHAIN: u32 = 2_000;
+        let scan = Scan {
+            own: 1,
+            procs: (2..CHAIN + 2).map(|pid| (pid, proc(pid - 1))).collect(),
+            errors: Vec::new(),
+        };
+        let asked = std::cell::Cell::new(0);
+        let after = |limit: u32| {
+            asked.set(0);
+            Look::at(&scan, || {
+                asked.set(asked.get() + 1);
+                asked.get() > limit
+            })
+        };
+        let cut = after(CHAIN + 10);
+        assert_eq!((cut.live.len(), cut.whole), (10, false));
+        let whole = after(u32::MAX);
+        assert_eq!((whole.live.len(), whole.whole), (CHAIN as usize, true));
+        assert_eq!(asked.get(), 2 * CHAIN, "each process is visited twice");
+    }
 }
 
 #[cfg(test)]

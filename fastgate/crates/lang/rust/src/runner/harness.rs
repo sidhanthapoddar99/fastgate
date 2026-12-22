@@ -423,6 +423,7 @@ impl Case {
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
         let output = ctx.run_native(
             &self.name,
+            super::clock::real(deadline),
             NativeCase {
                 cwd: &self.binary.cwd,
                 folder: &folder,

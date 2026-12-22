@@ -4,7 +4,7 @@
 pub mod amount;
 pub mod check;
 pub(in crate::config) mod checks;
-mod database;
+pub(in crate::config) mod database;
 pub mod duration;
 pub mod gate;
 pub mod graph;

@@ -1,24 +1,44 @@
-//! A run reserves service slots only for a complete order. A started
+//! A run reserves service memory only for a complete order. A started
 //! service stays charged through its last remaining consumer.
 mod search;
+use fastgate_base::format;
 use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Services by name, each with the bytes it is charged.
+pub type Sizes = BTreeMap<String, u64>;
+
+/// The bytes of all of `services`.
+fn sum(services: &Sizes) -> u64 {
+    services
+        .values()
+        .fold(0, |sum, bytes| sum.saturating_add(*bytes))
+}
+
 #[derive(Clone, Default)]
 pub struct Claim {
-    pub shared: BTreeSet<String>,
-    pub private: usize,
+    pub shared: Sizes,
+    /// The bytes of all its private copies.
+    pub private: u64,
     /// One fixed allocation per prepared service for the entire lease.
-    pub warm: BTreeSet<String>,
+    pub warm: Sizes,
     /// Places required by this job and capacity of each named service.
     pub limited: BTreeMap<String, (u32, u32)>,
 }
 
+impl Claim {
+    fn bytes(&self) -> u64 {
+        sum(&self.shared).saturating_add(self.private)
+    }
+}
+
 pub struct Order {
     pub jobs: Vec<JobId>,
-    pub slots: usize,
-    pub parallel: usize,
-    warm: BTreeSet<String>,
+    /// The bytes this order needs to finish.
+    pub needed: u64,
+    /// The bytes every claim needs at once.
+    pub parallel: u64,
+    warm: Sizes,
     peak: Vec<String>,
     alternatives: Requests,
 }
@@ -28,7 +48,7 @@ type Requests = Vec<(JobId, Claim)>;
 fn clients(jobs: &Requests) -> BTreeMap<String, usize> {
     let mut count = BTreeMap::new();
     for (_, claim) in jobs {
-        for name in &claim.shared {
+        for name in claim.shared.keys() {
             *count.entry(name.clone()).or_insert(0) += 1;
         }
     }
@@ -39,19 +59,19 @@ impl Order {
     pub fn plan(mut pending: Requests, fixed: bool) -> Result<Self, String> {
         // Reserve the kept services up front. Their copies occupy places,
         // but use only memory already paid for by the service or runner.
-        let mut warm = BTreeSet::new();
+        let mut warm = Sizes::new();
         for (_, claim) in &mut pending {
-            claim.shared.retain(|name| !claim.warm.contains(name));
+            claim
+                .shared
+                .retain(|name, _| !claim.warm.contains_key(name));
             warm.append(&mut claim.warm);
         }
         let mut order = Self::ordinary(pending, fixed)?;
-        order.parallel = order
-            .parallel
-            .checked_add(warm.len())
-            .ok_or("resource count overflow")?;
-        order.slots += warm.len();
+        let kept = sum(&warm);
+        order.parallel = order.parallel.checked_add(kept).ok_or(OVERFLOW)?;
+        order.needed = order.needed.checked_add(kept).ok_or(OVERFLOW)?;
         if order.peak.is_empty() {
-            order.peak.extend(warm.iter().cloned());
+            order.peak.extend(warm.keys().cloned());
         }
         order.warm = warm;
         Ok(order)
@@ -59,35 +79,36 @@ impl Order {
 
     fn ordinary(mut pending: Requests, fixed: bool) -> Result<Self, String> {
         let left = clients(&pending);
-        let parallel = pending
+        let shared: Sizes = pending
             .iter()
-            .try_fold(left.len(), |sum, (_, claim)| sum.checked_add(claim.private))
-            .ok_or("resource count overflow")?;
+            .flat_map(|(_, claim)| claim.shared.clone())
+            .collect();
+        let parallel = shared
+            .values()
+            .chain(pending.iter().map(|(_, claim)| &claim.private))
+            .try_fold(0u64, |sum, bytes| sum.checked_add(*bytes))
+            .ok_or(OVERFLOW)?;
         if fixed {
             return Ok(Self::witness(pending, left, parallel, true));
         }
-        let lower = pending
-            .iter()
-            .map(|(_, c)| c.shared.len() + c.private)
-            .max()
-            .unwrap_or_default();
+        let lower = largest(&pending).unwrap_or_default();
         let direct = Self::witness(pending.clone(), left.clone(), parallel, false);
-        if direct.slots == lower {
+        if direct.needed == lower {
             return Ok(direct);
         }
         // A client joining two services can pin both before a client
         // needing private space runs. Try an end of the group first.
         pending.sort_by_cached_key(|(_, claim)| {
-            let pinned = claim.shared.iter().filter(|name| left[*name] > 1).count();
+            let pinned = claim.shared.keys().filter(|name| left[*name] > 1).count();
             (pinned, std::cmp::Reverse(claim.private))
         });
         let edge = Self::witness(pending.clone(), left, parallel, false);
-        let mut best = if edge.slots < direct.slots {
+        let mut best = if edge.needed < direct.needed {
             edge
         } else {
             direct
         };
-        if best.slots > lower {
+        if best.needed > lower {
             best.alternatives = pending;
         }
         Ok(best)
@@ -96,38 +117,41 @@ impl Order {
     fn witness(
         mut pending: Requests,
         mut left: BTreeMap<String, usize>,
-        parallel: usize,
+        parallel: u64,
         fixed: bool,
     ) -> Self {
         let mut live = BTreeMap::<String, String>::new();
+        let mut held = Sizes::new();
         let mut result = Self {
             jobs: Vec::new(),
-            slots: 0,
+            needed: 0,
             parallel,
             peak: Vec::new(),
             alternatives: Vec::new(),
-            warm: BTreeSet::new(),
+            warm: Sizes::new(),
         };
         pending.reverse();
         while !pending.is_empty() {
             let (id, claim) = next(&mut pending, &live, fixed);
-            for name in &claim.shared {
+            held.extend(claim.shared.clone());
+            for name in claim.shared.keys() {
                 live.entry(name.clone())
                     .or_insert_with(|| id.run_name().to_owned());
             }
-            let required = live.len() + claim.private;
-            if required > result.slots {
-                result.slots = required;
+            let required = sum(&held).saturating_add(claim.private);
+            if required > result.needed {
+                result.needed = required;
                 result.peak = live.values().cloned().collect();
                 result.peak.push(id.run_name().to_owned());
                 result.peak.sort_unstable();
                 result.peak.dedup();
             }
-            for name in &claim.shared {
+            for name in claim.shared.keys() {
                 let count = left.get_mut(name).expect("counted consumer");
                 *count -= 1;
                 if *count == 0 {
                     live.remove(name);
+                    held.remove(name);
                 }
             }
             result.jobs.push(id);
@@ -137,46 +161,50 @@ impl Order {
 
     /// A greedy witness is an upper bound. A hard admission floor must
     /// also allow a smaller order when the bounded search can prove it.
-    pub fn minimum(&self) -> usize {
-        let Some(lower) = self
-            .alternatives
-            .iter()
-            .map(|(_, c)| c.shared.len() + c.private)
-            .max()
-        else {
-            return self.slots;
+    /// Every size here is a multiple of `step`.
+    pub fn minimum(&self, step: u64) -> u64 {
+        let Some(lower) = largest(&self.alternatives) else {
+            return self.needed;
         };
-        let (mut lo, mut hi) = (lower + self.warm.len(), self.slots);
+        let (mut lo, mut hi) = (sum(&self.warm) + lower, self.needed);
         while lo < hi {
-            let mid = lo + (hi - lo) / 2;
+            let mid = lo + (hi - lo) / step / 2 * step;
             if self.check(mid).is_ok() {
                 hi = mid;
             } else {
-                lo = mid + 1;
+                lo = mid + step;
             }
         }
         hi
     }
 
-    pub fn check(&self, limit: usize) -> Result<(), String> {
+    pub fn check(&self, limit: u64) -> Result<(), String> {
         self.fit(limit).map(drop)
     }
 
-    fn fit(&self, limit: usize) -> Result<Option<Vec<JobId>>, String> {
-        if self.slots <= limit {
+    fn fit(&self, limit: u64) -> Result<Option<Vec<JobId>>, String> {
+        if self.needed <= limit {
             return Ok(None);
         }
-        if let Some(room) = limit.checked_sub(self.warm.len())
+        if let Some(room) = limit.checked_sub(sum(&self.warm))
             && let Some(jobs) = search::fitting(&self.alternatives, room)?
         {
             return Ok(Some(jobs));
         }
         Err(format!(
-            "the order for {} needs {} resource slots to finish, but the grant has {limit}",
+            "the order for {} needs {} of container memory to finish, but the grant has {}",
             self.peak.join(", "),
-            self.slots
+            format::bytes(self.needed),
+            format::bytes(limit)
         ))
     }
+}
+
+const OVERFLOW: &str = "container memory exceeds the supported range";
+
+/// The most bytes one of `jobs` needs by itself.
+fn largest(jobs: &Requests) -> Option<u64> {
+    jobs.iter().map(|(_, claim)| claim.bytes()).max()
 }
 
 /// Preserve an imposed order. Otherwise prefer clients of live services
@@ -190,7 +218,7 @@ fn next(pending: &mut Requests, live: &BTreeMap<String, String>, fixed: bool) ->
             .min_by_key(|(_, (_, claim))| {
                 let held = claim
                     .shared
-                    .iter()
+                    .keys()
                     .filter(|n| live.contains_key(*n))
                     .count();
                 (
@@ -214,13 +242,13 @@ pub struct Claims {
     pending: BTreeMap<JobId, Claim>,
     active: BTreeSet<JobId>,
     left: BTreeMap<String, usize>,
-    live: BTreeSet<String>,
-    warm: BTreeSet<String>,
-    limit: usize,
+    live: Sizes,
+    warm: Sizes,
+    limit: u64,
 }
 
 impl Claims {
-    pub fn new(jobs: Requests, limit: usize, fixed: bool) -> Result<Self, String> {
+    pub fn new(jobs: Requests, limit: u64, fixed: bool) -> Result<Self, String> {
         let order = Order::plan(jobs.clone(), fixed)?;
         let jobs_order = order.fit(limit)?.unwrap_or(order.jobs);
         Ok(Self {
@@ -229,7 +257,7 @@ impl Claims {
             left: clients(&jobs),
             pending: jobs.into_iter().collect(),
             active: BTreeSet::new(),
-            live: BTreeSet::new(),
+            live: Sizes::new(),
             limit,
         })
     }
@@ -238,8 +266,9 @@ impl Claims {
         self.pending.contains_key(id)
     }
     pub fn ready(&self) -> Vec<JobId> {
-        let mut live = self.live.union(&self.warm).collect::<BTreeSet<_>>();
-        let mut private: usize = self.active.iter().map(|id| self.pending[id].private).sum();
+        let mut live = self.live.clone();
+        live.extend(self.warm.clone());
+        let mut private: u64 = self.active.iter().map(|id| self.pending[id].private).sum();
         let mut jobs = Vec::new();
         let mut batches = BTreeMap::<&str, u32>::new();
         for id in &self.active {
@@ -265,9 +294,9 @@ impl Claims {
             for (name, (needed, _)) in &claim.limited {
                 *batches.entry(name).or_default() += needed;
             }
-            live.extend(&claim.shared);
-            private += claim.private;
-            if live.len() + private > self.limit {
+            live.extend(claim.shared.clone());
+            private = private.saturating_add(claim.private);
+            if sum(&live).saturating_add(private) > self.limit {
                 break;
             }
             jobs.push(id.clone());
@@ -280,7 +309,7 @@ impl Claims {
             return Err("resource grant cannot admit this job".into());
         }
         self.active.insert(id.clone());
-        self.live.extend(self.pending[id].shared.iter().cloned());
+        self.live.extend(self.pending[id].shared.clone());
         Ok(())
     }
 
@@ -290,10 +319,10 @@ impl Claims {
         };
         self.active.remove(id);
         let mut retired = Vec::new();
-        for name in claim.shared {
+        for name in claim.shared.into_keys() {
             let left = self.left.get_mut(&name).expect("registered claim");
             *left -= 1;
-            if *left == 0 && self.live.remove(&name) {
+            if *left == 0 && self.live.remove(&name).is_some() {
                 retired.push(name);
             }
         }
@@ -338,15 +367,18 @@ pub fn requests(
         let mut claim = Claim::default();
         for name in names {
             let spec = &loaded.project.resource[name].value;
+            let bytes = loaded.resource_memory(name);
             if spec.release.is_some() {
-                claim.warm.insert(name.clone());
+                claim.warm.insert(name.clone(), bytes);
             }
             if spec.share == Share::Run {
-                claim.shared.insert(name.clone());
+                claim.shared.insert(name.clone(), bytes);
             } else if let Some(count) = places.or_else(|| spec.fixed_copies()) {
-                // The queue reserves a ranged pool apart from fixed service slots.
+                // The queue reserves a ranged pool apart from the fixed services.
                 if spec.release.is_none() {
-                    claim.private += count as usize;
+                    claim.private = bytes
+                        .saturating_mul(count.into())
+                        .saturating_add(claim.private);
                 } else if let Some(max) = &spec.max_copies {
                     claim.limited.insert(name.clone(), (count, max.value.get()));
                 }

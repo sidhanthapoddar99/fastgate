@@ -966,7 +966,7 @@ reads = ["api/input"]
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last (from 0.4.4). Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
-| `[resources]` (global config only) | `container-memory`, the memory each resource reserves (`18_resources.md` § Memory) |
+| `[resources]` (global config only) | `container-memory`, the memory reserved for each resource whose file sets no `memory` (`18_resources.md` § Memory) |
 | `[db]` (global config only) | the size of the machine's test database servers (§ A fresh database for each case) |
 
 ```toml

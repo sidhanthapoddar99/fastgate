@@ -6,6 +6,7 @@ use crate::session::{
     target::{In, Leaf, Outcome},
 };
 use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
+use fastgate_exec::isolation::{KILLED_FOR_MEMORY, killed_for_memory};
 use fastgate_exec::process::capture::Sink;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -85,6 +86,11 @@ impl ResourceFault {
             .map_or(Ok(()), |first| Err(first.then(faults)))
     }
 
+    /// Whether it says that the service was killed for memory.
+    pub(super) fn is_kill(&self) -> bool {
+        killed_for_memory(&self.why)
+    }
+
     pub(super) fn within(mut self, wrap: impl FnOnce(&str) -> String) -> Self {
         self.why = wrap(&self.why);
         self
@@ -128,6 +134,30 @@ pub(super) fn secrets(command: &Command) -> Redactor {
     Redactor::from_process_and(given).with_arguments(&args)
 }
 
+/// Why the resource `name` no longer serves after a kill for memory, and the key to change. The
+/// memory that `command` was given is what the resource's file sets.
+pub(super) fn killed(name: &str, command: &Command) -> String {
+    let set = command
+        .get_envs()
+        .find(|(name, _)| *name == "FASTGATE_MEMORY")
+        .and_then(|(_, value)| value?.to_str()?.parse().ok())
+        .map(fastgate_base::format::bytes);
+    let key = match set {
+        Some(size) => format!("Its file sets `memory` to {size}, so raise it"),
+        None => "Set `memory` in its file to what the service needs".to_owned(),
+    };
+    format!("resource `{name}` was {KILLED_FOR_MEMORY}. {key}")
+}
+
+/// The fault for a kill that `said`, what `command` printed, reports. fastgate sees no kill in a
+/// service that runs outside its own processes, so the command says it.
+pub(super) fn kill(name: &str, command: &Command, said: Vec<String>) -> Result<Vec<String>> {
+    if said.iter().any(|line| killed_for_memory(line)) {
+        return Err(ResourceFault::new(killed(name, command), said));
+    }
+    Ok(said)
+}
+
 /// The output of a command that ends before its test starts, in a file without a name. A file never
 /// makes the command wait, or notice that nobody reads it, even from a process that outlives it.
 pub(super) struct Output(File);
@@ -140,6 +170,11 @@ impl Output {
         };
         let (kept, file) = open().map_err(|_| "cannot keep a resource command's output")?;
         Ok((Self(kept), Sink::Both(file)))
+    }
+
+    /// Whether the command printed nothing, which costs no read.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.metadata().is_ok_and(|file| file.len() == 0)
     }
 
     pub(super) fn last(mut self, hide: &Redactor) -> Vec<String> {
@@ -270,15 +305,24 @@ pub(super) fn append(log: &Path, lines: &str) -> std::io::Result<()> {
     file.write_all(lines.as_bytes())
 }
 
+/// Adds `kills` to `faults`, each once: every case of a target meets the same dead server.
+pub(super) fn add_kills(faults: &mut Vec<ResourceFault>, kills: Vec<ResourceFault>) {
+    for kill in kills {
+        if !faults.iter().any(|known| known.why.contains(&kill.why)) {
+            faults.push(kill);
+        }
+    }
+}
+
 impl super::Workers {
     pub(in crate::session) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         let mut faults = std::mem::take(&mut fastgate_base::sync::lock(&self.retirement).startup);
-        let retirement =
-            self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
-        if !retirement.is_empty() {
+        let ended = self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
+        if !ended.faults.is_empty() {
             leaf.retired = false;
         }
-        faults.extend(retirement);
+        faults.extend(ended.faults);
+        add_kills(&mut faults, ended.kills);
         // Show the setup cause before the runner's missing-case report.
         for (index, why) in faults.into_iter().enumerate() {
             let (mut error, lines) = diagnostic(req, t, why);

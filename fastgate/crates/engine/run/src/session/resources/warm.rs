@@ -57,7 +57,7 @@ pub(super) fn acquire<'a>(
     if !fastgate_base::fs::erase::CLAIMED_TREE {
         return Err("warm resources need mount-safe cleanup".into());
     }
-    let cost = loaded.container_memory();
+    let cost = loaded.resource_memory(name);
     let interrupted = || {
         grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
@@ -155,6 +155,7 @@ struct Setup<'a> {
 impl Setup<'_> {
     fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
         Worker {
+            name: self.name,
             published: &workers.published,
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
@@ -227,6 +228,7 @@ impl Setup<'_> {
                 return Err("prepared service release failed. Verify ownership and run fastgate resources gc".into());
             }
             let mut retiring = kept.clone();
+            let mut dead = None;
             if let Some(proof) = kept.kept.as_ref().and_then(|v| v.proof.as_ref())
                 && matches!(stop.phase, Phase::Ready { .. })
                 && stop.cleanup_scope.is_none()
@@ -239,11 +241,12 @@ impl Setup<'_> {
                 let (identity, current) = self.evidence(&worker, self.verified)?;
                 let scope = worker.capture.recovery_scope()?;
                 retiring = self.guard.drain(Some(scope.clone()))?;
-                if &current == proof
-                    && worker
-                        .generation_steps(kept, &self.spec.ready, identity.as_deref())
-                        .is_ok()
-                {
+                let unready = (&current == proof).then(|| {
+                    worker
+                        .generation_steps(self.spec, kept, &self.spec.ready, identity.as_deref())
+                        .err()
+                });
+                if let Some(None) = unready {
                     let shared = self.handoff(&worker, identity.as_deref())?;
                     if self.evidence(&worker, None)? != (identity.clone(), current) {
                         return Err("prepared service changed during readiness".into());
@@ -257,11 +260,21 @@ impl Setup<'_> {
                     return Err("prepared service probe retirement unconfirmed".into());
                 }
                 worker.remaining()?;
+                dead = unready.flatten();
             }
+            let kill = dead.take_if(|why| why.is_kill());
             if self.guard.pinned()? {
+                // Its other borrowers give it back. A new server would meet the same limit.
+                if let Some(kill) = kill {
+                    return Err(kill);
+                }
                 return Ok(None);
             }
-            self.release(&retiring, workers)?;
+            let released = self.release(&retiring, workers)?;
+            // The inputs are the same, so a new server would meet the same limit.
+            if let Some(kill) = kill.or(released.filter(|_| dead.is_some())) {
+                return Err(kill);
+            }
             // A replacement has a new folder and publications of its own.
             workers.generations.clear();
             workers.published.take();
@@ -301,7 +314,7 @@ impl Setup<'_> {
         let mut entry = self
             .guard
             .owner()
-            .intent(self.name, self.loaded.container_memory());
+            .intent(self.name, self.loaded.resource_memory(self.name));
         entry.kept = Some(Prepared {
             port: worker::port()?,
             proof: None,
@@ -312,13 +325,18 @@ impl Setup<'_> {
         let worker = self.worker(workers, &dir);
         let (identity, key) = self.evidence(&worker, self.verified)?;
         let building = intent.entry.clone();
-        let vars = bindings(&building, &dir, identity.as_deref())?;
+        let vars = bindings(self.spec, &building, &dir, identity.as_deref())?;
         let env = environment();
         let recorded =
             intent.register(Some(worker.capture.recovery_scope()?), &dir, &env, &vars)?;
         let result = (|| {
-            worker.generation_steps(&recorded, &self.spec.prepare, identity.as_deref())?;
-            worker.generation_steps(&recorded, &self.spec.ready, identity.as_deref())?;
+            worker.generation_steps(
+                self.spec,
+                &recorded,
+                &self.spec.prepare,
+                identity.as_deref(),
+            )?;
+            worker.generation_steps(self.spec, &recorded, &self.spec.ready, identity.as_deref())?;
             let shared = self.handoff(&worker, identity.as_deref())?;
             if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
                 return Err("prepared service changed during setup".into());
@@ -331,8 +349,8 @@ impl Setup<'_> {
                 if !worker.interrupted()
                     && !worker.uncertain.load(std::sync::atomic::Ordering::Acquire)
                 {
-                    let released = self.release(&recorded, workers).err();
-                    return Err(why.then(released));
+                    let released = self.release(&recorded, workers);
+                    return Err(why.then(released.unwrap_or_else(Some)));
                 }
                 return Err(why);
             }
@@ -349,7 +367,11 @@ impl Setup<'_> {
         Ok((ready, identity, shared))
     }
 
-    fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), ResourceFault> {
+    fn release(
+        &self,
+        entry: &Entry,
+        workers: &Workers,
+    ) -> Result<Option<ResourceFault>, ResourceFault> {
         let cancelled = || {
             self.grant.cancelled()
                 || self
@@ -371,6 +393,7 @@ impl Setup<'_> {
 }
 
 fn bindings<'a>(
+    spec: &ResourceDef,
     entry: &'a Entry,
     dir: &'a Claimed,
     identity: Option<&'a str>,
@@ -386,12 +409,14 @@ fn bindings<'a>(
         port: Some(&service.port),
         identity,
         output: None,
+        memory: spec.memory(),
     })
 }
 
 impl Worker<'_> {
     fn generation_steps(
         &self,
+        spec: &ResourceDef,
         entry: &Entry,
         steps: &[ResourceCommand],
         identity: Option<&str>,
@@ -399,7 +424,7 @@ impl Worker<'_> {
         let mut env = environment();
         let mut bound = BTreeMap::new();
         let check = self.grant.probe_check()?;
-        let vars = bindings(entry, self.dir, identity)?;
+        let vars = bindings(spec, entry, self.dir, identity)?;
         for cmd in steps {
             let name = format!("{}{}", worker::OUTPUT, fastgate_base::RunId::generate());
             let output = self.dir.path().join(&name);

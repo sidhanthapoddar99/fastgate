@@ -36,7 +36,7 @@ impl Serial {
         let services = RunServices::new(
             loaded,
             graph.nodes().cloned(),
-            grant.slots(),
+            grant.memory(),
             true,
             req.filter,
         )

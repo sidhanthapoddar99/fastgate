@@ -73,13 +73,15 @@ pub(super) fn pools(
     for name in selected(loaded, selection, filter) {
         let run = &loaded.config.runs[name];
         let kind = &run.kind;
-        if let Some((min, max)) = loaded.copy_range(run) {
+        if let Some((min, max)) = loaded.copy_range(run)
+            && let Some(cost) = loaded.pool_memory(run)
+        {
             let cap = kind.thread_cap().map_or(max, |t| t.get().saturating_add(1));
             groups.push(Pool {
                 target: Some(name.into()),
                 min,
                 max: max.min(cap),
-                cost: loaded.container_memory(),
+                cost,
             });
         } else if matches!(
             kind.suite().map(|s| &s.tool),
