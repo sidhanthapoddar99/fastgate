@@ -51,9 +51,10 @@ pub(crate) fn command(
     let search = fastgate_base::search_path::own(root);
     let search = search.map_err(|why| Failed::Start(why.into()))?;
     // The start gets the file itself, because a system's own search for a bare name may use
-    // fastgate's `PATH` or folder. A name found nowhere stays, so the start says so.
-    let found = (search.as_deref()).and_then(|search| which(cwd, search, program));
-    let mut command = Command::new(found.unwrap_or_else(|| program.into()));
+    // fastgate's `PATH` or folder.
+    let found = which(cwd, search.as_deref().unwrap_or_default(), program);
+    let found = found.ok_or_else(|| Failed::Start(format!("`{program}` is not on `PATH`")))?;
+    let mut command = Command::new(found);
     command.args(args).current_dir(cwd);
     for name in crate::tools::removed_env() {
         command.env_remove(name);
@@ -117,7 +118,11 @@ mod tests {
         std::fs::create_dir(root.path().join("bin")).expect("a folder");
         std::os::unix::fs::symlink(&sh, root.path().join("bin/sh")).expect("a program");
         assert_eq!(started("bin/sh"), root.path().join("bin/sh"));
-        assert_eq!(started("no-such-tool"), Path::new("no-such-tool"));
+        let none = command(&["no-such-tool".into()], (root.path(), root.path()), |_| {});
+        assert!(
+            matches!(none, Err(Failed::Start(_))),
+            "no other search may find one"
+        );
     }
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {

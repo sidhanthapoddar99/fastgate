@@ -2,7 +2,7 @@
 
 mod executable;
 
-use super::{Ctx, Watch, invoke};
+use super::{Bound, Ctx, Watch, invoke};
 use crate::inputs::receipt::{FileReceipt, failed_at};
 use crate::inputs::{Roots, config_pins::ConfigPins};
 use crate::language::{self, Toolchain};
@@ -67,6 +67,13 @@ impl Inputs {
             invoke::unreadable(unit, &why)
         })?;
         Ok(Self { entries, receipt })
+    }
+
+    pub(super) fn bound(&self) -> Bound<'_> {
+        Bound {
+            launcher: self.entries.launcher.as_deref(),
+            tool: &self.entries.tool,
+        }
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {

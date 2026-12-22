@@ -43,6 +43,13 @@ pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::{ReportBudget, ReportLimits};
 
+/// The launcher and the tool of one launch, by the files they were found at.
+#[derive(Clone, Copy)]
+pub struct Bound<'a> {
+    pub launcher: Option<&'a Path>,
+    pub tool: &'a Path,
+}
+
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
@@ -57,6 +64,8 @@ pub struct Control<'a> {
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,
+    /// The files that every call of the running unit's tool starts, found once with its inputs.
+    pub bound: Option<Bound<'a>>,
     /// The invoking command's pre-launch evidence, held through publication.
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Native-only files discovered after the command baseline, held through publication.
@@ -180,6 +189,7 @@ fn checked(
         let guarded = Ctx {
             control: Control {
                 before_child: Some(&check),
+                bound: Some(launch.bound()),
                 ..ctx.control
             },
             ..*ctx

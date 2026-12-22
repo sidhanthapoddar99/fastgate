@@ -1,8 +1,8 @@
 //! Invoke pinned tools and report structured failures. A failure echoes at most the last line a
 //! tool wrote to stderr, never its whole output.
 
-use super::Ctx;
 use super::launch::Inputs;
+use super::{Bound, Ctx};
 use crate::language::Toolchain;
 use crate::parse::{self, Report, Warnings};
 use crate::process;
@@ -12,6 +12,7 @@ use fastgate_diag::findings::result::InvocationExit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
+use std::path::Path;
 use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -114,20 +115,42 @@ fn command(
 ) -> Result<Command> {
     let mut argv = command_line(unit, toolchain, program, words);
     let cwd = unit.cwd(ctx.root);
-    if program.is_none() && runs_tasks(&unit.launcher) {
-        // Bun runs a package task of the tool's name before any file, so the tool goes by the
-        // path the launch resolved, spelled so that Bun reads it as a file.
-        let (_, tool) = super::launch::resolved(unit, ctx.root).map_err(|_| {
-            error(
-                &code::TOOL_MISSING,
-                format!("{}: the configured tool could not be resolved", unit.name),
-            )
-        })?;
-        argv[unit.launcher.len()] = explicit(&cwd, &tool)
-            .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
+    // Another program of the toolchain already goes by its own path.
+    if program.is_none() {
+        name_files(unit, ctx, &cwd, &mut argv)?;
     }
     let configure = environment(unit, ctx, env, toolchain);
     process::command(&argv, (ctx.root, &cwd), configure).map_err(|f| failed(unit, f))
+}
+
+/// Names in `argv` the files that the unit's launch was bound to, so no call looks its program up
+/// again and finds another one.
+fn name_files(unit: &Unit, ctx: &Ctx<'_>, cwd: &Path, argv: &mut [String]) -> Result<()> {
+    let found;
+    let bound = match ctx.control.bound {
+        Some(bound) => bound,
+        None => {
+            found = super::launch::resolved(unit, ctx.root).map_err(|_| {
+                error(
+                    &code::TOOL_MISSING,
+                    format!("{}: the configured tool could not be resolved", unit.name),
+                )
+            })?;
+            Bound {
+                launcher: found.0.as_deref(),
+                tool: &found.1,
+            }
+        }
+    };
+    let unusable = || unreadable(unit, "the resolved tool has no usable path");
+    let first = bound.launcher.unwrap_or(bound.tool);
+    argv[0] = first.to_str().ok_or_else(unusable)?.to_owned();
+    if runs_tasks(&unit.launcher) {
+        // Bun runs a package task of the tool's name before any file, so the tool goes by its
+        // path, spelled so that Bun reads it as a file.
+        argv[unit.launcher.len()] = explicit(cwd, bound.tool).ok_or_else(unusable)?;
+    }
+    Ok(())
 }
 
 /// Whether `launcher` takes the next word as the name of a package task when the package defines
@@ -384,6 +407,59 @@ mod tests {
         ] {
             assert!(!runs_tasks(&words(launcher)), "{launcher:?}");
         }
+    }
+
+    /// The check of a launch's files says nothing about another copy further on `PATH`, so a call
+    /// must not take that one when the bound file is out of reach for a moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_call_starts_the_bound_file_or_nothing() {
+        use super::super::{Bound, Control, Ctx};
+        use fastgate_workspace::check::{Tool, Unit};
+        let root = tempfile::tempdir().expect("a project");
+        let folder = root.path().join("first");
+        std::fs::create_dir(&folder).expect("a folder");
+        let bound = folder.join("sh");
+        std::os::unix::fs::symlink("/bin/sh", &bound).expect("a program");
+        // `sh` is on every `PATH`, so a new lookup would find the system's.
+        let unit = Unit {
+            name: "types".into(),
+            tool: Tool::Ty,
+            root: ".".into(),
+            executable: Some("sh".into()),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            version: "1".into(),
+            project_file: None,
+            args: Vec::new(),
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let ctx = Ctx {
+            root: root.path(),
+            project_files: &[],
+            threads: 1,
+            limit: std::time::Duration::ZERO,
+            control: Control {
+                bound: Some(Bound {
+                    launcher: None,
+                    tool: &bound,
+                }),
+                ..Control::default()
+            },
+        };
+        let called = || super::command(&unit, &ctx, None, None, &[], &[]);
+        assert_eq!(
+            called().expect("a command").get_program(),
+            bound.as_os_str()
+        );
+        std::fs::rename(&folder, root.path().join("aside")).expect("out of reach");
+        assert!(called().is_err(), "another `sh` is not the bound one");
+        std::fs::rename(root.path().join("aside"), &folder).expect("back");
+        assert_eq!(
+            called().expect("a command").get_program(),
+            bound.as_os_str()
+        );
     }
 
     #[test]
