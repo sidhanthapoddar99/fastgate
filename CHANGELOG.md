@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.2
+
+Settings
+
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
+- **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
+- The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
+- `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
+- Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
+
 ## 0.6.1
 
 Gate
@@ -26,14 +36,6 @@ Reuse
 - **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.
 - **A slow disk or a long list of files no longer costs a pass.** Before a pass is used, fastgate looks again at the files the build read. All of them shared 2 seconds, and after that everything was built again. Now each file has 10 seconds of its own, so only a file system that does not answer ends the look, and the report names the file.
 - **A cold run keeps the pass of a target beside which another Cargo builds.** Before, a target could store no pass (FG6038) because Cargo wrote its own `.rustc_info.json` again in the build folder of another workspace, so the next run started it once more. On one project that made the first unchanged gate after a cold one take 177 s instead of about 2 s. A program in such a folder still counts.
-
-Settings
-
-- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
-- **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
-- The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
-- `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
-- Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
 
 ## 0.6.0
 
