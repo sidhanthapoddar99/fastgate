@@ -1175,15 +1175,16 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     );
 }
 
-/// A capped command starts beside a wide build on half its cap. Once the build retires, the run
-/// gives back every thread the command does not hold, while the command still runs.
+/// A capped command starts beside a wide build on its whole cap, because a build holds no slot.
+/// Once the build retires, the run gives back every thread the command does not hold, while the
+/// command still runs.
 #[test]
 fn a_narrow_tail_returns_unused_threads_once_the_wide_build_retires() {
     let s = crate::queue::sample();
     std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
     let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
-    // The build has no folder peer and starts on most of the grant. The tail waits until the run
-    // has narrowed to the one thread it holds, then copies the lease record.
+    // The tail waits until the run has narrowed to the two threads it holds, then copies the lease
+    // record.
     common::cargo::write_workspace(
         s.dir.path(),
         &[("one", "[lib]\ndoctest=false\n", "#[test] fn works() {}")],
@@ -1202,7 +1203,7 @@ threads = 8
 
 [target.tail]
 runner = "command"
-command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":1[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
+command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
 threads = 2
 "#,
         toml_string(store.root().join("leases").to_str().unwrap())
@@ -1218,7 +1219,7 @@ threads = 2
     assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
     let record: Value =
         serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
-    assert_eq!(record["remaining_threads"], 1, "{record}");
+    assert_eq!(record["remaining_threads"], 2, "{record}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
 
