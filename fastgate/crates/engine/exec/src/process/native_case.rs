@@ -99,8 +99,9 @@ pub fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
 }
 
 /// Runs the case under a supervisor in the caller's allocation. A supervisor error provides no
-/// verdict. Apart from that, whether every process the case started is shown gone: only its
-/// supervisor's own answer shows it, after which that supervisor has no child left.
+/// verdict. Apart from that, whether every process the case started is shown gone: its supervisor's
+/// own answer shows it, after which that supervisor has no child left, or that it never came to
+/// start the case.
 #[cfg(target_os = "linux")]
 pub fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
     if request.pooled {
@@ -129,9 +130,21 @@ fn run_alone(request: Request<'_>) -> (io::Result<Finished>, bool) {
         // Nothing was started.
         Err(why) => return (Err(why), true),
     };
-    let (drained, reaped) = drain_alone(&request, child, &limits);
+    settle_alone(child, &report, &limits, (request.stop, request.max_output))
+}
+
+/// Waits for the supervisor of one case, and judges the case and its retirement by the receipt it
+/// left at `report`.
+#[cfg(target_os = "linux")]
+fn settle_alone(
+    child: std::process::Child,
+    report: &Path,
+    limits: &drain::Limits,
+    watched: (Option<&dyn Fn() -> bool>, usize),
+) -> (io::Result<Finished>, bool) {
+    let (drained, ended) = drain_alone(child, limits, watched);
     // Read once the supervisor is reaped, so it can add nothing after.
-    let receipt = reaped.then(|| report::receipt(&report).ok()).flatten();
+    let receipt = ended.and_then(|_| report::receipt(report).ok());
     let finished = match (drained, receipt) {
         (Ok([stdout, stderr]), Some(report::Receipt::Outcome(outcome))) => {
             Ok(finished(outcome, stdout, stderr))
@@ -141,7 +154,16 @@ fn run_alone(request: Request<'_>) -> (io::Result<Finished>, bool) {
         )),
         (Err(why), _) => Err(why),
     };
-    (finished, receipt.is_some())
+    let retired = receipt.is_some() || ended.is_some_and(never_began);
+    (finished, retired)
+}
+
+/// Whether the supervisor that ended so started nothing. It catches SIGTERM before it starts the
+/// case, so one that SIGTERM ended had not come so far.
+#[cfg(target_os = "linux")]
+fn never_began(ended: std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    ended.signal() == Some(nix::sys::signal::Signal::SIGTERM as i32)
 }
 
 #[cfg(target_os = "linux")]
@@ -152,13 +174,13 @@ fn start_alone(request: &Request<'_>, report: &Path) -> io::Result<std::process:
 }
 
 /// Drains the supervisor's output and reaps it: its captured stdout and stderr once it ended well,
-/// and apart from that whether it was reaped.
+/// and apart from that how it ended, once it is reaped.
 #[cfg(target_os = "linux")]
 fn drain_alone(
-    request: &Request<'_>,
     mut child: std::process::Child,
     limits: &drain::Limits,
-) -> (io::Result<[Vec<u8>; 2]>, bool) {
+    (stop, max_output): (Option<&dyn Fn() -> bool>, usize),
+) -> (io::Result<[Vec<u8>; 2]>, Option<std::process::ExitStatus>) {
     let started = Instant::now();
     // Child::wait closes its stdin. Keep the parent-lifetime pipe through retirement.
     let _control = child
@@ -166,12 +188,12 @@ fn drain_alone(
         .take()
         .expect("the supervisor has a control pipe");
     let pid = child.id();
-    let mut watch = request.stop.map(watch);
+    let mut watch = stop.map(watch);
     let observed = drain::capture(
         crate::producer::Producer::from_child(child),
         limits,
         started,
-        ByteBudget::new(request.max_output),
+        ByteBudget::new(max_output),
         &mut || unix::cancel(pid),
         watch
             .as_mut()
@@ -180,8 +202,8 @@ fn drain_alone(
     let mut observed = match observed {
         Ok(observed) => observed,
         Err(failure) => {
-            let reaped = super::owned::reap(failure.child.into_child()).is_ok();
-            return (Err(io::Error::other(failure.why)), reaped);
+            let ended = super::owned::reap_status(failure.child.into_child()).ok();
+            return (Err(io::Error::other(failure.why)), ended);
         }
     };
     let Some(mut child) = observed
@@ -190,14 +212,14 @@ fn drain_alone(
         .map(crate::producer::Exited::into_child)
     else {
         let why = "the case supervisor did not supply an owned exit";
-        return (Err(io::Error::other(why)), false);
+        return (Err(io::Error::other(why)), None);
     };
     let status = match child.wait() {
         Ok(status) => status,
-        Err(why) => return (Err(why), false),
+        Err(why) => return (Err(why), None),
     };
     if observed.termination == drain::Termination::Stopped {
-        return (Err(stopped()), true);
+        return (Err(stopped()), Some(status));
     }
     if !status.success()
         || observed.abandoned
@@ -205,9 +227,9 @@ fn drain_alone(
         || observed.unseen.is_some()
     {
         let [_, stderr] = observed.take_captured();
-        return (Err(supervisor_failed(status, &stderr)), true);
+        return (Err(supervisor_failed(status, &stderr)), Some(status));
     }
-    (Ok(observed.take_captured()), true)
+    (Ok(observed.take_captured()), Some(status))
 }
 
 #[cfg(unix)]
@@ -503,6 +525,46 @@ fn finish(grace: Duration, borrowing: bool) -> (super::Retire, Option<String>) {
 #[cfg(all(test, unix))]
 mod failure_tests {
     use super::{REASON_LIMIT, SUPERVISION_FAILED, supervisor_failed};
+
+    /// `script` stands in for a supervisor that is stopped as soon as it runs. Whether its case is
+    /// shown gone.
+    #[cfg(target_os = "linux")]
+    fn retired_when_stopped(script: &str) -> bool {
+        use std::{cell::Cell, process::Stdio, time::Duration};
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]).env("READY", &ready);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let child = fastgate_base::reaper::spawn(command.stderr(Stdio::piped())).unwrap();
+        let limits = super::drain::Limits {
+            cap: Some(Duration::from_secs(20)),
+            grace: Duration::ZERO,
+        };
+        let asked = Cell::new(false);
+        let stop = || {
+            asked.set(asked.get() || ready.exists());
+            asked.get()
+        };
+        let report = dir.path().join("report");
+        let (finished, retired) =
+            super::settle_alone(child, &report, &limits, (Some(&stop), 1 << 10));
+        assert!(asked.get(), "the stop came before the end");
+        let why = finished.err().expect("a stopped case has no verdict");
+        assert_eq!(why.kind(), std::io::ErrorKind::Interrupted, "{why}");
+        retired
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_supervisor_stopped_before_it_caught_the_stop_started_no_case() {
+        // Ended by the stop itself, so it had not begun.
+        assert!(retired_when_stopped(": > \"$READY\"; exec sleep 20"));
+        // It caught the stop, so it may have started its case, and it left no receipt.
+        assert!(!retired_when_stopped(
+            "trap 'exit 125' TERM; : > \"$READY\"; while :; do sleep 0.05; done"
+        ));
+    }
 
     #[test]
     fn a_failed_supervisor_names_its_own_line_cleaned_and_cut() {

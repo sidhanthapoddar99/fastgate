@@ -88,16 +88,16 @@ pub(super) fn discover(
 
 /// Lists one binary's cases on the caller's thread and adds those the target selects, with the
 /// same judgement as [`discover`]. The listing's stderr is not logged, because the target's final
-/// inventory lists the binary again and logs it then.
+/// inventory lists the binary again and logs it then. For the same reason `stop` may end it.
 pub(super) fn discover_one(
     ctx: &RunCtx<'_>,
     binary: &Arc<Binary>,
     (choice, deadline): (Choice<'_>, Instant),
+    stop: &dyn Fn() -> bool,
     ended: &mut Ended,
 ) -> fastgate_diag::Result<Inventory> {
-    let never = || false;
-    let all = list(ctx, binary, (false, deadline), &never, ended)?;
-    let ignored = list(ctx, binary, (true, deadline), &never, ended)?;
+    let all = list(ctx, binary, (false, deadline), stop, ended)?;
+    let ignored = list(ctx, binary, (true, deadline), stop, ended)?;
     let (all, ignored) = (all.names, ignored.names);
     let (all, ignored) = (
         all.map_err(|why| incomplete(ctx, why))?,

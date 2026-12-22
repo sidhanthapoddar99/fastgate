@@ -204,8 +204,9 @@ impl Early<'_, '_> {
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
-        let ended = || done.load(Ordering::Acquire);
-        let launch = self.member.asker().list(crate::jobs::CASE_BYTES, &ended);
+        // The end of the build waits for no early listing, because it lists every binary itself.
+        let built = || done.load(Ordering::Acquire);
+        let launch = self.member.asker().list(crate::jobs::CASE_BYTES, &built);
         let launch = launch.ok()??;
         let Some(_active) = self.quiet.enter() else {
             // A failed return stops the run inside `end`, and an early start only steps aside.
@@ -215,7 +216,7 @@ impl Early<'_, '_> {
         let binary = Arc::new(binary);
         let mut ended = Ended::NotStarted;
         let choice = (self.choice, self.deadline);
-        let listed = harness::discover_one(self.ctx, &binary, choice, &mut ended);
+        let listed = harness::discover_one(self.ctx, &binary, choice, &built, &mut ended);
         launch.end(ended).ok()?;
         let Inventory { cases, .. } = listed.ok()?;
         let cases: Vec<_> = cases
