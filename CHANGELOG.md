@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3
+
+Lint and type checks
+
+- **Clippy builds in the folder where the workspace's Rust tests build**, and all Clippy units of a workspace share that folder, whichever packages they pick. A crate from outside the workspace is checked once for all of them, not once for each unit. Without such a folder, the units share one in fastgate's home.
+- A `clippy.toml` that is new, or that was away during an earlier check, now always counts. Before, Clippy could answer from a build made without it and hide its findings.
+- A lint beside a test build of the same checkout waits for Cargo's lock. The unit then says which folder it waited for, also as `waited_for_build_in` in `--json`.
+
 ## 0.5.2
 
 Known vulnerabilities

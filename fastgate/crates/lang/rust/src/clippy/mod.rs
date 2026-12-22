@@ -90,12 +90,11 @@ pub fn run(
         return failed_build(
             unit,
             ctx,
-            watch,
+            (watch, Path::new(&target_dir)),
             result,
             guard_report,
             report.findings,
             &out,
-            Path::new(&target_dir),
         );
     }
     let denied_warnings = out.code == Some(101)
@@ -130,12 +129,11 @@ pub fn run(
     record(
         unit,
         ctx,
-        watch,
+        (watch, Path::new(&target_dir)),
         result,
         guard_report,
         inputs,
         report.findings,
-        Path::new(&target_dir),
     )
 }
 
@@ -214,12 +212,11 @@ fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>, launch: &Launch) -> crate::toolch
 fn failed_build(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    watch: &Watch,
+    (watch, build_dir): (&Watch, &Path),
     result: &UnitResult,
     guard: Option<StaleBuildGuard>,
     mut findings: Vec<Finding>,
     out: &fastgate_exec::process::capture::Output,
-    build_dir: &Path,
 ) -> invoke::Result<Evidence> {
     if !findings.iter().any(|finding| finding.level == Level::Error) {
         let reason = (out.stderr.lines())
@@ -366,12 +363,11 @@ fn charge(unit: &Unit, ctx: &Ctx<'_>, findings: &[Finding]) -> invoke::Result<()
 fn record(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    watch: &Watch,
+    (watch, build_dir): (&Watch, &Path),
     result: &UnitResult,
     guard: Option<StaleBuildGuard>,
     inputs: dependencies::Inputs,
     findings: Vec<Finding>,
-    build_dir: &Path,
 ) -> invoke::Result<Evidence> {
     let dependencies: Vec<_> = findings
         .iter()
