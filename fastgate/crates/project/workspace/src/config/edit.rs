@@ -2,6 +2,8 @@
 //! every other key. `fastgate setup` uses it on the global `fastgate.toml`. It checks only that the
 //! text is TOML; the caller loads the result with the config reader before it trusts it.
 
+use crate::config::load::migrate::older_names;
+use crate::config::tree::{Node, Value};
 use std::fmt;
 
 /// A value that a settings file holds.
@@ -43,64 +45,36 @@ pub struct Edit<'a> {
     pub to: Option<Setting>,
 }
 
-/// The value `text` gives `key`, or `None` when it sets none. A value of another kind, such as an
-/// array, is an error, because no setting here takes one.
-pub fn value(text: &str, key: Key<'_>) -> Result<Option<Setting>, String> {
-    let doc = parse(text)?;
-    let Some(item) = doc.get(key.table).and_then(|t| t.get(key.name)) else {
+/// The value that `held`, a file's tree as a load reads it, gives `key`, or `None` when it sets
+/// none. A value of another kind, such as an array, is an error, because no setting here takes one.
+pub fn value(held: &Node, key: Key<'_>) -> Result<Option<Setting>, String> {
+    let Some(node) = held.at(&[key.table, key.name]) else {
         return Ok(None);
     };
-    let value = item.as_value();
-    if let Some(text) = value.and_then(toml_edit::Value::as_str) {
-        Ok(Some(Setting::Text(text.to_owned())))
-    } else if let Some(on) = value.and_then(toml_edit::Value::as_bool) {
-        Ok(Some(Setting::Flag(on)))
-    } else if let Some(n) = value.and_then(toml_edit::Value::as_integer) {
-        Ok(Some(Setting::Number(n)))
-    } else {
-        Err(format!(
+    match &node.value {
+        Value::String(text) => Ok(Some(Setting::Text(text.clone()))),
+        Value::Bool(on) => Ok(Some(Setting::Flag(*on))),
+        Value::Integer(n) => Ok(Some(Setting::Number(*n))),
+        _ => Err(format!(
             "`{key}` is not a string, a true or false, or a whole number"
-        ))
+        )),
     }
 }
 
-/// `text` with every edit made. A table that an edit needs is added at the end; a removal from a
-/// table that is not there changes nothing.
+/// `text` with every edit made, each as [`edited_at`] makes it.
 pub fn edited(text: &str, edits: &[Edit<'_>]) -> Result<String, String> {
-    let mut doc = parse(text)?;
-    for edit in edits {
+    edits.iter().try_fold(text.to_owned(), |text, edit| {
         let Key { table, name } = edit.key;
-        match &edit.to {
-            Some(to) => {
-                if !doc.contains_key(table) {
-                    add_table(&mut doc, table);
-                }
-                let Some(table) = doc.get_mut(table).and_then(|t| t.as_table_like_mut()) else {
-                    return Err(format!("`{table}` is not a table"));
-                };
-                match table.get_mut(name) {
-                    // In place, so the comments above the key stay with it.
-                    Some(old) => *old = toml_edit::Item::Value(item(to)),
-                    None => {
-                        table.insert(name, toml_edit::Item::Value(item(to)));
-                    }
-                }
-            }
-            None => {
-                if let Some(table) = doc.get_mut(table).and_then(|t| t.as_table_like_mut()) {
-                    table.remove(name);
-                }
-            }
-        }
-    }
-    Ok(doc.to_string())
+        edited_at(&text, &[table, name], edit.to.as_ref().map(item))
+    })
 }
 
 /// `text` with the value at the dotted `path`, such as `["target", "web", "timeout"]`, set to
 /// `to`, or removed with `None`. Tables on the way are made: the last as a `[target.web]` header,
 /// the ones above it implicit, or inline inside an inline table. A value set in place keeps the
 /// comment after it. A removal that leaves a table with nothing in it drops the table, so no
-/// header stands empty, unless a comment sits above it.
+/// header stands empty, unless a comment sits above it. An older name that the file holds in place
+/// of the key goes too, because a load refuses a file that sets a key by both.
 pub fn edited_at(
     text: &str,
     path: &[&str],
@@ -125,7 +99,11 @@ pub fn edited_at(
                 }
             }
         }
-        None => removed(doc.as_item_mut(), parents, last),
+        None => removed(doc.as_item_mut(), path),
+    }
+    for older in older_names(&path.join(".")) {
+        let path: Vec<&str> = older.split('.').collect();
+        removed(doc.as_item_mut(), &path);
     }
     Ok(doc.to_string())
 }
@@ -186,20 +164,20 @@ fn empty_table(inline: bool, implicit: bool) -> toml_edit::Item {
     toml_edit::Item::Table(table)
 }
 
-/// Removes `last` under `parents`, and each table on the way that is left with nothing in it and
-/// no comment above it.
-fn removed(item: &mut toml_edit::Item, parents: &[&str], last: &str) {
-    let Some(table) = item.as_table_like_mut() else {
+/// Removes the key at `path`, and each table on the way that is left with nothing in it and no
+/// comment above it.
+fn removed(item: &mut toml_edit::Item, path: &[&str]) {
+    let (Some(table), Some((step, rest))) = (item.as_table_like_mut(), path.split_first()) else {
         return;
     };
-    let Some((step, rest)) = parents.split_first() else {
-        table.remove(last);
+    if rest.is_empty() {
+        table.remove(step);
         return;
-    };
+    }
     let Some(child) = table.get_mut(step) else {
         return;
     };
-    removed(child, rest, last);
+    removed(child, rest);
     if bare(child) {
         table.remove(step);
     }
@@ -260,9 +238,14 @@ mod tests {
         name: "show-insights",
     };
 
+    fn held(text: &str) -> Node {
+        let read = crate::config::tree::toml_doc::parse_partial(text, "fastgate.toml".as_ref());
+        read.expect("TOML").0
+    }
+
     #[test]
     fn a_set_keeps_comments_and_other_keys_and_adds_a_missing_table() {
-        let text = "# mine\n[reserve]\n# left free\ncpu = \"25%\"\nmemory = \"8GiB\"\n";
+        let text = "# mine\n[reserve]\n# left free\ncpu = \"25%\" # for me\nmemory = \"8GiB\"\n";
         let out = edited(
             text,
             &[
@@ -278,11 +261,12 @@ mod tests {
         )
         .expect("edited");
         assert!(
-            out.starts_with("# mine\n[reserve]\n# left free\ncpu = \"50%\"\n"),
+            out.starts_with("# mine\n[reserve]\n# left free\ncpu = \"50%\" # for me\n"),
             "{out}"
         );
         assert!(out.contains("memory = \"8GiB\""), "{out}");
         assert!(out.contains("[general]\nshow-insights = false\n"), "{out}");
+        let out = held(&out);
         assert_eq!(value(&out, CPU), Ok(Some(Setting::Text("50%".into()))));
         assert_eq!(value(&out, INSIGHTS), Ok(Some(Setting::Flag(false))));
     }
@@ -306,7 +290,7 @@ mod tests {
     #[test]
     fn the_starter_file_of_comments_only_sets_nothing_and_takes_a_table() {
         let text = "# [reserve]\n# cpu = \"25%\"\n";
-        assert_eq!(value(text, CPU), Ok(None));
+        assert_eq!(value(&held(text), CPU), Ok(None));
         let out = edited(
             text,
             &[Edit {
@@ -328,11 +312,11 @@ mod tests {
     #[test]
     fn text_that_is_not_toml_or_a_value_of_another_kind_is_an_error() {
         assert!(
-            value("[reserve", CPU)
+            edited("[reserve", &[Edit { key: CPU, to: None }])
                 .expect_err("broken")
                 .contains("does not parse")
         );
-        let array = value("[reserve]\ncpu = [1]\n", CPU).expect_err("array");
+        let array = value(&held("[reserve]\ncpu = [1]\n"), CPU).expect_err("array");
         assert!(array.contains("`reserve.cpu` is not"), "{array}");
         let not_table = edited(
             "reserve = 3\n",

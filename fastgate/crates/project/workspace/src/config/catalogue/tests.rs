@@ -282,6 +282,48 @@ fn several_keys_leave_the_machines_file_in_one_write_and_everything_else_stays()
     assert_eq!(place.text(Layer::Global), kept);
 }
 
+/// Each older name stands for the key of today, so a change to the key takes it out: a file that
+/// says both is refused, and a removal that left it would change nothing.
+#[test]
+fn a_change_to_a_key_takes_out_the_older_name_that_the_file_holds() {
+    for (held, key, to, now) in [
+        (
+            "[builds]\nram-budget = \"8GiB\"\n",
+            "ram.budget",
+            text("4GiB"),
+            "[ram]\nbudget = \"4GiB\"\n",
+        ),
+        (
+            "[retention]\nclean-old-builds = false\n",
+            "retention.old-builds-after-days",
+            Change::Set(Value::Number(3)),
+            "[retention]\nold-builds-after-days = 3\n",
+        ),
+        (
+            "[testing]\nbudget = \"5m\"\n",
+            "test.budget",
+            text("1m"),
+            "[test]\nbudget = \"1m\"\n",
+        ),
+    ] {
+        let place = Place::new(PROJECT);
+        place.write(GLOBAL_FILE, held);
+        let saved = place.save(Layer::Global, key, to).expect(key);
+        assert!(saved.changed, "{key}");
+        assert_eq!(place.text(Layer::Global), now);
+
+        place.write(GLOBAL_FILE, held);
+        let saved = place.save(Layer::Global, key, Change::Remove).expect(key);
+        assert!(saved.changed, "{key}");
+        assert_eq!(place.text(Layer::Global), "");
+
+        place.write(GLOBAL_FILE, held);
+        let unset = unset(&place.options(), &[key.to_owned()]).expect(key);
+        assert!(unset.is_some(), "{key}");
+        assert_eq!(place.text(Layer::Global), "");
+    }
+}
+
 #[test]
 fn a_key_the_file_may_not_hold_is_refused_and_nothing_is_written() {
     let place = Place::new(PROJECT);

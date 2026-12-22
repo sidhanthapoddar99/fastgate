@@ -293,7 +293,7 @@ fn a_set_value_is_kept_even_when_it_is_no_option_and_turning_ram_off_removes_its
     );
     write(&located, &now, &made).expect("write");
     let text = std::fs::read_to_string(&global).expect("read");
-    assert_eq!(text, "[reserve]\ncpu = \"40%\"\n\n[ram]\n");
+    assert_eq!(text, "[reserve]\ncpu = \"40%\"\n");
     assert_eq!(
         load_global(&located.path).expect("loads").global.ram.budget,
         None
@@ -448,7 +448,7 @@ fn the_recommended_value_picked_on_another_row_also_removes_the_key() {
 }
 
 /// The view takes the recommended option by taking keys out of the file: a choice stands for
-/// every key it changes, with the older name of one, and any other setting for itself.
+/// every key it changes, by its name of today, and any other setting for itself.
 #[test]
 fn the_recommended_options_of_several_settings_are_the_keys_to_take_out() {
     let dir = tempfile::tempdir().expect("temp");
@@ -469,10 +469,7 @@ fn the_recommended_options_of_several_settings_are_the_keys_to_take_out() {
     assert_eq!(take(&["retention.max-pass-bytes"]), ["cache.reuse"]);
     assert_eq!(
         take(&["retention.old-builds-after-days"]),
-        [
-            "retention.old-builds-after-days",
-            "retention.clean-old-builds"
-        ]
+        ["retention.old-builds-after-days"]
     );
 }
 
@@ -495,9 +492,38 @@ fn an_old_cleanup_switch_reads_as_off_and_a_new_pick_replaces_it() {
         ["fastgate.toml: remove retention.old-builds-after-days, so the default holds"]
     );
     write(&located, &now, &made).expect("write");
+    assert_eq!(std::fs::read_to_string(&global).expect("read"), "");
+}
+
+/// Every older name that a load still takes is what the file says, not only the switch above.
+#[test]
+fn a_choice_that_the_file_holds_by_an_older_name_is_read_and_replaced() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    let kept = "# mine\n[reserve]\nmemory = \"8GiB\"\n";
+    let old = "[builds]\nram-budget = \"8GiB\"\n\n[cache]\nmax-pass-bytes = 2147483648\n";
+    std::fs::write(&global, format!("{kept}\n{old}")).expect("seed");
+    let (defs, now, form, set) = read(&located, &EVERYTHING);
+    let (memory, passes) = (
+        at(&form, "ram.budget"),
+        at(&form, "retention.max-pass-bytes"),
+    );
+    assert_eq!(set[memory].value, Some(Setting::Text("8GiB".into())));
+    assert_eq!(set[passes].value, Some(Setting::Number(2 << 30)));
+    let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    assert!(changes(&defs, &picked, &set).is_empty(), "all stays");
+    picked[memory] = form.choices[memory].recommended;
+    picked[passes] = defs[passes]
+        .options
+        .iter()
+        .position(|o| o.value == Some(Setting::Number(1 << 30)))
+        .expect("1 GiB is offered");
+    write(&located, &now, &changes(&defs, &picked, &set)).expect("write");
     assert_eq!(
         std::fs::read_to_string(&global).expect("read"),
-        "[retention]\n"
+        format!("{kept}\n[retention]\nmax-pass-bytes = 1073741824\n")
     );
 }
 
