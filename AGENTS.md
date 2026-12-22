@@ -156,7 +156,7 @@ Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stac
 | check the uncommitted change | `fastgate gate`; `--delta main` for the branch's commits, `--all` when the lead asks for the whole ladder |
 | land a branch | `fastgate merge <branch>`, only when the maintainer authorizes the merge |
 
-Commit an edit to `fastgate.toml` or `.fastgate/` before you time a run, because no pass is stored while they differ from `HEAD`.
+Commit an edit to `fastgate.toml` or `.fastgate/` before you time a run, because no pass is reused while they differ from `HEAD`.
 
 `fastgate gate`'s lint rung runs rustfmt and Clippy. Typecheck runs Clippy for the host and each cross target. The test rung runs the tests the change reaches. The check rung runs `fastgate check` and `ctl check`: the repository layout, environment contract and source checks. Exit 3 means a check could not run, and it is never green.
 

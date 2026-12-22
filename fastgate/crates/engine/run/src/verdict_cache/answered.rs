@@ -135,6 +135,7 @@ impl Run<'_> {
         since: Option<(i64, i64)>,
     ) -> BTreeMap<String, Moved> {
         self.checks = Checks::Drawn;
+        self.confirms = true;
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;

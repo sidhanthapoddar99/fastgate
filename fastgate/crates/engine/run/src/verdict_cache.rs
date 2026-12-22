@@ -140,6 +140,9 @@ pub struct Run<'a> {
     shadow: Option<shadow::Ledger>,
     /// Which matching passes are run fresh to verify them.
     checks: Checks,
+    /// Whether this run only asks if passes that it already used or stored still match. A
+    /// declaration that nobody committed keeps a pass from answering, and says nothing of that.
+    confirms: bool,
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
     contracts: boundary::Contracts,
@@ -355,6 +358,7 @@ impl<'a> Run<'a> {
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
+            confirms: false,
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),

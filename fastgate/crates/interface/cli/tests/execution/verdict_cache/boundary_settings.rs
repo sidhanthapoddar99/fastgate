@@ -1,5 +1,5 @@
 //! Boundary settings in complete runs: whether docs count, and a boundary's own file and the ignore
-//! list, which key a pass like `fastgate.toml` and must be committed before a scoped pass is stored.
+//! list, which key a pass like `fastgate.toml` and must be committed before a scoped pass is reused.
 
 use crate::common::{Sample, commit, document};
 use serde_json::Value;
@@ -79,7 +79,6 @@ fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, secon
         assert!(why.contains("commit") && why.contains(file), "{doc}");
     }
     commit(sample.dir.path(), "count the generated file");
-    run(sample, "fresh");
     run(sample, "reused");
     sample.write(made, "third");
     run(sample, "fresh");

@@ -32,7 +32,7 @@ pub(in crate::commands) fn borrowed_rung(
     let no_work = pick.no_work(loaded);
     let observed = probe::Observation::take(loaded, repo, pick, !no_work)?;
     let binding = if pick.kind == Kind::Lint && clippy.is_some() && !no_work {
-        observed.binding(loaded, pick, reference).ok()
+        clippy::Bound::of(&observed, loaded, pick, reference).ok()
     } else {
         None
     };
@@ -87,13 +87,14 @@ pub(in crate::commands) fn borrowed_rung(
         .as_ref()
         .map_or((loaded, repo), |(current, repo)| (current, repo));
     if (!borrowed.aliases.is_empty() || credited)
-        && !clippy
-            .as_deref()
-            .is_some_and(|clippy| clippy.confirm(reference, now, now_repo))
+        && let Some(clippy) = clippy.as_deref()
     {
-        return Err(probe::drift(
-            "the lint Clippy inputs that typecheck used changed while typecheck was running",
-        ));
+        clippy.confirm(reference, now, now_repo).map_err(|why| {
+            probe::drift(format!(
+                "the lint Clippy inputs that typecheck used changed while typecheck was running: \
+                 {why}"
+            ))
+        })?;
     }
     // The shared units borrow the lint rung's evidence, so they are named before it can change.
     let aliased = !borrowed.aliases.is_empty();

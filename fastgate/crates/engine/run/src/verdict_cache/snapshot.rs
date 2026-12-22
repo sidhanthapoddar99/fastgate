@@ -54,6 +54,8 @@ pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
     pub(super) data_note: String,
+    /// Why no stored pass may answer for these inputs yet, though a run may store one.
+    pub(super) draft: Option<String>,
     pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
     pub(super) unbuilt: Vec<PathBuf>,
@@ -83,6 +85,7 @@ impl Snapshot {
             warning,
             computed: BTreeSet::new(),
             data_note: String::new(),
+            draft: None,
             test_files: None,
             unbuilt: Vec::new(),
             files,
@@ -213,6 +216,13 @@ impl Snapshot {
     }
 }
 
+/// The project's ignore rules, which decide which files a key counts.
+fn ignore_rules(loaded: &Loaded) -> Option<(String, String)> {
+    let rules = &loaded.project.fastignore;
+    let digest = || fastgate_base::hex::encode(rules.digest());
+    (!rules.is_empty()).then(|| (".fastignore".to_owned(), digest()))
+}
+
 /// What two looks compare at the handoff after shared steps, where the steps' own proof already
 /// kept every folder's stamp: the first two parts of a [`Snapshot::key`], without the folders'
 /// stamps, which move with any new name beside a read, such as a build folder a tool makes.
@@ -239,10 +249,10 @@ pub(super) struct Reader<'a> {
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
-    /// The project's reads table, when it has one that could be read.
-    reads: Option<&'a Table>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
+    /// The project's reads table, when it has one that could be read.
+    reads: Option<&'a Table>,
     /// The environment each step starts with, read once per run.
     pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
 }
@@ -291,6 +301,18 @@ impl Reader<'_> {
         )))
     }
 
+    /// Why no pass of the target may be reused yet, because its declarations are not committed.
+    ///
+    /// Behind a shared step such a target has no key: its steps would owe it a proof that they
+    /// left its inputs alone, and a step that writes a file which only the draft counts would then
+    /// stop the run. A draft may cost a pass, never a run.
+    fn draft(&self, asked: (&str, bool), stepped: bool) -> Result<Option<String>, Unkeyable> {
+        match self.contracts.draft(self.loaded, self.repo, asked) {
+            Some(why) if stepped => Err(Unkeyable::keyless(why)),
+            draft => Ok(draft),
+        }
+    }
+
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
     /// across threads.
     pub(super) fn snapshot(
@@ -310,6 +332,7 @@ impl Reader<'_> {
         let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
         let from = (cwd, asked);
         let check = self.checked.get(target);
+        let draft = self.draft((target, check.is_some()), !steps.is_empty())?;
         let definition = loaded.project.target.get(target);
         // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
         let declares = check.is_none()
@@ -380,7 +403,7 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
-        facts.extend(self.contracts.rules(loaded, self.repo)?);
+        facts.extend(ignore_rules(loaded));
         let data_note = reach.data_note();
         // What the commands that start in the target's own context reached: its own, its hooks'
         // and those of the steps that start as it does.
@@ -409,14 +432,11 @@ impl Reader<'_> {
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
-        if check.is_none() {
-            self.contracts.check(loaded, self.repo, target)?;
-            if run.kind.suite().is_some()
-                && let Some(extra) =
-                    super::suites::inputs(run, listing, environment, python.as_deref())
-            {
-                files.extend(extra);
-            }
+        if check.is_none()
+            && run.kind.suite().is_some()
+            && let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+        {
+            files.extend(extra);
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let which = around::which(self.answers, asked, (environment, launched));
@@ -487,6 +507,7 @@ impl Reader<'_> {
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
+        snapshot.draft = draft;
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
