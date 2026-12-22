@@ -18,6 +18,17 @@ pub type Which<'a> = dyn Fn(&Path, &str) -> Result<Option<String>, String> + Syn
 /// The managers that keep one `shims` folder in their own folder, which carries their name.
 const WITH_SHIMS: [&str; 7] = ["asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv"];
 
+/// Whether a version manager can choose by the variable `name`: where a user's files and settings
+/// are, or a variable of the manager's own, such as `PYENV_VERSION`.
+pub fn manager_reads(name: &str) -> bool {
+    let own = |manager: &str| {
+        let rest = name.strip_prefix(&manager.to_uppercase());
+        rest.is_some_and(|rest| rest.starts_with('_'))
+    };
+    ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].contains(&name)
+        || WITH_SHIMS.into_iter().chain(["rustup", "volta"]).any(own)
+}
+
 /// What the file that the search path finds for a program is.
 pub(super) enum Program {
     /// The program itself.

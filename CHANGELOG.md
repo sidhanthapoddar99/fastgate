@@ -32,6 +32,10 @@ Reuse
 - A green run stores no pass when another run over the same files was red while it ran.
 - A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
 
+Resources
+
+- **A resource can start its programs through a version manager.** With the shims of mise, asdf or pyenv on `PATH`, or with an activated virtualenv in the project, a resource with `stop` or `release` stopped with FG6024. Now `stop` starts the program that was chosen when the resource started. A shim also no longer costs the kept pass when a step's `env` holds `{dir}`, `{port}` or `{id}`, or when it is a `go` with no version chosen.
+
 Runs
 
 - **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.

@@ -119,6 +119,27 @@ pub(super) fn entries(root: &Path, phase: &str) -> Vec<String> {
         .collect()
 }
 
+/// The kept service is found again by the program that the manager chose, and the same program
+/// releases it later, from a folder where the manager would choose another one.
+#[test]
+fn a_service_behind_a_version_manager_is_kept_and_released_by_the_same_version() {
+    let manager = super::super::manager::Manager::new();
+    let recipe = SERVICE.replace("[sh, ", "[keep, ");
+    warm(&recipe, |p, root, _, env| {
+        let script = p.dir.path().join(".fastgate/resources/scripts/service.sh");
+        let marked = TOOL.replace("echo \"release $g\"", "echo \"release $g by $KEPT\"");
+        fs::write(&script, marked).unwrap();
+        common::commit(p.dir.path(), "the release names its version");
+        let env = [env, &[("PATH", manager.search.as_str())]].concat();
+        run(p, RUN, &env);
+        run(p, RUN, &env);
+        let built = entries(root, "build");
+        assert_eq!(built.len(), 1, "one service for both runs");
+        run(p, GC, &env);
+        assert_eq!(entries(root, "release"), [format!("{} by 1", built[0])]);
+    });
+}
+
 /// A warm service that no test uses is no run: `fastgate queue` lists none, so an update goes on,
 /// and the installed version releases the service later. Uninstall counts it apart from runs.
 #[test]
