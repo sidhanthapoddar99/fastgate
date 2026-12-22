@@ -588,6 +588,17 @@ fn a_child_whose_parent_is_gone_is_charged_once_as_any_other_run() {
     }
 }
 
+/// A run without a counter that idled for most of a long window and is busy now is charged for what
+/// it uses now, not for the average of the window.
+#[test]
+fn a_run_without_a_counter_is_charged_for_what_runs_now() {
+    for orphan in [false, true] {
+        let leases = [held(4, 9_500, orphan)];
+        let busy = guard_long_window(1.0, Some(9_000), 8, Some(5), &leases);
+        assert!((busy - 4.0).abs() < 1e-9, "orphan {orphan}: {busy}");
+    }
+}
+
 /// It had no thread before it started, so a window of its own begins after that, as beside any
 /// other run.
 #[test]

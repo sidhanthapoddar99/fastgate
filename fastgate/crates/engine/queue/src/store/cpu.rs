@@ -520,9 +520,9 @@ fn guess_would_lower(
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent
-/// burst diluted by preceding idle seconds, subtracting only the lease share the scheduler
-/// actually accounts for (including its allowance for starting leases) so an older asleep lease
-/// cannot hide outside load.
+/// burst diluted by preceding idle seconds: what runs now is the least that is busy. Only the
+/// allowance that the plan adds for starting leases is taken off, so an older asleep lease cannot
+/// hide outside load and a busy one is charged for what it uses now.
 fn guard_long_window(
     measured_host: f64,
     window: Option<u64>,
@@ -538,20 +538,15 @@ fn guard_long_window(
     }
     let cpus = f64::from(cpus);
     let instant = f64::from(n.saturating_sub(1)).clamp(0.0, cpus);
-    let shares = cpu_shares(leases, window);
-    let attributed = shares.measured + shares.unattributed;
-    let outside_now = instant - attributed - shares.starting;
-    if outside_now <= 0.0 {
-        return measured_host;
-    }
-    measured_host.max((attributed + outside_now).min(cpus))
+    // The plan adds what its young runs may still use to the busy threads it is given.
+    measured_host.max(instant - cpu_shares(leases, window).starting)
 }
 
 /// Conservative load estimate when no counter delta in `[MIN_MS..=KEEP_MS]` is available.
-/// When live runnable-thread telemetry exists (`Some(n)`), uses `max(n - 1, load1)` minus
-/// the threads fastgate's runs were granted. When telemetry is unavailable (`None`, e.g. Windows), distinguishes
-/// unavailability from saturation by allowing a bounded initial grant respecting grants and
-/// reserve, while still honouring `load1` if present.
+/// When live runnable-thread telemetry exists (`Some(n)`), uses `max(n - 1, load1)` minus the
+/// threads that fastgate's runs were granted. When telemetry is unavailable (`None`, e.g. Windows),
+/// distinguishes unavailability from saturation by allowing a bounded initial grant respecting
+/// grants and reserve, while still honouring `load1` if present.
 fn fallback_busy(
     cpus: u32,
     load1: f64,
