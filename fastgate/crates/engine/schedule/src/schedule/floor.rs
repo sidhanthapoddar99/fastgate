@@ -9,7 +9,8 @@
 //! Waiting longer for a lease that ends soon is `too_few`'s rule, which runs first.
 
 use super::share::{self, LONG_MS};
-use super::{Live, Patience, Reason, Waiter, walk::Walk};
+use super::walk::{Pass, Walk};
+use super::{Live, Patience, Reason, Waiter};
 use crate::model::{Class, Ticket};
 
 /// The floor is this part of the most threads the suite could hold with nothing else running...
@@ -66,6 +67,21 @@ impl Walk<'_> {
     pub(super) fn floor(&self, t: &Ticket) -> u32 {
         let most = self.room.reachable(t);
         FLOOR_LEAST.max(most / FLOOR_PART).min(most)
+    }
+
+    /// The threads `w` is offered, when another process's run that waits for its floor may start on
+    /// them before the run that plans looks again.
+    pub(super) fn may_start_first(
+        &self,
+        w: &Waiter,
+        reason: &Reason,
+        pass: &Pass<'_>,
+    ) -> Option<u32> {
+        let Reason::Narrow { free, .. } = *reason else {
+            return None;
+        };
+        let settled = settle_ms(&w.ticket, pass.leases).is_some_and(|ms| pass.waited_ms >= ms);
+        (w.patience == Patience::Its && settled).then_some(free)
     }
 
     /// Why `w`, offered `offered` threads beside `leases`, waits for its floor instead. The floor

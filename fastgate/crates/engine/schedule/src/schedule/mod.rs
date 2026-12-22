@@ -108,8 +108,10 @@ pub enum Patience {
     /// and the run would start on the first thread that comes free.
     Since(u64),
     /// Another process's run. Only its own process knows when it was first offered a thread, and
-    /// that process starts it once its patience ends. Until then it keeps no room for itself, so
-    /// two runs that wait for a better width never hold each other.
+    /// that process starts it once its patience ends. By the time it has been in the queue for as
+    /// long as that patience lasts, it may start at its next look, so from then on the runs behind
+    /// it leave it what it is offered. Otherwise one younger run after another could take that
+    /// first. It never keeps anything from a run ahead of it, so no two runs hold each other.
     Its,
 }
 
@@ -119,6 +121,17 @@ pub enum Patience {
 pub struct Bound {
     pub dir: PathBuf,
     pub read: Result<CgroupMemory, String>,
+}
+
+impl Reason {
+    /// Whether the run waits by choice: `ask` could start on what is free, and waits for more.
+    pub fn declines(&self, ask: &Ask) -> bool {
+        match self {
+            Self::Narrow { .. } => true,
+            Self::Threads { free, .. } => *free >= ask.threads_min,
+            _ => false,
+        }
+    }
 }
 
 /// Why a run waits.
@@ -395,6 +408,7 @@ pub fn plan_with_child_rooms(
         let pass = Pass {
             reserve: own.kept(),
             starved: order::starved(&w.ticket, boot_ms),
+            waited_ms: boot_ms.saturating_sub(w.ticket.registered_tick),
             place,
             leases,
             behind: behind

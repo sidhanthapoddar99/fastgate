@@ -54,6 +54,8 @@ pub(super) struct Walk<'a> {
 pub(super) struct Pass<'a> {
     pub reserve: crate::model::Kept,
     pub starved: bool,
+    /// How long it has been in the queue.
+    pub waited_ms: u64,
     pub place: usize,
     pub leases: &'a [Live],
     /// The waiters after it, with the budget each plans on.
@@ -114,6 +116,11 @@ impl Walk<'_> {
                 }
             }
             Err(reason) => {
+                if let Some(offered) = self.may_start_first(w, &reason, pass) {
+                    let width = self.shared(w, offered, &pass.behind);
+                    let memory = self.grant_memory(w, width.threads, width.kept);
+                    self.start(w, width.threads, memory);
+                }
                 if !super::nested_claim(t) {
                     self.waits(t, starved, &reason);
                 }

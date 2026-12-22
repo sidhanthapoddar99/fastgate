@@ -205,19 +205,56 @@ fn it_starts_as_soon_as_its_floor_is_free() {
     assert_eq!(granted(&plan), [("new".to_owned(), 2)]);
 }
 
-/// Two suites below their floor hold nothing for each other: each starts by its own clock, also
-/// while the one ahead of it still waits.
-#[test]
-fn two_suites_that_wait_for_their_floor_never_hold_each_other() {
+/// What `own` plans while two suites wait below their floor, `now` milliseconds after both came.
+fn as_planned_by(own: usize, second: Ticket, now: u64) -> Plan {
     let (m, b) = server(6.0);
-    for (at, run) in ["first", "second"].into_iter().enumerate() {
-        let two = vec![lane("first", 0, None), lane("second", 1, None)];
-        let mut waiters = keeping(&b, two);
-        waiters[1 - at].patience = Patience::Its;
-        waiters[at].patience = Patience::Since(10_000);
-        let plan = plan(&b, &m, &[beside(30_000, None)], &waiters, 60_000);
-        assert_eq!(granted(&plan), [(run.to_owned(), 1)], "{plan:?}");
-    }
+    let mut waiters = keeping(&b, vec![lane("first", 0, None), second]);
+    waiters[1 - own].patience = Patience::Its;
+    waiters[own].patience = Patience::Since(10_000);
+    plan(&b, &m, &[beside(30_000, None)], &waiters, now)
+}
+
+/// The older of two suites may start at its next look, so the younger one leaves it its thread,
+/// and the older one is never held by the younger. Before the older one's wait can be over, either
+/// may start.
+#[test]
+fn of_two_suites_that_wait_for_their_floor_the_older_starts_first() {
+    let second = || lane("second", 1, None);
+    let first = as_planned_by(0, second(), 60_000);
+    assert_eq!(granted(&first), [("first".to_owned(), 1)], "{first:?}");
+    let younger = as_planned_by(1, second(), 60_000);
+    assert!(granted(&younger).is_empty(), "{younger:?}");
+    assert_eq!(reason(&younger, "first"), narrow(10_000));
+    let early = as_planned_by(1, second(), 9_999);
+    assert_eq!(granted(&early), [("second".to_owned(), 1)], "{early:?}");
+}
+
+/// A younger run that takes any thread at once must not start between the end of the older one's
+/// wait and its next look, or one after another could do so for as long as they come.
+#[test]
+fn a_younger_run_leaves_the_older_suite_the_thread_it_waited_with() {
+    let mut fixed = lane("second", 1, None);
+    fixed.ask.threads_max = 1;
+    let plan = as_planned_by(1, fixed.clone(), 10_000);
+    assert!(granted(&plan).is_empty(), "{plan:?}");
+    // An agent's focused run goes ahead of every suite, so it never waits for one.
+    fixed.who.class = Class::Edit;
+    let plan = as_planned_by(1, fixed, 10_000);
+    assert_eq!(granted(&plan), [("second".to_owned(), 1)], "{plan:?}");
+}
+
+/// The wait for a run that ends soon and the wait for the floor both count from the first offer.
+#[test]
+fn a_suite_that_waits_for_a_run_that_ends_soon_was_offered_a_width() {
+    let holder = [ending_soon()];
+    let suite = || lane("p", 0, Some(POLLY));
+    let waits = plan_at(0.0, &holder, vec![suite()], 60_000);
+    let why = reason(&waits, "p");
+    assert!(matches!(why, Reason::Threads { .. }) && why.declines(&suite().ask));
+    let full = plan_at(1.0, &holder, vec![suite()], 60_000);
+    let why = reason(&full, "p");
+    assert!(matches!(why, Reason::Threads { free: 0, .. }), "{why:?}");
+    assert!(!why.declines(&suite().ask), "nothing was offered: {why:?}");
 }
 
 #[test]

@@ -26,7 +26,8 @@ pub(super) struct Pending {
     last_wait: Option<String>,
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
-    /// When the queue first offered it fewer threads than it waits for.
+    /// When the queue first offered it a width that it did not take. Every wait for a better one
+    /// counts from here, whatever it waits for, so they never add up.
     offered: Option<Instant>,
 }
 
@@ -382,13 +383,7 @@ impl Queue {
                 })))
             }
             Some(v @ Verdict::Waits { .. }) => {
-                if matches!(
-                    &v,
-                    Verdict::Waits {
-                        reason: Reason::Narrow { .. },
-                        ..
-                    }
-                ) {
+                if matches!(&v, Verdict::Waits { reason, .. } if reason.declines(&t.ask)) {
                     pending.offered.get_or_insert_with(Instant::now);
                 }
                 Ok(Planned::Wait(v))
