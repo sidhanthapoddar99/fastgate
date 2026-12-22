@@ -97,6 +97,8 @@ pub struct Listing<'a> {
     ignored: OnceLock<Result<Entries, Unkeyable>>,
     /// The commit of HEAD and the tags.
     refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
+    /// What a command that may read anything could read beside the listed files.
+    everything: OnceLock<Result<Vec<(String, String)>, Unkeyable>>,
     /// The links and nested repositories in each folder that targets derived.
     unusual: Mutex<BTreeMap<PathBuf, UnusualCell>>,
     /// This moment's look extended to the whole reach of each target that may read any file there.
@@ -161,6 +163,7 @@ impl<'a> Listing<'a> {
             reached: OnceLock::new(),
             ignored: OnceLock::new(),
             refs: OnceLock::new(),
+            everything: OnceLock::new(),
             unusual: Mutex::default(),
             wide: Mutex::default(),
             earlier: None,

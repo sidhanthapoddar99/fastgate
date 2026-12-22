@@ -18,12 +18,12 @@ const COMMANDS: [(usize, &str, &str); 3] = [
 ];
 
 /// Native and command units on every rung, after a gate that stored the pass of each.
-fn stored(more: &str) -> Sample {
+pub(super) fn stored(more: &str) -> Sample {
     let units = COMMANDS.map(|(_, name, rung)| unit_at(name, rung, &format!("notes/{name}.txt")));
     stored_as(format!("{CONFIG}{}{more}", units.concat()))
 }
 
-fn stored_as(config: String) -> Sample {
+pub(super) fn stored_as(config: String) -> Sample {
     let sample = project();
     let root = sample.dir.path();
     for (_, name, _) in COMMANDS {
@@ -37,7 +37,7 @@ fn stored_as(config: String) -> Sample {
 }
 
 /// fastgate on the sample's one queue, with the fixture's own toolchain.
-fn kept(sample: &Sample, args: &[&str]) -> Command {
+pub(super) fn kept(sample: &Sample, args: &[&str]) -> Command {
     let mut command = sample.kept_command();
     let home = sample.home.path();
     let own = [
@@ -130,17 +130,6 @@ fn a_look_that_ends_at_the_last_rung_records_no_run() {
     let (style, again) = gate(&["notes/shapes.txt"]);
     assert!(!style["reused"].is_null(), "{style:#}");
     assert_eq!(again, runs);
-}
-
-/// Such a unit keeps no pass, so every gate runs it and no gate says green without it.
-#[test]
-fn a_unit_that_always_runs_still_runs_in_an_unchanged_gate() {
-    let always = "\n[target.always]\nboundary = 'lane-style'\nrunner = 'command'\nrung = 'check'\ncommand = ['/bin/sh', '-c', 'echo ran >> .git/always']\ncache-inputs = 'never'\n";
-    let sample = stored(always);
-    let doc = report(&sample, &["gate", "--all"], 0);
-    assert!(doc["lease"].is_string(), "{doc:#}");
-    let ran = fs::read_to_string(sample.dir.path().join(".git/always")).unwrap();
-    assert_eq!(ran.lines().count(), 2, "{doc:#}");
 }
 
 /// The gate's look draws a sample, and the worker, which draws none of its own, must run it. The

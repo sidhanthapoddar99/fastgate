@@ -101,11 +101,14 @@ fn run(sample: &Sample, args: &[&str]) -> (i32, Value) {
     run_native_json_with(sample, args, &[RUN_MEMORY])
 }
 
-/// What a person types in the workspace.
+/// What a person types in the workspace, in the shell that also starts fastgate. A sample's fastgate
+/// gets no `CI`, and Cargo builds without incremental state when that is set, which is another build.
 fn by_hand(sample: &Sample, args: &[&str]) {
     let out = std::process::Command::new("cargo")
         .args(args)
         .env("RUSTUP_HOME", host_rustup_home())
+        .env_remove("CI")
+        .env_remove("CARGO_INCREMENTAL")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_BUILD_DIR")
         .current_dir(sample.dir.path())

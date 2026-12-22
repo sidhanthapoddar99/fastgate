@@ -71,8 +71,8 @@ pub(super) fn keyed(
     Some((name, env, above))
 }
 
-/// Ends the pass of each target of `report` that ran red although `asked` says that nobody
-/// looked for its pass. The next run would reuse it over the same files. A green run opens nothing.
+/// Ends the pass of each leaf of `report` that ran red although `asked` says that nobody looked for
+/// its pass. The next run would reuse it over the same files. A green run opens nothing.
 pub(in crate::commands::run) fn failed<'v>(
     report: &Report,
     lease: &[(String, String)],
@@ -80,18 +80,29 @@ pub(in crate::commands::run) fn failed<'v>(
     asked: impl Fn(&str) -> bool,
     verdicts: impl FnOnce() -> Option<verdict_cache::Run<'v>>,
 ) {
-    let failed = report.targets.iter().filter(|target| !asked(&target.name));
-    let leaves = failed.flat_map(|target| {
+    let leaves = report.targets.iter().flat_map(|target| {
         let run = place.1.runs.get(&target.name);
         target.red_leaves(run.map_or(&[][..], |run| &run.needs))
     });
+    let leaves = leaves.filter(|(name, _)| !asked(name));
     let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec(), None));
-    let failed: Vec<_> = leaves
-        .filter_map(|leaf| keyed(leaf, lease, place))
-        .collect();
-    if !failed.is_empty()
-        && let Some(verdicts) = verdicts()
-    {
+    let leaves: Vec<Leaf> = leaves.collect();
+    if leaves.is_empty() {
+        return;
+    }
+    let Some(verdicts) = verdicts() else { return };
+    // The mark of one that always runs needs its name alone, so nothing can stand in its way.
+    let (always, leaves): (Vec<_>, Vec<_>) = leaves
+        .into_iter()
+        .partition(|(name, ..)| verdicts.always_runs(name));
+    for (name, ..) in always {
+        verdicts.remember_always_failed(&name);
+    }
+    let failed = leaves
+        .into_iter()
+        .filter_map(|leaf| keyed(leaf, lease, place));
+    let failed: Vec<_> = failed.collect();
+    if !failed.is_empty() {
         verdicts.failed(failed);
     }
 }

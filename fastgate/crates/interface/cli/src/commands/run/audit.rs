@@ -66,6 +66,7 @@ pub(in crate::commands) fn run(
         write_cap: None,
         checkout: &opened,
         reuse: None,
+        answers_always: false,
         audit: true,
     };
     let outcome = machine::launch(&coordinator(ctx), &home, &queue, &work, None)?;

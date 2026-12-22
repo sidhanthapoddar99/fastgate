@@ -1709,7 +1709,7 @@
         {
           "type": "string",
           "const": "never",
-          "description": "No files can tell, such as for a test that calls a live service: the target always runs."
+          "description": "No files can tell, such as for a test that calls a live service: the target always runs. Only\na gate with nothing else to run reuses its green result, for a day and with a note."
         }
       ],
       "description": "Which files decide whether a target's earlier pass still holds."
