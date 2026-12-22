@@ -7,9 +7,9 @@ use fastgate_diag::{
     Diagnostic, codes::select::DATA_READER_MISSING, codes::select::READS_TABLE_BAD,
 };
 use fastgate_reuse::table::{FILE, Section};
-use fastgate_workspace::config::{DataReaders, Loaded};
+use fastgate_workspace::config::{DataReaders, Loaded, RunKind};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -60,14 +60,14 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
 
 /// What `fastgate check` finds in the reads table's Rust section, over the workspace of every Rust
 /// target: an error for each entry that names a package or a program no workspace holds, and a
-/// warning for each package that needs an entry of its own and has none.
+/// warning for each package whose build may read a file no tool names and that has no entry of its
+/// own.
 pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
     // The full graph, which also names the path packages outside each workspace.
     let mut catalog = Catalog::new(&loaded.root, Vec::new(), true);
     let mut verdicts: Option<Vec<Option<String>>> = None;
     let mut promises = BTreeMap::new();
-    let mut unlisted = Vec::new();
-    for (manifest, doctests) in workspaces(loaded) {
+    for manifest in workspaces(loaded) {
         let Some(graph) = catalog.for_manifest(manifest, true).0 else {
             return vec![Diagnostic::warning(
                 &READS_TABLE_BAD,
@@ -87,34 +87,24 @@ pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
                 .map(|(old, new)| old.and(new))
                 .collect(),
         });
-        let (promised, doctests) = graph.promises(doctests);
-        promises.extend(promised);
-        unlisted.extend(doctests);
+        promises.extend(graph.promises());
     }
     let entries = section.entries().iter().zip(verdicts.unwrap_or_default());
     let wrong = entries.filter_map(|(entry, cause)| {
         let cause = format!("`{FILE}`: {}", cause?);
         Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
     });
-    let unlisted = unlisted.into_iter().map(|why| {
-        let cause =
-            format!("`{FILE}`: the table narrows no Rust target that runs doctests, because {why}");
-        Diagnostic::warning(&READS_TABLE_BAD, cause)
-    });
-    let found = wrong.chain(unpromised(section, &promises));
-    found.chain(unlisted).collect()
+    wrong.chain(unpromised(section, &promises)).collect()
 }
 
-/// The manifest of each Rust target's workspace, with whether a target of it runs doctests.
-fn workspaces(loaded: &Loaded) -> BTreeMap<&Path, bool> {
-    let mut manifests = BTreeMap::<&Path, bool>::new();
-    for run in loaded.config.runs.values() {
-        if let fastgate_workspace::config::RunKind::Rust(rust) = &run.kind {
-            let doctests = manifests.entry(&rust.build.manifest_declared).or_default();
-            *doctests |= rust.runs_doctests();
-        }
-    }
-    manifests
+/// The manifest of each Rust target's workspace.
+fn workspaces(loaded: &Loaded) -> BTreeSet<&Path> {
+    let runs = loaded.config.runs.values();
+    runs.filter_map(|run| match &run.kind {
+        RunKind::Rust(rust) => Some(rust.build.manifest_declared.as_path()),
+        _ => None,
+    })
+    .collect()
 }
 
 /// A warning for each package in `promises` that `section` holds no entry of its own for, given
@@ -124,9 +114,9 @@ fn unpromised(section: &Section, promises: &BTreeMap<String, &str>) -> Vec<Diagn
     let missing = fastgate_reuse::whole::missing(section, &names);
     let warning = |name: &str| {
         let cause = format!(
-            "`{FILE}`: the package `{name}` {}, so the table narrows no target that builds it \
-             until it holds an entry of its own for `{name}`, the promise of what it reads \
-             outside its folder, even `\"{name}\" = []`",
+            "`{FILE}`: the package `{name}` {}. An edit to one that the target's boundary leaves \
+             out, such as a document or an ignored file, keeps the pass. Name those files in an \
+             entry of its own for `{name}`, or write `\"{name}\" = []` when there are none",
             promises[name]
         );
         Diagnostic::warning(&READS_TABLE_BAD, cause)

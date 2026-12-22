@@ -4,7 +4,7 @@
 //! files from the target's folder up, and the reports of the compiler and Cargo that build it.
 //! Required build facts must be complete. A partial doctest scan adds the known inputs and warns.
 
-pub(crate) mod doctests;
+mod doctests;
 mod listed;
 mod local;
 

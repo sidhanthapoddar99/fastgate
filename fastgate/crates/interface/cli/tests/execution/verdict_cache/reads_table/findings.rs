@@ -367,6 +367,26 @@ fn an_empty_table_entry_does_not_drop_a_build_script_input() {
     ran(&sample);
 }
 
+/// What the check's warning about a package with a build script says.
+#[test]
+fn a_file_only_a_build_script_reads_counts_outside_the_boundary_once_an_entry_names_it() {
+    let sample = built_from_outside("[rust]\n\"b\" = [\"docs/included.md\"]\n");
+    let dir = sample.dir.path();
+    let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
+    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+    crate::common::commit(dir, "a boundary that leaves the docs out");
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/version.txt", "2\n");
+    kept(&sample);
+    let table = "[rust]\n\"a\" = [\"docs/version.txt\"]\n";
+    sample.write(".fastgate/reads.toml", table);
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/version.txt", "3\n");
+    ran(&sample);
+}
+
 #[test]
 fn the_boundary_counts_a_local_proc_macro_input_even_without_an_entry() {
     let sample = project_with(Some("[rust]\n\"a\" = [\"data/**\"]\n"), |dir| {

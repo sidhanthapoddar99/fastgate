@@ -410,7 +410,7 @@ fn checked(sample: &Sample) -> (Vec<String>, i32) {
 }
 
 #[test]
-fn the_check_reads_path_packages_outside_the_workspace_and_says_doctests_narrow_nothing() {
+fn the_check_asks_what_a_build_script_outside_the_workspace_reads() {
     let sample = doctested(|dir| {
         with_path_package(dir);
         let read = "/// ```\n/// include_str!(concat!(\"x\"));\n/// ```\npub fn f() {}";
@@ -423,10 +423,13 @@ fn the_check_reads_path_packages_outside_the_workspace_and_says_doctests_narrow_
     });
     let (causes, exit) = checked(&sample);
     assert_eq!(exit, 0, "{causes:?}");
-    assert_eq!(causes.len(), 2, "{causes:?}");
-    assert!(causes[0].contains("`m` has a build script"), "{causes:?}");
-    assert!(causes[1].contains("runs doctests"), "{causes:?}");
+    assert_eq!(causes.len(), 1, "{causes:?}");
+    // The table only adds files to a pass, so the warning asks for the ones fastgate cannot see.
+    for said in ["`m` has a build script", "the target's boundary leaves out"] {
+        assert!(causes[0].contains(said), "{causes:?}");
+    }
+    assert!(!causes[0].contains("narrow"), "{causes:?}");
     sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
     let (causes, _) = checked(&sample);
-    assert_eq!(causes.len(), 1, "{causes:?}");
+    assert!(causes.is_empty(), "{causes:?}");
 }

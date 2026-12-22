@@ -233,11 +233,8 @@ impl Graph {
     }
 
     /// Why each path package of this workspace needs an entry of its own in the reads table, by
-    /// its name, and, when `doctests` run, why the table narrows nothing for them.
-    pub(super) fn promises(
-        &self,
-        doctests: bool,
-    ) -> (BTreeMap<String, &'static str>, Option<String>) {
+    /// its name.
+    pub(super) fn promises(&self) -> BTreeMap<String, &'static str> {
         let path_packages = self
             .inventory
             .packages
@@ -249,8 +246,7 @@ impl Graph {
         };
         let folders = path_packages.filter_map(folder).collect();
         let local = crate::pass::local_packages(&self.inventory, &folders);
-        let unlisted = doctests.then(|| crate::pass::doctests::UNLISTED.to_owned());
-        (crate::pass::promises(&local), unlisted)
+        crate::pass::promises(&local)
     }
 
     fn configured(
