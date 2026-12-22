@@ -376,3 +376,28 @@ fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
         }
     }
 }
+
+/// With `no-deps = false`, Clippy also lints the crates of the workspace below the one it is asked
+/// for, each with its own config.
+#[test]
+fn a_new_config_counts_for_a_crate_that_is_linted_as_a_dependency() {
+    let rust = format!("[rust]\nno-deps = false\n\n{COMMAND}");
+    let sample = workspace(true, &rust, &["\"--package=leaf\""]);
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 0, "{doc}");
+    let config = sample.dir.path().join("mathlib/clippy.toml");
+    fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 1, "{doc}");
+    let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+    assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
+    fs::remove_file(&config).unwrap();
+
+    let script = SCRIPT.replace(
+        "fn main() {\n",
+        "fn main() {\n    println!(\"cargo::rustc-env=CLIPPY_CONF_DIR=/\");\n",
+    );
+    fs::write(sample.dir.path().join("mathlib/build.rs"), script).unwrap();
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 3, "{doc}");
+}

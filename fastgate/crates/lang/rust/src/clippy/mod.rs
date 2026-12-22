@@ -39,6 +39,13 @@ pub fn run(
     let workspace = crate::lint::metadata(unit, ctx, &launch, &cwd.join("Cargo.toml"))?;
     let packages = workspace.selected(unit, &cwd)?;
     let selected = packages.iter().map(|package| package.id.clone()).collect();
+    // Without `--no-deps`, Clippy lints every crate of the workspace that the build needs.
+    let deps = !unit.clippy.no_deps;
+    let linted = if deps {
+        &workspace.workspace_members
+    } else {
+        &selected
+    };
     watch.require(
         unit,
         ctx,
@@ -60,7 +67,8 @@ pub fn run(
         words.push(own.clone());
         asked.insert(own);
     }
-    let configs = configs(unit, ctx, &workspace.workspace_root, &packages)?;
+    asked.extend(deps.then(|| "deps".to_owned()));
+    let configs = configs(unit, ctx, &workspace, linted)?;
     let kind = driver::Kind {
         workspace: &workspace.workspace_root,
         asked: &asked,
@@ -90,6 +98,7 @@ pub fn run(
             cwd: &workspace.workspace_root,
         },
         &selected,
+        linted,
     )
     .map_err(|why| invoke::unreadable_said(unit, &why, &out.stderr))?;
     report.findings.extend(stderr_warnings(&out.stderr));
@@ -265,18 +274,17 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
     }
 }
 
-/// The config that Clippy takes for each of `packages`, before Cargo starts.
+/// The config that Clippy takes for each package in `linted`, before Cargo starts.
 fn configs(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    workspace: &Path,
-    packages: &[&Package],
+    workspace: &Workspace,
+    linted: &BTreeSet<String>,
 ) -> invoke::Result<configs::Configs> {
-    let named = crate::inputs::clippy_dir(unit, ctx.root, workspace)
+    let named = crate::inputs::clippy_dir(unit, ctx.root, &workspace.workspace_root)
         .map_err(|why| invoke::unreadable(unit, &why))?;
-    let folders = packages
-        .iter()
-        .filter_map(|package| package.manifest_path.parent());
+    let packages = (workspace.packages.iter()).filter(|package| linted.contains(&package.id));
+    let folders = packages.filter_map(|package| package.manifest_path.parent());
     Ok(configs::Configs::of(folders, named.as_deref()))
 }
 

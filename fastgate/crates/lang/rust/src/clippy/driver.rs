@@ -28,7 +28,7 @@ const TAKEN: &str = "fastgate: Clippy's driver has a path of its own";
 /// What makes one kind of call differ from another in a way that Cargo does not see.
 pub(super) struct Kind<'a> {
     pub workspace: &'a Path,
-    /// The words that select the packages.
+    /// The words that select the packages, and whether Clippy lints the ones below them.
     pub asked: &'a BTreeSet<String>,
     pub configs: &'a Configs,
 }
