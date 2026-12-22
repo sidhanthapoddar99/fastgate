@@ -251,11 +251,12 @@ impl Work<'_, '_> {
                 let (checked, _) = current.chosen(&pick)?;
                 Ok((checked, current.repo, pick))
             }),
-        )
-        .map(|(outcome, ran)| {
-            if ran {
-                self.moved.set(true);
-            }
+        );
+        // A rung that stopped may have started a tool first, and nothing says it did not.
+        if outcome.as_ref().ok().is_none_or(|(_, ran)| *ran) {
+            self.moved.set(true);
+        }
+        let outcome = outcome.map(|(outcome, _)| {
             let outcome = outcome.diagnostics(chosen.notes);
             if chosen.checkers.is_empty() {
                 outcome
