@@ -2,7 +2,8 @@
 
 use super::claim::events::ended_meanwhile;
 use super::{PLACEMENT, RunSlice, Slice, SliceClaim, StartFailure};
-use crate::isolation::systemd::{cgroup, scope_kills};
+use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
+use crate::isolation::systemd::scope_kills;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
@@ -168,7 +169,7 @@ impl Slice {
             return Ok(());
         }
         let invocation = target.claim.invocation().expect("bound target invocation");
-        let Err(failed) = super::retire_invocation(invocation, deadline) else {
+        let Err(failed) = super::retire_invocation(invocation, answer_by(deadline)) else {
             return Ok(());
         };
         let pin = target.pin.as_ref().expect("bound target slice");

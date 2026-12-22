@@ -3,7 +3,7 @@
 use super::fault::{Fault, Kind};
 use super::{CGROUP_ROOT, RetirementError, invocation_path, missing};
 use crate::isolation::systemd::bus::properties;
-use crate::isolation::systemd::cgroup;
+use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
 use crate::isolation::systemd::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
@@ -182,7 +182,7 @@ impl SliceClaim {
         &self,
         dir: &Path,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
+        stop: impl FnOnce(&str, &OwnedFd, Instant) -> Result<(), RetirementError>,
     ) -> Result<(), Fault> {
         match self.observe_kept(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
@@ -199,13 +199,14 @@ impl SliceClaim {
         }
     }
 
-    /// Only the original pin's unlink proves that this activation retired.
+    /// Only the original pin's unlink proves that this activation retired. `stop` gets the time by
+    /// which it must have its answer.
     pub(super) fn stop_bound(
         &self,
         pin: &Arc<OwnedFd>,
         invocation: &str,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
+        stop: impl FnOnce(&str, &OwnedFd, Instant) -> Result<(), RetirementError>,
     ) -> Result<(), String> {
         let mut read_error = None;
         let mut removed = || {
@@ -224,7 +225,8 @@ impl SliceClaim {
         if removed() {
             return Ok(());
         }
-        if let Err(failed) = stop(&invocation_path::for_invocation(invocation)?, pin) {
+        let object = invocation_path::for_invocation(invocation)?;
+        if let Err(failed) = stop(&object, pin, answer_by(deadline)) {
             return events::ended_meanwhile(pin, failed, deadline).map_err(|e| e.to_string());
         }
         if events::wait_for_unlink(pin, deadline, removed) {

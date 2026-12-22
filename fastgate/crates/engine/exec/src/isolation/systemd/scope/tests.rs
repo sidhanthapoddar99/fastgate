@@ -684,10 +684,11 @@ fn replace_at_dispatch(
     original: &RunSlice,
     object: &str,
     group: &OwnedFd,
+    deadline: Instant,
     replacement: &mut Option<RunningFixture>,
 ) -> Result<(), RetirementError> {
     *replacement = Some(RunningFixture::start(replace_runner(original)));
-    stop_object(object, group, client::default_deadline())
+    stop_object(object, group, deadline)
 }
 
 #[test]
@@ -742,15 +743,15 @@ fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
     let mut replacement = None;
     owned
         .0
-        .stop_with(client::default_deadline(), |object, group| {
+        .stop_with(client::default_deadline(), |object, group, end| {
             let original = owned.0.pin.as_deref().expect("bound pin");
             assert!(std::ptr::eq(group, original), "stop uses the original pin");
-            replace_at_dispatch(&owned.0, object, group, &mut replacement)
+            replace_at_dispatch(&owned.0, object, group, end, &mut replacement)
         })
         .expect("the original cgroup retired");
     owned
         .0
-        .stop_with(client::default_deadline(), |_, _| {
+        .stop_with(client::default_deadline(), |_, _, _| {
             panic!("an unlinked pin needs no Stop")
         })
         .expect("the original is gone even while the name is in use");
@@ -768,8 +769,9 @@ fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
     let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
     let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
     let mut replacement = None;
-    recover_with(&id, claim, client::default_deadline(), |object, group| {
-        replace_at_dispatch(&owned.0, object, group, &mut replacement)
+    let end = client::default_deadline();
+    recover_with(&id, claim, end, |object, group, end| {
+        replace_at_dispatch(&owned.0, object, group, end, &mut replacement)
     })
     .expect("the original cgroup retired");
     replacement

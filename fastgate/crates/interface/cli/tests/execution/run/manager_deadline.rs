@@ -1,4 +1,4 @@
-use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -253,11 +253,16 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
     ).expect("config");
-    let out = interrupt_when_ready(
+    let mut asked = None;
+    let out = interrupt_at_barrier(
         s.command().args(["run", "t", "--json"]).envs(fx.env()),
         &s.dir.path().join("ready"),
+        || asked = Some(Instant::now()),
     );
+    let took = asked.expect("the interrupt was sent").elapsed();
     assert_eq!(code(&out), 130, "{}", stdout(&out));
+    // The launcher kills a run that takes its whole grace, before it can report and clean up.
+    assert!(took < fastgate_queue::launch::GRACE, "{took:?}");
     let output: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
     assert_eq!(output["ok"], false);
     assert!(

@@ -3,6 +3,7 @@
 
 use crate::isolation::outcome::RetirementError;
 use crate::isolation::systemd::cgroup::{self, unlink::Removal};
+use crate::process::owned;
 use rustix::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,7 +33,9 @@ pub(super) fn wait_for_unlink(
 
 /// Whether the slice at `pin` ended although a stop of it `failed`. It can end between the caller's
 /// last look and the Stop, and systemd then refuses, because it knows the unit no longer. The
-/// refusal does not prove that, so the failure stands while the cgroup is there.
+/// refusal does not prove that, so the failure stands while the cgroup is there. A run that is being
+/// stopped takes one look and does not wait: it can have several slices to stop, and its launcher kills
+/// it after a short grace.
 pub(in crate::isolation::systemd::scope) fn ended_meanwhile(
     pin: &Arc<OwnedFd>,
     failed: RetirementError,
@@ -43,11 +46,12 @@ pub(in crate::isolation::systemd::scope) fn ended_meanwhile(
         let pin = Arc::clone(pin);
         cgroup::within(until, move || cgroup::unlinked(&pin)).unwrap_or(false)
     };
-    if wait_for_unlink(pin, until, removed) {
-        Ok(())
+    let ended = if owned::stopping() {
+        removed()
     } else {
-        Err(failed)
-    }
+        wait_for_unlink(pin, until, removed)
+    };
+    if ended { Ok(()) } else { Err(failed) }
 }
 
 #[cfg(test)]
