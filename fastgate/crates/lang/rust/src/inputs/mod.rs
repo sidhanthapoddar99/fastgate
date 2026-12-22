@@ -32,12 +32,15 @@ pub fn clippy_inputs(
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut configs = shared_configs(unit, root)?;
     let packages = packages::watch(unit, root, project_files, &mut configs)?;
+    // A package outside the checkout holds no project file. Each file's few folders are looked up,
+    // so the cost grows with the files and not with the files times the packages.
+    let folders = packages
+        .iter()
+        .filter_map(|folder| folder.strip_prefix(root).ok())
+        .collect::<BTreeSet<_>>();
     let files = project_files
         .iter()
-        .filter(|file| {
-            let path = root.join(file);
-            packages.iter().any(|folder| path.starts_with(folder))
-        })
+        .filter(|file| Path::new(file).ancestors().any(|folder| folders.contains(folder)))
         .cloned()
         .collect();
     Ok((shown(root, &configs), files))
@@ -301,6 +304,28 @@ mod tests {
         assert!(watched.contains("shared/clippy.toml"));
         assert!(!watched.contains("b/Cargo.toml"));
         assert!(!watched.contains("b/clippy.toml"));
+    }
+
+    #[test]
+    fn clippy_builds_the_files_of_its_packages_alone() {
+        let workspace = Workspace::new();
+        let unit = Unit {
+            name: "clippy".into(),
+            tool: Tool::Clippy,
+            root: String::new(),
+            paths: Vec::new(),
+            args: vec!["--package=a".into()],
+            version: "1.0".into(),
+            launcher: Vec::new(),
+            executable: None,
+            project_file: None,
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let files = ["Cargo.toml", "a/src/lib.rs", "ab/x.rs", "b/src/lib.rs", "shared/Cargo.toml"]
+            .map(str::to_owned);
+        let (_, built) = clippy_inputs(&unit, workspace.0.path(), &files).unwrap();
+        assert_eq!(built, ["a/src/lib.rs", "shared/Cargo.toml"]);
     }
 
     #[test]

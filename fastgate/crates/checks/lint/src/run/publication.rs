@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// One observation of the checkout. A walk of the whole checkout is shared by the units whose
-/// tool takes it for its candidates.
+/// tool takes it for its candidates, and what it saw of each file by every unit.
 pub struct PublicationInputs<'a> {
     root: &'a Path,
     files: &'a [String],
     project_walk: Option<BTreeSet<String>>,
+    seen: inputs::Seen,
 }
 
 impl<'a> PublicationInputs<'a> {
@@ -20,6 +21,7 @@ impl<'a> PublicationInputs<'a> {
             root,
             files,
             project_walk: None,
+            seen: inputs::Seen::default(),
         }
     }
 
@@ -27,7 +29,7 @@ impl<'a> PublicationInputs<'a> {
     pub fn watch(&mut self, unit: &Unit) -> invoke::Result<(BTreeSet<String>, BTreeSet<String>)> {
         let root = self.root;
         let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
-        let paths = inputs::paths(&unit, root, self.files)
+        let paths = inputs::paths_seen(&unit, root, self.files, &mut self.seen)
             .map_err(|why| invoke::unreadable(&unit, &why))?;
         let watch = if crate::tools::shares_project_walk(unit.tool) {
             let candidates = self.project_walk(&unit)?.clone();
