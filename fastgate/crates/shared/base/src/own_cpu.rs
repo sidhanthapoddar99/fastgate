@@ -6,7 +6,8 @@ use nix::sys::time::TimeValLike;
 
 /// Microseconds used by this process, by every child it has waited for with all those waited for in
 /// turn, and by each registered child that still runs or was not waited for yet. A grandchild that
-/// still runs is not in it, so the answer can be too low and is never too high.
+/// still runs is not in it, so the answer can be too low and is never too high. So take a difference
+/// only from a moment when this process had started nothing.
 pub fn used_us() -> Option<u64> {
     // Children waited for come first: one reaped between the two reads is then missed, not counted
     // twice.

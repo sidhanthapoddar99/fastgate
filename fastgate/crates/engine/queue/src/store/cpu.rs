@@ -40,10 +40,11 @@ struct Reading {
     /// Counters on either side of the machine reading, in microseconds by registration.
     before: BTreeMap<String, u64>,
     after: BTreeMap<String, u64>,
-    /// What this process and its children had used on either side of the machine reading, in
-    /// microseconds. Another process cannot use it, so it is not stored.
+    /// What this process and its children had used just before the machine reading, in microseconds;
+    /// for the reading a command takes as it starts, just after it. Another process cannot use it, so
+    /// it is not stored.
     #[serde(skip)]
-    own_us: Option<(u64, u64)>,
+    own_us: Option<u64>,
 }
 
 /// Reads the machine and the leases' counters, with the count of running threads where there is one.
@@ -153,12 +154,11 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
-    let own_before = machine::own_cpu_us();
+    let own_us = machine::own_cpu_us();
     let before = lease_counters(leases);
     let since_ms = Some(boot_ms());
     let (ticks, running) = machine::cpu_ticks_and_running()?;
     let boot_ms = boot_ms();
-    let own_us = own_before.zip(machine::own_cpu_us());
     let after = lease_counters(leases);
     Ok((
         Reading {
@@ -206,24 +206,26 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
 /// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
 /// nothing to measured lease use, so it cannot hide unrelated load.
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>) {
-    let ticks = to.ticks.total.saturating_sub(from.ticks.total);
-    let busy = to.ticks.busy.saturating_sub(from.ticks.busy);
-    let cpus = f64::from(to.ticks.cpus);
-    if ticks == 0
-        || busy > ticks
-        || to.ticks.busy < from.ticks.busy
-        || from.ticks.cpus != to.ticks.cpus
-    {
+    let Some(busy) = host_threads(from, to) else {
         // Discontinuous counters cannot prove that any processor was idle.
-        return (cpus, None);
-    }
+        return (f64::from(to.ticks.cpus), None);
+    };
     for l in leases {
         l.cpu_threads =
             lease_rate(from, to, &registration_key(l)).or_else(|| new_lease_rate(from, to, l));
     }
     let elapsed = to.boot_ms.saturating_sub(from.boot_ms);
     let window = (MIN_MS..=KEEP_MS).contains(&elapsed).then_some(elapsed);
-    (busy as f64 / ticks as f64 * cpus, window)
+    (busy, window)
+}
+
+/// The threads the whole machine kept busy between two readings, or `None` when its counters did not
+/// run on from one to the other.
+fn host_threads(from: &Reading, to: &Reading) -> Option<f64> {
+    let ticks = to.ticks.total.saturating_sub(from.ticks.total);
+    let busy = to.ticks.busy.checked_sub(from.ticks.busy)?;
+    (ticks > 0 && busy <= ticks && from.ticks.cpus == to.ticks.cpus)
+        .then(|| busy as f64 / ticks as f64 * f64::from(to.ticks.cpus))
 }
 
 /// The time that surely holds the machine's window between two readings: from the clock before the
@@ -361,6 +363,9 @@ fn measure_from(
     read: &mut Read<'_>,
     wait: &mut dyn FnMut(std::time::Duration),
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+    // The CPU of a lease that this process holds is measured by its own counter, so it must not be
+    // taken off a second time as the process's own use.
+    let start = start.filter(|_| !holds_a_lease(leases));
     let (mut now, mut running) = read(leases)?;
     let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
     if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
@@ -372,7 +377,7 @@ fn measure_from(
         let alone = top_level_grants(leases) == 0.0;
         ring.readings.retain(|r| is_base(r, now.boot_ms, running));
         keep(ring, now.clone());
-        if alone && let Some(outside) = start.and_then(|s| idle::quiet(s, &now, running)) {
+        if alone && let Some(outside) = start.and_then(|s| idle::quiet(s, &now, running, start)) {
             return Ok((outside, None));
         }
         match idle::wait_window(&now, start, alone, leases, read, wait)? {
@@ -382,6 +387,11 @@ fn measure_from(
     }
     let cap = unmeasured_cap;
     Ok(measure_with(ring, now, leases, load1, running, cap, start))
+}
+
+fn holds_a_lease(leases: &[Live]) -> bool {
+    let own = std::process::id();
+    leases.iter().any(|l| l.lease.ticket.who.pid == own)
 }
 
 fn measure_with(
@@ -396,9 +406,10 @@ fn measure_with(
     let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
-            // This command's own start is no work outside fastgate.
-            let own = idle::own_threads(reference, &now, start).unwrap_or(0.0);
-            let measured = (measured - own).max(0.0);
+            // This command's own start is no work outside fastgate. Counters that did not run on say
+            // nothing, so there nothing is taken off.
+            let own = window.and_then(|_| idle::own_threads(reference, &now, start));
+            let measured = (measured - own.unwrap_or(0.0)).max(0.0);
             if running.is_none() && window.is_some_and(|w| w > 2 * WINDOW_MS) {
                 // Without live runnable-thread telemetry, a multi-second gap can dilute a recent
                 // burst; use the bounded initial grant while keeping measured outside load as a
