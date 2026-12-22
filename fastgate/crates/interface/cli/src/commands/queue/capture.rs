@@ -124,7 +124,10 @@ fn filter(
         drain.check(&done)?;
         match input.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => masker.push(&chunk[..n], &mut output)?,
+            Ok(n) => {
+                masker.push(&chunk[..n], &mut output)?;
+                output.flush()?;
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -166,6 +169,37 @@ mod tests {
         let masker = Masker::new(secrets, MASK);
         filter(first.chain(rest), &mut log, masker, signal).expect("filter");
         String::from_utf8(log).expect("text")
+    }
+
+    /// Stdout keeps a line until its line break, so a question would wait for the command's end.
+    #[test]
+    fn a_line_without_a_line_break_shows_before_the_next_read() {
+        #[derive(Clone, Default)]
+        struct Screen(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl Write for Screen {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        /// What asks once and then waits for its answer.
+        struct Asks(Screen, bool);
+        impl Read for Asks {
+            fn read(&mut self, chunk: &mut [u8]) -> io::Result<usize> {
+                if std::mem::replace(&mut self.1, true) {
+                    assert_eq!(*self.0.0.lock().unwrap(), b"go on? ");
+                    return Ok(0);
+                }
+                (&b"go on? "[..]).read(chunk)
+            }
+        }
+        let screen = Screen::default();
+        let stdout = io::LineWriter::new(screen.clone());
+        let (_done, signal) = mpsc::channel();
+        let masker = Masker::new(Vec::<Vec<u8>>::new(), MASK);
+        filter(Asks(screen, false), stdout, masker, signal).expect("filter");
     }
 
     #[test]
