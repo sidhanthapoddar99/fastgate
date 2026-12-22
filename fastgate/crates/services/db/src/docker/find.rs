@@ -1,8 +1,9 @@
-//! Finding the broker's containers: one by ID, as `docker inspect` shows it, or every one of a home,
-//! as `docker ps` lists it.
+//! Finding the broker's containers: some by their IDs, as `docker inspect` shows them, or every one
+//! of a home, as `docker ps` lists it.
 
 use super::{HOME_LABEL, IDENTITY_LABEL, docker, failed, stdout};
-use fastgate_diag::{Diagnostic, codes::db as code};
+use std::collections::BTreeMap;
+use std::process::Output;
 
 /// One container the broker made, as `docker ps` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,10 @@ pub(crate) struct Inspected {
     /// Docker is removing it, on its own or for someone else, and refuses a second removal.
     pub removing: bool,
     pub never_started: bool,
+    /// It ran and stopped, so it holds no memory any more.
+    pub ended: bool,
+    /// Its memory limit in bytes, when it has one.
+    pub memory: Option<u64>,
     pub home: Option<String>,
     pub identity: Option<String>,
     #[cfg(feature = "test-fixtures")]
@@ -31,22 +36,45 @@ pub(crate) struct Inspected {
 
 /// The container `id`, or `None` when no container has that ID.
 pub(crate) fn inspect(id: &str) -> fastgate_diag::Result<Option<Inspected>> {
-    let out = docker(&["inspect", "--type", "container", id])?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if stderr.contains("No such container") || stderr.contains("No such object") {
-            return Ok(None);
-        }
-        return Err(failed(&format!("inspect {id}"), &out));
+    Ok(inspect_all([id])?.remove(id))
+}
+
+/// The containers of `ids`, by their full ID, in one call. An ID that no container has is left out.
+pub(crate) fn inspect_all<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+) -> fastgate_diag::Result<BTreeMap<String, Inspected>> {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
     }
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| {
-        Diagnostic::error(
-            &code::DOCKER_FAILED,
-            format!("`docker inspect {id}` printed no JSON: {e}"),
-        )
-        .boxed()
-    })?;
-    Ok(doc.get(0).map(inspected))
+    let mut args = vec!["inspect", "--type", "container"];
+    args.extend(&ids);
+    answered(&ids, &docker(&args)?)
+}
+
+/// Reads what `docker inspect` said of `ids`. It prints the containers it found, names each other
+/// one on a line of stderr and fails then. An ID counts as gone only by its own line, so a call
+/// that failed for another reason never hides a container.
+fn answered(ids: &[&str], out: &Output) -> fastgate_diag::Result<BTreeMap<String, Inspected>> {
+    let docs: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let found: BTreeMap<_, _> = docs
+        .iter()
+        .map(inspected)
+        .map(|container| (container.id.clone(), container))
+        .collect();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let gone = |id: &str| {
+        stderr.lines().any(|line| {
+            line.contains(id)
+                && (line.contains("No such container") || line.contains("No such object"))
+        })
+    };
+    let mut missing = ids.iter().filter(|id| !found.contains_key(**id)).peekable();
+    let explained = out.status.success() == missing.peek().is_none();
+    if !explained || !missing.all(|id| gone(id)) {
+        return Err(failed(&format!("inspect {}", ids.join(" ")), out));
+    }
+    Ok(found)
 }
 
 fn inspected(c: &serde_json::Value) -> Inspected {
@@ -57,12 +85,15 @@ fn inspected(c: &serde_json::Value) -> Inspected {
         .flatten()
         .find(|b| b["HostIp"].as_str() == Some("127.0.0.1"))
         .and_then(|b| b["HostPort"].as_str()?.parse().ok());
+    let status = c["State"]["Status"].as_str();
     Inspected {
         id: c["Id"].as_str().unwrap_or_default().to_owned(),
         running: c["State"]["Running"].as_bool() == Some(true),
-        removing: c["State"]["Status"].as_str() == Some("removing"),
-        never_started: c["State"]["Status"].as_str() == Some("created")
+        removing: status == Some("removing"),
+        never_started: status == Some("created")
             && c["State"]["StartedAt"].as_str() == Some("0001-01-01T00:00:00Z"),
+        ended: matches!(status, Some("exited" | "dead")),
+        memory: c["HostConfig"]["Memory"].as_u64().filter(|n| *n > 0),
         home: label(HOME_LABEL),
         identity: label(IDENTITY_LABEL),
         #[cfg(feature = "test-fixtures")]
@@ -106,4 +137,56 @@ pub(crate) fn list_with_label(label: &str, value: &str) -> fastgate_diag::Result
                 })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    /// Docker's answer: the containers it found, its words on stderr and its exit code.
+    fn answer(found: &[&str], stderr: &str, exit: i32) -> Output {
+        let docs: Vec<_> = found
+            .iter()
+            .map(|id| {
+                serde_json::json!({"Id": id, "State": {"Status": "running", "Running": true},
+                    "HostConfig": {"Memory": 64 << 20}})
+            })
+            .collect();
+        Output {
+            status: std::process::ExitStatus::from_raw(exit << 8),
+            stdout: serde_json::to_vec(&docs).unwrap(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn a_missing_container_is_left_out_and_the_others_are_matched_by_their_id() {
+        let [a, b, c] = &["a", "b", "c"].map(|digit| digit.repeat(64));
+        for words in [
+            "Error response from daemon: No such container",
+            "Error: No such object",
+        ] {
+            let out = answer(&[a, c], &format!("{words}: {b}\n"), 1);
+            let found = answered(&[b, c, a], &out).unwrap();
+            assert_eq!(found.keys().collect::<Vec<_>>(), [a, c]);
+            assert_eq!(&found[c].id, c);
+            assert_eq!(found[a].memory, Some(64 << 20));
+        }
+    }
+
+    #[test]
+    fn a_container_that_docker_did_not_answer_for_is_an_error() {
+        let [a, b] = &["a", "b"].map(|digit| digit.repeat(64));
+        let gone = format!("Error: No such container: {b}\n");
+        let late = format!("Error: timeout for {b}\n");
+        for (what, out) in [
+            ("another failure", answer(&[a], &late, 1)),
+            ("one line for two", answer(&[], &gone, 1)),
+            ("a failure with every answer", answer(&[a, b], "", 1)),
+            ("a success with one answer", answer(&[a], "", 0)),
+        ] {
+            assert!(answered(&[a, b], &out).is_err(), "{what}");
+        }
+    }
 }
