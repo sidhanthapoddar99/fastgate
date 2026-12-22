@@ -98,10 +98,7 @@ fn a_long_list_of_changes_scrolls_to_its_last_one() {
         to: "2".into(),
     };
     let offers = (1..=60).map(offer).collect();
-    stage.app().mode = Mode::Setting(Box::new(SettingPage {
-        advice: Some(Preview { offers, top: 0 }),
-        ..SettingPage::default()
-    }));
+    stage.app().mode = Mode::Setting(SettingPage::Advice(Preview { offers, top: 0 }));
     assert!(!stage.screen(80, 24).contains("a.key-60"));
     stage.press("end");
     let shown = stage.screen(80, 24);

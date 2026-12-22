@@ -2,7 +2,7 @@
 //! page's layer and its answer said, a refusal kept in the pop-up, and In force shown only.
 
 use crate::app::Msg;
-use crate::app::mode::{Mode, Step};
+use crate::app::mode::{Mode, SettingPage, Step};
 use crate::app::{Effect, Work};
 use crate::catalogue::{Change, Layer, Value};
 use crate::cx::Catalogued;
@@ -31,7 +31,7 @@ fn open(stage: &mut Stage, key: &str) {
     };
     let entry = catalogue.entries.iter().find(|e| e.key == key).cloned();
     let page = app.page_for(entry.expect("the story has it"));
-    app.step(Step::Set(Box::new(page)));
+    app.step(Step::Set(page));
 }
 
 fn sent(stage: &Stage) -> Vec<(Layer, String, Change)> {
@@ -76,10 +76,9 @@ fn q_and_digits_are_text_while_the_field_has_the_keys() {
     let mut stage = on(Page::Local);
     open(&mut stage, "test.budget");
     stage.press("ctrl+u 9q");
-    let Mode::Setting(page) = &stage.app().mode else {
+    let Mode::Setting(SettingPage::Editor(editor)) = &stage.app().mode else {
         panic!("closed");
     };
-    let editor = page.editor.as_ref().expect("an editor");
     assert_eq!(editor.value(), Ok(Value::Text("9q".into())));
     stage.press("esc esc");
     assert!(

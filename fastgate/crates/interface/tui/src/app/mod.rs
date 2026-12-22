@@ -26,7 +26,7 @@ use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
 pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, Work, is_move};
-use mode::Mode;
+use mode::{Mode, SettingPage};
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
 pub(crate) use shown::Shown;
@@ -244,9 +244,7 @@ impl App {
             Mode::Opened(_) => Where::Opened,
             Mode::Explaining { .. } => Where::Help,
             // A setting's text field takes every letter while it has the keys.
-            Mode::Setting(ref page) if page.editor.as_ref().is_some_and(|e| e.typing) => {
-                Where::Typing
-            }
+            Mode::Setting(SettingPage::Editor(ref editor)) if editor.typing => Where::Typing,
             Mode::Setting(_) => Where::Setting,
             Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
         }

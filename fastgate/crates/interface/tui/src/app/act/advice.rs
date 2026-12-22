@@ -62,10 +62,8 @@ impl App {
             self.say("Every setting is on its recommended option already.");
             return;
         }
-        self.step(Step::Set(Box::new(SettingPage {
-            advice: Some(advice::Preview { offers, top: 0 }),
-            ..SettingPage::default()
-        })));
+        let preview = advice::Preview { offers, top: 0 };
+        self.step(Step::Set(SettingPage::Advice(preview)));
     }
 
     fn gives_advice(&mut self) -> bool {

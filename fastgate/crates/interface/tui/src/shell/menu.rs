@@ -5,7 +5,7 @@ mod machine;
 #[cfg(test)]
 mod tests;
 use crate::app::App;
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, Over};
 use crate::cx::{Cx, Gap};
 use crate::pages::Page;
 use crate::theme::Role;
@@ -244,7 +244,14 @@ fn line(app: &App, cx: Option<&Cx<'_>>, entry: Entry, buf: &mut Buffer, row: Rec
     let is_open = entry == open(app);
     // The open entry has the selection's ground while the menu has the keys, and only its mark
     // while the page has them.
-    let keys_here = matches!(app.mode, Mode::Menu | Mode::Explaining { menu: true, .. });
+    let keys_here = matches!(
+        app.mode,
+        Mode::Menu
+            | Mode::Explaining {
+                over: Over::Menu,
+                ..
+            }
+    );
     if is_open && keys_here {
         buf.set_style(row, t.selected());
     }

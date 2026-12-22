@@ -1,7 +1,7 @@
 //! Setup's choices: a row each with its pick, and a pop-up over the list that changes one.
 
 use super::{at_row, line, stage};
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, SettingPage};
 use crate::app::{Effect, Msg, Work};
 use crate::testing::{Stage, story};
 use crate::theme::Scheme;
@@ -39,7 +39,7 @@ fn saves(stage: &Stage) -> Vec<(String, usize)> {
 /// The pick of the open pop-up's choice.
 fn picked(stage: &mut Stage) -> Option<usize> {
     match &stage.app().mode {
-        Mode::Setting(page) => page.choice.as_ref().map(|c| c.picked),
+        Mode::Setting(SettingPage::Choice(choice)) => Some(choice.picked),
         _ => None,
     }
 }

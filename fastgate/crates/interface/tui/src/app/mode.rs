@@ -12,17 +12,18 @@ use super::trail::Picker;
 pub(crate) struct Illegal;
 
 /// A setting's pop-up, over the page that lists it. The row is the page's selected one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SettingPage {
-    /// A copy of the choice of setup being changed, its pick under the arrows. `None`: the row's
-    /// words alone.
-    pub(crate) choice: Option<crate::setup::Choice>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SettingPage {
+    /// The row's words alone.
+    Words,
+    /// A copy of the choice of setup being changed, its pick under the arrows.
+    Choice(Box<crate::setup::Choice>),
     /// A setting of the catalogue, being changed for one layer's file or shown only.
-    pub(crate) editor: Option<Box<edit::Editor>>,
+    Editor(Box<edit::Editor>),
     /// A config file's text, shown only.
-    pub(crate) file: Option<FileBox>,
+    File(FileBox),
     /// The recommended options that Enter would take, all of them.
-    pub(crate) advice: Option<crate::pages::setup::advice::Preview>,
+    Advice(crate::pages::setup::advice::Preview),
 }
 
 /// A config file shown as text: what it is, its text once read, and the first line in view.
@@ -64,14 +65,19 @@ pub(crate) enum Mode {
     Opened(Box<Opened>),
     FindingInLog(Box<Opened>),
     /// A setting's pop-up over its list.
-    Setting(Box<SettingPage>),
+    Setting(SettingPage),
     Explaining {
-        /// The run that the help lies over, else it is the page.
-        under: Option<Box<Opened>>,
-        /// Whether it was opened from the menu, which then has the keys again.
-        menu: bool,
+        over: Over,
         top: usize,
     },
+}
+
+/// What the help lies over, which has the keys again when it closes.
+#[derive(Debug)]
+pub(crate) enum Over {
+    Menu,
+    Page,
+    Run(Box<Opened>),
 }
 
 #[derive(Debug)]
@@ -92,7 +98,7 @@ pub(crate) enum Step {
     /// From the page out to the menu.
     Out,
     /// Opens the selected row's pop-up.
-    Set(Box<SettingPage>),
+    Set(SettingPage),
 }
 
 impl Mode {
@@ -105,18 +111,14 @@ impl Mode {
             (Self::Finding, Step::EndFind) | (Self::Picking(_), Step::Close) => Ok(Self::Page),
             (Self::FindingInLog(run), Step::EndFind) => Ok(Self::Opened(run)),
             (Self::Setting(_), Step::Close | Step::Leave) => Ok(Self::Page),
-            (Self::Setting(_), Step::Explain) => Ok(Self::Explaining {
-                under: None,
-                menu: false,
-                top: 0,
-            }),
+            (Self::Setting(_), Step::Explain) => Ok(help(Over::Page)),
             (Self::Opened(run), step) => from_opened(run, step),
-            (Self::Explaining { menu: true, .. }, Step::Leave | Step::Close | Step::Explain) => {
-                Ok(Self::Menu)
-            }
-            (Self::Explaining { .. }, Step::Leave) => Ok(Self::Page),
-            (Self::Explaining { under, .. }, Step::Close | Step::Explain) => {
-                Ok(under.map_or(Self::Page, Self::Opened))
+            (Self::Explaining { over, .. }, step @ (Step::Leave | Step::Close | Step::Explain)) => {
+                Ok(match over {
+                    Over::Menu => Self::Menu,
+                    Over::Run(run) if !matches!(step, Step::Leave) => Self::Opened(run),
+                    Over::Page | Over::Run(_) => Self::Page,
+                })
             }
             (now, _) => Err(now),
         }
@@ -130,7 +132,8 @@ impl Mode {
             Self::Opened(run)
             | Self::FindingInLog(run)
             | Self::Explaining {
-                under: Some(run), ..
+                over: Over::Run(run),
+                ..
             } => Some(run),
             _ => None,
         }
@@ -141,21 +144,23 @@ impl Mode {
             Self::Opened(run)
             | Self::FindingInLog(run)
             | Self::Explaining {
-                under: Some(run), ..
+                over: Over::Run(run),
+                ..
             } => Some(run),
             _ => None,
         }
     }
 }
 
+/// The help from its first line.
+fn help(over: Over) -> Mode {
+    Mode::Explaining { over, top: 0 }
+}
+
 fn from_menu(step: Step) -> Result<Mode, Mode> {
     match step {
         Step::Into => Ok(Mode::Page),
-        Step::Explain => Ok(Mode::Explaining {
-            under: None,
-            menu: true,
-            top: 0,
-        }),
+        Step::Explain => Ok(help(Over::Menu)),
         Step::Leave => Ok(Mode::Menu),
         _ => Err(Mode::Menu),
     }
@@ -166,11 +171,7 @@ fn from_page(step: Step) -> Result<Mode, Mode> {
         Step::StartFind => Ok(Mode::Finding),
         Step::Pick(picker) => Ok(Mode::Picking(picker)),
         Step::Open(run) => Ok(Mode::Opened(run)),
-        Step::Explain => Ok(Mode::Explaining {
-            under: None,
-            menu: false,
-            top: 0,
-        }),
+        Step::Explain => Ok(help(Over::Page)),
         Step::Leave => Ok(Mode::Page),
         Step::Out => Ok(Mode::Menu),
         Step::Set(setting) => Ok(Mode::Setting(setting)),
@@ -181,11 +182,7 @@ fn from_page(step: Step) -> Result<Mode, Mode> {
 fn from_opened(mut run: Box<Opened>, step: Step) -> Result<Mode, Mode> {
     match (step, run.pane) {
         (Step::StartFind, _) => Ok(Mode::FindingInLog(run)),
-        (Step::Explain, _) => Ok(Mode::Explaining {
-            under: Some(run),
-            menu: false,
-            top: 0,
-        }),
+        (Step::Explain, _) => Ok(help(Over::Run(run))),
         (Step::Leave, _) | (Step::Close, Pane::Whole) => Ok(Mode::Page),
         (Step::Deeper, Pane::Whole) => {
             run.pane = Pane::LogOnly;
@@ -229,7 +226,7 @@ mod tests {
             "close" => Step::Close,
             "into" => Step::Into,
             "out" => Step::Out,
-            "set" => Step::Set(Box::default()),
+            "set" => Step::Set(SettingPage::Words),
             _ => Step::Leave,
         }
     }
@@ -248,22 +245,13 @@ mod tests {
             "opened" => Mode::Opened(run(Pane::Whole)),
             "log" => Mode::Opened(run(Pane::LogOnly)),
             "finding in log" => Mode::FindingInLog(run(Pane::Whole)),
-            "setting" => Mode::Setting(Box::default()),
+            "setting" => Mode::Setting(SettingPage::Words),
             "help" => Mode::Explaining {
-                under: None,
-                menu: false,
+                over: Over::Page,
                 top: 3,
             },
-            "help over menu" => Mode::Explaining {
-                under: None,
-                menu: true,
-                top: 0,
-            },
-            _ => Mode::Explaining {
-                under: Some(run(Pane::LogOnly)),
-                menu: false,
-                top: 0,
-            },
+            "help over menu" => help(Over::Menu),
+            _ => help(Over::Run(run(Pane::LogOnly))),
         }
     }
 
@@ -277,9 +265,11 @@ mod tests {
             Mode::Opened(_) => "opened",
             Mode::FindingInLog(_) => "finding in log",
             Mode::Setting(_) => "setting",
-            Mode::Explaining { menu: true, .. } => "help over menu",
-            Mode::Explaining { under: None, .. } => "help",
-            Mode::Explaining { .. } => "help over log",
+            Mode::Explaining { over, .. } => match over {
+                Over::Menu => "help over menu",
+                Over::Page => "help",
+                Over::Run(_) => "help over log",
+            },
         }
     }
 

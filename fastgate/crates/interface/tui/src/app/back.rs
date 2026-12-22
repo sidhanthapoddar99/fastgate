@@ -2,7 +2,7 @@
 //! `name=value` in each line. The two are of different versions and either may be the newer one,
 //! so a reader takes the names and values it knows and nothing depends on the rest.
 
-use super::mode::{Mode, Step};
+use super::mode::{Mode, Over, Step};
 use super::opened::{Opened, Pane, What};
 use super::trail::Choice;
 use super::{App, Effect, Need};
@@ -73,7 +73,14 @@ impl App {
         if scope.narrowed {
             said.push(("narrowed", "shown".to_owned()));
         }
-        if !matches!(self.mode, Mode::Menu | Mode::Explaining { menu: true, .. }) {
+        if !matches!(
+            self.mode,
+            Mode::Menu
+                | Mode::Explaining {
+                    over: Over::Menu,
+                    ..
+                }
+        ) {
             said.push(("in", "page".to_owned()));
         }
         if let Choice::Row { key, .. } = &self.state().choice {

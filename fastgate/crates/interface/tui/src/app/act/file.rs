@@ -24,11 +24,7 @@ impl App {
             read: None,
             top: 0,
         };
-        let page = SettingPage {
-            file: Some(file),
-            ..SettingPage::default()
-        };
-        self.step(Step::Set(Box::new(page)));
+        self.step(Step::Set(SettingPage::File(file)));
         vec![Effect::Work(Work::ReadConfigFile(path))]
     }
 
@@ -59,7 +55,7 @@ impl App {
     /// The open file box, if one is open.
     pub(super) fn file_box(&mut self) -> Option<&mut FileBox> {
         match &mut self.mode {
-            Mode::Setting(page) => page.file.as_mut(),
+            Mode::Setting(SettingPage::File(file)) => Some(file),
             _ => None,
         }
     }
@@ -67,7 +63,7 @@ impl App {
     /// The open file's path, for `c`.
     pub(super) fn file_path(&self) -> Option<String> {
         match &self.mode {
-            Mode::Setting(page) => page.file.as_ref().map(|f| f.path.clone()),
+            Mode::Setting(SettingPage::File(file)) => Some(file.path.clone()),
             _ => None,
         }
     }

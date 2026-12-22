@@ -2,7 +2,7 @@
 //! and a config file's row opens its text, read only, scrolled and its path copied.
 
 use crate::app::Msg;
-use crate::app::mode::Mode;
+use crate::app::mode::{Mode, SettingPage};
 use crate::app::{Effect, Work};
 use crate::pages::{Page, RowKey};
 use crate::shell::layout::{Body, Piece};
@@ -58,10 +58,9 @@ fn a_first_click_selects_a_row_and_a_second_click_opens_it() {
     assert!(matches!(stage.app().mode, Mode::Page), "only selected");
     assert_eq!(stage.app().position(), Some(at));
     click(&mut stage, cell);
-    let Mode::Setting(page) = &stage.app().mode else {
-        panic!("the second click opens it");
+    let Mode::Setting(SettingPage::Editor(_)) = &stage.app().mode else {
+        panic!("the second click opens the setting's editor");
     };
-    assert!(page.editor.is_some(), "the setting's editor");
 }
 
 #[test]

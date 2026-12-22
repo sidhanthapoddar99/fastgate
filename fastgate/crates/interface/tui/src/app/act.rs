@@ -12,7 +12,7 @@ mod moves;
 mod setting;
 mod updates;
 
-use super::mode::{Mode, Step};
+use super::mode::{Mode, SettingPage, Step};
 use super::trail::{Choice, Picker};
 use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
@@ -182,11 +182,7 @@ impl App {
                 edit.apply(&mut picker.typed);
                 picker.at = 0;
             }
-            Mode::Setting(page) => {
-                if let Some(editor) = &mut page.editor {
-                    editor.typed(edit);
-                }
-            }
+            Mode::Setting(SettingPage::Editor(editor)) => editor.typed(edit),
             _ => {}
         }
     }
