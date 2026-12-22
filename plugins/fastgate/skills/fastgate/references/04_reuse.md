@@ -418,6 +418,8 @@ A test target or command unit with `cache-inputs = "never"` runs in every `fastg
 
 The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
 
+The commands may call `git`, `docker`, `kubectl`, `ssh` or a database session: Git's state counts, and the rest may be up to 24 hours old. Trap: a command or a script it calls that holds an option such as `pytest --lf` or `--failed` runs every time, because a green run of only the tests that failed last says nothing about the others.
+
 Any of these makes the target run again:
 
 - a change of any file in the checkout, also one that no target names, and of any ignored file, by its size, time or mode. Only what `.fastignore` leaves out does not count;
