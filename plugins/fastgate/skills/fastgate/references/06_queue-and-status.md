@@ -27,7 +27,7 @@ A `fastgate run` that started on fewer threads than its targets can use takes mo
 
 fastgate decides by itself how much memory a run gets:
 
-1. The first run asks for 4 GiB. With many threads it can get more, 2 GiB for each thread, up to 32 GiB.
+1. The first run asks for 4 GiB. With many threads it can get more, 2 GiB for each thread, up to 32 GiB. On a large machine it can pass 32 GiB, with at most half of the memory that is free then.
 2. Later runs ask for what earlier runs used.
 3. A run that is stopped at its limit asks for twice as much the next time.
 

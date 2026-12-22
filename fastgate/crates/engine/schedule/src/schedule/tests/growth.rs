@@ -196,3 +196,59 @@ fn growth_respects_floor_controller_base_and_external_ceiling() {
     let large = Machine::fixed(32, 192 * GIB, 192 * GIB);
     assert_eq!(grants(&run(&large, &[], vec![request])), [(8, 36)]);
 }
+
+/// On a large machine the threads bring their memory past the usual most, and half of what is free
+/// stays for the runs that start beside it. A machine whose half is less changes nothing.
+#[test]
+fn many_threads_pass_the_most_with_at_most_half_of_what_is_free() {
+    let wide = |run, at, most_wide| {
+        let mut ticket = growing(run, (1, u32::MAX), at);
+        ticket.ask.grow.as_mut().expect("grows").wide = most_wide;
+        ticket
+    };
+    let large = Machine::fixed(96, 370 * GIB, 363 * GIB);
+    let b = growing("a", (1, 1), 0).policy.budget(&large);
+    let grant = |m: &Machine, ticket| grants(&run(m, &[], vec![ticket]))[0];
+    let (threads, before) = grant(&large, wide("a", 0, 0));
+    assert_eq!(before, 32);
+    let (same, memory) = grant(&large, wide("a", 0, b.memory));
+    let half = b.memory.min(363 * GIB - b.floor) / 2 / GIB;
+    assert_eq!((same, memory), (threads, half.min(2 * u64::from(threads))));
+    assert!(memory > 100, "{memory}");
+    // Half of the machine is less than the usual most, so that holds.
+    let small = Machine::fixed(48, 64 * GIB, 64 * GIB);
+    let whole = growing("a", (1, 1), 0).policy.budget(&small).memory;
+    assert_eq!(
+        grant(&small, wide("a", 0, whole)),
+        grant(&small, wide("a", 0, 0))
+    );
+}
+
+/// The half is taken at each level, so a second checkout of a project with a memory share still
+/// starts, and a run under a tight cgroup leaves half of that.
+#[test]
+fn past_the_most_half_of_a_share_stays_free() {
+    let large = Machine::fixed(96, 370 * GIB, 363 * GIB);
+    let mut ticket = growing("a", (48, 48), 0);
+    ticket.ask.grow.as_mut().expect("grows").wide = 100 * GIB;
+    ticket.cap.memory = Some(100 * GIB);
+    ticket.cap.threads = Some(48);
+    assert_eq!(grants(&run(&large, &[], vec![ticket.clone()])), [(48, 50)]);
+    ticket.cap = Default::default();
+    let dir = PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice");
+    ticket.bounds = vec![dir.clone()];
+    let read = Ok(CgroupMemory {
+        max: 90 * GIB,
+        used: 10 * GIB,
+    });
+    let waiter = Waiter {
+        ticket,
+        bounds: vec![Bound { dir, read }],
+        waits: true,
+    };
+    let plan = plan(&budget(&large), &large, &[], &[waiter], 1_000);
+    let [(48, memory)] = grants(&plan)[..] else {
+        panic!("{plan:?}")
+    };
+    assert!((36..=40).contains(&memory), "{memory}");
+}

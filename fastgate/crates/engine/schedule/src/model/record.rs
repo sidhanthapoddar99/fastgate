@@ -219,6 +219,14 @@ pub struct Growth {
     pub base: u64,
     pub per_thread: u64,
     pub most: u64,
+    /// How far the grant may pass `most`, with at most half of what is free at every level. The
+    /// other half stays for the runs that start beside it. Nothing waits for this part.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wide: u64,
+}
+
+fn is_zero(bytes: &u64) -> bool {
+    *bytes == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
