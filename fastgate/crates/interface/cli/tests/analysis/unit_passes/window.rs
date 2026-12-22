@@ -280,3 +280,9 @@ fn a_check_that_fails_while_a_folder_is_moved_in_ends_its_pass() {
 fn a_check_that_fails_while_an_ignored_config_goes_ends_its_pass() {
     fails_meanwhile("rm ../out/base.json\n", "out/base.json", false);
 }
+
+/// Nothing that is still there says that the folder went.
+#[test]
+fn a_check_that_fails_while_the_folder_of_an_ignored_config_goes_ends_its_pass() {
+    fails_meanwhile("mv ../out ../.git/gone\n", "out/base.json", false);
+}

@@ -205,9 +205,19 @@ impl<'a> Ground<'a> {
             return;
         };
         if let Some(mut verdicts) = ground.verdicts() {
+            // The key leaves out a config that is gone. One that Git ignores, or that lies outside the
+            // checkout, can go with its whole folder and leave no other trace.
+            let before = observed.baseline();
+            let gone = |file: &String| {
+                before.identities.has_file(file) && !loaded.root.join(file).exists()
+            };
+            let loses = |name: &str| {
+                let configs = before.configs.get(name);
+                configs.is_some_and(|all| all.iter().any(gone))
+            };
             let names = whole.iter().map(|job| job.unit.name.clone());
             let (keyed, unkeyed): (Vec<_>, _) =
-                names.partition(|name| ground.checks.contains_key(name));
+                names.partition(|name| ground.checks.contains_key(name) && !loses(name));
             let asked = keyed
                 .into_iter()
                 .map(|name| (name, ground.environment.clone(), Vec::new()));
