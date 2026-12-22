@@ -217,37 +217,66 @@ fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
     }
 }
 
-/// The key of a check holds the name of every file in the checkout, and the content of its configs.
-/// So a failure over one set of files says nothing of the set that is there when it ends.
-#[test]
-fn a_check_that_fails_while_a_name_comes_or_goes_ends_its_pass() {
+/// Warms `ts` in a project of its own, then lets it fail while `during` changes the file or folder
+/// `name`, which is as before when the next check begins. With `known` the index holds `name` from a
+/// time before, though it was not there when the failed check began.
+#[track_caller]
+fn fails_meanwhile(during: &str, name: &str, known: bool) {
     let project = Project::new();
+    let (at, aside) = (project.root().join(name), project.root().join(".git/aside"));
     let base = "{\"compilerOptions\":{}}\n";
     project.write("web/tsconfig.json", "{\"extends\":\"../out/base.json\"}\n");
     project.write("out/base.json", base);
-    project.write(".git/aside/sub/input.md", "one\n");
-    project.settled("ts", "the first check");
-    for (during, name, text) in [
-        ("rm ../notes.md\n", "notes.md", Some("one\n")),
-        ("echo new > ../extra.md\n", "extra.md", None),
-        // The file in the folder keeps the times it had elsewhere.
-        ("mv ../.git/aside ../aside\n", "aside", None),
-        // Git ignores this one, and the check reads it as a config.
-        ("rm ../out/base.json\n", "out/base.json", Some(base)),
-    ] {
-        project.write(".git/fail", "");
-        project.write(".git/during", during);
-        let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
-        assert_ne!(exit, 0, "{during}: {doc}");
-        project.write(".git/during", "true\n");
-        fs::remove_file(project.root().join(".git/fail")).expect("removed");
-        match text {
-            Some(text) => project.write(name, text),
-            None => {
-                let away = project.root().join(format!(".git/away-{name}"));
-                fs::rename(project.root().join(name), &away).expect("the check made it");
-            }
+    project.write("moved/sub/input.md", "one\n");
+    if known {
+        if name == "extra.md" {
+            project.write(name, "old\n");
         }
-        project.settled("ts", during);
+        project.settled("ts", "with the name");
+        fs::rename(&at, &aside).expect("away");
     }
+    project.settled("ts", "the check before the failure");
+    // The index counts its own age in whole seconds.
+    std::thread::sleep(Duration::from_millis(1_100));
+    project.write(".git/fail", "");
+    project.write(".git/during", during);
+    let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
+    assert_ne!(exit, 0, "{doc}");
+    project.write(".git/during", "true\n");
+    fs::remove_file(project.root().join(".git/fail")).expect("removed");
+    match name {
+        "notes.md" => project.write(name, "one\n"),
+        "out/base.json" => project.write(name, base),
+        _ => fs::rename(&at, project.root().join(".git/away")).expect("the check made it"),
+    }
+    project.settled("ts", during);
+}
+
+/// The key of a check holds the name of every file in the checkout, and the content of its configs.
+/// So a failure over one set of files says nothing of the set that is there when it ends.
+#[test]
+fn a_check_that_fails_while_a_file_goes_ends_its_pass() {
+    fails_meanwhile("rm ../notes.md\n", "notes.md", false);
+}
+
+#[test]
+fn a_check_that_fails_while_a_file_comes_ends_its_pass() {
+    fails_meanwhile("echo new > ../extra.md\n", "extra.md", false);
+}
+
+#[test]
+fn a_check_that_fails_while_a_file_comes_back_ends_its_pass() {
+    fails_meanwhile("echo new > ../extra.md\n", "extra.md", true);
+}
+
+/// The file in the folder keeps the times it had elsewhere.
+#[test]
+fn a_check_that_fails_while_a_folder_is_moved_in_ends_its_pass() {
+    fails_meanwhile("mv ../.git/aside ../moved\n", "moved", true);
+}
+
+/// Git ignores the file, and the check reads it as a config.
+#[test]
+fn a_check_that_fails_while_an_ignored_config_goes_ends_its_pass() {
+    fails_meanwhile("rm ../out/base.json\n", "out/base.json", false);
 }

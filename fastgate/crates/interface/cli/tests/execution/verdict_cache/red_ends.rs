@@ -15,6 +15,7 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
                     if [ -e 'GIT/writes' ]; then echo x > data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/deletes' ]; then rm data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/reaches' ]; then rm data/beside/value.txt; exit 1; fi\n\
+                    if [ -e 'GIT/swaps' ]; then mv data 'GIT/was'; mv 'GIT/other' data; exit 1; fi\n\
                     [ ! -e 'GIT/fail' ]\n";
 
 /// A run that checks the stored pass, and one that looks for none.
@@ -145,6 +146,24 @@ fn a_failure_that_deletes_a_file_behind_a_link_ends_the_pass_that_knew_it() {
     run(&project, &["--no-cache", "t"], &["reaches"], 1);
     project.write("beside/value.txt", "one");
     project.fresh_once("the test failed over this file and deleted it");
+}
+
+/// The file under the same name has old times too, so only the folder above it says that it is new.
+#[cfg(unix)]
+#[test]
+fn a_failure_that_swaps_a_folder_ends_the_pass_that_knew_its_files() {
+    let project = project(COMMAND);
+    project.write("data/sub/value.txt", "one");
+    commit(project.root(), "a folder in a folder");
+    project.write(".git/other/sub/value.txt", "two");
+    project.write(".git/other/input.txt", "one");
+    project.fresh_once("the first run");
+    // The index counts its own age in whole seconds.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    run(&project, &["--no-cache", "t"], &["swaps"], 1);
+    fs::remove_dir_all(project.root().join("data")).expect("removed");
+    fs::rename(project.git.join("was"), project.root().join("data")).expect("back");
+    project.fresh_once("the test failed over the first folder and swapped it");
 }
 
 /// The step wrote the input before the target began, so the failure is known to be over the files as

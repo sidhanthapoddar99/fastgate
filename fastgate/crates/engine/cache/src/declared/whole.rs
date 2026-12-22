@@ -441,14 +441,16 @@ impl Whole {
     }
 
     /// Whether a file of the key, or an ignored one it counts, was written at or after `since`, or
-    /// any name came to the checkout or went from it. The key holds only files that are there now,
-    /// and one that is gone can have counted by its name, behind a link or as a tool's config.
+    /// any file of the checkout went away since. The key holds only files that are there now, and
+    /// one that is gone can have counted by its name, behind a link or as a tool's config.
     pub(super) fn written_since(&self, since: (i64, i64)) -> bool {
         let files = &self.kept.files;
+        // The key of a tool's check holds the name of every file, and a new file is a new name.
+        let names = self.opens.is_some() && self.parent_scope.is_none();
         let written = files.written_since(moment(since));
-        written.iter().any(|path| self.opens(path))
+        written.iter().any(|path| names || self.opens(path))
             || self.ignored_since(since, |_| true).is_some()
-            || files.renamed_since(moment(since))
+            || files.moved_away_since(moment(since))
     }
 }
 

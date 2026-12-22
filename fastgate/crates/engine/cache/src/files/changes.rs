@@ -8,7 +8,7 @@ use super::stamp::{self, Stamp};
 use super::{Files, STALE, store};
 use crate::Unkeyable;
 use crate::declared::Scopes;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -181,42 +181,41 @@ impl Files {
         self.those(|_, seen| seen.newest() >= Some(after))
     }
 
-    /// Whether a name came to the files that Git lists, or went from them, at or after `when`.
-    pub fn renamed_since(&self, when: SystemTime) -> bool {
+    /// Whether a file that Git lists, or that the index knew, went away at or after `when`, or a
+    /// folder above one was put in its place. A file that came with such a folder keeps its times.
+    /// Any other file that came says so by its own times, as [`Self::written_since`] tells.
+    pub fn moved_away_since(&self, when: SystemTime) -> bool {
         let after = stamp::time(when);
-        let mut folders = HashMap::new();
-        // A folder that is gone lost its names.
-        let mut moved = |folder: &Path| {
-            let asked = folders.entry(folder.to_owned());
-            *asked.or_insert_with(|| {
-                let now = Stamp::at(&self.root.join(folder)).ok().flatten();
-                now.is_none_or(|(_, stamp)| stamp.newest() >= after)
-            })
-        };
-        // An index that was written later can hold the new name already.
-        let before = self.kept.as_ref().filter(|kept| kept.written <= when);
-        let stood = |name: &str| {
-            let table = before.map(|kept| &kept.table);
-            let at = table.and_then(|table| Some(table.seen[table.position(name)?]));
-            at.is_some_and(|seen| seen.is_none_or(|seen| seen.kind != Kind::Absent))
-        };
         let known = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
         let unlisted = known.filter(|name| self.table.position(name).is_none());
         let unlisted = unlisted.map(|name| (name.as_str(), None));
-        self.table.rows().chain(unlisted).any(|(name, seen)| {
-            let mut lost = || Path::new(name).parent().is_some_and(&mut moved);
-            let there = match seen {
-                Some(seen) => seen.kind != Kind::Absent,
-                // The look did not read it, so only the disk can say.
-                None => !lost() || self.root.join(name).symlink_metadata().is_ok(),
+        let names: Vec<_> = self.table.rows().chain(unlisted).collect();
+        let mut folders = BTreeSet::new();
+        for (name, _) in &names {
+            let mut above = Path::new(name).ancestors().skip(1);
+            while above.next().is_some_and(|folder| folders.insert(folder)) {}
+        }
+        // Each one stands behind the folder that holds it.
+        let mut moved = BTreeSet::new();
+        for folder in folders {
+            let now = Stamp::at(&self.root.join(folder)).ok().flatten();
+            let changed = match now {
+                // Its names are as they were, and the folder itself is not.
+                Some((_, now)) if now.written < after && now.changed >= after => return true,
+                Some((_, now)) => now.written >= after,
+                None => folder.parent().is_none_or(|above| moved.contains(above)),
             };
-            if !there {
-                return lost();
+            if changed {
+                moved.insert(folder);
             }
-            // A file keeps its times when a folder above it is moved to here.
-            !stood(name)
-                && (seen.is_some_and(|seen| seen.newest() >= Some(after))
-                    || Path::new(name).ancestors().skip(1).any(&mut moved))
+        }
+        // A scoped look leaves out what no target needs, so only the disk can say of such a file.
+        let there = |seen: &Option<Seen>| seen.is_some_and(|seen| seen.kind != Kind::Absent);
+        names.iter().any(|(name, seen)| {
+            let folder = Path::new(name).parent();
+            !there(seen)
+                && folder.is_some_and(|folder| moved.contains(folder))
+                && self.root.join(name).symlink_metadata().is_err()
         })
     }
 
