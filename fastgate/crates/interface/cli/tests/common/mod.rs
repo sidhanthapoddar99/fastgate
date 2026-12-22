@@ -259,7 +259,11 @@ impl Sample {
     }
 
     pub(crate) fn command(&self) -> Command {
-        let mut cmd = command(self.home.path(), self.runtime.path());
+        let mut cmd = command(
+            Path::new(env!("CARGO_BIN_EXE_fastgate")),
+            self.home.path(),
+            self.runtime.path(),
+        );
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .env("FG_TEST_VIEW_RUNTIME", self.views.path());
@@ -394,8 +398,23 @@ impl Sample {
 
 /// The built binary in `dir` with the fixture home and runtime, and the supplied variables.
 pub(crate) fn fastgate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    fastgate_at(
+        Path::new(env!("CARGO_BIN_EXE_fastgate")),
+        (dir, home),
+        args,
+        env,
+    )
+}
+
+/// As [`fastgate`], with a copy of the binary at `program`, for a command that replaces it.
+pub(crate) fn fastgate_at(
+    program: &Path,
+    (dir, home): (&Path, &Path),
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Output {
     let runtime = fixture::runtime();
-    command(home, runtime.path())
+    command(program, home, runtime.path())
         .args(args)
         .current_dir(dir)
         .envs(env.iter().copied())
@@ -403,8 +422,8 @@ pub(crate) fn fastgate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &st
         .expect("the binary runs")
 }
 
-fn command(home: &Path, runtime: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
+fn command(program: &Path, home: &Path, runtime: &Path) -> Command {
+    let mut cmd = Command::new(program);
     cmd.env_clear()
         .env("FASTGATE_PRIVATE_QUEUE", runtime)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())

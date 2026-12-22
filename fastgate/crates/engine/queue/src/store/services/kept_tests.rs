@@ -46,6 +46,8 @@ fn kept_generation_holds_only_its_own_memory_until_verified_release() {
     let charge = first.claim_kept_service(KEY).unwrap().unwrap();
     charge.change(None, Some("release")).unwrap();
     drop(charge);
+    let scan = store.scan().unwrap();
+    assert_eq!((scan.runs(), scan.kept_services()), (1, 1));
     let machine = model::Machine::fixed(8, 16 * COST, 16 * COST);
     let budget = model::Limits::fixture(1).budget(&machine).unwrap();
     let free = |l: &[fastgate_schedule::schedule::Live]| {
@@ -55,6 +57,7 @@ fn kept_generation_holds_only_its_own_memory_until_verified_release() {
     first.release().unwrap();
     let scan = store.scan().unwrap();
     assert_eq!(scan.leases.len(), 1);
+    assert_eq!((scan.runs(), scan.kept_services()), (0, 1));
     let service = &scan.leases[0];
     assert_eq!(service.charged_threads(), 0);
     assert_eq!(service.charged(), COST);

@@ -54,7 +54,8 @@ fn added(new: &InputStamp) -> String {
     )
 }
 
-fn label(stamp: &InputStamp) -> String {
+/// How a message names an input. A private one keeps its path to itself.
+pub(crate) fn label(stamp: &InputStamp) -> String {
     let (path, kind) = stamp.key();
     if forbidden(path) {
         return format!("a private input ({kind:?})");
@@ -84,15 +85,23 @@ pub fn verify_inputs_at(
     if inputs.is_empty() {
         return Err("the pass recorded no inputs to verify".into());
     }
-    for input in inputs {
-        let current = crate::probe::remaining(until)
-            .and_then(|_| {
-                recheck_input_at(&root, root.join(&input.path), input.kind, Some(input), now)
-            })
-            .map_err(|error| unknown(input, &error))?;
-        if current.digest != input.digest {
-            return Err(changed(input, &current));
-        }
+    inputs
+        .iter()
+        .try_for_each(|input| verify_input(&root, input, until, now))
+}
+
+/// Checks one input under the resolved `root`.
+pub(crate) fn verify_input(
+    root: &Path,
+    input: &InputStamp,
+    until: Instant,
+    now: SystemTime,
+) -> Result<(), String> {
+    let current = crate::probe::remaining(until)
+        .and_then(|_| recheck_input_at(root, root.join(&input.path), input.kind, Some(input), now))
+        .map_err(|error| unknown(input, &error))?;
+    if current.digest != input.digest {
+        return Err(changed(input, &current));
     }
     Ok(())
 }

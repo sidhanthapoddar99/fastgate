@@ -23,7 +23,7 @@ impl Fixture {
         let fixture = Self { root };
         fixture.write("Cargo.toml", "[package]\nname = 'fixture'\n");
         fixture.write("target/CACHEDIR.TAG", TAG_TEXT);
-        fixture.profile("debug", &LOCKS);
+        fixture.profile("debug", &CARGO_LOCKS);
         fixture
     }
 
@@ -94,7 +94,7 @@ fn aged(path: &Path, hours: u64) {
 fn only_versions_that_no_build_wrote_for_two_days_go_and_the_newest_of_each_crate_stay() {
     let fixture = Fixture::new();
     let other = "x86_64-pc-windows-msvc/debug";
-    fixture.profile(other, &LOCKS);
+    fixture.profile(other, &CARGO_LOCKS);
     // A day apart, so twelve days. The newest eight stay.
     fixture.versions("debug", "many", 12, 24);
     // Twenty in the last day stay, however many newer ones there are.
@@ -152,9 +152,13 @@ fn days_without_any_build_make_nothing_old() {
 #[test]
 fn a_folder_that_a_build_holds_is_left_alone_and_comes_first_the_next_time() {
     // Cargo of today holds the first and shares the second, and an older one holds the second.
-    for (there, held) in [(&LOCKS[..], 0), (&LOCKS[..], 1), (&LOCKS[1..], 0)] {
+    for (there, held) in [
+        (&CARGO_LOCKS[..], 0),
+        (&CARGO_LOCKS[..], 1),
+        (&CARGO_LOCKS[1..], 0),
+    ] {
         let fixture = Fixture::new();
-        for lock in LOCKS {
+        for lock in CARGO_LOCKS {
             let _ = fs::remove_file(fixture.path(&format!("target/debug/{lock}")));
         }
         fixture.profile("debug", there);
@@ -184,7 +188,7 @@ fn a_folder_that_does_not_look_like_cargos_is_left_alone() {
         |it| drop(it.write("target/CACHEDIR.TAG", &TAG_TEXT.replace("cargo", "other"))),
         |it| drop(it.write("target/CACHEDIR.TAG", "# created by cargo.\n")),
         |it| {
-            for lock in LOCKS {
+            for lock in CARGO_LOCKS {
                 fs::remove_file(it.path(&format!("target/debug/{lock}"))).expect("a lock");
             }
         },

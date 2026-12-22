@@ -245,7 +245,8 @@ pub const UNINSTALL_RUN_ACTIVE: Code = Code {
     explain: "A run holds or waits for a share of this machine, or the queue holds an entry whose \
 state cannot be read, which may be a run. Removing fastgate now would pull its files from under \
 it, so nothing was removed. Wait for the runs that `fastgate queue` shows to end, or cancel them, \
-then uninstall again.",
+then uninstall again. A service that a resource prepared for later runs stops it too, because the \
+queue holds the only record of it: `fastgate resources gc` releases it.",
     next: Some("fastgate queue"),
 };
 

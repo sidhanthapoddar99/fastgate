@@ -1,0 +1,100 @@
+//! The short window that lets a run start at once on an idle machine. It may only show that nothing
+//! else works on the machine. It never lowers a grant, because in a time this short another
+//! command's start, or the end of a run, looks like a program that keeps the machine busy.
+
+use super::{EVERY_MS, KEEP_MS, Read, Reading, enclosing, host_threads, reading};
+use crate::machine;
+use fastgate_schedule::schedule::Live;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// The shortest window that can show an idle machine. The kernel counts in steps of 10 ms, so a
+/// shorter one could miss a busy thread.
+const IDLE_MS: u64 = 80;
+/// Less than this many busy threads lowers no grant.
+pub(super) const QUIET: f64 = 0.5;
+
+static START: OnceLock<Option<Reading>> = OnceLock::new();
+
+/// Reads the CPU as a command starts, so its admission can look back over the command's own start
+/// instead of waiting for a window. Call it once, before the command starts any process. A platform
+/// that does not tell a process its own use reads nothing.
+pub fn note_start() {
+    START.get_or_init(|| {
+        machine::own_cpu_us()?;
+        let mut start = reading(&[]).ok()?.0;
+        start.own_us = machine::own_cpu_us();
+        Some(start)
+    });
+}
+
+pub(super) fn start() -> Option<&'static Reading> {
+    START.get()?.as_ref()
+}
+
+/// The threads this process and its children have kept busy since `start`, as a share of the window
+/// from `from` to `to`, when all of that falls inside the window. Only the start can be measured
+/// from: nothing this process started existed then, while at any later moment a child's own child
+/// can hold work that shows up only when it ends.
+pub(super) fn own_threads(from: &Reading, to: &Reading, start: Option<&Reading>) -> Option<f64> {
+    let start = start.filter(|s| s.boot_ms >= from.boot_ms)?;
+    let used = to.own_us?.checked_sub(start.own_us?)?;
+    let elapsed = enclosing(from, to).filter(|ms| *ms > 0)?;
+    Some(used as f64 / (elapsed as f64 * 1000.0))
+}
+
+/// The threads other programs kept busy from `from` to `now`, when they show an idle machine. The
+/// average of a window longer than an admission's own hides a burst at its end, so there nothing
+/// else may be running now either.
+pub(super) fn quiet(
+    from: &Reading,
+    now: &Reading,
+    running: Option<u32>,
+    start: Option<&Reading>,
+) -> Option<f64> {
+    let age = now.boot_ms.checked_sub(from.boot_ms)?;
+    if !(IDLE_MS..=KEEP_MS).contains(&age) || (age > EVERY_MS && running? > 1) {
+        return None;
+    }
+    let outside = host_threads(from, now)? - own_threads(from, now, start).unwrap_or(0.0);
+    (outside < QUIET).then_some(outside.max(0.0))
+}
+
+/// What a wait for a window ended with.
+pub(super) enum Waited {
+    /// Nothing else works on the machine: the threads other programs kept busy.
+    Quiet(f64),
+    /// The reading at the end of a whole window.
+    Whole(Reading, Option<u32>),
+}
+
+/// Waits for a window that began at `now`. When `alone`, no run of fastgate holds a thread, and a
+/// command that knows its `start` stops waiting as soon as the machine shows that it is idle.
+pub(super) fn wait_window(
+    now: &Reading,
+    start: Option<&Reading>,
+    alone: bool,
+    leases: &[Live],
+    read: &mut Read<'_>,
+    wait: &mut dyn FnMut(Duration),
+) -> fastgate_diag::Result<Waited> {
+    let mut left = EVERY_MS;
+    if alone && start.is_some() {
+        let age = |r: &Reading| now.boot_ms.saturating_sub(r.boot_ms);
+        let from = start.filter(|s| age(s) < IDLE_MS).unwrap_or(now);
+        // The clock's own rounding must not leave the window one short.
+        let rest = IDLE_MS + 1 - age(from);
+        wait(Duration::from_millis(rest));
+        left -= rest;
+        let (later, running) = read(leases)?;
+        if let Some(outside) = quiet(from, &later, running, start) {
+            return Ok(Waited::Quiet(outside));
+        }
+    }
+    wait(Duration::from_millis(left));
+    let (later, running) = read(leases)?;
+    Ok(Waited::Whole(later, running))
+}
+
+#[cfg(test)]
+mod tests;

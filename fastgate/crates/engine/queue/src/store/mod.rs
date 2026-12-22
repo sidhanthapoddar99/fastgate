@@ -48,7 +48,7 @@ mod services;
 pub use services::KeptService;
 
 pub use board::Board;
-pub use cpu::CpuWindow;
+pub use cpu::{CpuWindow, note_start};
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};

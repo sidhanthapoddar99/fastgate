@@ -74,22 +74,25 @@ fn lint_with(sample: &Sample, env: &[(&str, &str)]) -> (i32, Value, String) {
 /// Checks twice, and the second time the last pass answers.
 #[track_caller]
 fn settled(sample: &Sample, env: &[(&str, &str)], why: &str) {
-    let (exit, _, shown) = lint_with(sample, env);
-    assert_eq!(exit, 0, "{why}: {shown}");
+    let (exit, _, first) = lint_with(sample, env);
+    assert_eq!(exit, 0, "{why}: {first}");
     let (exit, unit, shown) = lint_with(sample, env);
     assert_eq!(exit, 0, "{why}: {shown}");
-    assert!(!unit["reused"].is_null(), "{why}: {shown}");
+    assert!(!unit["reused"].is_null(), "{why}: {shown} after {first}");
 }
 
 #[test]
 fn an_unchanged_clippy_unit_is_answered_by_its_last_pass() {
     let sample = workspace();
-    let (exit, first, shown) = lint(&sample);
-    assert_eq!(exit, 0, "{shown}");
-    assert!(first["reused"].is_null(), "{shown}");
+    let (exit, first, before) = lint(&sample);
+    assert_eq!(exit, 0, "{before}");
+    assert!(first["reused"].is_null(), "{before}");
     let (exit, second, shown) = lint(&sample);
     assert_eq!(exit, 0, "{shown}");
-    assert!(second["reused"]["origin"].is_string(), "{shown}");
+    assert!(
+        second["reused"]["origin"].is_string(),
+        "{shown} after {before}"
+    );
     for key in ["status", "version", "files", "checked", "findings"] {
         assert_eq!(first[key], second[key], "{key}: {shown}");
     }

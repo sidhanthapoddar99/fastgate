@@ -164,6 +164,7 @@ pub(crate) fn main() -> std::process::ExitCode {
         Some(plan)
     } else {
         own_output::keep(own_output::of_this_process());
+        fastgate_queue::store::note_start();
         None
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));

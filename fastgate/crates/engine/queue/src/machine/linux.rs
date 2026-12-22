@@ -109,6 +109,11 @@ pub fn cpu_ticks_and_running() -> fastgate_diag::Result<(CpuTicks, Option<u32>)>
     Ok((ticks, kernel_files::running_threads(&text)))
 }
 
+/// What this process and its children have used so far, in microseconds.
+pub(crate) fn own_cpu_us() -> Option<u64> {
+    fastgate_base::own_cpu::used_us()
+}
+
 pub(crate) fn memory_pressure() -> fastgate_diag::Result<Option<f64>> {
     pressure(Path::new(MEMORY_PSI), "full")
 }
