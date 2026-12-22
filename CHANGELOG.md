@@ -6,6 +6,7 @@ Gate
 
 - `fastgate gate`, `lint` and `typecheck` look at their stored passes before they ask the queue. When nothing changed they end at once, also while other runs hold the whole machine. Before, each waited its turn and started a worker only to find the same passes. In `--json`, `lease` is then null, and so are `threads` and `memory_bytes` of `lint` and `typecheck`.
 - **A gate with nothing else to run now also answers for the targets with `cache-inputs = "never"`**, from their last green run, for at most 24 hours. Before, one such target made every unchanged gate wait for the queue and run. Any changed file, ignored ones included, any change in Git's own state and any red run makes them run again. The gate, and `fastgate merge`, name each one with the age of its result, and `--json` has them as `always_run_reused`. What lies outside the checkout, such as a service or a list on the network, is not checked again: `--no-cache` does that. `fastgate run` starts them every time, as before.
+- **Ruff, oxlint and oxfmt units keep their pass** when they checked their full scope and found nothing. They run again when any file of the checkout changes, but for ignored files that no target counts. Before, they ran in every gate, so a gate that selects one could never end at once.
 - **Ruff runs again in a project that sorts imports with it** (`"I"` in Ruff's `select`) or sets `per-file-target-version`. Before, the unit ended as "could not run" with "unrecognized Ruff progress record".
 - `PWD`, `OLDPWD`, `SHLVL` and `INVOCATION_ID` never reach a lint or typecheck tool, on any system. On macOS and Windows a check from another folder or a deeper shell could miss its stored pass.
 
@@ -15,6 +16,7 @@ Runs
 - Services of `share: run` that do not all fit in a run's memory now start one after another, so that the run keeps enough for a build job and a test case. Before, they could leave it as little as 256 MiB, and every Rust target stopped with "the run's memory cannot fund one Rust case". A resource that no selected target uses no longer changes that split.
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
+- A command that needs the room of a killed run now waits while that run's services are cleaned up. In a rare moment it ended with FG8003, "could not retire the service worker's empty slice", and ran nothing.
 
 ## 0.5.3
 

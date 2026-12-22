@@ -90,7 +90,8 @@ impl Whole {
         let opens = match &self.opens {
             None => None,
             Some((opens, digest)) => {
-                if !opens.endings.is_empty()
+                if opens.every
+                    || !opens.endings.is_empty()
                     || !opens.names.is_empty()
                     || opens.node
                     || opens.python

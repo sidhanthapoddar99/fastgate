@@ -1,7 +1,20 @@
 use super::overlap::{barrier, wait};
 use super::*;
 use std::io::Write;
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
+use std::process::Output;
+
+/// Wakes a test that still waits at the barrier, and says how the command ended.
+fn ended(out: Output, barrier: &TcpListener) -> Output {
+    eprintln!(
+        "the command ended with {}: {}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = TcpStream::connect(barrier.local_addr().unwrap());
+    out
+}
 
 #[test]
 fn cancelling_a_ticket_during_one_stop_leaves_the_next_copy_charged() {
@@ -47,8 +60,7 @@ fn cancelling_a_ticket_during_one_stop_leaves_the_next_copy_charged() {
         std::thread::scope(|scope| {
             let job = scope.spawn(|| {
                 let out = p.run(&args, &fixed);
-                let _ = TcpStream::connect(cleanup.local_addr().unwrap());
-                out
+                ended(out, &cleanup)
             });
             let mut active = wait(&cleanup);
             let store = queue(&fixed);
@@ -109,8 +121,7 @@ fn expired_pre_admission_sweep_leaves_the_next_generation_untouched() {
         std::thread::scope(|scope| {
             let next = scope.spawn(|| {
                 let out = p.run(RUN, env);
-                let _ = TcpStream::connect(listener.local_addr().unwrap());
-                out
+                ended(out, &listener)
             });
             let mut peer = wait(&listener);
             let (_tx, rx) = std::sync::mpsc::channel::<()>();

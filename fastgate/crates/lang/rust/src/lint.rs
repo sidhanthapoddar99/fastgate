@@ -184,11 +184,9 @@ impl Language for Rust<'_> {
         };
         Some(PassReads {
             endings,
-            names: &[],
-            node: false,
-            python: false,
             own_files: true,
             builds: tool == Tool::Clippy,
+            ..PassReads::default()
         })
     }
 
