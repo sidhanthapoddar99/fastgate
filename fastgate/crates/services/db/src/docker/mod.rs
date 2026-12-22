@@ -13,9 +13,9 @@ mod remove;
 pub(crate) use find::list_with_label;
 pub(crate) use find::{Found, inspect, list};
 pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
-pub(crate) use remove::{ended, remove};
 #[cfg(feature = "test-fixtures")]
 pub(crate) use remove::remove_fixture;
+pub(crate) use remove::{ended, remove};
 
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::path::Path;
