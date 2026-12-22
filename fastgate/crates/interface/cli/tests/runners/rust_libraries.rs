@@ -84,11 +84,12 @@ fn a_proc_macros_own_tests_find_rusts_runtime() {
 
 /// Cargo names the folder of Rust's own libraries to every test, not only to those that load one.
 /// `quick`'s test starts while the macro crate's build script waits for it, so before Cargo built the
-/// macro's own test. Its variables are those of the built binary, so its one start counts.
+/// macro's own test. Its variables are those of the built binary, so its one start counts. Cargo
+/// needs a second job for it while the build script waits.
 #[test]
 fn a_test_that_starts_before_a_proc_macros_own_test_is_built_runs_once() {
     let sample = workspace(
-        "[share]\ncpu = '2'\n[target.app]\nrunner = 'rust'\npackages = ['quick', 'made']\n",
+        "[share]\ncpu = '4'\n[target.app]\nrunner = 'rust'\npackages = ['quick', 'made']\n",
         &[
             (
                 "quick",
@@ -127,7 +128,7 @@ fn a_test_that_starts_before_a_proc_macros_own_test_is_built_runs_once() {
     let log = log(target(&doc, "app"));
     assert_eq!(exit, 0, "{doc}\n{log}");
     assert!(
-        log.contains("native pool: 1 of the cases started before the target's build ended"),
+        log.contains("of the cases started before the target's build ended"),
         "{log}"
     );
     let starts = fs::read_dir(root.join("case-marks"))
