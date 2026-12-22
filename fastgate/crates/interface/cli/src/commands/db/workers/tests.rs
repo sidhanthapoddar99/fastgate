@@ -177,6 +177,7 @@ fn minimum_threads_and_growth_include_fixed_siblings_and_controller() {
     ask.grow = Some(Growth {
         per_thread: PROCESS,
         most: 32 * PROCESS,
+        wide: 40 * PROCESS,
         ..Default::default()
     });
     let fixed = 3 * PROCESS;
@@ -188,6 +189,7 @@ fn minimum_threads_and_growth_include_fixed_siblings_and_controller() {
     assert_eq!(growth.base, 7 * PROCESS);
     assert_eq!(growth.per_thread, 4 * PROCESS);
     assert_eq!(growth.most, 40 * PROCESS);
+    assert_eq!(growth.wide, 0);
 }
 
 #[test]
