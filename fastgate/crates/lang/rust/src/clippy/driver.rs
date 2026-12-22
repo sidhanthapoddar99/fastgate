@@ -48,17 +48,30 @@ impl Kind<'_> {
             add(word.as_bytes());
         }
         for config in self.configs {
-            let text = match std::fs::read(config) {
-                Ok(text) => text,
+            let (state, text) = match state(config) {
+                Ok(there) => there,
                 Err(why) if absent(&why) => continue,
                 Err(why) => return Err(format!("could not read {}: {why}", config.display())),
             };
             add(config.as_os_str().as_encoded_bytes());
+            add(state.as_bytes());
             add(&text);
         }
         let key = key.finalize();
         Ok(format!("clippy-{}", fastgate_base::hex::encode(&key[..16])))
     }
+}
+
+/// What a config is now: its text, and the stamps of its name and of its file. A config that was
+/// away while Cargo built is another one when it comes back, so that build does not answer for it.
+/// Windows tells no change time, so there a file moved away and back looks the same.
+fn state(config: &Path) -> std::io::Result<(String, Vec<u8>)> {
+    use fastgate_base::fs::inspect::Identity;
+    let name = Identity::from_path(config, &std::fs::symlink_metadata(config)?)?;
+    let mut file = std::fs::File::open(config)?;
+    let mut text = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut text)?;
+    Ok((format!("{name:?} {:?}", Identity::from_file(&file)?), text))
 }
 
 fn absent(why: &std::io::Error) -> bool {

@@ -10,6 +10,7 @@ mod harness;
 mod held;
 pub mod ids;
 mod lock_wait;
+pub(crate) use lock_wait::blocked;
 mod native;
 mod pool;
 pub use pool::slots::{Lending, SpareSlots};

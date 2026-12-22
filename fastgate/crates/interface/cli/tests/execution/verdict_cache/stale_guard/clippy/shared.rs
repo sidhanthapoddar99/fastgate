@@ -160,7 +160,7 @@ fn clippy_of_a_whole_workspace_builds_in_the_folder_of_its_tests() {
     let sample = workspace(true, RUST, &[""]);
     // In a cold checkout, Clippy makes the folder, and what it writes there is no input that moved.
     let (rc, doc) = run(&sample, &["gate", "--all"]);
-    assert_eq!(rc, 0, "{}", doc["rungs"][0]);
+    assert_eq!(rc, 0, "{} {}", doc["diagnostics"], doc["rungs"]);
     assert_eq!(outside_checked(&sample), (1, 0));
     // An unchanged tree answers from its passes, so the build folder counts as no input.
     let (rc, doc) = run(&sample, &["gate", "--all"]);
@@ -310,5 +310,59 @@ fn the_stand_in_for_cargo_refuses_another_driver() {
             said.starts_with("error: this Clippy does not start Cargo"),
             "{said}"
         );
+    }
+}
+
+/// What a build script writes during the check is no source that moved, also when a finding is in it.
+#[test]
+fn a_finding_in_a_file_that_a_build_script_wrote_is_a_finding() {
+    let sample = workspace(true, RUST, &[""]);
+    let script = sample.dir.path().join("mathlib/build.rs");
+    for (more, rule) in [("fn left() {}", Some("dead_code")), ("fn left( {}", None)] {
+        let text = SCRIPT.replace("= 4;", &format!("= 4; {more}"));
+        fs::write(&script, text).unwrap();
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, 1, "{doc}");
+        let findings = doc["units"][0]["findings"].as_array().unwrap();
+        let there = findings.iter().any(|one| {
+            let file = one["file"].as_str().unwrap_or_default();
+            file.ends_with("/out/made.rs") && (rule.is_none() || one["rule"].as_str() == rule)
+        });
+        assert!(there, "{doc}");
+    }
+}
+
+/// Clippy tells Cargo nothing of a config that is not there, so what it builds while the config is
+/// away must not answer once the config is back.
+#[cfg(unix)]
+#[test]
+fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
+    let sample = workspace(true, RUST, &[""]);
+    let root = sample.dir.path();
+    let (config, aside) = (root.join("clippy.toml"), tempfile::tempdir().unwrap());
+    let held = aside.path().join("clippy.toml");
+    fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
+    // One crate is Clippy's to check, and the build script of the crate below it runs after fastgate
+    // chose the driver's path and before Clippy.
+    let away = format!("fn main() {{\n    let _ = std::fs::rename({config:?}, {held:?});\n}}\n");
+    fs::write(root.join("outside/build.rs"), away).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        MEMBERS.replace("'macros', 'mathlib', 'leaf'", "'mathlib'"),
+    )
+    .unwrap();
+    fs::remove_file(root.join("mathlib/build.rs")).unwrap();
+    let source = "pub fn sum(x: i32) -> i32 {\n    x + outside::zero()\n}\n";
+    fs::write(root.join("mathlib/src/lib.rs"), source).unwrap();
+    let (rc, doc) = run(&sample, &LINT);
+    assert_eq!(rc, 3, "{doc}");
+    fs::rename(&held, &config).unwrap();
+    // The script ran, and does not move the config again.
+    drop(aside);
+    for _ in 0..2 {
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, 1, "{doc}");
+        let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
+        assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
     }
 }

@@ -110,6 +110,9 @@ case "$1" in
     fi
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
     case " $* " in *' -- '*) exit 2 ;; esac
+    if grep -q 'another-build-first' src/lib.rs; then
+      printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
+    fi
     # Before any failure, so a check can both fail and move its source.
     if grep -q 'change-during-check' src/lib.rs; then
       printf '// modified by fixture compiler\n' >> src/lib.rs

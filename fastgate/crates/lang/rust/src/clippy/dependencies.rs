@@ -6,6 +6,7 @@ mod modules;
 mod platform;
 
 use super::report::Artifact as ClippyArtifact;
+use fastgate_diag::findings::Finding;
 use fastgate_diag::findings::finding::{lexical, slashed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -62,6 +63,16 @@ pub(super) fn read(
         read: read.into_iter().collect(),
         checked: checked.into_iter().collect(),
     })
+}
+
+/// The files that `findings` name, without those that this build wrote: a file that a build script
+/// makes is new in every build, and is no source that moved.
+pub(super) fn sources(root: &Path, build_dir: &Path, findings: &[Finding]) -> Vec<String> {
+    let files = findings.iter().filter_map(|finding| finding.file.as_ref());
+    files
+        .filter(|file| !root.join(file).starts_with(build_dir))
+        .cloned()
+        .collect()
 }
 
 /// The lexical paths in every dep-info sidecar of one artifact, which must name its crate root.

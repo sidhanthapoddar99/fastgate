@@ -105,6 +105,37 @@ fn report_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, 
     serde_json::from_str(&text).expect("command report")
 }
 
+/// A lint that stood still behind a test build says so, since Clippy shares that build's folder.
+#[test]
+fn clippy_names_the_build_it_waited_for() {
+    let sample = project();
+    let source = sample.dir.path().join("src/lib.rs");
+    let clippy = |doc: &Value| {
+        let units = doc["units"].as_array().unwrap();
+        let unit = units.iter().find(|unit| unit["name"] == "clippy").unwrap();
+        assert_eq!(unit["status"], "passed", "{doc:#}");
+        unit["waited_for_build_in"].clone()
+    };
+    fs::write(&source, format!("{LIB}// one\n")).unwrap();
+    assert!(clippy(&report(&sample, &["lint"], 0)).is_null());
+    fs::write(&source, format!("{LIB}// another-build-first\n")).unwrap();
+    let doc = report(&sample, &["lint"], 0);
+    let folder = clippy(&doc);
+    assert!(
+        folder
+            .as_str()
+            .is_some_and(|f| f.contains("rust-checkout-")),
+        "{doc:#}"
+    );
+    fs::write(&source, format!("{LIB}// another-build-first, as text\n")).unwrap();
+    let out = sample.run_env(&["lint"], &[crate::common::LIGHT_JOBS]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("  waited for another Cargo build in "),
+        "{text}"
+    );
+}
+
 #[test]
 fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
     let sample = project();

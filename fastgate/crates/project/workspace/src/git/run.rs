@@ -124,10 +124,23 @@ pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
     ];
     match git(parent, &args, &[]) {
         Ok(listed) => Ok(listed.stdout == format!("{name}/\0").as_bytes()),
-        // Git cannot answer from inside a folder that it ignores.
-        Err(_) if ignored_whole(parent).unwrap_or(false) => Ok(true),
+        // Git cannot answer from inside a folder that it ignores. The checkout's own folder is the
+        // last to ask, because a repository around it knows nothing of what this one tracks.
+        Err(_) if !parent.join(".git").exists() && ignored_whole(parent).unwrap_or(false) => {
+            Ok(true)
+        }
         Err(why) => Err(why),
     }
+}
+
+/// Whether Git's rules ignore the folder `missing` below `dir`, which need not be there yet.
+pub fn would_ignore(dir: &Path, missing: &Path) -> bool {
+    let mut folder = missing.as_os_str().to_owned();
+    folder.push("/");
+    let Some(folder) = folder.to_str() else {
+        return false;
+    };
+    git(dir, &["check-ignore", "-q", "--", folder], &[]).is_ok()
 }
 
 /// As [`git`], reading `index` instead of the checkout's own index when one is given.
@@ -248,6 +261,25 @@ pub(super) fn line(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_inside_an_ignored_one_is_ignored_up_to_its_own_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"], &[]).unwrap();
+        std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
+        for folder in ["target/one", "target/own/inner", "kept/one"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        assert!(ignored_whole(&root.join("target/one")).unwrap());
+        assert!(!ignored_whole(&root.join("kept/one")).unwrap());
+        // A repository that Git cannot read has no answer, whatever the one around it ignores.
+        std::fs::write(root.join("target/own/.git"), "gitdir: nowhere\n").unwrap();
+        assert!(ignored_whole(&root.join("target/own/inner")).is_err());
+        for (missing, ignored) in [("target/new/one", true), ("kept/new", false)] {
+            assert_eq!(would_ignore(root, Path::new(missing)), ignored, "{missing}");
+        }
+    }
 
     #[test]
     fn every_repository_local_variable_is_removed() {

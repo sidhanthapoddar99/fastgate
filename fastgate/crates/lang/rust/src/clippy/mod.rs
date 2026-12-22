@@ -64,7 +64,7 @@ pub fn run(
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
-    let (out, guard_report) = guarded_clippy(
+    let (out, guard_report, waited) = guarded_clippy(
         unit,
         ctx,
         (&launch, &linked),
@@ -73,6 +73,9 @@ pub fn run(
         &words,
         &environment,
     )?;
+    let mut result = result.clone();
+    result.waited_for_build_in = waited.then(|| target_dir.clone());
+    let result = &result;
     let mut report = report::read(
         &out.stdout,
         Place {
@@ -91,7 +94,8 @@ pub fn run(
             result,
             guard_report,
             report.findings,
-            &out.stderr,
+            &out,
+            Path::new(&target_dir),
         );
     }
     let denied_warnings = out.code == Some(101)
@@ -131,6 +135,7 @@ pub fn run(
         guard_report,
         inputs,
         report.findings,
+        Path::new(&target_dir),
     )
 }
 
@@ -145,6 +150,7 @@ fn guarded_clippy(
 ) -> invoke::Result<(
     fastgate_exec::process::capture::Output,
     Option<StaleBuildGuard>,
+    bool,
 )> {
     use crate::stale_guard::{MAX_CALLS, Session};
 
@@ -152,6 +158,7 @@ fn guarded_clippy(
     let mut guard = Session::begin_for_clippy(workspace, Path::new(target_dir));
     guard.compiler = compiler;
     let failed = |why: String| invoke::unreadable(unit, &why);
+    let waited = std::cell::Cell::new(false);
     let call = || {
         let mut out = invoke::call_in(unit, ctx, linked, None, words, environment)?;
         let Some(stderr) = driver::taken(&out.stderr) else {
@@ -159,6 +166,7 @@ fn guarded_clippy(
             return Err(invoke::unreadable_said(unit, why, &out.stderr));
         };
         out.stderr = stderr;
+        waited.set(waited.get() || crate::runner::blocked(&out.stderr));
         Ok(out)
     };
     let mut out = call()?;
@@ -189,7 +197,7 @@ fn guarded_clippy(
         reads.keep(unit, read.into_compiled_inputs(&BTreeSet::new()));
     }
     let report = guard.report(ctx.root);
-    Ok((out, report))
+    Ok((out, report, waited.get()))
 }
 
 /// The compiler of the toolchain Clippy runs from.
@@ -210,21 +218,21 @@ fn failed_build(
     result: &UnitResult,
     guard: Option<StaleBuildGuard>,
     mut findings: Vec<Finding>,
-    stderr: &str,
+    out: &fastgate_exec::process::capture::Output,
+    build_dir: &Path,
 ) -> invoke::Result<Evidence> {
     if !findings.iter().any(|finding| finding.level == Level::Error) {
-        let reason = stderr
-            .lines()
+        let reason = (out.stderr.lines())
             .find_map(|line| line.strip_prefix("error: "))
             .unwrap_or("Cargo reported a failed build");
         findings.push(Finding::new(Level::Error, reason));
     }
     charge(unit, ctx, &findings)?;
-    let reported_files: Vec<_> = findings
-        .iter()
-        .filter_map(|finding| finding.file.clone())
-        .collect();
-    watch.require(unit, ctx, &reported_files)?;
+    watch.require(
+        unit,
+        ctx,
+        &dependencies::sources(ctx.root, build_dir, &findings),
+    )?;
     let mut evidence = Evidence::native_failure(result.clone(), findings)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if let Some(guard) = guard {
@@ -275,7 +283,9 @@ fn linked<'a>(
 /// The folder that every Clippy unit of a workspace builds in: the one of the workspace's tests, or
 /// else one in fastgate's home.
 fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<String> {
-    let of_tests = ctx.control.build_folders.and_then(|folders| {
+    let shares = folder::marked(&unit.cwd(ctx.root));
+    let folders = ctx.control.build_folders.filter(|_| shares);
+    let of_tests = folders.and_then(|folders| {
         let workspace = fastgate_base::path::canonical(workspace).ok()?;
         folders.get(&workspace)
     });
@@ -361,13 +371,18 @@ fn record(
     guard: Option<StaleBuildGuard>,
     inputs: dependencies::Inputs,
     findings: Vec<Finding>,
+    build_dir: &Path,
 ) -> invoke::Result<Evidence> {
     let dependencies: Vec<_> = findings
         .iter()
         .filter_map(|finding| finding.file.clone())
         .collect();
     watch.require(unit, ctx, &inputs.read)?;
-    watch.require(unit, ctx, &dependencies)?;
+    watch.require(
+        unit,
+        ctx,
+        &dependencies::sources(ctx.root, build_dir, &findings),
+    )?;
     // Only module files count as checked. A file read as text is an input, not checked Rust.
     let files = inputs.checked;
     let mut evidence = Evidence::files(result.clone(), &files);

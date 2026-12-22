@@ -30,28 +30,33 @@ pub fn of_tests<'a>(
     }
     let mut found: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
     for run in runs {
-        let Some(Ok(paths)) = crate::builds::disk_paths(root, run) else {
-            continue;
+        let paths = match crate::builds::disk_paths(root, run) {
+            None => continue,
+            Some(Ok(paths)) => paths,
+            // Tests that build in an unknown place may be any workspace's.
+            Some(Err(_)) => return BTreeMap::new(),
         };
         // Cargo's target folder comes first, and the workspace before the working folder at the end.
         let [target, .., workspace, _] = paths.as_slice() else {
             continue;
         };
-        let inside: Vec<_> = (places.iter())
-            .filter(|place| place.starts_with(workspace))
-            .collect();
-        if !inside.is_empty() && inside.iter().all(|place| marked(place)) {
-            let folders = found.entry(workspace.clone()).or_default();
-            folders.insert(lexical(target));
+        let Ok(workspace) = canonical(workspace) else {
+            continue;
+        };
+        if places.iter().any(|place| place.starts_with(&workspace)) && marked(&workspace) {
+            found.entry(workspace).or_default().insert(lexical(target));
         }
     }
+    let Ok(root) = canonical(root) else {
+        return BTreeMap::new();
+    };
     let mut made = Vec::new();
     let one = |(workspace, folders): (PathBuf, BTreeSet<PathBuf>)| {
         let mut folders = folders.into_iter();
         let (Some(folder), None) = (folders.next(), folders.next()) else {
             return None;
         };
-        Some((workspace, usable(root, &folder, &mut made)?))
+        Some((workspace, usable(&root, &folder, &mut made)?))
     };
     let usable = found.into_iter().filter_map(one).collect();
     if !made.is_empty() {
@@ -63,43 +68,72 @@ pub fn of_tests<'a>(
 /// Whether a Clippy that runs in `place` leaves Cargo's marker in its build folder. A scan of the
 /// checkout takes a folder without it for input. Cargo writes none for a call that keeps a compiler
 /// wrapper out.
-fn marked(place: &Path) -> bool {
+pub(super) fn marked(place: &Path) -> bool {
     let get = |name: &str| std::env::var_os(name);
     get("CARGO_CACHE_RUSTC_INFO").is_none_or(|value| value != "0")
         && !crate::inputs::cargo::names_build(place, get, "rustc-wrapper")
 }
 
-/// The real path of `folder`, made when it is missing, if it lies in the checkout and Git ignores
-/// all of it: other checkouts never build there, and a scan of the checkout passes it by. Each
-/// folder made on the way is added to `all`.
-fn usable(root: &Path, folder: &Path, all: &mut Vec<PathBuf>) -> Option<PathBuf> {
-    let mut made = Vec::new();
-    if folder.starts_with(root) {
-        make(root, folder, &mut made)?;
+/// The real path of `folder`, made when it is missing, if it lies in the checkout `root` and Git
+/// ignores all of it: other checkouts never build there, and a scan of the checkout passes it by.
+/// Nothing is made for a folder that does not suit. Each folder made on the way is added to `made`.
+fn usable(root: &Path, folder: &Path, made: &mut Vec<PathBuf>) -> Option<PathBuf> {
+    // The part that is there says where the rest will be, whatever links lead to it.
+    let there = folder.ancestors().find(|part| part.exists())?;
+    let missing = folder.strip_prefix(there).ok()?;
+    let mut real = canonical(there).ok()?;
+    let whole = real.join(missing);
+    if whole == root || !whole.starts_with(root) || !real.starts_with(root) {
+        return None;
     }
-    all.extend(made.iter().cloned());
-    let real = canonical(folder).ok()?;
-    let inside = canonical(root).is_ok_and(|root| real != root && real.starts_with(root));
-    if inside && fastgate_workspace::git::ignored_whole(&real).unwrap_or(false) {
-        return Some(real);
+    if !missing.as_os_str().is_empty() && !fastgate_workspace::git::would_ignore(&real, missing) {
+        return None;
     }
-    // Only an empty folder goes, so nothing that anybody put there is lost.
-    for folder in made.iter().rev() {
-        let _ = std::fs::remove_dir(folder);
+    for name in missing {
+        real.push(name);
+        match std::fs::create_dir(&real) {
+            Ok(()) => made.push(real.clone()),
+            Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
     }
-    None
+    fastgate_workspace::git::ignored_whole(&real)
+        .unwrap_or(false)
+        .then_some(real)
 }
 
-/// Makes `folder` below `root`, and adds each folder that was missing to `made`.
-fn make(root: &Path, folder: &Path, made: &mut Vec<PathBuf>) -> Option<()> {
-    let parent = folder.parent()?;
-    if parent != root && parent.starts_with(root) {
-        make(root, parent, made)?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn a_folder_that_does_not_suit_leaves_the_checkout_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = canonical(dir.path()).unwrap();
+        let (root, outside) = (base.join("checkout"), base.join("outside"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fastgate_workspace::git::run_git(&root, &["init", "-q"], &[]).unwrap();
+        fs::write(root.join(".gitignore"), "/target\n/away\n/taken\n").unwrap();
+        fs::write(root.join("taken"), "a file").unwrap();
+        fastgate_base::fs::link::symlink(&outside, &root.join("away")).unwrap();
+        let mut made = Vec::new();
+        for refused in ["away/target", "kept/target", "taken/target", ""] {
+            assert_eq!(
+                usable(&root, &root.join(refused), &mut made),
+                None,
+                "{refused}"
+            );
+        }
+        assert_eq!(usable(&root, &base.join("elsewhere"), &mut made), None);
+        assert!(made.is_empty(), "{made:?}");
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        assert!(!root.join("kept").exists());
+
+        let deep = root.join("target/one");
+        assert_eq!(usable(&root, &deep, &mut made), Some(deep.clone()));
+        assert_eq!(made, [root.join("target"), deep.clone()]);
+        assert_eq!(usable(&root, &deep, &mut Vec::new()), Some(deep));
     }
-    match std::fs::create_dir(folder) {
-        Ok(()) => made.push(folder.to_owned()),
-        Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
-        Err(_) => return None,
-    }
-    Some(())
 }

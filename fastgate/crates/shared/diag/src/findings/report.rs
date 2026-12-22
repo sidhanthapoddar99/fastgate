@@ -82,6 +82,9 @@ pub fn write_text(out: &mut impl Write, results: &[UnitResult], verb: &str) -> s
     findings_text(out, results)?;
     for r in results {
         writeln!(out, "{}", unit_line(r))?;
+        if let Some(folder) = &r.waited_for_build_in {
+            writeln!(out, "  waited for another Cargo build in {folder}")?;
+        }
         if let Some(guard) = &r.stale_build_guard {
             let suffix = if guard.retried { " (retried)" } else { "" };
             let units = capped_list(&guard.units, guard.total_units);
