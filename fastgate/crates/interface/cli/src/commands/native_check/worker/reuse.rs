@@ -1,4 +1,4 @@
-//! Answering a check of a whole program from its last pass, with the store, the second look and the
+//! Answering a check of a whole unit from its last pass, with the store, the second look and the
 //! verification samples that a test target has. Only a run that found nothing at all leaves a
 //! pass, because a person should read a warning again.
 
@@ -389,6 +389,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
             ..PassInputs::default()
         },
         opens: Opens {
+            every: reads.every,
             endings: reads.endings,
             names: reads.names,
             node: reads.node,

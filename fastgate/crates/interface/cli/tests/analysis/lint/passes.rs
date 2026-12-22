@@ -1,0 +1,160 @@
+//! Ruff, oxlint and oxfmt answered by their last pass. Nobody lists what each may read, so every
+//! file of the checkout counts. Only a check of the whole unit keeps or takes a pass, so each one
+//! here is a full gate.
+
+use super::{RUFF, code, commit, fs, git, write};
+use crate::common::Sample;
+use serde_json::Value;
+
+const OXLINT: &str = r#"
+if [ "$1" = --version ]; then echo 'Version: 1.95.0'; exit 0; fi
+if [ "$1" = --print-config ]; then echo '{"rules":{}}'; exit 0; fi
+case "$*" in *--debug=files*) echo src/a.ts; exit 0 ;; esac
+if grep -q bad src/a.ts; then
+  echo '{"diagnostics":[{"message":"bad","code":"eslint(bad)","severity":"error","filename":"src/a.ts"}],"number_of_files":1}'
+  exit 1
+fi
+echo '{"diagnostics":[],"number_of_files":1}'
+"#;
+
+const CONFIG: &str = r#"[gate]
+without = ["typecheck"]
+[target.python]
+runner = "ruff"
+rung = "lint"
+version = "0.17.6"
+root = "app"
+paths = ["a.py", "b.py"]
+launcher = ["sh"]
+executable = "./ruff"
+reads = ["app/*.py"]
+[target.script]
+runner = "oxlint"
+rung = "lint"
+version = "1.95.0"
+root = "web"
+paths = ["src"]
+launcher = ["sh"]
+executable = "./oxlint"
+reads = ["web/src/**"]
+[boundary.lane-tests]
+paths = ["notes.md"]
+[target.tests]
+runner = "command"
+command = ["true"]
+boundary = "lane-tests"
+"#;
+
+struct Project(Sample);
+
+impl Project {
+    fn new() -> Self {
+        let sample = Sample::new();
+        let root = sample.dir.path();
+        crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
+        for (file, text) in [
+            ("app/ruff", RUFF),
+            ("app/ruff.toml", ""),
+            ("app/a.py", "a = 1\n"),
+            ("app/b.py", "b = 1\n"),
+            ("web/oxlint", OXLINT),
+            ("web/src/a.ts", "export {}\n"),
+            ("notes.md", "one\n"),
+            (".gitignore", "node_modules/\ngen/\n"),
+        ] {
+            write(root, file, text);
+        }
+        commit(root, "two linters");
+        Self(sample)
+    }
+
+    /// The lint rung's units in a full gate, which ends with `exit`, and whether it had a lease.
+    #[track_caller]
+    fn gate(&self, exit: i32) -> (Vec<Value>, bool) {
+        let (doc, out) = self.0.json(&["gate", "--all"]);
+        assert_eq!(code(&out), exit, "{doc:#}");
+        let units = doc["rungs"][0]["details"]["units"].as_array();
+        let units = units.unwrap_or_else(|| panic!("{doc:#}")).clone();
+        (units, doc["lease"].is_string())
+    }
+
+    /// A gate that runs both linters, and one that the passes of the first answer.
+    #[track_caller]
+    fn settled(&self, why: &str) {
+        for reused in [false, true] {
+            let (units, leased) = self.gate(0);
+            assert_eq!(units.len(), 2, "{why}: {units:#?}");
+            for unit in &units {
+                assert_eq!(!unit["reused"].is_null(), reused, "{why}: {unit:#}");
+            }
+            assert_eq!(leased, !reused, "{why}");
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_changes() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    project.settled("the first gate");
+    for (file, text) in [
+        ("app/a.py", "a = 2\n"),
+        ("web/src/a.ts", "export const a = 1\n"),
+        ("app/ruff.toml", "line-length = 90\n"),
+        ("web/.oxlintrc.json", "{}\n"),
+        ("web/oxlint.config.ts", "export default {}\n"),
+        ("web/data.csv", "read by a plugin\n"),
+        ("gen/list.json", "ignored, and read by a plugin\n"),
+    ] {
+        write(root, file, text);
+        project.settled(file);
+    }
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "the same files"]);
+    let (units, _) = project.gate(0);
+    let reused = units.iter().all(|unit| !unit["reused"].is_null());
+    assert!(reused, "a commit changes no file: {units:#?}");
+    // A plugin of oxlint is an installed package. Ruff has none.
+    let package = "node_modules/plugin/package.json";
+    write(root, package, "{\"version\":\"1.0.0\"}\n");
+    let (units, _) = project.gate(0);
+    for (name, reused) in [("python", true), ("script", false)] {
+        let unit = units.iter().find(|unit| unit["name"] == name).unwrap();
+        assert_eq!(!unit["reused"].is_null(), reused, "{unit:#}");
+    }
+}
+
+/// Ruff also takes a config of the person, which no file of the checkout names.
+#[test]
+fn a_new_config_of_the_person_ends_the_pass() {
+    let project = Project::new();
+    fs::remove_file(project.0.dir.path().join("app/ruff.toml")).unwrap();
+    project.settled("the first gate");
+    let own = project.0.home.path().join(".config/ruff");
+    fs::create_dir_all(&own).unwrap();
+    for text in ["", "line-length = 90\n"] {
+        fs::write(own.join("ruff.toml"), text).unwrap();
+        let (units, _) = project.gate(0);
+        let ruff = units.iter().find(|unit| unit["name"] == "python").unwrap();
+        assert!(ruff["reused"].is_null(), "{text:?}: {ruff:#}");
+    }
+}
+
+#[test]
+fn a_finding_leaves_no_pass_and_takes_the_one_of_the_whole_unit() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    project.settled("the first gate");
+    write(root, "web/src/a.ts", "bad\n");
+    write(root, "app/b.py", "bad\n");
+    for _ in 0..2 {
+        let (units, _) = project.gate(1);
+        for unit in &units {
+            assert_eq!(unit["status"], "failed", "{unit:#}");
+        }
+    }
+    write(root, "web/src/a.ts", "export {}\n");
+    write(root, "app/b.py", "b = 1\n");
+    let (units, _) = project.gate(0);
+    assert!(units.iter().all(|unit| unit["status"] == "passed"));
+}

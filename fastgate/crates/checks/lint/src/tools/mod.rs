@@ -144,8 +144,11 @@ pub(crate) fn reads_project_files(tool: Tool) -> bool {
 }
 
 /// The files that a tool opens, for a pass that rests on their content and on every other name.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct PassReads {
+    /// Whether every file of the checkout counts by content, because the tool's configs or plugins
+    /// may lead it to any.
+    pub every: bool,
     /// Endings without the dot.
     pub endings: &'static [&'static str],
     /// Names it opens in any folder.
@@ -161,8 +164,7 @@ pub struct PassReads {
     pub builds: bool,
 }
 
-/// What a pass of `tool` reads. `None` for a tool whose passes are not kept: the linters of single
-/// files and the formatters answer sooner than a look at the checkout would.
+/// What a pass of `tool` reads. `None` for a tool whose passes are not kept.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     python::pass_reads(tool)
         .or_else(|| js::pass_reads(tool))
