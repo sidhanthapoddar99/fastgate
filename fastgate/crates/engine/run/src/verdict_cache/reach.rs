@@ -62,6 +62,9 @@ pub(super) struct Reach {
     pub(super) sources: BTreeSet<PathBuf>,
     pub(super) declarations: BTreeSet<(String, String)>,
     pub(super) data_files: BTreeSet<PathBuf>,
+    /// The scripts that the words of each command name and that Git does not list, by the place
+    /// of the command, relative to the checkout's top. Nothing in them was followed.
+    pub(super) unlisted: BTreeSet<(usize, PathBuf)>,
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,

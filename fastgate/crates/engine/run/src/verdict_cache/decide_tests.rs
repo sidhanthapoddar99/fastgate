@@ -803,6 +803,8 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 
 mod build_folders;
 #[cfg(all(test, unix))]
+mod ignored_script;
+#[cfg(all(test, unix))]
 mod legacy;
 
 #[test]

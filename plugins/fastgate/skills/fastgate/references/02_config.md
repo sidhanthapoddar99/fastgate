@@ -493,7 +493,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 Use `fastgate plan --explain <path>` to see what one path selects. Use `fastgate why <target> --changed <ref>` for one target.
 
 1. Each matching boundary counts the change unless its filters skip the path. Changes reach its test targets and the boundaries that use it. A target's `reads` also selects that target, even for an ignored path.
-2. If no active boundary matches, the first matching `[[rule]]` can assign `owner = "<target or group>"` or set `ignore = true`. A rule matches its `paths` minus its `except`. Use `selects` in a group to pick targets directly or `reaches` to follow more names. `@default` means every default target.
+2. If no active boundary matches, the first matching `[[rule]]` can assign `owner = "<target or group>"` or set `ignore = true`. A rule matches its `paths` minus its `except`. Use `selects` in a group to pick targets directly or `reaches` to follow more names. `@default` means every default target. A file that a rule gives away also counts in the pass of every target the owner leads to, opt-in ones included, but a file that Git ignores never does, so name that one in `reads`.
 3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
 4. Within the selected targets, native build information can narrow the package list. Name a boundary or target alongside `--changed` to limit the result, as in `fastgate run frontend --changed main`.
 5. If changes select nothing, report that no tests ran. If no path changed at all, `fastgate run --changed` exits 3 (FG6026).

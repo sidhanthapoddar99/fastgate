@@ -3,7 +3,7 @@
 
 use super::{Listing, Place};
 use crate::Unkeyable;
-use crate::declared::{covered_units, settings};
+use crate::declared::{Owned, config_reads, config_rewrites, settings};
 use crate::files::Files;
 use crate::files::ignored::Observation;
 use crate::globs::GlobScope;
@@ -19,6 +19,8 @@ pub(crate) struct Scopes {
     prefix: PathBuf,
     targets: BTreeMap<String, Scope>,
     reads: GlobScope,
+    /// What leads to the targets from outside their boundaries.
+    owned: Arc<Owned>,
     /// Whether each target's scope reaches every file its boundaries own.
     whole: bool,
 }
@@ -77,20 +79,19 @@ impl Scopes {
         (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
     ) -> Result<Self, Unkeyable> {
         let targets: BTreeSet<_> = targets.into_iter().collect();
-        let units = covered_units(place.compiled, &targets);
-        let model = place.compiled.model();
-        let reads = units.iter().filter_map(|name| model.targets.get(*name));
-        let reads: Vec<_> = reads.flat_map(|unit| unit.inputs().cloned()).collect();
         let prefix = Path::new(&place.repo.prefix);
-        Self::new(prefix, (targets, whole), project, &reads)
+        let owned = Owned::new((project, place.compiled), prefix, &targets)?;
+        let mut reads = config_reads(place.compiled, &targets, None);
+        reads.extend(config_rewrites(place.compiled, &targets));
+        Self::new((targets, whole), project, &reads, owned)
     }
 
     /// The scopes of `targets`, each reaching every file its boundaries own when `whole`.
     pub(crate) fn new<'t>(
-        prefix: &Path,
         (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
         project: &ProjectFile,
         reads: &[Pattern],
+        owned: Owned,
     ) -> Result<Self, Unkeyable> {
         let scope = |name: &str| match whole {
             true => Scope::reaching_all(project, name),
@@ -104,11 +105,18 @@ impl Scopes {
             return Err(Unkeyable::new("no test boundary to inspect".into()));
         }
         Ok(Self {
-            prefix: prefix.to_owned(),
+            prefix: owned.prefix().to_owned(),
             targets,
             reads: GlobScope::new(reads)?,
+            owned: Arc::new(owned),
             whole,
         })
+    }
+
+    /// What leads to the targets from outside their boundaries. [`Self::needs`] does not ask it,
+    /// because the rules of a listed file are known by its place in the list.
+    pub(crate) fn owned(&self) -> &Arc<Owned> {
+        &self.owned
     }
 
     pub(crate) fn covers(&self, target: &str) -> bool {
@@ -124,8 +132,9 @@ impl Scopes {
         self.whole && self.covers(target)
     }
 
-    /// Whether a target's tests may read `path`, relative to the checkout's top: a read names it,
-    /// or a boundary in scope could own it, whatever its filters leave out.
+    /// Whether a target's tests may read `path`, relative to the checkout's top: a read names it, a
+    /// rule leads from it to the target, or a boundary in scope could own it, whatever its filters
+    /// leave out.
     pub(crate) fn reaches(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
@@ -133,6 +142,7 @@ impl Scopes {
         let reached = |name: &str| self.targets.values().any(|scope| scope.reaches(name));
         self.reads.includes(own)
             || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
+            || self.owned.reaches(path)
     }
 
     /// A folder may acquire a matching child even if none is present now.
@@ -142,6 +152,7 @@ impl Scopes {
         };
         self.reads.includes(own)
             || self.reads.can_contain(own)
+            || self.owned.may_hold(own)
             || fastgate_base::path::slashes(own)
                 .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
     }
@@ -162,7 +173,8 @@ impl Scopes {
             .is_ok_and(|own| self.reads.includes(own))
     }
 
-    /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`.
+    /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`,
+    /// whatever [`Self::owned`] says of it.
     pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
         // A lock or toolchain file above the project may configure every target.
         // A sibling's lock only counts for one that uses it.

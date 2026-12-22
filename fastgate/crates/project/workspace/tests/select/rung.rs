@@ -2,8 +2,9 @@
 //! follow what the changes selected or reached, as a project can map test targets to check targets.
 
 use crate::selection::common::{M, plan};
+use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
-    Outcome, Reason, Rung, SelectionKind, Unseen, Why, for_rung, full, with_unseen,
+    Outcome, Reason, Rung, SelectionKind, Unseen, Why, deciding_rules, for_rung, full, with_unseen,
 };
 
 fn model() -> M {
@@ -79,6 +80,38 @@ fn a_unit_follows_a_reached_target_and_a_reached_group() {
         ["ctl-tsc"],
         "the group itself is reached, not only its targets"
     );
+}
+
+/// The key of a unit asks the rules this way round, so both must give the same answer.
+#[test]
+fn the_rules_that_lead_to_a_unit_are_the_ones_that_select_it() {
+    let c = model().compile();
+    let mut selected = 0;
+    for path in [
+        "Cargo.toml",
+        "apps/api/main.py",
+        "apps/web/a.ts",
+        "nowhere/x",
+        "scripts/typecheck/x.ts",
+    ] {
+        let deciding = deciding_rules(&c, path, Tracking::Tracked);
+        for rung in [Rung::Lint, Rung::Typecheck] {
+            let plan = for_rung(&c, plan(&c, &[path]), rung).expect("rung plan");
+            let leads = c.leads().rules.iter();
+            let led = leads.filter(|(name, rules)| {
+                let target = &c.model().targets[*name];
+                (target.rung, target.selection) == (rung, SelectionKind::Default)
+                    && deciding.iter().any(|rule| rules.contains(rule))
+            });
+            let led: Vec<_> = led.map(|(name, _)| name.as_str()).collect();
+            assert_eq!(led, names(&plan), "{path}");
+            selected += led.len();
+        }
+    }
+    assert!(selected > 0);
+    let followed = &c.leads().followed;
+    assert!(followed["service-clippy"].contains("service"));
+    assert!(!followed.contains_key("service"));
 }
 
 #[test]

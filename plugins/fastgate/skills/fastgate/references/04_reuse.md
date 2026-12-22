@@ -106,7 +106,7 @@ A pass rests on two looks at the files the target counts, one before its run and
 - A file only written, or new during the run, costs nothing. A test can make, read and remove scratch files, and rewrite a report it never reads.
 - What could not be watched, such as a folder the account cannot read, more than 4,096 folders or lost events, gives one FG2051 warning per run and never keeps a pass from being stored.
 
-No file Git lists is watched, docs in a lane included: any program on the machine, such as an agent's search, may read one while a test runs. A test that reads a listed file outside its lane, or a default-ignored listed file such as a doc, must name it in `paths`, `include` or `reads`; until then an edit to it reuses the pass. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout and prints the line for each such file (`02_config.md` § `fastgate check`). Observation only adds checks. It never removes a declared input or selects a target for `--changed`. A hit starts no test and watches nothing. Metadata checks and attempts to open missing files go unseen. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
+No file Git lists is watched, docs in a lane included: any program on the machine, such as an agent's search, may read one while a test runs. A test that reads a listed file outside its lane and not given to it by a `[[rule]]`, or a default-ignored listed file such as a doc, must name it in `paths`, `include` or `reads`; until then an edit to it reuses the pass. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout and prints the line for each such file (`02_config.md` § `fastgate check`). Observation only adds checks. It never removes a declared input or selects a target for `--changed`. A hit starts no test and watches nothing. Metadata checks and attempts to open missing files go unseen. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
 
 A pass is independent of the machine grant. If a test depends on granted resources, pin them in the project or disable reuse for that target.
 
@@ -177,6 +177,7 @@ Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` woul
 - for each step that runs before the target, its own or one of the `parts` target above it, the value it inherits for each variable that the target's own `env` sets and the step's own `env` does not. The target's value hides the inherited one from the target, but the step still reads it, so a change to it alone runs the target and its step again. A step that sets the variable in its own `env` keeps the pass;
 - for a step that starts in another context than its target, what the step finds in its own: the programs on its own search path, the modules a variable adds, the settings in its own home and the container images in the engine it reaches. A step starts in another context when its environment differs from its target's, such as when the target sets its own `PATH`, `NODE_PATH`, `HOME` or `DOCKER_HOST`, or when the target sets `cwd` and the step runs at the project root, because a version manager can choose by folder and a relative path such as `PYTHONPATH = '../ext'` then names another folder. A script that two steps run in two contexts counts in each. A module folder outside the checkout that only the step's context names makes the target run each time, as one in the target's own does;
 - the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
+- a script that the command names, as in `sh build/test.sh`, also in a folder that Git ignores. In an ignored folder only the words of the command itself count, not what a script or a `sh -c` line starts, and a file that a step writes counts by the step's `inputs`. Name any other such script in `reads`, and also this one when a step of the target lists no `outputs`;
 - for a command, also each common tool on `PATH`: shells, Git, compilers, `make`, `cmake`, `ninja`, `node`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `tsc`, `python`, `uv`, `go`, `cargo`, `rustc`, `java`, `mvn`, `dotnet`, `swift`, `ruby`, `perl`, `php`, `just` and `mise`;
 - the state of Git, when a script of the command, a step or a wrapper mentions `git`. Such a target runs again after each commit;
 - the settings in the home of `git`, `go`, `cargo`, `npm`, `pnpm`, `yarn` and `bun`, when the command mentions the program. They count by size and time, and fastgate never opens them;
@@ -507,7 +508,7 @@ With `"declared"`, the project promises to name the target’s inputs. The targe
 
 You must name these in `reads`:
 
-- each file that a test opens outside its packages, including files Git ignores,
+- each file that a test opens outside its packages, including files Git ignores. A tracked file that a `[[rule]]` gives to the target counts already (`02_config.md` § Selection: from changed paths to targets);
 - a file that only documentation tests read, when it is outside the package or Git ignores it;
 - a file in the checkout that the build script of a registry or vendored package watches. Run `touch` on it after an edit that keeps its old time, because Cargo does not run that script again otherwise.
 
@@ -518,7 +519,7 @@ You need not name these, because fastgate finds them itself:
 - for Rust: the packages the target tests, every local package they reach by path, the workspace's `Cargo.toml` and `Cargo.lock`, Cargo's configs and the `rust-toolchain` file;
 - every file that the compiler or a build script read, also an ignored one;
 - for CMake: every file that its compilers, CMake itself and the project's `file()` calls read;
-- the files behind a link to a folder inside a package, and the text of a link to a folder that Git ignores, whatever its name.
+- the files behind a link to a folder inside a package, those behind each further link in that folder, and the text of a link to a folder that Git ignores, whatever its name.
 
 No pass is stored, and the reason names the cause, when:
 

@@ -3,7 +3,7 @@
 
 use crate::Unkeyable;
 use crate::declared::listing::Listing;
-use crate::declared::{Request, covered_units, explicit};
+use crate::declared::{Request, config_reads, config_rewrites, explicit};
 use crate::files::Files;
 use crate::globs::GlobScope;
 use fastgate_workspace::select::{Pattern, RuleAction};
@@ -86,18 +86,14 @@ pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
 
 /// A rewrite may be absent before the run creates it. Only reads must resolve.
 pub(super) fn required(request: &Request<'_>) -> Vec<Pattern> {
-    let model = request.compiled.model();
-    let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|unit| &model.targets[*unit].reads);
-    reads.chain(request.around.reads).cloned().collect()
+    let mut reads = config_reads(request.compiled, &request.targets, request.around.opens);
+    reads.extend(request.around.reads.iter().cloned());
+    reads
 }
 
 /// The files the target says it alone writes again during its run.
 pub(super) fn rewrites(request: &Request<'_>) -> Vec<Pattern> {
-    let model = request.compiled.model();
-    let units = covered_units(request.compiled, &request.targets);
-    let rewrites = units.iter().flat_map(|unit| &model.targets[*unit].rewrites);
-    rewrites.cloned().collect()
+    config_rewrites(request.compiled, &request.targets)
 }
 
 /// The files whose first rule is an `ignore` rule.

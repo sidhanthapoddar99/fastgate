@@ -282,8 +282,10 @@ impl<'a> Run<'a> {
                 &job.launched,
                 listing,
                 preparing.then_some(&mut refusal),
-            );
-            Ok((snapshot?, refusal))
+            )?;
+            // Hashing the state of many files takes a while, so no target waits for another's.
+            snapshot.key();
+            Ok((snapshot, refusal))
         });
         let taken: Vec<_> = jobs
             .iter()
