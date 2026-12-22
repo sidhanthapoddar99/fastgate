@@ -11,6 +11,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Starts the name of a folder that a unit for another system has for itself.
+const OWN: &str = "for-";
+
 /// Two steps of the slowest clock that stamps files. A watch of the checkout starts one step back,
 /// so that a change in the same step counts, and must not count what is made here.
 const STAMPS_AGE: Duration = Duration::from_millis(20);
@@ -110,7 +113,13 @@ pub(super) fn own(args: &[String], folder: PathBuf) -> PathBuf {
     }
     // A system can also be named by the path of its description.
     let special = |c: char| !c.is_ascii_alphanumeric() && !"_-+".contains(c);
-    folder.join(format!("for-{}", systems.replace(special, "-")))
+    folder.join(format!("{OWN}{}", systems.replace(special, "-")))
+}
+
+/// Whether `dir` has the name of a folder that a unit for another system has for itself.
+pub(crate) fn is_own(dir: &Path) -> bool {
+    let name = dir.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(OWN))
 }
 
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
