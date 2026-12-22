@@ -723,6 +723,7 @@ mod tests {
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
+            started: 1,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             suites: Default::default(),

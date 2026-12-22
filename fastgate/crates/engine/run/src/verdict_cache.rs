@@ -16,6 +16,8 @@ mod decide;
 mod handoff;
 mod key;
 mod left;
+mod mark;
+mod miss;
 mod narrowed;
 mod outside;
 mod permit;
@@ -34,13 +36,14 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub use always::{Always, DAY, Mark, always_runs};
+pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, SealedFile};
+pub use mark::Mark;
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
@@ -48,7 +51,7 @@ pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool, toolset};
+pub use tools::{SharedMetadata, ask_managers, run as ask_tool, toolset};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
@@ -66,7 +69,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, Run as TargetRun, RunKind},
+    config::{LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
 use snapshot::Snapshot;
@@ -122,6 +125,9 @@ pub struct Run<'a> {
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
     common_git_dir: PathBuf,
+    /// The repository's other worktrees, asked of Git once and only for a target that has no run on
+    /// record here.
+    worktrees: std::sync::OnceLock<Vec<miss::Worktree>>,
     checkout_id: CheckoutIdentity,
     /// The steps that the `parts` target running a target needs, by that target's name.
     above: BTreeMap<String, Vec<String>>,
@@ -269,6 +275,11 @@ pub struct Finished {
 
 struct Pending {
     missed: bool,
+    /// Whether the store held a pass that matches, which a start of the target then ends.
+    matched: bool,
+    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
+    /// failure of this run leaves that pass.
+    moved: Vec<VerdictKey>,
     /// The watch on the ignored files the key leaves out, while the target runs.
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
@@ -345,6 +356,7 @@ impl<'a> Run<'a> {
                 .collect(),
             store,
             common_git_dir,
+            worktrees: std::sync::OnceLock::new(),
             checkout_id,
             place: Arc::new(place),
             files: None,
@@ -486,6 +498,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
@@ -513,19 +526,6 @@ impl<'a> Run<'a> {
                         })
                 })
         })
-    }
-
-    /// Whether a later run could find a pass of `target` from before its run ended red. A Rust
-    /// target has passes of its parts and of more than one build. Any other has the one that
-    /// another run stored meanwhile. An older one rests on files outside the checkout that moved,
-    /// and is right again when they move back. One that always runs was marked as it ended.
-    fn can_have_a_pass(&self, target: &str, pending: &Pending) -> bool {
-        if self.always_runs(target) {
-            return false;
-        }
-        let run = self.loaded.config.runs.get(target);
-        run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
-            || self.store.stored_since(&pending.key, pending.looked)
     }
 
     fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
@@ -575,9 +575,6 @@ impl<'a> Run<'a> {
                     &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN,
                     self.redactor().apply(cause),
                 ));
-            }
-            if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
-                self.store.remember_failure(&pending.failed, self.run_id);
             }
             if let Some(reason) = self.conclude_watch(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
@@ -827,11 +824,10 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
         };
-        // Another checkout may have been red since this target began, or another run may have
-        // started it here. A pass from before that must not stay behind, because the store can drop
+        // Another run may have been red over the same files since this target began, or may have
+        // started it anew. A pass from before that must not stay behind, because the store can drop
         // the older mark first.
         if pass.is_some()
-            && self.always_runs(&target.name)
             && !self
                 .store
                 .same_failure(key, &pending.failed, &self.loaded.root)
@@ -1274,6 +1270,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
+        compared_with: None,
         origin: None,
         unwatched: Vec::new(),
         protected_unwatched: 0,

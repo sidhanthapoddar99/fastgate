@@ -37,11 +37,12 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does. Until then the target runs every time, and other targets that need the same steps go on |
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
    | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result. A whole gate can still answer for it, § A gate with nothing else to run |
+   | no earlier run of it is recorded in this checkout, and the last run in `x` differs in … | Nothing to fix for a first run whose files differ. When only `PATH` or another variable differs, start both worktrees from the same shell setup, and the next new worktree reuses the passes. A usual cause is a `PATH` entry that names one checkout by its full path |
    | the project driver selects its own test inputs | Leave it. A `launcher` that ends in `{args}` picks its own files, so the target runs each time |
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
-When ignored inputs differ from a verified pass, `fastgate why <target>` shows up to eight added or changed paths and the run that supplied the pass. Use `fastgate why <target> --run <id>` for the comparison saved at that lookup. In JSON, `cache.changed_ignored.origin` identifies the pass. The separate `changed` list compares with the previous decision, which could have failed. A change can be a file stamp. The comparison cannot say who wrote a file.
+When ignored inputs differ from a verified pass, `fastgate why <target>` shows up to eight added or changed paths and the run that supplied the pass. Use `fastgate why <target> --run <id>` for the comparison saved at that lookup. In JSON, `cache.changed_ignored.origin` identifies the pass. The separate `changed` list compares with the previous decision, which could have failed. From 0.6.2 the reason names these parts too, as in `there is no matching verified pass (changed: files, toolchain)`. A checkout with no earlier run on record compares with the last run in another worktree of the repository, which `cache.compared_with` names. A change can be a file stamp. The comparison cannot say who wrote a file.
 
 Fastgate takes every displayed name from the checkout at lookup time. It counts removed paths without naming them. It also counts names hidden by the current redactor. In JSON these counts are `removed` and `protected` under `cache.changed_ignored`. A partial comparison gives lower bounds. A saved report keeps the names that were visible at that lookup.
 
@@ -166,7 +167,7 @@ One file does not count: the file that this command's own output goes to, as in 
 /logs/
 ```
 
-Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` would hide it. To skip output inside only one application, put `/logs/` in that application’s `.fastignore`. A `!` rule can restore a required input if its parents are open. See `02_config.md` § Paths every boundary leaves out. Name inputs a single target requires in its `reads`.
+Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` would hide it. To skip output inside only one application, put `/logs/` in that application’s `.fastignore`. A `!` rule can restore a required input if its parents are open. See `02_config.md` § Paths every boundary leaves out. Name inputs a single target requires in its `reads`, with the folder: `logs/**` takes the folder back for that target, and `**` does not.
 
 **Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
@@ -416,7 +417,7 @@ For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ign
 
 A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the gate that ran it. A green `fastgate run` of the target keeps no such result. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
 
-The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
+The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. When one unit of a rung has to run although nothing moved, such as one whose key cannot hold what it reads, the others run beside it. From 0.6.2 the gate then names that unit in one line and as `always_run_again` in `--json`, and `fastgate why <unit>` says what to fix. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
 
 The commands may call `git`, `docker`, `kubectl`, `ssh` or a database session: Git's state counts, and the rest may be up to 24 hours old. Trap: a command or a script it calls that holds an option such as `pytest --lf` or `--failed` runs every time, because a green run of only the tests that failed last says nothing about the others.
 
@@ -471,7 +472,8 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
-- A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.
+- A target that starts and does not end green loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`: a failed case, a crash, a time cap, a process left running or a failed step it needs. When one of its files changed during such a run, it loses every pass, because nobody knows the files it began with.
+- A run with `--no-cache`, `--filter` or `--case` that ends green, or that you stop before its target ended, leaves the pass as it was. A `--cache-shadow` run that you stop leaves none for the target it had started.
 - `fastgate run --cache-shadow` runs every selected target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
 
 ## Runs over a change: Rust and Go packages

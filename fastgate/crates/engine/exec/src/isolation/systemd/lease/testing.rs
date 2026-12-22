@@ -107,7 +107,7 @@ pub fn start_in_scope(
         .spawn()
         .expect("the payload's shell");
     slice
-        .start_scope(child.id(), "test", memory_max, false, client::deadline())
+        .start_scope(child.id(), "test", memory_max, client::deadline())
         .expect("the slice's scope");
     child
 }

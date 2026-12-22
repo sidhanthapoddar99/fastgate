@@ -141,7 +141,7 @@ pub(crate) fn over_limit(tool: Tool, warned: usize) -> Option<String> {
 }
 
 /// The variables the tool's process gets besides the thread limit.
-pub(crate) fn environment(command: &mut Command, tool: Tool, _ctx: &Ctx<'_>) {
+pub(crate) fn environment(command: &mut Command, tool: Tool) {
     match tool {
         Tool::Mypy => {
             command.env("PYTHONDONTWRITEBYTECODE", "1");

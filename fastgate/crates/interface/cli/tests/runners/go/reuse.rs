@@ -1,6 +1,6 @@
 //! When a whole Go target reuses its pass, so `go test` does not start at all.
 
-use super::{CONFIG, project, seed};
+use super::{CONFIG, project};
 use crate::common::{Sample, commit, document, git, target, write};
 use serde_json::Value;
 use std::fs;
@@ -38,7 +38,7 @@ fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
         command.env_remove(name);
     }
     let out = command
-        .env("GOCACHE", seed::cache(sample.home.path()))
+        .env("GOCACHE", crate::common::go_seed::cache(sample.home.path()))
         .current_dir(dir)
         .args(["run", "go", "--json"])
         .output();

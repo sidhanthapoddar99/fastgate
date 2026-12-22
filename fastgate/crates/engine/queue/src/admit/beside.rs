@@ -24,7 +24,7 @@ impl Queue {
         let then = Machine {
             busy_threads: schedule::outside_threads(machine, own, leases).into(),
             cpu_window_ms: None,
-            ..*machine
+            ..machine.clone()
         };
         let registration = own.lease.ticket.registration();
         let leases = leases.iter().cloned().map(|mut live| {

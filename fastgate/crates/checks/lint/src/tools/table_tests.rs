@@ -55,7 +55,7 @@ fn a_check_never_writes_and_mypys_cache_changes_only_its_own_words() {
         (
             Tool::Tsc,
             "--pretty false --noEmit --incremental false --noCheck false --listFiles --checkers 2",
-            vec![],
+            pair("GOMAXPROCS"),
         ),
         (Tool::Oxlint, "-f json --threads 2", vec![]),
         (Tool::Oxfmt, "--check --threads 2", vec![]),

@@ -549,6 +549,27 @@ fn file_edited_between_looks_refuses_only_its_readers() {
     assert!(notes["d"].1.state == VerdictState::Reused);
 }
 
+/// Another run was red over the same files after this one found their pass.
+#[test]
+fn a_failure_between_the_looks_refuses_the_pass_it_ended() {
+    let names = ["a", "b"].map(str::to_owned).to_vec();
+    let checkout = Checkout::new(names, |_| "shared.txt");
+    checkout.prime(&checkout.names);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let run_dir = checkout.claim("check");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
+    let decided = run.decide_all_with(&checkout.asked(&checkout.names), || {
+        let beside = checkout.claim("beside");
+        let mut red = checkout.run(&checkout.home, &beside, &languages);
+        let asked = checkout.asked(&["a".to_owned()]).into_iter();
+        let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
+        red.failed(asked.collect(), &BTreeSet::new(), None);
+    });
+    let reused: Vec<&str> = decided.reused.keys().map(String::as_str).collect();
+    assert_eq!(reused, ["b"]);
+}
+
 /// Only a decision whose passes a later look confirms starts from a listing a reader made.
 #[test]
 fn a_look_that_nothing_confirms_lists_the_files_as_they_are() {

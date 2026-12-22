@@ -31,14 +31,18 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one waits for that much again and gets twice as much when that is free.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free.
+4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
+5. A new `threads` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
+
+A run waits up to ten minutes (`[reserve] starve-after`), or half the target's `timeout` when that is less, for the limit an earlier run was stopped at or for what one used. Then it starts on what is free, from three quarters of what it asks for. It does not wait at all for a limit or a use within a tenth of the most it may get. For less than those three quarters it waits until the target's `timeout`. Each line of the wait names the amount as `job <size>`, and what an earlier run used or was stopped at.
 
 So when a run stops for memory (FG8024, FG8027), read the message and do what it says:
 
 | The message says | Do this |
 |---|---|
-| the next run gets `<size>`, or less when that much is not free | run the same command again. If it stops again at less than `<size>`, wait until `fastgate queue` shows that much free memory |
-| the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
+| the next run waits up to `<time>` for `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
+| the run, or an earlier run, already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
 ## Check the machine: `fastgate doctor`
@@ -58,6 +62,21 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | `threads` on a Rust target | the most of its test cases that run at once. It starts on one thread when no more are free, and its cases take more threads, up to `threads`, as they free up |
 | the width of a Rust build | not capped by `threads`. The Rust targets of one run build one at a time, each on all of the run's threads and at a low priority, so the tests beside it keep their speed. For fewer compiler jobs, set `CARGO_BUILD_JOBS` in the target's `env`. Waiting for another target's build does not count toward the target's `timeout`. The build and the Rust and pytest cases beside it share the run's memory: 2 GiB for each compiler job, 1.5 GiB for each Rust case and 1 GiB for each pytest process. In a plain `fastgate run` without services, a case is charged at most its thread's part of the memory. A build leaves room for one case, so a run of 8 threads and 16 GiB builds with 7 compiler jobs. What does not fit waits. A gate, or a run with services, whose memory cannot hold one compiler job stops with exit 3; a plain run then builds with one job |
 
+Most test tools keep the number of threads they start with. So a whole test run that is offered fewer than a quarter of the threads it could have, or fewer than 2, waits a moment for more. Only the time in which it is offered some threads counts. It is up to 10 s for a run fastgate has not measured yet, and for a measured one a twentieth of its best time, from 1 to 10 s. The run starts as soon as enough threads are free, and after that moment on what is free. `fastgate queue` then says "it waits for 6 threads, 1 is free, and it starts on what is free within 8s", and `--json` gives the reason `narrow` with `need`, `free` and `within_ms`. These never wait for more threads:
+
+- a run with `--filter` or `--case`;
+- a run with a fixed number of threads;
+- a run that fastgate knows to be short;
+- a run whose own deadline is less than 10 s away.
+
+A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s.
+
+Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
+
+A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
+
+A run of Rust tests does not keep its first width. When other runs or programs leave threads free, its cases spread over them, and its memory limit grows along, to at most what a run that starts at that moment would get. On Linux without a user systemd manager, on macOS and on Windows the limit stays, and so does the width it pays for.
+
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
@@ -70,8 +89,8 @@ idle-cores = "lend"  # a run that is alone may also use the threads the reserve 
 priority = "low"     # builds, tests and checks give way to every other program
 ```
 
-- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. The memory grant does not grow. A run borrows only as many threads as that memory holds: by the 2 to 4 GiB planned for each thread until a green run or gate of the same targets ran them all itself, and by what each thread used there from then on. So the first run of a selection may stay at its usual width, and so does the next one after a stop for memory.
-- When a second run comes, the first starts nothing above its even part of the usual budget and gives threads back as its running targets end. The second run starts then, not at the end of the first, but it can wait for one long target. The first run gets slower.
+- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. A run of a single target borrows only when that is a Rust target, because every other tool reads its width once, as it starts. A gate with one test target does not borrow. A loan brings no memory. A run borrows only as many threads as the memory it has holds: by the 2 to 4 GiB planned for each thread until, with `lend` set, a green run or gate of the same targets ran them all itself, and by what each thread used there from then on. So the first run of a selection may stay at its usual width, and so does the next one after a stop for memory.
+- When a second run comes, the first starts nothing above its even part of the usual budget and gives threads back as its running targets, or the cases of a single Rust target, end. The second run starts then, not at the end of the first, but it can wait for one long target. The first run gets slower.
 - `priority` is `normal` by default. With `low`, everything a run starts has a lower priority: `nice` 10 on Linux and macOS, "below normal" on Windows. Rust builds are a step lower still. A container keeps the priority Docker gives it. A test with a tight time limit can run over it while other programs work.
 - Do not set `lend` without `low` on a machine someone works at: a run then takes every core at the same priority as the desktop.
 

@@ -174,18 +174,20 @@ esac
     }
 }
 
+/// Bound to the first cores, the checks of runs at the same time would share those while others idle.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "its fake reads the core mask from /proc, which only Linux has"
+    ignore = "its fake reads the cores from /proc, which only Linux has"
 )]
-fn version_discovery_and_check_all_start_with_the_core_grant() {
+fn a_tool_is_told_its_threads_and_may_run_on_every_core() {
     let p = ruff_project();
     p.set(
         "fake.sh",
         r#"
-awk '/Cpus_allowed_list:/ { print $2 }' "/proc/$$/status" >> cores.log
+grep Cpus_allowed_list: "/proc/$$/status" >> cores.log
 if [ "$1" = --version ]; then echo 'ruff 0.17.6'; exit 0; fi
+echo "$RAYON_NUM_THREADS" >> threads.log
 case "$*" in
   *--show-files*) echo pkg/a.py ;;
   *)
@@ -197,14 +199,15 @@ esac
     );
     let r = p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), 1);
     assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
-    let masks = std::fs::read_to_string(p.root().join("app/cores.log")).expect("three phases");
-    let cpus: Vec<_> = masks.lines().map(str::parse::<usize>).collect();
-    assert_eq!(cpus.len(), 3, "{masks}");
-    let available = cpus[0].as_ref().expect("one CPU in the mask");
-    assert!(
-        cpus.iter().all(|cpu| cpu.as_ref() == Ok(available)),
-        "{masks}"
-    );
+    let read = |log: &str| std::fs::read_to_string(p.root().join("app").join(log)).expect("log");
+    assert_eq!(read("threads.log"), "1\n1\n", "the listing and the check");
+    let own = std::fs::read_to_string("/proc/thread-self/status").expect("own cores");
+    let own = own
+        .lines()
+        .find(|line| line.starts_with("Cpus_allowed_list:"));
+    let cores = read("cores.log");
+    assert_eq!(cores.lines().count(), 3, "{cores}");
+    assert!(cores.lines().all(|line| Some(line) == own), "{cores}");
 }
 
 #[test]

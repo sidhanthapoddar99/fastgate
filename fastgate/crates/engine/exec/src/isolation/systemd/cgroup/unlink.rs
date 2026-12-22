@@ -1,15 +1,27 @@
 //! Prove collection of an open cgroup directory.
 
+use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, fstatfs, openat, statat};
 use rustix::io::Errno;
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+mod watch;
+pub use watch::Removal;
 
 const UNLINK_GRACE: Duration = Duration::from_millis(200);
 const COLLECTION_POLL: Duration = Duration::from_millis(1);
-const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
+pub const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
+
+/// Until when a Stop may wait for its answer, so that its caller can still look at the pin before
+/// `deadline`. A quarter of the time left is kept for that, and never more than one bounded read
+/// takes.
+pub fn answer_by(deadline: Instant) -> Instant {
+    let left = deadline.saturating_duration_since(Instant::now());
+    deadline - (left / 4).min(bounded_io::READ_TIMEOUT)
+}
 
 /// Whether the pinned cgroup directory is gone. A zero link count proves it. Kernels whose kernfs
 /// can report a removed directory with a nonzero link count (fixed upstream by 507d8ce13f5b) get
@@ -165,7 +177,7 @@ pub fn await_unlinked<E>(
     }
 }
 
-pub fn retry_before(remaining: impl Fn() -> Duration, poll: Duration) -> bool {
+fn retry_before(remaining: impl Fn() -> Duration, poll: Duration) -> bool {
     let Some(delay) = retry_delay(remaining(), poll) else {
         return false;
     };

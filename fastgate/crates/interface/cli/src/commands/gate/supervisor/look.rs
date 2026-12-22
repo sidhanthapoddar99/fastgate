@@ -11,7 +11,7 @@ use super::{Coordinator, fault};
 use crate::commands::gate::{
     limits,
     plan::{Inputs, Mode},
-    report::{DayOld, RUNGS, Report, Row, TESTS},
+    report::{Again, DayOld, RUNGS, Report, Row, TESTS},
     run_selected_tests,
 };
 use crate::commands::native_check::pick::{self, Pick};
@@ -128,7 +128,7 @@ impl Work<'_, '_> {
                     None => Row::outcome("check", self.inputs.check(), start.elapsed()),
                 };
                 if !own.status.passes() {
-                    return Err(Left(BTreeSet::new()));
+                    return Err(Left::default());
                 }
                 let commands = commands.as_ref().map(|picked| self.answers(picked));
                 Ok(Found {
@@ -145,10 +145,14 @@ impl Work<'_, '_> {
         let tests = self.tests(self.inputs, picked);
         self.offer_look();
         let answered = tests.look_at_all(self.queue, self.drawn);
-        if tests.left(&answered).targets.is_empty() {
+        let left = tests.left(&answered).targets;
+        if left.is_empty() {
             Ok((picked, answered))
         } else {
-            Err(Left(answered.sampled))
+            Err(Left {
+                drawn: answered.sampled.clone(),
+                commands: Some(Box::new((left, answered))),
+            })
         }
     }
 
@@ -190,28 +194,29 @@ pub(super) fn may_be_whole(tests: &Tests<'_>, answered: &Answered) -> bool {
 }
 
 /// What answers every test target of the gate: `answered`, with the day-old passes of the targets
-/// that it leaves. `None` when one of those has to run.
+/// that it leaves. When some of those have to run, their names and the others' passes.
 fn answered_whole<'c>(
     tests: &Tests<'_>,
     answered: &'c Answered,
     queue: &Queue,
-) -> Option<Cow<'c, Answered>> {
+) -> Result<Cow<'c, Answered>, (Vec<String>, Box<Answered>)> {
     let left = tests.left(answered);
     if left.targets.is_empty() {
-        return Some(Cow::Borrowed(answered));
+        return Ok(Cow::Borrowed(answered));
     }
     let beside = Tests {
         picked: &left,
         ..*tests
     };
     let old = beside.look_at_all(queue, &BTreeSet::new());
-    if !beside.left(&old).targets.is_empty() {
-        return None;
+    let left = beside.left(&old).targets;
+    if !left.is_empty() {
+        return Err((left, Box::new(old)));
     }
     let mut all = answered.clone();
     all.passes.extend(old.passes);
     all.warnings.extend(old.warnings);
-    Some(Cow::Owned(all))
+    Ok(Cow::Owned(all))
 }
 
 impl Coordinator<'_, '_> {
@@ -232,8 +237,12 @@ impl Coordinator<'_, '_> {
             Some(selected) => selected,
             None => return Ok(Err(none)),
         };
-        let Some(answered) = answered_whole(tests, answered, &self.queue) else {
-            return Ok(Err(none));
+        let answered = match answered_whole(tests, answered, &self.queue) {
+            Ok(answered) => answered,
+            Err((left, old)) => {
+                report.again = Again::of(&self.inputs.loaded, [answered, &old], left);
+                return Ok(Err(none));
+            }
         };
         let answered = &*answered;
         let work = Work {
@@ -251,7 +260,13 @@ impl Coordinator<'_, '_> {
             moved: std::cell::Cell::new(false),
         };
         let found = match selected.as_ref().map(|selected| work.found(selected)) {
-            Some(Err(Left(drawn))) => return Ok(Err(drawn)),
+            Some(Err(Left { drawn, commands })) => {
+                report.again = commands.and_then(|commands| {
+                    let (left, beside) = *commands;
+                    Again::of(&self.inputs.loaded, [answered, &beside], left)
+                });
+                return Ok(Err(drawn));
+            }
             Some(Ok(found)) => found,
             None => Vec::new(),
         };

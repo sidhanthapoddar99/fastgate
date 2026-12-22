@@ -44,7 +44,7 @@ fn a_producer_that_ended_before_its_scope_is_refused_at_once() {
     }
     let began = Instant::now();
     let why = slice
-        .start_scope(refused.id(), Some(began + Duration::from_secs(60)))
+        .start_scope(refused.id())
         .expect_err("it never had a scope");
     assert!(began.elapsed() < Duration::from_secs(20), "{why}");
     assert!(why.contains("ended before it entered a scope"), "{why}");
@@ -89,19 +89,30 @@ fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
     ));
 }
 
+/// The slice of a target of run `fixture` in `lease`, in the run's own slice or directly there.
+fn target_dir(lease: &Path, own: bool, suffix: &str) -> PathBuf {
+    let run = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
+    if own {
+        return lease.join(&run).join(target_unit(&run, suffix));
+    }
+    lease.join(home::target_in_lease("lease.slice", "fixture", suffix))
+}
+
 #[test]
 fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
-    let dir = tempfile::tempdir().expect("fixture");
-    let lease = dir.path().join("lease.slice");
-    let name = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
-    let run = lease.join(&name);
-    for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
-        let path = run.join(target_unit(&name, suffix));
-        std::fs::create_dir_all(&path).expect("part slice");
-        std::fs::write(path.join("memory.peak"), peak).expect("peak");
+    for own in [true, false] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let lease = dir.path().join("lease.slice");
+        for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
+            let path = target_dir(&lease, own, suffix);
+            std::fs::create_dir_all(&path).expect("part slice");
+            std::fs::write(path.join("memory.peak"), peak).expect("peak");
+        }
+        let peak = |parts| leased_target_peak(&lease, "fixture", 1, parts);
+        assert_eq!((peak(2), peak(0)), (Some(50), None), "own slice: {own}");
+        let other = leased_target_peak(&lease, "another", 1, 2);
+        assert_eq!(other, None, "another run's target is not this one's");
     }
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 2), Some(50));
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 0), None);
 }
 
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
@@ -306,7 +317,7 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     let mut child =
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
     let began = Instant::now();
-    let placed = slice.start_scope(child.id(), Some(began + limit));
+    let placed = slice.start_scope_within(child.id(), limit);
     assert!(began.elapsed() < limit + Duration::from_secs(5));
     if placed.is_ok() {
         let mut gate = child.stdin.take().expect("the gate");
@@ -673,10 +684,11 @@ fn replace_at_dispatch(
     original: &RunSlice,
     object: &str,
     group: &OwnedFd,
+    deadline: Instant,
     replacement: &mut Option<RunningFixture>,
-) -> Result<(), String> {
+) -> Result<(), RetirementError> {
     *replacement = Some(RunningFixture::start(replace_runner(original)));
-    stop_object(object, group, client::default_deadline())
+    stop_object(object, group, deadline)
 }
 
 #[test]
@@ -731,15 +743,15 @@ fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
     let mut replacement = None;
     owned
         .0
-        .stop_with(client::default_deadline(), |object, group| {
+        .stop_with(client::default_deadline(), |object, group, end| {
             let original = owned.0.pin.as_deref().expect("bound pin");
             assert!(std::ptr::eq(group, original), "stop uses the original pin");
-            replace_at_dispatch(&owned.0, object, group, &mut replacement)
+            replace_at_dispatch(&owned.0, object, group, end, &mut replacement)
         })
         .expect("the original cgroup retired");
     owned
         .0
-        .stop_with(client::default_deadline(), |_, _| {
+        .stop_with(client::default_deadline(), |_, _, _| {
             panic!("an unlinked pin needs no Stop")
         })
         .expect("the original is gone even while the name is in use");
@@ -757,8 +769,9 @@ fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
     let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
     let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
     let mut replacement = None;
-    recover_with(&id, claim, client::default_deadline(), |object, group| {
-        replace_at_dispatch(&owned.0, object, group, &mut replacement)
+    let end = client::default_deadline();
+    recover_with(&id, claim, end, |object, group, end| {
+        replace_at_dispatch(&owned.0, object, group, end, &mut replacement)
     })
     .expect("the original cgroup retired");
     replacement
@@ -796,6 +809,41 @@ fn a_run_inside_a_target_is_recovered_whether_it_ended_or_still_runs() {
             assert!(!fixture.payload.wait().expect("payload retired").success());
         }
     }
+}
+
+/// A stop only asks systemd, so the processes can outlive the call that sent it.
+#[test]
+fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_after_a_stop() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let outer = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let made = home::Made::default();
+    let in_lease = |index| {
+        let mut target = outer.0.target(index);
+        target.made = Some(made.clone());
+        target.prepare(None).expect("bind the target's slice");
+        target
+    };
+    let end = client::default_deadline();
+    let target = in_lease(0);
+    assert_eq!(made.live(end).len(), 1);
+    assert!(target.kill_until(end).expect("the stop was sent"));
+    assert_eq!(made.listed(), 1, "a stop that was sent proves nothing yet");
+
+    let mut late = Command::new("sleep").arg("60").spawn().expect("a producer");
+    let refused = target.start_scope(late.id());
+    late.kill().expect("end the late producer");
+    late.wait().expect("reap the late producer");
+    let why = refused.expect_err("no scope in a stopped slice");
+    assert!(why.contains("was stopped already"), "{why}");
+    assert_eq!(target.prepare(None).expect_err("no work either"), why);
+
+    assert!(wait(Duration::from_secs(20), || !target.dir.exists()));
+    let _second = in_lease(1);
+    assert_eq!(
+        made.listed(),
+        1,
+        "the next target drops the one that is gone"
+    );
 }
 
 #[test]

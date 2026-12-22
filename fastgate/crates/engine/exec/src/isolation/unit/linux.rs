@@ -10,8 +10,9 @@ use crate::isolation::systemd::scope::{Environment, startup_prefix};
 use crate::isolation::{group, systemd};
 use fastgate_base::process::{Alive, Birth, Identity};
 use rustix::process::Signal;
+use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 impl Unit {
@@ -24,7 +25,8 @@ impl Unit {
                 let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
                     .map_err(io::Error::other)?;
                 let child = held::launch(prefix, command, &[], held::Place::Beside)?;
-                if let Err(why) = slice.start_scope(child.id(), None) {
+                let placed = slice.prepare(None);
+                if let Err(why) = placed.and_then(|()| slice.start_scope(child.id())) {
                     return Err(held::refuse(child, why));
                 }
                 held::hold(child, None)
@@ -45,12 +47,29 @@ impl Unit {
         }
     }
 
+    /// The folders of the slices that hold this unit's work. A run in its lease's slice shares that
+    /// slice with its launcher and with this process, so its work is in its targets' slices.
+    fn folders(&self) -> Vec<PathBuf> {
+        match &self.os {
+            Os::Slice {
+                slice: Some(home), ..
+            } => home.slices().into_iter().map(|slice| slice.dir).collect(),
+            _ => self.dir().into_iter().map(Path::to_owned).collect(),
+        }
+    }
+
     /// Whether the unit holds a process now.
     pub fn census(&self) -> Census {
         match &self.os {
             Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
-                let dir = self.dir().expect("a slice unit has a folder");
-                match systemd::members::members(dir) {
+                let members = self
+                    .folders()
+                    .iter()
+                    .try_fold(BTreeSet::new(), |mut all, dir| {
+                        all.extend(systemd::members::members(dir)?);
+                        Ok(all)
+                    });
+                match members {
                     Ok(found) if found.is_empty() => Census::Empty(Proof::Kernel),
                     Ok(found) => Census::Populated {
                         members: u32::try_from(found.len()).ok(),
@@ -89,8 +108,9 @@ impl Unit {
                     .map_err(|error| error.to_string())?;
             }
             Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => {
-                let dir = self.dir().expect("a slice unit has a folder");
-                crate::isolation::signal::Tree::Slice(dir).signal(signal)?;
+                for dir in self.folders() {
+                    crate::isolation::signal::Tree::Slice(&dir).signal(signal)?;
+                }
             }
             Os::Group => {
                 group::members::signal_descendants(group::members::descendants()?, signal)?;

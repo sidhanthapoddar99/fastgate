@@ -1,5 +1,13 @@
+#[cfg(all(test, target_os = "linux"))]
+mod late;
+#[cfg(all(test, target_os = "linux"))]
+mod nested;
+mod raise;
+mod waiters;
+
 use super::*;
 use crate::{Probe, Queue, Store};
+use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -7,10 +15,26 @@ use std::time::Duration;
 const GIB: u64 = 1 << 30;
 
 fn running(store: &Store) -> (Lease, Queue) {
+    running_beside(store, 16, 8)
+}
+
+/// A live run on one thread that could use `most`, in the queue of a machine with `threads`.
+fn running_beside(store: &Store, threads: u32, most: u32) -> (Lease, Queue) {
+    running_with(store, threads, most, |_| {})
+}
+
+/// The same run, with `change` made to what it asked for.
+fn running_with(
+    store: &Store,
+    threads: u32,
+    most: u32,
+    change: impl FnOnce(&mut model::Ask),
+) -> (Lease, Queue) {
     let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
-    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
-    let mut ticket = Ticket::fixture("run", 8, GIB);
+    q.probe = Probe::Fixed(Machine::fixed(threads, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", most, GIB);
     ticket.ask.threads_min = 1;
+    change(&mut ticket.ask);
     let record = model::Lease::fixture(ticket, 1);
     let admission = store.admission().unwrap();
     let mut launch = LaunchRecord::for_ticket(&record.ticket);
@@ -37,14 +61,13 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
             let _ = send.send(());
         })
         .unwrap();
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 6), 1);
     drop(held);
     receive
         .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
-    assert!(!lease.borrowed());
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
-    assert!(lease.borrowed(), "it has more threads than its grant");
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert!(!lease.borrowed(), "nothing is lent here");
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.charged_threads(), 6);
@@ -56,7 +79,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(original.grant.threads, 1);
     lease.narrow(3).unwrap();
     assert_eq!(store.scan().unwrap().leases[0].charged_threads(), 3);
-    assert_eq!(events.grow(&lease, 3, 8).unwrap(), 3);
+    assert_eq!(events.grow(&lease, 3, 8), 3);
 }
 
 /// The width of a run after a peer ended. It has a part of the usual budget, on memory that holds
@@ -97,9 +120,12 @@ fn width_after_a_release(no_loan: bool) -> u32 {
         )
         .unwrap();
     let events = lease.subscribe(q, ceiling, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 3, 6).unwrap(), 3);
+    assert_eq!(events.grow(&lease, 3, 6), 3);
+    assert!(!lease.borrowed());
     drop(peer);
-    events.grow(&lease, 3, 6).unwrap()
+    let width = events.grow(&lease, 3, 6);
+    assert_eq!(lease.borrowed(), width > 3, "more threads than its grant");
+    width
 }
 
 /// The measure says little about a run that was stopped on more threads than its grant, so it may
@@ -129,6 +155,143 @@ fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     assert_eq!(lease.grant.threads, 1);
 }
 
+/// Services hold a part of the grant, so a wider run neither asks for that part nor counts on it.
+#[test]
+fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (mut lease, q) = running(&store);
+    let mut record = store.registered_launch(&lease.registration()).unwrap();
+    record.external_memory = std::num::NonZeroU64::new(GIB / 4);
+    let admission = store.admission().unwrap();
+    store
+        .write_launch(&admission, lease.run(), &record)
+        .unwrap();
+    admission.release().unwrap();
+    lease.runner_memory = (GIB * 3 / 4).into();
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    let record = store.registered_launch(&lease.registration()).unwrap();
+    assert_eq!(record.expanded_threads, Some(6));
+    assert_eq!(record.expanded_memory, None);
+    assert_eq!(lease.runner_memory(), GIB * 3 / 4);
+}
+
+/// The threads a run took a moment ago are not idle, however long it had the first ones.
+#[test]
+fn new_threads_of_a_grown_run_are_not_lent_before_it_could_use_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (lease, q) = running(&store);
+    let idle = || {
+        let scan = store.scan().unwrap();
+        let live = scan.registered(&lease.registration()).unwrap();
+        live.can_share_cpu(0)
+    };
+    assert!(idle());
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert!(!idle());
+    let record = std::fs::OpenOptions::new()
+        .write(true)
+        .open(store.launch_path(lease.run()))
+        .unwrap();
+    let before = std::time::SystemTime::now() - Duration::from_secs(2);
+    record.set_modified(before).unwrap();
+    assert!(idle());
+}
+
+/// The memory a run has now is charged like a grant, and a number it was never funded for is refused.
+#[test]
+fn a_grown_run_is_charged_for_the_memory_it_has_now() {
+    let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.grow = Some(model::Growth {
+        per_thread: 2 * GIB,
+        most: 16 * GIB,
+        ..Default::default()
+    });
+    let fixed = ticket.clone();
+    ticket.ask = ticket.ask.granted(4 * GIB);
+    let read = |ticket: &Ticket, threads, memory| {
+        let mut launch = LaunchRecord::for_ticket(ticket);
+        (launch.expanded_threads, launch.expanded_memory) = (Some(threads), Some(memory * GIB));
+        let mut lease = model::Lease::fixture(ticket.clone(), 1);
+        launch.apply_width(&mut lease).ok()?;
+        Some((lease.grant.threads, lease.grant.memory / GIB))
+    };
+    assert_eq!(read(&ticket, 6, 12), Some((6, 12)));
+    assert_eq!(read(&ticket, 8, 16), Some((8, 16)));
+    assert_eq!(read(&ticket, 7, 12), None, "more threads than its memory");
+    assert_eq!(read(&ticket, 8, 17), None, "more than it may grow to");
+    assert_eq!(read(&ticket, 1, 3), None, "less than its grant");
+    assert_eq!(
+        read(&fixed, 6, 12),
+        None,
+        "its lease says nothing of growth"
+    );
+    // A program of 0.6.1 knows no such memory, and accepts the width all the same.
+    let lease = model::Lease::fixture(ticket, 1);
+    assert_eq!(accepted_by_0_6_1(&lease, 4 * GIB), 8);
+}
+
+/// The width a program of 0.6.1 accepts for `lease`, by its own rule: as many threads as the memory
+/// pays for, until that memory is `growth.most`.
+fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
+    let ask = &lease.ticket.ask;
+    let growth = ask.grow.unwrap();
+    let funded = u32::try_from(runner_memory / growth.per_thread).unwrap();
+    let limit = match runner_memory < growth.most {
+        true => ask.threads_max.min(funded),
+        false => ask.threads_max,
+    };
+    lease.grant.threads.max(limit)
+}
+
+/// Programs of several versions share one queue. One that finds a width it does not accept calls
+/// the record damaged, and starts nothing while that run lives.
+#[test]
+fn an_older_program_accepts_every_width_this_one_borrows() {
+    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24), (100, 24)] {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path()).unwrap();
+        let mut q = Queue::of_a_run(store.clone(), model::Limits::test_defaults());
+        q.probe = Probe::Fixed(Machine::fixed(32, 128 * GIB, 128 * GIB));
+        let mut own = Request::fixture("run", 24, memory * GIB);
+        own.ask.threads_min = 1;
+        own.ask.grow = Some(model::Growth {
+            per_thread: 4 * GIB,
+            most: 100 * GIB,
+            ..Default::default()
+        });
+        let mut peer = Request::fixture("peer", 20, GIB);
+        peer.ask.threads_min = 20;
+        let peer = q.admit(peer, Wait::No, &mut |_| {}).unwrap();
+        let mut lease = q.admit(own, Wait::No, &mut |_| {}).unwrap();
+        // The memory for its own work, whatever the grant added to its ask.
+        lease.runner_memory = (memory * GIB).into();
+        let start = lease.threads();
+        let ceiling = lease.record.width_limit(lease.runner_memory());
+        peer.release().unwrap();
+        assert_eq!(
+            ceiling,
+            borrowed.max(start),
+            "{memory} GiB: {:?}",
+            lease.record
+        );
+        let written = store
+            .read_lease(&store.lease_path(lease.run()))
+            .unwrap()
+            .unwrap();
+        let accepted = accepted_by_0_6_1(&written, lease.runner_memory());
+        assert!(
+            ceiling <= accepted,
+            "{memory} GiB: borrows {ceiling}, accepted {accepted}"
+        );
+        lease.release().unwrap();
+    }
+}
+
 fn bad_peer(store: &Store, bad_width: bool) -> crate::store::LeaseFile {
     let ticket = Ticket::fixture("bad", 2, GIB);
     let lease = model::Lease::fixture(ticket, 1);
@@ -152,7 +315,7 @@ fn an_unrelated_damaged_entry_withholds_only_the_extra_threads() {
     let _peer = bad_peer(&store, false);
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert!(store.scan().unwrap().require_complete().is_err());
-    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 8), 1);
 }
 
 #[test]
@@ -173,12 +336,11 @@ fn invalid_expansion_leaves_other_registrations_visible_but_blocks_admission() {
 fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
     use notify::event::{CreateKind, RemoveKind, RenameMode};
     use std::path::Path;
-    let wakes = |kind, path: &str| {
-        changed(
-            &Event::new(kind).add_path(path.into()),
-            Path::new("leases/own.run"),
-        )
+    let wakes_with = |lends, kind, path: &str| {
+        let event = Event::new(kind).add_path(path.into());
+        changed(&event, Path::new("leases/own.run"), lends)
     };
+    let wakes = |kind, path| wakes_with(false, kind, path);
     let modify = EventKind::Modify(ModifyKind::Any);
     let rename = EventKind::Modify(ModifyKind::Name(RenameMode::To));
     let remove = EventKind::Remove(RemoveKind::File);
@@ -196,7 +358,11 @@ fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
     assert!(wakes(close(AccessMode::Write), "leases/peer.json"));
     assert!(wakes(modify, "leases/peer.json"));
     assert!(wakes(remove, "tickets/peer.json"));
-    assert!(wakes(create, "tickets/peer.json"), "a new waiter");
+    assert!(
+        wakes_with(true, create, "tickets/peer.json"),
+        "a new waiter"
+    );
+    assert!(!wakes(create, "tickets/peer.json"), "it can give nothing");
     assert!(wakes(remove, "leases/peer.json"));
     for kind in [create, rename, modify] {
         assert!(wakes(kind, "leases/peer.run"), "{kind:?}");
@@ -209,7 +375,7 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     let store = Store::at(temp.path()).unwrap();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 4).unwrap(), 4);
+    assert_eq!(events.grow(&lease, 1, 4), 4);
 
     let mut claim_queue = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
     claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
@@ -271,6 +437,8 @@ fn populated_parent() -> LaunchRecord {
         }),
         reservation: Some(Reservation::Returned),
         expanded_threads: Some(8),
+        expanded_memory: None,
+        promised_memory: None,
         remaining_threads: Some(4),
         gave_way: true,
         borrowed: true,
@@ -297,6 +465,8 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         unit: parent.unit.clone(),
         reservation: None,
         expanded_threads: None,
+        expanded_memory: None,
+        promised_memory: None,
         remaining_threads: None,
         gave_way: false,
         borrowed: false,

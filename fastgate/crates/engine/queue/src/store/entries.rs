@@ -94,7 +94,7 @@ impl Damaged {
 }
 
 /// Everything in the queue now.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Scan {
     pub leases: Vec<Live>,
     /// Waiting runs that checked the queue within [`STALL_MS`].
@@ -126,10 +126,13 @@ impl Scan {
         leases.count() + self.tickets.len() + self.stalled.len() + self.damaged.len()
     }
 
-    /// How many services are kept for later runs. The queue holds the only record of each.
+    /// How many services are kept for later runs. The queue holds the only record of each. One whose
+    /// home is gone does not count, because its commands went with the home.
     pub fn kept_services(&self) -> usize {
-        let leases = self.leases.iter();
-        leases.filter(|l| l.lease.kept_service()).count()
+        let kept = self.leases.iter().filter(|l| l.lease.kept_service());
+        let gone = |home: &String| !Path::new(home).is_dir();
+        kept.filter(|l| !l.lease.ticket.who.home.as_ref().is_some_and(gone))
+            .count()
     }
 
     pub(crate) fn registered(&self, id: &fastgate_schedule::model::Registration) -> Option<&Live> {
@@ -225,7 +228,7 @@ impl Store {
                 let total = children.entry(parent.clone()).or_insert(0u32);
                 *total = total.saturating_add(lease.grant.threads);
             }
-            let mut remaining_threads = None;
+            let (mut remaining_threads, mut promised, mut grown_ms) = (None, None, None);
             let slice = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
                     if record.reservation == Some(super::reservation::Reservation::Returned) {
@@ -237,7 +240,12 @@ impl Store {
                     }
                     if record.registered == Some(lease.ticket.seq) {
                         match record.apply_width(&mut lease) {
-                            Ok(()) => remaining_threads = record.remaining_threads,
+                            Ok(()) => {
+                                remaining_threads = record.remaining_threads;
+                                promised = record.promised_memory;
+                                grown_ms = (record.expanded_threads.is_some() || record.gave_way)
+                                    .then(|| self.unchanged_ms(lease.run()));
+                            }
                             Err(d) => scan.damaged.push(damaged(
                                 &self.lease_path(lease.run()),
                                 true,
@@ -265,7 +273,9 @@ impl Store {
             let used = own.and_then(crate::machine::usage);
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
+                grown_ms,
                 memory_now: used.map(|u| u.memory),
+                promised,
                 cpu_threads: None,
                 remaining_threads,
                 slice: own.map(Path::to_path_buf),
@@ -284,6 +294,14 @@ impl Store {
             }
         }
         Ok(scan)
+    }
+
+    /// How long ago the launch record of `run` was written, which is when the run last took more
+    /// threads or later. A time that cannot be read is now, so its threads count as in use.
+    fn unchanged_ms(&self, run: &RunId) -> u64 {
+        let written = std::fs::metadata(self.launch_path(run)).and_then(|file| file.modified());
+        let since = written.ok().and_then(|at| at.elapsed().ok());
+        since.map_or(0, |ago| u64::try_from(ago.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// The live entries in `dir`, read, with when each was last touched. Dead ones go into

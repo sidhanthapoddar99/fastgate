@@ -21,6 +21,13 @@ impl Suites {
         Ok(())
     }
 
+    /// The run got more memory: its work shares `allowance` from now on.
+    pub(super) fn raise(&self, allowance: Allowance) -> Result<(), String> {
+        self.turns
+            .as_ref()
+            .map_or(Ok(()), |turns| turns.raise(allowance))
+    }
+
     /// Takes the memory of the suite whose worker's run is `run`, for `processes` that take at most
     /// `each` bytes, or all the run has when that is less. `false` while it is not free.
     pub(super) fn begin(&mut self, run: &str, processes: u32, each: u64) -> Result<bool, String> {
@@ -39,6 +46,14 @@ impl Suites {
             return Ok(true);
         }
         turns.suite(run, processes, each)
+    }
+
+    /// The worker whose run is `run` starts next, for a target that may build, as number `place` of
+    /// the run.
+    pub(super) fn starts(&self, run: &str, place: u32) -> Result<(), String> {
+        self.turns
+            .as_ref()
+            .map_or(Ok(()), |turns| turns.starts(run, place))
     }
 
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the

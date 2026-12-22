@@ -8,10 +8,19 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 impl Lease {
-    pub(crate) fn verify_worker(&self) -> Result<()> {
+    /// Proves that this process is the command the lease's recorded launcher started, by its birth
+    /// in the launch receipt, and remembers it.
+    pub(crate) fn verify_worker(&mut self) -> Result<()> {
+        self.prove_own_command()?;
+        self.own_command = true;
+        Ok(())
+    }
+
+    fn prove_own_command(&self) -> Result<()> {
         let registration = self.record().ticket.registration();
         let launch = self.store.registered_launch(&registration)?;
-        if launch.runner_memory(self.record())? != self.runner_memory() {
+        // The coordinator may have grown the run since this process read its lease.
+        if launch.runner_memory(self.record())? < self.runner_memory() {
             return Err(refused("the runner's memory reservation changed"));
         }
         if !matches!(

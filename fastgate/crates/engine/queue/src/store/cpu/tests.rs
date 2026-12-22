@@ -31,6 +31,42 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     );
 }
 
+/// A run that has waited for its own window sets the readings aside that another run was not there
+/// for, unless no later one can begin a window. A run in its first second sets none aside.
+#[test]
+fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
+    let live = |age_ms: u64, grown_ms: Option<u64>| Live {
+        lease: fixture_lease("peer", 4),
+        memory_now: None,
+        cpu_threads: None,
+        remaining_threads: None,
+        age_ms,
+        grown_ms,
+        promised: None,
+        slice: None,
+    };
+    let kept_beside = |leases: &[Live], readings: &[u64]| {
+        let mut ring = Ring {
+            readings: readings.iter().map(|ms| at(*ms, 0, 0)).collect(),
+            ..Ring::default()
+        };
+        let early = ring.take_early(10_000, leases);
+        assert_eq!(early.len() + ring.readings.len(), readings.len());
+        let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
+        kept
+    };
+    let kept = |ages: &[u64], readings: &[u64]| {
+        let leases: Vec<Live> = ages.iter().map(|age_ms| live(*age_ms, None)).collect();
+        kept_beside(&leases, readings)
+    };
+    assert_eq!(kept(&[60_000, 4_900], &[5_000, 9_500]), [9_500]);
+    assert_eq!(kept(&[60_000, 900], &[5_000, 9_500]), [5_000, 9_500]);
+    assert_eq!(kept(&[4_900], &[5_000, 9_900]), [5_000, 9_900]);
+    // A run that has just taken more threads used none of them before.
+    let grown = [live(60_000, Some(4_900))];
+    assert_eq!(kept_beside(&grown, &[5_000, 9_500]), [9_500]);
+}
+
 pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
     Reading {
         since_ms: None,
@@ -65,7 +101,7 @@ pub(super) fn schedule_with(
     now_ms: u64,
 ) -> fastgate_schedule::schedule::Verdict {
     use fastgate_schedule::model::{Budget, Machine, Ticket};
-    use fastgate_schedule::schedule::{Waiter, plan};
+    use fastgate_schedule::schedule::{Patience, Waiter, plan};
 
     let budget = Budget {
         threads: budget_threads,
@@ -89,7 +125,7 @@ pub(super) fn schedule_with(
     let waiter = Waiter {
         ticket,
         bounds: Vec::new(),
-        waits,
+        patience: if waits { Patience::Its } else { Patience::None },
     };
     plan(&budget, &machine, leases, &[waiter], now_ms)
         .entries
@@ -292,9 +328,11 @@ fn a_peers_own_load_takes_no_wait() {
     let mut live = Live {
         lease: fixture_lease("peer", 8),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
+        grown_ms: None,
         slice: None,
     };
     let mut ring = Ring::default();
@@ -456,9 +494,11 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 2),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
+        grown_ms: None,
         slice: None,
     }];
     let mut empty = Ring::default();
@@ -525,9 +565,11 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 500,
+        grown_ms: None,
         slice: None,
     }];
     let mut ring_lease = Ring {
@@ -568,9 +610,11 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
     let mut held = vec![Live {
         lease: asleep_lease,
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 9_500,
+        grown_ms: None,
         slice: None,
     }];
     let mut prev = sample_at(1_000, 0, 100_000);
@@ -700,9 +744,11 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
     let mut lease = Live {
         lease: Lease::fixture(ticket, 4),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 600,
+        grown_ms: None,
         slice: None,
     };
     to.before.insert(registration_key(&lease), 1_500_000);

@@ -28,7 +28,7 @@ pub(super) fn with(first: &[PathBuf]) -> String {
 /// `first`, then `search` tidied as a workload's `PATH` is.
 fn from(first: &[PathBuf], search: &OsStr) -> String {
     let root = std::env::temp_dir();
-    let tidied = crate::session::search_path::tidied(&root, search)
+    let tidied = fastgate_base::search_path::tidied(&root, search)
         .expect("the host PATH keeps a usable folder after tidying");
     let entries = first.iter().cloned().chain(std::env::split_paths(&tidied));
     std::env::join_paths(entries)

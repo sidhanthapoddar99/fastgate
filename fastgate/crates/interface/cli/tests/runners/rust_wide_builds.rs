@@ -3,6 +3,9 @@
 //! the test cases. The fixtures count the jobs that really ran, from build scripts that log their
 //! spans, not the job count a build was started with.
 
+#[cfg(target_os = "linux")]
+mod growth;
+
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
     FIXED_QUEUE, LIGHT_JOBS, RUN_MEMORY, Sample, fixture, guard_off, target, write,

@@ -1,10 +1,12 @@
-use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
-use fastgate_fake_systemd::{Answer, FakeSystemd, Rule, Value};
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+/// systemd has 20 s to make a target's slice, whatever the target's own limit is.
 #[test]
-fn guard_and_queue_manager_calls_receive_the_target_start_budget() {
+fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     if guard_off() {
         return;
     }
@@ -41,23 +43,24 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 
-    // The guard's first question, about the root slice, ends with the target's budget.
+    // A slice that systemd never makes ends the run, and a shorter limit does not end it sooner.
     config("4s");
-    let root = "/org/freedesktop/systemd1/unit/_2d_2eslice";
-    let silent = Rule::on("GetAll").and(move |call| call.path == root);
+    let target = |call: &Call| {
+        let unit = call.first.as_deref().unwrap_or_default();
+        let own = unit.rsplit('-').next().unwrap_or_default();
+        own.starts_with('t') && own.ends_with(".slice")
+    };
+    let silent = Rule::on("StartTransientUnit").and(target);
     let silent = silent.answer(Answer::Hang);
     let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
     let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
-    let reads = bus.calls_to("GetAll");
+    let asked = bus.calls_to("StartTransientUnit");
+    assert!(asked.iter().any(target), "the run asked for {asked:?}");
     assert!(
-        reads.iter().any(|call| call.path == root),
-        "the guard asked"
-    );
-    assert!(
-        (Duration::from_secs(2)..Duration::from_secs(16)).contains(&wall),
+        (Duration::from_secs(20)..Duration::from_secs(36)).contains(&wall),
         "{wall:?}"
     );
 }
@@ -82,16 +85,18 @@ timeout = "30s"
     let command = s.dir.path().join("command-probe");
     let [hidden, shown, gated] = [&first, &verified, &command].map(Clone::clone);
     let touch = |path: &std::path::Path| std::fs::write(path, "").expect("mark the probe");
-    let bus = FakeSystemd::start(vec![scope_reads().edit(move |_, scope| {
-        let owner = scope.text("Description").unwrap_or_default();
-        if owner.starts_with("fastgate ") && owner.ends_with("/0") {
+    // The launcher's scope has no invocation ID in the first answer, which asks for it twice.
+    let asked = AtomicU32::new(0);
+    let bus = FakeSystemd::start(vec![scope_reads().edit(move |call, scope| {
+        let unit = call.path.rsplit('/').next().unwrap_or_default();
+        if unit.starts_with('w') {
             touch(&gated);
-        } else if owner.starts_with("fast-gate launch ") && scope.invoked() {
-            if hidden.exists() {
-                touch(&shown);
-            } else {
+        } else if unit.starts_with('l') && scope.invoked() {
+            if asked.fetch_add(1, Ordering::Relaxed) < 2 {
                 touch(&hidden);
                 scope.set("InvocationID", &Value::Invocation(String::new()));
+            } else {
+                touch(&shown);
             }
         }
     })])
@@ -127,9 +132,10 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         "settlement renewed the budget: {wall:?}"
     );
     assert_eq!(
-        bus.calls_to("GetAll")
+        bus.calls_to("Get")
             .iter()
             .filter(|call| call.path.ends_with("_2escope"))
+            .filter(|call| call.property.as_deref() == Some("ControlGroupId"))
             .count(),
         1
     );
@@ -247,11 +253,16 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
         s.dir.path().join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
     ).expect("config");
-    let out = interrupt_when_ready(
+    let mut asked = None;
+    let out = interrupt_at_barrier(
         s.command().args(["run", "t", "--json"]).envs(fx.env()),
         &s.dir.path().join("ready"),
+        || asked = Some(Instant::now()),
     );
+    let took = asked.expect("the interrupt was sent").elapsed();
     assert_eq!(code(&out), 130, "{}", stdout(&out));
+    // The launcher kills a run that takes its whole grace, before it can report and clean up.
+    assert!(took < fastgate_queue::launch::GRACE, "{took:?}");
     let output: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON report");
     assert_eq!(output["ok"], false);
     assert!(

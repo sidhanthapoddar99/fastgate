@@ -2,6 +2,7 @@
 
 use crate::rule::{Answer, Call, Properties, Rule};
 use futures_core::Stream;
+use std::collections::HashMap;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -96,14 +97,20 @@ async fn serve(stream: UnixStream, client: Option<i32>, shared: &Shared) -> zbus
                 let reply = forward(real_bus(&mut real, shared).await?, &msg).await?;
                 match rule.and_then(|rule| rule.edit.as_ref()) {
                     Some(edit) if reply.message_type() == Type::MethodReturn => {
-                        let mut properties = Properties(reply.body().deserialize()?);
+                        let mut properties = match &call.property {
+                            Some(name) => {
+                                let value = reply.body().deserialize()?;
+                                Properties(HashMap::from([(name.clone(), value)]))
+                            }
+                            None => Properties(reply.body().deserialize()?),
+                        };
                         edit(&call, &mut properties);
-                        Message::method_return(&msg.header()).build(&(properties.0,))?
+                        properties_reply(&msg, &call, properties)?
                     }
                     _ => reply,
                 }
             }
-            canned => canned_reply(&msg, canned)?,
+            canned => canned_reply(&msg, &call, canned)?,
         };
         if let Some(hook) = rule.and_then(|rule| rule.after.as_ref()) {
             hook(&call);
@@ -120,18 +127,20 @@ async fn next(stream: &mut MessageStream) -> Option<zbus::Result<Message>> {
 fn read(msg: &Message, client: Option<i32>) -> zbus::Result<Call> {
     let header = msg.header();
     let text = |part: Option<String>| part.unwrap_or_default();
-    let (args, first) = match arguments(&msg.body())? {
+    let member = text(header.member().map(|m| m.to_string()));
+    let (args, [first, second]) = match arguments(&msg.body())? {
         Some(args) => {
-            let first = match args.0.fields().first() {
-                Some(Variant::Str(first)) => Some(first.to_string()),
+            let texts = [0, 1].map(|at| match args.0.fields().get(at) {
+                Some(Variant::Str(text)) => Some(text.to_string()),
                 _ => None,
-            };
-            (Variant::from(args.0).to_string(), first)
+            });
+            (Variant::from(args.0).to_string(), texts)
         }
-        None => ("()".to_owned(), None),
+        None => ("()".to_owned(), [None, None]),
     };
     Ok(Call {
-        member: text(header.member().map(|m| m.to_string())),
+        property: second.filter(|_| member == "Get"),
+        member,
         path: text(header.path().map(|p| p.to_string())),
         interface: text(header.interface().map(|i| i.to_string())),
         args,
@@ -208,7 +217,20 @@ async fn forward(real: &Connection, msg: &Message) -> zbus::Result<Message> {
     }
 }
 
-fn canned_reply(msg: &Message, answer: &Answer) -> zbus::Result<Message> {
+/// The value a `Get` call asked for, or all of them.
+fn properties_reply(msg: &Message, call: &Call, properties: Properties) -> zbus::Result<Message> {
+    let header = msg.header();
+    let Some(name) = &call.property else {
+        return Message::method_return(&header).build(&(properties.0,));
+    };
+    match properties.0.get(name) {
+        Some(value) => Message::method_return(&header).build(&(value,)),
+        None => Message::error(&header, "org.freedesktop.DBus.Error.UnknownProperty")
+            .build(&(format!("Unknown interface or property {name}."),)),
+    }
+}
+
+fn canned_reply(msg: &Message, call: &Call, answer: &Answer) -> zbus::Result<Message> {
     let header = msg.header();
     match answer {
         Answer::Empty => Message::method_return(&header).build(&()),
@@ -220,7 +242,7 @@ fn canned_reply(msg: &Message, answer: &Answer) -> zbus::Result<Message> {
             for (name, value) in values {
                 properties.set(name, value);
             }
-            Message::method_return(&header).build(&(properties.0,))
+            properties_reply(msg, call, properties)
         }
         Answer::Error { name, message } => {
             Message::error(&header, name.as_str()).build(&(message.as_str(),))

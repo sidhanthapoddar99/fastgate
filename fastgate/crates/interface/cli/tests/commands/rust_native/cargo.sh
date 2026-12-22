@@ -105,6 +105,7 @@ case "$1" in
     test -z "${RUSTC_WRAPPER+x}"
     test -n "$CARGO_TARGET_DIR"
     test "$CARGO_TARGET_DIR" != "$PWD/target"
+    mkdir -p "$CARGO_TARGET_DIR"
     if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
       cat -- "$CARGO_TARGET_DIR/previous.rmeta" >/dev/null
     fi
@@ -112,6 +113,17 @@ case "$1" in
     case " $* " in *' -- '*) exit 2 ;; esac
     if grep -q 'another-build-first' src/lib.rs; then
       printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
+    fi
+    if [ -n "${FG_FIXTURE_MEET:-}" ]; then
+      cores=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status 2>/dev/null || :)
+      printf '%s\n%s\n' "$CARGO_TARGET_DIR" "$cores" > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
+      wanted=$(sed -n 's|^// fixture-meets: ||p' src/lib.rs)
+      tries=0
+      while [ "$(ls "$FG_FIXTURE_MEET" | wc -l)" -lt "$wanted" ]; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 200 ]; then exit 3; fi
+        sleep 0.05
+      done
     fi
     # Before any failure, so a check can both fail and move its source.
     if grep -q 'change-during-check' src/lib.rs; then

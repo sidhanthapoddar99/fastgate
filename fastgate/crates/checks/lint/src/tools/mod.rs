@@ -215,9 +215,8 @@ pub(crate) fn skips_dependencies(tool: Tool, relative: Option<&Path>) -> bool {
 }
 
 /// Sets the variables the tool's process gets besides the thread limit.
-pub(crate) fn environment(command: &mut Command, tool: Tool, ctx: &Ctx<'_>) {
-    python::environment(command, tool, ctx);
-    js::environment(command, tool, ctx);
+pub(crate) fn environment(command: &mut Command, tool: Tool) {
+    python::environment(command, tool);
 }
 
 /// The variables removed from every tool's environment: the tools' own, and what a shell or systemd
@@ -243,12 +242,13 @@ pub(crate) fn pinned_configs(tool: Tool) -> Option<fn(&Unit) -> Box<Diagnostic>>
     (tool == Tool::Mypy).then_some(python::launch::config_changed)
 }
 
-/// Binds the roots the tool's interpreter imports from, beside its launch inputs.
+/// Binds the roots the tool's interpreter imports from, beside its launch inputs. `executable` is
+/// `None` for a tool that fastgate never opens.
 pub(crate) fn launch_roots(
     unit: &Unit,
     roots: &mut Roots,
     files: &BTreeSet<String>,
-    executable: &Path,
+    executable: Option<&Path>,
     cwd: &Path,
 ) -> io::Result<()> {
     if unit.tool == Tool::Mypy {

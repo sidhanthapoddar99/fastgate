@@ -178,7 +178,7 @@ env: DEBUG_INVOCATION unset
 ("TimeoutStopUSec", <uint64 10000000>),
 ("MemoryMax", <uint64 1073741824>)], @a(sa(sv)) [])
 
-== scope: memory cap, writes counted
+== scope: memory cap, a manager with io
 ("lcfr4n9gbf3t.scope", "fail", [("Description", <"fast-gate launch fixture+1.ack">),
 ("Slice", <"app-qqmj6r7pkubo.slice">),
 ("PIDs", <[uint32 4242]>),

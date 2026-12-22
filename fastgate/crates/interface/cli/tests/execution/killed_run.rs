@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod left;
+
 /// How long to wait for an end that must come. The child itself sleeps far longer than this.
 const ARRIVES: Duration = Duration::from_secs(30);
 

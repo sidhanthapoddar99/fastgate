@@ -8,6 +8,7 @@ mod capacity;
 mod charges;
 mod child;
 mod floor;
+pub use floor::{SETTLE_MOST_MS, expected};
 mod order;
 mod room;
 pub mod share;
@@ -29,7 +30,7 @@ pub fn build_memory_room(
 use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Ticket};
 use fastgate_base::RunId;
 use room::Room;
-pub use room::{beside, even_part, lent_width, live_width, outside_threads};
+pub use room::{beside, even_part, lent_width, live_growth, live_width, outside_threads};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -40,6 +41,9 @@ use walk::{Pass, Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// The memory it was promised while its limit is still the old one. It counts at once, and nobody
+    /// may use it before the limit is up.
+    pub promised: Option<u64>,
     /// A registered reduction of the CPU charge, independent of the original grant.
     pub remaining_threads: Option<u32>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
@@ -47,15 +51,22 @@ pub struct Live {
     pub cpu_threads: Option<f64>,
     /// How long ago it was granted.
     pub age_ms: u64,
+    /// How long ago it last took more threads, when it did.
+    pub grown_ms: Option<u64>,
     /// The cgroup folder of its slice, when it has one.
     pub slice: Option<PathBuf>,
 }
 
 impl Live {
-    /// Only a lease present for a whole window can lend idle CPU. Give
+    /// How long it has had the threads it has now.
+    pub fn had_ms(&self) -> u64 {
+        self.grown_ms.unwrap_or(u64::MAX).min(self.age_ms)
+    }
+
+    /// Only a lease that had its threads for a whole window can lend idle CPU. Give
     /// freshly launched work at least one second to start its workers.
     pub fn can_share_cpu(&self, window_ms: u64) -> bool {
-        self.age_ms >= window_ms.max(1_000) && self.charged_threads() > 0
+        self.had_ms() >= window_ms.max(1_000) && self.charged_threads() > 0
     }
 
     pub fn charged_threads(&self) -> u32 {
@@ -67,7 +78,8 @@ impl Live {
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
-        self.lease.grant.memory.max(
+        let held = self.lease.grant.memory.max(self.promised.unwrap_or(0));
+        held.max(
             self.memory_now
                 .unwrap_or(0)
                 .saturating_add(self.lease.ticket.ask.external_minimum()),
@@ -94,9 +106,25 @@ pub fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live>
 pub struct Waiter {
     pub ticket: Ticket,
     pub bounds: Vec<Bound>,
-    /// Whether its run waits for its turn when this plan does not start it. One that will not
-    /// wait takes the width it is offered, because a wait for a better width would end it.
-    pub waits: bool,
+    pub patience: Patience,
+}
+
+/// How long a waiter still waits for a better width than the one it is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patience {
+    /// It starts now or leaves, so it takes the width it is offered.
+    None,
+    /// The run that plans has waited this long for its floor in all, while the queue offered it
+    /// fewer threads. A wait for the first thread, or for a run that ends soon, is no part of it: on
+    /// a full machine that wait alone would use it up, and the run would start on the first thread
+    /// that comes free.
+    Since(u64),
+    /// Another process's run. Only its own process knows how long it was offered a thread, and
+    /// that process starts it once its patience ends. By the time it has been in the queue for as
+    /// long as that patience lasts, it may start at its next look, so from then on the runs behind
+    /// it leave it what it is offered. Otherwise one younger run after another could take that
+    /// first. It never keeps anything from a run ahead of it, so no two runs hold each other.
+    Its,
 }
 
 /// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
@@ -118,6 +146,14 @@ pub enum Reason {
     Threads {
         need: u32,
         free: u32,
+    },
+    /// It could start on the `free` threads, but keeps that width for as long as it runs. So it
+    /// waits a moment for `need` of them, then starts on what is free.
+    Narrow {
+        need: u32,
+        free: u32,
+        /// The longest it still waits for them.
+        within_ms: u64,
     },
     Memory {
         need: u64,
@@ -324,6 +360,7 @@ pub fn plan_with_child_rooms(
         planned: Vec::new(),
         ahead: None,
         passing: false,
+        starts_first: false,
         spent,
         claims: walk::claims(waiters).into(),
         child_rooms,
@@ -381,7 +418,8 @@ pub fn plan_with_child_rooms(
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
-        if matches!(verdict, Verdict::Granted { .. })
+        // One that may start before the runs behind it brings its reserve along, as a granted one.
+        if (matches!(verdict, Verdict::Granted { .. }) || std::mem::take(&mut walk.starts_first))
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
         {

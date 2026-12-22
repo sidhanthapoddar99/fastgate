@@ -13,7 +13,8 @@ use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named, invoke};
 use fastgate_workspace::check::{Tool, Unit};
-pub use folder::of_tests;
+pub(crate) use folder::is_own;
+pub use folder::{builds_in, of_tests};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -305,8 +306,8 @@ fn linked<'a>(
     driver::Linked::new(launch, &real, &folder, wrapped).map_err(none)
 }
 
-/// The folder that every Clippy unit of a workspace builds in: the one of the workspace's tests, or
-/// else one in fastgate's home.
+/// The folder that the Clippy units of a workspace build in: the one of the workspace's tests, or
+/// else one in fastgate's home. A unit for another system has its own below it.
 fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<String> {
     let shares = folder::marked(&unit.cwd(ctx.root));
     let folders = ctx.control.build_folders.filter(|_| shares);
@@ -322,7 +323,8 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<Str
             home_dir(unit, ctx, &format!("rust-checkout-{key}"))?
         }
     };
-    dir.to_str()
+    folder::own(&unit.args, dir)
+        .to_str()
         .map(str::to_owned)
         .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
 }

@@ -117,3 +117,33 @@ fn a_build_alone_and_a_group_build_each_compare_with_their_own_last_pass() {
         |rows: &[(String, String)]| rows.iter().map(|(_, sha)| sha.clone()).collect::<Vec<_>>();
     assert_eq!(hashes(&grouped), hashes(&again));
 }
+
+/// A check looks for no pass of the group's build, though one stands over these very files. The
+/// check's failure is over them too, so it ends that pass.
+#[test]
+fn a_red_check_ends_the_pass_of_the_group_build_it_did_not_look_up() {
+    let project = workspace();
+    let root = project.dir.path();
+    let test = "#[test]\nfn alpha() {\n    let _ = dep::extra();\n    \
+                assert!(!std::path::Path::new(\"FAIL\").exists());\n}\n";
+    let fail = root.join(".git/fail");
+    let test = test.replace("FAIL", fail.to_str().expect("a plain path"));
+    fs::write(root.join("alpha/src/lib.rs"), test).unwrap();
+    // The build folder decides which build a target takes, so the two passes have two keys.
+    let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    let config = config.replace("one-target = 'alone'", "one-target = 'auto'");
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    commit(root, "a test that can fail");
+    let (exit, first) = run_targets(&project, &[], &["alpha", "beta"], &[]);
+    assert_eq!(exit, 0, "{first}");
+    assert_eq!(target(&first, "alpha")["rust_build"], "group", "{first}");
+    let run = |args: &[&str]| run_targets(&project, args, &["alpha"], &[]);
+    crate::common::assert_reused(&run(&[]).1, &["alpha"]);
+    fs::write(&fail, "").unwrap();
+    let (exit, red) = run(&["--cache-shadow"]);
+    assert_eq!(exit, 1, "{red}");
+    fs::remove_file(&fail).unwrap();
+    let (exit, after) = run(&[]);
+    assert_eq!(exit, 0, "{after}");
+    assert!(target(&after, "alpha")["reused"].is_null(), "{after}");
+}

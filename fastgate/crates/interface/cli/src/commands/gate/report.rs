@@ -20,7 +20,7 @@ mod publish;
 mod timing;
 mod vulnerabilities;
 
-pub(super) use day_old::DayOld;
+pub(super) use day_old::{Again, DayOld};
 pub(super) use publish::Kept;
 
 #[cfg(test)]
@@ -127,8 +127,14 @@ pub(super) struct Report {
     /// What the gate answered from the passes of targets that always run.
     #[serde(skip)]
     pub(super) day_old: Option<DayOld>,
+    /// Which targets that always run ran although a pass would answer for them.
+    #[serde(skip)]
+    pub(super) again: Option<Again>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// What the verdict line says of a Rust other than the pinned one.
+    #[serde(skip)]
+    pub(super) other_rust: Vec<String>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -362,7 +368,9 @@ impl Report {
             kept: None,
             packages: None,
             day_old: None,
+            again: None,
             judged: None,
+            other_rust: Vec::new(),
             show_insights: false,
             measured_insight_work: false,
         }

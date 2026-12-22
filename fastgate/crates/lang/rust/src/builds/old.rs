@@ -15,6 +15,7 @@ mod versions;
 
 use super::lane::{self, Lanes};
 use super::{cargo_config, native_settings, workspace};
+use crate::clippy;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_base::ignored::CARGO_LOCKS;
 use fastgate_base::time::{millis, now_ms};
@@ -198,20 +199,16 @@ impl Folder {
         cleaned
     }
 
-    /// The folders of the profiles that Cargo built here, when this is a folder of Cargo's.
+    /// The folders of the profiles that Cargo built here, and in each folder below that a Clippy
+    /// unit for another system has for itself.
     fn profiles(&self) -> Vec<PathBuf> {
-        if !removable(&self.build) || !of_cargo(&self.build) {
+        if !removable(&self.build) {
             return Vec::new();
         }
-        let is_profile = |dir: &PathBuf| {
-            versions::is_folder(&dir.join(versions::INCREMENTAL)) && !locks(dir).is_empty()
-        };
-        // A build for another system has its profiles one folder deeper.
-        let first = versions::folders(&self.build);
-        let second = first.iter().flat_map(|dir| versions::folders(dir));
-        let mut all: Vec<PathBuf> = second.chain(first.iter().cloned()).collect();
-        all.retain(is_profile);
-        all
+        let mut builds = versions::folders(&self.build);
+        builds.retain(|dir| clippy::is_own(dir));
+        builds.push(self.build.clone());
+        builds.iter().flat_map(|build| profiles(build)).collect()
     }
 
     /// Makes the folder for what is moved aside. No when something else has its name.
@@ -282,6 +279,23 @@ impl Folder {
     fn owner(&self, owners: &BTreeMap<PathBuf, String>, version: &Path) -> Option<String> {
         owners.get(version.strip_prefix(&self.build).ok()?).cloned()
     }
+}
+
+/// The folders of the profiles that Cargo built in `build`, when this is a folder of Cargo's.
+fn profiles(build: &Path) -> Vec<PathBuf> {
+    if !of_cargo(build) {
+        return Vec::new();
+    }
+    let is_profile = |dir: &PathBuf| {
+        versions::is_folder(&dir.join(versions::INCREMENTAL)) && !locks(dir).is_empty()
+    };
+    let mut first = versions::folders(build);
+    first.retain(|dir| !clippy::is_own(dir));
+    // A build for another system has its profiles one folder deeper.
+    let second = first.iter().flat_map(|dir| versions::folders(dir));
+    let mut all: Vec<PathBuf> = second.chain(first.iter().cloned()).collect();
+    all.retain(is_profile);
+    all
 }
 
 /// Holds the profile's folder as a build does, or says that a build has it. The caller saw a lock

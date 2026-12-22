@@ -83,7 +83,11 @@ fn failure(method: &str, error: &CallError) -> String {
 
 /// Only a live runner has kept the original pin since activation. A recovered claim
 /// uses the manager's invocation check for Kill as well as Stop.
-pub(super) fn stop_runner(object: &str, pin: &OwnedFd, deadline: Instant) -> Result<(), String> {
+pub(super) fn stop_runner(
+    object: &str,
+    pin: &OwnedFd,
+    deadline: Instant,
+) -> Result<(), RetirementError> {
     stop_runner_with(object, pin, deadline, request_kill, request_stop)
 }
 
@@ -112,7 +116,7 @@ fn stop_runner_with(
     deadline: Instant,
     fallback: impl FnOnce(&str, Instant) -> KillAttempt,
     mut stop: impl FnMut(&str, Instant) -> Result<(), RetirementError>,
-) -> Result<(), String> {
+) -> Result<(), RetirementError> {
     // Leave most of the budget for a manager Kill and Stop if the kernel write stalls.
     let now = Instant::now();
     let cutoff = now + deadline.saturating_duration_since(now) / 4;
@@ -121,21 +125,23 @@ fn stop_runner_with(
         Ok(PinKill::Sent) => retry_stop(deadline, &|| false, |end| stop(object, end)),
         Err(_) => retire_object_with(object, deadline, &|| false, fallback, stop).map(|_| ()),
     }
-    .map_err(|error| error.to_string())
 }
 
-pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
-    let group = group.try_clone().map_err(|e| e.to_string())?;
-    let gone = crate::isolation::systemd::cgroup::within(deadline, move || {
-        crate::isolation::systemd::cgroup::unlinked(&group)
-    })
-    .map_err(|e| format!("could not check the runner cgroup: {e}"))?;
+pub(super) fn stop_object(
+    object: &str,
+    group: &OwnedFd,
+    deadline: Instant,
+) -> Result<(), RetirementError> {
+    let unread = |e: std::io::Error| {
+        let why = format!("could not check the runner cgroup: {e}");
+        RetirementError::new(RetirementStage::UnlinkRead, why)
+    };
+    let group = group.try_clone().map_err(unread)?;
+    let gone = cgroup::within(deadline, move || cgroup::unlinked(&group)).map_err(unread)?;
     if gone {
         return Ok(());
     }
-    retire_object_with(object, deadline, &|| false, request_kill, request_stop)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    retire_object_with(object, deadline, &|| false, request_kill, request_stop).map(|_| ())
 }
 
 /// Kill and stop one invocation. The caller must still verify retirement through its original pin.

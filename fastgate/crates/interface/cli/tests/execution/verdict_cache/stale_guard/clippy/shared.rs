@@ -30,16 +30,16 @@ const ALL: [(&str, &str); 7] = [
     ("mathlib/src/lib.rs", "dead_code"),
 ];
 
-const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
+pub(super) const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
 const COMMAND: &str =
     "[target.unit]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
-const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
-const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
+pub(super) const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
+pub(super) const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
 
 /// A workspace with a proc macro, a crate with a build script and a feature, a crate that uses both
 /// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
 /// `units` holds the arguments of each Clippy unit.
-fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
+pub(super) fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
     workspace_in(".", clean, rust, units)
 }
 
@@ -149,7 +149,7 @@ fn files(dir: &Path, name: &str, end: &str) -> Vec<PathBuf> {
 }
 
 /// How many times Clippy checked the crate outside the workspace, in the checkout and in the home.
-fn outside_checked(sample: &Sample) -> (usize, usize) {
+pub(super) fn outside_checked(sample: &Sample) -> (usize, usize) {
     let count = |dir: &Path| {
         let all = files(dir, "liboutside-", ".rmeta");
         let names: BTreeSet<_> = all.iter().filter_map(|path| path.file_name()).collect();
@@ -212,6 +212,33 @@ fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
             tests();
         }
         assert_eq!(outside_checked(&sample), (1, 0));
+    }
+}
+
+/// Cargo lets one build at a time into a folder, so a unit that names its system has one for itself,
+/// inside the folder of the tests.
+#[test]
+fn a_unit_for_a_named_system_builds_beside_the_others_and_misses_nothing() {
+    let host = super::host_triple(&clippy_workspace("", ""));
+    let named = format!("'--target={host}'");
+    for (clean, units) in [(false, &["", &named][..]), (true, &[&named])] {
+        let sample = workspace(clean, RUST, units);
+        let root = sample.dir.path();
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, i32::from(!clean), "{doc}");
+        for unit in doc["units"].as_array().unwrap() {
+            let wanted = if clean { BTreeSet::new() } else { ALL.into() };
+            assert_eq!(found(unit), wanted, "{doc}");
+        }
+        assert_eq!(outside_checked(&sample), (units.len(), 0));
+        assert!(root.join(format!("target/for-{host}/{host}")).is_dir());
+        assert!(!root.join("target").join(&host).exists());
+        // An unchanged tree answers from its pass, so the folder counts as no input.
+        if clean {
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 0, "{doc}");
+            assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+        }
     }
 }
 

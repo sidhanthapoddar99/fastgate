@@ -2,7 +2,7 @@
 //! the project, its pin first and then `PATH`, and tsc otherwise, with a line that says why. A
 //! setup that neither can check right stops the unit.
 
-use crate::run::launch::program;
+use crate::run::launch::{program, told};
 use crate::tools::chains;
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
     if let Some(why) = refused_setup(&setup, &cwd, root) {
         return Choice::Tsc(Some(why));
     }
-    let (bun, version) = match found(&cwd) {
+    let (bun, version) = match found(root, &cwd) {
         Ok(found) => found,
         Err(why) => {
             return Choice::Tsc(Some(format!(
@@ -98,7 +98,8 @@ pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
         )));
     }
     let mut notes = Vec::new();
-    if let (Some(project), Some(bun)) = (installed_typescript(&cwd, root), bun_typescript(&bun))
+    if let (Some(project), Some(bun)) =
+        (installed_typescript(&cwd, root), bun_typescript(root, &bun))
         && minor(&project) != minor(&bun)
     {
         notes.push(format!(
@@ -341,10 +342,15 @@ static ANSWERS: Mutex<BTreeMap<Question, Result<String, String>>> = Mutex::new(B
 /// A question to Bun: its first word, the program and the folder it runs in.
 type Question = (&'static str, PathBuf, PathBuf);
 
-/// What `bun` prints for `words` in `dir`, trimmed, once per run. With no `dir`, it runs in a
+/// What `bun` prints for `words` in `dir`, trimmed, once per run, with the search path that the
+/// tools of the project at `root` get. With no `dir`, it runs in a
 /// private empty folder, so no project file or config is read. A Bun that does not answer within
 /// [`PATIENCE`] is stopped.
-fn ask(bun: &Path, dir: Option<&Path>, words: &'static [&'static str]) -> Result<String, String> {
+fn ask(
+    (root, bun): (&Path, &Path),
+    dir: Option<&Path>,
+    words: &'static [&'static str],
+) -> Result<String, String> {
     let key = (
         words[0],
         bun.to_path_buf(),
@@ -354,10 +360,10 @@ fn ask(bun: &Path, dir: Option<&Path>, words: &'static [&'static str]) -> Result
         return answer;
     }
     let answer = match dir {
-        Some(dir) => asked(bun, dir, words),
+        Some(dir) => asked((root, bun), dir, words),
         None => super::bun_state::Throwaway::new()
             .map_err(|why| format!("could not make an empty folder: {why}"))
-            .and_then(|empty| asked(bun, empty.path(), words)),
+            .and_then(|empty| asked((root, bun), empty.path(), words)),
     };
     if let Ok(mut map) = ANSWERS.lock() {
         map.insert(key, answer.clone());
@@ -365,16 +371,17 @@ fn ask(bun: &Path, dir: Option<&Path>, words: &'static [&'static str]) -> Result
     answer
 }
 
-fn asked(bun: &Path, dir: &Path, words: &[&str]) -> Result<String, String> {
+fn asked((root, bun): (&Path, &Path), dir: &Path, words: &[&str]) -> Result<String, String> {
     use fastgate_exec::process::capture::Failed;
     let bun = bun.to_str().ok_or("Bun's path is not UTF-8")?;
     let argv: Vec<String> = std::iter::once(bun)
         .chain(words.iter().copied())
         .map(str::to_owned)
         .collect();
-    let command =
-        crate::process::command(&argv, dir, |_| {}).map_err(|_| "Bun did not start".to_owned())?;
-    let out = crate::process::run(&command, 1, PATIENCE, crate::run::Control::default()).map_err(
+    let search = fastgate_base::search_path::own(root).map_err(str::to_owned)?;
+    let command = crate::process::command(&argv, (search.as_deref(), dir), |_| {})
+        .map_err(|_| "Bun did not start".to_owned())?;
+    let out = crate::process::run(&command, PATIENCE, crate::run::Control::default()).map_err(
         |failed| match failed {
             Failed::Timeout(_) => format!(
                 "Bun printed no version within {} seconds",
@@ -393,15 +400,15 @@ fn asked(bun: &Path, dir: &Path, words: &[&str]) -> Result<String, String> {
 
 /// The `bun` on `PATH` and the version it prints, asked in the unit's folder so that a shim follows
 /// the project's pin.
-fn found(cwd: &Path) -> Result<(PathBuf, String), String> {
-    let bun = program(cwd, "bun", true).map_err(|_| "no Bun on PATH")?;
-    let version = ask(&bun, Some(cwd), &["--version"])?;
+fn found(root: &Path, cwd: &Path) -> Result<(PathBuf, String), String> {
+    let bun = program((root, cwd), "bun", true).map_err(|why| told(&why, "no Bun on PATH"))?;
+    let version = ask((root, &bun), Some(cwd), &["--version"])?;
     Ok((bun, version))
 }
 
 /// The TypeScript version Bun follows, asked in an empty folder, so no project file is read.
-fn bun_typescript(bun: &Path) -> Option<String> {
-    ask(bun, None, &["-p", "process.versions.typescript"]).ok()
+fn bun_typescript(root: &Path, bun: &Path) -> Option<String> {
+    ask((root, bun), None, &["-p", "process.versions.typescript"]).ok()
 }
 
 /// The version of the `typescript` package the project installs.

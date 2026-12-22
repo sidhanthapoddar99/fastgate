@@ -51,7 +51,7 @@ impl Run<'_> {
     ) -> Option<&'static str> {
         let stored = pending.sampled.as_ref()?;
         if target.status == TargetStatus::NotRun {
-            return Some("the check of the stored pass could not run, so that pass stays");
+            return Some("the check of the stored pass could not end, so no pass is stored");
         }
         let held = pass.is_some_and(|now| {
             now.counts.passed == stored.counts.passed

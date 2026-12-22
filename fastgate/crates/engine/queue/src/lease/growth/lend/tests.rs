@@ -37,6 +37,15 @@ impl Lone {
         Self::with(ticket("lone", (1, 64), 1))
     }
 
+    /// One that borrowed and then went down to half of the usual budget for another run.
+    fn half() -> Self {
+        let lone = Self::new();
+        assert_eq!(lone.adjust(12, 12), 16);
+        let _waits = lone.waits(&ticket("second", (1, 64), 2));
+        assert_eq!(lone.adjust(16, 6), 6);
+        lone
+    }
+
     fn with(ticket: Ticket) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let store = Store::at(dir.path()).expect("a store");
@@ -296,7 +305,7 @@ fn a_run_that_went_below_its_grant_no_longer_says_what_its_threads_use() {
 #[test]
 fn the_usual_growth_takes_nothing_of_the_reserve() {
     let lone = Lone::new();
-    assert_eq!(lone.events.grow(&lone.lease, 12, 64).unwrap(), 12);
+    assert_eq!(lone.events.grow(&lone.lease, 12, 64), 12);
     assert_eq!(lone.adjust(12, 12), 16);
 }
 
@@ -313,4 +322,54 @@ fn a_loan_stays_within_the_memory_the_run_has() {
     let lone = Lone::with(own);
     assert_eq!(lone.adjust(12, 12), 14);
     assert!(lone.store.scan().unwrap().damaged.is_empty());
+}
+
+/// A run that waits for a lock takes no thread meanwhile, so it keeps nobody narrow. The next one at
+/// the lock finds its floor free, a quarter of the budget.
+#[test]
+fn a_waiter_at_a_lock_does_not_keep_a_run_down_that_gave_way() {
+    let lone = Lone::half();
+    let at_the_lock = |run: &str, seq| {
+        let mut ticket = ticket(run, (1, 64), seq);
+        ticket.who.project = "other".into();
+        let locks = &mut ticket.ask.locks;
+        locks.insert("db".into(), model::LockMode::Exclusive);
+        ticket
+    };
+    let _holds = lone.runs(at_the_lock("holds", 3), 2);
+    let _waits = lone.waits(&at_the_lock("waits", 4));
+    assert_eq!(lone.adjust(6, 6), 6, "it is down");
+    assert!(!lone.events.borrows());
+    assert_eq!(lone.adjust(6, 6), 7, "two are held and three kept");
+}
+
+/// The threads a run takes again after it gave them back were idle until now only because nobody
+/// had them.
+#[test]
+fn threads_a_run_takes_again_count_as_used_before_it_could_use_them() {
+    let lone = Lone::half();
+    let _other = lone.runs(ticket("other", (1, 64), 3), 1);
+    lone.adjust(6, 6);
+    assert_eq!(lone.adjust(6, 6), 11);
+    let scan = lone.store.scan().expect("a scan");
+    let own = scan.registered(&lone.lease.registration());
+    assert!(!own.expect("the run").can_share_cpu(0));
+}
+
+/// Another program took cores, so the run that is alone again stays below the threads its work still
+/// holds. It has to come down from them before it counts as a run that never borrowed.
+#[test]
+fn a_run_that_holds_more_than_its_width_still_borrows() {
+    let mut lone = Lone::new();
+    assert_eq!(lone.adjust(12, 12), 16);
+    let waits = lone.waits(&ticket("second", (1, 64), 2));
+    assert_eq!(lone.adjust(16, 11), 6);
+    drop(waits);
+    let mut busy = Machine::fixed(16, 64 * GIB, 64 * GIB);
+    busy.busy_threads = 24.0;
+    lone.events.queue.probe = Probe::Fixed(busy);
+    let width = lone.adjust(6, 11);
+    assert!(width < 11, "{width}");
+    assert_eq!(lone.charged(), 11);
+    assert!(lone.events.borrows());
 }

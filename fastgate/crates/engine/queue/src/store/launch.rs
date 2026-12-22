@@ -84,14 +84,22 @@ pub struct LaunchRecord {
     /// Width published under admission, without replacing the locked original lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expanded_threads: Option<u32>,
+    /// The memory the run has now, written once the kernel's limit is up. A reader that does not know
+    /// it charges the original grant, or what the run uses when that is more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) expanded_memory: Option<u64>,
+    /// The memory the run is charged for before its limit goes up, and for as long as nobody knows
+    /// whether it did. It is nothing the run or a command inside it may use yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) promised_memory: Option<u64>,
     /// The coordinator has permanently released the rest of its CPU grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remaining_threads: Option<u32>,
     /// The run went below its grant for another run, so its memory says little about its grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) gave_way: bool,
-    /// The run had more threads than its grant at some time. A run that is stopped gives them back as
-    /// its last targets end, so its width at the end does not say this.
+    /// The run had more threads than its grant at some time, on a machine that lends. A run that is
+    /// stopped gives them back as its last targets end, so its width at the end does not say this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) borrowed: bool,
     /// Part of the original charge reserved for services outside the run's cgroup.
@@ -127,6 +135,8 @@ impl LaunchRecord {
             unit: None,
             reservation: None,
             expanded_threads: None,
+            expanded_memory: None,
+            promised_memory: None,
             remaining_threads: None,
             gave_way: false,
             borrowed: false,
@@ -161,6 +171,8 @@ impl LaunchRecord {
             unit,
             reservation: _,
             expanded_threads: _,
+            expanded_memory: _,
+            promised_memory: _,
             remaining_threads: _,
             gave_way: _,
             borrowed: _,
@@ -182,6 +194,8 @@ impl LaunchRecord {
             unit,
             reservation: None,
             expanded_threads: None,
+            expanded_memory: None,
+            promised_memory: None,
             remaining_threads: None,
             gave_way: false,
             borrowed: false,

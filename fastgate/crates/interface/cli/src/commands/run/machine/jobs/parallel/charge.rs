@@ -1,7 +1,8 @@
 //! Reconsider CPU funding when a peer releases work or a worker settles.
 
 use super::{Batch, Driver, Failure, State, WorkerEvent, mpsc};
-use fastgate_queue::lease::{CapacityEvents, Use};
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
+use std::time::Instant;
 
 pub(super) struct Charge {
     events: Option<CapacityEvents>,
@@ -10,6 +11,8 @@ pub(super) struct Charge {
     settled: Option<(usize, bool)>,
     /// The threads the run still held at the last look, while they are more than its width.
     over: Option<u32>,
+    /// When it last looked for more threads.
+    looked: Instant,
 }
 
 impl Charge {
@@ -19,9 +22,13 @@ impl Charge {
         send: mpsc::Sender<WorkerEvent>,
     ) -> Self {
         let events = if owns_grant(driver) && driver.parallel_for(batch) {
-            driver.lease.capacity_events(driver.limits, move || {
-                let _ = send.send(WorkerEvent::Capacity);
-            })
+            // A gate's memory is planned once, for all of its rungs.
+            let more_memory = !is_gate(driver);
+            driver
+                .lease
+                .capacity_events(driver.limits, more_memory, move || {
+                    let _ = send.send(WorkerEvent::Capacity);
+                })
         } else {
             None
         };
@@ -29,6 +36,7 @@ impl Charge {
             events,
             settled: None,
             over: None,
+            looked: Instant::now(),
         }
     }
 
@@ -37,7 +45,8 @@ impl Charge {
         driver: &Driver<'_, '_>,
         batch: &mut Batch,
     ) -> Result<(), Failure> {
-        let released = std::mem::take(&mut batch.capacity_changed);
+        let due = self.events.is_some() && self.looked.elapsed() >= LOOKS_AGAIN;
+        let released = std::mem::take(&mut batch.capacity_changed) || due;
         let settled = (batch.results.len(), batch.preparing.is_some());
         let changed = released || self.settled != Some(settled);
         if !owns_grant(driver) || !changed && self.over.is_none() {
@@ -51,7 +60,8 @@ impl Charge {
         let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
         // What a run borrowed goes back when others come, so it must go on listening for them. The
         // rungs after a gate's tests use its grant, so a gate gives none of it back for good.
-        let borrowed = lends && batch.width > driver.lease.threads();
+        let borrowed = self.events.as_ref().is_some_and(CapacityEvents::borrows)
+            && batch.width > driver.lease.threads();
         if needed < batch.width && !is_gate(driver) && !borrowed {
             driver.lease.narrow(needed)?;
             self.events = None;
@@ -60,8 +70,10 @@ impl Charge {
         } else if lends {
             self.borrow_or_return(driver, batch, needed, released)?;
         } else if released && let Some(events) = &self.events {
-            batch.width = events.grow(driver.lease, batch.width, needed)?;
-            batch.peak_width = batch.peak_width.max(batch.width);
+            self.looked = Instant::now();
+            let before = driver.lease.runner_memory();
+            batch.width = events.grow(driver.lease, batch.width, needed);
+            widened(driver, batch, before)?;
             if batch.width >= events.ceiling() {
                 self.events = None;
             }
@@ -100,6 +112,8 @@ impl Charge {
         let mut held = batch.in_use(None)?;
         let width = batch.width;
         if released || self.over.is_none_or(|last| held < last) {
+            self.looked = Instant::now();
+            let before = driver.lease.runner_memory();
             batch.width = events.adjust(driver.lease, Use { width, wanted }, |next| {
                 if next < width {
                     batch.spare.recall();
@@ -107,7 +121,7 @@ impl Charge {
                 held = batch.in_use(Some(next))?;
                 Ok::<_, Failure>(held)
             })?;
-            batch.peak_width = batch.peak_width.max(batch.width);
+            widened(driver, batch, before)?;
         }
         self.over = (held > batch.width).then_some(held);
         Ok(())
@@ -128,6 +142,17 @@ impl Charge {
             .adjust(driver.lease, now, |next| batch.in_use(Some(next)))
             .map(drop)
     }
+}
+
+/// The run's work may use its new width, and what the run got more than `before` of memory.
+fn widened(driver: &Driver<'_, '_>, batch: &mut Batch, before: u64) -> Result<(), Failure> {
+    let more = driver.lease.runner_memory().saturating_sub(before);
+    if let Some(allowance) = batch.allowance.as_mut().filter(|_| more > 0) {
+        *allowance = allowance.raised(more, batch.width);
+        batch.suites.raise(*allowance).map_err(super::fault)?;
+    }
+    batch.peak_width = batch.peak_width.max(batch.width);
+    Ok(())
 }
 
 fn is_gate(driver: &Driver<'_, '_>) -> bool {

@@ -48,7 +48,10 @@ mod services;
 pub use services::KeptService;
 
 pub use board::Board;
+#[cfg(test)]
+pub(crate) use cpu::fake as fake_cpu;
 pub use cpu::{CpuWindow, note_start};
+pub(crate) use cpu::{SHORT_WINDOW, wait_for_window};
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};
@@ -100,6 +103,8 @@ pub struct Store {
     /// The account's own queue, which every run of this user shares, and not one a test made in a
     /// folder of its own.
     account: bool,
+    /// The home whose runs this process admits, when its path is text.
+    home: Option<String>,
 }
 
 impl Store {
@@ -111,7 +116,12 @@ impl Store {
         }
         let mut store = Self::split(&live, &home.path(Area::Queue))?;
         store.account = private_runtime().is_none();
+        store.home = home.root().to_str().map(str::to_owned);
         Ok(store)
+    }
+
+    pub(crate) fn home(&self) -> Option<&str> {
+        self.home.as_deref()
     }
 
     /// A test build selected an isolated queue explicitly.
@@ -155,6 +165,7 @@ impl Store {
             root,
             kept: kept.join(KEPT_GENERATION),
             account: false,
+            home: None,
         }))
     }
 
@@ -179,6 +190,7 @@ impl Store {
             kept: root.to_path_buf(),
             kept_pin: None,
             account,
+            home: None,
         })
     }
 
@@ -211,6 +223,7 @@ impl Store {
             root,
             kept,
             account: false,
+            home: None,
         })
     }
 

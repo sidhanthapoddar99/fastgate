@@ -106,9 +106,16 @@ pub(crate) mod systemd {
                 &self,
                 _: &str,
                 _: Option<u64>,
-                _: bool,
                 _: Instant,
             ) -> Result<(), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn raise_memory(&self, _: u64, _: Instant) -> Result<bool, String> {
+                match self.never {}
+            }
+
+            pub(crate) fn is_limited_to(&self, _: u64) -> bool {
                 match self.never {}
             }
 

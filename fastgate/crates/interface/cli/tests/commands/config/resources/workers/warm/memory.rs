@@ -42,7 +42,7 @@ fn sized(memory: &str, value: &str, check: impl FnOnce(&Project, &Path, &[(&str,
         common::write(dir, ".fastgate/resources/scripts/sized.sh", SCRIPT);
         common::write(dir, "client.sh", "true\n");
         common::commit(dir, "a sized service");
-        machine_default(p, "96MiB");
+        container_memory(p, "96MiB");
         check(p, root, env);
     });
 }
@@ -55,13 +55,6 @@ fn resize(p: &Project, from: &str, to: &str) {
     common::commit(p.dir.path(), "another size");
 }
 
-fn machine_default(p: &Project, size: &str) {
-    let home = p.home.path().join(".fastgate");
-    fs::create_dir_all(&home).unwrap();
-    let text = format!("[resources]\ncontainer-memory='{size}'\n");
-    fs::write(home.join("fastgate.toml"), text).unwrap();
-}
-
 #[test]
 fn every_command_learns_the_memory_and_a_new_size_starts_a_new_service() {
     sized("memory: 64MiB\n", "{memory}", |p, root, env| {
@@ -71,7 +64,7 @@ fn every_command_learns_the_memory_and_a_new_size_starts_a_new_service() {
         let charged = kept["resources"][0]["memory"].as_u64();
         assert_eq!(charged, Some(64 << 20), "{kept:#}");
         // The machine's default charge is not this resource's.
-        machine_default(p, "128MiB");
+        container_memory(p, "128MiB");
         common::assert_reused(&p.json(&["run", "a", "--json"], env).0, &["a"]);
         resize(p, "64MiB", "65MiB");
         let (doc, out) = p.json(&["run", "a", "--json"], env);
@@ -93,7 +86,7 @@ fn without_the_key_no_command_learns_a_size() {
     sized("", "own", |p, root, env| {
         run(p, &["run", "a", "--json"], env);
         assert_eq!(entries(root, "prepare").len(), 1);
-        machine_default(p, "128MiB");
+        container_memory(p, "128MiB");
         run(p, &["run", "a", "--json"], env);
         assert_eq!(
             entries(root, "prepare").len(),

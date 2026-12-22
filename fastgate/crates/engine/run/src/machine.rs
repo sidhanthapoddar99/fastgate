@@ -76,6 +76,15 @@ impl Allowance {
         self.most.map_or(each, |most| each.min(most))
     }
 
+    /// The same after the run got `more` bytes for `width` threads in all. A process that counted
+    /// for no more than its thread's part still does.
+    pub fn raised(self, more: u64, width: u32) -> Self {
+        let memory = self.memory.saturating_add(more);
+        let part = memory / u64::from(width.max(1));
+        let most = self.most.map(|_| part);
+        Self { memory, most }
+    }
+
     /// How many processes of `each` bytes run at once on `width` threads.
     pub fn width(&self, width: u32, each: u64) -> u32 {
         let fit = self.memory / self.charge(each).max(1);

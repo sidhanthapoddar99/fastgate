@@ -7,10 +7,13 @@ use crate::commands::run::{cap_clear, refusal};
 use fastgate_base::RunId;
 use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::search_path;
 use fastgate_cache::declared::Opens;
 use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::lint::TOOL_MISSING;
 use fastgate_diag::findings::{Status, UnitResult};
-use fastgate_lint::run::{Basis, basis};
+use fastgate_lint::inputs::snapshot::Snapshot;
+use fastgate_lint::run::{Basis, Unseen, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
 use fastgate_queue::launch::OWN_TMPDIR;
@@ -48,6 +51,8 @@ pub(super) struct Ground<'a> {
     checks: BTreeMap<String, Check>,
     /// Those of `checks` that are a build, whose passes need what the build says it read.
     builds: BTreeSet<String>,
+    /// The checks that keep no pass, because fastgate never opens a program they start.
+    unseen: BTreeMap<String, Unseen>,
     environment: BTreeMap<String, String>,
     languages: Languages<'a>,
     dir: Folder,
@@ -111,6 +116,22 @@ pub(in crate::commands::native_check) fn stand(
     })
 }
 
+impl Answers<'_> {
+    /// Remembers that the checks `names` start now, so a stored pass that one of them was drawn to
+    /// check answers no more, whatever becomes of this command.
+    pub(super) fn start<'n>(&mut self, names: impl Iterator<Item = &'n str>) {
+        for name in names {
+            self.verdicts.mark(name, verdict_cache::Mark::Start);
+        }
+    }
+
+    /// Remembers that the checks `red` did not end clean, and gives those that nobody looked up.
+    pub(super) fn failed<'n>(&self, red: &BTreeSet<&'n str>) -> BTreeSet<&'n str> {
+        let unknown = red.iter().filter(|name| !self.verdicts.mark_red(name));
+        unknown.copied().collect()
+    }
+}
+
 impl<'a> Ground<'a> {
     /// `None` when no check of `jobs` may keep a pass, or when nothing can be looked up.
     pub(super) fn of(
@@ -122,10 +143,12 @@ impl<'a> Ground<'a> {
     ) -> Option<Self> {
         match loaded.config.reuse {
             Reuse::Nothing => None,
-            _ => Self::over(loaded, jobs, observed, scope, repo),
+            _ => Self::over(loaded, jobs, observed, scope, repo)
+                .filter(|ground| !(ground.checks.is_empty() && ground.unseen.is_empty())),
         }
     }
 
+    /// The ground of those of `jobs` that something can key, which may be none.
     fn over(
         loaded: &Loaded,
         jobs: &[Job<'_>],
@@ -134,11 +157,14 @@ impl<'a> Ground<'a> {
         repo: &Repo,
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let environment = environment(&loaded.root, scope.lease.is_some());
+        let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
             builds: BTreeSet::new(),
-            environment: environment(scope.lease.is_some())?,
+            unseen: BTreeMap::new(),
+            environment: environment.unwrap_or_default(),
             languages: Languages::new(),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
                 .ok()?,
@@ -150,81 +176,132 @@ impl<'a> Ground<'a> {
             exclude: repo.common_dir().ok()?.join("info/exclude"),
             repo: repo.clone(),
         };
-        for job in jobs.iter().filter(|job| matches!(job.scope, Scope::Full)) {
-            ground.add(job, observed);
+        let whole = |job: &&Job<'_>| matches!(job.scope, Scope::Full);
+        for job in jobs.iter().filter(whole) {
+            if let Some(basis) = ground.basis(job, observed).filter(|_| keyable) {
+                ground.add(job, observed, basis);
+            }
         }
-        (!ground.checks.is_empty()).then_some(ground)
+        Some(ground)
     }
 
-    /// Deletes the pass of each check in `failed` that failed although nobody looked for its pass. The
-    /// next command would be answered from it. A clean run opens nothing.
+    /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
+    /// now. The next command would be answered from it. A check that reads a file written after
+    /// `since`, when the checks began, loses every pass, and so does one that nothing can key any
+    /// more. A clean run opens nothing.
     pub(super) fn failed(
         loaded: &Loaded,
         jobs: &[Job<'_>],
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        failed: &BTreeSet<&str>,
+        (failed, since): (&BTreeSet<&str>, SystemTime),
     ) {
-        let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
-        units.retain(|unit| failed.contains(unit.name.as_str()));
-        // A unit that keeps state has a pass checked with it and one checked without, and the
-        // failure may come from either.
-        for incremental in [false, true] {
-            units.retain(|unit| !incremental || unit.tool.keeps_state());
-            if units.is_empty() {
-                return;
-            }
-            for unit in &mut units {
-                unit.incremental = incremental;
-            }
-            let jobs = units.iter().map(|unit| Job {
-                unit,
-                scope: Scope::Full,
-                limit: DEFAULT_TIMEOUT,
-            });
-            let ground = Self::over(loaded, &jobs.collect::<Vec<_>>(), observed, scope, repo);
-            let Some(ground) = ground else { continue };
-            if let Some(verdicts) = ground.verdicts() {
-                let names = ground.checks.keys().cloned();
-                let asked = names.map(|name| (name, ground.environment.clone(), Vec::new()));
-                verdicts.failed(asked.collect());
+        let units = jobs.iter().map(|job| job.unit);
+        let units = units.filter(|unit| failed.contains(unit.name.as_str()));
+        let units = units.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
+        let whole = units.map(|unit| Job {
+            unit,
+            scope: Scope::Full,
+            limit: DEFAULT_TIMEOUT,
+        });
+        let whole: Vec<_> = whole.collect();
+        if whole.is_empty() {
+            return;
+        }
+        let Some(ground) = Self::over(loaded, &whole, observed, scope, repo) else {
+            return;
+        };
+        if let Some(mut verdicts) = ground.verdicts() {
+            // The key holds the configs as they are now, and leaves out one that is gone. One that Git
+            // ignores, or that lies outside the checkout, can go or come with its whole folder and
+            // keep its times, so each must still be the file that stood when the checks began. So
+            // must the ignore rules that all worktrees share, which lie outside a linked one.
+            let before = observed.baseline();
+            let exclude = ground.exclude.display().to_string();
+            let loses = |name: &str| {
+                let configs = before.configs.get(name).into_iter().flatten();
+                let now = Snapshot::take(&loaded.root, configs.chain([&exclude]));
+                now.map_or(true, |now| {
+                    !now.changed_since(&before.identities).is_empty()
+                })
+            };
+            let names = whole.iter().map(|job| job.unit.name.clone());
+            let (keyed, unkeyed): (Vec<_>, _) =
+                names.partition(|name| ground.checks.contains_key(name) && !loses(name));
+            let asked = keyed
+                .into_iter()
+                .map(|name| (name, ground.environment.clone(), Vec::new()));
+            verdicts.failed(asked.collect(), &BTreeSet::from_iter(unkeyed), Some(since));
+        }
+    }
+
+    /// What a pass of `job` rests on, when it may keep one.
+    fn basis(&mut self, job: &Job<'_>, observed: &Observation) -> Option<Basis> {
+        let name = &job.unit.name;
+        let definition = self.loaded.project.target.get(name);
+        if definition.is_some_and(|unit| unit.value.cache_inputs == CacheInputs::Never) {
+            return None;
+        }
+        let configs = observed.baseline().configs.get(name)?;
+        match basis(job.unit, &self.loaded.root, configs) {
+            Ok(basis) => basis,
+            Err(unseen) => {
+                self.unseen.insert(name.clone(), unseen);
+                None
             }
         }
     }
 
-    fn add(&mut self, job: &Job<'_>, observed: &Observation) {
+    /// One warning for each folder that costs checks their passes.
+    pub(super) fn warnings(&self) -> impl Iterator<Item = Diagnostic> {
+        let mut folders = BTreeMap::<&Path, (BTreeSet<String>, BTreeSet<String>)>::new();
+        for (unit, Unseen { folder, program }) in &self.unseen {
+            let (units, programs) = folders.entry(folder).or_default();
+            units.insert(format!("`{unit}`"));
+            programs.extend(program.as_ref().map(|program| format!("`{program}`")));
+        }
+        let joined = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join(", ");
+        folders.into_iter().map(move |(folder, (units, programs))| {
+            let programs = match programs.is_empty() {
+                true => "programs".to_owned(),
+                false => joined(programs),
+            };
+            let what = format!(
+                "{}: no pass is kept, so each run checks again. {programs} started from `{}`, and {}. {}",
+                joined(units),
+                folder.display(),
+                search_path::never_opened(folder),
+                search_path::RENAME,
+            );
+            Diagnostic::warning(&TOOL_MISSING, what)
+        })
+    }
+
+    fn add(&mut self, job: &Job<'_>, observed: &Observation, mut basis: Basis) {
         let name = &job.unit.name;
-        let definition = self.loaded.project.target.get(name);
-        if definition.is_some_and(|unit| unit.value.cache_inputs == CacheInputs::Never) {
-            return;
-        }
         let root = &self.loaded.root;
-        let configs = observed.baseline().configs.get(name);
-        let basis = configs.and_then(|configs| basis(job.unit, root, configs));
-        if let Some(mut basis) = basis {
-            if basis.reads.git_ignores {
-                // Its absence counts too, so one that appears during the check keeps no pass.
-                basis.files.push(self.exclude.clone());
-            }
-            let own_files = basis.reads.own_files.then(|| {
-                let prefix = Path::new(&self.repo.prefix);
-                let files = observed.baseline().units.get(name).into_iter().flatten();
-                let files = files.map(|file| prefix.join(file));
-                let endings = std::mem::take(&mut basis.reads.endings);
-                let counts = |file: &PathBuf| {
-                    let ending = file.extension().and_then(|ending| ending.to_str());
-                    endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
-                };
-                files.filter(counts).collect()
-            });
-            if basis.reads.builds {
-                self.builds.insert(name.clone());
-            }
-            let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
-            self.loaded.config.runs.insert(name.clone(), run);
-            self.checks.insert(name.clone(), check);
+        if basis.reads.git_ignores {
+            // Its absence counts too, so one that appears during the check keeps no pass.
+            basis.files.push(self.exclude.clone());
         }
+        let own_files = basis.reads.own_files.then(|| {
+            let prefix = Path::new(&self.repo.prefix);
+            let files = observed.baseline().units.get(name).into_iter().flatten();
+            let files = files.map(|file| prefix.join(file));
+            let endings = std::mem::take(&mut basis.reads.endings);
+            let counts = |file: &PathBuf| {
+                let ending = file.extension().and_then(|ending| ending.to_str());
+                endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
+            };
+            files.filter(counts).collect()
+        });
+        if basis.reads.builds {
+            self.builds.insert(name.clone());
+        }
+        let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
+        self.loaded.config.runs.insert(name.clone(), run);
+        self.checks.insert(name.clone(), check);
     }
 
     fn verdicts(&self) -> Option<verdict_cache::Run<'_>> {
@@ -344,8 +421,9 @@ impl<'a> Ground<'a> {
 
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
 /// sees what the caller's shell or systemd set for one process. A grant gives the tool a temporary
-/// folder of its own, so a look that is not `granted` leaves out the caller's.
-fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
+/// folder of its own, so a look that is not `granted` leaves out the caller's. The search path is
+/// the one the tools of the project at `root` get.
+fn environment(root: &Path, granted: bool) -> Option<BTreeMap<String, String>> {
     let unseen = |name: &str| {
         LAUNCHER_STRIPPED_NAMES.contains(&name) || (!granted && OWN_TMPDIR && name == "TMPDIR")
     };
@@ -357,6 +435,9 @@ fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
     };
     let mut all: BTreeMap<_, _> = std::env::vars_os().map(text).collect::<Option<_>>()?;
     all.retain(|name, _| !unseen(name));
+    if let Some(search) = fastgate_base::search_path::own(root).ok()? {
+        all.insert("PATH".into(), search.into_string().ok()?);
+    }
     Some(all)
 }
 
@@ -364,6 +445,7 @@ fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
 fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Run, Check) {
     let Basis {
         words,
+        stateless,
         files,
         reads,
         python,
@@ -390,7 +472,12 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         resources: Vec::new(),
         connections_per_case: None,
     };
+    let mut failed = run.clone();
+    if let RunKind::Command { argv, .. } = &mut failed.kind {
+        *argv = stateless;
+    }
     let check = Check {
+        failed,
         inputs: PassInputs {
             files,
             python,

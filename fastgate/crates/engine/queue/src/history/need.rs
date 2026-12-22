@@ -14,6 +14,29 @@ impl WorkloadHistory {
         self.peaks.stopped_at.max(peak)
     }
 
+    /// What the next run waits a while for rather than start below, when it may get `most`: the cap
+    /// a stopped run hit, and what a complete run used. The queue may start an ask it sized itself on
+    /// less than the ask, and less than these were too little already.
+    pub fn least(&self, most: u64) -> u64 {
+        [self.peaks.stopped_at, self.observed()]
+            .into_iter()
+            .flatten()
+            .filter(|known| crate::sizing::worth_waiting(*known, most))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// What sets [`Self::needs`] and [`Self::least`]: the cap a stopped run hit, the use of a
+    /// complete run, or both when each of them sets one.
+    pub fn shown(&self) -> (Option<u64>, Option<u64>) {
+        let (stopped, used) = (self.peaks.stopped_at, self.observed());
+        let padded = used.map(with_headroom);
+        (
+            stopped.filter(|cap| Some(*cap) > used),
+            used.filter(|_| padded > stopped),
+        )
+    }
+
     /// What the next run is worth giving when it is free. A stopped run needed more than its cap,
     /// but nothing measured how much, so twice that cap is a guess, and no run waits for it.
     pub fn wants(&self) -> Option<u64> {
@@ -51,7 +74,7 @@ impl WorkloadHistory {
     /// The cap that stopped the processes excludes any independently
     /// funded servers. The next request will charge those servers again.
     pub fn record_runner_stop(&self, lease: &crate::Lease) -> fastgate_diag::Result<()> {
-        self.stopped(lease.runner_memory(), lease.borrowed())
+        self.stopped(lease.most_memory(), lease.borrowed())
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,

@@ -23,6 +23,7 @@ mod disks;
 mod execute;
 mod gate;
 mod machine;
+pub(super) mod other_rust;
 mod reuse;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
@@ -655,7 +656,7 @@ fn run_targets(
     let keyed = keyed(run, selection, languages);
     let config = &keyed.planned.config;
     let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
-    let mark = |name: &str, mark| keyed.mark(run.args, name, mark);
+    let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let req = Request {
         root: &work.loaded.root,
         config,
@@ -779,18 +780,6 @@ fn run_targets(
         };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
-    // A read audit leaves the store as it is.
-    if audit.is_none() {
-        let place = (work.loaded.root.as_path(), config, languages);
-        let asked = work.reuse.is_some() && filter.is_none();
-        machine::again::failed(
-            &report,
-            &run.machine.lease().env(),
-            place,
-            |name| asked && !fastgate_run::verdict_cache::always_runs(work.loaded, name),
-            || decisions(true),
-        );
-    }
 
     let timing = if part.is_some() || keys.is_none() {
         None
@@ -867,7 +856,7 @@ fn shared_steps(
         guard,
         fail_fast: false,
         close_on_failure: None,
-        mark: &|name, mark| keyed.mark(run.args, name, mark),
+        mark: &|names, mark| keyed.mark(run, names, mark),
     };
     let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
     Ok((report, None, Default::default()))

@@ -40,6 +40,8 @@ const SYSTEM: [&str; 10] = [
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
+    /// The target that the key is for.
+    pub(super) target: String,
     pub selector: String,
     pub parts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -204,12 +206,6 @@ impl Results {
         .unwrap_or(false)
     }
 
-    /// Whether a run stored the pass that `key` finds at or after the time `when`.
-    pub fn stored_since(&self, key: &VerdictKey, when: SystemTime) -> bool {
-        let pass = self.receipt(&key.selector);
-        pass.is_some_and(|row| row.saved >= when)
-    }
-
     /// When the pass that `key` finds was stored.
     pub fn saved(&self, key: &VerdictKey) -> Option<SystemTime> {
         self.receipt(&key.selector).map(|row| row.saved)
@@ -257,7 +253,7 @@ impl Results {
         }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(root, stamps, artifacts)
+        lookup::verify_artifacts(root, stamps, artifacts).map_err(|refusal| refusal.why)
     }
 
     /// The key of a run whose language also named facts no file holds, such as the compiler's
@@ -366,6 +362,7 @@ impl KeyedInputs<'_> {
             feed(&mut selector, name.as_bytes(), value.as_bytes());
         }
         VerdictKey {
+            target: target.to_owned(),
             selector: part_hex(self.keys, selector),
             parts,
             environment: self.environment.clone(),

@@ -26,6 +26,7 @@ pub(crate) fn from_request(
             pid,
             pid_start,
             boot_id,
+            home: None,
             started_by: Starter::of_this_process().clone(),
         },
         ask: request.ask,

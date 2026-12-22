@@ -1,7 +1,8 @@
 //! The folder where the Rust tests of a workspace build, for the workspace's Clippy units: what both
-//! need is then compiled once.
+//! need is then compiled once. A unit for another system has a folder of its own.
 
 use crate::inputs::Surroundings;
+use crate::toolchain;
 use fastgate_base::path::{canonical, lexical};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Run;
@@ -9,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Starts the name of a folder that a unit for another system has for itself.
+const OWN: &str = "for-";
 
 /// Two steps of the slowest clock that stamps files. A watch of the checkout starts one step back,
 /// so that a change in the same step counts, and must not count what is made here.
@@ -23,17 +27,18 @@ pub fn of_tests<'a>(
     units: impl Iterator<Item = &'a Unit>,
     runs: impl Iterator<Item = &'a Run>,
 ) -> BTreeMap<PathBuf, PathBuf> {
-    let places: Vec<PathBuf> = units
-        .filter(|unit| unit.tool == Tool::Clippy)
-        .filter_map(|unit| canonical(unit.cwd(root)).ok())
+    let clippy = units.filter(|unit| unit.tool == Tool::Clippy);
+    let around: BTreeMap<PathBuf, Around> = clippy
+        .filter_map(|unit| Some((canonical(unit.cwd(root)).ok()?, unit)))
+        .map(|(place, unit)| {
+            let around = Around::of(root, &place, unit);
+            (place, around)
+        })
         .collect();
-    if places.is_empty() {
+    if around.is_empty() {
         return BTreeMap::new();
     }
-    let around: BTreeMap<&PathBuf, Option<Surroundings>> = places
-        .iter()
-        .map(|place| (place, Surroundings::of(place, &BTreeMap::new()).ok()))
-        .collect();
+    let mut compilers = Compilers::default();
     let mut found: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
     let mut apart = BTreeSet::new();
     for run in runs {
@@ -50,7 +55,7 @@ pub fn of_tests<'a>(
         let Ok(workspace) = canonical(workspace) else {
             continue;
         };
-        match clippy_builds_alike(&around, &workspace, (root, run)) {
+        match clippy_builds_alike(&around, &workspace, (root, run), &mut compilers) {
             Some(alike) if marked(&workspace) => {
                 if !alike {
                     apart.insert(workspace.clone());
@@ -79,13 +84,52 @@ pub fn of_tests<'a>(
     usable
 }
 
+/// What says where a Clippy unit builds: the same for units that wait for each other's builds. It
+/// stands for the folder of its workspace's tests in `folders`, else for the workspace, and for the
+/// unit's own folder there. `None` for another tool and for a workspace that cannot be found.
+pub fn builds_in(
+    root: &Path,
+    unit: &Unit,
+    folders: &BTreeMap<PathBuf, PathBuf>,
+) -> Option<PathBuf> {
+    if unit.tool != Tool::Clippy {
+        return None;
+    }
+    let manifest = unit.cwd(root).join("Cargo.toml");
+    let workspace = crate::builds::workspace::root_of(root, manifest.to_str()?).ok()?;
+    let workspace = canonical(&workspace).ok()?;
+    let shared = folders.get(&workspace).cloned().unwrap_or(workspace);
+    Some(own(&unit.args, shared))
+}
+
+/// Where a unit with `args` builds when its workspace builds in `folder`: there, or in a folder of its
+/// own below it when they name the system to check for. Cargo lets one build at a time into a folder,
+/// and two systems have only build scripts and macros in common, so each is checked beside the others.
+pub(super) fn own(args: &[String], folder: PathBuf) -> PathBuf {
+    let systems = args.iter().filter_map(|arg| arg.strip_prefix("--target="));
+    let systems = systems.collect::<Vec<_>>().join("+");
+    if systems.is_empty() {
+        return folder;
+    }
+    // A system can also be named by the path of its description.
+    let special = |c: char| !c.is_ascii_alphanumeric() && !"_-+".contains(c);
+    folder.join(format!("{OWN}{}", systems.replace(special, "-")))
+}
+
+/// Whether `dir` has the name of a folder that a unit for another system has for itself.
+pub(crate) fn is_own(dir: &Path) -> bool {
+    let name = dir.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(OWN))
+}
+
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
 /// of `run`. `None` when no unit is there. What cannot be read is not the same, and neither is a
 /// test build under a `wrap`, which can set anything.
 fn clippy_builds_alike(
-    units: &BTreeMap<&PathBuf, Option<Surroundings>>,
+    units: &BTreeMap<PathBuf, Around>,
     workspace: &Path,
     (root, run): (&Path, &Run),
+    compilers: &mut Compilers,
 ) -> Option<bool> {
     let inside = units
         .iter()
@@ -95,9 +139,56 @@ fn clippy_builds_alike(
     if !run.wrap.is_empty() {
         return Some(false);
     }
-    let tests = canonical(run.cwd.as_deref().unwrap_or(root)).ok();
-    let tests = tests.and_then(|cwd| Surroundings::of(&cwd, &run.env).ok());
-    Some(inside.all(|unit| matches!((unit, &tests), (Some(unit), Some(tests)) if unit.same(tests))))
+    let Ok(cwd) = canonical(run.cwd.as_deref().unwrap_or(root)) else {
+        return Some(false);
+    };
+    let Ok(tests) = Surroundings::of(&cwd, &run.env) else {
+        return Some(false);
+    };
+    Some(inside.all(|unit| {
+        let same = unit.cargo.as_ref().is_some_and(|cargo| cargo.same(&tests));
+        same && compilers.same(unit.rustc.as_deref(), &cwd, &run.env)
+    }))
+}
+
+/// What a Clippy unit's Cargo call gets from outside its own words.
+struct Around {
+    cargo: Option<Surroundings>,
+    /// The compiler of the toolchain Clippy runs from.
+    rustc: Option<PathBuf>,
+}
+
+impl Around {
+    fn of(root: &Path, place: &Path, unit: &Unit) -> Self {
+        let launch = toolchain::launch(unit, root);
+        Self {
+            cargo: Surroundings::of(place, &BTreeMap::new()).ok(),
+            rustc: launch.ok().map(|launch| launch.rustc()),
+        }
+    }
+}
+
+/// What each compiler said of itself, asked once: every unit and target of a workspace may share one.
+#[derive(Default)]
+struct Compilers {
+    clippy: BTreeMap<PathBuf, Option<String>>,
+    tests: BTreeMap<(PathBuf, BTreeMap<String, String>), Option<String>>,
+}
+
+impl Compilers {
+    /// Whether Clippy's compiler `rustc` and the one of a test build in `cwd` with the variables
+    /// `set` are the same. One folder for two compilers would hold every outside crate twice.
+    fn same(&mut self, rustc: Option<&Path>, cwd: &Path, set: &BTreeMap<String, String>) -> bool {
+        let Some(rustc) = rustc else {
+            return false;
+        };
+        let clippy = self.clippy.entry(rustc.to_owned());
+        let clippy =
+            clippy.or_insert_with(|| toolchain::query_rustc_version(cwd, rustc.as_ref(), &[]));
+        let tests = self.tests.entry((cwd.to_owned(), set.clone()));
+        let tests = tests.or_insert_with(|| toolchain::compiler(cwd, set));
+        clippy.is_some() && clippy == tests
+    }
 }
 
 /// Whether a Clippy that runs in `place` leaves Cargo's marker in its build folder. A scan of the
@@ -141,6 +232,26 @@ fn usable(root: &Path, folder: &Path, made: &mut Vec<PathBuf>) -> Option<PathBuf
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_unit_for_another_system_builds_below_the_folder_of_the_others() {
+        let folder = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            let own = own(&args, PathBuf::from("target"));
+            own.to_str().unwrap().replace('\\', "/")
+        };
+        assert_eq!(folder(&["--package=core", "--all-features"]), "target");
+        let mac = "target/for-aarch64-apple-darwin";
+        assert_eq!(folder(&["--target=aarch64-apple-darwin"]), mac);
+        let both = ["--target=wasm32-wasip2", "--target=x86_64-pc-windows-msvc"];
+        let both = folder(&both);
+        assert_eq!(both, "target/for-wasm32-wasip2+x86_64-pc-windows-msvc");
+        // The path of a description must not lead out of the folder.
+        assert_eq!(
+            folder(&["--target=../board.json"]),
+            "target/for----board-json"
+        );
+    }
 
     #[test]
     fn a_folder_that_does_not_suit_leaves_the_checkout_as_it_was() {

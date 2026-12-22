@@ -167,10 +167,7 @@ impl LinuxHome {
             check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
         let fault = |e: &std::io::Error| start_fault(&words[0], e);
-        if let Some(slice) = &self.slice {
-            slice.prepare(deadline).map_err(not_placed)?;
-        }
-        let child = owned::launch(
+        let started = owned::launch(
             &mut cmd,
             deadline,
             |pid| {
@@ -178,18 +175,18 @@ impl LinuxHome {
                     .and_then(|()| placed(pid))
                     .map_err(not_placed)
             },
-            |authorize| match check {
+            |deadline, authorize| match check {
                 Some(check) => check(WorkPhase::Handoff, deadline, authorize),
                 None => authorize(),
             },
             fault,
         )?;
-        Ok(Producer::from_child(child))
+        Ok(Producer::opened(started))
     }
 
-    /// Starts the producer's scope, which also sets it to end as a whole on an OOM kill, then pins
-    /// it and its slice and holds each one's kill evidence through the enclosing unit's owner,
-    /// while the startup shell is still gated.
+    /// Makes the producer's slice where it is missing, then starts its scope, which also sets it to
+    /// end as a whole on an OOM kill, then pins it and its slice and holds each one's kill evidence
+    /// through the enclosing unit's owner, while the startup shell is still gated.
     fn hold_units(
         &self,
         pid: u32,
@@ -199,9 +196,12 @@ impl LinuxHome {
         let Some(slice) = self.slice.as_ref() else {
             return Ok(());
         };
+        let began = Instant::now();
         let scope = slice
-            .start_scope(pid, deadline)
+            .prepare(None)
+            .and_then(|()| slice.start_scope(pid))
             .map_err(std::io::Error::other)?;
+        let deadline = deadline.map(|at| crate::process::drain::later(at, began.elapsed()));
         if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");
             let units = [

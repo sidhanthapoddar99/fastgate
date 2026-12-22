@@ -1,6 +1,6 @@
 //! Size private pytest pools before launch. The queue charges the original
 //! grant even when the runner gives part of it to external processes.
-use crate::commands::resources::funding::Budget;
+use crate::commands::resources::funding::{Budget, known_least};
 use crate::frame::spec::Failure;
 use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
@@ -247,7 +247,11 @@ impl Pools {
         ask.add_memory(base, ceiling);
         ask.memory = ask.memory.max(minimum);
         if let Some(growth) = &mut ask.grow {
-            growth.min_memory = floor;
+            // The copies and their processes always need their part. What an earlier run used is
+            // waited for a while, and `settle` then lowers it to what the grant holds.
+            let services = base.saturating_add(fixed);
+            growth.min_memory = services.saturating_add(processes);
+            growth.known = known_least(growth.known.max(self.runner), services, ceiling);
             growth.base = controller.saturating_add(fixed);
             growth.per_thread = growth
                 .per_thread
@@ -278,8 +282,8 @@ pub(in crate::commands) fn require_room(
     let mut protected = 0;
     if let Some(mut pool) = pools(loaded, selection, checkers, filter, 0)? {
         let (threads, ceiling) = queue.stable_capacity(request)?;
-        // Only observed use is a floor. A stop is an estimate, and older
-        // records can even count external servers as runner memory.
+        // Only observed use is a floor that must fit. An older record of a
+        // stop can count external servers as runner memory.
         if let Some(history) = history {
             pool.runner = history.observed().unwrap_or(0);
             let wanted = request.ask.grow.map_or(0, |growth| growth.wanted);

@@ -4,13 +4,12 @@ use crate::frame::spec::Failure;
 use fastgate_db::server::Spec;
 use fastgate_db::{Database, Hook, template};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_run::language::ToolQuery;
-use fastgate_run::verdict_cache::{self, TOOL_LIMIT};
+use fastgate_run::verdict_cache::ask_managers;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::database::{DatabaseDef, HookDef};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The database `name` of the loaded project.
 pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {
@@ -76,11 +75,7 @@ fn build_program(db: &Database) -> Option<PathBuf> {
         .filter_map(|(name, value)| Some((name, value?)))
         .collect();
     let root = &db.project_root;
-    let which = |manager: &Path, program: &str| {
-        let query = ToolQuery::new(manager.to_string_lossy(), ["which", program], root);
-        verdict_cache::manager_answer(verdict_cache::ask_tool(&query, &known, TOOL_LIMIT))
-    };
-    fastgate_cache::declared::program(root, &search, name, &which)
+    fastgate_cache::declared::program(root, &search, name, &ask_managers(root, &known))
         .ok()
         .flatten()
 }

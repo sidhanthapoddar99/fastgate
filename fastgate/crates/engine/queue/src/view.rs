@@ -531,6 +531,9 @@ fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
             }) => Some((0, (need + floor).saturating_sub(*available))),
             _ => None,
         };
+        if let Some(Reason::Narrow { within_ms, .. }) = &w.reason {
+            w.estimate_ms = Some(*within_ms);
+        }
         if let Some((t, m)) = deficit {
             w.estimate_ms = time_to_free(&ends, t + ahead_t, m + ahead_m);
         }

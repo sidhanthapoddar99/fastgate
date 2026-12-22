@@ -34,6 +34,7 @@ pub(super) struct Order<'a> {
     pub(super) grace: Duration,
     pub(super) isolated: bool,
     pub(super) removed: &'a [&'a str],
+    /// Empty for the supervisor's own folder.
     pub(super) cwd: &'a Path,
     pub(super) argv: &'a [String],
     pub(super) environment: &'a [(String, String)],

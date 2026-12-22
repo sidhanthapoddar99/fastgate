@@ -270,7 +270,8 @@ fn a_read_of_the_receipt_that_comes_too_late_is_asked_again() {
     assert_eq!(status.code(), Some(7));
 }
 
-fn helper() -> Vec<OsString> {
+/// The launcher a test starts: this test program, as [`subprocess`].
+pub(crate) fn helper() -> Vec<OsString> {
     [std::env::current_exe().unwrap().into_os_string()]
         .into_iter()
         .chain(
@@ -302,7 +303,7 @@ sleep 120 & wait"#,
     .collect()
 }
 
-fn wait_for(path: &Path) {
+pub(crate) fn wait_for(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !path.is_file() {
         assert!(

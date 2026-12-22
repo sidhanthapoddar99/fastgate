@@ -783,7 +783,7 @@ mod tests {
         }
         let fixture = tempfile::tempdir().expect("fixture");
         let bus = FakeSystemd::start(vec![
-            Rule::on("GetAll").answer(Answer::Properties(reset_tests::failed_scope(ORIGINAL))),
+            Rule::reads().answer(Answer::Properties(reset_tests::failed_scope(ORIGINAL))),
             Rule::any().answer(Answer::Empty),
         ])
         .expect("fake systemd bus");
@@ -795,8 +795,11 @@ mod tests {
             .expect("read the scope through the scripted manager");
         rerun::passed(&output, "the replaced scope");
         // Between the read and any later call, another activation can take the unit's name.
-        let asked: Vec<_> = bus.calls().into_iter().map(|call| call.member).collect();
-        assert_eq!(asked, ["GetAll"], "the read resets nothing");
+        let asked = bus.calls();
+        assert!(
+            asked.iter().all(|call| call.reads()),
+            "reads only: {asked:?}"
+        );
     }
 
     #[test]

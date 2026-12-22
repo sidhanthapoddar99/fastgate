@@ -1,0 +1,15 @@
+== writes not counted
+("wfixture.scope", "fail", [("Description", <"fastgate fixture/3">),
+("Slice", <"app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice">),
+("PIDs", <[uint32 4242]>),
+("OOMPolicy", <"continue">),
+("CollectMode", <"inactive-or-failed">)], @a(sa(sv)) [])
+
+== writes counted
+("wfixture.scope", "fail", [("Description", <"fastgate fixture/3">),
+("Slice", <"app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice">),
+("PIDs", <[uint32 4242]>),
+("OOMPolicy", <"continue">),
+("IOAccounting", <true>),
+("CollectMode", <"inactive-or-failed">)], @a(sa(sv)) [])
+

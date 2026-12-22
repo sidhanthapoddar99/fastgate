@@ -102,7 +102,7 @@ fn growth_takes_at_most_half_of_what_is_free_at_every_level() {
     let waiter = Waiter {
         ticket,
         bounds: vec![Bound { dir, read }],
-        waits: true,
+        patience: Patience::Its,
     };
     let m = machine();
     let plan = plan(&budget(&m), &m, &[], &[waiter], 1_000);
@@ -171,7 +171,7 @@ fn growth_stays_inside_a_cgroup_above_the_run() {
         Waiter {
             ticket,
             bounds,
-            waits: true,
+            patience: Patience::Its,
         }
     };
     let m = machine();
@@ -244,7 +244,7 @@ fn an_ask_for_a_whole_container_starts_while_others_in_it_hold_a_little() {
         let waiter = Waiter {
             ticket,
             bounds,
-            waits: true,
+            patience: Patience::Its,
         };
         let m = machine();
         match &plan(&budget(&m), &m, &[], &[waiter], 1_000).entries[0].1 {
@@ -285,6 +285,7 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
         growth.most = 100 * GIB;
         growth.base = 4 * GIB;
     }
+    own.lease.ticket.ask = own.lease.ticket.ask.granted(own.lease.grant.memory);
     assert_eq!(limit(&own, &[]), 24);
     own.lease.grant.memory = 30 * GIB;
     assert_eq!(limit(&own, &[]), 15);
@@ -313,4 +314,95 @@ fn growth_respects_floor_controller_base_and_external_ceiling() {
     assert!(grants(&run(&tight, &[], vec![request.clone()])).is_empty());
     let large = Machine::fixed(32, 192 * GIB, 192 * GIB);
     assert_eq!(grants(&run(&large, &[], vec![request])), [(8, 36)]);
+}
+
+/// A run that started on the one free thread gets the memory for each thread it takes later, by the
+/// rule its start follows: at most half of what is free above its first ask.
+#[test]
+fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
+    let mut own = live(growing("small", (1, 32), 1), 1);
+    own.lease.ticket.ask = own.lease.ticket.ask.granted(4 * GIB);
+    let holds = |used: u64, m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| {
+        let mut leases = peers.to_vec();
+        leases.push(own.clone());
+        let (threads, memory) = live_growth(m, &leases, (own, used * GIB), bounds, 32);
+        (threads, memory / GIB)
+    };
+    let gets =
+        |m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| holds(0, m, own, peers, bounds);
+    let m = machine();
+    assert_eq!(gets(&m, &own, &[], &[]), (24, 32));
+    let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
+    assert_eq!(gets(&m, &own, &[peer], &[]), (4, 8));
+    let tight = Machine::fixed(32, 128 * GIB, budget(&m).floor + 10 * GIB);
+    assert_eq!(gets(&tight, &own, &[], &[]), (4, 8));
+    let under = |read| Bound {
+        dir: PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice"),
+        read,
+    };
+    let of = |max, used| {
+        let (max, used) = (max * GIB, used * GIB);
+        under(Ok(CgroupMemory { max, used }))
+    };
+    assert_eq!(gets(&m, &own, &[], &[of(12, 2)]), (4, 8));
+    // A limit that leaves nothing, or that nobody can read, leaves the run what it has.
+    assert_eq!(gets(&m, &own, &[], &[of(4, 4)]), (2, 4));
+    let unread = under(Err("permission denied".into()));
+    assert_eq!(gets(&m, &own, &[], &[unread]), (2, 4));
+    // The run uses 4 GiB, which come out of a cgroup only when its slice is in there.
+    let mut inside = own.clone();
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
+    inside.slice = Some("/sys/fs/cgroup/user.slice/capped.slice/run.slice".into());
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (4, 8));
+    // It started with three quarters of its ask, and is not lifted to the ask where none is free.
+    let mut less = own.clone();
+    less.lease.ticket.ask.memory = 8 * GIB;
+    less.lease.grant.memory = 6 * GIB;
+    assert_eq!(gets(&m, &less, &[], &[of(5, 5)]), (3, 6));
+    // What it uses itself is no load beside it.
+    let mut busy = own.clone();
+    busy.cpu_threads = Some(1.0);
+    let mut used = Machine::fixed(32, 128 * GIB, budget(&m).floor + 6 * GIB);
+    used.busy_threads = 1.0;
+    assert_eq!(holds(4, &used, &busy, &[], &[]), (4, 8));
+    // A record of a program that raises no limit keeps the memory it has.
+    own.lease.ticket.ask = growing("small", (1, 32), 1).ask;
+    assert_eq!(gets(&m, &own, &[], &[]), (2, 4));
+}
+
+/// A run that starts with enough memory to borrow any width still gets the memory of the threads it
+/// takes, or its cases wait for memory on threads it holds.
+#[test]
+fn a_run_that_started_with_much_memory_gets_more_with_its_threads() {
+    let m = Machine::fixed(96, 384 * GIB, 384 * GIB);
+    let mut own = growing("big", (1, u32::MAX), 1);
+    own.ask.grow.as_mut().expect("grows").most = 300 * GIB;
+    own.ask = own.ask.granted(36 * GIB);
+    let mut own = live(own, 18);
+    own.lease.grant.memory = 36 * GIB;
+    let leases = [own.clone()];
+    let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96);
+    assert_eq!((threads, memory / GIB), (88, 176));
+}
+
+/// A run that waits for a lock starts once the lock is free, so growth leaves it the threads and the
+/// memory for that. It grows no further into the memory than half of what is then still free.
+#[test]
+fn a_live_run_leaves_a_waiting_run_the_room_to_start() {
+    let m = Machine::fixed(32, 128 * GIB, budget(&machine()).floor + 30 * GIB);
+    let mut own = growing("small", (1, 32), 1);
+    own.ask = own.ask.granted(4 * GIB);
+    let own = live(own, 1);
+    let beside = |waiter: Option<Ticket>| {
+        let mut leases = vec![own.clone()];
+        leases.extend(waiter.map(|ticket| expected(&m, &leases, &ticket)));
+        let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 32);
+        (threads, memory / GIB)
+    };
+    let waiter = |threads, memory| ticket("next", "q", Class::Suite, threads, memory, 2);
+    assert_eq!(beside(None), (9, 18));
+    assert_eq!(beside(Some(waiter((1, 32), 4))), (8, 16));
+    // A quarter of the 24 threads it could hold, and never less than it needs to start at all.
+    assert_eq!(beside(Some(waiter((1, 32), 20))), (4, 8));
+    assert_eq!(beside(Some(waiter((20, 20), 4))), (4, 8));
 }

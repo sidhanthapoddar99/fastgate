@@ -87,14 +87,18 @@ impl Slice {
     /// `memory_max` when given, and a stop that gives up on a process that ignores SIGTERM after
     /// ten seconds. The launcher calls it before anything else, so its command never runs without
     /// them; after an error it must start nothing.
+    ///
+    /// The scope also asks for I/O accounting where the manager can give it. The slice then hands
+    /// `io` down from its first process to its last. Otherwise systemd turns it on and off again
+    /// with each slice below that asks for it, and each switch in a slice that holds processes
+    /// makes the kernel wait, in the one thread that serves all of the user's units.
     pub fn enter_scope(
         &self,
         ack: &str,
         memory_max: Option<u64>,
-        count_io: bool,
         deadline: Instant,
     ) -> Result<(), String> {
-        self.start_scope(std::process::id(), ack, memory_max, count_io, deadline)
+        self.start_scope(std::process::id(), ack, memory_max, deadline)
     }
 
     fn start_scope(
@@ -102,11 +106,10 @@ impl Slice {
         pid: u32,
         ack: &str,
         memory_max: Option<u64>,
-        count_io: bool,
         deadline: Instant,
     ) -> Result<(), String> {
         let description = description(ack);
-        let count_io = count_io && super::scope::io_available();
+        let count_io = super::scope::io_available();
         let properties = self.scope_properties(&description, pid, memory_max, count_io);
         super::bus::start_unit(&self.scope, properties, deadline).map_err(|why| {
             format!(
@@ -140,6 +143,33 @@ impl Slice {
             properties.push(("MemoryMax", bytes.into()));
         }
         properties
+    }
+
+    /// Raises the hard memory limit of the live slice, and of the launcher's scope in it, to `bytes`,
+    /// and says whether the kernel enforces both by `deadline`. After `false` they may still go up
+    /// later. An error says that systemd was never asked, so they stay as they are. The manager is
+    /// told, not the cgroup alone, because it writes its own number again at its next reload.
+    pub fn raise_memory(&self, bytes: u64, deadline: Instant) -> Result<bool, String> {
+        use super::bus::{CallError, set_properties};
+        let units = [&self.name, &self.scope];
+        let limits = units.map(|unit| (unit.as_str(), vec![("MemoryMax", bytes.into())]));
+        match set_properties(limits, deadline) {
+            Err(CallError::Unsent(why)) => Err(format!("systemd could not be asked: {why}")),
+            Err(CallError::Refused(_) | CallError::Unanswered(_)) => Ok(false),
+            Ok(()) => Ok(crate::isolation::poll::wait_until(
+                deadline,
+                Duration::from_millis(1),
+                || self.is_limited_to(bytes),
+            )),
+        }
+    }
+
+    /// Whether the kernel holds the slice, and the launcher's scope in it, to `bytes` of memory.
+    pub fn is_limited_to(&self, bytes: u64) -> bool {
+        let page = rustix::param::page_size() as u64;
+        [self.dir.clone(), self.dir.join(&self.scope)]
+            .iter()
+            .all(|dir| read_memory_limit(dir, "memory.max").is_ok_and(|m| m == bytes / page * page))
     }
 
     /// The slice's cgroup folder.
@@ -191,7 +221,10 @@ pub fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     ))
 }
 
-pub(super) fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
+pub(in crate::isolation::systemd) fn read_memory_limit(
+    dir: &Path,
+    field: &str,
+) -> Result<u64, String> {
     read_memory_field(dir, field)?
         .trim()
         .parse()

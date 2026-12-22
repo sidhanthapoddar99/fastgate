@@ -29,6 +29,9 @@ pub(super) struct Table {
     suites: BTreeMap<String, u64>,
     /// The builds that wait for the turn, by the place of their target in the run's order.
     line: BTreeMap<u32, String>,
+    /// The targets that the run started and that have not asked for anything yet, by their place.
+    /// Any of them may be about to build.
+    silent: BTreeMap<u32, String>,
     turn: Option<Turn>,
     /// The most compiler jobs a build may start with now, when the run became narrower than it was
     /// when its workers started.
@@ -57,9 +60,18 @@ enum Phase {
 /// What a member of the run asks. A member asks again after [`Answer::Wait`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ask<'a> {
+    /// The coordinator starts the member, as number `place` of the run, and it may build.
+    Starts { place: u32 },
+    /// The member waits for another member's build, so it asks for none itself now.
+    Quiet,
     /// The turn and the memory of a build of at most `width` compiler jobs. The first ask puts it
-    /// in line at `place`.
-    Build { place: u32, width: u32 },
+    /// in line at `place`. While it `yields`, a silent target with an earlier place keeps the turn
+    /// free, because that one builds first if it asks too.
+    Build {
+        place: u32,
+        width: u32,
+        yields: bool,
+    },
     /// The build and every process of it are gone, or it no longer waits.
     BuildEnded,
     /// The memory of one launch that takes at most `each` bytes.
@@ -94,10 +106,20 @@ impl Table {
             cases: BTreeMap::new(),
             suites: BTreeMap::new(),
             line: BTreeMap::new(),
+            silent: BTreeMap::new(),
             turn: None,
             most: None,
             refused: None,
         }
+    }
+
+    /// The table of a run that shares `allowance` from now on, which is never less than before.
+    pub(super) fn raised(&self, allowance: Allowance) -> Self {
+        let mut next = self.clone();
+        if allowance.memory > next.allowance.memory {
+            next.allowance = allowance;
+        }
+        next
     }
 
     pub(super) fn known(&self) -> bool {
@@ -113,7 +135,14 @@ impl Table {
     /// nothing.
     pub(super) fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
         let mut next = self.clone();
+        // Whatever it asks, it is silent no more.
+        next.silent.retain(|_, silent| silent != member);
         let answer = match ask {
+            Ask::Starts { place } => {
+                next.silent.insert(place, member.to_owned());
+                Answer::Granted(0)
+            }
+            Ask::Quiet => Answer::Granted(0),
             Ask::BuildEnded => next.build_ended(member),
             Ask::CaseEnded { bytes } => next.case_ended(member, bytes)?,
             Ask::Gone => next.gone(member),
@@ -122,14 +151,23 @@ impl Table {
                 Answer::Granted(0)
             }
             _ if self.refused.is_some() => return Err(self.refused.clone().unwrap_or_default()),
-            Ask::Build { place, width } => next.build(member, place, width)?,
+            Ask::Build {
+                place,
+                width,
+                yields,
+            } => next.build(member, (place, yields), width)?,
             Ask::Case { each } => next.case(member, each)?,
             Ask::Suite { processes, each } => next.suite(member, processes, each)?,
         };
         Ok((next, answer))
     }
 
-    fn build(&mut self, member: &str, place: u32, width: u32) -> Result<Answer, String> {
+    fn build(
+        &mut self,
+        member: &str,
+        (place, yields): (u32, bool),
+        width: u32,
+    ) -> Result<Answer, String> {
         // A build of no width still compiles, with one job.
         let width = width.min(self.most.unwrap_or(width)).max(1);
         if self.allowance.memory < self.job {
@@ -145,8 +183,16 @@ impl Table {
                 return Err(format!("two builds wait at place {place}"));
             }
         }
-        if self.turn.is_none() && self.line.keys().next() == Some(&place) {
+        let earlier = self
+            .silent
+            .keys()
+            .next()
+            .is_some_and(|silent| *silent < place);
+        let first = self.line.keys().next() == Some(&place);
+        if self.turn.is_none() && first && !(yields && earlier) {
             self.line.remove(&place);
+            // It waited for them once, so no later build does again.
+            self.silent.retain(|silent, _| *silent > place);
             let (member, phase) = (member.to_owned(), Phase::Collects);
             self.turn = Some(Turn { member, phase });
         }

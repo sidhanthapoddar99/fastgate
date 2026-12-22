@@ -65,7 +65,7 @@ pub(crate) fn take(
     let fault = |why: io::Error| {
         invoke::unreadable(unit, &format!("could not prepare Bun's state file: {why}"))
     };
-    let kept = if unit.incremental {
+    let kept = if crate::tools::state::keeps(unit, ctx) {
         // The stamp is read before the lock, so a config that cannot be read fails the run.
         let stamp = crate::tools::state::stamp(unit, ctx, watch, version)?;
         folder(unit, ctx).and_then(|dir| Kept::open(dir, stamp))

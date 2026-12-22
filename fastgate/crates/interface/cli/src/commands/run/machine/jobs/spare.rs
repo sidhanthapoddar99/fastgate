@@ -6,7 +6,7 @@
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_lang_rust::runner::SpareSlots;
 
-pub(super) struct Spare {
+pub(in super::super) struct Spare {
     run: Folder,
     lent: Vec<SpareSlots>,
     threads: u32,
@@ -14,7 +14,7 @@ pub(super) struct Spare {
 
 impl Spare {
     /// The spare threads of the run in folder `run`, none lent yet.
-    pub(super) fn new(run: Folder) -> Self {
+    pub(in super::super) fn new(run: Folder) -> Self {
         Self {
             run,
             lent: Vec::new(),
@@ -24,12 +24,12 @@ impl Spare {
 
     /// The threads of killed workers on which a case of another target still runs. They went back
     /// to the run with the worker, but nothing may start on them until those cases end.
-    pub(super) fn orphaned(&self) -> u32 {
+    pub(in super::super) fn orphaned(&self) -> u32 {
         SpareSlots::orphaned(&self.run)
     }
 
     /// The threads that are lent now.
-    pub(super) fn threads(&self) -> u32 {
+    pub(in super::super) fn threads(&self) -> u32 {
         self.threads
     }
 
@@ -40,14 +40,14 @@ impl Spare {
 
     /// Takes every lent thread back. Nobody starts a case on them after; a case that runs on one
     /// counts as [`Spare::orphaned`] until it ends.
-    pub(super) fn recall(&mut self) {
+    pub(in super::super) fn recall(&mut self) {
         self.lent.clear();
         self.threads = 0;
     }
 
     /// Lends every thread that nothing holds and that is not lent yet, so the run has at most
     /// `cases` slots in all. `claimed` holds the widths its targets and its shared steps hold.
-    pub(super) fn lend(&mut self, cases: u32, claimed: impl IntoIterator<Item = u32>) {
+    pub(in super::super) fn lend(&mut self, cases: u32, claimed: impl IntoIterator<Item = u32>) {
         let held: u32 = claimed.into_iter().fold(0, u32::saturating_add);
         let free = cases.saturating_sub(held.saturating_add(self.threads));
         if free == 0 {
