@@ -432,8 +432,9 @@ fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
     assert_eq!(actual.last(), by_time.last(), "{first}\n{second}");
 }
 
-/// The case of `slow` holds a slot until the doctest of `docs` ran. So the doctests must start on the
-/// slots that are free, or both wait until their bound.
+/// The case of `docs` ends once that of `slow` runs, so `slow` holds a slot when the doctest is due,
+/// and holds it until the doctest ran. The doctests must start on the slots that are free, or both
+/// wait until their bound.
 #[test]
 fn doctests_run_while_a_slow_case_of_another_target_holds_a_slot() {
     let sample = workspace(
@@ -443,10 +444,13 @@ fn doctests_run_while_a_slow_case_of_another_target_holds_a_slot() {
         &[
             (
                 "docs",
-                "/// ```\n/// marks::mark_and_wait(\"doc\", 1);\n/// ```\npub fn documented() {}\n\
-                 #[test] fn quick() {}\n",
+                "/// ```\n/// marks::mark_and_wait(\"doc\", 2);\n/// ```\npub fn documented() {}\n\
+                 #[test] fn quick() { marks::wait_for(1); }\n",
             ),
-            ("slow", "#[test] fn slow() { marks::wait_for(1); }\n"),
+            (
+                "slow",
+                "#[test] fn slow() { marks::mark_and_wait(\"slow\", 2); }\n",
+            ),
         ],
     );
     let (doc, exit) = run(&sample, &["docs", "slow"]);
