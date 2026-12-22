@@ -2,7 +2,7 @@
 //! value before the first guarded launch and pin it for the invocation.
 
 use crate::language::{Languages, ToolQuery};
-use crate::verdict_cache::{ask_managers, ask_tool};
+use crate::verdict_cache::{NO_ANSWER, ask_managers_within, ask_tool};
 use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
@@ -16,6 +16,10 @@ use std::time::Duration;
 type Env = BTreeMap<String, String>;
 /// `None` where a version manager's stand-in is all there is of Go.
 type Answers = BTreeMap<String, Result<Option<String>, String>>;
+
+/// How long Go, and then a version manager, may take to answer. Other commands of the run wait
+/// meanwhile, because they may need the same answer.
+const LIMIT: Duration = Duration::from_secs(5);
 
 /// The variables besides Go's own `GO…` ones that find Go and its settings file.
 const SETTINGS: [&str; 5] = ["PATH", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"];
@@ -121,17 +125,7 @@ impl GoFlags {
         let mut answers = lock(&self.answers);
         let flags = answers
             .entry(key)
-            .or_insert_with(|| {
-                let query = ToolQuery::new(go, ["env", "GOFLAGS"], command.cwd);
-                let answer = match ask_tool(&query, env, Duration::from_secs(5)) {
-                    Err(_) if starts_nothing(command.cwd, go, env) => return Ok(None),
-                    asked => asked?,
-                };
-                if answer.len() > 32 * 1024 || answer.contains('\0') {
-                    return Err("`go env GOFLAGS` gave an unusable environment value".into());
-                }
-                Ok(Some(answer.trim_end_matches(['\r', '\n']).to_owned()))
-            })
+            .or_insert_with(|| configured(command.cwd, go, env, LIMIT))
             .clone()?;
         if flags.is_none() && is_go(command.program) {
             return Err(format!(
@@ -184,14 +178,28 @@ impl GoFlags {
     }
 }
 
+/// What `go` says of its GOFLAGS in `cwd`, with `limit` for each question. A version manager is asked
+/// only about a `go` that ran to its end and gave no answer: one that stalled is not asked again.
+fn configured(cwd: &Path, go: &str, env: &Env, limit: Duration) -> Result<Option<String>, String> {
+    let query = ToolQuery::new(go, ["env", "GOFLAGS"], cwd);
+    let answer = match ask_tool(&query, env, limit) {
+        Err(why) if why.ends_with(NO_ANSWER) && starts_nothing(cwd, go, env, limit) => {
+            return Ok(None);
+        }
+        asked => asked?,
+    };
+    if answer.len() > 32 * 1024 || answer.contains('\0') {
+        return Err("`go env GOFLAGS` gave an unusable environment value".into());
+    }
+    Ok(Some(answer.trim_end_matches(['\r', '\n']).to_owned()))
+}
+
 /// Whether `go` is the stand-in of a version manager that has no Go for `cwd`.
-fn starts_nothing(cwd: &Path, go: &str, env: &Env) -> bool {
+fn starts_nothing(cwd: &Path, go: &str, env: &Env, limit: Duration) -> bool {
     let search = lookup(env, "PATH").unwrap_or_default();
+    let ask = ask_managers_within(cwd, env, limit);
     let program = fastgate_cache::declared::program;
-    matches!(
-        program(cwd, search.as_ref(), go, &ask_managers(cwd, env)),
-        Ok(None)
-    )
+    matches!(program(cwd, search.as_ref(), go, &ask), Ok(None))
 }
 
 /// Tool selection and the location of Go's user settings can differ for each command.
@@ -294,4 +302,51 @@ pub(crate) fn image_inputs(
         )?;
     }
     Ok(facts)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// `go` is mise's stand-in, and mise does `says`. What `go` said of its GOFLAGS, and the
+    /// questions that mise got.
+    fn asked(says: &str) -> (Result<Option<String>, String>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mise, go) = (dir.path().join("mise"), dir.path().join("go"));
+        let script = format!("#!/bin/sh\necho \"$1\" >> \"${{0%/*}}/asked\"\n{says}\n");
+        std::fs::write(&mise, script).unwrap();
+        std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&mise, &go).unwrap();
+        let search = format!("{}:/usr/bin:/bin", dir.path().display());
+        let env = Env::from([("PATH".to_owned(), search)]);
+        // Long enough for a shell to start on a busy machine.
+        let limit = Duration::from_secs(2);
+        let flags = configured(dir.path(), go.to_str().unwrap(), &env, limit);
+        let questions = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+        (flags, questions)
+    }
+
+    #[test]
+    fn a_go_that_stalls_is_not_asked_about_again() {
+        let (flags, questions) = asked("exec sleep 20");
+        let why = flags.unwrap_err();
+        assert!(why.ends_with("did not finish in time"), "{why}");
+        assert_eq!(questions, "env\n", "the manager was asked too");
+    }
+
+    #[test]
+    fn a_manager_that_stalls_after_go_gave_no_answer_ends_at_the_same_limit() {
+        let began = std::time::Instant::now();
+        let (flags, questions) = asked("test \"$1\" = which || exit 1\nexec sleep 20");
+        let why = flags.unwrap_err();
+        assert!(why.ends_with(NO_ANSWER), "the first reason stays: {why}");
+        assert_eq!(questions, "env\nwhich\n");
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_manager_without_a_go_leaves_the_flags_unset() {
+        assert_eq!(asked("exit 1"), (Ok(None), "env\nwhich\n".to_owned()));
+    }
 }

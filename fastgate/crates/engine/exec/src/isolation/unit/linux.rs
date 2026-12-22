@@ -25,8 +25,7 @@ impl Unit {
                 let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
                     .map_err(io::Error::other)?;
                 let child = held::launch(prefix, command, &[], held::Place::Beside)?;
-                let placed = slice.prepare(None);
-                if let Err(why) = placed.and_then(|()| slice.start_scope(child.id())) {
+                if let Err(why) = slice.place(child.id()) {
                     return Err(held::refuse(child, why));
                 }
                 held::hold(child, None)

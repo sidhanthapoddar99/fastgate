@@ -11,6 +11,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::{Duration, Instant};
 
 /// The subscription lives exactly as long as the coordinator can use another CPU.
 pub struct CapacityEvents {
@@ -111,13 +112,30 @@ impl CapacityEvents {
     /// Replan only on a release event or the initial subscription. Existing
     /// waiters go first. Every check and the new width commit share one lock.
     pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> Result<u32> {
+        self.grow_while(lease, width, wanted, &|| true)
+    }
+
+    /// As [`CapacityEvents::grow`], but the wait for the lock ends as soon as `runs` says that the
+    /// work has ended.
+    pub fn grow_while(
+        &self,
+        lease: &Lease,
+        width: u32,
+        wanted: u32,
+        runs: &dyn Fn() -> bool,
+    ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
         let ceiling = wanted.min(self.ceiling);
         if width >= ceiling || self.registration != lease.registration() {
             return Ok(width);
         }
         let store = &lease.store;
-        let Ok(admission) = store.admission() else {
+        let check = || match runs() {
+            true => Ok(()),
+            false => Err(crate::store::unknown(lease.run(), "its work has ended")),
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        let Ok(admission) = store.admission_until_checked(end, &check) else {
             return Ok(width);
         };
         let registration = lease.registration();

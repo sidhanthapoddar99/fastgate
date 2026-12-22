@@ -7,7 +7,8 @@ use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// Cargo treats an empty CARGO_HOME as unset and resolves a relative value from its cwd.
 pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -33,6 +34,11 @@ fn system() -> String {
     format!("{}-{system}", std::env::consts::ARCH)
 }
 
+/// The file name of the program `name` on this system, such as `rustc.exe` on Windows.
+pub(crate) fn program_file(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// A pinned toolchain's `bin` folder, which a lint tool runs from.
 pub struct Launch {
     bin: PathBuf,
@@ -45,7 +51,7 @@ impl Launch {
 
     /// The toolchain's program `name`.
     pub(crate) fn beside(&self, name: &str) -> PathBuf {
-        self.bin.join(name)
+        self.bin.join(program_file(name))
     }
 
     fn installed(&self, tool: Tool) -> Vec<PathBuf> {
@@ -53,13 +59,13 @@ impl Launch {
             Tool::Clippy => &["cargo", "cargo-clippy", "clippy-driver", "rustc"],
             _ => &["rustfmt", "cargo", "rustc"],
         };
-        names.iter().map(|name| self.bin.join(name)).collect()
+        names.iter().map(|name| self.beside(name)).collect()
     }
 }
 
 impl Toolchain for Launch {
     fn program(&self, tool: Tool) -> PathBuf {
-        self.bin.join(tool.executable())
+        self.beside(tool.executable())
     }
 
     fn files(&self, tool: Tool) -> Vec<PathBuf> {
@@ -84,7 +90,7 @@ impl Toolchain for Launch {
             command.env("RUSTUP_TOOLCHAIN", name);
         }
         command
-            .env("RUSTC", self.bin.join("rustc"))
+            .env("RUSTC", self.rustc())
             .env("RUSTC_WRAPPER", "")
             .env_remove("RUSTC_WORKSPACE_WRAPPER")
             .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
@@ -448,24 +454,41 @@ fn stamp_copy(tag: &str, prog: &str, place: Option<PathBuf>) -> String {
     )
 }
 
+/// How long a compiler may take to say what it is. It is asked at the start of a command, before any
+/// other limit counts, so one that stalls, as a version manager's shim can, must not hold the
+/// command. A cold compiler on a slow disk or a full machine takes seconds.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
 /// What `program -vV` prints in `cwd` with `extra_env` added: its whole output, or `None` when the
-/// call failed or printed nothing.
+/// call failed, printed nothing or took longer than [`ANSWER_LIMIT`].
 pub(crate) fn query_rustc_version(
     cwd: &Path,
     program: &OsStr,
     extra_env: &[(String, String)],
 ) -> Option<String> {
+    rustc_version_within(cwd, program, extra_env, ANSWER_LIMIT)
+}
+
+fn rustc_version_within(
+    cwd: &Path,
+    program: &OsStr,
+    extra_env: &[(String, String)],
+    limit: Duration,
+) -> Option<String> {
+    /// The most of an answer that is read. A compiler prints a few hundred bytes.
+    const MOST: u64 = 64 << 10;
     let mut cmd = Command::new(program);
     cmd.arg("-vV").current_dir(cwd);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
     cmd.envs(fastgate_base::env::ASK_ONLY);
-    let out = fastgate_base::launch::output(&mut cmd).ok()?;
-    if !out.status.success() {
+    let (status, said) = fastgate_base::launch::bounded(&mut cmd, MOST, limit).ok()?;
+    if !status.success() {
         return None;
     }
-    let text = String::from_utf8(out.stdout).ok()?;
+    let text = String::from_utf8(said).ok()?;
     (!text.trim().is_empty()).then_some(text)
 }
 
@@ -535,6 +558,25 @@ mod tests {
         let named = Path::new(".").join("bin").join("wrap");
         assert!(stamp(named.to_str().unwrap(), &[relative, absolute]).is_some());
         assert_eq!(stamp("", &[relative]), Some(String::new()));
+    }
+
+    /// Windows gives each program the ending `.exe`, and no file has the bare name there.
+    #[test]
+    fn a_toolchains_programs_are_looked_up_by_their_file_names_on_this_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().to_owned();
+        for name in ["cargo", "cargo-clippy", "clippy-driver", "rustc", "rustfmt"] {
+            let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            std::fs::write(bin.join(file), "").unwrap();
+        }
+        let launch = Launch { bin };
+        for tool in [Tool::Clippy, Tool::Rustfmt] {
+            let mut programs = launch.installed(tool);
+            programs.extend([launch.program(tool), launch.rustc()]);
+            for program in programs {
+                assert!(program.is_file(), "{}", program.display());
+            }
+        }
     }
 
     /// Lint takes its toolchain from the file rustup takes: in the nearest folder that holds one,
@@ -638,6 +680,22 @@ mod tests {
         assert_eq!(ask("echo").as_deref(), Some("-vV\n"));
         assert_eq!(ask("false"), None, "a call that failed");
         assert_eq!(ask("true"), None, "a call that said nothing");
+    }
+
+    /// A shim that stalls gives no answer, and nobody waits for it past the limit.
+    #[cfg(unix)]
+    #[test]
+    fn a_compiler_that_stalls_gives_no_answer_at_the_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("rustc");
+        std::fs::write(&shim, "#!/bin/sh\nexec sleep 20\n").unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let began = std::time::Instant::now();
+        let limit = Duration::from_millis(200);
+        let said = rustc_version_within(dir.path(), shim.as_os_str(), &[], limit);
+        assert_eq!(said, None);
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

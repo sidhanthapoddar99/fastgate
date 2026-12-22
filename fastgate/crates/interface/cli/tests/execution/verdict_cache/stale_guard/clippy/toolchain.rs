@@ -113,6 +113,16 @@ fn the_pinned_compiler_wins_over_the_shells() {
     assert_eq!(outside_checked(&sample), (1, 0));
 }
 
+/// A target of `parts` starts no Cargo itself, and its Rust parts do.
+#[test]
+fn a_run_of_parts_names_the_compiler_it_set_aside() {
+    let whole = "[target.whole]\nboundary = \"sources\"\nrunner = \"parts\"\nparts = [\"unit\"]\n";
+    let rust = format!("{RUST}selection = \"opt-in\"\n{whole}");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let doc = run(&sample, &["run", "whole"], &shell(rustup.path(), "other"));
+    set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
+}
+
 /// Rustup reads an override of a folder before the toolchain file.
 #[test]
 fn the_pinned_compiler_wins_over_a_rustup_override() {

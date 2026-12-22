@@ -44,9 +44,9 @@ fn a_producer_that_ended_before_its_scope_is_refused_at_once() {
     }
     let began = Instant::now();
     let why = slice
-        .start_scope(refused.id())
+        .start_scope(refused.id(), Instant::now() + PLACEMENT)
         .expect_err("it never had a scope");
-    assert!(began.elapsed() < Duration::from_secs(20), "{why}");
+    assert!(began.elapsed() < PLACEMENT, "{why}");
     assert!(why.contains("ended before it entered a scope"), "{why}");
     refused.wait().expect("reaped");
 }
@@ -301,8 +301,8 @@ fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
     assert_eq!(bus.calls_to("StartTransientUnit").len(), 1);
 }
 
-/// Starts `touch ran` in a scope of a live target slice, as the child of a test whose manager is a
-/// fake, and says how the start went.
+/// Starts `touch ran` in a scope of a target slice that is made for it, as the child of a test whose
+/// manager is a fake, and says how the start went.
 fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     use crate::isolation::held;
     let end = client::default_deadline();
@@ -317,7 +317,7 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     let mut child =
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
     let began = Instant::now();
-    let placed = slice.start_scope_within(child.id(), limit);
+    let placed = slice.place_until(child.id(), began + limit);
     assert!(began.elapsed() < limit + Duration::from_secs(5));
     if placed.is_ok() {
         let mut gate = child.stdin.take().expect("the gate");
@@ -406,6 +406,34 @@ fn a_scope_that_was_not_made_is_an_error_and_its_command_never_runs() {
             "{says}: the command ran"
         );
     }
+}
+
+/// The slice of a target and the scope of its first command share one limit. Here each answer comes
+/// within it and both together do not, so the call for the scope is not waited for to its answer.
+#[test]
+fn a_slow_slice_leaves_its_first_scope_only_the_rest_of_the_limit() {
+    if let Some(folder) = std::env::var_os(SCOPED) {
+        let limit = Duration::from_secs(4);
+        let why = touch_in_a_scope(Path::new(&folder), limit).expect_err("no scope");
+        assert!(why.contains("deadline elapsed"), "{why}");
+        return;
+    }
+    let of_target = |call: &fastgate_fake_systemd::Call| {
+        let unit = call.first.as_deref().unwrap_or_default();
+        let own = unit.rsplit('-').next().unwrap_or_default();
+        own.starts_with('t') && own.ends_with(".slice")
+    };
+    let slice = Rule::on("StartTransientUnit").and(of_target);
+    let slice = slice.before(|_| std::thread::sleep(Duration::from_secs(2)));
+    let scope = Rule::on("StartTransientUnit").and(is_scope);
+    let scope = scope.before(|_| std::thread::sleep(Duration::from_secs(3)));
+    let scope = scope.answer(Answer::Path("/job/1".into()));
+    let bus = FakeSystemd::start(vec![slice, scope]).expect("fake bus");
+    let folder = tempfile::tempdir().expect("folder");
+    let name = "a_slow_slice_leaves_its_first_scope_only_the_rest_of_the_limit";
+    scoped(&bus, name, folder.path());
+    let asked = bus.calls().into_iter().filter(is_scope).count();
+    assert_eq!(asked, 1, "the slice was made, and the scope was asked for");
 }
 
 fn pending_runner(root: &Path, id: &str) -> RunSlice {
@@ -708,9 +736,7 @@ fn retiring_one_target_invocation_leaves_its_sibling_running() {
     let deadline = client::default_deadline();
     let fixture = |index| {
         let slice = run.0.target(index);
-        slice
-            .prepare(Some(deadline))
-            .expect("bind target invocation");
+        slice.prepare(deadline).expect("bind target invocation");
         let owned = slice
             .activation
             .get()
@@ -783,7 +809,9 @@ fn a_run_inside_a_target_is_recovered_whether_it_ended_or_still_runs() {
     let root = tempfile::tempdir().expect("scratch root");
     let outer = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
     let target = outer.0.target(0);
-    target.prepare(None).expect("bind the target's slice");
+    target
+        .prepare(client::default_deadline())
+        .expect("bind the target's slice");
     for running in [false, true] {
         let root = tempfile::tempdir().expect("the inner run's scratch root");
         let id = fixture_name(root.path());
@@ -818,7 +846,9 @@ fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_a
     let in_lease = |index| {
         let mut target = outer.0.target(index);
         target.made = Some(made.clone());
-        target.prepare(None).expect("bind the target's slice");
+        target
+            .prepare(client::default_deadline())
+            .expect("bind the target's slice");
         target
     };
     let end = client::default_deadline();
@@ -828,12 +858,12 @@ fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_a
     assert_eq!(made.listed(), 1, "a stop that was sent proves nothing yet");
 
     let mut late = Command::new("sleep").arg("60").spawn().expect("a producer");
-    let refused = target.start_scope(late.id());
+    let refused = target.place(late.id());
     late.kill().expect("end the late producer");
     late.wait().expect("reap the late producer");
     let why = refused.expect_err("no scope in a stopped slice");
     assert!(why.contains("was stopped already"), "{why}");
-    assert_eq!(target.prepare(None).expect_err("no work either"), why);
+    assert_eq!(target.prepare(end).expect_err("no work either"), why);
 
     assert!(wait(Duration::from_secs(20), || !target.dir.exists()));
     let _second = in_lease(1);
@@ -992,7 +1022,7 @@ fn a_child_is_proved_unlinked_after_its_parent_slice_goes_too() {
     let run = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
     let target = run.0.target(0);
     target
-        .prepare(Some(client::default_deadline()))
+        .prepare(client::default_deadline())
         .expect("bind the target slice");
     assert!(target.dir.is_dir(), "the child slice has a cgroup");
     let pins: [OwnedFd; 2] = [

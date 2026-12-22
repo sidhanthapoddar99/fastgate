@@ -10,10 +10,15 @@ use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::CapacityEvents;
 use fastgate_run::machine::Allowance;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
-/// Ends the thread that grows the run, however its targets end.
-struct Ends(mpsc::Sender<Told>);
+/// Ends the thread that grows the run, however its targets end. The run's result waits for that
+/// thread, so the flag ends a look that is under way, and the word wakes a thread that waits.
+struct Ends<'a> {
+    told: mpsc::Sender<Told>,
+    ended: &'a AtomicBool,
+}
 
 enum Told {
     /// Another run started, ended or changed what it holds.
@@ -22,9 +27,21 @@ enum Told {
     Ended,
 }
 
-impl Drop for Ends {
+impl Drop for Ends<'_> {
     fn drop(&mut self) {
-        let _ = self.0.send(Told::Ended);
+        self.ended.store(true, Ordering::Release);
+        let _ = self.told.send(Told::Ended);
+    }
+}
+
+/// Calls `look` at each change that `told` names, until the run's targets `ended`. A change that was
+/// told before their end and not looked at yet gets no look.
+fn until_ended(told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut look: impl FnMut()) {
+    while let Ok(Told::Capacity) = told.recv() {
+        if ended.load(Ordering::Acquire) {
+            return;
+        }
+        look();
     }
 }
 
@@ -58,9 +75,10 @@ impl Reserved {
             own: self.width,
             wanted,
         };
+        let ended = &AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let ends = Ends(send);
-            scope.spawn(move || grows.until_ended(&receive, Spare::new(run.clone())));
+            let ends = Ends { told: send, ended };
+            scope.spawn(move || grows.until_ended(&receive, ended, Spare::new(run.clone())));
             let out = targets();
             drop(ends);
             out
@@ -92,14 +110,38 @@ struct Grows<'a> {
 
 impl Grows<'_> {
     /// Takes what is free at each word of `told` and lends it to the target, until the run ends.
-    fn until_ended(self, told: &mpsc::Receiver<Told>, mut spare: Spare) {
+    fn until_ended(self, told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut spare: Spare) {
         let mut width = self.own;
-        while let Ok(Told::Capacity) = told.recv() {
+        let runs = || !ended.load(Ordering::Acquire);
+        until_ended(told, ended, || {
             // A queue that cannot be read now only keeps the run on the width it has.
-            if let Ok(grown) = self.events.grow(self.lease, width, self.wanted) {
+            let grown = self
+                .events
+                .grow_while(self.lease, width, self.wanted, &runs);
+            if let Ok(grown) = grown {
                 width = grown;
             }
             spare.lend(self.allowance.width(width, CASE_BYTES), [self.own]);
-        }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_told_before_the_end_and_not_looked_at_yet_gets_no_look() {
+        let (told, receive) = mpsc::channel();
+        let ended = &AtomicBool::new(false);
+        let ends = Ends {
+            told: told.clone(),
+            ended,
+        };
+        told.send(Told::Capacity).unwrap();
+        drop(ends);
+        let mut looks = 0;
+        until_ended(&receive, ended, || looks += 1);
+        assert_eq!(looks, 0);
     }
 }

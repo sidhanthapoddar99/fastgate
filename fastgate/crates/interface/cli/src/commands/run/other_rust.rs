@@ -23,8 +23,10 @@ pub(in crate::commands) fn find(
     answered: &Answered,
 ) -> Vec<Said> {
     let config = &loaded.config;
-    let runs = targets.iter().filter_map(|name| {
-        let run = config.runs.get(name)?;
+    // A target of `parts` starts nothing itself.
+    let leaves = super::machine::selected_leaves(config, targets);
+    let runs = leaves.filter_map(|(name, _)| {
+        let run = &config.runs[name];
         (starts_cargo(run) && !project_chooses(config, run)).then_some((name, run))
     });
     let runs: Vec<_> = runs.collect();
