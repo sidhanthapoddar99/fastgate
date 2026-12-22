@@ -344,7 +344,12 @@ mod tests {
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
             let (_, plan, _) = queue
-                .plan_with(&admission, &ticket, true, &crate::disk::ProbeSet::default())
+                .plan_with(
+                    &admission,
+                    &ticket,
+                    (true, false),
+                    &crate::disk::ProbeSet::default(),
+                )
                 .expect("read MemAvailable");
             admission.release().expect("release before reclaim");
             plan
@@ -373,7 +378,7 @@ mod tests {
             let admission = queue.store.admission().expect("admission");
             let disk = crate::disk::ProbeSet::default();
             queue
-                .plan_with(&admission, ticket, true, &disk)
+                .plan_with(&admission, ticket, (true, false), &disk)
                 .expect("a live machine");
             queue.store.root().join("cpu.json").exists()
         };
