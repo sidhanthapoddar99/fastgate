@@ -31,7 +31,6 @@ fn a_table_holds_each_language_s_programs_with_what_they_read_and_look_for() {
     assert_eq!(reads, ["docs/**", "crates/linter/resources/**"]);
     let looks: Vec<_> = rust.looks().collect();
     assert_eq!(looks, [".insta.yaml", ".git", "pyproject.toml"]);
-    assert!(!rust.reads_everything());
     assert!(table.section(Language::Go).is_some());
     assert!(table.section(Language::Cmake).is_none());
 }
@@ -92,17 +91,6 @@ fn what_the_table_cannot_promise_is_an_error() {
             "{text}: {faults:?}"
         );
     }
-}
-
-#[test]
-fn a_program_that_may_read_anything_widens_to_everything() {
-    let table = parse("[rust]\n\"tool\" = [\"**\"]\n").expect("a table");
-    assert!(
-        table
-            .section(Language::Rust)
-            .expect("rust")
-            .reads_everything()
-    );
 }
 
 #[test]

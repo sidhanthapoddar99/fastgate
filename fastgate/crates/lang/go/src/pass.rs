@@ -1,8 +1,7 @@
 //! What a pass of a Go target depends on beside the files of the checkout: the Go release, its
 //! settings, the C compiler it calls, and the files that its packages are built from, because a
 //! generated one can be in a folder that Git ignores. With them, the files that set how the
-//! modules build, and the folder of each package, which a key that the reads table narrows counts
-//! in place of the whole module. Whatever this cannot place is an error, so the target runs fresh.
+//! modules build. Whatever this cannot place is an error, so the target runs fresh.
 
 #[path = "pass/gomod.rs"]
 mod gomod;
@@ -77,7 +76,6 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         build_outputs: settings.outputs(cwd),
         facts: vec![("go".to_owned(), version?), settings.fact()],
         ignored: Ignored::OwnPackages,
-        unlisted: settings.unlisted(),
         ..PassInputs::default()
     };
     let top = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
@@ -99,7 +97,7 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
 
 /// The files beside the checkout's, `top`, that set how the programs build: the workspace's, the C
 /// compilers' and the profile that `-pgo` names, and why a C compiler setting may lead C code into
-/// the checkout. A profile that is no file leaves the reads of the build unlisted.
+/// the checkout.
 fn beside(
     settings: &Settings,
     (top, cwd, run): (&Path, &Path, &Run),
@@ -127,10 +125,7 @@ fn beside(
     }
     let compilers = compilers(settings, (top, cwd, &search), question, &mut found.facts);
     files.extend(compilers.files);
-    match settings.profile(cwd) {
-        Ok(profile) => files.extend(profile),
-        Err(why) => found.unlisted = found.unlisted.take().or(Some(why)),
-    }
+    files.extend(settings.profile(cwd));
     Ok((files, compilers.odd))
 }
 
@@ -475,10 +470,9 @@ fn counted_settings(printed: &str) -> String {
     fact.unwrap_or_else(|_| printed.to_owned())
 }
 
-/// The folders of the person's own modules that the tests are built from, the folder of each of
-/// their packages and the files that they are built from, with each module's `go.mod`. `beside`
-/// are files that set how they build. Vendored code is built from the folder of the `vendor` list, which is then a
-/// package of its own.
+/// The folders of the person's own modules that the tests are built from and the files that they
+/// are built from, with each module's `go.mod`. `beside` are files that set how they build, and
+/// `vendor` is the list of the vendored modules, when Go builds from their copies.
 fn own(
     listed: &Listed,
     (vendor, beside): (Option<PathBuf>, Vec<PathBuf>),
@@ -486,11 +480,6 @@ fn own(
     found: &mut PassInputs,
 ) -> Result<(), String> {
     let mut folders = BTreeSet::new();
-    let mut packages: BTreeSet<PathBuf> = vendor
-        .iter()
-        .filter_map(|list| list.parent())
-        .map(Path::to_owned)
-        .collect();
     let mut files: BTreeSet<PathBuf> = vendor.iter().cloned().chain(beside).collect();
     let mut go_mods = BTreeSet::new();
     files.extend(vendored_files(listed, vendor.as_deref()));
@@ -499,7 +488,6 @@ fn own(
     }
     for own in &listed.own {
         folders.insert(own.module.clone());
-        packages.insert(own.dir.clone());
         if let Some(go_mod) = &own.go_mod {
             go_mods.insert(go_mod.clone());
         }
@@ -524,7 +512,6 @@ fn own(
         .join("\n");
     found.facts.push(("modules".to_owned(), releases));
     found.folders = folders.into_iter().collect();
-    found.packages = packages.into_iter().collect();
     found.files = files.into_iter().collect();
     Ok(())
 }
