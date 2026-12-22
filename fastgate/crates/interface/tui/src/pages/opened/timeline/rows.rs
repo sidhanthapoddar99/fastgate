@@ -1,6 +1,6 @@
 //! Which rows the time line has in a given height, and how wide its columns are.
 
-use crate::app::opened::OpenTarget;
+use crate::app::opened::{OpenTarget, Spot};
 use crate::fmt;
 use crate::model::runs::{Silent, silent};
 use fastgate_status::outcome;
@@ -8,7 +8,7 @@ use fastgate_status::{CommandRun, Part};
 
 /// One row of the time line.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Row {
+pub(in crate::pages::opened) enum Row {
     /// Waited and got ready, in one row when there is little room.
     Early,
     Waited,
@@ -25,8 +25,28 @@ pub(super) enum Row {
     Reused,
 }
 
+impl Row {
+    /// What the row tells of, where that is one thing with a row in the table too.
+    pub(in crate::pages::opened) fn spot(&self) -> Option<Spot> {
+        match self {
+            Self::Early | Self::Waited | Self::Ready => Some(Spot::Startup),
+            Self::Target(at) => Some(Spot::Target(*at)),
+            Self::Finished => Some(Spot::Finishing),
+            Self::Others(_) | Self::Untold | Self::Unknown | Self::Reused => None,
+        }
+    }
+
+    /// Whether it tells of this, alone or among others.
+    pub(in crate::pages::opened) fn tells_of(&self, spot: Spot) -> bool {
+        match (self, spot) {
+            (Self::Others(all), Spot::Target(at)) => all.contains(&at),
+            _ => self.spot() == Some(spot),
+        }
+    }
+}
+
 /// The rows that fit in `most`, in the order of time. The selected target always has one.
-pub(super) fn rows(
+pub(in crate::pages::opened) fn rows(
     run: &CommandRun,
     targets: &[OpenTarget<'_>],
     selected: usize,

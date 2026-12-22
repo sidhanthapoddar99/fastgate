@@ -73,17 +73,21 @@ fn legend(cx: &Cx<'_>, parts: &CommandParts, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
-fn tip(run: &CommandRun, phase: Phase, parts: &CommandParts) -> Tip {
-    let ms = took(parts, phase);
-    let share = fmt::percent(ms, run.whole_ms);
-    let share = share.map_or_else(String::new, |share| format!(", {share} of the run"));
-    let means = match phase {
+/// What the time of a part went into.
+pub(crate) fn means(phase: Phase) -> &'static str {
+    match phase {
         Phase::Waited => "The run stood in line until the machine had room for it.",
         Phase::Ready => "Before the first target: what changed, and which passes still count.",
         Phase::Built => "Something was building. Tests of another target may have run too.",
         Phase::Tested => "Only tests and checks ran, and nothing was building.",
         Phase::Finished => "After the last target: the report and what is kept of the run.",
-    };
+    }
+}
+
+fn tip(run: &CommandRun, phase: Phase, parts: &CommandParts) -> Tip {
+    let ms = took(parts, phase);
+    let share = fmt::percent(ms, run.whole_ms);
+    let share = share.map_or_else(String::new, |share| format!(", {share} of the run"));
     let held = run.wait_kind.as_deref().and_then(say::wait);
     Tip::new(say::first_up(phase.words()))
         .fact("Took", format!("{}{share}", fmt::took(ms)))
@@ -91,7 +95,7 @@ fn tip(run: &CommandRun, phase: Phase, parts: &CommandParts) -> Tip {
             "Waited",
             held.filter(|_| phase == Phase::Waited).map(str::to_owned),
         )
-        .fact("Means", means)
+        .fact("Means", means(phase))
 }
 
 /// The whole run for the mouse over its bar in a list: each part that took time.

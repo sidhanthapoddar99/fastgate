@@ -19,8 +19,11 @@ const MOST: u16 = 58;
 /// Between the longest name of a fact and what it says.
 const APART: usize = 2;
 
-/// The tip of the place `at`, on a page that shows its rows.
+/// The tip of the place `at`, on a page that shows its rows and on an opened run.
 pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
+    if let Some((time, line)) = app.time_at(at) {
+        return time.tip(line);
+    }
     if !matches!(app.mode, Mode::Menu | Mode::Page) || !layout::fits(app.size) {
         return None;
     }

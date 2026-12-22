@@ -65,7 +65,7 @@ fn frame(app: &App, buf: &mut Buffer) {
             let head = Head::new("Projects").focused(true);
             bars::filter::draw(app, buf, frame.filter);
             let inner = panel::draw(t, buf, frame.page, &head);
-            over::picker::draw(t, picker, buf, inner);
+            over::picker::draw(t, (picker, app.row_under()), buf, inner);
         }
         (_, _, Some(cx)) => {
             bars::title(app, buf, frame.title, title);
@@ -124,7 +124,8 @@ fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
     }
     table::draw(app, cx, body, buf);
     if let Some(laid) = detail::Laid::of(app, cx, body.detail) {
-        laid.draw(cx.theme, buf);
+        let mouse = app.pointed().filter(|_| body.sheet.is_none());
+        laid.draw(cx.theme, buf, mouse);
     }
     if body.below.height > 0
         && let Some(below) = shown.model.below(cx, inner_room(body.below))

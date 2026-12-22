@@ -8,6 +8,7 @@ use crate::testing::{Stage, story};
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
+mod highlight;
 mod picker;
 
 const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);

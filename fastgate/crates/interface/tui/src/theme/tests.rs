@@ -120,10 +120,40 @@ fn signs_and_parts_that_stand_side_by_side_never_share_a_colour() {
         }
         assert_ne!(fg(Role::Measure), t.rail().fg, "{name}: a bar and its rail");
         for pair in Phase::ALL.windows(2) {
-            let same = t.phase(pair[0]).fg == t.phase(pair[1]).fg;
-            // The terminal has one magenta for two parts, and their fills tell them apart.
-            assert!(!same || t.scheme == Scheme::Terminal, "{name}: {pair:?}");
+            assert_ne!(t.phase(pair[0]).fg, t.phase(pair[1]).fg, "{name}: {pair:?}");
             assert_ne!(pair[0].glyph(), pair[1].glyph());
         }
     }
+}
+
+#[test]
+fn the_colours_of_a_legend_can_be_told_apart_in_every_theme() {
+    for t in every() {
+        let name = t.scheme.name();
+        for (i, a) in Activity::ALL.into_iter().enumerate() {
+            for b in &Activity::ALL[i + 1..] {
+                // Greyscale has only lightness, and 256 colours hold one grey for these two.
+                if t.scheme == Scheme::Grey && (a, *b) == (Activity::Wait, Activity::Build) {
+                    continue;
+                }
+                assert_ne!(
+                    t.swatch(a).style.fg,
+                    t.swatch(*b).style.fg,
+                    "{name}: {a:?}, {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bar_and_the_legend_have_the_same_colour_and_without_colour_the_same_fill() {
+    for t in every() {
+        for phase in Phase::ALL {
+            assert_eq!(t.swatch(phase.activity()).style.fg, t.phase(phase).fg);
+        }
+    }
+    let plain = Theme::plain(Scheme::Violet);
+    let said = Activity::ALL.map(|a| plain.swatch(a).content.into_owned());
+    assert_eq!(said.concat(), "·▓█░▒", "each fill once");
 }

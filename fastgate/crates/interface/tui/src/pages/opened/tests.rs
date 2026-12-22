@@ -1,6 +1,7 @@
 mod log;
 pub(crate) mod refused;
 pub(crate) mod stopped;
+mod table;
 pub(crate) mod waited;
 
 use crate::LogText;
@@ -159,12 +160,12 @@ fn row_of(screen: &str, name: &str) -> (u16, u16) {
 fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
     let mut stage = opened(friday(|_| ()), WIDE, None);
     let before = stage.screen(160, 48);
-    says(&before, &["▌ api", "── api ─"]);
+    says(&before, &["▌ api"]);
     stage.did.clear();
     let web = row_of(&before, "web ");
     stage.mouse(MouseEventKind::Moved, web);
     let over = stage.screen(160, 48);
-    says(&over, &["▌ web", "── web ─"]);
+    says(&over, &["▌ web"]);
     assert!(!over.contains("▌ api"), "{over}");
     assert!(
         stage.did.is_empty(),
@@ -173,22 +174,15 @@ fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
     );
     // Its bar is part of its row too.
     stage.mouse(MouseEventKind::Moved, (web.0 + 30, web.1));
-    says(&stage.screen(160, 48), &["── web ─"]);
+    says(&stage.screen(160, 48), &["▌ web"]);
     stage.mouse(MouseEventKind::Moved, (0, 0));
-    says(&stage.screen(160, 48), &["▌ api", "── api ─"]);
+    says(&stage.screen(160, 48), &["▌ api"]);
     // Tab moves on from the chosen target, as before, and the mark follows the keys.
     stage.mouse(MouseEventKind::Moved, web);
-    stage.press("tab");
+    stage.press("tab tab");
     let after = stage.screen(160, 48);
-    assert!(!after.contains("── api ─"), "{after}");
-    // The time line's rule, not the heading of the command above it.
-    let rule = after
-        .split("── ")
-        .skip(1)
-        .filter_map(|rest| rest.split(' ').next())
-        .find(|name| name.starts_with(char::is_alphanumeric) && *name != "Run");
-    let rule = rule.expect("a rule with a name");
-    says(&after, &[&format!("▌ {rule} ")]);
+    says(&after, &["▌ lint"]);
+    assert!(!after.contains("▌ web"), "{after}");
 }
 
 #[test]
@@ -203,7 +197,7 @@ fn a_target_without_a_start_has_a_time_and_no_bar() {
         let api = api.expect("the api target");
         (api.start_ms, api.end_ms) = (None, None);
     });
-    let screen = opened(doc, FULL, None).screen(120, 40);
+    let screen = opened(doc, WIDE, None).screen(160, 48);
     let row = |name: &str| {
         let rows = screen.lines().filter_map(inside);
         let start = |l: &&str| l.trim_start_matches([' ', '▌']).starts_with(name);
@@ -286,14 +280,14 @@ fn where_it_built_is_said_only_for_a_target_that_built() {
                 }
             }
         });
-        opened(doc, (200, 60), None).screen(200, 60)
+        let mut stage = opened(doc, SMALL, None);
+        let api = row_of(&stage.screen(80, 24), "api ");
+        stage.mouse(MouseEventKind::Moved, api);
+        stage.screen(80, 24)
     };
     let plain = built(None);
-    assert!(!plain.contains("built on disk"), "{plain}");
-    says(
-        &built(Some(1_000)),
-        &["built on disk: no RAM budget is set"],
-    );
+    assert!(!plain.contains("on disk"), "{plain}");
+    says(&built(Some(1_000)), &["1s on disk: no RAM budget"]);
 }
 
 #[test]

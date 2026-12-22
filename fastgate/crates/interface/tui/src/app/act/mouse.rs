@@ -7,16 +7,19 @@
 use super::{Act, By};
 use crate::app::keys::Where;
 use crate::app::mode::{Mode, Step};
+use crate::app::opened::Spot;
+use crate::app::trail::Picker;
 use crate::app::{App, Effect, Notice};
 use crate::model::look::Tab;
+use crate::pages::opened::TimeBox;
 use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
-use crate::shell::layout::{Body, Frame, Piece};
+use crate::shell::layout::{Body, Frame};
 use crate::shell::menu::{self, Entry};
 use crate::widgets::details::Button;
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Position;
 
 /// What the mouse asks for, once its place on the screen is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,8 @@ enum Asks {
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
+    /// A target of an opened run, by its bar or its row in the table.
+    Target(usize),
     /// A button in the detail: copy, as `c` does, or open, as `o` does.
     Button(Button),
     Wheel {
@@ -55,12 +60,17 @@ impl App {
         let at = Position::new(event.column, event.row);
         self.mouse_at = Some(at);
         match self.asks(event) {
-            Some(Asks::Wheel { menu: false, by }) if self.read_at(at, 3 * by) => Vec::new(),
+            Some(Asks::Wheel { menu: false, by })
+                if self.turn_table(at, by) || self.read_at(at, 3 * by) =>
+            {
+                Vec::new()
+            }
             Some(Asks::Entry(Entry::Page(page))) => self.click_page(page),
             Some(Asks::Entry(Entry::Help)) if !matches!(self.mode, Mode::Explaining { .. }) => {
                 self.act(Act::Explain)
             }
             Some(Asks::Row(row)) => self.click_row(row),
+            Some(Asks::Target(target)) => self.click_target(at, target),
             Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
             Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
             Some(Asks::ThisProject) => self.this_project(),
@@ -77,12 +87,14 @@ impl App {
     pub(crate) fn hover(&mut self, event: MouseEvent) {
         let at = Position::new(event.column, event.row);
         let frame = Frame::of(self.size);
+        let was = self.row_under();
         self.mouse_at = Some(at);
+        self.dirty |= self.row_under() != was;
+        self.hover_timeline(at);
         let tip = crate::shell::over::tip::at(self, at);
         // The box follows the mouse along one thing, so it is drawn again at each of its moves.
         self.dirty |= tip.is_some() || self.tip.is_some();
         self.tip = tip;
-        self.hover_timeline(at);
         let says = crate::shell::layout::fits(self.size)
             .then(|| menu::hover_at(self, frame.menu, frame.named(), at))
             .flatten();
@@ -97,26 +109,62 @@ impl App {
         }
     }
 
-    /// Over a target's row of an opened run's time line, the time line marks that target and
-    /// tells its facts as `Tab` would. Anywhere else it marks the chosen target again.
+    /// The time line's box of an opened run and the line of it under `at`, while that run has the
+    /// keys.
+    pub(crate) fn time_at(&self, at: Position) -> Option<(TimeBox<'_>, usize)> {
+        let opened = self.mode.opened()?;
+        let shows = matches!(self.mode, Mode::Opened(_)) && crate::shell::layout::fits(self.size);
+        let cx = self.cx().filter(|_| shows)?;
+        crate::shell::opened::time_at(&cx, opened, self.size, at)
+    }
+
+    /// Over a bar of an opened run or a row of the table under the bars, both are marked, as
+    /// `Tab` would mark a target. A row out of view comes into it. Outside the box, the chosen
+    /// target is marked again and the table follows it.
     fn hover_timeline(&mut self, at: Position) {
-        let found = self.cx().and_then(|cx| {
-            let opened = self.mode.opened()?;
-            let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
-            let inside = panel::inner(plan.timeline);
-            let room = crate::shell::layout::inner_room(plan.timeline);
-            let line = usize::from(at.y.checked_sub(inside.y)?);
-            let rows = usize::from(room.rows);
-            inside.contains(at).then(|| {
-                crate::pages::opened::timeline_target(&cx, opened, (room.width, rows), line)
-            })?
+        let found = self.time_at(at).map(|(time, line)| {
+            let spot = time.spot(line);
+            (spot, spot.and_then(|spot| time.reaching(spot)))
         });
-        if let Some(opened) = self.mode.opened_mut()
-            && opened.hovered != found
-        {
-            opened.hovered = found;
+        let Some(opened) = self.mode.opened_mut() else {
+            return;
+        };
+        let (hovered, top) = match found {
+            Some((spot, top)) => (spot, top.or(opened.table_top)),
+            None => (None, None),
+        };
+        if (opened.hovered, opened.table_top) != (hovered, top) {
+            (opened.hovered, opened.table_top) = (hovered, top);
             self.dirty = true;
         }
+    }
+
+    /// Scrolls the table under the mouse. `false` where none is, or all of it is in view.
+    fn turn_table(&mut self, at: Position, by: i8) -> bool {
+        let turned = self.time_at(at);
+        let Some(top) = turned.and_then(|(time, line)| time.turned(line, by)) else {
+            return false;
+        };
+        if let Some(opened) = self.mode.opened_mut() {
+            opened.table_top = Some(top);
+        }
+        self.hover_timeline(at);
+        true
+    }
+
+    /// Chooses the target as `Tab` does, and the rows of the table stay where they are under the
+    /// mouse.
+    fn click_target(&mut self, at: Position, target: usize) -> Vec<Effect> {
+        let top = self.time_at(at).and_then(|(time, _)| time.top());
+        match self.mode.opened_mut() {
+            Some(opened) if opened.target != target => {
+                opened.choose(target);
+                opened.table_top = top;
+            }
+            _ => return Vec::new(),
+        }
+        self.hover_timeline(at);
+        self.ask_log()
     }
 
     fn asks(&self, event: MouseEvent) -> Option<Asks> {
@@ -146,7 +194,10 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => match self.button_at(at) {
                 Some(button) => Some(Asks::Button(button)),
-                None => self.row_at(at).map(Asks::Row),
+                None => self
+                    .target_at(at)
+                    .map(Asks::Target)
+                    .or_else(|| self.row_at(at).map(Asks::Row)),
             },
             _ => None,
         }
@@ -167,27 +218,42 @@ impl App {
         laid.button_at(at)
     }
 
+    /// The target whose bar or row in the table is drawn at `at`.
+    fn target_at(&self, at: Position) -> Option<usize> {
+        let (time, line) = self.time_at(at)?;
+        match time.spot(line)? {
+            Spot::Target(target) => Some(target),
+            Spot::Startup | Spot::Finishing | Spot::Whole => None,
+        }
+    }
+
+    /// Where the mouse is, on a page that shows its rows.
+    pub(crate) fn pointed(&self) -> Option<Position> {
+        self.mouse_at
+            .filter(|_| matches!(self.mode, Mode::Menu | Mode::Page))
+    }
+
+    /// The row under the mouse, of the page's list or of the open list of projects.
+    pub(crate) fn row_under(&self) -> Option<usize> {
+        let at = self.mouse_at?;
+        match &self.mode {
+            Mode::Picking(picker) => self.picked_at(picker, at),
+            _ => self.row_at(at),
+        }
+    }
+
+    fn picked_at(&self, picker: &Picker, at: Position) -> Option<usize> {
+        let page = Frame::of(self.size).page;
+        crate::shell::over::picker::row_at(picker, panel::inner(page), at)
+    }
+
     /// The listed row drawn at `at`, on a page that shows its rows.
     fn row_at(&self, at: Position) -> Option<usize> {
         if !matches!(self.mode, Mode::Menu | Mode::Page) {
             return None;
         }
         let body = Body::of(self)?;
-        let at = body.under(at)?;
-        let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
-        let inner = panel::inner(boxed.area);
-        let line = Rect {
-            x: boxed.area.x,
-            width: boxed.area.width,
-            ..inner
-        };
-        if !line.contains(at) {
-            return None;
-        }
-        match boxed.lines.get(usize::from(at.y - inner.y))? {
-            Piece::Row(row) => Some(*row),
-            Piece::Head | Piece::Gap | Piece::Heading(_) => None,
-        }
+        crate::shell::table::row_at(&body, body.under(at)?)
     }
 
     /// The page opens with the menu holding the keys, as the arrows in the menu leave it.
@@ -230,9 +296,8 @@ impl App {
             return Vec::new();
         };
         let at = Position::new(event.column, event.row);
-        let page = Frame::of(self.size).page;
-        let row = crate::shell::over::picker::row_at(picker, panel::inner(page), at);
-        let inside = page.contains(at);
+        let row = self.picked_at(picker, at);
+        let inside = Frame::of(self.size).page.contains(at);
         match event.kind {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if inside => {
                 let by = if event.kind == MouseEventKind::ScrollUp {
