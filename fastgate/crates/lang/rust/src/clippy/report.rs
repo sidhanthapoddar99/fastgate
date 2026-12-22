@@ -36,7 +36,13 @@ enum Record {
     CompilerMessage {
         message: Message,
     },
-    BuildScriptExecuted,
+    BuildScriptExecuted {
+        #[serde(default)]
+        package_id: String,
+        /// What the script sets for the compiler of its package.
+        #[serde(default)]
+        env: Vec<(String, String)>,
+    },
     BuildFinished {
         success: bool,
     },
@@ -112,7 +118,18 @@ pub(crate) fn read(
                 }
             }
             Record::CompilerMessage { message } => findings.extend(finding(message, place)?),
-            Record::BuildScriptExecuted => {}
+            Record::BuildScriptExecuted { package_id, env } => {
+                // Cargo tells this on every build, so also when the crate is fresh.
+                let chooses = |(name, _): (String, String)| {
+                    fastgate_base::env::fold_name(name) == crate::inputs::CLIPPY_CONF_DIR
+                };
+                if selected.contains(&package_id) && env.into_iter().any(chooses) {
+                    return Err(format!(
+                        "cannot tell which config Clippy takes for `{package_id}`, because its build \
+                         script sets CLIPPY_CONF_DIR; set it under `[env]` in Cargo's config instead"
+                    ));
+                }
+            }
             Record::BuildFinished { success } => {
                 if lines.next().is_some() {
                     return Err("Cargo output follows its build-finished record".into());
@@ -263,5 +280,23 @@ mod tests {
                 "accepted {output:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_build_script_may_not_choose_the_config_of_a_checked_crate() {
+        let own = "path+file:///repo#example@0.1.0";
+        let run = |package: &str, name: &str| {
+            let script = serde_json::json!({
+                "reason": "build-script-executed",
+                "package_id": package,
+                "env": [["OTHER", "1"], [name, "/rules"]],
+            });
+            let done = r#"{"reason":"build-finished","success":true}"#;
+            read(&format!("{script}\n{done}\n"), place(), &selected()).map(drop)
+        };
+        let why = run(own, "CLIPPY_CONF_DIR").unwrap_err();
+        assert!(why.contains("CLIPPY_CONF_DIR"), "{why}");
+        run(own, "ANOTHER").unwrap();
+        run("path+file:///repo#other@0.1.0", "CLIPPY_CONF_DIR").unwrap();
     }
 }
