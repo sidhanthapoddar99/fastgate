@@ -208,7 +208,7 @@ fn stops(dir: &Path, script: &str, late: Duration) -> Duration {
 #[test]
 fn a_stop_asks_a_child_that_runs_beside_the_slice() {
     alone("a_stop_asks_a_child_that_runs_beside_the_slice", |dir| {
-        let script = "trap 'echo > asked; exit' TERM; echo > ready; sleep 30 & wait";
+        let script = "trap 'echo > asked; exit' TERM; sleep 30 & echo > ready; wait";
         let took = stops(dir, script, Duration::ZERO);
         assert!(dir.join("asked").exists(), "it was killed and never asked");
         assert!(took < Duration::from_secs(5), "took {took:?}");
