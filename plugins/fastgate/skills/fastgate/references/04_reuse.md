@@ -471,7 +471,8 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
-- A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.
+- A target that starts and does not end green loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`: a failed case, a crash, a time cap, a process left running or a failed step it needs. When one of its files changed during such a run, it loses every pass, because nobody knows the files it began with.
+- A run with `--no-cache`, `--filter` or `--case` that ends green, or that you stop before its target ended, leaves the pass as it was. A `--cache-shadow` run that you stop leaves none for the target it had started.
 - `fastgate run --cache-shadow` runs every selected target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
 
 ## Runs over a change: Rust and Go packages

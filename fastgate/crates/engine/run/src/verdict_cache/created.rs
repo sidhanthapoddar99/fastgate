@@ -22,6 +22,10 @@ impl Run<'_> {
             return None;
         }
         let keys = self.keys(&target.name, &pending.environment, after)?;
+        // Another run may have failed over the created files while this one ran.
+        if !self.store.knows_marks(&pending.key, &keys.own) {
+            return None;
+        }
         if keys.own.selector == pending.key.selector {
             return Some(keys.own);
         }

@@ -14,6 +14,7 @@ pub(super) const BUN: &str = r#"
 if [ "$1" = "--version" ]; then echo '1.5.0'; exit 0; fi
 files() { printf '%s\n' 'bundled:///libs/lib.es5.d.ts' "$PWD/a.ts"; }
 case "$*" in *--listFilesOnly*) files; echo '✓ No type errors in 0 files [1ms]' >&2; exit 0 ;; esac
+sh ../.git/during 2>/dev/null
 prev=''; for word in "$@"; do [ "$prev" = --tsBuildInfoFile ] && state="$word"; prev="$word"; done
 case "$*" in *--incremental*) echo warm >> ../.git/bun.calls; : > "$state.bun-check.tsbuildinfo" ;; *) echo cold >> ../.git/bun.calls ;; esac
 if [ -e ../.git/fail ]; then
@@ -95,6 +96,25 @@ fn a_gate_failure_clears_the_pass_checked_with_state() {
     assert_eq!(exit, Some(1), "{text}");
     assert_eq!(calls(&project), ["warm", "cold"]);
     // A full check found what the state's check passed: that pass is gone, so the next run checks.
+    let (doc, exit) = project.check("bun");
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(calls(&project), ["warm", "cold", "warm"], "{doc}");
+}
+
+/// The file changed while the gate's check failed over the old text. Both passes were for that text.
+#[test]
+fn a_gate_failure_before_an_edit_clears_the_pass_checked_with_state() {
+    if guard_off() {
+        return;
+    }
+    let project = project();
+    project.settled("bun", "a run with state");
+    project.write(".git/fail", "");
+    project.write(".git/during", "echo 'export const a = 4' > a.ts\n");
+    let (text, exit) = gate(&project);
+    assert_eq!(exit, Some(3), "{text}");
+    fs::remove_file(project.root().join(".git/during")).expect("removed");
+    project.write("web/a.ts", "export const a = 2\n");
     let (doc, exit) = project.check("bun");
     assert_eq!(exit, 1, "{doc}");
     assert_eq!(calls(&project), ["warm", "cold", "warm"], "{doc}");

@@ -16,6 +16,7 @@ mod decide;
 mod handoff;
 mod key;
 mod left;
+mod mark;
 mod narrowed;
 mod outside;
 mod permit;
@@ -34,13 +35,14 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub use always::{Always, DAY, Mark, always_runs};
+pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, SealedFile};
+pub use mark::Mark;
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
@@ -66,7 +68,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, Run as TargetRun, RunKind},
+    config::{LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
 use snapshot::Snapshot;
@@ -269,6 +271,8 @@ pub struct Finished {
 
 struct Pending {
     missed: bool,
+    /// Whether the store held a pass that matches, which a start of the target then ends.
+    matched: bool,
     /// The watch on the ignored files the key leaves out, while the target runs.
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
@@ -515,19 +519,6 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// Whether a later run could find a pass of `target` from before its run ended red. A Rust
-    /// target has passes of its parts and of more than one build. Any other has the one that
-    /// another run stored meanwhile. An older one rests on files outside the checkout that moved,
-    /// and is right again when they move back. One that always runs was marked as it ended.
-    fn can_have_a_pass(&self, target: &str, pending: &Pending) -> bool {
-        if self.always_runs(target) {
-            return false;
-        }
-        let run = self.loaded.config.runs.get(target);
-        run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
-            || self.store.stored_since(&pending.key, pending.looked)
-    }
-
     fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
         // The starter and coordinator discard misses. Only the run that
         // retains this decision compares the original snapshot, before publication.
@@ -575,9 +566,6 @@ impl<'a> Run<'a> {
                     &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN,
                     self.redactor().apply(cause),
                 ));
-            }
-            if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
-                self.store.remember_failure(&pending.failed, self.run_id);
             }
             if let Some(reason) = self.conclude_watch(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
@@ -827,11 +815,10 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
         };
-        // Another checkout may have been red since this target began, or another run may have
-        // started it here. A pass from before that must not stay behind, because the store can drop
+        // Another run may have been red over the same files since this target began, or may have
+        // started it anew. A pass from before that must not stay behind, because the store can drop
         // the older mark first.
         if pass.is_some()
-            && self.always_runs(&target.name)
             && !self
                 .store
                 .same_failure(key, &pending.failed, &self.loaded.root)

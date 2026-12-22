@@ -6,36 +6,40 @@ fn boundary(p: &Project, change: impl FnOnce(String) -> String) {
     common::commit(p.dir.path(), "fixture");
 }
 
+/// The client kills its server and then fails, at once or only after fastgate has stopped it for
+/// the dead server. Either way the target went wrong by itself, so its old pass answers no more.
 #[test]
-fn failed_sample_is_red_even_when_server_also_exits() {
-    with_fixture(SERVER, |p, log, env| {
-        fs::write(
-            p.dir.path().join("client.sh"),
-            r#"set -eu
+fn a_run_whose_server_died_ends_the_pass_it_checked_and_the_one_it_did_not_look_for() {
+    for late in ["", "    sleep 30\n"] {
+        with_fixture(SERVER, |p, log, env| {
+            let client = r#"set -eu
 if test -f "$LOG"; then
     python3 -c 'import os, select, signal
 pid=int(os.environ["SERVICE_PID"])
 fd=os.pidfd_open(pid)
 os.kill(pid,signal.SIGKILL)
 assert select.select([fd],[],[],5)[0]'
-    exit 1
+LATE    exit 1
 fi
 touch "$LOG"
-"#,
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "fail second launch");
-        let run = ["run", "a", "--json"];
-        let (first, out) = p.json(&run, env);
-        assert!(out.status.success() && log.exists(), "{first}");
-        let (sample, out) = p.json(&["run", "a", "--cache-shadow", "--json"], env);
-        assert!(
-            !out.status.success() && sample.to_string().contains("background resource"),
-            "{sample}"
-        );
-        let (again, out) = p.json(&run, env);
-        assert!(!out.status.success(), "{again}");
-    });
+"#;
+            let client = client.replace("LATE", late);
+            fs::write(p.dir.path().join("client.sh"), client).unwrap();
+            common::commit(p.dir.path(), "fail second launch");
+            let run = ["run", "a", "--json"];
+            for way in ["--cache-shadow", "--no-cache"] {
+                let _ = fs::remove_file(log);
+                let (first, out) = p.json(&run, env);
+                assert!(out.status.success() && log.exists(), "{first}");
+                let (red, out) = p.json(&["run", "a", way, "--json"], env);
+                let said = red.to_string();
+                assert!(!out.status.success(), "{way}: {red}");
+                assert!(said.contains("background resource"), "{way}: {red}");
+                let (again, out) = p.json(&run, env);
+                assert!(!out.status.success(), "{way}: {again}");
+            }
+        });
+    }
 }
 
 #[test]

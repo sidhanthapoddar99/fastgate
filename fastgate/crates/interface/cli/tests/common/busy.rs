@@ -34,11 +34,17 @@ pub(crate) struct Busy<'a> {
 
 impl<'a> Busy<'a> {
     pub(crate) fn new(project: &'a Sample) -> Self {
+        Self::holding(project, "1-9999", &[])
+    }
+
+    /// Holds `threads` alone, on the machine that `env` gives.
+    pub(crate) fn holding(project: &'a Sample, threads: &str, env: &[(&str, &str)]) -> Self {
         let marks = tempfile::tempdir().unwrap();
         let hold = "touch \"$0/held\"; until [ -e \"$0/free\" ]; do sleep 0.02; done";
-        let threads = ["queue", "exec", "--threads", "1-9999", "--memory", "64MiB"];
+        let threads = ["queue", "exec", "--threads", threads, "--memory", "64MiB"];
         let holder = project
             .kept_command()
+            .envs(env.to_vec())
             .args(threads)
             .args(["--", "sh", "-c", hold])
             .arg(marks.path())

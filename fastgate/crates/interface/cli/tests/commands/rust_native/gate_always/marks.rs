@@ -172,6 +172,28 @@ fn a_step_that_failed_ends_the_pass_of_every_unit_that_needs_it() {
     }
 }
 
+/// The unit that the run selected gets a new pass, so the gate starts both only when the other one,
+/// which the run did not select, has lost its own.
+#[test]
+fn a_step_that_failed_ends_the_pass_of_a_unit_that_the_run_did_not_select() {
+    let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
+    let always = Always::needing("needs = ['made']\n", step, ("", ""));
+    let broken = always.outside.path().join("broken");
+    let probe = ["run", "probe", "--keeps-always", "--json"];
+    for breaks in [false, true] {
+        if breaks {
+            fs::write(&broken, "").unwrap();
+            always.json(&["run", "probe", "--json"], 3);
+            fs::remove_file(&broken).unwrap();
+        }
+        always.json(&probe, 0);
+        match breaks {
+            false => drop(always.at_once("both units have a pass")),
+            true => always.runs_again("the step of the other unit had failed"),
+        }
+    }
+}
+
 #[test]
 fn a_read_audit_of_a_red_unit_leaves_every_pass() {
     let always = Always::new();

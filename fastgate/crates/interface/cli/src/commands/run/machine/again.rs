@@ -11,9 +11,10 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
 use fastgate_store::Home;
-use fastgate_workspace::config::Config;
-use std::collections::BTreeMap;
+use fastgate_workspace::config::{Config, RunKind};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// A reused leaf, its parent steps and the worker's actual grant, if any.
 pub(in crate::commands::run) type Leaf = (String, Vec<String>, Option<u64>);
@@ -71,40 +72,31 @@ pub(super) fn keyed(
     Some((name, env, above))
 }
 
-/// Ends the pass of each leaf of `report` that ran red although `asked` says that nobody looked for
-/// its pass. The next run would reuse it over the same files. A green run opens nothing.
-pub(in crate::commands::run) fn failed<'v>(
-    report: &Report,
+/// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
+/// that count as unknown when they were written after `since`. Each can have one for itself and one below the steps of every target it is a part of.
+pub(in crate::commands::run) fn failed(
+    leaves: &[&str],
     lease: &[(String, String)],
     place: (&Path, &Config, &Languages<'_>),
-    asked: impl Fn(&str) -> bool,
-    verdicts: impl FnOnce() -> Option<verdict_cache::Run<'v>>,
+    (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
 ) {
-    let leaves = report.targets.iter().flat_map(|target| {
-        let run = place.1.runs.get(&target.name);
-        target.red_leaves(run.map_or(&[][..], |run| &run.needs))
-    });
-    let leaves = leaves.filter(|(name, _)| !asked(name));
-    let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec(), None));
-    let leaves: Vec<Leaf> = leaves.collect();
-    if leaves.is_empty() {
-        return;
+    let above = |leaf: &str| -> BTreeSet<Vec<String>> {
+        let parents = place.1.runs.values().filter(|run| {
+            matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == leaf))
+        });
+        let steps = parents.map(|run| run.needs.clone());
+        steps.chain([Vec::new()]).collect()
+    };
+    let (mut asked, mut unkeyed) = (Vec::new(), BTreeSet::new());
+    for leaf in leaves {
+        for above in above(leaf) {
+            match keyed(((*leaf).to_owned(), above, None), lease, place) {
+                Some(job) => asked.push(job),
+                None => _ = unkeyed.insert((*leaf).to_owned()),
+            }
+        }
     }
-    let Some(verdicts) = verdicts() else { return };
-    // The mark of one that always runs needs its name alone, so nothing can stand in its way.
-    let (always, leaves): (Vec<_>, Vec<_>) = leaves
-        .into_iter()
-        .partition(|(name, ..)| verdicts.always_runs(name));
-    for (name, ..) in always {
-        verdicts.remember_always_failed(&name);
-    }
-    let failed = leaves
-        .into_iter()
-        .filter_map(|leaf| keyed(leaf, lease, place));
-    let failed: Vec<_> = failed.collect();
-    if !failed.is_empty() {
-        verdicts.failed(failed);
-    }
+    verdicts.failed(asked, &unkeyed, Some(since));
 }
 
 /// When the run `id` was answered: at the starter's look, or else after the run began.

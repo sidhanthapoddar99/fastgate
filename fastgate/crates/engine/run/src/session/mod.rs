@@ -39,13 +39,13 @@ use crate::skips::SkipList;
 use crate::verdict::{CaseStatus, Judged, TargetStatus};
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_diag::{Code, Diagnostic, codes::run as code};
+use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// What a run is asked to do.
 pub struct Request<'a> {
@@ -87,8 +87,8 @@ pub struct Request<'a> {
     pub fail_fast: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
-    /// Remembers a mark of a target when the run opened no passes that could.
-    pub mark: &'a dyn Fn(&str, verdict_cache::Mark),
+    /// Remembers a mark of targets that the run did not look up.
+    pub mark: &'a dyn Fn(&[&str], verdict_cache::Mark),
     /// Build children must respect the grant of this individual queue job.
     pub queue_job: bool,
     /// Whether another worker of this run may store a pass from a build this one makes, so a
@@ -230,38 +230,6 @@ impl TargetReport {
         let rested = self.cases.iter().filter(|case| case.result.rested);
         let packages: BTreeSet<_> = rested.map(|case| case.result.id.group()).collect();
         packages.len()
-    }
-
-    /// Whether the target's tests started and did not pass: one failed, or a process ended before
-    /// each case had its result, as in a crash. A target that never started, or that was stopped,
-    /// says nothing about its files.
-    pub(crate) fn ran_red(&self) -> bool {
-        let said = |codes: &[&Code]| {
-            self.diagnostics
-                .iter()
-                .any(|said| codes.contains(&said.code))
-        };
-        match self.status {
-            TargetStatus::Failed => true,
-            TargetStatus::NotRun => {
-                said(&[&code::NOT_RUN, &code::NO_REPORT, &code::EXIT_DISAGREES])
-                    && !said(&[&code::INTERRUPTED])
-            }
-            TargetStatus::Passed | TargetStatus::NoTests => false,
-        }
-    }
-
-    /// The leaves of the target that ran red, each with the steps that run before it.
-    pub fn red_leaves<'a>(
-        &'a self,
-        needs: &'a [String],
-    ) -> impl Iterator<Item = (&'a str, &'a [String])> {
-        let red = self.parts.is_empty() && self.ran_red();
-        let own = red.then_some((self.name.as_str(), &[][..]));
-        let red = |part: &&PartReport| matches!(part, PartReport::Result { status, .. } if matches!(status, TargetStatus::Failed | TargetStatus::NotRun));
-        let parts = self.parts.iter().filter(red);
-        own.into_iter()
-            .chain(parts.map(move |part| (part.name(), needs)))
     }
 
     /// Takes the reused pass of `leaf` back for the reason `why`, so the target proves nothing.
@@ -764,14 +732,16 @@ fn launch(
     stage: &mut Stage<'_>,
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
-    let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| match cache {
-        Some(cache) => cache.mark(t.name, mark),
-        None => (req.mark)(t.name, mark),
+    let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| {
+        if !cache.is_some_and(|cache| cache.mark(t.name, mark)) {
+            (req.mark)(&[t.name], mark);
+        }
     };
+    let since = Some(SystemTime::now());
     mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
     let leaf = start(req, t, stage, cache.as_deref_mut());
     if ended_red(&leaf.report) {
-        mark(cache, verdict_cache::Mark::Red);
+        mark(cache, verdict_cache::Mark::Red { since });
     }
     leaf
 }
