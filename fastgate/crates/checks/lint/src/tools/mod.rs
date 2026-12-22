@@ -4,6 +4,7 @@
 //! are, and a tool neither module owns gets nothing from them, so a language crate's hooks decide.
 
 pub(crate) mod chains;
+mod git_ignores;
 pub mod js;
 pub(crate) mod python;
 #[cfg(test)]
@@ -162,6 +163,8 @@ pub struct PassReads {
     pub own_files: bool,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
+    /// Whether it leaves out what Git ignores, a file that Git lists all the same too.
+    pub git_ignores: bool,
 }
 
 /// What a pass of `tool` reads. `None` for a tool whose passes are not kept.
@@ -263,9 +266,21 @@ pub(crate) fn config_names(tool: Tool) -> &'static [&'static str] {
 
 /// The configs a unit reads besides the ones in its folders and the ones its options name.
 pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
-    let mut files = python::configs::tool_configs(unit, root);
+    let mut files = python::configs::tool_configs(unit);
     files.extend(js::configs::tool_configs(unit, root));
+    if pass_reads(unit.tool).is_some_and(|reads| reads.git_ignores) {
+        files.extend(git_ignores::files(root));
+    }
     files
+}
+
+/// The files and places that the unit's `configs` lead its tool to, for a tool that does not say
+/// what it read. A pass is kept only while its key holds each of them.
+pub(crate) fn led_to(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
+    match unit.tool {
+        Tool::Oxlint | Tool::Oxfmt => js::configs::leads::places(root, configs),
+        _ => Vec::new(),
+    }
 }
 
 /// Files explicitly named by the tool's options are config inputs.

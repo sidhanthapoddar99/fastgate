@@ -62,6 +62,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
         return Some(PassReads {
             every: true,
             node: true,
+            git_ignores: true,
             ..PassReads::default()
         });
     }

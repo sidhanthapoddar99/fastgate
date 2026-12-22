@@ -66,6 +66,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     if tool == Tool::Ruff {
         return Some(PassReads {
             every: true,
+            git_ignores: true,
             ..PassReads::default()
         });
     }
@@ -79,6 +80,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
             ".ignore",
         ],
         python: true,
+        git_ignores: tool == Tool::Ty,
         ..PassReads::default()
     })
 }

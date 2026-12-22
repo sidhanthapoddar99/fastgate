@@ -105,6 +105,9 @@ fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_chan
         ("web/oxlint.config.ts", "export default {}\n"),
         ("web/data.csv", "read by a plugin\n"),
         ("gen/list.json", "ignored, and read by a plugin\n"),
+        // They leave out what Git ignores, a listed file too.
+        (".git/info/exclude", "b.py\n"),
+        (".git/info/exclude", "\n"),
     ] {
         write(root, file, text);
         project.settled(file);
@@ -137,6 +140,69 @@ fn a_new_config_of_the_person_ends_the_pass() {
         let (units, _) = project.gate(0);
         let ruff = units.iter().find(|unit| unit["name"] == "python").unwrap();
         assert!(ruff["reused"].is_null(), "{text:?}: {ruff:#}");
+    }
+}
+
+/// Git's ignore files of the person can hide a listed file from each of the tools.
+#[test]
+fn an_edit_of_the_persons_ignore_files_ends_the_passes() {
+    let project = Project::new();
+    project.settled("the first gate");
+    let home = project.0.home.path();
+    fs::create_dir_all(home.join(".config/git")).unwrap();
+    for (file, text) in [
+        (".config/git/ignore", "b.py\n"),
+        (".config/git/ignore", ""),
+        (".gitconfig", "[core]\n\texcludesFile = ~/mine\n"),
+        ("mine", "b.py\n"),
+        ("mine", ""),
+    ] {
+        fs::write(home.join(file), text).unwrap();
+        project.settled(file);
+    }
+}
+
+/// A config of oxlint can lead out of the checkout, where nothing says that a file changed.
+#[test]
+fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
+    let project = Project::new();
+    let root = project.0.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let plugin = outside.path().join("plugin.js");
+    fs::write(&plugin, "").unwrap();
+    fs::write(outside.path().join("base.json"), "{}").unwrap();
+    let (plugin, folder) = (plugin.display(), outside.path().display());
+    write(root, "web/rules.ts", "export default {}\n");
+    for (file, inside, leading_out) in [
+        (
+            "web/oxlint.config.ts",
+            "import rules from './rules.ts'\n// it's fine: ['../*', '../../**']\n".to_owned(),
+            format!("import rules from \"{plugin}\"\n"),
+        ),
+        (
+            "web/rules.ts",
+            "export default {}\n".to_owned(),
+            format!("export * from '{plugin}'\n"),
+        ),
+        (
+            "web/.oxlintrc.json",
+            r#"{"$schema":"../node_modules/oxlint/schema.json","rules":{"no-restricted-imports":["error","../*"]}}"#.to_owned(),
+            format!(r#"{{"jsPlugins":[{{"name":"own","specifier":"{plugin}"}}]}}"#),
+        ),
+        (
+            "web/tsconfig.json",
+            r#"{"include":["src"]}"#.to_owned(),
+            format!(r#"{{"extends":"{folder}/base.json"}}"#),
+        ),
+    ] {
+        // The second gate says whether the first kept a pass.
+        for (text, kept) in [(&inside, true), (&leading_out, false), (&inside, true)] {
+            write(root, file, text);
+            project.gate(0);
+            let (units, _) = project.gate(0);
+            let script = units.iter().find(|unit| unit["name"] == "script").unwrap();
+            assert_eq!(!script["reused"].is_null(), kept, "{text}: {script:#}");
+        }
     }
 }
 

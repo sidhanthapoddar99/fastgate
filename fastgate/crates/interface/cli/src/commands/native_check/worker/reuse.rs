@@ -19,7 +19,6 @@ use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::{self, Check, Checked, Clean, Notes};
 use fastgate_store::{Area, Home, ProjectId};
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
 use fastgate_workspace::git::Repo;
@@ -195,8 +194,8 @@ impl<'a> Ground<'a> {
         let configs = observed.baseline().configs.get(name);
         let basis = configs.and_then(|configs| basis(job.unit, root, configs));
         if let Some(mut basis) = basis {
-            if job.unit.tool == Tool::Ty {
-                // Its absence counts too, so one that appears while ty checks keeps no pass.
+            if basis.reads.git_ignores {
+                // Its absence counts too, so one that appears during the check keeps no pass.
                 basis.files.push(self.exclude.clone());
             }
             let own_files = basis.reads.own_files.then(|| {
