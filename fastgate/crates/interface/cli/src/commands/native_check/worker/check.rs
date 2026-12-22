@@ -209,19 +209,15 @@ pub(in crate::commands::native_check) fn check(
     let spare = (lease.memory() / JOB_BYTES).saturating_sub(threads as u64);
     let spare = threads.min(usize::try_from(spare).unwrap_or(threads));
     let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
-    let place = |job: &Job<'_>| clippy::builds_in(&loaded.root, job.unit, &build_folders);
-    let lanes = schedule::Lanes {
-        places: match beside {
-            true => jobs.iter().map(place).collect(),
-            false => vec![None; jobs.len()],
-        },
-        beside,
+    let place = |job: &Job<'_>| {
+        beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
     };
+    let places: Vec<_> = jobs.iter().map(place).collect();
     let scheduled = schedule::run(
         &jobs,
         (home, project),
         &mut retained,
-        &lanes,
+        &places,
         |job, lane| {
             let mut job_ctx = ctx;
             let mut threads = threads;

@@ -1,6 +1,7 @@
 //! Which unit starts next, and which may run beside another one.
 
 use fastgate_base::sync::lock;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -8,13 +9,12 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 pub(in super::super) const FIRST: usize = 0;
 
 /// Calls `work` once with each unit of `order` and its lane. The first lane takes them in that
-/// order. With `beside`, a second lane takes the next unit that may run beside the running one: one
-/// that builds, in another folder. `places` holds each unit's build folder. A unit without one has
-/// nothing beside it, because nobody knows what its tool takes.
+/// order. A second lane takes the next unit that may run beside the running one: one that builds, in
+/// another folder. `places` holds each unit's build folder. A unit without one has nothing beside
+/// it, because nobody knows what its tool takes.
 pub(super) fn run(
     order: Vec<usize>,
     places: &[Option<PathBuf>],
-    beside: bool,
     work: impl Fn(usize, usize) + Sync,
 ) {
     let lanes = Lanes {
@@ -31,12 +31,24 @@ pub(super) fn run(
         }
     };
     std::thread::scope(|scope| {
-        if beside {
+        if places.iter().flatten().collect::<BTreeSet<_>>().len() > 1 {
             // Without a second thread the first lane runs every unit.
             let _ = std::thread::Builder::new().spawn_scoped(scope, || lane(FIRST + 1));
         }
+        let _last = Last(&lanes);
         lane(FIRST);
     });
+}
+
+/// The end of the first lane, a panic included. No unit starts after it, so the second lane does
+/// not wait for one that never comes.
+struct Last<'a>(&'a Lanes<'a>);
+
+impl Drop for Last<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.units).waiting.clear();
+        self.0.moved.notify_all();
+    }
 }
 
 struct Lanes<'a> {
@@ -109,17 +121,12 @@ mod tests {
     fn a_unit_that_builds_elsewhere_runs_beside_the_first_one() {
         let (both, seen) = (Barrier::new(2), Mutex::new(Vec::new()));
         // Unit 0 builds with unit 2, so unit 1 is the one beside it. Both reach the barrier.
-        run(
-            vec![2, 0, 1],
-            &places(&["a", "b", "a"]),
-            true,
-            |unit, lane| {
-                if unit != 0 {
-                    both.wait();
-                    lock(&seen).push((unit, lane));
-                }
-            },
-        );
+        run(vec![2, 0, 1], &places(&["a", "b", "a"]), |unit, lane| {
+            if unit != 0 {
+                both.wait();
+                lock(&seen).push((unit, lane));
+            }
+        });
         let mut seen = seen.into_inner().unwrap();
         seen.sort_unstable();
         assert_eq!(seen, [(1, 1), (2, FIRST)], "the longest has the first lane");
@@ -127,36 +134,41 @@ mod tests {
 
     #[test]
     fn units_of_one_folder_and_units_that_build_nothing_run_alone_and_in_order() {
-        for (names, beside) in [
-            (["a", "a", "a"], true),
-            (["", "", ""], true),
-            (["a", "", "b"], false),
-        ] {
+        for names in [["a", "a", "a"], ["", "", ""], ["a", "", "a"]] {
             let (running, seen) = (Mutex::new(()), Mutex::new(Vec::new()));
-            run(vec![1, 2, 0], &places(&names), beside, |unit, _| {
+            run(vec![1, 2, 0], &places(&names), |unit, lane| {
                 let _alone = running.try_lock().expect("nothing runs beside it");
-                lock(&seen).push(unit);
+                lock(&seen).push((unit, lane));
             });
-            assert_eq!(seen.into_inner().unwrap(), [1, 2, 0], "{names:?}");
+            let expected = [(1, FIRST), (2, FIRST), (0, FIRST)];
+            assert_eq!(seen.into_inner().unwrap(), expected, "{names:?}");
         }
+    }
+
+    #[test]
+    fn a_panic_in_the_first_lane_ends_the_second_one() {
+        // The units left wait for the folder of the one that fails.
+        let (both, places) = (Barrier::new(2), places(&["a", "b", "a", "a"]));
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(vec![0, 1, 2, 3], &places, |_, lane| {
+                both.wait();
+                assert_ne!(lane, FIRST, "a fault in the first lane");
+            });
+        }));
+        assert!(ran.is_err(), "the fault reaches the caller");
     }
 
     #[test]
     fn a_unit_that_builds_nothing_never_runs_beside_a_build() {
         let running = Mutex::new(Vec::new());
-        run(
-            vec![0, 1, 2, 3],
-            &places(&["a", "", "b", ""]),
-            true,
-            |unit, _| {
-                let beside = {
-                    let mut running = lock(&running);
-                    running.push(unit);
-                    running.clone()
-                };
-                assert!(beside == [unit] || beside.iter().all(|unit| unit % 2 == 0));
-                lock(&running).retain(|other| *other != unit);
-            },
-        );
+        run(vec![0, 1, 2, 3], &places(&["a", "", "b", ""]), |unit, _| {
+            let beside = {
+                let mut running = lock(&running);
+                running.push(unit);
+                running.clone()
+            };
+            assert!(beside == [unit] || beside.iter().all(|unit| unit % 2 == 0));
+            lock(&running).retain(|other| *other != unit);
+        });
     }
 }

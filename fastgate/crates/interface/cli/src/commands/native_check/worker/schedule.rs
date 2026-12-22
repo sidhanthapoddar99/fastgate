@@ -21,18 +21,13 @@ pub(in super::super) struct Scheduled {
     pub fresh_work: bool,
 }
 
-/// Where each job builds, and whether a job may run beside another one.
-pub(super) struct Lanes {
-    pub places: Vec<Option<PathBuf>>,
-    pub beside: bool,
-}
-
-/// Each result is charged to `retained` before the run keeps it. `check` gets a job and its lane.
+/// Each result is charged to `retained` before the run keeps it. `places` says where each job builds,
+/// for those that may run beside another one. `check` gets a job and its lane.
 pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project): (&Home, &ProjectId),
     retained: &mut Retained,
-    lanes: &Lanes,
+    places: &[Option<PathBuf>],
     check: impl Fn(&Job<'_>, usize) -> Option<UnitResult> + Sync,
 ) -> Scheduled {
     let mut warnings = Vec::new();
@@ -43,26 +38,25 @@ pub(super) fn run(
         );
         vec![None; jobs.len()]
     });
-    let kept = Mutex::new((retained, vec![None; jobs.len()], Vec::new()));
-    lanes::run(
-        order(&history),
-        &lanes.places,
-        lanes.beside,
-        |index, lane| {
-            let job = &jobs[index];
-            let result = check(job, lane);
-            let (retained, outcomes, timings) = &mut *lock(&kept);
-            let result = result.map(|unit| retained.keep(unit));
-            if let Some(unit) = &result
-                && unit.status() != fastgate_diag::findings::Status::NotRun
-            {
+    let kept = Mutex::new((retained, vec![None; jobs.len()], Vec::new(), 0));
+    lanes::run(order(&history), places, |index, lane| {
+        let job = &jobs[index];
+        let result = check(job, lane);
+        let (retained, outcomes, timings, ran) = &mut *lock(&kept);
+        let result = result.map(|unit| retained.keep(unit));
+        if let Some(unit) = &result
+            && unit.status() != fastgate_diag::findings::Status::NotRun
+        {
+            *ran += 1;
+            // The time of a unit that yielded says little, so it never replaces a known one.
+            if lane == lanes::FIRST || history[index].is_none() {
                 timings.push((job.unit.name.as_str(), unit.millis));
             }
-            outcomes[index] = result;
-        },
-    );
-    let (_, outcomes, timings) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
-    let fresh_work = !jobs.is_empty() && timings.len() == jobs.len();
+        }
+        outcomes[index] = result;
+    });
+    let (_, outcomes, timings, ran) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
+    let fresh_work = !jobs.is_empty() && ran == jobs.len();
     if !timings.is_empty()
         && let Err(why) = record(home, project.as_str(), timings)
     {
@@ -183,13 +177,14 @@ mod tests {
             })
             .collect();
         let mut retained = Retained::new();
-        let lanes = Lanes {
-            places: vec![None; jobs.len()],
-            beside: true,
-        };
-        let scheduled = run(&jobs, (&home, &project), &mut retained, &lanes, |job, _| {
-            Some(failed(job, 10_000))
-        });
+        let places = vec![None; jobs.len()];
+        let scheduled = run(
+            &jobs,
+            (&home, &project),
+            &mut retained,
+            &places,
+            |job, _| Some(failed(job, 10_000)),
+        );
         let kept: usize = scheduled
             .results
             .iter()
