@@ -67,3 +67,22 @@ fn the_build_program_is_the_file_the_build_starts() {
     tool(&own, "own, upgraded in place");
     assert_ne!(key(&mut db), built);
 }
+
+/// A session's private folder that comes first on the search path and holds no such tool does not
+/// hide the tool. The template's key and a case's pass hold the tool, so both stay the same for
+/// agents that take turns in one checkout.
+#[test]
+fn a_private_folder_without_the_build_program_does_not_hide_it() {
+    let root = tempfile::tempdir().unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let own = (tools.path()).join(format!("migrate{}", std::env::consts::EXE_SUFFIX));
+    tool(&own, "own");
+    let private = tools.path().join(".cswap").join("bin");
+    std::fs::create_dir_all(&private).unwrap();
+    let found = |search: &[&Path]| {
+        let search = std::env::join_paths(search).unwrap().into_string().unwrap();
+        build_program(&database(root.path(), search))
+    };
+    assert_eq!(found(&[tools.path()]), Some(own.clone()));
+    assert_eq!(found(&[&private, tools.path()]), Some(own));
+}

@@ -2,6 +2,7 @@
 
 use crate::common;
 use crate::common::{Sample, code, stdout, write_script};
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule};
 
 #[test]
 fn an_invalid_utf8_guard_value_is_a_usage_error() {
@@ -182,32 +183,25 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
         return;
     }
     let s = Sample::new();
-    let shim = s.dir.path().join("systemd-run");
-    let refusal = "Failed to start transient scope unit: fixture refusal";
-    let script = format!(
-        "#!/bin/sh\nfor argument do\n    [ \"$argument\" != fastgate-guard ] || {{ echo asked >> \"${{0%/*}}/guard-asked\"; echo '{refusal}' >&2; exit 1; }}\ndone\nexec /usr/bin/systemd-run \"$@\"\n"
-    );
-    write_script(&shim, &script);
-    let path = format!(
-        "{}:{}",
-        s.dir.path().display(),
-        std::env::var("PATH").expect("PATH")
-    );
+    let refusal = "fixture refusal";
+    // The scope of a command, not the run's own, whose name has another first letter.
+    let command = |call: &Call| {
+        let unit = call.first.as_deref().unwrap_or_default();
+        call.member == "StartTransientUnit" && unit.starts_with('w') && unit.ends_with(".scope")
+    };
+    let answer = Answer::error("org.freedesktop.DBus.Error.Failed", refusal);
+    let bus = FakeSystemd::start(vec![Rule::when(command).answer(answer)]).expect("fake bus");
     s.write(
         "fastgate.toml",
         &crate::common::bounded("[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n"),
     );
-    let out = s.run_env(
-        &["run", "--json"],
-        &[("PATH", &path), ("FASTGATE_GUARD", "required")],
-    );
+    let mut cmd = s.command();
+    bus.point(&mut cmd).args(["run", "--json"]);
+    let out = cmd.env("FASTGATE_GUARD", "required").output().expect("run");
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
-    let asked = std::fs::read_to_string(s.dir.path().join("guard-asked")).expect("the shim's note");
-    assert_eq!(
-        asked, "asked\n",
-        "a refusal is final, so systemd is asked once"
-    );
+    let asked = bus.calls().into_iter().filter(command).count();
+    assert_eq!(asked, 1, "a refusal is final, so systemd is asked once");
 }
 
 #[test]
@@ -216,7 +210,7 @@ fn a_brief_adopted_helper_gets_the_remaining_scope_retirement_grace() {
         return;
     }
     let s = Sample::new();
-    let shim = s.dir.path().join("systemd-run");
+    let shim = s.dir.path().join("bash");
     write_script(
         &shim,
         r#"#!/bin/sh
@@ -234,7 +228,7 @@ for argument do
         break
     fi
 done
-exec /usr/bin/systemd-run "$@"
+exec /bin/bash "$@"
 "#,
     );
     let path = format!(

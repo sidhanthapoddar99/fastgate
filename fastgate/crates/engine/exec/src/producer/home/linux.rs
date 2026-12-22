@@ -3,11 +3,10 @@
 //! which reaps their trees as their subreaper. Both place a producer with the startup shell: it
 //! blocks on its gate, and leaves a marker just before the workload's exec.
 
-use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, start_fault};
+use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_placed, start_fault};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
-use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
@@ -158,9 +157,6 @@ impl LinuxHome {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        if self.slice.is_some() {
-            manager::start_scope(&mut cmd);
-        }
         let Gate {
             deadline,
             check,
@@ -170,18 +166,9 @@ impl LinuxHome {
         if let Some(check) = check {
             check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
         }
-        let fault = |e: &std::io::Error| {
-            let program = if self.slice.is_some() {
-                "systemd-run"
-            } else {
-                &words[0]
-            };
-            start_fault(program, e)
-        };
+        let fault = |e: &std::io::Error| start_fault(&words[0], e);
         if let Some(slice) = &self.slice {
-            slice
-                .prepare(deadline)
-                .map_err(|why| fault(&std::io::Error::other(why)))?;
+            slice.prepare(deadline).map_err(not_placed)?;
         }
         let child = owned::launch(
             &mut cmd,
@@ -189,7 +176,7 @@ impl LinuxHome {
             |pid| {
                 self.hold_units(pid, deadline, hold)
                     .and_then(|()| placed(pid))
-                    .map_err(|e| fault(&e))
+                    .map_err(not_placed)
             },
             |authorize| match check {
                 Some(check) => check(WorkPhase::Handoff, deadline, authorize),
@@ -200,7 +187,7 @@ impl LinuxHome {
         Ok(Producer::from_child(child))
     }
 
-    /// Finds the producer's scope, which also sets it to end as a whole on an OOM kill, then pins
+    /// Starts the producer's scope, which also sets it to end as a whole on an OOM kill, then pins
     /// it and its slice and holds each one's kill evidence through the enclosing unit's owner,
     /// while the startup shell is still gated.
     fn hold_units(
@@ -213,7 +200,7 @@ impl LinuxHome {
             return Ok(());
         };
         let scope = slice
-            .producer_scope(pid, deadline)
+            .start_scope(pid, deadline)
             .map_err(std::io::Error::other)?;
         if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");

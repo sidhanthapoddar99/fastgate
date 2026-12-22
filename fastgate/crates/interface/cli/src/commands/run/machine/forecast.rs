@@ -107,7 +107,10 @@ pub(super) fn after_stop(
     }
     recorded.map(|()| {
         let next = cap.saturating_mul(2).min(most);
-        format!("the next run asks for at least {}", bytes(next))
+        format!(
+            "the next run gets {}, or less when that much is not free",
+            bytes(next)
+        )
     })
 }
 

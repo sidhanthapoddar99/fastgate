@@ -30,7 +30,7 @@ pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits, 
 pub(super) use linux::{membership, presence, reopen_slice};
 
 #[cfg(target_os = "linux")]
-use super::systemd::scope::{RunSlice, Slice, SliceClaim};
+use super::systemd::scope::{RunHome, Slice, SliceClaim};
 #[cfg(target_os = "linux")]
 use crate::process::owned;
 #[cfg(target_os = "linux")]
@@ -51,6 +51,8 @@ pub enum Claim<'a> {
     /// A slice's ownership claim, recorded before the manager is asked for it and again once the
     /// manager made it.
     Slice(&'a SliceClaim),
+    /// The folder of the lease's slice that this process runs inside, which holds the targets.
+    Lease(&'a Path),
     /// The name of a unit that is whole once it exists.
     Handle(&'a Handle),
 }
@@ -96,11 +98,16 @@ pub struct Unit {
 enum Os {
     /// A slice another process owns and this process runs inside.
     #[cfg(target_os = "linux")]
-    Enclosing { hold: HoldEvidence },
-    /// A slice this process made, with the evidence held for it.
+    Enclosing {
+        hold: HoldEvidence,
+        /// Whether that slice ends with this process, so its owner stops what this one leaves.
+        ends_with_us: bool,
+    },
+    /// Where this process's targets go, with the evidence held for it: a slice this process made,
+    /// or its lease's.
     #[cfg(target_os = "linux")]
     Slice {
-        slice: Option<RunSlice>,
+        slice: Option<RunHome>,
         evidence: Option<UnitCheck>,
     },
     /// A target's slice inside a run's slice this process made, which stops it with the run's.
@@ -130,13 +137,25 @@ enum Os {
 impl Unit {
     /// The slice at `dir` that this process runs inside, which its lease's launcher made and owns,
     /// with the limits read back from it and the kill evidence its manager keeps. Only a host
-    /// whose leases are slices has one; elsewhere there is none to enter.
-    pub fn enclosing_lease_slice(dir: std::path::PathBuf, applied: Applied) -> Option<Self> {
+    /// whose leases are slices has one; elsewhere there is none to enter. `ends_with_us` says that
+    /// this process is proved to be the lease's own command, whose exit ends the lease.
+    pub fn enclosing_lease_slice(
+        dir: std::path::PathBuf,
+        applied: Applied,
+        ends_with_us: bool,
+    ) -> Option<Self> {
         #[cfg(target_os = "linux")]
-        return Some(Self::enclosing_slice(dir, applied, linux::hold_lease_unit));
+        {
+            let mut unit = Self::enclosing_slice(dir, applied, linux::hold_lease_unit);
+            unit.os = Os::Enclosing {
+                hold: linux::hold_lease_unit,
+                ends_with_us,
+            };
+            Some(unit)
+        }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (dir, applied);
+            let _ = (dir, applied, ends_with_us);
             None
         }
     }
@@ -156,7 +175,10 @@ impl Unit {
                 ownership: Default::default(),
             },
             applied,
-            os: Os::Enclosing { hold },
+            os: Os::Enclosing {
+                hold,
+                ends_with_us: false,
+            },
         }
     }
 
@@ -218,9 +240,21 @@ impl Unit {
     pub fn evidence(&self) -> Option<HoldEvidence> {
         match self.os {
             #[cfg(target_os = "linux")]
-            Os::Enclosing { hold } => Some(hold),
+            Os::Enclosing { hold, .. } => Some(hold),
             _ => None,
         }
+    }
+
+    /// Whether this unit's owner ends it, and all that is in it, once this process ends.
+    #[cfg(target_os = "linux")]
+    fn ends_with_us(&self) -> bool {
+        matches!(
+            self.os,
+            Os::Enclosing {
+                ends_with_us: true,
+                ..
+            }
+        )
     }
 
     /// The slice of the run's `index`th target or step, inside this one; none where no slice
@@ -247,7 +281,7 @@ impl Unit {
     }
 
     #[cfg(target_os = "linux")]
-    fn run_slice(&self) -> Option<&RunSlice> {
+    fn run_slice(&self) -> Option<&RunHome> {
         match &self.os {
             Os::Slice { slice, .. } => slice.as_ref(),
             _ => None,

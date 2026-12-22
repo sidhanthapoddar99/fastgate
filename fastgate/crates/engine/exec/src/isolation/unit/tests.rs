@@ -142,7 +142,7 @@ fn the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_in
                     recorded.replace(Some((*handle).clone()));
                     Ok(())
                 }
-                Claim::Slice(_) => panic!("a group has no slice to claim"),
+                Claim::Slice(_) | Claim::Lease(_) => panic!("a group has no slice to claim"),
             },
         );
         let unit = made.expect("a group with swap inherited is made");

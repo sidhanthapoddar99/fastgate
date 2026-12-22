@@ -68,7 +68,7 @@ pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
-pub use managers::Which;
+pub use managers::{Which, manager_reads};
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::{interpreter, interpreter_chain};

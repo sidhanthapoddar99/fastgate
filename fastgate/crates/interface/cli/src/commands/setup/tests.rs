@@ -111,7 +111,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
         "a quarter under 2 GiB offers nothing"
     );
     assert_eq!(ram_gib(8 << 30), Some(2));
-    assert_eq!(ram_gib(1 << 40), Some(16), "at most 16 GiB");
+    assert_eq!(ram_gib(1 << 40), Some(256), "no most of its own");
 }
 
 #[test]

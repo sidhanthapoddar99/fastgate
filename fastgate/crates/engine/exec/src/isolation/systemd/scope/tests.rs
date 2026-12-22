@@ -22,29 +22,29 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
     let s = run.target(3);
     assert_eq!(s.name.len() - run.name.len(), 13);
     assert!(s.dir.ends_with(Path::new(&run.name).join(&s.name)));
-    let a = s
+    assert_eq!(s.logical, "20261129-0830-ab/3");
+    let words = s
         .prefix(Path::new("/m"), &[], Environment::default())
         .expect("prefix");
-    let b = s
-        .prefix(Path::new("/m"), &[], Environment::default())
-        .expect("prefix");
+    let want = format!("/x/{}/{}", run.name, s.name);
+    assert_eq!(words.last(), Some(&want));
+    let (a, b) = (s.next_scope(), s.next_scope());
     assert_ne!(a, b, "two scopes never share a unit name");
-    let scope = a.iter().find_map(|x| x.strip_prefix("--unit=")).unwrap();
-    assert!(name::is_component(scope, 'w'), "{a:?}");
-    assert!(
-        a.iter()
-            .any(|x| x == "--description=fastgate 20261129-0830-ab/3")
-    );
-    assert_eq!(a.last().unwrap(), &format!("/x/{}/{}", run.name, s.name));
+    let own = a.strip_suffix(".scope").expect("a scope unit");
+    assert!(name::is_component(own, 'w'), "{a}");
 }
 
 #[test]
 fn a_producer_that_ended_before_its_scope_is_refused_at_once() {
     let slice = run_slice("20261213-1500-ab").target(0);
     let mut refused = Command::new("false").spawn().expect("a child that ends");
+    // Ended for certain, so no unit is asked for, whose name another run of this test would meet.
+    while !ended(refused.id()) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let began = Instant::now();
     let why = slice
-        .producer_scope(refused.id(), Some(began + Duration::from_secs(60)))
+        .start_scope(refused.id(), Some(began + Duration::from_secs(60)))
         .expect_err("it never had a scope");
     assert!(began.elapsed() < Duration::from_secs(20), "{why}");
     assert!(why.contains("ended before it entered a scope"), "{why}");
@@ -89,19 +89,30 @@ fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
     ));
 }
 
+/// The slice of a target of run `fixture` in `lease`, in the run's own slice or directly there.
+fn target_dir(lease: &Path, own: bool, suffix: &str) -> PathBuf {
+    let run = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
+    if own {
+        return lease.join(&run).join(target_unit(&run, suffix));
+    }
+    lease.join(home::target_in_lease("lease.slice", "fixture", suffix))
+}
+
 #[test]
 fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
-    let dir = tempfile::tempdir().expect("fixture");
-    let lease = dir.path().join("lease.slice");
-    let name = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
-    let run = lease.join(&name);
-    for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
-        let path = run.join(target_unit(&name, suffix));
-        std::fs::create_dir_all(&path).expect("part slice");
-        std::fs::write(path.join("memory.peak"), peak).expect("peak");
+    for own in [true, false] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let lease = dir.path().join("lease.slice");
+        for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
+            let path = target_dir(&lease, own, suffix);
+            std::fs::create_dir_all(&path).expect("part slice");
+            std::fs::write(path.join("memory.peak"), peak).expect("peak");
+        }
+        let peak = |parts| leased_target_peak(&lease, "fixture", 1, parts);
+        assert_eq!((peak(2), peak(0)), (Some(50), None), "own slice: {own}");
+        let other = leased_target_peak(&lease, "another", 1, 2);
+        assert_eq!(other, None, "another run's target is not this one's");
     }
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 2), Some(50));
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 0), None);
 }
 
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
@@ -288,6 +299,115 @@ fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
         .expect("start a slice through a silent manager");
     crate::rerun::passed(&output, name);
     assert_eq!(bus.calls_to("StartTransientUnit").len(), 1);
+}
+
+/// Starts `touch ran` in a scope of a live target slice, as the child of a test whose manager is a
+/// fake, and says how the start went.
+fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
+    use crate::isolation::held;
+    let end = client::default_deadline();
+    let id = format!("scope-{}", std::process::id());
+    let run = RunSlice::start_until(&id, None, end, |_| Ok(())).expect("a run's slice");
+    let slice = run.target(0);
+    let marker = folder.join("marker");
+    let words = startup_prefix(Some(&slice), &marker, &[], Environment::default()).expect("words");
+    let mut touch = Command::new("sh");
+    touch.args(["-c", "cat /proc/self/cgroup > \"$0\""]);
+    touch.arg(folder.join("ran"));
+    let mut child =
+        held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
+    let began = Instant::now();
+    // The command's own limit is an hour, and the placement's is `limit`.
+    let hour = began + Duration::from_secs(3600);
+    let placed = slice.start_scope_within(child.id(), Some(hour), limit);
+    assert!(began.elapsed() < limit + Duration::from_secs(5));
+    if placed.is_ok() {
+        let mut gate = child.stdin.take().expect("the gate");
+        io::Write::write_all(&mut gate, b"start\n").expect("open the gate");
+    } else {
+        child.kill().expect("stop the startup shell");
+    }
+    child.wait().expect("reap the child");
+    run.stop().expect("retire the run's slice");
+    placed.inspect(|scope| assert_eq!(scope.parent(), Some(slice.dir())))
+}
+
+fn is_scope(call: &fastgate_fake_systemd::Call) -> bool {
+    call.first.as_deref().is_some_and(|n| n.ends_with(".scope"))
+}
+
+const SCOPED: &str = "FG_TEST_SCOPE_START";
+
+/// Runs test `name` again as the child that starts a scope through `bus`.
+fn scoped(bus: &FakeSystemd, name: &str, folder: &Path) {
+    let output = bus
+        .point(&mut crate::rerun::again(module_path!(), name))
+        .env(SCOPED, folder)
+        .output()
+        .expect("run the child");
+    crate::rerun::passed(&output, name);
+}
+
+#[test]
+fn a_command_runs_only_once_one_call_put_it_in_its_scope() {
+    if let Some(folder) = std::env::var_os(SCOPED) {
+        let folder = PathBuf::from(folder);
+        let scope = touch_in_a_scope(&folder, Duration::from_secs(20)).expect("placed");
+        let ran = std::fs::read_to_string(folder.join("ran")).expect("the command ran");
+        let unit = scope.file_name().and_then(|n| n.to_str()).expect("a unit");
+        assert!(ran.trim().ends_with(unit), "{ran} is not in {unit}");
+        return;
+    }
+    let folder = tempfile::tempdir().expect("folder");
+    let ran = folder.path().join("ran");
+    let held = Rule::on("StartTransientUnit")
+        .and(is_scope)
+        .before(move |_| {
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(
+                !ran.exists(),
+                "the command ran before its scope was asked for"
+            );
+        });
+    let bus = FakeSystemd::start(vec![held]).expect("fake bus");
+    let name = "a_command_runs_only_once_one_call_put_it_in_its_scope";
+    scoped(&bus, name, folder.path());
+    let calls: Vec<_> = bus.calls().into_iter().filter(is_scope).collect();
+    assert_eq!(calls.len(), 1, "one call makes the scope: {calls:?}");
+    for part in ["\"PIDs\"", "\"Slice\"", "(\"OOMPolicy\", <\"continue\">)"] {
+        assert!(calls[0].args.contains(part), "{part}: {}", calls[0].args);
+    }
+}
+
+#[test]
+fn a_scope_that_was_not_made_is_an_error_and_its_command_never_runs() {
+    if let Some(folder) = std::env::var_os(SCOPED) {
+        let folder = PathBuf::from(folder);
+        let limit = Duration::from_secs(2);
+        let why = touch_in_a_scope(&folder, limit).expect_err("no scope");
+        std::fs::write(folder.join("why"), why).expect("say why");
+        return;
+    }
+    let refusal = || Answer::error("org.freedesktop.DBus.Error.Failed", "fixture refusal");
+    for (answer, says) in [
+        (refusal(), "fixture refusal"),
+        (Answer::Hang, "deadline elapsed"),
+        (Answer::Drop, "no answer"),
+        // The manager took the call, and the process never arrived.
+        (Answer::Path("/job/1".into()), "did not enter"),
+    ] {
+        let folder = tempfile::tempdir().expect("folder");
+        let rule = Rule::on("StartTransientUnit").and(is_scope).answer(answer);
+        let bus = FakeSystemd::start(vec![rule]).expect("fake bus");
+        let name = "a_scope_that_was_not_made_is_an_error_and_its_command_never_runs";
+        scoped(&bus, name, folder.path());
+        let why = std::fs::read_to_string(folder.path().join("why")).expect("the reason");
+        assert!(why.contains(says), "{why}");
+        assert!(
+            !folder.path().join("ran").exists(),
+            "{says}: the command ran"
+        );
+    }
 }
 
 fn pending_runner(root: &Path, id: &str) -> RunSlice {
@@ -689,6 +809,41 @@ fn a_run_inside_a_target_is_recovered_whether_it_ended_or_still_runs() {
             assert!(!fixture.payload.wait().expect("payload retired").success());
         }
     }
+}
+
+/// A stop only asks systemd, so the processes can outlive the call that sent it.
+#[test]
+fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_after_a_stop() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let outer = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let made = home::Made::default();
+    let in_lease = |index| {
+        let mut target = outer.0.target(index);
+        target.made = Some(made.clone());
+        target.prepare(None).expect("bind the target's slice");
+        target
+    };
+    let end = client::default_deadline();
+    let target = in_lease(0);
+    assert_eq!(made.live(end).len(), 1);
+    assert!(target.kill_until(end).expect("the stop was sent"));
+    assert_eq!(made.listed(), 1, "a stop that was sent proves nothing yet");
+
+    let mut late = Command::new("sleep").arg("60").spawn().expect("a producer");
+    let refused = target.start_scope(late.id(), Some(end));
+    late.kill().expect("end the late producer");
+    late.wait().expect("reap the late producer");
+    let why = refused.expect_err("no scope in a stopped slice");
+    assert!(why.contains("was stopped already"), "{why}");
+    assert_eq!(target.prepare(None).expect_err("no work either"), why);
+
+    assert!(wait(Duration::from_secs(20), || !target.dir.exists()));
+    let _second = in_lease(1);
+    assert_eq!(
+        made.listed(),
+        1,
+        "the next target drops the one that is gone"
+    );
 }
 
 #[test]

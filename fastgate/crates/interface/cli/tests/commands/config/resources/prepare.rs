@@ -95,6 +95,23 @@ fn prepare_once_for_two_workers_and_rebuild_after_membership_tool_or_identity_ch
     });
 }
 
+/// The files are kept for the program that made them, not for the stand-in that started it.
+#[test]
+fn prepare_once_behind_a_version_manager_and_again_for_its_next_choice() {
+    let manager = super::manager::Manager::new();
+    fixture(
+        &PREPARE.replace("[sh, build.sh", "[keep, build.sh"),
+        |p, state, env| {
+            let env = [env, &[("PATH", manager.search.as_str())]].concat();
+            for (version, times) in [("1", 1), ("1", 1), ("3", 2)] {
+                manager.choose(version);
+                run(p, &env);
+                assert_eq!(builds(state), times, "version {version}");
+            }
+        },
+    );
+}
+
 #[test]
 fn a_failed_preparation_never_publishes_partial_files() {
     fixture(PREPARE, |p, state, env| {

@@ -25,12 +25,12 @@ pub(crate) fn config_changed(unit: &Unit) -> Box<Diagnostic> {
 pub(crate) fn observe(
     roots: &mut Roots,
     files: &BTreeSet<String>,
-    executable: &Path,
+    executable: Option<&Path>,
     cwd: &Path,
 ) -> io::Result<()> {
     let mut sites = BTreeSet::new();
     if let Some(environment) = executable
-        .parent()
+        .and_then(Path::parent)
         .and_then(Path::parent)
         .filter(|path| path.join("pyvenv.cfg").is_file())
     {

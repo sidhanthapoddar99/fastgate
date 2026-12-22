@@ -37,7 +37,7 @@ fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
     assert!(
-        notes.contains("the next run asks for at least 1.0 GiB"),
+        notes.contains("the next run gets 1.0 GiB, or less"),
         "{notes}"
     );
     let (passed, out) = sample.json(&["run", "work"]);
@@ -59,7 +59,7 @@ fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
     for part in ["already had 384.0 MiB", "fewer threads", "`[share] memory`"] {
         assert!(notes.contains(part), "{part}: {notes}");
     }
-    assert!(!notes.contains("the next run asks"), "{notes}");
+    assert!(!notes.contains("the next run gets"), "{notes}");
 }
 
 /// Holds 480 MiB under a first cap of 512 MiB, long enough to be sampled.
@@ -207,7 +207,7 @@ fn a_build_stopped_at_its_first_cap_passes_the_next_time() {
     let (doc, exit, _) = run_rust(&sample);
     assert_eq!(exit, 3, "{doc}");
     let notes = stop_notes(&doc);
-    assert!(notes.contains("at least 1.0 GiB"), "{notes}");
+    assert!(notes.contains("next run gets 1.0 GiB"), "{notes}");
     let (doc, exit, _) = run_rust(&sample);
     assert_eq!(exit, 0, "{doc}");
     let last = grants(&sample).last().map(|(hard, _)| *hard);
@@ -223,5 +223,5 @@ fn a_stop_during_tests_is_not_run_again_in_the_same_command() {
     let (doc, exit, tries) = run_rust(&sample);
     assert_eq!((exit, tries), (3, 1), "{doc}");
     let notes = stop_notes(&doc);
-    assert!(notes.contains("at least 1.0 GiB"), "{notes}");
+    assert!(notes.contains("next run gets 1.0 GiB"), "{notes}");
 }

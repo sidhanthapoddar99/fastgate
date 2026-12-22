@@ -219,6 +219,10 @@ pub struct Growth {
     pub base: u64,
     pub per_thread: u64,
     pub most: u64,
+    /// What the run is worth giving on any number of threads, once that much is free: more than a
+    /// thread's part. The run never waits for it. 0 when nothing says so.
+    #[serde(default)]
+    pub wanted: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,7 +242,7 @@ impl TempLimits {
     /// Explicit and older requests without learned temporary limits.
     pub fn for_memory(memory: u64) -> Self {
         Self {
-            tmpdir: (memory / 4).clamp(1, 2 << 30),
+            tmpdir: (memory / 4).max(1),
             scratch: (memory / 10).clamp(1, 256 << 20),
         }
     }

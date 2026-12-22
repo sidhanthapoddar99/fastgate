@@ -118,23 +118,24 @@ pub fn relative_entry(search: &OsStr) -> bool {
 /// start asks and opens nothing, so it may be asked of a folder fastgate never opens.
 pub fn passed_by(path: &Path) -> bool {
     match fs::metadata(path) {
-        Ok(metadata) => !(metadata.is_file() && native(path, &metadata)),
+        Ok(metadata) => !(metadata.is_file() && native(path)),
         Err(e) => passed_over(e.kind()),
     }
 }
 
+/// Whether this process could start `path`. A file that only another user may execute is not one,
+/// because the system's search goes past it too.
 pub fn is_executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && native(path, &metadata))
+    path.is_file() && native(path)
 }
 
 #[cfg(unix)]
-fn native(_: &Path, metadata: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    metadata.permissions().mode() & 0o111 != 0
+fn native(path: &Path) -> bool {
+    may_execute(path)
 }
 
 #[cfg(windows)]
-fn native(path: &Path, _: &fs::Metadata) -> bool {
+fn native(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(std::env::consts::EXE_EXTENSION))
 }

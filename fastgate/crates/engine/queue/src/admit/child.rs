@@ -77,8 +77,8 @@ impl Queue {
     }
 
     fn route_nested(&mut self, worker: bool) -> Result<Option<crate::Lease>> {
-        let enclosing = self.enclosing()?;
-        if worker && let Some(lease) = &enclosing {
+        let mut enclosing = self.enclosing()?;
+        if worker && let Some(lease) = &mut enclosing {
             lease.verify_worker()?;
             return Ok(enclosing);
         }
@@ -86,8 +86,8 @@ impl Queue {
             self.attach_child_budget_at(&own)?;
         }
         if worker {
-            let lease = self.enclosing()?;
-            if let Some(lease) = &lease {
+            let mut lease = self.enclosing()?;
+            if let Some(lease) = &mut lease {
                 lease.verify_worker()?;
             }
             return Ok(lease);

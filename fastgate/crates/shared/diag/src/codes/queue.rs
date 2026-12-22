@@ -115,8 +115,8 @@ pub const NOT_MEASURED: Code = Code {
     id: "FG8012",
     exit: ExitClass::CouldNotRun,
     title: "the run's memory was not measured",
-    explain: "fastgate measures a run's peak memory and CPU time in a cgroup scope of its own, made \
-with `systemd-run --user --scope`. No scope could be made here, often because no user systemd \
+    explain: "fastgate measures a run's peak memory and CPU time in a cgroup scope of its own, \
+which the user's systemd makes. No scope could be made here, often because no user systemd \
 runs, so the run went ahead unmeasured: its estimate for next time is not corrected, and while it \
 runs the queue counts its full grant. This is a warning; the run's result stands.",
     next: Some("fastgate queue"),

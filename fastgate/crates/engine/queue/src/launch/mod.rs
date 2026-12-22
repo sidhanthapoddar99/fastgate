@@ -441,11 +441,7 @@ impl Lease {
         }
         let deadline = Some(startup.opening_deadline()?);
         check_time(deadline, None)?;
-        let program = if self.slice.is_some() {
-            OsString::from("systemd-run")
-        } else {
-            cmd.get_program().to_owned()
-        };
+        let program = cmd.get_program().to_owned();
         let flag = interrupt.map(|interrupt| interrupt.asked.clone());
         let child = match handoff::spawn_if(cmd, deadline, move || {
             flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))
@@ -570,6 +566,12 @@ impl Lease {
         if let Some(bytes) = write_cap {
             tail.splice(..0, [launcher::WRITE_CAP.into(), bytes.to_string().into()]);
         }
+        if let Some(bytes) = cap {
+            tail.splice(
+                ..0,
+                [launcher::SCOPE_MEMORY.into(), bytes.to_string().into()],
+            );
+        }
         if memory_high == MemoryHigh::Gate {
             tail.insert(0, launcher::GATE_MEMORY_HIGH.into());
         }
@@ -580,10 +582,14 @@ impl Lease {
             );
         }
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
-        let mut cmd = match slice {
-            Some(s) => s.command_owned(&launcher, cap, ack_name(ack), write_cap.is_some()),
-            None => plain(&launcher, owns),
-        };
+        // A launcher with a slice of its own leads its own process group too, so a SIGKILL of the
+        // caller's group cannot end it before it retires the run's units.
+        let mut cmd = plain(&launcher, owns || slice.is_some());
+        if slice.is_some() {
+            for name in fastgate_base::env::LAUNCHER_STRIPPED_NAMES {
+                cmd.env_remove(name);
+            }
+        }
         cmd.envs(self.env());
         Ok(cmd)
     }

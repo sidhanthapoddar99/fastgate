@@ -192,7 +192,8 @@ fn the_pass_key_names_the_checker_its_version_and_whether_it_ran_with_state() {
     let p = project();
     let configs = BTreeSet::from(["app/tsconfig.json".to_owned()]);
     let key = |unit: &Unit| {
-        let basis = fastgate_lint::run::basis(unit, p.root(), &configs).expect("a basis");
+        let basis = fastgate_lint::run::basis(unit, p.root(), &configs);
+        let basis = basis.expect("programs fastgate opens").expect("a basis");
         (basis.words, basis.reads.endings)
     };
     let warm = unit(&p, true);
@@ -209,7 +210,8 @@ fn the_pass_key_names_the_checker_its_version_and_whether_it_ran_with_state() {
         }
     }
     let failed = |unit| {
-        let basis = fastgate_lint::run::basis(unit, p.root(), &configs).expect("a basis");
+        let basis = fastgate_lint::run::basis(unit, p.root(), &configs);
+        let basis = basis.expect("programs fastgate opens").expect("a basis");
         basis.stateless
     };
     assert_eq!(failed(&warm), key(&cold).0, "a failure speaks of both");

@@ -196,7 +196,7 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
     let root = fixture.path();
     let bus = FakeSystemd::start(vec![
         // An older manager has no ControlGroupId property in the reply.
-        Rule::on("GetAll")
+        Rule::reads()
             .and(|call| call.path == "/org/freedesktop/systemd1/unit/_2d_2eslice")
             .answer(Answer::Properties(Vec::new())),
         Rule::any().answer(Answer::error(
@@ -213,10 +213,7 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
     rerun::passed(&out, "an older manager");
     let calls = bus.calls();
     assert_eq!(calls.len(), 6, "probe once per guarded attempt: {calls:?}");
-    assert!(
-        calls.iter().all(|call| call.member == "GetAll"),
-        "{calls:?}"
-    );
+    assert!(calls.iter().all(|call| call.reads()), "{calls:?}");
 }
 
 /// Runs a fixture child under the shared child lease, because a fallback capture in a concurrent

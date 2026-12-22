@@ -15,7 +15,7 @@ use std::io;
 /// for is taken as the launcher scope's, which is left out here whether or not it is still there.
 /// The children are read before the total, so a kill that lands between the reads can only be
 /// counted against the launcher, never hide one of its own. A child removed before or while it is
-/// read, such as a nested lease's slice, leaves its kills in the total, and they too are counted
+/// read, such as a target's or a nested lease's slice, leaves its kills in the total, and they too are counted
 /// against the launcher: a run is then retired for memory that some unit below it really lost to
 /// an OOM kill. Any other count that cannot be read is an error, never no kill.
 pub(super) fn unaccounted_kills(pin: &OwnedFd, launcher_scope: &str) -> Result<u64, String> {
