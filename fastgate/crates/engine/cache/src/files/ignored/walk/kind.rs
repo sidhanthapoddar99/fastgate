@@ -102,7 +102,7 @@ pub fn runs(name: &str, meta: &fs::Metadata) -> bool {
 }
 
 /// Whether the name alone says that a program starts the file or loads it.
-pub fn runs_by_name(path: &Path) -> bool {
+pub(in crate::files::ignored) fn runs_by_name(path: &Path) -> bool {
     let ending = path.extension().and_then(OsStr::to_str);
     library(ending) || cfg!(windows) && ending == Some("exe")
 }
