@@ -156,13 +156,18 @@ fn after_a_failure() {
     let store = &fixture.store;
     let failed = pinned_key(store, b"");
     let mut key = pinned_key(store, b"{\"build\":{}}");
-    store.since_failure([&mut key], &failed);
+    let root = fixture.root.path();
+    store.since_failure([&mut key], &failed, root);
     assert_eq!(key.selector, SELECTOR, "no failure is remembered yet");
     store.remember_failure(&failed, "run-1");
     let mut other = failed.clone();
-    store.since_failure([&mut key, &mut other], &failed);
-    assert_eq!(other.selector, format!("{PLAIN_SELECTOR} since run-1"));
-    assert_eq!(key.selector, format!("{SELECTOR} since run-1"));
+    store.since_failure([&mut key, &mut other], &failed, root);
+    let since = |key: &VerdictKey, plain: &str| {
+        let suffix = key.selector.strip_prefix(plain).unwrap().to_owned();
+        assert!(suffix.starts_with(" since run-1-"), "{suffix}");
+        suffix
+    };
+    assert_eq!(since(&other, PLAIN_SELECTOR), since(&key, SELECTOR));
 }
 
 /// The selector that [`pinned_key`] with its settings had under the last format. Every pass stored

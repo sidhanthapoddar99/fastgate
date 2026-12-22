@@ -399,7 +399,7 @@ impl<'a> Run<'a> {
                 .map_err(Unkeyable::new)?;
             let target = &found.looked.target;
             if (always_runs(loaded, target) || !runs[target].resources.is_empty())
-                && !store.same_failure(&pending.key, &pending.failed)
+                && !store.same_failure(&pending.key, &pending.failed, root)
             {
                 return Err(Unkeyable::new(
                     "a failure ended the pass during lookup".into(),
@@ -524,7 +524,8 @@ impl<'a> Run<'a> {
         };
         let own = std::iter::once(&mut keys.own);
         let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
-        self.store.since_failure(variants, &keys.failed);
+        self.store
+            .since_failure(variants, &keys.failed, &self.loaded.root);
         Some(keys)
     }
 
