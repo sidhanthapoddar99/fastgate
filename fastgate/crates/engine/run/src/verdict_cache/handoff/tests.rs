@@ -1,9 +1,7 @@
 use super::*;
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Language, Languages, PassInputs};
-use crate::session::{Report, TargetReport};
-use crate::verdict::{CaseStatus, Judged, TargetStatus};
-use crate::{CaseId, CaseResult, Reported};
+use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
@@ -23,43 +21,34 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(extra_env: &[(&str, &str)]) -> Self {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path().join("repo");
-        fs::create_dir_all(root.join("alpha/src")).unwrap();
-        fs::write(root.join("alpha/src/lib.rs"), "pub fn v() -> i32 { 1 }\n").unwrap();
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
+    /// A checkout of the one Rust target `alpha`.
+    fn alpha() -> Self {
+        Self::new(
+            &[("alpha/src/lib.rs", "pub fn v() -> i32 { 1 }\n")],
             "[boundary.suite]\npaths = ['alpha/**']\n\
              [target.alpha]\nboundary = 'suite'\nrunner = 'rust'\npackages = ['alpha']\n",
         )
-        .unwrap();
-        let git = |args: &[&str]| {
-            let status = fastgate_base::test_git::command(&root)
-                .args(args)
-                .status()
-                .unwrap();
-            assert!(status.success(), "git {args:?}");
-        };
-        git(&["init", "-q"]);
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "init"]);
-        let home = Home::fixture(dir.path().join("home"));
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )))
-        .unwrap();
-        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
-        for &(k, v) in extra_env {
-            env.insert(k.to_owned(), v.to_owned());
+    }
+
+    /// A checkout of `files` under the settings `config`, with a home beside it.
+    fn new(files: &[(impl AsRef<Path>, impl AsRef<str>)], config: &str) -> Self {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("repo");
+        for (path, text) in files {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text.as_ref()).unwrap();
         }
+        let file = root.join("fastgate.toml");
+        fastgate_workspace::config::migrate::write_test_project(&file, config).unwrap();
+        committed_checkout(&root);
+        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
         Self {
-            dir,
-            home,
-            project,
+            home: Home::fixture(dir.path().join("home")),
+            project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
+            env: crate::verdict_cache::test_path::host_env(),
             loaded,
-            env,
+            dir,
         }
     }
 
@@ -68,30 +57,19 @@ impl Fixture {
     }
 
     fn run<'a>(&'a self, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
-        static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
-        let options = self.loaded.options.clone();
-        let reload = Box::new(move || Some(options.clone()));
-        let mut run = Run::new(
-            super::super::Scope {
-                loaded: &self.loaded,
-                scoped: &NONE,
-                home: &self.home,
-                project: &self.project,
-                run_id: "handoff-run",
-                dir,
-                languages,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
-            },
-            reload,
-        )
-        .expect("verdict cache run");
-        run.checks = super::super::check::Checks::Drawn;
-        run
+        drawn_run(scope(
+            &self.loaded,
+            (&self.home, &self.project),
+            dir,
+            languages,
+        ))
     }
 
-    fn asked(&self) -> Vec<(String, BTreeMap<String, String>)> {
-        vec![("alpha".to_owned(), self.env.clone())]
+    fn asked(&self, targets: &[&str]) -> Vec<(String, BTreeMap<String, String>)> {
+        let asked = targets.iter();
+        asked
+            .map(|&target| (target.to_owned(), self.env.clone()))
+            .collect()
     }
 }
 
@@ -129,45 +107,14 @@ impl Language for CountingLang {
     }
 }
 
-fn passing_report(name: &str) -> Report {
-    let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
-    result.retries = Some(0);
-    let target = TargetReport {
-        cases: vec![Judged {
-            case_key: None,
-            result,
-            status: CaseStatus::Passed,
-            why: None,
-        }],
-        ..TargetReport::unmeasured(
-            name,
-            TargetStatus::Passed,
-            format!("{name}.log").into(),
-            "fixture",
-        )
-    };
-    Report {
-        no_work: None,
-        targets: vec![target],
-        filter: None,
-        steps: Vec::new(),
-        width: 1,
-        queue: "none".into(),
-        seen: Default::default(),
-        diagnostics: Vec::new(),
-        stopped: None,
-        prepared: None,
-    }
-}
-
 #[test]
 fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
-    let fixture = Fixture::new(&[]);
+    let fixture = Fixture::alpha();
     let coord_lang = CountingLang::default();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let decided = coord.decide_all(&fixture.asked());
+    let decided = coord.decide_all(&fixture.asked(&["alpha"]));
     assert!(decided.reused.is_empty());
     assert_eq!(coord_lang.calls.load(Ordering::SeqCst), 1);
 
@@ -180,7 +127,7 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(restored);
-    let worker_decided = worker.decide_all(&fixture.asked());
+    let worker_decided = worker.decide_all(&fixture.asked(&["alpha"]));
     assert!(worker_decided.reused.is_empty());
     assert_eq!(
         worker_decided.snapshots.get("alpha"),
@@ -193,7 +140,7 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
         "worker with valid handoff must skip its before snapshot"
     );
 
-    let finished = worker.finish(&passing_report("alpha"), Ok(()));
+    let finished = worker.finish(&passing_report(&["alpha"]), Ok(()));
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
         1,
@@ -212,7 +159,7 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
     let next_langs = Languages::new().with(&next_lang);
     let next_dir = fixture.claim("next");
     let mut next = fixture.run(&next_dir, &next_langs);
-    let next_decided = next.decide_all(&fixture.asked());
+    let next_decided = next.decide_all(&fixture.asked(&["alpha"]));
     assert!(
         next_decided.reused.contains_key("alpha"),
         "follow-up run must reuse the pass stored via handoff"
@@ -221,12 +168,12 @@ fn handoff_round_trips_skips_worker_before_snapshot_and_stores_pass() {
 
 #[test]
 fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
-    let fixture = Fixture::new(&[]);
+    let fixture = Fixture::alpha();
     let coord_lang = CountingLang::default();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked());
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
     let bytes = coord
         .before_handoff()
         .expect("coordinator exports handoff")
@@ -245,14 +192,14 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let _ = worker.decide_all(&fixture.asked());
+    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
     assert_eq!(
         worker_lang.calls.load(Ordering::SeqCst),
         0,
         "worker accepted coordinator before snapshot"
     );
 
-    let finished = worker.finish(&passing_report("alpha"), Ok(()));
+    let finished = worker.finish(&passing_report(&["alpha"]), Ok(()));
     assert!(
         !finished.notes["alpha"]
             .why
@@ -266,7 +213,7 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
     let next_langs = Languages::new().with(&next_lang);
     let next_dir = fixture.claim("next");
     let mut next = fixture.run(&next_dir, &next_langs);
-    let next_decided = next.decide_all(&fixture.asked());
+    let next_decided = next.decide_all(&fixture.asked(&["alpha"]));
     assert!(
         !next_decided.reused.contains_key("alpha"),
         "follow-up run must not reuse after edit between coordinator and worker"
@@ -276,12 +223,14 @@ fn edit_between_coordinator_snapshot_and_worker_start_stores_no_pass() {
 #[test]
 fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
     const SECRET: &str = "super-secret-handoff-token-987654";
-    let fixture = Fixture::new(&[("MY_PRIVATE_TOKEN", SECRET)]);
+    let mut fixture = Fixture::alpha();
+    let env = &mut fixture.env;
+    env.insert("MY_PRIVATE_TOKEN".to_owned(), SECRET.to_owned());
     let coord_lang = CountingLang::default();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked());
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
     let bytes = coord
         .before_handoff()
         .expect("coordinator exports handoff")
@@ -322,12 +271,12 @@ fn handoff_rejects_wrong_env_tampered_bytes_and_omits_secret_values() {
 
 #[test]
 fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_note() {
-    let fixture = Fixture::new(&[]);
+    let fixture = Fixture::alpha();
     let coord_lang = CountingLang::default();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked());
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
 
     let pending = coord.pending.get_mut("alpha").expect("pending alpha");
     pending
@@ -351,7 +300,7 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
     let worker_dir = fixture.claim("worker");
     let mut worker = fixture.run(&worker_dir, &worker_langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let _ = worker.decide_all(&fixture.asked());
+    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
     assert_eq!(worker_lang.calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         worker.test_files("alpha"),
@@ -377,12 +326,12 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
 #[test]
 fn s1_go_env_fact_is_never_exported_in_before_handoff() {
     const SENTINEL: &str = "https://user:s3cr3t-goproxy-sentinel@proxy.internal";
-    let fixture = Fixture::new(&[]);
+    let fixture = Fixture::alpha();
     let coord_lang = CountingLang::default();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
-    let _ = coord.decide_all(&fixture.asked());
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
 
     let pending = coord.pending.get_mut("alpha").expect("pending alpha");
     let mut facts = pending.before.facts().to_vec();
@@ -429,20 +378,13 @@ fn s1_go_env_fact_is_never_exported_in_before_handoff() {
 
 #[test]
 fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir_all(root.join("extra")).unwrap();
-    for i in 0..20 {
-        fs::write(
-            root.join(format!("extra/file_{i:02}.txt")),
-            format!("payload-{i}-{}", "x".repeat(100)),
-        )
-        .unwrap();
-    }
-    for t in ["t1", "t2", "t3", "t4"] {
-        fs::create_dir_all(root.join(t)).unwrap();
-        fs::write(root.join(format!("{t}/run.sh")), "#!/bin/sh\n$CMD\n").unwrap();
-    }
+    let extra = (0..20).map(|i| {
+        let payload = format!("payload-{i}-{}", "x".repeat(100));
+        (format!("extra/file_{i:02}.txt"), payload)
+    });
+    let scripts =
+        ["t1", "t2", "t3", "t4"].map(|t| (format!("{t}/run.sh"), "#!/bin/sh\n$CMD\n".to_owned()));
+    let files: Vec<_> = extra.chain(scripts).collect();
     let config = "\
 [boundary.b1]\npaths = ['t1/**']\n\
 [boundary.b2]\npaths = ['t2/**']\n\
@@ -454,56 +396,11 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
 [target.t3]\nboundary = 'b3'\nrunner = 'command'\ncommand = ['sh', 't3/run.sh']\n\
 [target.t4]\nboundary = 'b4'\nrunner = 'command'\ncommand = ['sh', 't4/run.sh']\n\
 [target.extra]\nboundary = 'b_extra'\nrunner = 'command'\ncommand = ['true']\n";
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
-    let git = |args: &[&str]| {
-        assert!(
-            fastgate_base::test_git::command(&root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    git(&["init", "-q"]);
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "init"]);
-
-    let home = Home::fixture(dir.path().join("home"));
-    let loaded = load(&LoadOptions::files_only(Find::File(
-        root.join("fastgate.toml"),
-    )))
-    .unwrap();
-    let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-    let env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
+    let fixture = Fixture::new(&files, config);
     let langs = Languages::new();
-    let options = loaded.options.clone();
-    let make_run = |name: &str| {
-        let dir_claim = Folder::claim(&dir.path().join(name)).unwrap();
-        (dir_claim, options.clone())
-    };
-    let (coord_dir, opts) = make_run("coord");
-    let mut coord = Run::new(
-        super::super::Scope {
-            loaded: &loaded,
-            scoped: &NONE_EMPTY,
-            home: &home,
-            project: &project,
-            run_id: "s4-coord",
-            dir: &coord_dir,
-            languages: &langs,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-        },
-        Box::new(move || Some(opts.clone())),
-    )
-    .unwrap();
-    coord.checks = super::super::check::Checks::Drawn;
-    let asked: Vec<(String, BTreeMap<String, String>)> = ["t1", "t2", "t3", "t4"]
-        .into_iter()
-        .map(|t| (t.to_owned(), env.clone()))
-        .collect();
-    let _ = coord.decide_all(&asked);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &langs);
+    let _ = coord.decide_all(&fixture.asked(&["t1", "t2", "t3", "t4"]));
     let handoff = coord.before_handoff().expect("exports handoff");
     assert!(
         !handoff.checkout_wide_bin.is_empty(),
@@ -537,128 +434,88 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
     );
 
     // Round-trip into a worker for t1 succeeds cleanly.
-    let (worker_dir, opts2) = make_run("worker");
-    let mut worker = Run::new(
-        super::super::Scope {
-            loaded: &loaded,
-            scoped: &NONE_EMPTY,
-            home: &home,
-            project: &project,
-            run_id: "s4-worker",
-            dir: &worker_dir,
-            languages: &langs,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-        },
-        Box::new(move || Some(opts2.clone())),
-    )
-    .unwrap();
-    worker.checks = super::super::check::Checks::Drawn;
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &langs);
     worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-    let decided = worker.decide_all(&[("t1".to_owned(), env)]);
+    let decided = worker.decide_all(&fixture.asked(&["t1"]));
     assert!(decided.snapshots.contains_key("t1"));
 }
 
 #[cfg(all(test, unix))]
 mod manager_handoff {
     use super::*;
-    use std::process::Command;
+    use std::{path::PathBuf, process::Command};
 
-    use crate::verdict_cache::{Scope, check::Checks, decide::Decided};
+    use crate::verdict_cache::{decide::Decided, test_path};
+
+    impl Fixture {
+        /// Writes the program `path` beside the checkout.
+        fn program(&self, path: &str, body: &str) -> PathBuf {
+            let path = self.dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            let own = fs::metadata(std::env::current_exe().unwrap()).unwrap();
+            fs::set_permissions(&path, own.permissions()).unwrap();
+            path
+        }
+
+        /// Puts `folders`, which lie beside the checkout, first on the search path.
+        fn search(&mut self, folders: &[&str]) {
+            let folders = folders.iter().map(|folder| self.dir.path().join(folder));
+            let path = test_path::with(&folders.collect::<Vec<_>>());
+            self.env.insert("PATH".into(), path);
+        }
+
+        /// Compiles `source` into a `mise`, because a script would count by its text, and puts it
+        /// on the search path behind a shim of `node` that leads to it.
+        fn mise(&mut self, source: &str) {
+            let beside = self.dir.path();
+            let (bin, shims) = (beside.join("bin"), beside.join("shims"));
+            fs::create_dir(&bin).unwrap();
+            fs::create_dir(&shims).unwrap();
+            let (main, mise) = (beside.join("fake_mise.rs"), bin.join("mise"));
+            fs::write(&main, source).unwrap();
+            assert!(
+                Command::new("rustc")
+                    .args(["-C", "opt-level=0", "-o"])
+                    .args([&mise, &main])
+                    .status()
+                    .expect("compile fake mise")
+                    .success()
+            );
+            fastgate_base::fs::link::symlink(&mise, &shims.join("node")).unwrap();
+            self.search(&["shims", "bin"]);
+        }
+    }
 
     #[test]
     fn r2_warm_confirmation_reasks_version_manager_between_looks() {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path().join("repo");
-        let rbenv_root = dir.path().join(".rbenv");
-        let shims = rbenv_root.join("shims");
-        let rbenv_bin = rbenv_root.join("bin");
-        let installs = dir.path().join("installs");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir_all(&shims).unwrap();
-        fs::create_dir_all(&rbenv_bin).unwrap();
-        fs::create_dir_all(&installs).unwrap();
-        fs::write(root.join("a.txt"), "ok\n").unwrap();
-
-        let perm = fs::metadata(std::env::current_exe().unwrap())
-            .unwrap()
-            .permissions();
-        let write_exe = |path: &Path, body: &str| {
-            fs::write(path, body).unwrap();
-            fs::set_permissions(path, perm.clone()).unwrap();
-        };
-        let ruby_a = installs.join("ruby-a");
-        let ruby_b = installs.join("ruby-b");
-        write_exe(&ruby_a, "#!/bin/sh\nexit 0\n");
-        write_exe(&ruby_b, "#!/bin/sh\nexit 1\n");
-        write_exe(&shims.join("ruby"), "#!/bin/sh\nexit 0\n");
-
-        let global_file = rbenv_root.join("version");
+        let mut fixture = Fixture::new(
+            &[("a.txt", "ok\n")],
+            "[boundary.b1]\npaths = ['a.txt']\n\
+             [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['ruby']\n",
+        );
+        let ruby_a = fixture.program("installs/ruby-a", "#!/bin/sh\nexit 0\n");
+        let ruby_b = fixture.program("installs/ruby-b", "#!/bin/sh\nexit 1\n");
+        fixture.program(".rbenv/shims/ruby", "#!/bin/sh\nexit 0\n");
+        let global_file = fixture.dir.path().join(".rbenv/version");
         fs::write(&global_file, format!("{}\n", ruby_a.display())).unwrap();
-        write_exe(
-            &rbenv_bin.join("rbenv"),
+        fixture.program(
+            ".rbenv/bin/rbenv",
             &format!(
                 "#!/bin/sh\nIFS= read -r line < '{}'\nprintf '%s\\n' \"$line\"\n",
                 global_file.display()
             ),
         );
-
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
-            "[boundary.b1]\npaths = ['a.txt']\n\
-         [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['ruby']\n",
-        )
-        .unwrap();
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(&root)
-                    .args(args)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "init"]);
-
-        let home = Home::fixture(dir.path().join("home"));
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )))
-        .unwrap();
-        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
-        let base_path = env.get("PATH").cloned().unwrap_or_default();
-        env.insert(
-            "PATH".into(),
-            format!("{}:{}:{base_path}", shims.display(), rbenv_bin.display()),
-        );
+        fixture.search(&[".rbenv/shims", ".rbenv/bin"]);
         let langs = Languages::new();
-        let options = loaded.options.clone();
-        let asked = vec![("t1".to_owned(), env)];
+        let asked = fixture.asked(&["t1"]);
 
         // Run 1: store a real pass under ruby-a.
-        let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
-        let opts1 = options.clone();
-        let mut run1 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r2-1",
-                dir: &d1,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(opts1.clone())),
-        )
-        .unwrap();
-        run1.checks = Checks::Drawn;
+        let d1 = fixture.claim("run1");
+        let mut run1 = fixture.run(&d1, &langs);
         let _ = run1.decide_all(&asked);
-        let finished = run1.finish(&passing_report("t1"), Ok(()));
+        let finished = run1.finish(&passing_report(&["t1"]), Ok(()));
         assert!(
             finished.notes["t1"]
                 .why
@@ -668,24 +525,8 @@ mod manager_handoff {
         );
 
         // Run 2: switch rbenv version from ruby-a to ruby-b between first look and confirmation.
-        let d2 = Folder::claim(&dir.path().join("run2")).unwrap();
-        let opts2 = options.clone();
-        let mut run2 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r2-2",
-                dir: &d2,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(opts2.clone())),
-        )
-        .unwrap();
-        run2.checks = Checks::Drawn;
+        let d2 = fixture.claim("run2");
+        let mut run2 = fixture.run(&d2, &langs);
         let decided = run2.decide_all_with(&asked, || {
             fs::write(&global_file, format!("{}\n", ruby_b.display())).unwrap();
         });
@@ -698,38 +539,21 @@ mod manager_handoff {
 
     #[test]
     fn r1_compiled_mise_winner_switch_with_old_binary_intact_stores_no_pass_and_never_reuses() {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path().join("repo");
-        let bin = dir.path().join("bin");
-        let shims = dir.path().join("shims");
-        let installs = dir.path().join("installs");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(&shims).unwrap();
-        fs::create_dir_all(&installs).unwrap();
-        fs::write(root.join("a.txt"), "ok\n").unwrap();
-
-        let perm = fs::metadata(std::env::current_exe().unwrap())
-            .unwrap()
-            .permissions();
-        let write_exe = |path: &Path, body: &str| {
-            fs::write(path, body).unwrap();
-            fs::set_permissions(path, perm.clone()).unwrap();
-        };
-        let node_a = installs.join("node-20.1.0");
-        let node_b = installs.join("node-20.2.0");
-        write_exe(&node_a, "#!/bin/sh\nexit 1\n");
-        write_exe(&node_b, "#!/bin/sh\nexit 0\n");
+        let mut fixture = Fixture::new(
+            &[("a.txt", "ok\n")],
+            "[boundary.b1]\npaths = ['a.txt']\n\
+             [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n\
+             [target.t2]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n",
+        );
+        let node_a = fixture.program("installs/node-20.1.0", "#!/bin/sh\nexit 1\n");
+        let node_b = fixture.program("installs/node-20.2.0", "#!/bin/sh\nexit 0\n");
 
         // Compile a real (non-script) fake `mise` binary that reads a sibling state file (`winner`)
         // not covered by `mise.toml` stamps, modelling prefix resolution or an adjacent lockfile.
-        let winner = dir.path().join("winner");
-        let calls_log = dir.path().join("mise-calls.log");
+        let winner = fixture.dir.path().join("winner");
+        let calls_log = fixture.dir.path().join("mise-calls.log");
         fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
-        let mise_src = dir.path().join("fake_mise.rs");
-        fs::write(
-        &mise_src,
-        format!(
+        fixture.mise(&format!(
             "use std::io::Write;\n\
              fn main() {{\n\
                  let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
@@ -737,83 +561,16 @@ mod manager_handoff {
                  print!(\"{{}}\", std::fs::read_to_string({:?}).unwrap());\n\
              }}\n",
             calls_log, winner
-        ),
-    )
-    .unwrap();
-        let mise_bin = bin.join("mise");
-        assert!(
-            Command::new("rustc")
-                .args(["-C", "opt-level=0", "-o"])
-                .arg(&mise_bin)
-                .arg(&mise_src)
-                .status()
-                .expect("compile fake mise")
-                .success()
-        );
-        fastgate_base::fs::link::symlink(&mise_bin, &shims.join("node")).unwrap();
-
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
-            "[boundary.b1]\npaths = ['a.txt']\n\
-         [target.t1]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n\
-         [target.t2]\nboundary = 'b1'\nrunner = 'command'\ncommand = ['node']\n",
-        )
-        .unwrap();
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(&root)
-                    .args(args)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "init"]);
-
-        let home = Home::fixture(dir.path().join("home"));
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )))
-        .unwrap();
-        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
-        let base_path = env.get("PATH").cloned().unwrap_or_default();
-        env.insert(
-            "PATH".into(),
-            format!("{}:{}:{base_path}", shims.display(), bin.display()),
-        );
+        ));
         let langs = Languages::new();
-        let options = loaded.options.clone();
-        let asked_both = vec![
-            ("t1".to_owned(), env.clone()),
-            ("t2".to_owned(), env.clone()),
-        ];
 
         // Phase 1: coordinator snapshots t1 & t2 under node-20.1.0 (deduplicates within phase,
         // exports no shared metadata answer for mise, and attaches a keyed ManagerCheck to
         // before-handoff so workers verify mise fresh before accepting the checkout look).
-        let d1 = Folder::claim(&dir.path().join("run1")).unwrap();
-        let opts1 = options.clone();
-        let mut run1 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r1-1",
-                dir: &d1,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(opts1.clone())),
-        )
-        .unwrap();
-        run1.checks = Checks::Drawn;
+        let d1 = fixture.claim("run1");
+        let mut run1 = fixture.run(&d1, &langs);
         run1.record_shared_metadata();
-        let _ = run1.decide_all(&asked_both);
+        let _ = run1.decide_all(&fixture.asked(&["t1", "t2"]));
         assert_eq!(
             fs::read_to_string(&calls_log).unwrap().lines().count(),
             1,
@@ -831,56 +588,24 @@ mod manager_handoff {
         // Imported path 1: if mise switches from A to B (keeping A intact) before the worker imports
         // the handoff, the worker verifies mise fresh, rejects the handoff, and never accepts A.
         fs::write(&winner, format!("{}\n", node_b.display())).unwrap();
-        let dw1 = Folder::claim(&dir.path().join("worker-switched-before")).unwrap();
-        let optsw1 = options.clone();
-        let mut worker1 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r1-w1",
-                dir: &dw1,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(optsw1.clone())),
-        )
-        .unwrap();
-        worker1.checks = Checks::Drawn;
+        let dw1 = fixture.claim("worker-switched-before");
+        let mut worker1 = fixture.run(&dw1, &langs);
         worker1.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
         let mut decided_w1 = Decided::default();
         assert!(
-            !worker1.try_apply_handoff(&[("t1".to_owned(), env.clone())], &mut decided_w1),
+            !worker1.try_apply_handoff(&fixture.asked(&["t1"]), &mut decided_w1),
             "worker must reject handoff when mise switched from A to B before worker start"
         );
 
         // Imported path 2: when mise still returns A at worker start, worker verifies A fresh, then
         // switches to B during the run (A still intact) -> post-run asks mise fresh and stores no pass.
         fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
-        let dw2 = Folder::claim(&dir.path().join("worker-switched-during")).unwrap();
-        let optsw2 = options.clone();
-        let mut worker2 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r1-w2",
-                dir: &dw2,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(optsw2.clone())),
-        )
-        .unwrap();
-        worker2.checks = Checks::Drawn;
+        let dw2 = fixture.claim("worker-switched-during");
+        let mut worker2 = fixture.run(&dw2, &langs);
         worker2.with_before_handoff(BeforeHandoff::from_bytes(&handoff_bytes).expect("decode"));
-        let _ = worker2.decide_all(&[("t1".to_owned(), env.clone())]);
+        let _ = worker2.decide_all(&fixture.asked(&["t1"]));
         fs::write(&winner, format!("{}\n", node_b.display())).unwrap();
-        let finished_w2 = worker2.finish(&passing_report("t1"), Ok(()));
+        let finished_w2 = worker2.finish(&passing_report(&["t1"]), Ok(()));
         assert!(
             !finished_w2.notes["t1"]
                 .why
@@ -891,7 +616,7 @@ mod manager_handoff {
 
         // Local path: switch mise's winner from A to B while keeping A installed and unchanged,
         // then finish run1 with a passing report -> post-run asks mise fresh and stores no pass.
-        let finished = run1.finish(&passing_report("t1"), Ok(()));
+        let finished = run1.finish(&passing_report(&["t1"]), Ok(()));
         assert!(
             !finished.notes["t1"]
                 .why
@@ -902,25 +627,9 @@ mod manager_handoff {
 
         // Switch back to node-20.1.0: no stored pass may be reused.
         fs::write(&winner, format!("{}\n", node_a.display())).unwrap();
-        let d2 = Folder::claim(&dir.path().join("run2")).unwrap();
-        let opts2 = options.clone();
-        let mut run2 = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "r1-2",
-                dir: &d2,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(opts2.clone())),
-        )
-        .unwrap();
-        run2.checks = Checks::Drawn;
-        let decided = run2.decide_all(&[("t1".to_owned(), env)]);
+        let d2 = fixture.claim("run2");
+        let mut run2 = fixture.run(&d2, &langs);
+        let decided = run2.decide_all(&fixture.asked(&["t1"]));
         assert!(
             decided.reused.is_empty(),
             "returning to A after a B pass must never reuse: {:?}",
@@ -930,126 +639,41 @@ mod manager_handoff {
 
     #[test]
     fn u2_worker_verifies_only_its_own_directory_manager_checks() {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path().join("repo");
-        let pkg_a = root.join("pkg-a");
-        let pkg_b = root.join("pkg-b");
-        let bin = dir.path().join("bin");
-        let shims = dir.path().join("shims");
-        let installs = dir.path().join("installs");
-        for p in [&pkg_a, &pkg_b, &bin, &shims, &installs] {
-            fs::create_dir_all(p).unwrap();
-        }
-        fs::write(pkg_a.join("a.txt"), "a\n").unwrap();
-        fs::write(pkg_b.join("b.txt"), "b\n").unwrap();
-
-        let perm = fs::metadata(std::env::current_exe().unwrap())
-            .unwrap()
-            .permissions();
-        let write_exe = |path: &Path, body: &str| {
-            fs::write(path, body).unwrap();
-            fs::set_permissions(path, perm.clone()).unwrap();
-        };
-        let node_a = installs.join("node-a");
-        let node_b = installs.join("node-b");
-        write_exe(&node_a, "#!/bin/sh\nexit 0\n");
-        write_exe(&node_b, "#!/bin/sh\nexit 0\n");
-
-        // Fake mise records its cwd on every invocation and reads `<cwd>/../winner-<dir>`.
-        let calls_log = dir.path().join("cwd-calls.log");
-        let winner_a = dir.path().join("winner-pkg-a");
-        let winner_b = dir.path().join("winner-pkg-b");
-        fs::write(&winner_a, format!("{}\n", node_a.display())).unwrap();
-        fs::write(&winner_b, format!("{}\n", node_a.display())).unwrap();
-        let mise_src = dir.path().join("fake_mise_cwd.rs");
-        fs::write(
-            &mise_src,
-            format!(
-                "use std::io::Write;\n\
-                 fn main() {{\n\
-                     let cwd = std::env::current_dir().unwrap();\n\
-                     let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
-                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
-                     if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"{{name}}\").unwrap(); }}\n\
-                     let w = std::path::Path::new({:?}).join(format!(\"winner-{{name}}\"));\n\
-                     print!(\"{{}}\", std::fs::read_to_string(w).unwrap());\n\
-                 }}\n",
-                calls_log,
-                dir.path()
-            ),
-        )
-        .unwrap();
-        let mise_bin = bin.join("mise");
-        assert!(
-            Command::new("rustc")
-                .args(["-C", "opt-level=0", "-o"])
-                .arg(&mise_bin)
-                .arg(&mise_src)
-                .status()
-                .expect("compile fake mise")
-                .success()
-        );
-        fastgate_base::fs::link::symlink(&mise_bin, &shims.join("node")).unwrap();
-
-        fastgate_workspace::config::migrate::write_test_project(
-            root.join("fastgate.toml"),
+        let mut fixture = Fixture::new(
+            &[("pkg-a/a.txt", "a\n"), ("pkg-b/b.txt", "b\n")],
             "[boundary.ba]\npaths = ['pkg-a/**']\n\
              [boundary.bb]\npaths = ['pkg-b/**']\n\
              [target.ta]\nboundary = 'ba'\nrunner = 'command'\ncwd = 'pkg-a'\ncommand = ['node']\n\
              [target.tb]\nboundary = 'bb'\nrunner = 'command'\ncwd = 'pkg-b'\ncommand = ['node']\n",
-        )
-        .unwrap();
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(&root)
-                    .args(args)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "init"]);
-
-        let home = Home::fixture(dir.path().join("home"));
-        let loaded = load(&LoadOptions::files_only(Find::File(
-            root.join("fastgate.toml"),
-        )))
-        .unwrap();
-        let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
-        let base_path = env.get("PATH").cloned().unwrap_or_default();
-        env.insert(
-            "PATH".into(),
-            format!("{}:{}:{base_path}", shims.display(), bin.display()),
         );
-        let langs = Languages::new();
-        let options = loaded.options.clone();
+        let node_a = fixture.program("installs/node-a", "#!/bin/sh\nexit 0\n");
+        let node_b = fixture.program("installs/node-b", "#!/bin/sh\nexit 0\n");
 
-        let d1 = Folder::claim(&dir.path().join("coord")).unwrap();
-        let opts1 = options.clone();
-        let mut coord = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "u2-coord",
-                dir: &d1,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(opts1.clone())),
-        )
-        .unwrap();
-        coord.checks = Checks::Drawn;
+        // Fake mise records its cwd on every invocation and reads `<cwd>/../winner-<dir>`.
+        let beside = fixture.dir.path().to_owned();
+        let calls_log = beside.join("cwd-calls.log");
+        let winner_a = beside.join("winner-pkg-a");
+        let winner_b = beside.join("winner-pkg-b");
+        fs::write(&winner_a, format!("{}\n", node_a.display())).unwrap();
+        fs::write(&winner_b, format!("{}\n", node_a.display())).unwrap();
+        fixture.mise(&format!(
+            "use std::io::Write;\n\
+             fn main() {{\n\
+                 let cwd = std::env::current_dir().unwrap();\n\
+                 let name = cwd.file_name().unwrap().to_string_lossy().into_owned();\n\
+                 let mut f = std::fs::OpenOptions::new().create(true).append(true).open({:?}).unwrap();\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"which\") {{ writeln!(f, \"{{name}}\").unwrap(); }}\n\
+                 let w = std::path::Path::new({:?}).join(format!(\"winner-{{name}}\"));\n\
+                 print!(\"{{}}\", std::fs::read_to_string(w).unwrap());\n\
+             }}\n",
+            calls_log, beside
+        ));
+        let langs = Languages::new();
+
+        let d1 = fixture.claim("coord");
+        let mut coord = fixture.run(&d1, &langs);
         coord.record_shared_metadata();
-        let _ = coord.decide_all(&[
-            ("ta".to_owned(), env.clone()),
-            ("tb".to_owned(), env.clone()),
-        ]);
+        let _ = coord.decide_all(&fixture.asked(&["ta", "tb"]));
         let bytes = coord
             .before_handoff()
             .expect("exports handoff")
@@ -1061,28 +685,12 @@ mod manager_handoff {
         fs::write(&winner_b, format!("{}\n", node_b.display())).unwrap();
         fs::write(&calls_log, "").unwrap();
 
-        let dw = Folder::claim(&dir.path().join("worker-ta")).unwrap();
-        let optsw = options.clone();
-        let mut worker = Run::new(
-            Scope {
-                loaded: &loaded,
-                scoped: &NONE_EMPTY,
-                home: &home,
-                project: &project,
-                run_id: "u2-worker",
-                dir: &dw,
-                languages: &langs,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-            },
-            Box::new(move || Some(optsw.clone())),
-        )
-        .unwrap();
-        worker.checks = Checks::Drawn;
+        let dw = fixture.claim("worker-ta");
+        let mut worker = fixture.run(&dw, &langs);
         worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
         let mut decided = Decided::default();
         assert!(
-            worker.try_apply_handoff(&[("ta".to_owned(), env)], &mut decided),
+            worker.try_apply_handoff(&fixture.asked(&["ta"]), &mut decided),
             "unrelated switch in pkg-b must not discard ta's valid handoff"
         );
         let calls: Vec<String> = fs::read_to_string(&calls_log)
@@ -1097,5 +705,3 @@ mod manager_handoff {
         );
     }
 }
-
-static NONE_EMPTY: BTreeMap<String, TargetConfig> = BTreeMap::new();

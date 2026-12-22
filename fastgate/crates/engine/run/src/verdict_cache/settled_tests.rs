@@ -2,20 +2,17 @@
 //! its look before the commands to its look after them, while no file moved and those questions
 //! answer the same. Otherwise it asks again, and a change during the run stores no pass.
 
-use super::{Run, Scope, check::Checks};
+use super::Run;
+use super::tests::{committed_checkout, drawn_run, passing_report, scope};
 use crate::language::{
     Ask, Ignored, Language, Languages, PassInputs, SettledAnswer, Settles, ToolQuery,
 };
-use crate::session::{Report, TargetReport};
-use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 
 /// A language that asks what Go asks: the release, the settings and the list, which the first two
 /// settle. Each prints a file beside the checkout, and notes in `ran` that it ran.
@@ -151,7 +148,7 @@ impl Checkout {
             .join(format!("go{}", std::env::consts::EXE_SUFFIX));
         fs::copy(std::env::current_exe().unwrap(), go).unwrap();
         let path = crate::verdict_cache::test_path::with(&[dir.path().to_owned()]);
-        super::tests::committed_checkout(&root);
+        committed_checkout(&root);
         let beside = dir.path().join("beside");
         fs::create_dir(&beside).unwrap();
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
@@ -181,69 +178,33 @@ impl Checkout {
         vec![("go".into(), self.env.clone())]
     }
 
+    fn drawn<'a>(&'a self, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
+        drawn_run(scope(
+            &self.loaded,
+            (&self.home, &self.project),
+            dir,
+            languages,
+        ))
+    }
+
     /// Decides the target, lets `during` change what the run may change, and ends the run green.
     /// Gives how often the list and the settings ran, and the target's note.
     fn run(&self, name: &str, during: impl FnOnce()) -> ((usize, usize), String) {
         let languages = Languages::new().with(&self.go);
         let dir = Folder::claim(&self.dir.path().join(name)).unwrap();
-        let options = self.loaded.options.clone();
-        let scope = Scope {
-            loaded: &self.loaded,
-            scoped: &NONE,
-            home: &self.home,
-            project: &self.project,
-            run_id: "test-run",
-            dir: &dir,
-            languages: &languages,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
-        };
-        let mut run = Run::new(scope, Box::new(move || Some(options.clone()))).unwrap();
-        run.checks = Checks::Drawn;
+        let mut run = self.drawn(&dir, &languages);
         let decided = run.decide_all(&self.asked());
         let why = match decided.reused.is_empty() {
             true => {
                 during();
                 // As a session does once the target's commands ended.
                 run.commands_ran();
-                let finished = run.finish(&passing("go"), Ok(()));
+                let finished = run.finish(&passing_report(&["go"]), Ok(()));
                 finished.notes["go"].why.clone()
             }
             false => "reused".into(),
         };
         ((self.go.ran("list"), self.go.ran("env")), why)
-    }
-}
-
-fn passing(name: &str) -> Report {
-    let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
-    result.retries = Some(0);
-    let judged = crate::verdict::Judged {
-        case_key: None,
-        result,
-        status: CaseStatus::Passed,
-        why: None,
-    };
-    let unmeasured = TargetReport::unmeasured(
-        name,
-        TargetStatus::Passed,
-        format!("{name}.log").into(),
-        "fixture",
-    );
-    Report {
-        no_work: None,
-        targets: vec![TargetReport {
-            cases: vec![judged],
-            ..unmeasured
-        }],
-        filter: None,
-        steps: Vec::new(),
-        width: 1,
-        queue: "none".into(),
-        seen: Default::default(),
-        diagnostics: Vec::new(),
-        stopped: None,
-        prepared: None,
     }
 }
 
@@ -304,20 +265,7 @@ fn warm_hit_confirmation_rejects_stale_pass_when_settings_change_during_listing(
     };
     let languages = Languages::new().with(&go);
     let dir = Folder::claim(&checkout.dir.path().join("second")).unwrap();
-    let options = checkout.loaded.options.clone();
-    let scope = Scope {
-        loaded: &checkout.loaded,
-        scoped: &NONE,
-        home: &checkout.home,
-        project: &checkout.project,
-        run_id: "test-run-2",
-        dir: &dir,
-        languages: &languages,
-        shadow: false,
-        repo: fastgate_workspace::git::Repo::open(&checkout.loaded.root).unwrap(),
-    };
-    let mut run = Run::new(scope, Box::new(move || Some(options.clone()))).unwrap();
-    run.checks = Checks::Drawn;
+    let mut run = checkout.drawn(&dir, &languages);
     let decided = run.decide_all(&checkout.asked());
     assert!(
         decided.reused.is_empty(),
@@ -390,7 +338,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
     );
     let path = crate::verdict_cache::test_path::with(std::slice::from_ref(&bin));
 
-    super::tests::committed_checkout(&root);
+    committed_checkout(&root);
     let beside = dir.path().join("beside");
     fs::create_dir(&beside).unwrap();
     fs::write(beside.join("version"), "go1.27.4").unwrap();
@@ -443,47 +391,15 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
 
     // Prime a verified pass for `go` alone so the next mixed batch has 1 hit (`go`) + 1 miss (`rs`).
     let dir1 = Folder::claim(&dir.path().join("prime")).unwrap();
-    let opts1 = loaded.options.clone();
-    let mut run1 = Run::new(
-        Scope {
-            loaded: &loaded,
-            scoped: &NONE,
-            home: &home,
-            project: &project,
-            run_id: "prime",
-            dir: &dir1,
-            languages: &languages,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-        },
-        Box::new(move || Some(opts1.clone())),
-    )
-    .unwrap();
-    run1.checks = Checks::Drawn;
+    let mut run1 = drawn_run(scope(&loaded, (&home, &project), &dir1, &languages));
     let _ = run1.decide_all(&[("go".into(), env.clone())]);
     run1.commands_ran();
-    let fin1 = run1.finish(&passing("go"), Ok(()));
+    let fin1 = run1.finish(&passing_report(&["go"]), Ok(()));
     assert!(fin1.notes["go"].why.contains(STORED), "{:?}", fin1.notes);
 
     // Coordinator batch: record shared metadata, then decide `[go (hit), rs (miss)]`.
     let dir2 = Folder::claim(&dir.path().join("coord")).unwrap();
-    let opts2 = loaded.options.clone();
-    let mut run2 = Run::new(
-        Scope {
-            loaded: &loaded,
-            scoped: &NONE,
-            home: &home,
-            project: &project,
-            run_id: "coord",
-            dir: &dir2,
-            languages: &languages,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-        },
-        Box::new(move || Some(opts2.clone())),
-    )
-    .unwrap();
-    run2.checks = Checks::Drawn;
+    let mut run2 = drawn_run(scope(&loaded, (&home, &project), &dir2, &languages));
     run2.record_shared_metadata();
     let decided = run2.decide_all(&[("go".into(), env.clone()), ("rs".into(), env.clone())]);
     assert!(
@@ -510,23 +426,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
 
     // Hand the exported metadata to the missed sibling's worker and prove Cargo is not called again.
     let dir3 = Folder::claim(&dir.path().join("worker")).unwrap();
-    let opts3 = loaded.options.clone();
-    let mut run3 = Run::new(
-        Scope {
-            loaded: &loaded,
-            scoped: &NONE,
-            home: &home,
-            project: &project,
-            run_id: "worker",
-            dir: &dir3,
-            languages: &languages,
-            shadow: false,
-            repo: fastgate_workspace::git::Repo::open(&loaded.root).unwrap(),
-        },
-        Box::new(move || Some(opts3.clone())),
-    )
-    .unwrap();
-    run3.checks = Checks::Drawn;
+    let mut run3 = drawn_run(scope(&loaded, (&home, &project), &dir3, &languages));
     run3.with_shared_metadata(exported);
     let _ = run3.decide_all(&[("rs".into(), env)]);
     let calls_after_worker = fs::read_to_string(&cargo_calls)
@@ -546,7 +446,7 @@ fn out_of_scope_file_edit_during_run_asks_list_again() {
     checkout.go.module_folder = Some(root.clone());
     fs::create_dir_all(root.join("other")).unwrap();
     fs::write(root.join("other/lib.go"), "package other\n").unwrap();
-    super::tests::committed_checkout(&root);
+    committed_checkout(&root);
     let edit_outside_boundary =
         || fs::write(root.join("other/lib.go"), "package other\n// edited\n").unwrap();
     let (ran, why) = checkout.run("first", edit_outside_boundary);
@@ -561,7 +461,7 @@ fn ignored_file_under_module_asks_list_again() {
     let checkout = Checkout::new();
     let root = checkout.loaded.root.clone();
     fs::write(root.join(".gitignore"), "*.gen.go\n").unwrap();
-    super::tests::committed_checkout(&root);
+    committed_checkout(&root);
     let write_ignored = || fs::write(root.join("pkg/extra.gen.go"), "package pkg\n").unwrap();
     let (ran, why) = checkout.run("first", write_ignored);
     assert_eq!(

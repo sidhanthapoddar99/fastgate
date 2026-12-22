@@ -4,6 +4,7 @@
 
 use super::super::Answers;
 use crate::language::{Settles, ToolQuery};
+use fastgate_base::test_git::git;
 use fastgate_cache::files::Files;
 use fastgate_store::Home;
 use fastgate_workspace::git::Repo;
@@ -27,13 +28,8 @@ impl Fixture {
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("a.go"), "package a\n").unwrap();
         let path = crate::verdict_cache::test_path::host();
-        let git = |args: &[&str]| {
-            let mut git = fastgate_base::test_git::command(&root);
-            git.args(args);
-            assert!(git.env("PATH", &path).status().unwrap().success());
-        };
-        git(&["init", "-q"]);
-        git(&["add", "--", "."]);
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "--", "."]);
         let fixture = Self {
             env: BTreeMap::from([("PATH".to_owned(), path.clone())]),
             effective: vec![("PATH".into(), path.into())],

@@ -231,10 +231,7 @@ mod wide {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let git = fastgate_base::test_git::command(dir.path())
-            .args(["init", "-q"])
-            .status();
-        assert!(git.unwrap().success());
+        fastgate_base::test_git::git(dir.path(), &["init", "-q"]);
         let repo = Repo::open(dir.path()).unwrap();
         let until = Instant::now() + Duration::from_secs(60);
         let index = dir.path().join(".git/index-of-files");
