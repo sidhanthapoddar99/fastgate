@@ -158,7 +158,8 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
 /// two runs of the same files. Those are the run's own folders and lease, the machine's grant,
 /// which only says how wide the target may run, so a pass made on an idle machine matches on a
 /// busy one, and the shell's record of the last folder and command. A name of the grant that the
-/// target's `own` settings give is the target's, so the key holds it.
+/// target's `own` settings give is the target's, so the key holds it as they write it: the launch
+/// lowers it to the grant, which no other process knows.
 pub(super) fn effective_environment(
     environment: &BTreeMap<String, String>,
     own: &BTreeMap<String, String>,
@@ -191,10 +192,11 @@ pub(super) fn written_environment(
         .collect()
 }
 
-/// Whether `name` is excluded from [`effective_environment`] so a build script watching it with
-/// `rerun-if-env-changed` cannot safely reuse a cached pass.
+/// Whether no key says which value of `name` a build saw, so a build script watching it with
+/// `rerun-if-env-changed` cannot safely reuse a cached pass: [`effective_environment`] leaves it
+/// out, or holds what the target asked for and not what it was granted.
 pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool {
-    !env_kept_in_key(name, own, crate::process::metered_tmpdir())
+    LEASE_ENV_NAMES.contains(&name) || !env_kept_in_key(name, own, crate::process::metered_tmpdir())
 }
 
 /// Whether a step's launch sets `name` itself, whatever it inherits: the run's folder and lease, the
@@ -225,7 +227,12 @@ fn effective_environment_with(
     environment
         .iter()
         .filter(|(name, _)| env_kept_in_key(name.as_str(), own, metered_tmpdir))
-        .map(|(name, value)| (name.into(), value.into()))
+        .map(|(name, launched)| {
+            let asked = own
+                .get(name)
+                .filter(|_| LEASE_ENV_NAMES.contains(&name.as_str()));
+            (name.into(), asked.unwrap_or(launched).into())
+        })
         .collect()
 }
 
@@ -234,7 +241,8 @@ mod tests {
     use super::{action, settings};
     use crate::verdict_cache::around;
     use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
-    use std::{collections::BTreeSet, fs};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
 
     const BASE: &str = "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
 
@@ -500,14 +508,17 @@ mod tests {
                 .map(|name| (name.to_owned(), threads.to_owned()))
                 .into()
         };
-        let none = std::collections::BTreeMap::new();
-        let key = |env, own| super::effective_environment_with(&env, own, false);
+        let none = BTreeMap::new();
+        let key = |env, own: &BTreeMap<_, _>| super::effective_environment_with(&env, own, false);
         assert_eq!(key(env("2"), &none), [("OTHER".into(), "2".into())]);
-        let own = std::collections::BTreeMap::from([("CARGO_BUILD_JOBS".into(), "2".into())]);
-        assert_ne!(key(env("2"), &own), key(env("3"), &own));
-        assert_eq!(key(env("2"), &own).len(), 2);
+        let own = |jobs: &str| BTreeMap::from([("CARGO_BUILD_JOBS".to_owned(), jobs.to_owned())]);
+        let jobs = |granted, asked| key(env(granted), &own(asked)).swap_remove(0).1;
+        assert_eq!(jobs("2", "8"), "8", "what the target asks for");
+        assert_eq!(jobs("3", "8"), "8", "on every grant");
+        assert_eq!(key(env("2"), &own("8")).len(), 2);
         assert!(super::env_is_unkeyed("CARGO_BUILD_JOBS", &none));
-        assert!(!super::env_is_unkeyed("CARGO_BUILD_JOBS", &own));
+        assert!(super::env_is_unkeyed("CARGO_BUILD_JOBS", &own("8")));
+        assert!(!super::env_is_unkeyed("OTHER", &own("8")));
     }
 
     #[test]
@@ -548,7 +559,6 @@ mod tests {
             ALL, LAUNCHER_STRIPPED_NAMES, LEASE_ENV_NAMES, TEMP_CONTROL_ENV, TOOL_WIDTH_ENV_NAMES,
         };
         use fastgate_workspace::config::session_environment::can_pass;
-        use std::collections::BTreeMap;
 
         let mut candidates = BTreeSet::new();
         candidates.extend(ALL);
