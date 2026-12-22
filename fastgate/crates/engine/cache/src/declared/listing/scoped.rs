@@ -5,6 +5,7 @@ use super::{Listing, Place};
 use crate::Unkeyable;
 use crate::declared::{covered_units, settings};
 use crate::files::Files;
+use crate::files::ignored::Observation;
 use crate::globs::GlobScope;
 use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::project::ProjectFile;
@@ -62,7 +63,8 @@ impl<'a> Listing<'a> {
             Some(Arc::new(scopes)),
             confirmed,
         )?;
-        Ok(Self::of(place, Arc::new(files), Vec::new()))
+        let observed = Observation::of_look(&place.repo, confirmed);
+        Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 }
 
@@ -247,10 +249,13 @@ impl<'a> Listing<'a> {
             };
             self.files().keep_widened(target, &files);
             // The widened look lists what this one listed, so the same moment's observation holds.
-            Ok(Arc::new(Self {
-                observed: Arc::clone(&self.observed),
-                ..Self::of(Arc::clone(&self.place), files, moved)
-            }))
+            let observed = Arc::clone(&self.observed);
+            Ok(Arc::new(Self::of(
+                Arc::clone(&self.place),
+                files,
+                moved,
+                observed,
+            )))
         };
         cell.get_or_init(look).clone().map(Some)
     }

@@ -17,6 +17,7 @@ use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 #[cfg(test)]
 mod tests;
@@ -73,6 +74,8 @@ pub(super) struct Inputs {
     pub(super) checked: Loaded,
     pub(super) repo: Repo,
     scope: Scope,
+    /// The commit checked out, asked once for these inputs.
+    head: OnceLock<Option<String>>,
 }
 
 enum Scope {
@@ -166,16 +169,30 @@ impl Inputs {
                     .changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
                 Scope::Changed(Box::new(changed), inventory)
             }
-            None => Scope::All {
-                tracked: repo.tracked()?,
-            },
+            None => {
+                // The binding, the native picks and the first look all read this listing.
+                repo.list_now()?;
+                Scope::All {
+                    tracked: repo.tracked()?,
+                }
+            }
         };
         Ok(Self {
             loaded,
             checked,
             repo,
             scope,
+            head: OnceLock::new(),
         })
+    }
+
+    /// The commit checked out, or `None` on a branch with no commit yet.
+    pub(super) fn head(&self) -> Result<Option<&str>, Failure> {
+        if let Some(head) = self.head.get() {
+            return Ok(head.as_deref());
+        }
+        let head = self.repo.head()?;
+        Ok(self.head.get_or_init(|| head).as_deref())
     }
 
     /// The config a native rung checks `pick` with: each `tsc` unit it picked on its chosen
@@ -197,7 +214,9 @@ impl Inputs {
                 pick::gate_pick(kind, &self.checked, &self.repo, changed, inventory)
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
-            Scope::All { tracked } => pick::full(kind, &self.checked, &self.repo.files()?, tracked),
+            Scope::All { tracked } => {
+                pick::full(kind, &self.checked, &self.repo.first_files()?, tracked)
+            }
         }
     }
 
@@ -214,7 +233,7 @@ impl Inputs {
                 ])
             }
             Scope::All { tracked } => {
-                let files = self.repo.files()?;
+                let files = self.repo.first_files()?;
                 Ok([
                     pick::full(Kind::Lint, &self.checked, &files, tracked)?,
                     pick::full(Kind::Typecheck, &self.checked, &files, tracked)?,
@@ -374,9 +393,11 @@ impl Inputs {
     /// The digest a gate worker must reproduce before it runs: the checkout, its HEAD and
     /// index, the selection and the bytes of every changed and config file.
     pub(super) fn binding(&self, tests: Option<&Picked>) -> Result<String, Failure> {
-        let head = self.repo.head()?;
+        let head = self.head()?;
         let all_changes = match (&self.scope, &head) {
-            (Scope::All { .. }, Some(head)) => Some(self.repo.changed_since(head, |_| false)?),
+            (Scope::All { .. }, Some(head)) => {
+                Some(self.repo.changed_since_listed(head, |_| false)?)
+            }
             _ => None,
         };
         let changed = match &self.scope {

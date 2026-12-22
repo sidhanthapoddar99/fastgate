@@ -24,7 +24,7 @@ fn all(loaded: &Loaded) -> Option<Vec<Diagnostic>> {
         .filter(|(target, _)| loaded.config.model.targets.contains_key(*target))
         .peekable();
     listed.peek()?;
-    let repo = fastgate_workspace::git::Repo::open(&loaded.root).ok()?;
+    let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root).ok()?;
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     let warnings = listed.filter_map(|(target, read)| {
         let read: Vec<String> = read.iter().cloned().collect();

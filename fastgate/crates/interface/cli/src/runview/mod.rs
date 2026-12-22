@@ -220,7 +220,7 @@ pub(crate) fn canonical_worktree(root: &Path) -> fastgate_diag::Result<PathBuf> 
 /// of a repository shares one history.
 pub(crate) fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
     project_id_with(loaded, || {
-        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
+        let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root)?;
         Ok(repo.common_dir()?)
     })
 }
