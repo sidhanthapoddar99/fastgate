@@ -54,6 +54,8 @@ pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
     pub(super) computed: BTreeSet<String>,
     pub(super) data_note: String,
+    /// Why no stored pass may answer for these inputs yet, though a run may store one.
+    pub(super) draft: Option<String>,
     pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
     pub(super) unbuilt: Vec<PathBuf>,
@@ -83,6 +85,7 @@ impl Snapshot {
             warning,
             computed: BTreeSet::new(),
             data_note: String::new(),
+            draft: None,
             test_files: None,
             unbuilt: Vec::new(),
             files,
@@ -234,10 +237,10 @@ pub(super) struct Reader<'a> {
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
-    /// The project's reads table, when it has one that could be read.
-    reads: Option<&'a Table>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
+    /// The project's reads table, when it has one that could be read.
+    reads: Option<&'a Table>,
     /// The environment each step starts with, read once per run.
     pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
 }
@@ -375,7 +378,11 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
-        facts.extend(self.contracts.rules(loaded, self.repo)?);
+        let ignores = &loaded.project.fastignore;
+        if !ignores.is_empty() {
+            let digest = fastgate_base::hex::encode(ignores.digest());
+            facts.push((".fastignore".to_owned(), digest));
+        }
         let data_note = reach.data_note();
         // What the commands that start in the target's own context reached: its own, its hooks'
         // and those of the steps that start as it does.
@@ -408,7 +415,6 @@ impl Reader<'_> {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
         if check.is_none() {
-            self.contracts.check(loaded, self.repo, target)?;
             if run.kind.suite().is_some()
                 && let Some(extra) =
                     super::suites::inputs(run, listing, environment, python.as_deref())
@@ -485,6 +491,8 @@ impl Reader<'_> {
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
+        let asked = (target, check.is_some());
+        snapshot.draft = self.contracts.draft(loaded, self.repo, asked);
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());

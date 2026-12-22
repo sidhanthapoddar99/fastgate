@@ -236,5 +236,5 @@ fn a_native_pass_requires_the_same_committed_fastignore_rules() {
     project.fresh("py", "the rules changed");
     project.fresh("py", "the rules are still uncommitted");
     commit_rules();
-    project.settled("py", "only the committed rules changed");
+    project.reused("py", "the commit changed no file that the check read");
 }

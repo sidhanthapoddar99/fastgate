@@ -606,9 +606,14 @@ impl<'a> Run<'a> {
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
-    fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+    fn sort(&mut self, mut looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
         if self.audit || self.preparation.contains_key(&looked.target) {
+            self.wait(looked, None);
+            return None;
+        }
+        if let Some(why) = looked.pending.before.draft.take() {
+            looked.note.why = why;
             self.wait(looked, None);
             return None;
         }

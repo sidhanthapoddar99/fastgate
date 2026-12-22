@@ -207,3 +207,28 @@ fn delta_reaches_a_committed_failure_outside_the_working_diff() {
     assert_eq!(delta["rungs"][2]["status"], "failed");
     conforms(&sample, &["gate"], &delta);
 }
+
+/// Agents gate a tree, commit exactly that tree and gate again. The commit changes no counted
+/// file, so nothing runs a second time, also when it holds a changed boundary.
+#[test]
+fn a_gate_reuses_the_passes_of_the_gate_before_the_commit_of_the_same_tree() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let states = |doc: &Value| -> Vec<String> {
+        let targets = doc["rungs"][2]["details"]["targets"].as_array().unwrap();
+        let state = |target: &Value| target["cache"]["state"].as_str().unwrap().to_owned();
+        targets.iter().map(state).collect()
+    };
+    gate(&sample, &["--all"], 0);
+    let config = sample.dir.path().join("fastgate.toml");
+    let held = crate::common::project_text(&config).unwrap();
+    let edited = format!("{held}\n[boundary.manuals]\npaths = [\"manuals/**\"]\n");
+    sample.write("fastgate.toml", &edited);
+    let draft = gate(&sample, &["--all"], 0);
+    assert_eq!(states(&draft), ["fresh"], "{draft}");
+    commit(sample.dir.path(), "exactly the gated tree");
+    let committed = gate(&sample, &["--all"], 0);
+    assert_eq!(states(&committed), ["reused"], "{committed}");
+}
