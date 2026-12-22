@@ -158,6 +158,13 @@ fn a_launcher_starts_its_command_only_in_a_scope_one_call_made() {
     ] {
         assert!(calls[0].args.contains(part), "{part}: {}", calls[0].args);
     }
+    // Without a write cap too, so the run's slice hands `io` down for as long as it lives.
+    assert_eq!(
+        calls[0].args.contains("(\"IOAccounting\", <true>)"),
+        fastgate_exec::isolation::systemd::scope::io_available(),
+        "{}",
+        calls[0].args
+    );
     drop(seen);
 
     let ran = s.home.path().join("ran");
@@ -171,6 +178,31 @@ fn a_launcher_starts_its_command_only_in_a_scope_one_call_made() {
     assert!(!ran.exists(), "the command ran without its scope");
     drop(refusing);
     threads_are_free(exec(&s, "after").args(["--", "true"]));
+}
+
+/// systemd reports a start job that fails after it took the call to nobody, so only the launcher
+/// can say why its run never started, and it has to before its opening time is over.
+#[test]
+fn a_launcher_whose_scope_never_comes_says_so() {
+    if guard_off() {
+        return;
+    }
+    let s = sample();
+    let ran = s.home.path().join("ran");
+    let taken = bus(
+        &s,
+        vec![Rule::when(is_scope).answer(Answer::Path("/job/1".into()))],
+    );
+    let mut cmd = exec(&s, "never-placed");
+    taken.point(&mut cmd).env("FG_TEST_SHORT_OPENING", "1");
+    let out = cmd.arg("--").arg("touch").arg(&ran).output().expect("runs");
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("did not enter the run's scope"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(!ran.exists(), "the command ran without its scope");
 }
 
 #[test]

@@ -220,12 +220,7 @@ impl Call {
         // The last quarter is for saying why, because the acknowledgement has the same cutoff.
         let now = Instant::now();
         let end = now + end.saturating_duration_since(now) * 3 / 4;
-        slice.enter_scope(
-            ack_name(&self.ack),
-            self.options.scope_memory,
-            self.options.write_cap.is_some(),
-            end,
-        )
+        slice.enter_scope(ack_name(&self.ack), self.options.scope_memory, end)
     }
 }
 

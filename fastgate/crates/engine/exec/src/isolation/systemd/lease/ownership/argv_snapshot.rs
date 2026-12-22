@@ -153,7 +153,7 @@ fn snapshot() -> String {
     }
     for (title, cap, count_io) in [
         ("memory cap", Some(1 << 30), false),
-        ("memory cap, writes counted", Some(1 << 30), true),
+        ("memory cap, a manager with io", Some(1 << 30), true),
         ("no memory cap", None, false),
     ] {
         let _ = writeln!(out, "== scope: {title}");

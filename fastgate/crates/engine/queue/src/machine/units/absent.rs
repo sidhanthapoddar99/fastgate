@@ -106,7 +106,6 @@ pub(crate) mod systemd {
                 &self,
                 _: &str,
                 _: Option<u64>,
-                _: bool,
                 _: Instant,
             ) -> Result<(), String> {
                 match self.never {}
