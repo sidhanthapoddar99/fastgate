@@ -40,6 +40,11 @@ const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
 /// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
 /// `units` holds the arguments of each Clippy unit.
 fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
+    workspace_in(".", clean, rust, units)
+}
+
+/// [`workspace`], whose Clippy units start in `folder`.
+fn workspace_in(folder: &str, clean: bool, rust: &str, units: &[&str]) -> Sample {
     let sample = clippy_workspace("", "");
     let root = sample.dir.path();
     let manifest = |name: &str, more: &str| {
@@ -83,7 +88,7 @@ fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
         + rust;
     for (at, args) in units.iter().enumerate() {
         config += &format!(
-            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
+            "\n[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nroot = \"{folder}\"\nargs = [{args}]\nfollows = [\"unit\"]\ntimeout = \"60s\"\nversion = \"0.1.100\"\n"
         );
     }
     crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
@@ -253,20 +258,40 @@ fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
     };
     let one = at("unit", "target/one");
     let two = format!("{one}{}", at("other", "target/two"));
-    for (what, rust, ignored, wrapped, suits) in [
-        ("another folder", one.as_str(), "/target\n", false, true),
-        ("two folders", &two, "/target\n", false, false),
-        ("a folder that Git lists", RUST, "/other\n", false, false),
-        ("a wrapper of the compiler", RUST, "/target\n", true, false),
+    let set = format!("{RUST}env = {{ WATCHED = \"1\" }}\n");
+    // Clippy never runs through the project's wrapper, so one that fails does no harm.
+    let wrapper = Some((".cargo", "[build]\nrustc-wrapper = \"false\"\n"));
+    // Cargo reads the configs above the folder that it starts in: Clippy's `leaf`, the tests' root.
+    let below = Some(("leaf/.cargo", "[env]\nWATCHED = \"1\"\n"));
+    let above = Some((".cargo", "[env]\nWATCHED = \"1\"\n"));
+    for (what, rust, ignored, config, suits) in [
+        ("another folder", one.as_str(), "/target\n", None, true),
+        ("two folders", &two, "/target\n", None, false),
+        ("a folder that Git lists", RUST, "/other\n", None, false),
+        (
+            "a wrapper of the compiler",
+            RUST,
+            "/target\n",
+            wrapper,
+            false,
+        ),
+        (
+            "a variable of the tests alone",
+            &set,
+            "/target\n",
+            None,
+            false,
+        ),
+        ("the same variable for both", &set, "/target\n", above, true),
+        ("a config for Clippy alone", RUST, "/target\n", below, false),
+        ("a config for both", RUST, "/target\n", above, true),
     ] {
-        let sample = workspace(true, rust, &[""]);
+        let sample = workspace_in("leaf", true, rust, &[""]);
         let root = sample.dir.path();
         fs::write(root.join(".gitignore"), format!("{ignored}/{what}\n")).unwrap();
-        if wrapped {
-            // Clippy never runs through the project's wrapper, so one that fails does no harm.
-            fs::create_dir(root.join(".cargo")).unwrap();
-            let config = "[build]\nrustc-wrapper = \"false\"\n";
-            fs::write(root.join(".cargo/config.toml"), config).unwrap();
+        if let Some((folder, text)) = config {
+            fs::create_dir(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("config.toml"), text).unwrap();
         }
         crate::common::commit(root, "the setup of the case");
         let (rc, doc) = run(&sample, &LINT);
