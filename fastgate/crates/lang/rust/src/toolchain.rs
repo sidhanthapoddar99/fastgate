@@ -220,7 +220,7 @@ pub fn off_pin(cwd: &Path, compiler: &str) -> Option<(String, String)> {
 }
 
 /// Whether `channel` always names the same compiler: a release, or a channel of one day.
-pub(crate) fn names_a_release(channel: &str) -> bool {
+pub fn names_a_release(channel: &str) -> bool {
     channel.starts_with(|c: char| c.is_ascii_digit()) || names_a_day(channel)
 }
 

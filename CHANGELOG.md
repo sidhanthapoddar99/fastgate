@@ -28,6 +28,8 @@ Rust
   - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
   - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
   - When a version manager's shim fails or takes more than 30 seconds to say which Rust it starts, rustup's own programs start the pinned one. When fastgate finds no rustup, FG6045 says that the Rust of the run is not known.
+  - The pinned release also takes over when the shell names one that is not installed.
+  - A target's `wrap`, such as `mise exec --`, can still choose another Rust. FG6045 says so when the words of the `wrap` name another release, or when the shell chose another one.
   - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
 - Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
 - On macOS and Windows, Clippy and rustfmt units now find the toolchain that `rust-toolchain.toml` pins as a plain release, such as `1.100.0`. Before, they ended as "could not run" with "requires an exact installed release". On Windows, Clippy also needs the right to make symbolic links, which Developer Mode gives.
