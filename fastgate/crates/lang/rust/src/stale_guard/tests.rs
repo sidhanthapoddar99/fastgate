@@ -394,7 +394,10 @@ fn a_unit_is_stale_by_the_hash_or_name_of_a_library_or_by_its_own_packages_scrip
         let keyed = |unit: &UnitLocation| (unit.unit_key.clone(), unit.clone());
         let mut compiled = BTreeMap::from([keyed(&compiled)]);
         let by_key = trusted.iter().map(|unit| keyed(unit)).collect();
-        deps::has_compiled_dependency(&trusted[0].unit_key, &mut compiled, &by_key, &first_party)
+        let stale = deps::dependents(compiled.values_mut(), &by_key, &first_party);
+        stale
+            .iter()
+            .any(|unit| unit.unit_key == trusted[0].unit_key)
     };
     for (what, compiled, trusted, expected) in cases {
         assert_eq!(stale(compiled, &[&trusted]), expected, "{what}");

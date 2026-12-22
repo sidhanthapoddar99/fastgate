@@ -24,19 +24,17 @@ impl Launcher {
     }
 
     /// Runs the one command that `run` starts and then shows its processes gone. Where a home of
-    /// its own is not to be had, `alone` first waits until nothing else of the target runs.
+    /// its own is not to be had, nothing else of the target may run beside it.
     pub fn apart(
         &self,
         deadline: Instant,
         run: impl FnOnce(&Self) -> fastgate_diag::Result<Captured>,
-        alone: impl FnOnce(),
     ) -> Apart {
-        // One freeze settles the command, after `alone` where nothing else of the target may run.
+        // One freeze settles the command.
         if !self.holds_apart() {
             self.deferred.store(true, Ordering::Relaxed);
             let ran = run(self);
             self.deferred.store(false, Ordering::Relaxed);
-            alone();
             let retired = self.freeze();
             return Apart { ran, retired };
         }

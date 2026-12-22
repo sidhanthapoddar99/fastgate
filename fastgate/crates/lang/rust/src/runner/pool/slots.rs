@@ -270,8 +270,8 @@ impl Asker<'_> {
     /// first or `stop` says so. Whatever holds them is the run's other work, or work of this target
     /// that runs.
     ///
-    /// A listing goes before the target's cases. It is short, and the order of the cases, the
-    /// results of those that started early and the doctests wait for it.
+    /// A listing goes before the target's cases. It is short, and the order of the cases and
+    /// the doctests wait for it.
     pub(in crate::runner) fn list(
         &self,
         each: u64,

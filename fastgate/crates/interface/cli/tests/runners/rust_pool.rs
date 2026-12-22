@@ -173,156 +173,39 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     );
 }
 
-/// `linked`'s build script waits up to 45 seconds for a mark that only `quick`'s case writes, and
-/// tells `linked`'s test whether it saw one. So `linked` passes only when `quick`'s case ran while
-/// Cargo was still building the group: as soon as Cargo linked `quick`'s tests, before the
-/// build ended. Cargo gets as many jobs as the target that builds has threads,
-/// so each target has two: Cargo then builds `quick` while the build script waits, not after it.
+/// `slow`'s build script gives Cargo three seconds to link `quick`'s tests, and then tells `slow`'s
+/// test whether `quick`'s case ran. No case of a target starts before its build ended: a case may
+/// call Cargo itself, and it would wait for that build's lock with its own time running.
 #[test]
-fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
+fn a_targets_cases_start_once_its_build_has_ended() {
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 2\n\
-         [target.linked]\nrunner = 'rust'\npackages = ['linked']\nthreads = 2\n",
+        "[share]\ncpu = '4'\n[target.all]\nrunner = 'rust'\npackages = ['quick', 'slow']\n",
         &[
             (
                 "quick",
                 "#[test] fn quick() { marks::mark_and_wait(\"quick\", 1); }\n",
             ),
             (
-                "linked",
-                "#[test] fn saw_quick() { assert_eq!(env!(\"SAW_QUICK\"), \"yes\"); }\n",
+                "slow",
+                "#[test] fn alone() { assert_eq!(env!(\"SAW_QUICK\"), \"no\"); }\n",
             ),
         ],
     );
     fs::write(
-        sample.dir.path().join("linked/build.rs"),
+        sample.dir.path().join("slow/build.rs"),
         r#"fn main() {
     let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks/quick");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while !marks.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    std::thread::sleep(std::time::Duration::from_secs(3));
     let saw = if marks.exists() { "yes" } else { "no" };
     println!("cargo::rustc-env=SAW_QUICK={saw}");
 }
 "#,
     )
     .expect("build script");
-    let (doc, exit) = run(&sample, &["quick", "linked"]);
-    let (quick, linked) = (target(&doc, "quick"), target(&doc, "linked"));
-    assert_eq!(exit, 0, "{doc}\n{}\n{}", log(quick), log(linked));
-    assert_eq!(quick["status"], "passed", "{doc}");
-    assert_eq!(quick["cases"]["passed"], 1, "{doc}");
-    assert_eq!(linked["status"], "passed", "{doc}");
-    assert_eq!(linked["cases"]["passed"], 1, "{doc}");
-    let quick_log = log(quick);
-    assert!(
-        quick_log.contains("native pool: 1 of the cases started before the target's build ended"),
-        "{quick_log}"
-    );
-    // The early case counted: its binary was the one the build gave, so it did not run again.
-    assert!(!quick_log.contains("runs again"), "{quick_log}");
-}
-
-/// The first package's cases start while Cargo still builds the second one. Once Cargo ends, the
-/// list that its end is judged by goes before the cases that still wait, so the results, a first
-/// failure and the second package's cases do not wait until all of them ran.
-#[test]
-fn a_target_lists_its_programs_before_its_waiting_cases() {
-    let cases: String = (0..80)
-        .map(|n| {
-            format!(
-                "#[test] fn case_{n}() {{ marks::mark_and_wait(\"{n}\", 1); \
-                 std::thread::sleep(std::time::Duration::from_millis(100)); }}\n"
-            )
-        })
-        .collect();
-    let sample = workspace(
-        "[share]\ncpu = '4'\n[target.all]\nrunner = 'rust'\npackages = ['first', 'second']\nthreads = 2\n",
-        &[("first", &cases), ("second", "#[test] fn second() {}\n")],
-    );
-    let waits = r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while !marks.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#;
-    fs::write(sample.dir.path().join("second/build.rs"), waits).expect("build script");
     let (doc, exit) = run(&sample, &["all"]);
     let all = target(&doc, "all");
-    let log = log(all);
-    assert_eq!(exit, 0, "{doc}\n{log}");
-    assert_eq!(all["cases"]["passed"], 81, "{doc}");
-    let early = log.lines().find_map(|line| {
-        let count = line.strip_prefix("native pool: ")?;
-        count.strip_suffix(" of the cases started before the target's build ended")
-    });
-    let early: usize = early.expect(&log).parse().expect("a count");
-    assert!(
-        early <= 40,
-        "{early} of 81 cases went before the list\n{log}"
-    );
-}
-
-/// Each target of a group starts its own case as soon as Cargo links it, and both cases end
-/// while the group's build still waits for their marks. So whichever target builds has run a case
-/// of its own on a supervisor that is idle when Cargo exits, and the proof that Cargo's whole tree
-/// retired must not fail on it.
-#[test]
-fn a_target_that_ran_its_own_cases_during_its_build_still_proves_the_build_retired() {
-    let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['quick', 'linked']\nthreads = 2\n\
-         [target.second]\nrunner = 'rust'\npackages = ['other']\nthreads = 2\n",
-        &[
-            (
-                "quick",
-                "#[test] fn quick() { marks::mark_and_wait(\"quick\", 1); }\n",
-            ),
-            (
-                "other",
-                "#[test] fn other() { marks::mark_and_wait(\"other\", 1); }\n",
-            ),
-            (
-                "linked",
-                "#[test] fn saw_both() { assert_eq!(env!(\"SAW_BOTH\"), \"yes\"); }\n",
-            ),
-        ],
-    );
-    fs::write(
-        sample.dir.path().join("linked/build.rs"),
-        r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    let both = || marks.join("quick").exists() && marks.join("other").exists();
-    while !both() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    // The cases that left the marks have ended by the time Cargo finishes this crate.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let saw = if both() { "yes" } else { "no" };
-    println!("cargo::rustc-env=SAW_BOTH={saw}");
-}
-"#,
-    )
-    .expect("build script");
-    let (doc, exit) = run(&sample, &["first", "second"]);
-    let (first, second) = (target(&doc, "first"), target(&doc, "second"));
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(first["cases"]["passed"], 2, "{doc}");
-    assert_eq!(second["cases"]["passed"], 1, "{doc}");
-    for row in [first, second] {
-        let log = log(row);
-        assert!(
-            log.contains("of the cases started before the target's build ended"),
-            "{log}"
-        );
-        // `quick` linked before `linked` did, and what Cargo said later changed nothing for it.
-        assert!(!log.contains("run again"), "{log}");
-    }
+    assert_eq!(exit, 0, "{doc}\n{}", log(all));
+    assert_eq!(all["cases"]["passed"], 2, "{doc}");
 }
 
 /// `count` cases that each leave a mark as they start, then sleep `seconds`.

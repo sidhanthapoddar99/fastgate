@@ -32,7 +32,6 @@ pub(super) fn build(
     (settings, group, own): (&RustBuild, &RustGroup, &BTreeSet<String>),
     planned: &Planned<'_>,
     libdir: &std::path::Path,
-    stream: Option<&super::cargo::Stream<'_>>,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
@@ -59,10 +58,8 @@ pub(super) fn build(
             &argv,
             &extra_env,
             funding,
-            stream,
             (metadata, (&target_dir, &build_dir)),
             planned.compiler,
-            false,
             deadline,
         )?;
         shared::Built {
@@ -79,7 +76,6 @@ pub(super) fn build(
             metadata,
             (&target_dir, &build_dir),
             planned.compiler,
-            stream,
             deadline,
         )?
     };

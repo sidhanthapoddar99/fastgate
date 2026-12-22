@@ -224,7 +224,7 @@ impl Begun {
             crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
         let compiler = step
             .compiler
-            .get_or_init(|| super::shared::resolve_compiler(ctx, false))
+            .get_or_init(|| super::shared::resolve_compiler(ctx))
             .clone();
         let folders = (target_dir.as_path(), build_dir.as_path());
         let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
@@ -318,7 +318,7 @@ fn run_call(
             &mut retry_lock,
             |session| {
                 let limit = (step.deadline, std::thread::sleep as fn(Duration));
-                super::shared::wait_for(ctx, &session.retry_lock_path(), None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), limit)
             },
             || super::clock::real(step.deadline),
             not_run,
@@ -429,13 +429,13 @@ fn run_doc_once(
     let run = |launcher: &Launcher| {
         super::lock_wait::watched(ctx, |watch| match stop {
             Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
-            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, None, watch),
+            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch),
         })
     };
     let until = super::clock::real(step.deadline);
     // Nothing else of the target runs beside a call that could not be shown gone apart.
     turn.launching();
-    let apart = || ctx.launcher.apart(until, run, || {});
+    let apart = || ctx.launcher.apart(until, run);
     let Apart { ran, retired } = ctx.launcher.testing(apart);
     if let Err(why) = turn.settle(&retired) {
         return Err(super::incomplete(ctx, why));

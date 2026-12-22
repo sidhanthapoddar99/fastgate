@@ -86,36 +86,6 @@ pub(super) fn discover(
     Ok(inventory)
 }
 
-/// Lists one binary's cases on the caller's thread and adds those the target selects, with the
-/// same judgement as [`discover`]. The listing's stderr is not logged, because the target's final
-/// inventory lists the binary again and logs it then. For the same reason `stop` may end it.
-pub(super) fn discover_one(
-    ctx: &RunCtx<'_>,
-    binary: &Arc<Binary>,
-    (choice, deadline): (Choice<'_>, Instant),
-    stop: &dyn Fn() -> bool,
-    ended: &mut Ended,
-) -> fastgate_diag::Result<Inventory> {
-    let all = list(ctx, binary, (false, deadline), stop, ended)?;
-    let ignored = list(ctx, binary, (true, deadline), stop, ended)?;
-    let (all, ignored) = (all.names, ignored.names);
-    let (all, ignored) = (
-        all.map_err(|why| incomplete(ctx, why))?,
-        ignored.map_err(|why| incomplete(ctx, why))?,
-    );
-    let mut inventory = Inventory::default();
-    debug_assert!(choice.prefixes.is_empty());
-    choose(
-        ctx,
-        binary,
-        (all, ignored),
-        choice,
-        &mut prefixes::Modules::new(&[]),
-        &mut inventory,
-    )?;
-    Ok(inventory)
-}
-
 impl Choice<'_> {
     fn selects(self, modules: &mut prefixes::Modules<'_>, name: &str, ignored: bool) -> bool {
         self.configured_filter
@@ -328,17 +298,6 @@ impl Completed {
 }
 
 impl Case {
-    /// A listed, not ignored case of `binary`, for tests of what runs it.
-    #[cfg(test)]
-    pub(super) fn listed(binary: &Arc<Binary>, name: &str) -> Arc<Self> {
-        Arc::new(Self {
-            id: CaseId(format!("{} {name}", binary.id)),
-            binary: Arc::clone(binary),
-            name: name.to_owned(),
-            ignored: false,
-        })
-    }
-
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
     /// case could not be seen to end is left to the session's end. A failed case is noted on the

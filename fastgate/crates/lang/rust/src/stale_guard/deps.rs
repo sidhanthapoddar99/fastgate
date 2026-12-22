@@ -98,7 +98,7 @@ impl DirtySeeds {
 /// Every trusted unit that depends on one of `dirty`, directly or through another trusted one,
 /// according to Cargo's fingerprint JSON `deps`. With nothing dirty, as in an unchanged run, it
 /// reads no file.
-fn dependents<'a>(
+pub(super) fn dependents<'a>(
     dirty: impl Iterator<Item = &'a mut UnitLocation>,
     trusted: &BTreeMap<PathBuf, UnitLocation>,
     first_party: &FirstParty,
@@ -130,17 +130,6 @@ fn dependents<'a>(
             found.push(loc);
         }
     }
-}
-
-/// Checks whether a fresh test binary transitively depends on any unit that compiled in this call.
-pub(super) fn has_compiled_dependency(
-    target: &Path,
-    compiled: &mut BTreeMap<PathBuf, UnitLocation>,
-    trusted: &BTreeMap<PathBuf, UnitLocation>,
-    first_party: &FirstParty,
-) -> bool {
-    let stale = dependents(compiled.values_mut(), trusted, first_party);
-    stale.iter().any(|loc| loc.unit_key == target)
 }
 
 /// The hash that other units name this one by. Cargo writes its bytes lowest first.
@@ -342,8 +331,7 @@ impl Session {
         Ok(None)
     }
 
-    /// Feeds stdout that was not followed line by line into this session before
-    /// calling [`Self::end_call`].
+    /// Reads the whole output of a Cargo call that nobody followed as it arrived.
     pub(crate) fn observe_output(&mut self, stdout: &[u8]) {
         for line in stdout.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
             self.observe_line(line);

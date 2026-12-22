@@ -2,9 +2,7 @@
 //! the profile's own folder, the folders of shared Rust crates, those a build script put shared
 //! libraries in, and the folder of Rust's own.
 //!
-//! A binary that starts before its build ends gets the folders known by then. Cargo reports what a
-//! binary needs before the binary itself, so every folder here holds a shared library: one more
-//! folder per test binary or static library would make each early binary differ from the built one.
+//! Every folder here holds a shared library, so a binary's variables stay as short as they can.
 
 use crate::runner::incomplete;
 use fastgate_run::contract::RunCtx;

@@ -4,7 +4,6 @@ pub(crate) mod args;
 mod cargo;
 mod clock;
 mod docs;
-mod early;
 mod group;
 mod harness;
 mod held;

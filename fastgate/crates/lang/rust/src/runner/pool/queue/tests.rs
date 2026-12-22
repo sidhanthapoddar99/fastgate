@@ -56,28 +56,10 @@ fn a_recent_failure_goes_first_then_untimed_cases_then_timed_ones() {
 }
 
 #[test]
-fn a_case_added_later_still_starts_by_its_rank() {
-    let [short, long, later] = ["short", "long", "later"].map(|name| CaseId(name.into()));
-    let priors = [CasePriority {
-        case: later.clone(),
-        last_failed: true,
-        p95: Some(Duration::from_secs(9)),
-    }];
-    let queue = Queue::open(&priors, 1);
-    queue.add([&short, &long]);
-    assert_eq!(queue.claim(), Some(&short));
-    queue.add([&later]);
-    assert_eq!(drained(&queue), [&later, &long]);
-}
-
-#[test]
-fn an_open_queue_may_get_cases_and_a_closed_or_stopped_one_ends() {
+fn a_queue_ends_once_no_case_waits_or_it_is_stopped() {
     let a = CaseId("a".into());
     let queue = Queue::open(&[], 1);
-    assert_eq!(queue.claim(), None);
-    assert!(!queue.finished());
     queue.add([&a]);
-    queue.close();
     assert!(!queue.finished());
     assert_eq!(queue.claim(), Some(&a));
     assert!(queue.finished());
@@ -112,7 +94,6 @@ fn first_rounds_interleave_one_case_per_binary_for_pool_slots() {
 fn recent_failure_starts_before_every_first_round_case() {
     let a = bin_cases("bin_a", 10);
     let b = bin_cases("bin_b", 5);
-    let c = bin_cases("bin_c", 2);
     let priors = [CasePriority {
         case: a[7].clone(),
         last_failed: true,
@@ -121,19 +102,6 @@ fn recent_failure_starts_before_every_first_round_case() {
     let queue = Queue::open(&priors, 4);
     queue.add(a.iter().chain(b.iter()));
     assert_eq!(queue.claim(), Some(&a[7]));
-    // Even a late-linked binary's round-0 case stays behind a waiting recent failure.
-    let priors2 = [CasePriority {
-        case: b[4].clone(),
-        last_failed: true,
-        p95: None,
-    }];
-    let queue2 = Queue::open(&priors2, 4);
-    queue2.add(a.iter().chain(b.iter()));
-    queue2.add(c.iter());
-    assert_eq!(queue2.claim(), Some(&b[4]));
-    assert_eq!(queue2.claim(), Some(&a[0]));
-    assert_eq!(queue2.claim(), Some(&b[0]));
-    assert_eq!(queue2.claim(), Some(&c[0]));
 }
 
 #[test]
@@ -226,24 +194,6 @@ fn with_no_edited_package_the_order_is_the_recorded_one() {
 }
 
 #[test]
-fn late_linked_binary_starts_its_first_case_before_remaining_first_binary_cases() {
-    let a = bin_cases("bin_a", 20);
-    let b = bin_cases("bin_b", 5);
-    let queue = Queue::open(&[], 4);
-    queue.add(a.iter());
-    // Claim past all 4 first rounds of binary A into its tail (`a[4], a[5]`).
-    for expected in &a[0..6] {
-        assert_eq!(queue.claim(), Some(expected));
-    }
-    // Binary B links late: its 4 first-round cases jump ahead of `a[6..20]`.
-    queue.add(b.iter());
-    let rest = drained(&queue);
-    assert_eq!(&rest[0..4], &[&b[0], &b[1], &b[2], &b[3]]);
-    assert_eq!(rest[4], &a[6]);
-    assert_eq!(rest.last().copied(), Some(&b[4]));
-}
-
-#[test]
 fn same_history_and_inventory_produce_identical_total_order() {
     let a = bin_cases("bin_a", 12);
     let b = bin_cases("bin_b", 6);
@@ -272,22 +222,19 @@ fn same_history_and_inventory_produce_identical_total_order() {
 #[test]
 fn a_case_is_left_until_it_ended() {
     let cases = bin_cases("a", 2);
-    let known = Duration::from_secs(3);
     let history = [CasePriority {
         case: cases[0].clone(),
         last_failed: false,
-        p95: Some(known),
+        p95: Some(Duration::from_secs(3)),
     }];
     let queue = Queue::open(&history, 1);
     assert!(!queue.has_cases());
     queue.add(&cases);
     let first = queue.claim().expect("the case that no run has timed");
     assert_eq!(first, &cases[1]);
-    assert_eq!(queue.times_left(), [Some(known), None]);
     let second = queue.claim().expect("the other case");
     assert!(!queue.has_waiting() && queue.has_cases());
     queue.ended(first);
-    assert_eq!(queue.times_left(), [Some(known)]);
     queue.ended(second);
     assert!(!queue.has_cases());
 }

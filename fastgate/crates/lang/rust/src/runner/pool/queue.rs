@@ -81,13 +81,8 @@ struct State<T> {
     waiting: BinaryHeap<Waiting<T>>,
     /// The cases that were claimed and have not ended.
     running: Vec<CaseId>,
-    /// Cases added per `(binary, rank)` so each binary gets `first_rounds` interleaved turns even
-    /// if its cases arrive across multiple `add` calls or link late.
-    seen: BTreeMap<(String, Rank), usize>,
     first_rounds: usize,
-    open: bool,
     stopped: bool,
-    added: u64,
 }
 
 struct Waiting<T> {
@@ -95,7 +90,7 @@ struct Waiting<T> {
     /// `Some(Reverse(round))` for a binary's first `first_rounds` cases at this rank, `None`
     /// after those rounds so remaining cases drain in original inventory order.
     first_round: Option<Reverse<usize>>,
-    added: Reverse<u64>,
+    added: Reverse<usize>,
     case: T,
 }
 
@@ -120,18 +115,15 @@ impl<T> Ord for Waiting<T> {
 }
 
 impl<'q, T: Named> Queue<'q, T> {
-    /// An empty queue, open for cases, interleaving one case per binary for `first_rounds`
+    /// An empty queue, interleaving one case per binary for `first_rounds`
     /// whenever cases share the same history rank.
     pub(in crate::runner) fn open(history: &'q [CasePriority], first_rounds: usize) -> Self {
         Self {
             state: Mutex::new(State {
                 waiting: BinaryHeap::new(),
                 running: Vec::new(),
-                seen: BTreeMap::new(),
                 first_rounds: first_rounds.max(1),
-                open: true,
                 stopped: false,
-                added: 0,
             }),
             choice: Mutex::new(()),
             history: history
@@ -164,34 +156,24 @@ impl<'q, T: Named> Queue<'q, T> {
         self.history.get(case)?.1
     }
 
-    /// Adds cases in their inventory order.
+    /// Adds the target's cases, in their inventory order.
     pub(in crate::runner) fn add(&self, cases: impl IntoIterator<Item = T>) {
         let mut state = self.state();
-        let first_rounds = state.first_rounds;
-        for case in cases {
+        // The cases each binary has at a rank so far, whose first ones take turns with those of
+        // the other binaries.
+        let mut seen: BTreeMap<(String, Rank), usize> = BTreeMap::new();
+        for (added, case) in cases.into_iter().enumerate() {
             let rank = self.rank(&case);
-            let count = state
-                .seen
-                .entry((case.binary().to_owned(), rank))
-                .or_insert(0);
-            let round = *count;
+            let count = seen.entry((case.binary().to_owned(), rank)).or_insert(0);
+            let first_round = (*count < state.first_rounds).then_some(Reverse(*count));
             *count += 1;
-            let first_round = (round < first_rounds).then_some(Reverse(round));
-            let added = Reverse(state.added);
-            state.added += 1;
             state.waiting.push(Waiting {
                 rank,
                 first_round,
-                added,
+                added: Reverse(added),
                 case,
             });
         }
-    }
-
-    /// No case is added after this.
-    pub(in crate::runner) fn close(&self) {
-        let mut state = self.state();
-        state.open = false;
     }
 
     /// No case is claimed after this. `true` for the first stop.
@@ -215,30 +197,10 @@ impl<'q, T: Named> Queue<'q, T> {
         }
     }
 
-    /// The long time of each case that waits or runs, when its history records one.
-    pub(in crate::runner) fn times_left(&self) -> Vec<Option<Duration>> {
-        let state = self.state();
-        let waiting = state.waiting.iter().map(|waiting| waiting.case.id());
-        let left = waiting.chain(&state.running);
-        left.map(|id| self.recorded(id)).collect()
-    }
-
     /// Whether a case waits or runs, and nothing stopped the queue.
     pub(in crate::runner) fn has_cases(&self) -> bool {
         let state = self.state();
         !state.stopped && !(state.waiting.is_empty() && state.running.is_empty())
-    }
-
-    /// Drops the waiting cases `keep` refuses and resets round counters for any `reset_binaries`
-    /// whose stale early cases are being replaced.
-    pub(in crate::runner) fn retain(&self, keep: impl Fn(&T) -> bool, reset_binaries: &[&str]) {
-        let mut state = self.state();
-        state.waiting.retain(|waiting| keep(&waiting.case));
-        if !reset_binaries.is_empty() {
-            state
-                .seen
-                .retain(|(bin, _), _| !reset_binaries.contains(&bin.as_str()));
-        }
     }
 
     /// Whether the queue was stopped.
@@ -252,10 +214,10 @@ impl<'q, T: Named> Queue<'q, T> {
         !state.stopped && !state.waiting.is_empty()
     }
 
-    /// Whether no case can be claimed again: stopped, or closed with none waiting.
+    /// Whether no case can be claimed again: stopped, or none waits.
     pub(in crate::runner) fn finished(&self) -> bool {
         let state = self.state();
-        state.stopped || !state.open && state.waiting.is_empty()
+        state.stopped || state.waiting.is_empty()
     }
 
     fn state(&self) -> MutexGuard<'_, State<T>> {

@@ -103,8 +103,8 @@ impl Session {
         }
     }
 
-    /// Records the units of the Cargo call that just ended, before the folder's build lock is
-    /// released or early test cases are waited on.
+    /// Records the units of the Cargo call that just ended, before another call of the run
+    /// builds into the folder.
     pub(crate) fn record_after_cargo_exit(&mut self) {
         self.finish_call_messages();
         if !self.clock_rolled_back && !self.has_untrusted() {

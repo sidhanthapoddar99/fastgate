@@ -38,7 +38,7 @@ impl<'b> Held<'b> {
         let builds = planned.builds?;
         let compiler = match planned.compiler.get() {
             Some(known) => known.clone(),
-            None => shared::resolve_compiler(ctx, false),
+            None => shared::resolve_compiler(ctx),
         };
         let version = compiler.version.clone()?;
         let wrappers = compiler.wrappers.clone()?;
