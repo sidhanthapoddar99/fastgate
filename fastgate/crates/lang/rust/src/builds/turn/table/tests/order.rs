@@ -102,10 +102,14 @@ fn a_waiting_suite_and_a_waiting_build_do_not_block_each_other() {
         (build(0, 8), suite(1, 8, 9 * GIB)),
     ] {
         let mut table = table(10 * GIB, 8);
-        assert!(starts(&mut table, "c", case(2)));
+        for _ in 0..2 {
+            assert!(starts(&mut table, "c", case(2)));
+        }
         assert!(!starts(&mut table, "y", second));
         assert!(!starts(&mut table, "x", first));
-        granted(&mut table, "c", CASE_ENDED);
+        for _ in 0..2 {
+            granted(&mut table, "c", CASE_ENDED);
+        }
         assert!(!starts(&mut table, "y", second), "the first keeps the room");
         assert!(starts(&mut table, "x", first));
         assert!(!starts(&mut table, "y", second));
@@ -124,7 +128,8 @@ fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
         place: 2,
         work: Long::Suite {
             slots: 2,
-            bytes: GIB,
+            processes: 1,
+            each: GIB,
         },
         passes,
     };
@@ -135,7 +140,7 @@ fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
 /// Doctests that run alone take their slots, the memory of their compilers and the turn at once.
 #[test]
 fn a_doctest_call_takes_its_slots_with_the_turn() {
-    let docs = long(0, Long::Build { width: 4, slots: 8 });
+    let docs = doctests(0, 4, 8);
     let mut table = table(64 * GIB, 6);
     assert!(starts(&mut table, "b", build(1, 4)));
     assert!(!starts(&mut table, "a", docs), "another build has the turn");
@@ -231,7 +236,7 @@ fn a_plain_run_charges_a_case_its_threads_part_at_most() {
         most: Some(512 * MIB),
     };
     assert_eq!((plain.width(8, CASE), gate(4 * GIB).width(8, CASE)), (8, 2));
-    let mut table = Table::new(plain, 8, JOB, CASE);
+    let mut table = Table::new(plain, 8);
     for _ in 0..8 {
         let room = granted(&mut table, "a", case(0)).expect("a slot");
         assert_eq!((room.slots, room.bytes), (1, 512 * MIB));

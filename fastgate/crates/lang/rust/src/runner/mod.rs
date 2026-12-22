@@ -236,13 +236,14 @@ impl RustRunner<'_> {
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
         let allowance = self.funding.as_ref().and_then(|funding| funding.allowance);
-        let member_name = self.funding.as_ref().map(|funding| funding.member.clone());
+        let own = |funding: &crate::jobs::Funding| (funding.member.clone(), funding.place);
+        let own = self.funding.as_ref().map(own);
         let turns = allowance
             .map(|allowance| crate::builds::turn::Turns::open(ctx.invocation_folder, allowance))
             .transpose()
             .map_err(|why| incomplete(ctx, why))?;
         let member = pool::slots::Member::join(ctx.width, ctx.invocation_folder, deadline)
-            .sharing(turns.zip(member_name));
+            .sharing(turns.zip(own));
         let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
         let mut executed = self.native(
             ctx,

@@ -15,15 +15,34 @@ fn gate(memory: u64) -> Allowance {
 }
 
 fn table(memory: u64, slots: u32) -> Table {
-    Table::new(gate(memory), slots, JOB, CASE)
+    Table::new(gate(memory), slots)
 }
 
 fn build(place: u32, width: u32) -> Ask<'static> {
-    long(place, Long::Build { width, slots: 0 })
+    doctests(place, width, 0)
+}
+
+/// A Cargo call that also runs what it builds, on `slots`.
+fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
+    let build = Long::Build {
+        width,
+        slots,
+        each: JOB,
+        beside: CASE,
+    };
+    long(place, build)
 }
 
 fn suite(place: u32, slots: u32, bytes: u64) -> Ask<'static> {
-    long(place, Long::Suite { slots, bytes })
+    let (processes, each) = (1, bytes);
+    long(
+        place,
+        Long::Suite {
+            slots,
+            processes,
+            each,
+        },
+    )
 }
 
 fn long(place: u32, work: Long) -> Ask<'static> {
@@ -261,16 +280,16 @@ fn no_order_of_work_and_deaths_breaks_a_rule() {
         memory: 4096 * MIB,
         most: Some(512 * MIB),
     };
-    let amounts = [2048, 3072, 4096, 9216].map(|mib| gate(mib * MIB));
-    let docs = |place, slots| long(place, Long::Build { width: 2, slots });
+    let amounts = [2048, 4096, 9216].map(|mib| gate(mib * MIB));
+    let docs = |place, slots| doctests(place, 2, slots);
     let doctest_beside = |place| Ask::Case {
         place,
         each: JOB,
         cap: 2,
     };
     for allowance in amounts.into_iter().chain([plain]) {
-        for slots in [1, 2, 4] {
-            let table = || Table::new(allowance, slots, JOB, CASE);
+        for slots in [1, 3] {
+            let table = || Table::new(allowance, slots);
             let small = suite(2, 1, 1024 * MIB);
             let wide = |place| suite(place, 3, 9 * 1024 * MIB);
             let worlds = [

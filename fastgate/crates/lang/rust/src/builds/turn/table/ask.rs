@@ -20,9 +20,21 @@ pub(crate) enum Long {
     /// A Cargo call of at most `width` compiler jobs, which needs the run's one build turn. It
     /// runs at a low priority beside the cases, so it takes no slot, but for the doctests it runs
     /// itself, at most `slots` at once.
-    Build { width: u32, slots: u32 },
-    /// A suite of another runner, or the run's shared steps: all of `slots` and `bytes`.
-    Suite { slots: u32, bytes: u64 },
+    Build {
+        width: u32,
+        slots: u32,
+        /// The memory of one compiler job.
+        each: u64,
+        /// The memory it leaves free, so one case can start beside it.
+        beside: u64,
+    },
+    /// A suite of another runner, or the run's shared steps: all of `slots`, and the memory of
+    /// `processes` that take at most `each` bytes, or all the run has when that is less.
+    Suite {
+        slots: u32,
+        processes: u32,
+        each: u64,
+    },
 }
 
 /// What a member of the run asks. A member asks again after [`Answer::Wait`]. `place` is the place

@@ -32,10 +32,6 @@ pub(super) struct Table {
     allowance: Allowance,
     /// The run's threads: how many test processes may run at once.
     slots: u32,
-    /// The memory a compiler job is charged.
-    job: u64,
-    /// The memory a Rust case is charged before the allowance's cap, for which a build leaves room.
-    case: u64,
     /// What each member's cases and other launches hold, one slot for each launch.
     cases: BTreeMap<String, Room>,
     /// What each suite of another runner, and the shared steps, hold for as long as they run.
@@ -51,13 +47,11 @@ pub(super) struct Table {
 }
 
 impl Table {
-    pub(super) fn new(allowance: Allowance, slots: u32, job: u64, case: u64) -> Self {
+    pub(super) fn new(allowance: Allowance, slots: u32) -> Self {
         Self {
             version: VERSION,
             allowance,
             slots: slots.max(1),
-            job,
-            case,
             cases: BTreeMap::new(),
             suites: BTreeMap::new(),
             turn: None,
@@ -146,9 +140,9 @@ impl Table {
     /// `work` as this run can ever fund it, or why it cannot.
     fn fundable(&self, member: &str, work: Long) -> Result<Long, String> {
         match work {
-            Long::Build { .. } if self.allowance.memory < self.job => Err(format!(
+            Long::Build { each, .. } if self.allowance.memory < each => Err(format!(
                 "the run's memory cannot fund one compiler job ({} MiB)",
-                self.job >> 20
+                each >> 20
             )),
             // One target builds one thing at a time, so it kept this one itself, because it could
             // not show that build ended.
@@ -156,16 +150,28 @@ impl Table {
                 Err("the processes of an earlier build could not be shown to have ended".into())
             }
             // A build of no width still compiles, with one job.
-            Long::Build { width, slots } => Ok(Long::Build {
+            Long::Build {
+                width,
+                slots,
+                each,
+                beside,
+            } => Ok(Long::Build {
                 width: width.max(1),
                 slots,
+                each,
+                beside: self.allowance.charge(beside),
             }),
             Long::Suite { .. } if self.suites.contains_key(member) => {
                 Err("a suite took its room twice".into())
             }
-            Long::Suite { slots, bytes } => Ok(Long::Suite {
+            Long::Suite {
+                slots,
+                processes,
+                each,
+            } => Ok(Long::Suite {
                 slots: slots.min(self.slots),
-                bytes: bytes.min(self.allowance.memory),
+                processes,
+                each,
             }),
         }
     }
@@ -194,17 +200,26 @@ impl Table {
     fn fits(&self, work: Long, now: bool) -> Option<Room> {
         let free = self.free(now);
         let room = match work {
-            Long::Suite { slots, bytes } => Room {
+            Long::Suite {
                 slots,
-                bytes,
+                processes,
+                each,
+            } => Room {
+                slots,
+                bytes: self.suite_bytes(processes, each),
                 jobs: 0,
             },
             Long::Build { .. } if self.turn.is_some() => return None,
-            Long::Build { width, slots } => {
-                let jobs = self.build_jobs(width);
+            Long::Build {
+                width,
+                slots,
+                each,
+                beside,
+            } => {
+                let jobs = self.build_jobs(width, each, beside);
                 Room {
                     slots: slots.min(self.slots),
-                    bytes: u64::from(jobs) * self.job,
+                    bytes: u64::from(jobs) * each,
                     jobs,
                 }
             }
@@ -213,18 +228,24 @@ impl Table {
         (some && room.slots <= free.slots && room.bytes <= free.bytes).then_some(room)
     }
 
-    /// The jobs of a build of at most `width`: what the memory holds beside the suites and one case,
-    /// so a case can still start beside it, as one that Cargo has linked early. At least one job,
-    /// once the suites leave room for that. It never starts narrower because of the cases that run,
-    /// because it could not grow after.
-    fn build_jobs(&self, width: u32) -> u32 {
+    /// The jobs, of `each` bytes, of a build of at most `width`: what the memory holds beside the
+    /// suites and the `beside` bytes of one case, so a case can still start beside it, as one that
+    /// Cargo has linked early. At least one job, once the suites leave room for that. It never
+    /// starts narrower because of the cases that run, because it could not grow after.
+    fn build_jobs(&self, width: u32, each: u64, beside: u64) -> u32 {
         let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
         let left = self.allowance.memory.saturating_sub(suites);
-        if left < self.job {
+        if left < each {
             return 0;
         }
-        let beside = left.saturating_sub(self.allowance.charge(self.case)) / self.job;
+        let beside = left.saturating_sub(beside) / each.max(1);
         width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
+    }
+
+    /// The memory of `processes` that take at most `each` bytes, or all the run has.
+    fn suite_bytes(&self, processes: u32, each: u64) -> u64 {
+        let all = self.allowance.charge(each).saturating_mul(processes.into());
+        all.min(self.allowance.memory)
     }
 
     /// All that is held now, or by anything but cases.

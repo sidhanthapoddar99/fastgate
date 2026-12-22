@@ -181,7 +181,7 @@ pub(in crate::runner) struct Member {
     member: Mutex<Option<FileLock>>,
     deadline: Instant,
     /// The memory the run's cases and builds share, and this target's name in it.
-    turns: Option<(Turns, String)>,
+    turns: Option<(Turns, (String, u32))>,
 }
 
 /// The memory of one launch, or none where the run shares none. It goes back only through
@@ -475,7 +475,7 @@ impl Member {
     }
 
     /// The member, whose cases take their memory from `turns`.
-    pub(in crate::runner) fn sharing(mut self, turns: Option<(Turns, String)>) -> Self {
+    pub(in crate::runner) fn sharing(mut self, turns: Option<(Turns, (String, u32))>) -> Self {
         self.turns = turns;
         self
     }
@@ -488,15 +488,16 @@ impl Member {
         each: u64,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Memory>, String> {
-        let Some((turns, member)) = &self.turns else {
+        let Some((turns, (member, place))) = &self.turns else {
             return Ok(Some(Memory::default()));
         };
         loop {
             turns.waits("memory")?;
-            if let Some(grant) = turns.launch(member, each)? {
+            if let Some(grant) = turns.launch((member, *place), each)? {
                 return Ok(Some(Memory(Some(grant))));
             }
             if stop() || clock::now() >= self.deadline {
+                turns.no_launch((member, *place))?;
                 return Ok(None);
             }
             fastgate_base::trace::record_poll_wakeup();
