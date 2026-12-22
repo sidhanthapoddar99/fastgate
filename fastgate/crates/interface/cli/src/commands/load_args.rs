@@ -125,11 +125,13 @@ pub(crate) fn config_dir_arg() -> Arg {
         .help("Read machine settings from DIR [default: the fastgate home]")
 }
 
-/// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning.
+/// Every `FASTGATE_*` variable some command declares, so a variable none reads gets a warning. And
+/// the one that only the live view sets, for the view it starts in its stead: no help names it.
 fn known_vars() -> Vec<&'static str> {
     super::ALL
         .iter()
         .flat_map(|spec| spec.env.iter().map(|e| e.name))
+        .chain([fastgate_base::env::VIEW_ENV])
         .collect()
 }
 

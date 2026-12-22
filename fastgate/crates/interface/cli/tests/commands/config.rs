@@ -295,6 +295,15 @@ fn an_unknown_fastgate_variable_is_a_warning() {
     assert!(!stderr(&out).contains("FG2023"), "{}", stderr(&out));
 }
 
+/// The live view gives it to the fastgate that it starts in its stead.
+#[test]
+fn the_variable_that_says_where_a_person_was_in_the_view_is_no_unknown_one() {
+    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let out = p.run(&["config", "show"], &[("FASTGATE_VIEW", "page=Runs\n")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("FG2023"), "{}", stderr(&out));
+}
+
 #[test]
 fn the_config_flag_wins_over_its_variable() {
     let p = Project::new(&[
