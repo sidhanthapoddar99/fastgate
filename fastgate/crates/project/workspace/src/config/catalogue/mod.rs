@@ -9,7 +9,7 @@ mod save;
 mod sources;
 #[cfg(test)]
 mod tests;
-mod walk;
+pub(in crate::config) mod walk;
 
 pub use save::{save, unset};
 pub use sources::Source;

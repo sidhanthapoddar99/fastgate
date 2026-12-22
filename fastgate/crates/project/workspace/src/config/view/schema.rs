@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod generated;
 
+use crate::config::load::FASTIGNORE;
 use serde_json::Value;
 
 const MERGED: &str = include_str!("../../../../../../schemas/fastgate.merged.schema.json");
@@ -35,8 +36,23 @@ pub fn fragment() -> Value {
     part_of(merged())
 }
 
+/// The top-level keys of the merged config that `fastgate.toml` does not hold, each with the file
+/// that does.
+pub(super) const OWN_FILES: [(&str, &str); 4] = [
+    ("boundary", ".fastgate/boundaries/<name>.toml"),
+    ("target", ".fastgate/boundaries/<name>.toml"),
+    ("ignore", FASTIGNORE),
+    ("resource", ".fastgate/resources/<name>.yaml"),
+];
+
+/// The merged keys as [`OWN_FILES`] hold them: a target's file already says its boundary.
+pub(super) fn own_files(mut merged: Value) -> Value {
+    take_property(&mut merged["$defs"]["TargetDef"], "boundary");
+    merged
+}
+
 fn project_of(mut v: Value) -> Value {
-    for key in ["boundary", "target", "ignore", "resource"] {
+    for (key, _) in OWN_FILES {
         take_property(&mut v, key);
     }
     title(

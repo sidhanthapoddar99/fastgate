@@ -13,8 +13,8 @@ type Defs<'a> = Option<&'a Map<String, Json>>;
 
 /// One key the schema names, at real names.
 #[derive(Debug, Clone)]
-pub(super) struct Leaf {
-    pub(super) path: Vec<String>,
+pub(in crate::config) struct Leaf {
+    pub(in crate::config) path: Vec<String>,
     pub(super) about: String,
     pub(super) alts: Vec<Alt>,
     pub(super) kind: Kind,
@@ -129,7 +129,10 @@ fn names_at(layers: &[load::Layer], path: &[String]) -> Vec<String> {
 }
 
 /// Every key of `root`, each table of names opened at the names `names` gives for it.
-pub(super) fn leaves_of(root: &Json, names: &dyn Fn(&[String]) -> Vec<String>) -> Vec<Leaf> {
+pub(in crate::config) fn leaves_of(
+    root: &Json,
+    names: &dyn Fn(&[String]) -> Vec<String>,
+) -> Vec<Leaf> {
     let defs = root.get("$defs").and_then(Json::as_object);
     let mut out = Vec::new();
     walk(root, defs, &mut Vec::new(), names, &mut out);
