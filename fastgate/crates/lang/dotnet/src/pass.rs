@@ -5,7 +5,7 @@
 use crate::AFTER_SDK;
 use crate::project::{is, is_project};
 use crate::sdk;
-use fastgate_run::language::PassInputs;
+use fastgate_run::language::{Fact, PassInputs};
 use std::collections::BTreeMap;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -107,9 +107,8 @@ fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<Vec<PathBuf>, Str
         match path.metadata() {
             Ok(meta) if meta.is_file() => present.push(path.to_owned()),
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
-                inputs
-                    .facts
-                    .push((format!("{AFTER_SDK} {name}"), "absent".into()));
+                let name = format!("{AFTER_SDK} {name}");
+                inputs.facts.push(Fact::plain(name, "absent"));
             }
             _ => return Err(format!("{AFTER_SDK} names `{name}`, which is not a file")),
         }
@@ -119,7 +118,7 @@ fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<Vec<PathBuf>, Str
 }
 
 /// The versions installed in `install`, by the entries and the times of the folders that list them.
-fn versions(install: &Path, facts: &mut Vec<(String, String)>) -> Result<(), String> {
+fn versions(install: &Path, facts: &mut Vec<Fact>) -> Result<(), String> {
     let mut lists: Vec<PathBuf> = INSTALLED.map(|name| install.join(name)).into();
     while let Some(list) = lists.pop() {
         // An installation of runtimes alone has no SDKs.
@@ -138,7 +137,7 @@ fn versions(install: &Path, facts: &mut Vec<(String, String)>) -> Result<(), Str
             }
         }
         held.sort();
-        facts.push((list.display().to_string(), held.join("\n")));
+        facts.push(Fact::plain(list.display().to_string(), held.join("\n")));
     }
     facts.sort();
     Ok(())
@@ -150,9 +149,9 @@ fn stamp(meta: &Metadata) -> String {
     format!("{} {}", meta.len(), time.unwrap_or_default().as_nanos())
 }
 
-fn unopened(file: &Path, facts: &mut Vec<(String, String)>) {
+fn unopened(file: &Path, facts: &mut Vec<Fact>) {
     if let Ok(meta) = file.metadata() {
-        facts.push((file.display().to_string(), stamp(&meta)));
+        facts.push(Fact::plain(file.display().to_string(), stamp(&meta)));
     }
 }
 

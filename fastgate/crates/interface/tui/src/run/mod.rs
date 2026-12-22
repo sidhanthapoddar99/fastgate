@@ -132,7 +132,7 @@ pub struct Ended {
     pub mark: Mark,
     pub name: String,
     pub details: Vec<Fact>,
-    /// Its first failure, shown under it.
+    /// Its first failure, shown under it line by line.
     pub failure: Option<String>,
 }
 
@@ -222,8 +222,8 @@ pub fn summary(s: &Summary, width: u16, theme: &Theme) -> Vec<Line<'static>> {
             Span::raw(format!(" {}", pad(&t.name, name_w))),
         ];
         lines.push(fold(head, glued(&t.details, " ", theme), width));
-        if let Some(failure) = &t.failure {
-            lines.push(fit(Line::from(format!("     {failure}")), width));
+        for line in t.failure.iter().flat_map(|failure| failure.lines()) {
+            lines.push(fit(Line::from(format!("     {line}")), width));
         }
     }
     lines.push(said_line(None, &s.verdict, width, theme));

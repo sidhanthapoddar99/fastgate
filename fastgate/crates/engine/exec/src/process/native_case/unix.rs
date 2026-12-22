@@ -1,4 +1,4 @@
-use super::Outcome;
+use super::{Left, Outcome, left};
 use nix::errno::Errno;
 use nix::sys::{
     signal::{self, Signal},
@@ -186,16 +186,16 @@ pub(super) fn run_case(
         Ok(ended) => ended,
         Err(error) => return Err(ended_after(pid, error)),
     };
-    let escaped = if timed_out || interrupted {
-        false
+    let left = if timed_out || interrupted {
+        None
     } else {
         match retire(pid, control, &mut watch.cancelled, grace) {
-            Ok(escaped) => escaped,
+            Ok(left) => left,
             Err(error) => return Err(ended_after(pid, error)),
         }
     };
     let (raw_status, remaining) =
-        finish(pid, timed_out || interrupted || escaped).map_err(|error| Failed {
+        finish(pid, timed_out || interrupted || left.is_some()).map_err(|error| Failed {
             error,
             retired: false,
         })?;
@@ -215,7 +215,8 @@ pub(super) fn run_case(
         raw_status,
         wall,
         timed_out,
-        leaked: escaped || remaining,
+        leaked: left.is_some() || remaining,
+        left,
         survivors: false,
     })
 }
@@ -284,21 +285,27 @@ fn wait(
     }
 }
 
+/// Waits up to `grace` for what the case left to end by itself, and gives what must be killed.
 fn retire(
     pid: Pid,
     control: BorrowedFd<'_>,
     cancelled: &mut UnixStream,
     grace: Duration,
-) -> io::Result<bool> {
-    let deadline = Instant::now() + grace;
+) -> io::Result<Option<Left>> {
+    let started = Instant::now();
     cancelled.set_nonblocking(true)?;
     loop {
         let others = children(pid)?;
         if others.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
-        if Instant::now() >= deadline {
-            return Ok(true);
+        let waited = started.elapsed();
+        if waited >= grace {
+            let first = others.iter().map(|pid| pid.as_raw().unsigned_abs()).min();
+            return Ok(Some(Left {
+                waited_ms: fastgate_base::time::millis(waited),
+                command: first.and_then(left::command),
+            }));
         }
         if cancelled.read(&mut [0]).is_ok() || !super::parent_present_on(control)? {
             return Err(io::Error::new(

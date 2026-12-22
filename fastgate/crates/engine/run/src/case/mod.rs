@@ -4,6 +4,7 @@ pub mod junit;
 pub mod output;
 pub mod trx;
 
+use fastgate_exec::process::native_case::Left;
 use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
@@ -88,6 +89,9 @@ pub struct CaseResult {
     /// The runner's one-line message, such as a panic's place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// What it left running, and how long the run waited for that after the case's own time.
+    #[serde(skip)]
+    pub left: Option<Left>,
     /// The attempts before this one, each failed, with its time when the runner gave one: a
     /// runner that retries a failed case reports them, and the history keeps each.
     #[serde(skip)]
@@ -136,11 +140,13 @@ impl CaseResult {
     }
 
     /// The block a failing case gets in its target's log: its ID and outcome, the runner's
-    /// message and its whole output, because the failure view shows only the first lines.
+    /// message, what it left running and its whole output, because the failure view shows only the
+    /// first lines.
     pub fn log_block(&self) -> String {
         let mut text = format!("---- {} ({:?}) ----", self.id, self.reported);
-        for part in [self.message.as_deref().unwrap_or_default(), &self.output] {
-            if !part.is_empty() {
+        let left = self.left.as_ref().map(Left::to_string);
+        for part in [&self.message, &left, &Some(self.output.clone())] {
+            if let Some(part) = part.as_ref().filter(|part| !part.is_empty()) {
                 text.push('\n');
                 text.push_str(part);
             }
@@ -159,6 +165,7 @@ impl CaseResult {
             output: String::new(),
             output_bytes_dropped: 0,
             message: None,
+            left: None,
             earlier: Vec::new(),
             retries: None,
             retry_count_unknown: false,

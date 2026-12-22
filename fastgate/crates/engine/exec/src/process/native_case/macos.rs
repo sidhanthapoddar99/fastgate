@@ -1,7 +1,7 @@
 //! A separate Darwin process group for each case, pinned until retirement: the darwin backend's
 //! case group, whose tracker, footprint samples and census the case supervisor shares.
 
-use super::{Finished, Outcome, Request, pipes};
+use super::{Finished, Left, Outcome, Request, left, pipes};
 use crate::isolation::darwin::group::Group;
 use crate::isolation::stop::StopStep;
 use crate::process::owned;
@@ -121,6 +121,10 @@ pub(super) fn supervise(
         Ok(false) => !drain(&mut group, Instant::now() + grace, &interrupted)?,
         Ok(true) | Err(_) => true,
     };
+    let left = (needs_stop && matches!(ended, Ok(false))).then(|| Left {
+        waited_ms: fastgate_base::time::millis(started.elapsed().saturating_sub(wall)),
+        command: group.others().into_iter().min().and_then(left::command),
+    });
     let survivors = if needs_stop {
         group.stop(StopStep::Hard).map_err(io::Error::other)?;
         group.retire(Instant::now() + super::CLEANUP)?.is_err()
@@ -141,6 +145,7 @@ pub(super) fn supervise(
         wall,
         timed_out,
         leaked: !timed_out && needs_stop,
+        left,
         survivors,
         cpu,
         peak_bytes: peak.max(group.watch().peak()),

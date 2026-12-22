@@ -54,6 +54,7 @@ The fields of `run` in detail:
 | `verdict.reason` | why the run is not green, in one line |
 | `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
+| `failures[].left_running` | from 0.7.0, for a case that left processes running: `waited_ms`, how long the run waited for them beside the case's own time, and `command`, the first of them. Make the test end what it starts |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
 | `targets[].cache.changed` | the parts of the key that differ from the last decision in this checkout, or in the worktree that `cache.compared_with` names (from 0.6.2) when this one has no earlier run on record. `cache.changed_environment` holds the names of the variables |

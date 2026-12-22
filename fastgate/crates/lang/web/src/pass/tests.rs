@@ -32,7 +32,8 @@ fn facts(files: &[(&str, &str)], suite: &Suite) -> (Vec<(String, String)>, Vec<S
         let own = path.strip_prefix(dir.path()).unwrap_or(&path);
         own.to_str().expect("text").to_owned()
     };
-    (found.facts, found.files.into_iter().map(name).collect())
+    let facts = found.facts.into_iter().map(Into::into).collect();
+    (facts, found.files.into_iter().map(name).collect())
 }
 
 #[test]

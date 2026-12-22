@@ -129,9 +129,9 @@ pub struct PassInputs {
     /// Absolute files, read whole wherever they live. One that is not there counts by its absence,
     /// so a file that appears while the target runs keeps no pass.
     pub files: Vec<PathBuf>,
-    /// Named values no file holds, such as the compiler's version report or the settings files
-    /// found absent, in a stable order.
-    pub facts: Vec<(String, String)>,
+    /// What no file holds, such as the compiler's version report or the settings files found
+    /// absent, in a stable order.
+    pub facts: Vec<Fact>,
     /// The folder of the virtual environment whose packages the target loads.
     pub python: Option<PathBuf>,
     /// Which files that Git ignores the target can read.
@@ -142,6 +142,46 @@ pub struct PassInputs {
     /// cannot name which, such as a Rust doc macro under another name. The key then counts every
     /// one, as an `include` of every path in its boundaries would.
     pub whole_reach: bool,
+}
+
+/// A named value that a pass rests on and no file holds. A language says what the value is when it
+/// makes the fact, because nobody can tell later.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Fact {
+    name: String,
+    value: String,
+}
+
+impl Fact {
+    /// A value that anyone may read, such as a version that a tool reports, a path or a digest.
+    pub fn plain(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    /// A value that a person set in the environment or in a settings file. It can hold a
+    /// credential, so only its digest is kept, and no file, note or message can show it. A path of
+    /// the checkout at `root` in it counts alike in every worktree.
+    pub fn set_by_a_person(name: impl Into<String>, value: &str, root: &Path) -> Self {
+        Self::plain(name, fastgate_cache::ordinary::text_digest(value, root))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The value, or the digest of one that a person set.
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+}
+
+impl From<Fact> for (String, String) {
+    fn from(Fact { name, value }: Fact) -> Self {
+        (name, value)
+    }
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

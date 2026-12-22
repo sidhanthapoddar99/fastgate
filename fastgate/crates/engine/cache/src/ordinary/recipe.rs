@@ -1,6 +1,15 @@
 use crate::key::feed;
-use sha2::Sha256;
+use fastgate_base::hex;
+use sha2::{Digest, Sha256};
 use std::{ffi::OsStr, path::Path};
+
+/// The digest of `text`, in which a path of the checkout at `root` counts alike in every worktree,
+/// as it does in a key.
+pub fn text_digest(text: &str, root: &Path) -> String {
+    let mut hash = Sha256::new();
+    value(&mut hash, b"value", OsStr::new(text), root);
+    hex::encode(hash.finalize())
+}
 
 pub(super) fn value(hash: &mut Sha256, field: &[u8], value: &OsStr, root: &Path) {
     let bytes = value.as_encoded_bytes();

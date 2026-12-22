@@ -335,13 +335,14 @@ mod tests {
             wall: Duration::from_nanos(5),
             timed_out: false,
             leaked: false,
+            left: None,
             survivors: false,
         };
         let failed = |retired| Failed {
             error: io::Error::other("no\nprogram"),
             retired,
         };
-        answer(&supervisor, &Ok(outcome)).unwrap();
+        answer(&supervisor, &Ok(outcome.clone())).unwrap();
         answer(&supervisor, &Err(failed(false))).unwrap();
         answer(&supervisor, &Err(failed(true))).unwrap();
         drop(supervisor);

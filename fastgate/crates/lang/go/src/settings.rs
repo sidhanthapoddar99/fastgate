@@ -3,6 +3,7 @@
 //! compilers, the profile, and the files that name the modules.
 
 use crate::goflags;
+use fastgate_run::language::Fact;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -112,14 +113,21 @@ impl Settings {
         self.0.get(name).map_or("", String::as_str)
     }
 
-    /// One setting a line, so a path of the checkout in one reads alike in every worktree.
-    pub(crate) fn fact(&self) -> (String, String) {
+    /// The settings as a key holds them. One can hold a credential, such as that of a private
+    /// proxy in `GOPROXY`.
+    pub(crate) fn fact(&self, root: &Path) -> Fact {
+        Fact::set_by_a_person("go env", &self.counted(), root)
+    }
+
+    /// The settings that count, one a line, so a path of the checkout in one reads alike in every
+    /// worktree.
+    pub(crate) fn counted(&self) -> String {
         let kept = self.0.iter();
         let kept = kept.filter(|(name, _)| !WITHOUT.contains(&name.as_str()));
         let lines: Vec<_> = kept
             .map(|(name, value)| format!("{name}={value}"))
             .collect();
-        ("go env".to_owned(), lines.join("\n"))
+        lines.join("\n")
     }
 
     /// Each setting of a C compiler that Go calls, by its name, while cgo is on.

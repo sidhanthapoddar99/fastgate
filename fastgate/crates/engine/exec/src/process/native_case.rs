@@ -1,5 +1,6 @@
 //! One native case inside an already verified workload allocation.
 
+mod left;
 #[cfg(target_os = "macos")]
 mod pipes;
 #[cfg(target_os = "linux")]
@@ -24,6 +25,7 @@ use super::{capture::ByteBudget, drain};
 mod transport;
 #[cfg(target_os = "linux")]
 use fastgate_base::reaper;
+pub use left::Left;
 use std::io;
 use std::path::Path;
 #[cfg(unix)]
@@ -59,6 +61,8 @@ pub struct Finished {
     /// Something else than its time cap killed it, such as the system when its memory ran out.
     pub killed: bool,
     pub leaked: bool,
+    /// What it left running, when the run waited for that and then killed it.
+    pub left: Option<Left>,
     pub survivors: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -151,6 +155,7 @@ fn settle_alone(
     let (drained, ended) = drain_alone(child, limits, watched);
     // Read once the supervisor is reaped, so it can add nothing after.
     let receipt = ended.and_then(|_| report::receipt(report).ok());
+    let retired = receipt.is_some() || ended.is_some_and(never_began);
     let finished = match (drained, receipt) {
         (Ok([stdout, stderr]), Some(report::Receipt::Outcome(outcome))) => {
             Ok(finished(outcome, stdout, stderr))
@@ -160,7 +165,6 @@ fn settle_alone(
         )),
         (Err(why), _) => Err(why),
     };
-    let retired = receipt.is_some() || ended.is_some_and(never_began);
     (finished, retired)
 }
 
@@ -250,6 +254,7 @@ fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
         wall: outcome.wall,
         timed_out: outcome.timed_out,
         leaked: outcome.leaked,
+        left: outcome.left,
         survivors: outcome.survivors,
         stdout,
         stderr,

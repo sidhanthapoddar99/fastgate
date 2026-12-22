@@ -3,6 +3,7 @@
 //! capped at a number of lines and names the log for the rest.
 
 use crate::frame::usage_error::quote;
+use fastgate_exec::process::native_case::Left;
 use fastgate_lang_rust::runner::is_doc;
 use fastgate_run::judge::said::{Folders, lead};
 use fastgate_run::verdict::{CaseStatus, Judged, Why};
@@ -39,6 +40,10 @@ pub(crate) struct Failure {
     pub cause: Vec<String>,
     /// Lines or characters of the cause were left out; the log holds them.
     pub cause_cut: bool,
+    /// What the case left running, and how long the run waited for that. It is no part of the
+    /// cause, because two runs seldom say the same here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_running: Option<Left>,
     /// Other cases in the same target that failed the same way, at most `MAX_SAME_CAUSE`.
     pub same_cause: Vec<String>,
     /// How many other cases failed the same way, more than `same_cause` lists when it is full.
@@ -66,6 +71,7 @@ pub(crate) fn collect<'a>(
                     && o.location == f.location
                     && o.why == f.why
                     && o.retries == f.retries
+                    && o.left_running.is_some() == f.left_running.is_some()
             };
             match out.iter_mut().find(same) {
                 Some(first) => {
@@ -129,6 +135,7 @@ impl CaseDisplay<'_> {
             location,
             cause,
             cause_cut,
+            left_running: result.left.clone(),
             same_cause: Vec::new(),
             same_cause_count: 0,
             log: self.log.display().to_string(),
@@ -436,6 +443,7 @@ fn block(f: &Failure) -> Vec<String> {
     if f.cause_cut {
         lines.push(format!("  … the rest is in {}", f.log));
     }
+    lines.extend(f.left_running.as_ref().map(|left| format!("  {left}")));
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more: {}",

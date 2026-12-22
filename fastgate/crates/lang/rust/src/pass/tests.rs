@@ -242,17 +242,21 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
     );
     assert!(found.files.contains(&root.join("Cargo.toml")));
     assert!(found.files.contains(&root.join("Cargo.lock")));
-    let names: Vec<_> = found.facts.iter().map(|(name, _)| name.as_str()).collect();
+    let names: Vec<_> = found.facts.iter().map(Fact::name).collect();
     assert_eq!(names[..3], ["cargo", "rustc", "build targets"]);
     assert_eq!(
-        found.facts[2].1,
+        found.facts[2].value(),
         "a a lib\na build-script-build custom-build\n\
          shared build-script-build custom-build\nshared shared lib"
     );
     // The folders above a checkout are others in each worktree, so nothing names them.
     let above = root.parent().unwrap().to_string_lossy().into_owned();
-    let names_above = |text: &String| text.replace(&*root.to_string_lossy(), "").contains(&above);
-    assert!(!found.facts.iter().any(|(_, value)| names_above(value)));
+    let names_above = |fact: &Fact| {
+        fact.value()
+            .replace(&*root.to_string_lossy(), "")
+            .contains(&above)
+    };
+    assert!(!found.facts.iter().any(names_above));
     assert!(asked[0].args.contains(&"--no-deps".to_owned()), "{asked:?}");
     assert!(asked[0].args.contains(&"--offline".to_owned()), "{asked:?}");
 }
@@ -294,10 +298,15 @@ fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
     let targets = grouped
         .facts
         .iter()
-        .find(|(name, _)| name == "group targets")
-        .map(|(_, value)| value.as_str());
+        .find(|fact| fact.name() == "group targets")
+        .map(Fact::value);
     assert_eq!(targets, Some("a a lib\nb b lib"));
-    assert!(alone.facts.iter().all(|(name, _)| name != "group targets"));
+    assert!(
+        alone
+            .facts
+            .iter()
+            .all(|fact| fact.name() != "group targets")
+    );
 }
 
 #[test]
@@ -530,8 +539,8 @@ fn programs_around_the_compiler_and_the_tests_are_keyed() {
         assert!(found.files.contains(&root.join(name)), "{name}: {found:?}");
     }
     let programs = |found: &PassInputs| {
-        let fact = found.facts.iter().find(|(name, _)| name == "programs");
-        fact.unwrap().1.clone()
+        let fact = found.facts.iter().find(|fact| fact.name() == "programs");
+        fact.unwrap().value().to_owned()
     };
     assert!(programs(&found).contains("not-installed is absent"));
     workspace.program("bin/not-installed");
@@ -564,8 +573,8 @@ fn a_program_on_the_search_path_is_the_first_one_the_system_can_start() {
     let path = path.to_str().unwrap();
     let env = [("PATH", path), ("RUSTC_WRAPPER", "testwrap")];
     let programs = |found: &PassInputs| {
-        let fact = found.facts.iter().find(|(name, _)| name == "programs");
-        fact.unwrap().1.clone()
+        let fact = found.facts.iter().find(|fact| fact.name() == "programs");
+        fact.unwrap().value().to_owned()
     };
     let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
     for name in ["testrun", "testwrap"] {
@@ -653,8 +662,8 @@ fn a_program_in_the_cargo_home_is_keyed_beside_the_one_on_the_search_path() {
         ("RUSTC_WRAPPER", "testwrap"),
     ];
     let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
-    let fact = found.facts.iter().find(|(name, _)| name == "programs");
-    let programs = &fact.unwrap().1;
+    let fact = found.facts.iter().find(|fact| fact.name() == "programs");
+    let programs = fact.unwrap().value();
     for copy in [tools.join("testwrap"), home.join("bin/testwrap")] {
         assert!(found.files.contains(&copy), "{copy:?}: {found:?}");
         let named = format!("testwrap is {}", copy.display());

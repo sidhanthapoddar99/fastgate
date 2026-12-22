@@ -153,8 +153,12 @@ impl Launcher {
         self.work.case_ended(Instant::now(), cpu);
         let redacted =
             |why: String| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into();
+        let shown = |mut done: native_case::Finished| {
+            done.left = done.left.map(|left| left.shown(|text| self.redact(text)));
+            done
+        };
         NativeRan {
-            finished: ran.finished.map_err(redacted),
+            finished: ran.finished.map(shown).map_err(redacted),
             retired: ran.retired,
         }
     }

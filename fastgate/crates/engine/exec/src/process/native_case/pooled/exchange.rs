@@ -82,8 +82,8 @@ impl Exchange {
         let mut deadline = limit;
         let mut answered = false;
         loop {
-            match self.reply {
-                Some(Reply::Done(outcome)) if self.closed() => return Ok(outcome),
+            match &self.reply {
+                Some(Reply::Done(outcome)) if self.closed() => return Ok(outcome.clone()),
                 Some(Reply::Done(_)) if !answered => {
                     answered = true;
                     deadline = Instant::now() + CLEANUP;

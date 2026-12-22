@@ -131,6 +131,7 @@ fn sample() -> Failure {
         location: Some("a.rs:1:1".into()),
         cause: vec!["boom".into()],
         cause_cut: false,
+        left_running: None,
         same_cause: Vec::new(),
         same_cause_count: 0,
         rerun: "fastgate run t --case 'b x'".into(),
