@@ -39,12 +39,10 @@ pub(in crate::commands) fn find(
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
     for (name, run) in runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        if !can_differ(pinned, cwd, run) {
-            continue;
-        }
         let compiler = match answered.compilers.get(name) {
             Some(said) => Some(said.as_str()),
-            None => ask(&mut asked, cwd, run),
+            None if can_differ(pinned, cwd, run) => ask(&mut asked, cwd, run),
+            None => None,
         };
         let Some(said) = compiler else { continue };
         let judged = judged.entry((cwd, said.to_owned()));

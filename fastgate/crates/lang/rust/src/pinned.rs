@@ -29,6 +29,9 @@ pub struct Pinned {
     /// Never handed on: a process that got the answer from another has them set.
     #[serde(skip)]
     pub variables: BTreeMap<String, String>,
+    /// The folder whose compiler was asked. In any other one, Cargo's config or an override of
+    /// rustup's can choose another.
+    pub folder: PathBuf,
     pub aside: Option<Aside>,
 }
 
@@ -39,18 +42,27 @@ pub fn project_chooses(config: &Config, run: &Run) -> bool {
     passes(config) || names.iter().any(|name| run.env.contains_key(*name))
 }
 
-/// Whether the compiler of `run` can be another than `pinned`, which a start of Cargo without the
-/// run's own variables uses. A folder that pins no release has none to differ from.
+/// Whether the compiler of `run`, which starts in `cwd`, can be another than the release its folder
+/// pins, although Cargo in the folder of `pinned` uses that one. A folder that pins no release has
+/// none to differ from.
 pub fn can_differ(pinned: Option<&Pinned>, cwd: &Path, run: &Run) -> bool {
+    let starts = [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "RUST",
+        "CARGO",
+        "MISE_",
+        "ASDF_",
+        "XDG_",
+    ];
     let chooses = |name: &String| {
         let name = fastgate_base::env::fold_name(name.clone());
-        ["PATH", "HOME", "USERPROFILE"].contains(&name.as_str())
-            || ["RUST", "CARGO"]
-                .iter()
-                .any(|start| name.starts_with(start))
+        starts.iter().any(|start| name.starts_with(start))
     };
+    let asked = pinned.is_some_and(|pinned| pinned.folder == cwd);
     let pin = || toolchain::pin(cwd).is_some_and(|channel| toolchain::names_a_release(&channel));
-    (pinned.is_none() || run.env.keys().any(chooses)) && pin()
+    (!asked || run.env.keys().any(chooses)) && pin()
 }
 
 fn passes(config: &Config) -> bool {
@@ -75,6 +87,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if right && !named {
         return Some(Pinned {
             variables: unnamed,
+            folder,
             aside: None,
         });
     }
@@ -98,6 +111,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if right {
         return Some(Pinned {
             variables,
+            folder,
             aside: None,
         });
     }
@@ -108,6 +122,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     let used = toolchain::release(&shell).unwrap_or_else(|| "unknown".to_owned());
     Some(Pinned {
         variables,
+        folder,
         aside: Some(Aside::new(pinned, used, shim)),
     })
 }
@@ -142,8 +157,9 @@ impl Aside {
     }
 }
 
-/// The one release that the folders work starts in pin, with the first such folder. A folder that
-/// starts a Rust target must pin it; any other may pin nothing.
+/// The one release that the folders work starts in pin, with the first folder that starts a Rust
+/// target, else the first that pins it. A folder that starts a Rust target must pin it; any other may
+/// pin nothing.
 fn one_pin(root: &Path, config: &Config) -> Option<(PathBuf, String)> {
     let mut folders = BTreeMap::from([(root, false)]);
     for run in config.runs.values() {
@@ -153,6 +169,8 @@ fn one_pin(root: &Path, config: &Config) -> Option<(PathBuf, String)> {
             .or_default() |= rust;
     }
     let mut found: Option<(PathBuf, String)> = None;
+    let mut folders: Vec<_> = folders.into_iter().collect();
+    folders.sort_by_key(|(_, rust)| !rust);
     for (folder, rust) in folders {
         match toolchain::pin(folder).filter(|channel| toolchain::names_a_release(channel)) {
             Some(channel) if found.as_ref().is_some_and(|(_, other)| *other != channel) => {

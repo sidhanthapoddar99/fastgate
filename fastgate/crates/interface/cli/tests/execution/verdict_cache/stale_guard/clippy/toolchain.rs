@@ -315,3 +315,24 @@ fn a_pin_costs_an_unchanged_run_one_question() {
     });
     assert_eq!(questions[0], questions[1] + 1, "{questions:?}");
 }
+
+/// The pin holds where the run asked for it. Cargo's config in another target's folder can still
+/// choose another compiler, and the result says so.
+#[test]
+fn a_target_that_builds_with_another_compiler_is_named_although_the_pin_holds() {
+    let rust =
+        format!("{RUST}cwd = \"leaf\"\n[target.all]\nboundary = \"sources\"\nrunner = \"rust\"\n");
+    let (sample, rustup) = (workspace(true, &rust, &[]), two_toolchains());
+    let rustc = rustup.path().join("toolchains/other/bin/rustc");
+    let dir = sample.dir.path().join("leaf/.cargo");
+    fs::create_dir(&dir).unwrap();
+    let text = format!("[build]\nrustc = \"{}\"\n", rustc.display());
+    fs::write(dir.join("config.toml"), text).unwrap();
+    let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), ""));
+    let told = told(&doc);
+    assert_eq!(told.len(), 1, "{doc}");
+    assert!(
+        told[0].contains(OTHER) && told[0].contains("`unit`"),
+        "{doc}"
+    );
+}
