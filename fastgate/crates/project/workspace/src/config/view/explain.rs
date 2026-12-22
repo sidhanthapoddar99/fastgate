@@ -2,8 +2,9 @@
 //! Schemas the types generate, so the explanation cannot drift from the parser.
 
 use super::key_path::{Step, steps};
+use crate::config::catalogue::walk::leaves_of;
 use crate::config::keys::options::option;
-use crate::config::load::roles::PROJECT_ONLY_RUST_KEYS;
+use crate::config::load::{LOCAL_FILE, LayerKind, PROJECT_FILE, roles};
 use crate::config::view::schema;
 use fastgate_diag::{Diagnostic, codes};
 use serde::Serialize;
@@ -48,13 +49,29 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
             "a key is dotted names, such as general.tier, rule[0].paths or target.<name>.reaches",
         )
     })?;
+    let merged = schema::merged();
+    let top = steps.first().map(|step| step.name.as_str());
+    let own = schema::OWN_FILES.iter().find(|(key, _)| top == Some(*key));
+    // A file that holds one table alone is no layer of settings, so no layer's rule is asked of it.
+    let shared = match own {
+        Some((_, file)) => (*file, schema::own_files(merged.clone()), None),
+        None => (PROJECT_FILE, merged.clone(), Some(LayerKind::Project)),
+    };
     let found: Vec<(&'static str, Found)> = [
-        ("fastgate.toml", schema::merged()),
-        ("fastgate.local.toml", schema::fragment()),
-        ("fastgate.toml (global)", schema::global()),
+        shared,
+        (LOCAL_FILE, merged, Some(LayerKind::Local)),
+        (
+            "fastgate.toml (global)",
+            schema::global(),
+            Some(LayerKind::Global),
+        ),
     ]
     .into_iter()
-    .filter_map(|(file, root)| Some((file, walk(&root, &steps)?)))
+    .filter_map(|(file, root, layer)| {
+        let found = walk(&root, &steps)?;
+        let taken = layer.is_none_or(|layer| takes(&root, &layer, &found.key));
+        taken.then_some((file, found))
+    })
     .collect();
     let Some((_, first)) = found.first() else {
         return Err(Diagnostic::error(
@@ -65,18 +82,6 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
     };
     let dotted = first.key.join(".");
     let opt = option(&dotted);
-    let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
-    if dotted == "resource" || dotted.starts_with("resource.") {
-        files = vec![".fastgate/resources/<name>.yaml"];
-    } else if dotted.ends_with(".resources") {
-        files = vec![".fastgate/boundaries/<name>.toml"];
-    }
-    if PROJECT_ONLY_RUST_KEYS.contains(&dotted.as_str()) {
-        files.retain(|f| *f == "fastgate.toml");
-    }
-    if dotted == "vulnerabilities" || dotted.starts_with("vulnerabilities.") {
-        files.retain(|f| *f != crate::config::LOCAL_FILE);
-    }
     // A table of the project and of the machine can hold other keys in each.
     let mut keys: Vec<String> = first.keys.clone();
     for key in found.iter().flat_map(|(_, f)| &f.keys) {
@@ -84,12 +89,8 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
             keys.push(key.clone());
         }
     }
-    if dotted == crate::config::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.")
-    {
-        files.push(crate::config::LOCAL_FILE);
-    }
     Ok(Explanation {
-        files,
+        files: found.iter().map(|(file, _)| *file).collect(),
         description: unwrap(first.description.as_deref().unwrap_or("")),
         kind: first.kind.clone(),
         allowed: first.allowed.clone(),
@@ -99,6 +100,18 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
         env: opt.map(|o| o.env),
         flag: opt.map(|o| o.flag),
         key: dotted,
+    })
+}
+
+/// Whether a load takes `key`, or a key inside it, from a file of this layer, by the load's own rule.
+fn takes(root: &Value, layer: &LayerKind, key: &[String]) -> bool {
+    let any_name = |_: &[String]| vec!["<name>".to_owned()];
+    leaves_of(root, &any_name).iter().any(|leaf| {
+        // A leaf can be a list of tables, and `key` a key in one of them.
+        let inside = leaf.path.starts_with(key);
+        let path = if inside { &leaf.path } else { key };
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        (inside || key.starts_with(&leaf.path)) && roles::refusal(layer, &path).is_none()
     })
 }
 
@@ -345,7 +358,8 @@ mod tests {
         ] {
             let e = explain(key).expect(key);
             assert_eq!(e.key, "target.<name>.selection");
-            assert_eq!(e.files, ["fastgate.toml", "fastgate.local.toml"]);
+            let files = [".fastgate/boundaries/<name>.toml", "fastgate.local.toml"];
+            assert_eq!(e.files, files);
             assert_eq!(e.default, Some(Value::from("default")));
             let opt_in = e
                 .allowed
@@ -367,6 +381,79 @@ mod tests {
         assert_eq!(rule.kind, "array of tables");
         assert!(rule.keys.contains(&"owner".to_owned()));
         assert_eq!(explain("target").expect("target").kind, "table of names");
+    }
+
+    /// Each key is written in each file, and the load says whether the file takes it there.
+    #[test]
+    fn a_key_names_exactly_the_files_that_the_load_takes_it_in() {
+        let any_name = |_: &[String]| vec!["x".to_owned()];
+        let roots = [schema::merged(), schema::global()];
+        let leaves = roots.iter().flat_map(|root| leaves_of(root, &any_name));
+        let keys: std::collections::BTreeSet<Vec<String>> = leaves.map(|leaf| leaf.path).collect();
+        let boundary_file = ".fastgate/boundaries/<name>.toml";
+        for key in keys {
+            // These two are in files of another format.
+            if matches!(key[0].as_str(), "resource" | "ignore") {
+                continue;
+            }
+            let mut files = vec![
+                "fastgate.toml",
+                "fastgate.local.toml",
+                "fastgate.toml (global)",
+            ];
+            if matches!(key[0].as_str(), "boundary" | "target") {
+                files.insert(1, boundary_file);
+            }
+            files.retain(|file| !refused_in(&key, file));
+            let dotted = key.join(".");
+            assert_eq!(explain(&dotted).expect("known").files, files, "{dotted}");
+        }
+        for (key, file) in [
+            ("ignore", ".fastignore"),
+            ("resource", ".fastgate/resources/<name>.yaml"),
+            ("target.<name>.resources", boundary_file),
+        ] {
+            assert_eq!(explain(key).expect("known").files, [file]);
+        }
+        // A table is in each file that takes one of its keys.
+        let gate = explain("gate").expect("known").files;
+        assert_eq!(gate, ["fastgate.toml", "fastgate.local.toml"]);
+    }
+
+    /// Whether a load says that `file` is no place for `key`, whose names are all `x`.
+    fn refused_in(key: &[String], file: &str) -> bool {
+        use crate::config::load::{Find, LoadOptions, load};
+        let dir = tempfile::tempdir().unwrap();
+        let (root, home) = (dir.path().join("project"), dir.path().join("home"));
+        std::fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(root.join("fastgate.toml"), "").unwrap();
+        let (at, key) = match file {
+            "fastgate.toml (global)" => (home.join("fastgate.toml"), key),
+            // A boundary's own keys stand at the top of its file.
+            ".fastgate/boundaries/<name>.toml" => {
+                let own = if key[0] == "boundary" { &key[2..] } else { key };
+                (root.join(".fastgate/boundaries/x.toml"), own)
+            }
+            file => (root.join(file), key),
+        };
+        std::fs::write(at, format!("{} = false\n", key.join("."))).unwrap();
+        let find = Find::File(root.join("fastgate.toml"));
+        let options = LoadOptions {
+            home: Some(home),
+            ..LoadOptions::files_only(find)
+        };
+        let place = [
+            &codes::config::UNKNOWN_KEY,
+            &codes::config::NOT_IN_INCLUDE,
+            &codes::config::BAD_SET,
+            &codes::config::BOUNDARY_FILE,
+            &codes::config::OLD_LAYOUT,
+        ];
+        // `false` is the wrong kind of value for most keys, which is another fault.
+        let faults = load(&options).err();
+        let mut faults = faults.iter().flatten();
+        faults.any(|fault| place.iter().any(|code| code.id == fault.code.id))
     }
 
     #[test]

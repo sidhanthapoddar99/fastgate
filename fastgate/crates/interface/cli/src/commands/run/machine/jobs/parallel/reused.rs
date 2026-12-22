@@ -6,8 +6,9 @@ use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
 use super::{Batch, Driver, Settled};
 use crate::commands::run::machine::look::reused_run;
-use crate::commands::run::{leaf_evidence, reuse};
+use crate::commands::run::{Stands, leaf_evidence, reuse};
 use crate::frame::events::seen::{Ended, Seen};
+use crate::frame::worker::{JobEvidence, Look};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::language::Languages;
@@ -16,8 +17,7 @@ use fastgate_run::session::{self, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes, preparation::NO_LOOK};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
-
-type Asked = Vec<(String, BTreeMap<String, String>)>;
+use std::path::PathBuf;
 
 /// Parts and workers that prepare their inputs take a fresh look.
 pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
@@ -75,8 +75,9 @@ impl Driver<'_, '_> {
                     verdicts.capture_preparation();
                     let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
-                        batch.snapshots.extend(verdicts.starting_parts(asked));
-                        batch.start_folders.extend(verdicts.take_start_folders());
+                        let look = Look::begins();
+                        let snapshots = verdicts.starting_parts(asked);
+                        batch.starts.extend(look.starts(snapshots, &mut verdicts));
                         verdicts.add_preparation(&mut batch.baseline);
                     }
                     Ok(())
@@ -112,20 +113,7 @@ impl Work<'_> {
                 databases: None,
             });
         crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
-            let at = reuse::At {
-                home,
-                project: self.project,
-                run_id: self.run_id,
-                dir,
-                checkout: self.checkout,
-            };
-            let keyed = reuse::Keyed::new(
-                self.loaded,
-                self.selection,
-                &self.picked.rust_scopes,
-                languages,
-                at,
-            );
+            let keyed = self.keyed((home, dir), self.selection, languages);
             let verdicts = keyed.verdicts(args);
             let verdicts = match self.answers_always {
                 true => verdicts.map(|run| run.with_always(verdict_cache::Always::Answers)),
@@ -169,16 +157,17 @@ impl Driver<'_, '_> {
         if !recipients.is_empty() {
             verdicts.record_shared_metadata();
         }
+        let look = Look::begins();
         let decided = verdicts.decide_leaves(asked, &multiple);
         batch.sampled = decided.sampled;
-        batch.snapshots.extend(decided.snapshots);
-        batch.start_folders.extend(verdicts.take_start_folders());
+        let starts = look.starts(decided.snapshots, &mut verdicts);
+        batch.starts.extend(starts);
         verdicts.add_preparation(&mut batch.baseline);
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
         for (id, _) in &reports {
             recipients.remove(id.run_name());
         }
-        batch.export_handoffs(dir, &verdicts, &recipients);
+        batch.handoff = Handoff::export(dir, &verdicts, &recipients);
         let notes = verdicts.keep_reused();
         for (id, report) in reports {
             self.settle(batch, dir, id, report, &notes)?;
@@ -245,13 +234,10 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
         {
-            let (name, above) = match id {
-                JobId::Target(name) => (name, &[][..]),
-                JobId::Part { name, parent } => (name, config.runs[parent].needs.as_slice()),
-            };
+            let (name, above) = again::leaf(config, id);
             // The recipe still needs a baseline even when the store cannot
             // identify this part uniquely. Match check_steps' prepared parent.
-            if ready.contains_key(name) {
+            if ready.contains_key(&name) {
                 multiple.insert(name.clone());
                 if !super::prepare::needs_steps(config, id) {
                     continue;
@@ -259,51 +245,33 @@ impl Driver<'_, '_> {
             }
             ready.insert(name, above);
         }
-        let asked = self
-            .work
-            .asked(
-                ready.keys().copied(),
-                &self.lease.env(),
-                (config, languages),
-                verdicts,
-            )
-            .into_iter()
-            .map(|(name, env)| {
-                let above = ready[&name].to_vec();
-                (name, env, above)
-            })
-            .collect();
+        let lease = (&self.lease.env()[..], Stands::Inside);
+        let place = (config, languages);
+        let asked = self.work.asked(ready.into_iter(), lease, place, verdicts);
         (asked, multiple)
     }
 }
 
 impl Work<'_> {
-    /// Each target among `names` of the planned `config` that may reuse a pass, with
-    /// the environment its worker would key it by: the lease's variables and the target's own over
-    /// fastgate's.
-    pub(in crate::commands::run::machine) fn asked<'n>(
+    /// Each of `leaves` of the planned `config` that may reuse a pass, as its worker would key it.
+    pub(in crate::commands::run::machine) fn asked(
         &self,
-        names: impl Iterator<Item = &'n String>,
-        lease: &[(String, String)],
+        leaves: impl Iterator<Item = again::Leaf>,
+        lease: (&[(String, String)], Stands),
         (config, languages): (&Config, &Languages<'_>),
         verdicts: &verdict_cache::Run<'_>,
-    ) -> Asked {
+    ) -> Vec<verdict_cache::Asked> {
         if self.filter.is_some() {
             return Vec::new();
         }
-        names
-            .filter_map(|name| {
-                let run = config.runs.get(name)?;
-                if !session::may_reuse(name, run, verdicts) {
-                    return None;
-                }
-                let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
-                environment.extend(run.env.clone());
-                let root = &self.loaded.root;
-                let env =
-                    session::keyed_environment(config, languages, root, (name, run), environment)?;
-                Some((name.clone(), env))
-            })
+        let place = (self.loaded.root.as_path(), config, languages);
+        let may = |(name, _): &again::Leaf| {
+            let run = config.runs.get(name);
+            run.is_some_and(|run| session::may_reuse(name, run, verdicts))
+        };
+        let leaves = leaves.filter(may);
+        leaves
+            .filter_map(|leaf| again::keyed_leaf(leaf, lease, place))
             .collect()
     }
 }
@@ -330,7 +298,7 @@ impl Driver<'_, '_> {
 
     pub(super) fn publish_retired(&self, batch: &mut Batch, dir: &Folder) {
         let Some(args) = self.work.reuse else { return };
-        let runs = &self.work.loaded.config.runs;
+        let config = &self.work.loaded.config;
         let pending: Vec<_> = batch
             .results
             .iter_mut()
@@ -338,14 +306,11 @@ impl Driver<'_, '_> {
                 let Settled::Judged(packet) = result else {
                     return None;
                 };
-                let proof = packet.worker.evidence.as_mut()?.deferred.take()?;
-                if packet.exit != 0 {
+                let Some(JobEvidence::Leaf(evidence)) = &mut packet.worker.evidence else {
                     return None;
-                }
-                let width = packet.worker.document["width"].as_u64();
-                let above = id.names().1.and(runs.get(id.names().0));
-                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-                Some(((id.run_name().to_owned(), above, width), proof))
+                };
+                let proof = evidence.deferred.take()?;
+                (packet.exit == 0).then(|| (again::leaf(config, id), proof))
             })
             .collect();
         if pending.is_empty()
@@ -354,7 +319,7 @@ impl Driver<'_, '_> {
         {
             return;
         }
-        let lease = self.lease.env();
+        let lease = (&self.lease.env()[..], Stands::Inside);
         self.work.deciding(
             self.home,
             dir,
@@ -367,7 +332,9 @@ impl Driver<'_, '_> {
                 let place = (self.work.loaded.root.as_path(), config, languages);
                 let jobs = pending
                     .into_iter()
-                    .filter_map(|(leaf, proof)| Some((again::keyed(leaf, &lease, place)?, proof)))
+                    .filter_map(|(leaf, proof)| {
+                        Some((again::keyed_leaf(leaf, lease, place)?, proof))
+                    })
                     .collect();
                 verdicts.publish_retired(jobs);
             },
@@ -383,21 +350,8 @@ impl Driver<'_, '_> {
             .filter(|(_, result)| result.reused())
             .map(|(id, _)| id.clone())
             .collect();
-        let runs = &self.work.loaded.config.runs;
-        // Each worker keyed its actual share. The coordinator's budget for
-        // all targets together would make a stable sibling look changed.
-        let leaves = ids
-            .iter()
-            .filter_map(|id| {
-                let Settled::Judged(packet) = &batch.results[id] else {
-                    return None;
-                };
-                let width = packet.worker.document["width"].as_u64();
-                let above = id.names().1.and(runs.get(id.names().0));
-                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-                Some((id.run_name().to_owned(), above, width))
-            })
-            .collect();
+        let config = &self.work.loaded.config;
+        let leaves = ids.iter().map(|id| again::leaf(config, id)).collect();
         let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
@@ -427,7 +381,7 @@ impl Driver<'_, '_> {
         let report = reused_run(vec![target]);
         let shown = (dir, run.as_str());
         let (outcome, row) = self.work.reused_outcome(self.home, shown, &report, &note);
-        let mut outcome = leaf_evidence(outcome, part, &report, None, None);
+        let mut outcome = leaf_evidence(outcome, part, &report, (None, None));
         if let Some(row) = row {
             outcome = outcome.job_timings(row);
         }
@@ -449,22 +403,46 @@ fn only(notes: &Notes, name: &str) -> Notes {
         .collect()
 }
 
-impl Batch {
-    fn export_handoffs(
-        &mut self,
+/// The files that the coordinator's look leaves in the run's own folder for its workers. They go
+/// when this drops, whatever ends the run, because they hold keyed hashes of environments.
+pub(super) struct Handoff {
+    dir: PathBuf,
+    /// What `cargo metadata` answered.
+    pub(super) metadata: Option<verdict_cache::SealedFile>,
+    /// The looks at the targets and at the checkout. They serve the first workers alone, because
+    /// those may change a file.
+    pub(super) looks: Option<verdict_cache::SealedFile>,
+}
+
+impl Handoff {
+    /// What `verdicts` leaves in `dir` for the workers of `recipients`.
+    fn export(
         dir: &Folder,
         verdicts: &verdict_cache::Run<'_>,
         recipients: &BTreeSet<String>,
-    ) {
+    ) -> Option<Self> {
         if recipients.is_empty() {
-            return;
+            return None;
         }
+        let mut files = Self {
+            dir: dir.path().to_owned(),
+            metadata: None,
+            looks: None,
+        };
         let shared = verdicts.shared_metadata();
         if !shared.is_empty() {
-            self.shared_metadata = write_shared_metadata(dir, &shared);
+            files.metadata = write_shared_metadata(dir, &shared);
         }
-        if let Some(handoff) = verdicts.before_handoff_for(|name| recipients.contains(name)) {
-            self.before_handoff = write_before_handoff(dir, &handoff);
+        let looks = verdicts.before_handoff_for(|name| recipients.contains(name));
+        files.looks = looks.and_then(|looks| write_before_handoff(dir, &looks));
+        Some(files)
+    }
+}
+
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        for file in [&self.metadata, &self.looks].into_iter().flatten() {
+            let _ = std::fs::remove_file(self.dir.join(&file.file));
         }
     }
 }

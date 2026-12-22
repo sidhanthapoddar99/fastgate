@@ -1,4 +1,3 @@
-use fastgate_schedule::model::TempLimits;
 use serde::Serialize;
 
 /// Peaks sampled while the run owned its temporary files. The kernel's shmem value includes
@@ -55,13 +54,6 @@ impl TempUsage {
                 fastgate_base::format::bytes(cap)
             )
         })
-    }
-
-    pub(crate) fn peaks(&self) -> TempLimits {
-        TempLimits {
-            tmpdir: self.tmpdir_peak_bytes,
-            scratch: self.scratch_peak_bytes,
-        }
     }
 
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

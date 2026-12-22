@@ -75,36 +75,63 @@ pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Fou
     }
 }
 
-/// `retention.clean-old-builds` was the old Rust builds cleanup's switch. Now
-/// `old-builds-after-days = 0` is the one way to turn it off, so `false` reads as 0 and `true` as
-/// the default. A value of another type moves too, so its type check names it.
+/// The old Rust builds cleanup's switch, and the key that took its place, where 0 turns the
+/// cleanup off.
+pub(in crate::config) const OLD_BUILDS_SWITCH: (&str, &str) = (
+    "retention.clean-old-builds",
+    "retention.old-builds-after-days",
+);
+
+/// What the new key says in place of the old switch.
+pub(in crate::config) enum Switched {
+    /// Nothing: the switch asked for the default, or the new key stands beside it and agrees.
+    Dropped,
+    /// 0, the cleanup turned off.
+    Off,
+    /// The value as it stands, which is no switch's, so the new key's type check names it.
+    Same,
+}
+
+/// How `tree` reads without [`OLD_BUILDS_SWITCH`], or the fault when both keys are set and
+/// disagree. `None` when the old one is not set.
+pub(in crate::config) fn switched(tree: &Node) -> Option<Result<Switched, Diagnostic>> {
+    let (old, new) = OLD_BUILDS_SWITCH;
+    let entry = tree.entry(&parts(old))?;
+    let off = match entry.node.value {
+        Value::Bool(cleans) => Some(!cleans),
+        _ => None,
+    };
+    if let Some(existing) = tree.entry(&parts(new)) {
+        let zero = matches!(existing.node.value, Value::Integer(0));
+        let twice = || duplicate_diag(new, old, &entry.key_source, new, &existing.key_source);
+        let agrees = off == Some(zero);
+        return Some(agrees.then_some(Switched::Dropped).ok_or_else(twice));
+    }
+    Some(Ok(match off {
+        Some(true) => Switched::Off,
+        Some(false) => Switched::Dropped,
+        None => Switched::Same,
+    }))
+}
+
 fn normalize_old_builds_switch(tree: &mut Node, found: &mut Found) {
-    const OLD: &str = "retention.clean-old-builds";
-    const NEW: &str = "retention.old-builds-after-days";
-    let Some(mut entry) = tree.take(&parts(OLD)) else {
+    let (old, new) = OLD_BUILDS_SWITCH;
+    let Some(switched) = switched(tree) else {
         return;
     };
-    let what = format!("`{OLD}` is now `{NEW}`, where 0 turns the cleanup off");
-    found.deprecated(&entry.key_source, OLD, what);
-    if let Some(existing) = tree.entry(&parts(NEW)) {
-        let agrees = match entry.node.value {
-            Value::Bool(false) => matches!(existing.node.value, Value::Integer(0)),
-            Value::Bool(true) => !matches!(existing.node.value, Value::Integer(0)),
-            _ => false,
-        };
-        if !agrees {
-            let diag = duplicate_diag(NEW, OLD, &entry.key_source, NEW, &existing.key_source);
-            found.faults.push(diag);
-        }
+    let Some(mut entry) = tree.take(&parts(old)) else {
         return;
+    };
+    let what = format!("`{old}` is now `{new}`, where 0 turns the cleanup off");
+    found.deprecated(&entry.key_source, old, what);
+    match switched {
+        Ok(Switched::Dropped) => return,
+        Ok(Switched::Off) => entry.node.value = Value::Integer(0),
+        Ok(Switched::Same) => {}
+        Err(twice) => return found.faults.push(twice),
     }
-    match entry.node.value {
-        Value::Bool(true) => return,
-        Value::Bool(false) => entry.node.value = Value::Integer(0),
-        _ => {}
-    }
-    entry.node.original_key = Some(OLD.to_owned());
-    tree.put(&parts(NEW), entry);
+    entry.node.original_key = Some(old.to_owned());
+    tree.put(&parts(new), entry);
 }
 
 fn normalize_testing_alias(tree: &mut Node, is_global: bool, found: &mut Found) {

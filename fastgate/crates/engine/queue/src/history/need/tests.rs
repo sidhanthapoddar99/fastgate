@@ -63,16 +63,15 @@ fn asks(fixture: &Fixture) -> (u64, u64) {
 }
 
 #[test]
-fn a_stopped_run_wants_twice_its_cap_and_leaves_the_estimate_alone() {
+fn a_stopped_run_wants_twice_its_cap_and_leaves_the_usual_time_alone() {
     let fixture = Fixture::new();
     fixture
         .history()
         .record_whole(whole(0, GIB, GIB), Some(4))
         .unwrap();
-    let before = fixture.history().estimate();
     fixture.history().record_stop(4 * GIB).unwrap();
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
-    assert_eq!(fixture.history().estimate(), before);
+    assert_eq!(fixture.history().usual_ms(), Some(5));
     // A later stop at a smaller cap, such as on a busy machine, teaches nothing new.
     fixture.history().record_stop(2 * GIB).unwrap();
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));

@@ -43,7 +43,7 @@ fn add_selection(
 
 pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Failure> {
     let mut paths = vec![loaded.root.clone()];
-    let name = job.part.as_ref().unwrap_or(&job.target);
+    let name = job.leaf();
     let run = loaded.config.runs.get(name).ok_or_else(|| {
         Diagnostic::error(&code::CANNOT_START, format!("unknown job target `{name}`"))
     })?;

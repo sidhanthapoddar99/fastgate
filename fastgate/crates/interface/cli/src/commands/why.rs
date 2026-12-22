@@ -306,23 +306,19 @@ fn describe_ignored(text: &mut String, detail: &serde_json::Value) {
             );
         }
     }
-    if let Some(count) = detail["removed"].as_u64() {
-        let files = if count == 1 { "file" } else { "files" };
-        let qualifier = if detail["partial"] == true {
-            "at least "
-        } else {
-            ""
-        };
-        let _ = writeln!(text, "    {qualifier}{count} ignored {files} removed");
-    }
-    if let Some(count) = detail["protected"].as_u64() {
-        let files = if count == 1 { "file" } else { "files" };
-        let qualifier = if detail["partial"] == true {
-            "at least "
-        } else {
-            ""
-        };
-        let _ = writeln!(text, "    {qualifier}{count} protected {files} changed");
+    let at_least = if detail["partial"] == true {
+        "at least "
+    } else {
+        ""
+    };
+    for (key, kind, change) in [
+        ("removed", "ignored", "removed"),
+        ("protected", "protected", "changed"),
+    ] {
+        if let Some(count) = detail[key].as_u64() {
+            let files = if count == 1 { "file" } else { "files" };
+            let _ = writeln!(text, "    {at_least}{count} {kind} {files} {change}");
+        }
     }
     if detail["partial"] == true {
         text.push_str("    Some or all differing paths are unavailable or omitted.\n");

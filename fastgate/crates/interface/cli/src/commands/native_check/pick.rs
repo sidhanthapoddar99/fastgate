@@ -255,12 +255,14 @@ fn picks<const N: usize>(
     }))
 }
 
+/// Every automatic unit of the rung, each on its whole scope. [`require_automatic`] says first
+/// whether there is one.
 pub(in crate::commands) fn full(
     kind: Kind,
     loaded: &Loaded,
     files: &[String],
     tracked: &[String],
-) -> Result<Pick, Failure> {
+) -> Pick {
     let (native, commands): (Vec<&String>, Vec<&String>) = loaded
         .config
         .model
@@ -272,17 +274,7 @@ pub(in crate::commands) fn full(
         })
         .map(|(name, _)| name)
         .partition(|name| loaded.config.checks.contains_key(*name));
-    let units: Vec<_> = native
-        .into_iter()
-        .map(|name| UnitPick::new(name.clone(), true))
-        .collect();
-    if units.is_empty() && commands.is_empty() && !coverage::has_lender(kind, loaded) {
-        return Err(failure(format!(
-            "the config declares no {} unit for the gate",
-            kind.label()
-        )));
-    }
-    Ok(Pick {
+    Pick {
         kind,
         base: String::new(),
         paths: BTreeSet::new(),
@@ -290,7 +282,10 @@ pub(in crate::commands) fn full(
         tracked: tracked.to_vec(),
         configuration: watched_configs(loaded),
         outside: Vec::new(),
-        units,
+        units: native
+            .into_iter()
+            .map(|name| UnitPick::new(name.clone(), true))
+            .collect(),
         commands: commands.into_iter().cloned().collect(),
         changed_configs: BTreeMap::new(),
         gate_sources: Vec::new(),
@@ -298,7 +293,7 @@ pub(in crate::commands) fn full(
         checkers: Default::default(),
         whole: true,
     }
-    .project_inventory(loaded))
+    .project_inventory(loaded)
 }
 
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
@@ -318,12 +313,10 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
     }
 }
 
-/// The outcome of a rung that the config names no unit for: nothing was checked, which is said and
-/// is no pass. Units that only run by name are a mistake in the config, and stay a fault.
-/// The gate rung's answer when the config has no unit for it, or `None` when it has one or when a
-/// unit on another rung lends it coverage. A rung that `[gate] without` names checked nothing on
-/// purpose. Any other rung that checked nothing could not run, because a gate that passes with it
-/// would read as green for code no tool looked at.
+/// The gate rung's answer when the config has no unit for it, or `None` when it has one, also one
+/// that only runs by name, or when a unit on another rung lends it coverage. A rung that
+/// `[gate] without` names checked nothing on purpose. Any other rung that checked nothing could not
+/// run, because a gate that passes with it would read as green for code no tool looked at.
 pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
     let mut targets = loaded.config.model.targets.values();
     if targets.any(|target| kind.rungs().contains(&target.rung)) {

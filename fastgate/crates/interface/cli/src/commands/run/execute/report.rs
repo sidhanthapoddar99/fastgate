@@ -21,7 +21,7 @@ impl Plan<'_> {
         let work = &self.work;
         let loaded = work.loaded;
         let (run_dir, coordinator_dir) =
-            report_directory(self.home, work.project, &ready.id, self.role.job())?;
+            report_directory(self.home, work.project, &ready.id, self.role.assigned())?;
         let mut diags = self.warnings(ready.tracked.as_deref())?;
         let mut scratch_warnings = Vec::new();
         let results = match (ready.nothing, ready.machine.as_ref()) {
@@ -82,6 +82,7 @@ impl Plan<'_> {
         let work = &self.work;
         let scratch = Scratch::start(self.home.root(), run_id, scratch_warnings)?;
         machine.register_scratch(scratch.path())?;
+        let (job, task) = self.role.assigned().unzip();
         let run = Started {
             work: machine::Work {
                 run_id,
@@ -92,7 +93,8 @@ impl Plan<'_> {
             invocation_folder,
             scratch: &scratch,
             machine,
-            job: self.role.job(),
+            job,
+            task,
             databases: self.role.plan().and_then(|plan| plan.databases()),
             args: self.args,
             // A read audit has every tool run its tests, so none answers from its own cache.
@@ -133,7 +135,6 @@ impl Plan<'_> {
     ) -> Outcome {
         let work = &self.work;
         let loaded = work.loaded;
-        let job = self.role.job();
         self.append_results(&mut diags, &report, &verdicts);
         let set_overrides = loaded.options.set_args();
         let shown = Shown {
@@ -158,7 +159,12 @@ impl Plan<'_> {
             .diagnostics(diags)
             .exit(worst(&report));
         let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
-        let outcome = worker_evidence(outcome, job, &report, verdicts.deferred, stale_shared);
+        let outcome = worker_evidence(
+            outcome,
+            self.role.assigned(),
+            &report,
+            (verdicts.deferred, stale_shared),
+        );
         with_timings(
             self.ctx,
             self.home,

@@ -6,7 +6,7 @@
 //! may have stored its pass during the wait.
 
 use super::{Ctx, Failure, Home, Outcome, Queue, Work, fault, keep_timings};
-use crate::commands::run::{max_output, reuse, run_dir, timing_row, worst};
+use crate::commands::run::{Stands, max_output, reuse, run_dir, timing_row, worst};
 use crate::frame::events::seen::{Ended, Seen};
 use crate::runview::Picked;
 use crate::runview::output::{self, Shown};
@@ -14,7 +14,6 @@ use crate::runview::record::Pending;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity};
-use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::session::{self, Report, TargetReport};
 use fastgate_run::verdict_cache::{Answered, Notes};
 use fastgate_store::Area;
@@ -52,19 +51,21 @@ impl Work<'_> {
                 verdicts.sample(drawn);
             }
             let names = self.picked.targets.iter();
+            let leaves = names.map(|name| (name.clone(), Vec::new()));
             // There is no lease yet, and no key holds what one grants.
-            let mut asked = self.asked(names, &[], (planned, languages), &verdicts);
-            asked.retain(|(name, _)| !verdicts.only_keeps(name));
-            for (_, env) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
-                // The lease gives the run a folder of its own, which no key holds.
-                env.remove("TMPDIR");
-            }
+            let lease = (&[][..], Stands::Outside);
+            let mut asked = self.asked(leaves, lease, (planned, languages), &verdicts);
+            asked.retain(|(name, ..)| !verdicts.only_keeps(name));
             // A partial answer cannot hand off stepped targets. When a
             // part or a mandatory fresh run already guarantees a partial
             // answer, let the coordinator decide those consumers together.
             if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, _)| planned.runs[name].needs.is_empty());
+                asked.retain(|(name, ..)| planned.runs[name].needs.is_empty());
             }
+            let asked: Vec<_> = asked
+                .into_iter()
+                .map(|(name, env, _)| (name, env))
+                .collect();
             if asked.is_empty() {
                 return Answered::default();
             }

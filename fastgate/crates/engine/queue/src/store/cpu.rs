@@ -15,7 +15,7 @@ use super::{Admission, Store, io};
 use crate::clock::boot_ms;
 use crate::machine;
 use fastgate_base::kernel_files::CpuTicks;
-use fastgate_schedule::schedule::Live;
+use fastgate_schedule::schedule::{Live, cpu_shares, machine_charge};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -72,7 +72,7 @@ impl Ring {
     fn take_early(&mut self, boot_ms: u64, leases: &[Live]) -> Vec<Reading> {
         let youngest = leases
             .iter()
-            .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
+            .filter(|l| machine_charge(&l.lease.ticket, leases) && l.can_share_cpu(0))
             .map(Live::had_ms)
             .min();
         let age = |r: &Reading| boot_ms.saturating_sub(r.boot_ms);
@@ -435,7 +435,7 @@ fn measure_from(
         // not cut the grant for the run's whole life. The time since this command began mostly shows
         // that nothing else works, and the run starts at once. Otherwise measure a short window. A
         // quiet machine, or a ring with a reading to measure from, is admitted at once.
-        let alone = top_level_grants(leases) == 0.0;
+        let alone = cpu_shares(leases, None).granted == 0.0;
         ring.readings.retain(|r| is_base(r, now.boot_ms, running));
         keep(ring, now.clone());
         if alone && let Some(outside) = start.and_then(|s| idle::quiet(s, &now, running, start)) {
@@ -477,7 +477,7 @@ fn measure_with(
                 // floor so sustained saturation still blocks admission.
                 let (fallback, _) =
                     fallback_busy(now.ticks.cpus, load1, None, leases, unmeasured_cap);
-                let measured_outside = (measured - top_level_grants(leases)).max(0.0);
+                let measured_outside = (measured - cpu_shares(leases, None).granted).max(0.0);
                 for l in leases.iter_mut() {
                     l.cpu_threads = None;
                 }
@@ -520,9 +520,9 @@ fn guess_would_lower(
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent
-/// burst diluted by preceding idle seconds, subtracting only the lease share the scheduler
-/// actually accounts for (including its allowance for starting leases) so an older asleep lease
-/// cannot hide outside load.
+/// burst diluted by preceding idle seconds: what runs now is the least that is busy. Only the
+/// allowance that the plan adds for starting leases is taken off, so an older asleep lease cannot
+/// hide outside load and a busy one is charged for what it uses now.
 fn guard_long_window(
     measured_host: f64,
     window: Option<u64>,
@@ -538,40 +538,15 @@ fn guard_long_window(
     }
     let cpus = f64::from(cpus);
     let instant = f64::from(n.saturating_sub(1)).clamp(0.0, cpus);
-    let mut accounted = 0.0;
-    let mut attributed = 0.0;
-    for l in leases.iter().filter(|l| l.lease.ticket.parent.is_none()) {
-        let width = f64::from(l.charged_threads());
-        match l.cpu_threads {
-            Some(used) => {
-                attributed += used;
-                accounted += if l.can_share_cpu(elapsed) {
-                    used
-                } else {
-                    width.max(used)
-                };
-            }
-            None if l.can_share_cpu(elapsed) => {
-                attributed += width;
-                accounted += width;
-            }
-            None => {
-                accounted += width;
-            }
-        }
-    }
-    let outside_now = (instant - accounted).max(0.0);
-    if outside_now <= 0.0 {
-        return measured_host;
-    }
-    measured_host.max((attributed + outside_now).min(cpus))
+    // The plan adds what its young runs may still use to the busy threads it is given.
+    measured_host.max(instant - cpu_shares(leases, window).starting)
 }
 
 /// Conservative load estimate when no counter delta in `[MIN_MS..=KEEP_MS]` is available.
-/// When live runnable-thread telemetry exists (`Some(n)`), uses `max(n - 1, load1)` minus
-/// top-level fastgate grants. When telemetry is unavailable (`None`, e.g. Windows), distinguishes
-/// unavailability from saturation by allowing a bounded initial grant respecting grants and
-/// reserve, while still honouring `load1` if present.
+/// When live runnable-thread telemetry exists (`Some(n)`), uses `max(n - 1, load1)` minus the
+/// threads that fastgate's runs were granted. When telemetry is unavailable (`None`, e.g. Windows),
+/// distinguishes unavailability from saturation by allowing a bounded initial grant respecting
+/// grants and reserve, while still honouring `load1` if present.
 fn fallback_busy(
     cpus: u32,
     load1: f64,
@@ -580,7 +555,7 @@ fn fallback_busy(
     unmeasured_cap: Option<(u32, u32)>,
 ) -> (f64, Option<u64>) {
     let cpus = f64::from(cpus);
-    let granted = top_level_grants(leases);
+    let granted = cpu_shares(leases, None).granted;
     if let Some(n) = running {
         let instant = f64::from(n.saturating_sub(1));
         let load = if load1.is_finite() && load1 >= 0.0 {
@@ -601,14 +576,6 @@ fn fallback_busy(
         f64::from(reserve.saturating_add(budget.saturating_sub(initial)))
     });
     (load_outside.max(bounded_outside).min(cpus), None)
-}
-
-fn top_level_grants(leases: &[Live]) -> f64 {
-    leases
-        .iter()
-        .filter(|l| l.lease.ticket.parent.is_none())
-        .map(|l| f64::from(l.charged_threads()))
-        .sum()
 }
 
 /// Adds `now` to the ring when the ring is empty or the newest reading is old enough, and drops

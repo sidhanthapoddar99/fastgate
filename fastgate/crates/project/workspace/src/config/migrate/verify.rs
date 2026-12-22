@@ -50,7 +50,7 @@ pub(super) fn verify_migration(
 
 /// Every check in order, or why the first one failed.
 fn prove(old_doc: &Doc<'_>, old_text: &str, new_text: &str, is_global: bool) -> Result<(), String> {
-    verify_equivalence(old_text, new_text, is_global)?;
+    verify_equivalence(old_text, new_text, is_global, true)?;
     let (new_bom, new_body) = strip_bom(new_text);
     if strip_bom(old_text).0 != new_bom {
         return Err("the UTF-8 BOM changed during migration".into());
@@ -60,9 +60,21 @@ fn prove(old_doc: &Doc<'_>, old_text: &str, new_text: &str, is_global: bool) -> 
     verify_comment_tables(old_doc, new_body, is_global)
 }
 
-fn verify_equivalence(old_text: &str, new_text: &str, is_global: bool) -> Result<(), String> {
+/// Whether one changed key left every setting and every comment of a global file. Its other old
+/// keys may still stand.
+pub(super) fn verify_one_key(old_body: &str, new_body: &str) -> Result<(), String> {
+    verify_equivalence(old_body, new_body, true, false)?;
+    verify_comments(old_body, new_body)
+}
+
+fn verify_equivalence(
+    old_text: &str,
+    new_text: &str,
+    is_global: bool,
+    forbid_warnings: bool,
+) -> Result<(), String> {
     let old = parse_and_normalize(old_text, is_global, false)?;
-    let new = parse_and_normalize(new_text, is_global, true)?;
+    let new = parse_and_normalize(new_text, is_global, forbid_warnings)?;
     if without_empty_tables(old.to_json()) != without_empty_tables(new.to_json()) {
         return Err("migrated text produced different effective settings".into());
     }

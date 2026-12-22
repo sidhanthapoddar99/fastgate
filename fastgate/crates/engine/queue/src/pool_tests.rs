@@ -89,12 +89,9 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
             io::ErrorKind::TimedOut
         );
     });
-    let history = store
-        .estimate("project", "target", Class::Suite)
-        .expect("read saved samples")
-        .expect("history");
-    assert_eq!(history.runs, 4);
-    assert_eq!(history.memory, 7 << 20, "4 MiB peak plus 3 MiB spread");
+    let mut saved = store.recorded_peaks("project", "target", Class::Suite);
+    saved.sort_unstable();
+    assert_eq!(saved, [1, 2, 3, 4].map(|mib| mib << 20));
 }
 
 #[test]

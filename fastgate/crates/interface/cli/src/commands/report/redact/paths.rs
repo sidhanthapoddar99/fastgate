@@ -45,7 +45,7 @@ pub(super) fn folders(
             "/"
         };
         let (out, n) = within(&text, &format!("{bare}{separator}"), inside);
-        let (out, m) = super::replace_bounded(&out, bare, itself, path_edge, path_edge);
+        let (out, m) = super::replace_bounded(&out, bare, itself, false, path_edge);
         (text, count) = (out, count + n + m);
     }
     (text, count)

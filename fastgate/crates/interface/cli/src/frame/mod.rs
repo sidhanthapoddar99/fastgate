@@ -76,7 +76,7 @@ pub(crate) fn worker_args_for(
     let handed = PlanFile::write(lease, plan, own_output::files())?;
     let channel = live.map(serde_json::to_string).transpose()?;
     let (role, target) = match plan {
-        WorkerPlan::Target(job) => (
+        WorkerPlan::Target { job, .. } => (
             fastgate_base::trace::ProcessRole::Worker,
             Some(job.target.clone()),
         ),

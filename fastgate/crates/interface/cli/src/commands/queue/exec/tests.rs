@@ -30,7 +30,6 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
                 ask: Ask::resources(1, 1 << 20),
                 cap: Default::default(),
                 expected_ms: None,
-                memory_estimate: None,
                 pace: None,
                 checkout_cap: Default::default(),
             },

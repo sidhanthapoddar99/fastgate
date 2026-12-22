@@ -7,7 +7,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
     Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
-    for_rung_with_inputs_and_configs, select_checks, with_unseen,
+    for_rung_with_inputs_and_configs, with_unseen,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +52,7 @@ pub(super) fn selected<'a>(
     if unsure.is_some() {
         return select(None);
     }
-    let plan = select_checks(compiled, changes)?;
+    let plan = fastgate_workspace::select::select(compiled, changes)?;
     if changes.paths.len() == 1
         && changes.outside.is_empty()
         && let Ok(picks) = select(Some(&plan))
@@ -69,28 +69,17 @@ pub(super) fn selected<'a>(
 fn includes_all_units(kind: Kind, loaded: &Loaded, picks: &[UnitPick]) -> bool {
     // Cargo can add consumers. Its unavailable-graph reason can only widen
     // Clippy, whose scope is already full, so all units here means the same work.
-    let count = loaded
+    let native = loaded
         .compiled
         .model()
         .targets
-        .values()
-        .filter(|target| {
-            kind.rungs().contains(&target.rung) && target.selection != SelectionKind::OptIn
-        })
-        .count();
-    picks.len()
-        == count
-            - loaded
-                .compiled
-                .model()
-                .targets
-                .iter()
-                .filter(|(name, target)| {
-                    kind.rungs().contains(&target.rung)
-                        && target.selection != SelectionKind::OptIn
-                        && !loaded.config.checks.contains_key(*name)
-                })
-                .count()
+        .iter()
+        .filter(|(name, target)| {
+            kind.rungs().contains(&target.rung)
+                && target.selection != SelectionKind::OptIn
+                && loaded.config.checks.contains_key(*name)
+        });
+    picks.len() == native.count()
 }
 
 fn select_rungs(
@@ -185,10 +174,7 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
     let full = kind.whole_unit()
         || tool == fastgate_workspace::check::Tool::Clippy
         || unit.reasons.iter().any(|r| match r.why {
-            Why::Unowned
-            | Why::OutsideRoot
-            | Why::NoTargetReached { .. }
-            | Why::FullRun
+            Why::FullRun
             | Why::UnverifiedInput
             | Why::Unseen { .. }
             | Why::TrackedLinkChanged

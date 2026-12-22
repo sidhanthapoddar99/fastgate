@@ -85,13 +85,6 @@ impl Queue {
         if let Some(own) = crate::machine::cgroup::own_in_tree()? {
             self.attach_child_budget_at(&own)?;
         }
-        if worker {
-            let mut lease = self.enclosing()?;
-            if let Some(lease) = &mut lease {
-                lease.verify_worker()?;
-            }
-            return Ok(lease);
-        }
         if let Some(lease) = &enclosing {
             let ticket = &lease.record().ticket;
             let registration = ticket.registration();

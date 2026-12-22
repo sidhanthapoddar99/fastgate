@@ -4,10 +4,11 @@
 //! `--reads-audit` makes the run a read audit for `fastgate check --reads`: it reuses nothing,
 //! keeps nothing, and leaves what it found in the folder it names.
 
-use super::{Checkout, Folder, Home, ProjectId, Started};
+use super::{Folder, Home, Started};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
-use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
+use fastgate_lang_rust::cargo::scoped_runs;
+use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
     language::Languages,
     verdict_cache::{self, Always, Mark},
@@ -88,13 +89,19 @@ pub(super) fn asked(m: &ArgMatches, config: &Config) -> bool {
     looks_only(m) || !reuses_nothing(m, config)
 }
 
-/// Where the run looks for passes and records its results.
-pub(super) struct At<'a> {
-    pub(super) home: &'a Home,
-    pub(super) project: &'a ProjectId,
-    pub(super) run_id: &'a str,
-    pub(super) dir: &'a Folder,
-    pub(super) checkout: &'a Checkout,
+/// Where a process that keys a pass stands. A lease gives its run a temporary folder of its own,
+/// which no key holds, so a process outside the lease leaves its caller's folder out too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Inside,
+    Outside,
+}
+
+impl Stands {
+    /// Whether a key that is made here leaves out the variable `name`, which the process has.
+    pub(crate) fn hides(self, name: &str) -> bool {
+        OWN_TMPDIR && self == Self::Outside && name == "TMPDIR"
+    }
 }
 
 /// A stored pass is keyed by the Cargo plan of the whole selection. The starter, coordinator
@@ -103,38 +110,45 @@ pub(super) struct Keyed<'a> {
     pub(super) planned: Cow<'a, Loaded>,
     pub(super) scoped: BTreeMap<String, Run>,
     languages: &'a Languages<'a>,
-    at: At<'a>,
+    work: &'a super::machine::Work<'a>,
+    home: &'a Home,
+    dir: &'a Folder,
 }
 
-impl<'a> Keyed<'a> {
-    pub(super) fn new(
-        loaded: &'a Loaded,
+impl super::machine::Work<'_> {
+    /// Where the run finds its passes, by the Cargo plan of `selection`, and records its results,
+    /// in `dir`.
+    pub(super) fn keyed<'a>(
+        &'a self,
+        (home, dir): (&'a Home, &'a Folder),
         selection: &[String],
-        scopes: &Scopes,
         languages: &'a Languages<'a>,
-        at: At<'a>,
-    ) -> Self {
-        let planned = fastgate_lang_rust::builds::group::loaded_for_run(loaded, selection);
-        let scoped = scoped_runs(&planned.config.runs, scopes);
-        Self {
+    ) -> Keyed<'a> {
+        let planned = fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, selection);
+        let scoped = scoped_runs(&planned.config.runs, &self.picked.rust_scopes);
+        Keyed {
             planned,
             scoped,
             languages,
-            at,
+            work: self,
+            home,
+            dir,
         }
     }
+}
 
+impl<'a> Keyed<'a> {
     pub(super) fn verdicts<'v>(&'v self, args: &'v ArgMatches) -> Option<verdict_cache::Run<'v>> {
         let scope = verdict_cache::Scope {
             loaded: &self.planned,
             scoped: &self.scoped,
-            home: self.at.home,
-            project: self.at.project,
-            run_id: self.at.run_id,
-            dir: self.at.dir,
+            home: self.home,
+            project: self.work.project,
+            run_id: self.work.run_id,
+            dir: self.dir,
             languages: self.languages,
             shadow: shadow(args),
-            repo: self.at.checkout.repo().ok()?.clone(),
+            repo: self.work.checkout.repo().ok()?.clone(),
         };
         let reload = Box::new(move || {
             crate::commands::load_args::load_options(args)
@@ -195,7 +209,7 @@ impl<'a> Keyed<'a> {
             let root = self.planned.root.as_path();
             super::machine::again::failed(
                 &unknown,
-                &run.machine.lease().env(),
+                (&run.machine.lease().env(), Stands::Inside),
                 (root, &self.planned.config, self.languages),
                 (verdicts, since.unwrap_or(run.work.started)),
             );

@@ -8,7 +8,7 @@ use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_queue::{Lease, Store};
-use fastgate_resources::{Entry, Journal, cleanup::Engine};
+use fastgate_resources::{Entry, Journal};
 use fastgate_run::session::ResourceFault;
 use fastgate_schedule::model::Registration;
 use fastgate_store::Home;
@@ -63,7 +63,8 @@ struct Row {
     name: String,
     memory: u64,
     state: &'static str,
-    container: Option<String>,
+    /// Always `null`: a resource's own commands say what it runs, and may start no container.
+    container: (),
 }
 
 /// A service that another fastgate home of this account left. Only that home can end it.
@@ -103,7 +104,6 @@ pub(super) struct Report {
     rows: Vec<Row>,
     elsewhere: Vec<Elsewhere>,
     errors: Vec<Diagnostic>,
-    engine: std::cell::OnceCell<Result<Engine, String>>,
 }
 
 fn root(home: &Home) -> Result<&str, Failure> {
@@ -249,13 +249,13 @@ impl Report {
             self.errors.push(fault(why));
             return Ok(());
         }
-        for mut entry in entries {
+        for entry in entries {
             if gc && !self.available(root, retired, &entry) {
                 continue;
             }
             let state = if gc {
                 check()?;
-                match self.retire(root, &mut entry, retired) {
+                match self.retire(root, &entry, retired) {
                     Ok(()) => {
                         self.returned = true;
                         "retired"
@@ -282,7 +282,7 @@ impl Report {
                 }
             } else if entry.stop.as_ref().is_some_and(|s| s.retried) {
                 "retained"
-            } else if entry.instance.is_some() || entry.stop.is_some() {
+            } else if entry.stop.is_some() {
                 "registered"
             } else {
                 "creating"
@@ -292,7 +292,7 @@ impl Report {
                 name: entry.name,
                 memory: entry.memory,
                 state,
-                container: entry.instance.map(|i| i.id),
+                container: (),
             });
         }
         Ok(())
@@ -322,41 +322,32 @@ impl Report {
     fn retire(
         &self,
         root: &str,
-        entry: &mut Entry,
+        entry: &Entry,
         retired: &Retired<'_>,
     ) -> Result<(), ResourceFault> {
-        if entry.stop.is_some() {
-            return helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
-                fastgate_run::session::recover_resource(
-                    std::path::Path::new(root),
-                    entry,
-                    retired,
-                    self.automatic,
-                    capture,
-                    |key| {
-                        let store = retired.store.clone();
-                        let owner = retired.registration.clone();
-                        let funding = funding.clone();
-                        std::sync::Arc::new(move |_, deadline, allow| {
-                            store.authorize_service_stop(
-                                &owner,
-                                &key,
-                                funding.as_ref(),
-                                deadline,
-                                allow,
-                            )
-                        })
-                    },
-                )
-            });
-        }
-        let engine = self
-            .engine
-            .get_or_init(Engine::connect)
-            .as_ref()
-            .map_err(Clone::clone)?;
-        engine.retire(entry, retired)?;
-        Ok(retired.change(Some(&entry.encode()?), None)?)
+        helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
+            fastgate_run::session::recover_resource(
+                std::path::Path::new(root),
+                entry,
+                retired,
+                self.automatic,
+                capture,
+                |key| {
+                    let store = retired.store.clone();
+                    let owner = retired.registration.clone();
+                    let funding = funding.clone();
+                    std::sync::Arc::new(move |_, deadline, allow| {
+                        store.authorize_service_stop(
+                            &owner,
+                            &key,
+                            funding.as_ref(),
+                            deadline,
+                            allow,
+                        )
+                    })
+                },
+            )
+        })
     }
 
     pub(super) fn checked(self) -> Result<(), Failure> {
@@ -370,10 +361,9 @@ impl Report {
     pub(super) fn outcome(self, gc: bool) -> Outcome {
         let mut text = String::new();
         for row in &self.rows {
-            let id = row.container.as_deref().unwrap_or("pending");
             let _ = writeln!(
                 text,
-                "{}  {}  {}  {}  {id}",
+                "{}  {}  {}  {}  pending",
                 row.run,
                 row.name,
                 row.state,
@@ -452,6 +442,24 @@ fn matching_stops(errors: Vec<Diagnostic>) -> Result<(), ResourceFault> {
         first.notes.extend(next.notes);
     }
     Err(first.into())
+}
+
+/// The store holds no such receipt, so a try to return the charge would fail with other words.
+#[test]
+fn a_receipt_that_names_no_release_is_an_error_and_keeps_its_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    let retired = Retired {
+        store: &Store::at(&dir.path().join("queue")).unwrap(),
+        registration: &Registration {
+            run: fastgate_base::RunId::new("run").unwrap(),
+            seq: 7,
+            ledger_root: None,
+        },
+    };
+    let entry = fastgate_resources::Owner::new("home", "command/1", "run", 7).intent("mail", 1);
+    let kept = Report::default().retire("home", &entry, &retired);
+    let error = kept.unwrap_err().error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.cause, "missing stop receipt");
 }
 
 #[test]

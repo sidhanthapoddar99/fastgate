@@ -11,7 +11,7 @@ mod remove;
 
 #[cfg(feature = "test-fixtures")]
 pub(crate) use find::list_with_label;
-pub(crate) use find::{Found, inspect, list};
+pub(crate) use find::{Found, inspect, inspect_all, list};
 pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
 #[cfg(feature = "test-fixtures")]
 pub(crate) use remove::remove_fixture;

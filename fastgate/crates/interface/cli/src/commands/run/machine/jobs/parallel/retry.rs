@@ -2,6 +2,9 @@
 //! Retry once in clean staging. A failed command is never retried.
 
 use super::{Batch, Driver, Failure, State, TargetJob, fault, launch::Watch, prepare};
+use crate::commands::run::Stands;
+use crate::commands::run::machine::again;
+use crate::frame::worker::{Look, SharedSteps, Starts};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
@@ -12,7 +15,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-pub(super) type Done = Result<(prepare::Completed, Revisions), Failure>;
+pub(super) type Done = Result<(prepare::Completed, After), Failure>;
+
+/// What the look after the shared steps found of the leaves that need them. It is empty when there
+/// was no such look, or it proves nothing.
+#[derive(Default)]
+pub(super) struct After {
+    pub(super) revisions: Revisions,
+    pub(super) starts: Starts,
+}
 
 pub(super) struct Check {
     before: Revisions,
@@ -28,22 +39,18 @@ impl Driver<'_, '_> {
             if batch.graph.state(id) != Some(State::Ready) || !prepare::needs_steps(config, id) {
                 continue;
             }
-            let name = id.run_name();
-            let above = id
-                .names()
-                .1
-                .map(|_| config.runs[id.names().0].needs.clone());
-            parents.insert(name.to_owned(), above.unwrap_or_default());
-            if let Some(row) = batch.baseline.remove(name) {
-                before.insert(name.to_owned(), row);
+            let (name, above) = again::leaf(config, id);
+            if let Some(row) = batch.baseline.remove(&name) {
+                before.insert(name.clone(), row);
             }
+            parents.insert(name, above);
         }
         Check { before, parents }
     }
 
-    fn after_steps(&self, check: &Check, dir: &Claimed) -> Revisions {
+    fn after_steps(&self, check: &Check, dir: &Claimed) -> After {
         let Some(args) = self.work.reuse else {
-            return Revisions::new();
+            return After::default();
         };
         self.work.deciding(
             self.home,
@@ -52,45 +59,44 @@ impl Driver<'_, '_> {
             Some(self.lease),
             |verdicts, config, languages| {
                 let Some(mut verdicts) = verdicts else {
-                    return Revisions::new();
+                    return After::default();
                 };
-                let asked = self.work.asked(
-                    check.parents.keys(),
-                    &self.lease.env(),
-                    (config, languages),
-                    &verdicts,
-                );
-                let jobs = asked
-                    .into_iter()
-                    .map(|(name, env)| {
-                        let above = check.parents[&name].clone();
-                        (name, env, above)
-                    })
-                    .collect();
+                let leaves = check.parents.clone().into_iter();
+                let lease = (&self.lease.env()[..], Stands::Inside);
+                let place = (config, languages);
+                let asked = self.work.asked(leaves, lease, place, &verdicts);
                 verdicts.capture_preparation();
-                verdicts.part_snapshots(jobs);
-                verdicts.take_preparation()
+                let look = Look::begins();
+                verdicts.part_snapshots(asked);
+                let revisions = verdicts.take_preparation();
+                // A leaf that the look refused a pass has a revision too, which its worker checks.
+                let known = revisions.iter().filter_map(|(name, row)| {
+                    let row = row.as_ref().ok()?;
+                    Some((name.clone(), row.snapshot.clone()))
+                });
+                let starts = look.starts(known.collect(), &mut verdicts);
+                After { revisions, starts }
             },
         )
     }
 
     pub(super) fn checked_steps(
         &self,
-        mut job: TargetJob,
+        (mut job, mut steps): (TargetJob, SharedSteps),
         watch: &Watch<'_>,
         dir: &Claimed,
         mut check: Check,
     ) -> Done {
-        let mut first = self.run_steps(&job, watch)?;
+        let mut first = self.run_steps(&job, &steps, watch)?;
         if first.0.failed.is_some()
             || check.parents.is_empty()
             || self.work.reuse.is_none()
             || self.work.filter.is_some()
         {
-            return Ok((first, Revisions::new()));
+            return Ok((first, After::default()));
         }
         let after = self.after_steps(&check, dir);
-        let Some(note) = self.difference(&check.before, &after, &job, false) else {
+        let Some(note) = self.difference(&check.before, &after.revisions, &steps, false) else {
             return Ok((first, after));
         };
         if let Some(why) = watch.unretired.take() {
@@ -101,34 +107,35 @@ impl Driver<'_, '_> {
             || self.stop_for(&job.run)
         {
             first.0.seal.change = Some(note);
-            return Ok((first, Revisions::new()));
+            return Ok((first, After::default()));
         }
-        check.before = after;
-        renew(&mut job, &mut first.1, dir.path())?;
-        let (mut prepared, reports, said) = self.run_steps(&job, watch)?;
+        check.before = after.revisions;
+        job.run = RunId::generate();
+        renew(&mut steps, &mut first.1, dir.path())?;
+        let (mut prepared, reports, said) = self.run_steps(&job, &steps, watch)?;
         first.1.extend(reports);
         first.2.rows.extend(said.rows);
         first.2.text.push_str(&said.text);
-        let mut final_rows = Revisions::new();
+        let mut last = After::default();
         if prepared.failed.is_none() {
-            final_rows = self.after_steps(&check, dir);
+            last = self.after_steps(&check, dir);
             prepared.seal.change = Some(
-                self.difference(&check.before, &final_rows, &job, true)
+                self.difference(&check.before, &last.revisions, &steps, true)
                     .unwrap_or(note),
             );
         }
-        Ok(((prepared, first.1, first.2), final_rows))
+        Ok(((prepared, first.1, first.2), last))
     }
 
     fn difference(
         &self,
         before: &Revisions,
         after: &Revisions,
-        job: &TargetJob,
+        steps: &SharedSteps,
         retry: bool,
     ) -> Option<PreparationChange> {
         use PreparationOutcome::*;
-        let step = job.steps.as_ref()?.recipe.first()?;
+        let step = steps.recipe.first()?;
         let lacking = preparation::lacking(before, after);
         if lacking.is_empty() && before == after {
             return None;
@@ -170,19 +177,14 @@ impl Driver<'_, '_> {
 
 /// Keep both transcripts. Both staging directories retire with the capture.
 fn renew(
-    job: &mut TargetJob,
+    steps: &mut SharedSteps,
     reports: &mut [serde_json::Value],
     dir: &Path,
 ) -> Result<(), Failure> {
-    let steps = job
-        .steps
-        .as_mut()
-        .ok_or_else(|| fault("no shared recipe"))?;
     let failed = |e| fault(format!("could not prepare a clean retry: {e}"));
     let fresh = steps.staging.with_file_name("stage-retry");
     std::fs::create_dir(&fresh).map_err(failed)?;
     steps.staging = fresh;
-    job.run = RunId::generate();
     for report in reports {
         let path = Path::new(
             report["log"]

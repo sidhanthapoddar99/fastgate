@@ -12,7 +12,7 @@ pub struct Owner {
     pub seq: u64,
 }
 
-pub(crate) fn tag(input: &[u8]) -> String {
+fn tag(input: &[u8]) -> String {
     fastgate_base::hex::encode(Sha256::digest(input))
 }
 
@@ -31,10 +31,9 @@ impl Owner {
             owner: self.clone(),
             token: RunId::generate(),
             issued_ms: fastgate_base::time::now_ms(),
-            rejected: false,
             name: name.into(),
             memory,
-            instance: None,
+            instance: (),
             stop: None,
             pin: None,
             kept: None,
@@ -48,13 +47,10 @@ pub struct Entry {
     pub owner: Owner,
     pub token: RunId,
     issued_ms: u64,
-    // Only the caller that observed a normal rejection can use it after
-    // confirming absence. A recovered intent still needs the full window.
-    #[serde(skip)]
-    pub(crate) rejected: bool,
     pub name: String,
     pub memory: u64,
-    pub instance: Option<Instance>,
+    /// Always `null`. A receipt keeps the key, because it counts only with its exact text.
+    instance: (),
     /// Identity of the private folder and digest of the original stop plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Stop>,
@@ -168,51 +164,12 @@ pub enum Phase {
     Stopped,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Instance {
-    pub id: String,
-    pub volumes: Vec<String>,
-}
-
-pub(crate) fn valid_id(s: &str) -> bool {
+fn valid_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 impl Entry {
-    pub(crate) const CREATE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
-
-    // A disconnected client can leave a create in the daemon. Allow the request
-    // window and one more for that daemon to finish before trusting an empty list.
-    pub(crate) fn pending(&self) -> bool {
-        let age = fastgate_base::time::now_ms().saturating_sub(self.issued_ms);
-        !self.rejected
-            && self.instance.is_none()
-            && u128::from(age) < 2 * Self::CREATE_LIMIT.as_millis()
-    }
-
     pub const PREFIX: &'static str = "container/1/";
-
-    pub fn labels(&self) -> [(&'static str, String); 3] {
-        [
-            ("fastgate.home", self.owner.home.clone()),
-            (
-                "fastgate.lease",
-                format!("{}-{}", self.owner.run, self.owner.seq),
-            ),
-            ("fastgate.resource", self.token.to_string()),
-        ]
-    }
-
-    pub fn bind(&self, instance: Instance) -> Result<Self, String> {
-        if !valid_id(&instance.id) || !instance.volumes.iter().all(|v| valid_id(v)) {
-            return Err("invalid container ID or anonymous volume name".into());
-        }
-        Ok(Self {
-            instance: Some(instance),
-            ..self.clone()
-        })
-    }
 
     pub fn change_receipt(
         old: Option<&str>,
@@ -241,7 +198,7 @@ impl Entry {
         let data = serde_json::to_string(self).map_err(|_| "cannot record resource intent")?;
         let prefix = match &self.pin {
             None => format!("{}{}/", Self::PREFIX, self.owner.home),
-            Some(pin) if valid_id(&pin.service) && self.instance.is_none() => {
+            Some(pin) if valid_id(&pin.service) => {
                 format!(
                     "{}{}/",
                     Self::pin_prefix(&self.owner.home, &pin.service),
@@ -290,23 +247,21 @@ impl Entry {
         let start = data.find('{').ok_or("missing resource receipt")?;
         let entry: Self =
             serde_json::from_str(&data[start..]).map_err(|_| "invalid container receipt")?;
-        if entry.kept.is_some()
-            && (entry.pin.is_some() || !valid_id(run) || entry.instance.is_some())
+        if entry.kept.is_some() && (entry.pin.is_some() || !valid_id(run))
             || entry.owner.run != run
             || entry.owner.seq != seq
             || entry.encode()? != key
             || !valid_id(&entry.owner.engine)
-            || entry.stop.as_ref().is_some_and(|stop| {
-                matches!(&stop.phase,Phase::Ready{digest} if !valid_id(digest))
-                    || entry.instance.is_some()
-            })
+            || entry.stop.as_ref().is_some_and(
+                |stop| matches!(&stop.phase, Phase::Ready { digest } if !valid_id(digest)),
+            )
             || entry.memory == 0
         {
             return Err("container registration changed".into());
         }
-        if let Some(instance) = &entry.instance {
-            entry.bind(instance.clone())?;
-        }
         Ok(Some(entry))
     }
 }
+
+#[cfg(test)]
+mod tests;

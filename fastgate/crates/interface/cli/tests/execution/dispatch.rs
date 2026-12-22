@@ -245,6 +245,51 @@ command = ["touch", "untouched.ran"]
     assert!(!root.join("untouched.ran").exists());
 }
 
+/// A target that runs in parts is told like a plain one when another target stops the run: `next`
+/// names it, however its parts were left.
+#[test]
+fn a_split_target_that_another_one_cut_off_is_in_the_command_for_the_rest() {
+    let part = |command: &str| {
+        format!(
+            "selection = 'opt-in'\nrunner = 'command'\ntimeout = '15s'\n\
+             command = ['sh', '-c', '{command}']\n"
+        )
+    };
+    let works = part("touch works.live; sleep 10");
+    for (parts, left) in [
+        (vec![("works", works.clone())], "every part at work"),
+        (
+            vec![
+                ("done", part("true")),
+                ("works", works),
+                ("waits", part("touch waits.ran")),
+            ],
+            "one passed, one at work and one never begun",
+        ),
+    ] {
+        let sample = Sample::new();
+        let names: Vec<_> = parts.iter().map(|(name, _)| *name).collect();
+        let mut config = format!(
+            "[share]\ncpu = '2'\n[target.fail]\nrunner = 'command'\ntimeout = '15s'\n\
+             command = ['sh', '-c', 'until test -e works.live; do sleep .02; done; exit 1']\n\
+             [target.mix]\nrunner = 'parts'\nparts = {names:?}\n"
+        );
+        for (name, text) in &parts {
+            config.push_str(&format!("[target.{name}]\n{text}"));
+        }
+        crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
+        let light = [crate::common::LIGHT_JOBS];
+        let (doc, out) = sample.json_env(&["run", "fail", "mix"], &light);
+        assert_eq!(code(&out), 1, "{left}: {doc:#}");
+        let stopped = &doc["stopped"];
+        assert_eq!(stopped["target"], "fail", "{left}: {doc:#}");
+        assert_eq!(stopped["stopped_targets"], json!(["mix"]), "{left}");
+        assert_eq!(stopped["untouched_targets"], json!([]), "{left}");
+        assert_eq!(doc["next"][0], "fastgate run --no-fail-fast mix", "{left}");
+        assert!(!sample.dir.path().join("waits.ran").exists());
+    }
+}
+
 /// The target that could not run is the one to mend, so it stays the first to be named.
 #[test]
 fn a_target_stopped_for_another_one_says_so() {

@@ -2,6 +2,7 @@
 
 use super::super::{Driver, Failure, Outcome, Work, fault, reports};
 use super::{Batch, Settled};
+use crate::frame::worker::{JobEvidence, LeafEvidence};
 use crate::frame::{emit::JobPacket, usage_error::quote};
 use crate::runview::record;
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
@@ -9,7 +10,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::session::StopReason;
 use fastgate_workspace::config::JobId;
-use reports::Absence;
+use reports::{Absence, Left};
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::time::Duration;
@@ -86,29 +87,16 @@ pub(super) fn render_selection(
             let Settled::Judged(packet) = result else {
                 return None;
             };
-            let stale = packet
-                .worker
-                .evidence
-                .as_ref()?
-                .stale_shared_build
-                .as_ref()?;
+            let stale = packet.worker.leaf()?.stale_shared_build.as_ref()?;
             Some((id.run_name().to_owned(), stale.clone()))
         })
         .collect();
     let mut reports = reports::Reports::new(driver.work, driver.lease);
     for target in driver.work.selection {
         if let Some(parts) = driver.parts(target) {
-            let packet = render(driver, target, parts, dir, batch)?;
-            if packet.worker.document["targets"][0]["state"]
-                .as_str()
-                .is_some_and(|state| {
-                    matches!(
-                        state,
-                        "not_started" | "fail_fast_before_exec" | "expired_before_exec"
-                    )
-                })
-            {
-                reports.untouched(target);
+            let (packet, left) = render(driver, target, parts, dir, batch)?;
+            if let Some(left) = left {
+                reports.leave(target, left);
             }
             reports.push(packet);
         } else {
@@ -179,10 +167,8 @@ fn add_leaf(
             } else {
                 let (absence, why) = missing(&result, fail_fast)?;
                 // One that was stopped at work did work, so it is not reported as 0.
-                let wall = match absence {
-                    Absence::Stopped | Absence::CancelledAfterExec => {
-                        wall_of(batch, std::iter::once(id.clone()))
-                    }
+                let wall = match absence.left() {
+                    Left::Stopped => wall_of(batch, std::iter::once(id.clone())),
                     _ => Duration::ZERO,
                 };
                 reports.missing(target, absence, wall);
@@ -220,7 +206,7 @@ fn render(
     names: &[String],
     dir: &Folder,
     batch: &mut Batch,
-) -> Result<reports::Packet, Failure> {
+) -> Result<(reports::Packet, Option<Left>), Failure> {
     let wall = own_wall(batch, target, names);
     let mut warnings = Vec::new();
     let mut merged = Merge::default();
@@ -264,6 +250,7 @@ fn render(
     };
     let counts = reports::counts(&merged.packets)?;
     let stopped = merged.stopped(driver, target, trigger);
+    let left = merged.left(trigger.is_some_and(|id| id.names().0 == target));
     let status = match merged.exit {
         0 if merged.incomplete || !merged.untouched.is_empty() => "not_run",
         0 => "passed",
@@ -374,26 +361,24 @@ fn render(
         .map(|p| p.worker.diagnostics.as_str())
         .collect::<String>();
     reports::append_warnings(&mut document, &mut diagnostics, warnings)?;
-    Ok(reports::Packet {
+    let packet = reports::Packet {
         worker: JobPacket {
             document,
             diagnostics,
-            evidence: Some(crate::frame::worker::JobEvidence {
-                deferred: None,
+            evidence: Some(JobEvidence::Leaf(LeafEvidence {
                 reason: cause,
                 filter_missed,
                 unmatched,
-                cases: Vec::new(),
-                stale_shared_build: None,
-                prepared: None,
-            }),
+                ..LeafEvidence::default()
+            })),
             ..JobPacket::default()
         },
         exit: merged.exit,
         bytes: 0,
         timing,
         untimed,
-    })
+    };
+    Ok((packet, left))
 }
 
 /// The pass of a split target whose every part reused its own: the first part's origin, and all the
@@ -477,6 +462,8 @@ struct Merge {
     lines: String,
     exit: u8,
     incomplete: bool,
+    /// Whether one of the incomplete parts could not be judged.
+    unjudged: bool,
     /// The CPU time of the parts that ran, and whether one of them had no measurement.
     cpu_ms: u64,
     measured: bool,
@@ -488,6 +475,21 @@ struct Merge {
 }
 
 impl Merge {
+    /// How the whole target was left, for the list that names it. A failed target has its verdict,
+    /// and one that `caused` the stop is named by the stop itself.
+    fn left(&self, caused: bool) -> Option<Left> {
+        if self.unjudged {
+            return Some(Left::Unsettled);
+        }
+        if self.exit == 1 || (!self.incomplete && self.untouched.is_empty()) {
+            return None;
+        }
+        if self.packets.is_empty() && !self.incomplete {
+            return Some(Left::Untouched);
+        }
+        (!caused).then_some(Left::Stopped)
+    }
+
     /// The texts of a filter of several that no part of the target took. A text one part took is
     /// not left over by the target, and a part that did not run could have taken any text, so a
     /// target with such a part leaves nothing over.
@@ -513,6 +515,7 @@ impl Merge {
             Some(Settled::Judged(packet)) => {
                 self.exit = self.exit.max(packet.exit);
                 self.incomplete = true;
+                self.unjudged = true;
                 self.packets.push(packet.with_unknown_case_counts());
                 json!({"name": name, "status": "unjudged", "state": "unjudged", "reason": "could_not_run", "cases": null})
             }
@@ -520,6 +523,7 @@ impl Merge {
             Some(Settled::Unjudged(fault)) => {
                 self.exit = 3;
                 self.incomplete = true;
+                self.unjudged = true;
                 warnings.extend(fault.0);
                 json!({"name": name, "status": "unjudged", "state": "unjudged", "reason": "could_not_run", "cases": null})
             }
@@ -527,8 +531,8 @@ impl Merge {
             Some(result) => {
                 let fail_fast = sibling && cause == Some(StopReason::CaseFailure);
                 let (absence, why) = missing(&result, fail_fast)?;
-                let status = match absence {
-                    Absence::Stopped | Absence::CancelledAfterExec => {
+                let status = match absence.left() {
+                    Left::Stopped => {
                         self.incomplete = true;
                         "stopped"
                     }
@@ -562,11 +566,9 @@ impl Merge {
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
         self.measure(&packet);
         let missed = packet.filter_missed();
-        let evidence = packet
-            .worker
-            .evidence
-            .take()
-            .ok_or_else(|| fault("the part supplied no case evidence"))?;
+        let Some(JobEvidence::Leaf(evidence)) = packet.worker.evidence.take() else {
+            return Err(fault("the part supplied no case evidence"));
+        };
         let mut row = packet.worker.document["targets"][0]["parts"][0].clone();
         if missed {
             return Ok(row);
@@ -669,15 +671,10 @@ mod tests {
                         json!([{"cause": "the part's scope did not prove retirement"}])
                     } else { json!([]) },
                 }),
-                evidence: Some(crate::frame::worker::JobEvidence {
-                    deferred: None,
-                    reason: None,
+                evidence: Some(JobEvidence::Leaf(LeafEvidence {
                     filter_missed: missed,
-                    unmatched: Vec::new(),
-                    cases: Vec::new(),
-                    stale_shared_build: None,
-                    prepared: None,
-                }),
+                    ..LeafEvidence::default()
+                })),
                 ..JobPacket::default()
             },
         }
@@ -729,15 +726,12 @@ mod tests {
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),
-            shared_metadata: None,
-            before_handoff: None,
+            handoff: None,
             baseline: Default::default(),
-            snapshots: Default::default(),
-            start_folders: Default::default(),
+            starts: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
             warnings: Vec::new(),
-            started_at: None,
             times: BTreeMap::new(),
         };
         (batch, config)
@@ -938,6 +932,45 @@ mod tests {
             ..ran()
         };
         assert!(untouched.left_over(Some(&filter)).is_empty());
+    }
+
+    /// The list that names a split target, by how its parts were left.
+    #[test]
+    fn a_split_target_is_left_as_its_parts_were() {
+        type Part = fn() -> Settled;
+        let passed: Part = || Settled::Judged(Box::new(part(0, false, 1)));
+        let failed: Part = || Settled::Judged(Box::new(part(1, false, 0)));
+        let could_not_run: Part = || Settled::Judged(Box::new(part(3, false, 0)));
+        let unjudged: Part = || Settled::Unjudged(fault("the part's worker died"));
+        let stopped: Part = || Settled::Stopped("the run stopped first".into());
+        let waiting: Part = || Settled::NotRun("the run stopped first".into());
+        let left = |parts: &[Part], caused: bool| {
+            let mut merged = Merge::default();
+            for settled in parts {
+                let cause = Some(StopReason::CaseFailure);
+                merged
+                    .add("p", Some(settled()), true, cause, &mut Vec::new())
+                    .unwrap();
+            }
+            merged.left(caused)
+        };
+        assert_eq!(left(&[passed, passed], false), None);
+        assert_eq!(left(&[waiting, waiting], false), Some(Left::Untouched));
+        for cut_off in [
+            &[stopped, stopped][..],
+            &[stopped, waiting],
+            &[passed, waiting],
+            &[passed, stopped],
+        ] {
+            assert_eq!(left(cut_off, false), Some(Left::Stopped));
+        }
+        assert_eq!(left(&[failed, waiting], true), None, "the failure tells it");
+        assert_eq!(left(&[failed, stopped], false), None);
+        assert_eq!(left(&[could_not_run, waiting], true), None);
+        for caused in [false, true] {
+            let parts = [passed, unjudged, stopped, waiting];
+            assert_eq!(left(&parts, caused), Some(Left::Unsettled));
+        }
     }
 
     #[test]

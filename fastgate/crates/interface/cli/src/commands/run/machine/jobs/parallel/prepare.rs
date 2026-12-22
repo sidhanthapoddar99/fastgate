@@ -8,26 +8,13 @@ use super::{
     Batch, Driver, Failed, Failure, ObservedExit, TargetJob, capture_fault, code, fault,
     output_fault, reports,
 };
-use crate::frame::LogDirectory;
 use crate::frame::emit::{self, JobPacket};
-use crate::frame::worker::SharedSteps;
-use fastgate_base::RunId;
+use crate::frame::worker::{JobEvidence, SharedSteps, Task};
 use fastgate_lang_rust::builds::turn::Suite;
 use fastgate_run::session::{Prepared, graph::State};
 use fastgate_workspace::config::{Config, JobId};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
-
-/// The shared steps of a run, ready to start.
-pub(super) struct Steps<'a> {
-    recipe: &'a [String],
-    staging: PathBuf,
-    /// A leaf that needs them, whose selection their worker verifies.
-    leaf: JobId,
-    /// Whether they check their services afresh, because a leaf that needs them may reuse no
-    /// pass. Only the coordinator holds the leaves' reuse snapshots, so it decides.
-    fresh: bool,
-}
+use std::path::Path;
 
 /// What the shared steps left: the result the leaves that need them read, each step's report, and
 /// what their worker said.
@@ -46,9 +33,12 @@ pub(super) fn needs_steps(config: &Config, id: &JobId) -> bool {
 }
 
 impl Driver<'_, '_> {
-    /// The recipe every ready leaf that needs steps shares, with its staging folder, when the run
-    /// runs it once for them all.
-    pub(super) fn shared_steps(&self, batch: &Batch) -> Result<Option<Steps<'_>>, Failure> {
+    /// The recipe every ready leaf that needs steps shares, when the run runs it once for them all,
+    /// and one of those leaves.
+    pub(super) fn shared_steps(
+        &self,
+        batch: &Batch,
+    ) -> Result<Option<(JobId, SharedSteps)>, Failure> {
         let config = &self.work.loaded.config;
         let Some(recipe) =
             batch
@@ -76,18 +66,20 @@ impl Driver<'_, '_> {
             .capture
             .begin_staging()
             .map_err(|e| fault(format!("cannot create shared staging folder: {e}")))?;
+        // Only the coordinator holds the leaves' reuse snapshots, so it decides.
         let fresh = fastgate_run::verdict_cache::fresh_steps(
             config,
             &self.work.picked.targets,
             recipe,
-            |name| batch.snapshots.contains_key(name),
+            |name| batch.starts.contains_key(name),
         );
-        Ok(Some(Steps {
+        let recipe = recipe.to_vec();
+        let steps = SharedSteps {
             recipe,
             staging,
-            leaf: leaf.clone(),
             fresh,
-        }))
+        };
+        Ok(Some((leaf.clone(), steps)))
     }
 
     /// The threads the shared steps hold while they run: every thread when no ready leaf can run
@@ -126,61 +118,28 @@ impl Driver<'_, '_> {
         }
     }
 
-    /// The sealed job of the worker that runs `steps` on `width` threads, whose logs go to the
-    /// coordinator's folder in `logs`.
-    pub(super) fn steps_job(
+    /// Runs the shared `steps` in the worker of `job`, and stops at the first that fails. They
+    /// stop, the one that runs included, as soon as the run stops its workers: on an interrupt, an
+    /// abort or a fail-fast stop, because no leaf that needs them starts after that.
+    pub(super) fn run_steps(
         &self,
-        steps: &Steps<'_>,
-        width: u32,
-        (logs, batch): (LogDirectory, &super::Batch),
-    ) -> Result<TargetJob, Failure> {
-        let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = logs;
-        let (target, part) = steps.leaf.names();
-        Ok(TargetJob {
-            shared: Default::default(),
-            prepared: None,
-            selection: self.work.selection.to_vec(),
-            databases: None,
-            target: target.into(),
-            part: part.map(str::to_owned),
-            registration: self.lease.registration(),
-            coordinator: crate::frame::worker::Coordinator::current(RunId::new(self.work.run_id)?)?,
-            run: RunId::generate(),
-            threads: width,
-            build: None,
-            builds: batch.builds.clone(),
-            allowance: batch
-                .allowance
-                .ok_or_else(|| fault("the run's memory is not known yet"))?,
-            logs: LogDirectory::Invocation(identity),
-            sample: false,
-            shared_metadata: None,
-            before_handoff: None,
-            coordinator_snapshot: None,
-            coordinator_folders: None,
-            started_at: None,
-            steps: Some(SharedSteps {
-                recipe: steps.recipe.to_vec(),
-                staging: steps.staging.clone(),
-                fresh: steps.fresh,
-            }),
-        })
-    }
-
-    /// Runs the shared steps in their worker, `job`, and stops at the first that fails. They stop,
-    /// the one that runs included, as soon as the run stops its workers: on an interrupt, an abort
-    /// or a fail-fast stop, because no leaf that needs them starts after that.
-    pub(super) fn run_steps(&self, job: &TargetJob, watch: &Watch<'_>) -> Done {
-        let Launched { exit, report, .. } = self.launch(job, None, watch)?;
+        job: &TargetJob,
+        steps: &SharedSteps,
+        watch: &Watch<'_>,
+    ) -> Done {
+        let task = Task::Steps(steps.clone());
+        let Launched { exit, report, .. } = self.launch(job, task, None, watch)?;
         panic_for_test();
         let stopped = || {
-            let steps = job.steps.as_ref().ok_or_else(|| fault("no shared steps"))?;
             let first = steps.recipe.first().map_or("", String::as_str);
             let stopped = Prepared::stopped(steps.staging.clone(), first);
             Ok((stopped, Vec::new(), reports::Said::default()))
         };
         match exit {
-            Ok(ObservedExit::Exited(Some(exit))) => steps_report(job, report, exit),
+            Ok(ObservedExit::Exited(Some(exit))) => {
+                let (packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
+                judged(packet, (job.run.as_str(), &steps.staging), exit)
+            }
             Ok(ObservedExit::Stopped) => stopped(),
             Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => stopped(),
             Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => stopped(),
@@ -205,35 +164,28 @@ impl Driver<'_, '_> {
         let project = (self.work.loaded, self.home, self.work.project);
         let config = &self.work.loaded.config;
         crate::languages::of_project(project, None, |languages| {
-            for id in ready().filter(|id| !batch.snapshots.contains_key(id.run_name())) {
+            for id in ready().filter(|id| !batch.starts.contains_key(id.run_name())) {
                 languages.prepare_command_flags(&self.work.loaded.root, config, id);
             }
         });
     }
 }
 
-/// What the shared steps' worker `job` reported in `report` when it exited with `exit`: the result
-/// it left for the leaves, and each step's report.
-fn steps_report(job: &TargetJob, report: std::fs::File, exit: i32) -> Done {
-    let (packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
-    let staging = job.steps.as_ref().map(|steps| steps.staging.as_path());
-    judged(packet, (job.run.as_str(), staging), exit)
-}
-
 /// The steps' result in `packet`, from the worker of run `run` that exited with `exit`. It must
 /// name the staging folder the coordinator made, because every leaf that needs the steps takes its
 /// files from there. A worker that exits other than 0 though no step failed met a fault of its
 /// own, such as a tree not shown ended, so its files are not used and the run ends with its error.
-fn judged(packet: JobPacket, (run, staging): (&str, Option<&Path>), exit: i32) -> Done {
+fn judged(packet: JobPacket, (run, staging): (&str, &Path), exit: i32) -> Done {
     let doc = &packet.document;
     let ours = doc["run_id"] == run && doc["exit_code"] == exit;
-    let prepared = packet.evidence.and_then(|evidence| evidence.prepared);
     let why = packet.diagnostics.trim();
-    let Some(prepared) = prepared.filter(|prepared| ours && Some(prepared.staging()) == staging)
-    else {
-        return Err(fault(format!(
-            "the shared steps' worker exited {exit} without their result: {why}"
-        )));
+    let prepared = match packet.evidence {
+        Some(JobEvidence::Steps(prepared)) if ours && prepared.staging() == staging => prepared,
+        _ => {
+            return Err(fault(format!(
+                "the shared steps' worker exited {exit} without their result: {why}"
+            )));
+        }
     };
     if exit != 0 && prepared.failed.is_none() {
         return Err(fault(format!(
@@ -280,10 +232,7 @@ mod tests {
             "document": {"run_id": "r1", "exit_code": exit, "steps": [{"name": "gen", "status": "passed"}]},
             "diagnostics": why,
             "evidence": {
-                "reason": null,
-                "filter_missed": false,
-                "cases": [],
-                "prepared": {"staging": staging, "serial": false, "passed": ["gen"], "failed": null},
+                "steps": {"staging": staging, "serial": false, "passed": ["gen"], "failed": null},
             },
         }))
         .expect("a packet")
@@ -292,11 +241,11 @@ mod tests {
     #[test]
     fn a_steps_worker_that_failed_with_every_step_passed_releases_no_files() {
         let why = "error[FG8010]: the run's slice did not stop";
-        let Err(failure) = judged(packet("/s", 3, why), ("r1", Some(Path::new("/s"))), 3) else {
+        let Err(failure) = judged(packet("/s", 3, why), ("r1", Path::new("/s")), 3) else {
             panic!("a worker fault must not release the steps' files");
         };
         assert!(format!("{failure:?}").contains("FG8010"), "{failure:?}");
-        let passed = judged(packet("/s", 0, ""), ("r1", Some(Path::new("/s"))), 0);
+        let passed = judged(packet("/s", 0, ""), ("r1", Path::new("/s")), 0);
         assert!(
             passed.is_ok_and(|(prepared, steps, _)| prepared.failed.is_none() && steps.len() == 1)
         );
@@ -304,11 +253,7 @@ mod tests {
 
     #[test]
     fn a_steps_result_that_names_another_staging_folder_is_refused() {
-        let other = judged(
-            packet("/elsewhere", 0, ""),
-            ("r1", Some(Path::new("/s"))),
-            0,
-        );
+        let other = judged(packet("/elsewhere", 0, ""), ("r1", Path::new("/s")), 0);
         assert!(other.is_err());
     }
 }

@@ -50,8 +50,8 @@ impl Reach {
     }
 }
 
-/// The default test targets, in name order: what `@default` and a fallback stand for. A check unit
-/// is never reached; it follows what the test targets' changes reach.
+/// The default test targets, in name order: what `@default` and the full run stand for. A check
+/// unit is never reached; it follows what the test targets' changes reach.
 pub fn default_targets(model: &Model) -> impl Iterator<Item = &str> {
     model
         .targets

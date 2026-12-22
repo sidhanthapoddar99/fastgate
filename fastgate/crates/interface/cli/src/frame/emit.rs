@@ -53,6 +53,16 @@ pub(crate) struct JobPacket {
     pub trace: fastgate_base::trace::TracePacket,
 }
 
+impl JobPacket {
+    /// What the worker of a leaf told beside its report.
+    pub(crate) fn leaf(&self) -> Option<&super::worker::LeafEvidence> {
+        match &self.evidence {
+            Some(super::worker::JobEvidence::Leaf(leaf)) => Some(leaf),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
     pack_job_result(command, result, false)
 }

@@ -112,8 +112,8 @@ impl Outcome {
         }
     }
 
-    pub(crate) fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
-        self.evidence = Some(evidence);
+    pub(crate) fn job_evidence(mut self, evidence: Option<super::worker::JobEvidence>) -> Self {
+        self.evidence = evidence;
         self
     }
 

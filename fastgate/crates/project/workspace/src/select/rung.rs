@@ -5,8 +5,7 @@
 //! - A check rung (lint, format or typecheck) runs each of its units that `follows` a name a changed
 //!   path reached, opt-in names and groups that lost the explanation to another included, and each
 //!   unit whose own `reads` matched a path. An opt-in unit runs only by name.
-//! - When the test plan is the full run or a fallback, the rung also runs every default unit, with
-//!   the same reasons, because a guess would be worse than a full run.
+//! - When the test plan is the full run, the rung also runs every default unit, for that reason.
 //! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::select::compiled::Compiled;
@@ -18,17 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The plan of `rung` alone.
 pub fn for_rung(compiled: &Compiled, plan: Plan, rung: Rung) -> fastgate_diag::Result<Plan> {
-    for_rung_with_inputs(compiled, plan, rung, &[])
-}
-
-/// Project the rung and include consumers whose input has no trustworthy earlier state.
-pub fn for_rung_with_inputs(
-    compiled: &Compiled,
-    plan: Plan,
-    rung: Rung,
-    inputs: &[UnverifiedInput],
-) -> fastgate_diag::Result<Plan> {
-    for_rung_with_inputs_and_configs(compiled, plan, rung, inputs, &BTreeMap::new())
+    for_rung_with_inputs_and_configs(compiled, plan, rung, &[], &BTreeMap::new())
 }
 
 /// Include unverified inputs and changed native configs in this rung's triggers.
@@ -43,20 +32,12 @@ pub fn for_rung_with_inputs_and_configs(
     let external = unverified_triggers(model, inputs);
     if rung == Rung::Test {
         for path in &mut plan.paths {
-            path.readers
-                .retain(|(name, _)| model.targets[name].rung == rung);
-            path.databases
-                .retain(|(name, ..)| model.targets[name].rung == rung);
+            path.keep_rung(model, rung);
         }
         if external.is_empty() {
             return Ok(plan);
         }
-        let mut picked: BTreeMap<_, _> = plan
-            .run
-            .drain(..)
-            .chain(plan.covered.drain(..).map(|c| c.target))
-            .map(|target| (target.name, target.reasons))
-            .collect();
+        let mut picked = plan.take_picked();
         for (name, target) in &model.targets {
             if target.rung == rung && target.selection != SelectionKind::OptIn {
                 let reasons = unverified_reasons(&external, name);
@@ -68,9 +49,9 @@ pub fn for_rung_with_inputs_and_configs(
         return Ok(with_picks(model, plan, picked));
     }
     let triggers = check_triggers(compiled, &mut plan, rung, configs);
-    let wide = &plan.fallback;
+    let full_run = &plan.full_run;
     let units = model.targets.iter().filter(|(_, t)| t.rung == rung);
-    if !wide.is_empty()
+    if !full_run.is_empty()
         && !units
             .clone()
             .any(|(_, t)| t.selection == SelectionKind::Default)
@@ -92,7 +73,7 @@ pub fn for_rung_with_inputs_and_configs(
         }));
         reasons.extend(unverified_reasons(&external, name));
         if t.selection == SelectionKind::Default {
-            reasons.extend(wide.iter().cloned());
+            reasons.extend(full_run.iter().cloned());
         }
         if !reasons.is_empty() {
             picked.insert(name.clone(), reasons);
@@ -132,15 +113,10 @@ pub fn with_unseen(
     if found.peek().is_none() {
         return plan;
     }
-    let mut picked: BTreeMap<_, _> = plan
-        .run
-        .drain(..)
-        .chain(plan.covered.drain(..).map(|c| c.target))
-        .map(|target| (target.name, target.reasons))
-        .collect();
+    let mut picked = plan.take_picked();
     for (name, indexes) in found {
         let reasons = indexes.into_iter().map(|index| unseen[index].1.clone());
-        picked.entry(name).or_insert_with(Vec::new).extend(reasons);
+        picked.entry(name).or_default().extend(reasons);
     }
     with_picks(model, plan, picked)
 }

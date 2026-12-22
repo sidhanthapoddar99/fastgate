@@ -3,6 +3,7 @@
 //! A per-engine lock protects startup until Docker records every admitted shard. Docker's own
 //! container limits then stand for the reservation, including between database runs.
 
+use super::find::{Inspected, inspect_all};
 use super::{HOME_LABEL, IDENTITY_LABEL, docker, failed, stdout};
 use crate::lock::{self, Held, Mode};
 use fastgate_diag::{Diagnostic, codes::db as code};
@@ -104,41 +105,21 @@ fn charged_memory() -> fastgate_diag::Result<u64> {
     if !out.status.success() {
         return Err(failed("list the broker's Docker memory reservations", &out));
     }
-    stdout(&out).lines().try_fold(0_u64, |total, id| {
-        let used = charge(id)?;
+    // One that is gone by now holds nothing.
+    let listed = inspect_all(stdout(&out).lines())?;
+    listed.values().try_fold(0_u64, |total, container| {
         total
-            .checked_add(used)
+            .checked_add(charge(container)?)
             .ok_or_else(|| state("the Docker memory reservations overflowed"))
     })
 }
 
-fn charge(id: &str) -> fastgate_diag::Result<u64> {
-    let out = docker(&[
-        "inspect",
-        "--type",
-        "container",
-        "--format",
-        "{{.State.Status}} {{.HostConfig.Memory}}",
-        id,
-    ])?;
-    if !out.status.success() {
-        let error = String::from_utf8_lossy(&out.stderr);
-        if error.contains("No such object") || error.contains("No such container") {
-            return Ok(0);
-        }
-        return Err(failed("read a broker container's memory reservation", &out));
-    }
-    let text = stdout(&out);
-    let (status, limit) = text
-        .split_once(' ')
-        .ok_or_else(|| state("a Docker memory reservation is unreadable"))?;
-    if matches!(status, "exited" | "dead") {
+fn charge(container: &Inspected) -> fastgate_diag::Result<u64> {
+    if container.ended {
         return Ok(0);
     }
-    limit
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
+    container
+        .memory
         .ok_or_else(|| state("a running or pending broker container has no verified memory limit"))
 }
 
@@ -211,8 +192,9 @@ mod tests {
             assert!(Instant::now() < deadline, "Docker refused every prune");
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(super::super::inspect(&cut_off).unwrap().is_none());
-        assert!(super::super::inspect(&running).unwrap().is_some());
+        let left = inspect_all([&*cut_off, &*running]).unwrap();
+        assert_eq!(left.keys().collect::<Vec<_>>(), [&running]);
+        assert_eq!(charge(&left[&running]).unwrap(), 64 << 20);
         assert!(docker(&["rm", "-f", &running]).unwrap().status.success());
     }
 

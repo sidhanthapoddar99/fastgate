@@ -145,8 +145,7 @@ impl Packet {
         self.exit == 2
             && self
                 .worker
-                .evidence
-                .as_ref()
+                .leaf()
                 .is_some_and(|evidence| evidence.filter_missed)
     }
 
@@ -210,7 +209,7 @@ pub(super) fn exact_leaf(worker: &JobPacket, part: Option<&str>, exit: u8) -> bo
         None => rows.is_none_or(Vec::is_empty),
     };
     expected
-        && worker.evidence.as_ref().is_some_and(|evidence| {
+        && worker.leaf().is_some_and(|evidence| {
             exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
         })
 }
@@ -251,6 +250,22 @@ impl Absence {
             Self::Unjudged => "unjudged",
         }
     }
+
+    pub(super) fn left(self) -> Left {
+        match self {
+            Self::NotStarted | Self::Expired | Self::CancelledBeforeExec => Left::Untouched,
+            Self::CancelledAfterExec | Self::Stopped => Left::Stopped,
+            Self::Unjudged => Left::Unsettled,
+        }
+    }
+}
+
+/// How a target without a verdict was left, which is the list of the report that names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Left {
+    Untouched,
+    Stopped,
+    Unsettled,
 }
 
 /// What the shared steps' worker said, as rows and as text, which the run's report carries beside
@@ -308,7 +323,7 @@ impl<'a> Reports<'a> {
     }
 
     pub(super) fn refused(&mut self, target: &str, leaf: Packet) {
-        self.unsettled.push(target.into());
+        self.leave(target, Left::Unsettled);
         self.push(leaf.with_unknown_case_counts().with_absence(
             target,
             Absence::Unjudged,
@@ -318,11 +333,7 @@ impl<'a> Reports<'a> {
 
     /// `wall`: how long a target worked that was stopped at work, else zero.
     pub(super) fn missing(&mut self, target: &str, absence: Absence, wall: Duration) {
-        match absence {
-            Absence::Unjudged => self.unsettled.push(target.into()),
-            Absence::Stopped | Absence::CancelledAfterExec => self.stopped.push(target.into()),
-            _ => self.untouched.push(target.into()),
-        }
+        self.leave(target, absence.left());
         self.push(
             Packet {
                 worker: JobPacket {
@@ -344,8 +355,14 @@ impl<'a> Reports<'a> {
         );
     }
 
-    pub(super) fn untouched(&mut self, target: &str) {
-        self.untouched.push(target.into());
+    /// Names a target in the list of what is left to run.
+    pub(super) fn leave(&mut self, target: &str, left: Left) {
+        let list = match left {
+            Left::Untouched => &mut self.untouched,
+            Left::Stopped => &mut self.stopped,
+            Left::Unsettled => &mut self.unsettled,
+        };
+        list.push(target.into());
     }
 
     pub(super) fn finish(
@@ -406,7 +423,7 @@ impl<'a> Reports<'a> {
         let Some(filter) = self.work.filter else {
             return Vec::new();
         };
-        let judged = |packet: &&Packet| packet.has_target() && packet.worker.evidence.is_some();
+        let judged = |packet: &&Packet| packet.has_target() && packet.worker.leaf().is_some();
         let leaves: Vec<&Packet> = self.packets.iter().filter(judged).collect();
         let named = |packet: &&Packet, target: &str| {
             packet.worker.document["targets"][0]["name"].as_str() == Some(target)
@@ -417,11 +434,7 @@ impl<'a> Reports<'a> {
             return Vec::new();
         }
         let leaves = leaves.into_iter().map(|packet| {
-            let unmatched = packet
-                .worker
-                .evidence
-                .as_ref()
-                .map(|e| e.unmatched.as_slice());
+            let unmatched = packet.worker.leaf().map(|leaf| leaf.unmatched.as_slice());
             (packet.filter_missed(), unmatched.unwrap_or_default())
         });
         let show = fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));

@@ -21,34 +21,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The plan for these changes, or the config faults that make one impossible.
 pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
-    pick_changes(compiled, changes)
+    let model = compiled.model();
+    let traces = traces(compiled, changes)?;
+    let Picked { reasons, reached } = pick(model, &traces);
+    let outcome = if traces.is_empty() {
+        Outcome::NothingChanged
+    } else if reasons.is_empty() {
+        Outcome::AllIgnored
+    } else {
+        Outcome::Selected
+    };
+    Ok(built(model, outcome, reasons, traces, reached))
 }
 
 /// A selection to project onto check rungs. Check-only projects need no default test runner.
 pub fn select_checks(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
-    pick_changes(compiled, changes)
-}
-
-fn pick_changes(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
-    let model = compiled.model();
-    let traces = traces(compiled, changes)?;
-    if traces.is_empty() {
-        return Ok(empty(Outcome::NothingChanged, traces, BTreeMap::new()));
-    }
-    let Picked { reasons, reached } = pick(model, &traces);
-    if reasons.is_empty() {
-        return Ok(empty(Outcome::AllIgnored, traces, reached));
-    }
-    let (run, covered) = split_covered(model, reasons);
-    Ok(Plan {
-        outcome: Outcome::Selected,
-        fallback: Vec::new(),
-        run,
-        covered,
-        paths: traces,
-        reached,
-        cargo_checks: BTreeMap::new(),
-    })
+    select(compiled, changes)
 }
 
 /// The plan when Git's list of changes cannot narrow the run, for `reason`, such as a tracked
@@ -63,10 +51,7 @@ pub fn every_automatic(
     let model = compiled.model();
     let mut paths = traces(compiled, changes)?;
     for path in &mut paths {
-        path.readers
-            .retain(|(name, _)| model.targets[name].rung == rung);
-        path.databases
-            .retain(|(name, ..)| model.targets[name].rung == rung);
+        path.keep_rung(model, rung);
     }
     let picked = model
         .targets
@@ -74,16 +59,13 @@ pub fn every_automatic(
         .filter(|(_, target)| target.rung == rung && target.selection != SelectionKind::OptIn)
         .map(|(name, _)| (name.clone(), vec![reason.clone()]))
         .collect();
-    let (run, covered) = split_covered(model, picked);
-    Ok(Plan {
-        outcome: Outcome::Selected,
-        fallback: Vec::new(),
-        run,
-        covered,
+    Ok(built(
+        model,
+        Outcome::Selected,
+        picked,
         paths,
-        reached: BTreeMap::new(),
-        cargo_checks: BTreeMap::new(),
-    })
+        BTreeMap::new(),
+    ))
 }
 
 /// Each changed path's trace, inside the root first, then those outside it.
@@ -128,15 +110,9 @@ pub fn full(compiled: &Compiled) -> fastgate_diag::Result<Plan> {
         )
         .boxed());
     }
-    let (run, covered) = split_covered(model, picked);
     Ok(Plan {
-        outcome: Outcome::FullRun,
-        run,
-        covered,
-        fallback: why,
-        paths: Vec::new(),
-        reached: BTreeMap::new(),
-        cargo_checks: BTreeMap::new(),
+        full_run: why,
+        ..built(model, Outcome::FullRun, picked, Vec::new(), BTreeMap::new())
     })
 }
 
@@ -232,16 +208,20 @@ fn fate(model: &Model, first: Option<&RuleHit<'_>>) -> Fate {
     }
 }
 
-fn empty(
+/// The plan that runs what is `picked`, but for what another picked target covers.
+fn built(
+    model: &Model,
     outcome: Outcome,
+    picked: BTreeMap<String, Vec<Reason>>,
     paths: Vec<PathTrace>,
     reached: BTreeMap<String, BTreeSet<String>>,
 ) -> Plan {
+    let (run, covered) = split_covered(model, picked);
     Plan {
         outcome,
-        run: Vec::new(),
-        covered: Vec::new(),
-        fallback: Vec::new(),
+        run,
+        covered,
+        full_run: Vec::new(),
         paths,
         reached,
         cargo_checks: BTreeMap::new(),

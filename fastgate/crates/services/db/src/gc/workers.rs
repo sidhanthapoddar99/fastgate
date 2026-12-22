@@ -107,12 +107,7 @@ fn group_servers<'a>(
 }
 
 fn pending(ids: &BTreeSet<&str>) -> Result<bool> {
-    for id in ids {
-        if docker::inspect(id)?.is_some() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(!docker::inspect_all(ids.iter().copied())?.is_empty())
 }
 
 fn retire_server(

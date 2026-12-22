@@ -98,7 +98,6 @@ impl Lease {
         ticket.checkout_cap = Default::default();
         ticket.disk = None;
         ticket.expected_ms = None;
-        ticket.memory_estimate = None;
         ticket.pace = None;
         ticket.needs.clear();
         let owner = ticket.registration();

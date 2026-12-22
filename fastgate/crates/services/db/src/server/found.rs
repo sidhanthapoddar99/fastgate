@@ -48,9 +48,10 @@ pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result
         .boxed());
     }
     let tag = home_tag(db_dir);
+    let seen = docker::inspect_all(record.shards.iter().map(|s| &*s.container_id))?;
     let mut available = Vec::new();
     for (index, shard) in record.shards.iter().enumerate() {
-        let ours = docker::inspect(&shard.container_id)?.is_some_and(|c| {
+        let ours = seen.get(&shard.container_id).is_some_and(|c| {
             c.running
                 && c.home.as_deref() == Some(tag.as_str())
                 && c.identity.as_deref() == Some(identity)

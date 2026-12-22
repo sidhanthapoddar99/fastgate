@@ -39,7 +39,6 @@ pub(crate) fn from_request(
         ledger_root: None,
         registered_tick: crate::clock::boot_ms(),
         expected_ms: request.expected_ms,
-        memory_estimate: request.memory_estimate,
         pace: request.pace,
         policy: WaitingPolicy {
             shared: None,

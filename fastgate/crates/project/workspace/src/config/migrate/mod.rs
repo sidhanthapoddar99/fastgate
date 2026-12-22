@@ -10,6 +10,7 @@ mod diff;
 mod emit;
 mod ignore;
 mod layout;
+mod old_builds;
 mod project;
 mod rewrite;
 mod rules;
@@ -370,11 +371,17 @@ fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>
     let old_text = read_regular_file(&target)?;
     let shown = shown_path(root, &target);
     let label = shown.display().to_string();
-    let new_text = rewrite::rewrite_toml(&old_text, is_global, &label)?;
+    let switched = if is_global {
+        old_builds::without_switch(&old_text, &label)?
+    } else {
+        None
+    };
+    let from = switched.as_deref().unwrap_or(&old_text);
+    let new_text = rewrite::rewrite_toml(from, is_global, &label)?;
     if new_text == old_text {
         return Ok(None);
     }
-    verify::verify_migration(&old_text, &new_text, is_global, &shown)?;
+    verify::verify_migration(from, &new_text, is_global, &shown)?;
     Ok(Some(Planned::new(
         target,
         &label,

@@ -407,3 +407,61 @@ fn moves_fastignore_and_materializes_inherited_reads_once() {
     assert!(targets["b"]["reads"].as_array().unwrap().is_empty());
     assert!(!migrate(false).has_changes());
 }
+
+/// The old switch of the builds cleanup changes its value as well as its name. Whatever a load
+/// warns of, a migration clears, and the file means what it meant.
+#[test]
+fn the_old_cleanup_switch_goes_and_the_load_warns_no_more() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(GLOBAL_FILE);
+    for (old, new) in [
+        (
+            "[retention]\n# mine\nclean-old-builds = false # why\nlisted-runs = 200\n",
+            "[retention]\n# mine\nold-builds-after-days = 0 # why\nlisted-runs = 200\n",
+        ),
+        (
+            "[retention]\r\n# mine\r\nclean-old-builds = true\r\nlisted-runs = 200\r\n",
+            "[retention]\r\n# mine\r\nlisted-runs = 200\r\n",
+        ),
+        (
+            "\u{feff}retention.clean-old-builds = true # why",
+            "\u{feff}# why",
+        ),
+        (
+            "[retention]\nclean-old-builds = false\nold-builds-after-days = 0\n",
+            "[retention]\nold-builds-after-days = 0\n",
+        ),
+        (
+            "retention = { clean-old-builds = true, listed-runs = 200 }\n",
+            "retention = { listed-runs = 200 }\n",
+        ),
+        // A value of another kind keeps for the new key to judge.
+        (
+            "[retention]\nclean-old-builds = 5\n",
+            "[retention]\nold-builds-after-days = 5\n",
+        ),
+        // Beside another old key.
+        (
+            "[retention]\nclean-old-builds = false\n[defaults]\nbudget = '15s'\n",
+            "[retention]\nold-builds-after-days = 0\n[test]\nbudget = '15s'\n",
+        ),
+    ] {
+        fs::write(&file, old).unwrap();
+        let before = load_global(home.path()).expect(old);
+        assert!(!before.warnings.is_empty(), "{old}");
+        let report = migrate_global(home.path(), MigrateOptions::default()).expect(old);
+        assert!(report.has_changes(), "{old}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), new);
+        let after = load_global(home.path()).expect(new);
+        assert!(after.warnings.is_empty(), "{new}: {:?}", after.warnings);
+        assert_eq!(after.global, before.global, "{old}");
+        let again = migrate_global(home.path(), MigrateOptions::default()).expect(new);
+        assert!(!again.has_changes(), "{new}");
+    }
+
+    let both = "[retention]\nclean-old-builds = false\nold-builds-after-days = 3\n";
+    fs::write(&file, both).unwrap();
+    let faults = migrate_global(home.path(), MigrateOptions::default()).expect_err("two answers");
+    assert_eq!(faults[0].code.id, "FG2034", "{faults:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), both);
+}

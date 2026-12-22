@@ -267,11 +267,14 @@ pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
 fn not_run_line(doc: &Value) -> Option<String> {
     const NAMED: usize = 5;
     let stopped = &doc["stopped"];
-    let unstarted = rows(stopped, "untouched_targets").filter_map(Value::as_str);
+    let cut_off = ["untouched_targets", "stopped_targets"]
+        .into_iter()
+        .flat_map(|list| rows(stopped, list))
+        .filter_map(Value::as_str);
     let mut names: Vec<&str> = rows(doc, "targets")
         .filter(|target| target["status"] == "not_run" && target["state"].is_string())
         .filter_map(|target| target["name"].as_str())
-        .chain(unstarted)
+        .chain(cut_off)
         .collect();
     names.sort_unstable();
     names.dedup();

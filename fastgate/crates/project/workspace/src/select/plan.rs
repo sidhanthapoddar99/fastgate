@@ -2,7 +2,7 @@
 //! changed path, and the reason behind every choice.
 
 use crate::boundary::Tracking;
-use crate::select::model::Pattern;
+use crate::select::model::{Model, Pattern, Rung};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The changed paths selection reads.
@@ -95,17 +95,6 @@ pub enum Why {
         rule: RuleRef,
         owner: String,
         via: Vec<String>,
-    },
-    /// The path matched no rule, so every default target runs.
-    Unowned,
-    /// The path is outside the project root, so every default target runs.
-    OutsideRoot,
-    /// The path changed, but the rules reach no selectable target from it, so the rules are wrong
-    /// and every default target runs. `rule` is the rule the path took, and `owner` its owner, or
-    /// `None` for an ignored path whose only readers are opt-in.
-    NoTargetReached {
-        rule: RuleRef,
-        owner: Option<String>,
     },
     /// An input cannot be compared with a previous run, so its consumers must run.
     UnverifiedInput,
@@ -215,6 +204,13 @@ pub struct PathTrace {
 }
 
 impl PathTrace {
+    /// Leaves out the readers and databases of the targets on another rung.
+    pub(in crate::select) fn keep_rung(&mut self, model: &Model, rung: Rung) {
+        let kept = |name: &str| model.targets[name].rung == rung;
+        self.readers.retain(|(name, _)| kept(name));
+        self.databases.retain(|(name, ..)| kept(name));
+    }
+
     /// Each target whose test database the path builds or serves, with the reason that says so.
     pub fn database_reasons(&self) -> impl Iterator<Item = (String, Reason)> + '_ {
         self.databases.iter().map(|(target, database, pattern)| {
@@ -235,10 +231,6 @@ pub enum Outcome {
     FullRun,
     /// The changes selected these targets.
     Selected,
-    /// A path matched no rule or sat outside the project root: every default target.
-    Unowned,
-    /// Paths changed but reached no target: every default target.
-    NoTargetReached,
     /// Every changed path was ignored and no target reads one: nothing to run, and a run passes.
     AllIgnored,
     /// No path changed: nothing to run, and a run exits 3, because nothing was checked.
@@ -253,7 +245,7 @@ impl Outcome {
         match self {
             Self::AllIgnored => Some(0),
             Self::NothingChanged => Some(3),
-            Self::FullRun | Self::Selected | Self::Unowned | Self::NoTargetReached => None,
+            Self::FullRun | Self::Selected => None,
         }
     }
 }
@@ -266,7 +258,9 @@ pub struct Plan {
     pub run: Vec<Planned>,
     /// Selected targets that do not run, because a covering target runs.
     pub covered: Vec<Covered>,
-    pub(in crate::select) fallback: Vec<Reason>,
+    /// Why this is the full run, and empty for a plan that changes made. Every default unit of a
+    /// check rung then runs, for these reasons.
+    pub(in crate::select) full_run: Vec<Reason>,
     /// Every changed path, in the order given, with its fate.
     pub paths: Vec<PathTrace>,
     /// Every target and group a changed path reached, with the paths that reached it: each owner,
@@ -281,5 +275,12 @@ impl Plan {
     /// The names of the targets to run.
     pub fn run_names(&self) -> impl Iterator<Item = &str> {
         self.run.iter().map(|p| p.name.as_str())
+    }
+
+    /// Takes the picked targets out again: those that run and those covered.
+    pub(in crate::select) fn take_picked(&mut self) -> BTreeMap<String, Vec<Reason>> {
+        let covered = self.covered.drain(..).map(|c| c.target);
+        let picked = self.run.drain(..).chain(covered);
+        picked.map(|target| (target.name, target.reasons)).collect()
     }
 }

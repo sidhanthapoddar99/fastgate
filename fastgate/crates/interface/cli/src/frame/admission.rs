@@ -122,10 +122,7 @@ impl Waits {
         let Verdict::Waits { reason, .. } = verdict else {
             return;
         };
-        let mut place = self
-            .place
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut place = lock(&self.place);
         if place.last.is_some_and(|at| at.elapsed() < PLACE_INTERVAL) {
             return;
         }
@@ -159,8 +156,7 @@ impl Waits {
     /// As [`Waits::observe`], for the wait for a build lane, before the run joins the queue. Its
     /// own view hears of each run it waits for once.
     pub(crate) fn observe_lane(&self, run: &RunId, target: &str, reason: Reason) {
-        let tickets = self.tickets.lock();
-        let tickets = tickets.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tickets = lock(&self.tickets);
         let last = tickets.get(run.as_str()).map(|wait| &wait.last.reason);
         let told = last.is_some_and(|last| same_check(last, &reason));
         drop(tickets);
@@ -190,10 +186,7 @@ impl Waits {
             .as_ref()
             .is_none_or(super::events::Live::prints_waits);
         let (print, changed) = {
-            let mut tickets = self
-                .tickets
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut tickets = lock(&self.tickets);
             let entry = tickets.entry(run.to_owned()).or_insert_with(|| TicketWait {
                 target: target.to_owned(),
                 checks: 0,
@@ -223,10 +216,7 @@ impl Waits {
 
     /// Each ticket that waited, with what held it. Null when none did.
     pub(crate) fn evidence(&self) -> serde_json::Value {
-        let tickets = self
-            .tickets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tickets = lock(&self.tickets);
         if tickets.is_empty() {
             return serde_json::Value::Null;
         }

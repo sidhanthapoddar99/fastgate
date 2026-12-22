@@ -46,7 +46,6 @@ impl Request {
             ask: fixed(threads, memory),
             cap: Cap::default(),
             expected_ms: None,
-            memory_estimate: None,
             pace: None,
             checkout_cap: Cap::default(),
         }
@@ -81,7 +80,6 @@ impl Ticket {
             ledger_root: None,
             registered_tick: 0,
             expected_ms: None,
-            memory_estimate: None,
             pace: None,
             policy: WaitingPolicy {
                 shared: None,
