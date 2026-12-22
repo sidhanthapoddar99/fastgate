@@ -229,9 +229,39 @@ fn history_and_the_controller_survive_settling_and_growth() {
     let mut ask = fastgate_schedule::Ask::resources(8, 8 * PROCESS);
     ask.grow = Some(Default::default());
     pool.ask(&mut ask, 36 * PROCESS, 0).unwrap();
-    assert_eq!(ask.grow.unwrap().min_memory, 14 * PROCESS);
+    // The two copies take six, and their processes two.
+    let growth = ask.grow.unwrap();
+    assert_eq!((growth.min_memory, ask.memory), (8 * PROCESS, 14 * PROCESS));
     assert_eq!(pool.split(14 * PROCESS, 8).unwrap().copies["api"], 2);
     assert_eq!(pool.split(17 * PROCESS, 8).unwrap().copies["api"], 3);
+}
+
+/// Other programs may hold what an earlier run used for good, so the pool then runs on less.
+#[test]
+fn a_pool_waits_only_a_while_for_what_an_earlier_run_used() {
+    let (_dir, loaded) = fixture();
+    let mut pool = pools(&loaded, &["api".into()], false, None, 10 * PROCESS)
+        .unwrap()
+        .unwrap();
+    let mut ask = fastgate_schedule::Ask::resources(1, 12 * PROCESS);
+    ask.grow = Some(Default::default());
+    pool.ask(&mut ask, 36 * PROCESS, 0).unwrap();
+    assert_eq!(ask.memory, 18 * PROCESS);
+    // On other hosts the copies share the run's own cap, so its use counted them.
+    let known = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
+        10 * PROCESS
+    } else {
+        16 * PROCESS
+    };
+    assert_eq!(ask.grow.unwrap().known, known);
+    let free = 14 * PROCESS;
+    let now = planned(ask.clone(), 36 * PROCESS, free);
+    assert_eq!(now.is_none(), free < known, "{now:?}");
+    ask.grow.as_mut().unwrap().known = 0;
+    assert_eq!(planned(ask, 36 * PROCESS, free), Some(free));
+    pool.settle(free, 0).unwrap();
+    let split = pool.split(free, 1).unwrap();
+    assert_eq!((split.copies["api"], split.protected), (2, 8 * PROCESS));
 }
 
 #[test]
@@ -412,7 +442,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
         let (hard, known) = match key {
             // What it used is nearly all that this run may ever get.
-            "pass" => (19 * PROCESS / 2, 0),
+            "pass" => (8 * PROCESS, if copies > 0 { 0 } else { 7 * PROCESS / 2 }),
             "retry" => (8 * PROCESS, 4 * PROCESS + copies),
             "large" => (8 * PROCESS, 10 * PROCESS + copies),
             // So is the old stop with the copies on top.
@@ -421,7 +451,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         };
         let growth = ask.grow.unwrap();
         assert_eq!((growth.min_memory, growth.known), (hard, known), "{key}");
-        let granted = admitted(ask, ceiling * PROCESS, free);
+        let granted = planned(ask, ceiling * PROCESS, free).expect("a feasible run starts");
         assert_eq!(granted, expected);
         pool.runner = record.wants().unwrap();
         pool.settle(granted, 0).unwrap();
@@ -431,7 +461,8 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
     }
 }
 
-fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
+/// The memory the queue grants `ask` now, or `None` when it waits.
+fn planned(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> Option<u64> {
     use fastgate_base::amount::Amount;
     use fastgate_schedule::{
         Limits, Machine,
@@ -453,10 +484,10 @@ fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
         patience: Patience::Its,
     };
     let result = plan(&budget, &machine, &[], &[waiter], 1000);
-    let Verdict::Granted { memory, .. } = result.entries[0].1 else {
-        panic!("a feasible run waited: {result:?}")
-    };
-    memory
+    match result.entries[0].1 {
+        Verdict::Granted { memory, .. } => Some(memory),
+        Verdict::Waits { .. } => None,
+    }
 }
 
 /// How many copies the pool of `api` gets beside seven kept servers whose files hold `memory`.

@@ -247,8 +247,11 @@ impl Pools {
         ask.add_memory(base, ceiling);
         ask.memory = ask.memory.max(minimum);
         if let Some(growth) = &mut ask.grow {
-            growth.min_memory = floor;
-            growth.known = known_least(growth.known, base.saturating_add(fixed), ceiling);
+            // The copies and their processes always need their part. What an earlier run used is
+            // waited for a while, and `settle` then lowers it to what the grant holds.
+            let services = base.saturating_add(fixed);
+            growth.min_memory = services.saturating_add(processes);
+            growth.known = known_least(growth.known.max(self.runner), services, ceiling);
             growth.base = controller.saturating_add(fixed);
             growth.per_thread = growth
                 .per_thread
