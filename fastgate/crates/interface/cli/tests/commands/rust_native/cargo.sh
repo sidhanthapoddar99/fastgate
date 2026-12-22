@@ -111,6 +111,9 @@ case "$1" in
     if grep -q 'change-during-check' src/lib.rs; then
       printf '// modified by fixture compiler\n' >> src/lib.rs
     fi
+    if grep -q 'exclude-during-check' src/lib.rs; then
+      printf '# added by fixture compiler\n' >> .git/info/exclude
+    fi
     if grep -q 'bad-type' src/lib.rs ||
       { grep -q 'include_bytes!("flag.bin")' src/lib.rs && [ "$(wc -c < src/flag.bin)" -ne 1 ]; }; then
       type_error src/lib.rs

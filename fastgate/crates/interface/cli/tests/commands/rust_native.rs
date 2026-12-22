@@ -214,6 +214,43 @@ fn a_gate_refuses_a_failed_check_whose_source_moved_while_it_ran() {
     assert!(lint.to_string().contains("FG9013"), "{doc:#}");
 }
 
+/// The same with a move that only the gate's look sees: Git's own exclude file, which the
+/// scan of the build's sources leaves out.
+#[test]
+fn a_gate_refuses_a_failed_check_whose_ignore_rules_moved_while_it_ran() {
+    let sample = project();
+    sample.write(
+        "src/lib.rs",
+        &format!("{LIB}// exclude-during-check bad-type\n"),
+    );
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    let lint = &doc["rungs"][0];
+    assert_eq!(lint["status"], "could-not-run", "{doc:#}");
+    assert!(lint.to_string().contains("FG9013"), "{doc:#}");
+}
+
+/// A lint command unit, the rung's only work, adds a Rust file. The typecheck rung chose no work
+/// before it ran, so it chooses again and stops on the move rather than pass over the file.
+#[test]
+fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work() {
+    let sample = project();
+    let root = sample.dir.path();
+    let (head, tail) = CONFIG.split_once("[target.clippy]").unwrap();
+    let (_, tail) = tail.split_once("[target.rust-types]").unwrap();
+    let notes = "[boundary.notes]\npaths = [\"note.txt\"]\n[target.note-command]\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"sh\", \"-c\", \"printf 'pub fn extra() {}\\\\n' > src/extra.rs\"]\nboundary = 'notes'\n\n";
+    let config = format!("{head}{notes}[target.rust-types]{tail}");
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    git(
+        root,
+        &["commit", "-qam", "a command unit alone on the lint rung"],
+    );
+    sample.write("note.txt", "a note\n");
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    let rung = &doc["rungs"][1];
+    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
+    assert!(rung.to_string().contains("FG9013"), "{doc:#}");
+}
+
 #[test]
 fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
     let sample = project();
