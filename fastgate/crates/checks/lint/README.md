@@ -6,7 +6,7 @@ Runs a project's own lint, format and typecheck tools at their pinned versions o
 
 | Module | What it gives |
 |---|---|
-| crate root | `Job` and `run_jobs` (from `engine`): run units side by side in disjoint CPU lanes within a core budget, one result per job in input order. `Ctx`, `Control`, `Scope` and `ReportBudget` (from `run`) |
+| crate root | `Job` and `run_jobs` (from `engine`): run units side by side, each told its share of the threads, one result per job in input order. `Ctx`, `Control`, `Scope` and `ReportBudget` (from `run`) |
 | `run` | `Ctx`, what every unit of one run shares; `Control`, the enclosing lease's containment and live machine check; `Scope`, a full unit or the Git paths eligible for a partial check; `Watch` and `CommandBaseline`, what a check saw of its inputs before its tool started; `ReportBudget`, one allowance for every report of an invocation; `checked_args`, `build_dir`, `BuildDirFault` and `PublicationInputs`; `basis`, what a stored pass of a unit rests on, for each tool whose `pass_reads` says what it reads, and `None` for any other tool |
 | `run::invoke` | `call`, `call_as`, `Checked`, `check_words`, `unreadable`, `error`: start a pinned tool and report a structured failure without echoing its output. Each unit checks its tool's version first; a later unit of the same command whose launch is the same, files included, takes that answer instead of starting the tool again |
 | `run::by_file` | `run`, `chunks`: the formatter in chunks that fit one command line |
@@ -23,7 +23,7 @@ Runs a project's own lint, format and typecheck tools at their pinned versions o
 - `fastgate-base`, for the safe file open, file identity, path inspection and the credential-name rule, so no input is read through a link or from a credential file, and the path glob dialect for TypeScript project patterns.
 - `fastgate-workspace`, for the `check` config: `Unit`, `Tool`, `Discovery` and the unit's paths.
 - `fastgate-store`, for the project ID and the home's lint cache, where a tool that writes artifacts gets a build folder outside the source tree.
-- `fastgate-exec`, for bounded output capture, owned child processes, CPU lanes and the I/O pool. Its tests take the `test-scratch` feature, so a test build uses the fixture runtime.
+- `fastgate-exec`, for bounded output capture, owned child processes and the I/O pool. Its tests take the `test-scratch` feature, so a test build uses the fixture runtime.
 
 ## Tests
 

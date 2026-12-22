@@ -100,7 +100,9 @@ impl Plan<'_> {
                 || reuse::audit(self.args).is_some(),
         };
         let mut progress = Progress::new(self.ctx, run_id, work.rerun);
-        targets(&run, self.guard, &mut progress, diags)
+        machine.growing(&run.work, invocation_folder, || {
+            targets(&run, self.guard, &mut progress, diags)
+        })
     }
 
     fn append_results(

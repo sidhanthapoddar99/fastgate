@@ -373,25 +373,20 @@ impl Slice {
     /// because it starts with `OOMPolicy=continue`, and this process watches it. After an error
     /// the child must be killed, because it has no scope.
     ///
-    /// systemd gets [`PLACEMENT`] for it and no more, also when `deadline` is later, because a
-    /// start job that fails after systemd took the call is reported to nobody.
-    pub fn start_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
-        self.start_scope_within(pid, deadline, PLACEMENT)
+    /// systemd gets [`PLACEMENT`] for it, whatever the command's own limit is: a short one would end
+    /// commands that were never late, and with a long one a start job that fails after systemd took
+    /// the call would be waited for, because it is reported to nobody.
+    pub fn start_scope(&self, pid: u32) -> Result<PathBuf, String> {
+        self.start_scope_within(pid, PLACEMENT)
     }
 
-    fn start_scope_within(
-        &self,
-        pid: u32,
-        deadline: Option<Instant>,
-        placement: Duration,
-    ) -> Result<PathBuf, String> {
+    fn start_scope_within(&self, pid: u32, placement: Duration) -> Result<PathBuf, String> {
         self.not_retired()?;
         let early = || format!("producer {pid} ended before it entered a scope");
         if ended(pid) {
             return Err(early());
         }
-        let limit = Instant::now() + placement;
-        let deadline = deadline.map_or(limit, |deadline| deadline.min(limit));
+        let deadline = Instant::now() + placement;
         let unit = self.next_scope();
         let description = format!("fastgate {}", self.logical);
         let properties = self.scope_properties(&description, pid, io_available());

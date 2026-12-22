@@ -215,9 +215,8 @@ pub(crate) fn skips_dependencies(tool: Tool, relative: Option<&Path>) -> bool {
 }
 
 /// Sets the variables the tool's process gets besides the thread limit.
-pub(crate) fn environment(command: &mut Command, tool: Tool, ctx: &Ctx<'_>) {
-    python::environment(command, tool, ctx);
-    js::environment(command, tool, ctx);
+pub(crate) fn environment(command: &mut Command, tool: Tool) {
+    python::environment(command, tool);
 }
 
 /// The variables removed from every tool's environment: the tools' own, and what a shell or systemd

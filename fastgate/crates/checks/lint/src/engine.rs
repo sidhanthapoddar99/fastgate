@@ -1,4 +1,4 @@
-//! Run units concurrently in disjoint CPU lanes and return results in input order.
+//! Run units side by side, each told its share of the threads, and return results in input order.
 
 use crate::run::{Ctx, Scope, scoped};
 use fastgate_base::sync::lock;
@@ -16,17 +16,17 @@ pub struct Job<'a> {
 }
 
 /// One result per job. An empty result means native evidence found no eligible changed file.
-pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, cores: usize) -> Vec<Option<UnitResult>> {
+pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, threads: usize) -> Vec<Option<UnitResult>> {
     let available = std::thread::available_parallelism().map_or(1, usize::from);
-    let cores = cores.clamp(1, available);
-    let lanes = jobs.len().clamp(1, cores);
-    let share = cores / lanes;
+    let threads = threads.clamp(1, available);
+    let lanes = jobs.len().clamp(1, threads);
+    let share = threads / lanes;
     let work = Work {
         jobs,
         next: Mutex::new(0),
         results: Mutex::new(vec![Publication::Pending; jobs.len()]),
     };
-    let _ = crate::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
+    let _ = crate::pool::workers(lanes, &|_| work.lane(ctx, share));
     work.results
         .into_inner()
         .unwrap_or_else(|p| p.into_inner())
@@ -52,37 +52,20 @@ enum Publication {
 }
 
 impl Work<'_> {
-    fn lane(&self, ctx: Ctx<'_>, offset: usize, share: usize) {
-        let affinity = if ctx.control.inherit_affinity {
-            Ok(())
-        } else {
-            fastgate_exec::affinity::set_lane(offset, share)
-        };
+    fn lane(&self, ctx: Ctx<'_>, share: usize) {
         while let Some(index) = self.take() {
             let job = &self.jobs[index];
-            let unit = job.unit;
-            let threads = if crate::tools::single_threaded(unit.tool) {
+            let threads = if crate::tools::single_threaded(job.unit.tool) {
                 1
             } else {
                 share
             };
-            let result = match &affinity {
-                Ok(()) => scoped(
-                    unit,
-                    Ctx {
-                        threads,
-                        limit: job.limit,
-                        ..ctx
-                    },
-                    job.scope,
-                ),
-                Err(e) => Some(UnitResult::new(&unit.name, unit.tool.name()).not_run(
-                    Diagnostic::error(
-                        &code::TOOL_MISSING,
-                        format!("the unit's core grant could not be applied: {e}"),
-                    ),
-                )),
+            let ctx = Ctx {
+                threads,
+                limit: job.limit,
+                ..ctx
             };
+            let result = scoped(job.unit, ctx, job.scope);
             lock(&self.results)[index] = Publication::Finished(result.map(Box::new));
         }
     }

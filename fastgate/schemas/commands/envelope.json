@@ -363,7 +363,8 @@
         "state": { "enum": ["fresh", "reused", "sampled"] },
         "why": { "type": "string" },
         "origin": { "type": "string" },
-        "changed": { "type": "array", "items": { "type": "string" } },
+        "changed": { "type": "array", "items": { "type": "string" }, "description": "The parts of the key that differ from the last decision in this checkout, or in `compared_with` when it is present." },
+        "compared_with": { "type": "string", "description": "The other worktree whose last run `changed` compares with. Present when no earlier run is recorded in this checkout and another worktree has one." },
         "preparation": {
           "type": "object",
           "description": "Input changes across shared step execution. The named step identifies the recipe. Another process may have written the files.",

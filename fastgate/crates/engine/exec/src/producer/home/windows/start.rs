@@ -71,5 +71,6 @@ pub(super) fn start(
         leader: crate::producer::Leader::in_job(held.child, watch),
         out,
         err,
+        placing: std::time::Duration::ZERO,
     })
 }

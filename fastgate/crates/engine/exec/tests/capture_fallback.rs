@@ -235,7 +235,9 @@ fn a_second_capture_can_lose_admission_after_preflight() {
             );
             let seen = checks.into_inner().unwrap();
             assert_eq!(seen.len(), 2);
-            assert_eq!(seen[0].1, seen[1].1);
+            // The time it took to place the command is not the command's own.
+            let placed = seen[1].1.checked_duration_since(seen[0].1);
+            assert!(placed.is_some_and(|took| took < DEADLINE), "{placed:?}");
             assert_eq!(
                 seen[0].0,
                 fastgate_exec::process::owned::WorkPhase::Preflight

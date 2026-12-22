@@ -17,6 +17,7 @@ mod handoff;
 mod key;
 mod left;
 mod mark;
+mod miss;
 mod narrowed;
 mod outside;
 mod permit;
@@ -124,6 +125,9 @@ pub struct Run<'a> {
     /// The last look at the checkout's files. The next decision asks only what moved since.
     files: Option<Arc<Files>>,
     common_git_dir: PathBuf,
+    /// The repository's other worktrees, asked of Git once and only for a target that has no run on
+    /// record here.
+    worktrees: std::sync::OnceLock<Vec<miss::Worktree>>,
     checkout_id: CheckoutIdentity,
     /// The steps that the `parts` target running a target needs, by that target's name.
     above: BTreeMap<String, Vec<String>>,
@@ -273,6 +277,9 @@ struct Pending {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
+    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
+    /// failure of this run leaves that pass.
+    moved: Vec<VerdictKey>,
     /// The watch on the ignored files the key leaves out, while the target runs.
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
@@ -349,6 +356,7 @@ impl<'a> Run<'a> {
                 .collect(),
             store,
             common_git_dir,
+            worktrees: std::sync::OnceLock::new(),
             checkout_id,
             place: Arc::new(place),
             files: None,
@@ -490,6 +498,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
@@ -1261,6 +1270,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
+        compared_with: None,
         origin: None,
         unwatched: Vec::new(),
         protected_unwatched: 0,

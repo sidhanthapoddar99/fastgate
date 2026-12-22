@@ -11,6 +11,7 @@ pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
 mod forecast;
+mod growth;
 mod jobs;
 pub(super) mod look;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod starter;
 
 use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
@@ -59,6 +61,8 @@ pub(super) struct Reserved {
     claimed: Option<fastgate_queue::builds::Cache>,
     width: u32,
     allowance: Option<Allowance>,
+    /// What the machine keeps free, for the threads the run takes while it runs.
+    limits: fastgate_schedule::Limits,
 }
 
 /// Whether `lease` is a native gate's own grant.
@@ -88,6 +92,7 @@ impl Reserved {
         guard: fastgate_exec::process::guard::Guard,
         worker: bool,
         width: Option<u32>,
+        limits: fastgate_schedule::Limits,
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
@@ -122,6 +127,7 @@ impl Reserved {
             claimed: None,
             width,
             allowance,
+            limits,
         })
     }
 

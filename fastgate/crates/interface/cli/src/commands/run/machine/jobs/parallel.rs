@@ -154,7 +154,7 @@ struct Batch {
     times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
 }
 
-fn borrows_slots(kind: &RunKind) -> bool {
+pub(in super::super) fn borrows_slots(kind: &RunKind) -> bool {
     matches!(kind, RunKind::Rust(_))
 }
 
