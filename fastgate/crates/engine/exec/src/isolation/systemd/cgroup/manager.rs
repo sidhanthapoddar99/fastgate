@@ -2,10 +2,8 @@
 //! its runtime folder lie, how a command reaches it, and whether it can be reached and delegates
 //! what the slices need.
 //!
-//! Two callers find the runtime folder differently, and each keeps its own way: the runner slices
-//! use the effective user's `/run/user/<euid>` and its bus, and the queue's slices use
-//! `XDG_RUNTIME_DIR` when the manager's socket is there and the real user's `/run/user/<uid>`
-//! otherwise. They agree unless the process runs with another effective user.
+//! Every client finds the manager the same way: through `XDG_RUNTIME_DIR` when the manager's
+//! socket is there, and the real user's `/run/user/<uid>` otherwise.
 
 use crate::isolation::systemd::client::{self, properties, property};
 use std::ffi::OsString;
@@ -61,20 +59,6 @@ pub(crate) fn runtime_dir() -> PathBuf {
     Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
 }
 
-pub(crate) fn command(program: &str) -> Command {
-    let mut cmd = Command::new(fastgate_base::executable::program(program));
-    let runtime = runtime_dir();
-    let bus = runtime.join("bus");
-    if bus.exists() {
-        // Recovery can run from a login with a different environment from the creator.
-        cmd.env("XDG_RUNTIME_DIR", runtime).env(
-            "DBUS_SESSION_BUS_ADDRESS",
-            format!("unix:path={}", bus.display()),
-        );
-    }
-    cmd
-}
-
 /// A user manager that can supply the cgroup identity used to retire a runner slice.
 pub(crate) struct GuardedManager {
     pub(crate) dir: PathBuf,
@@ -93,7 +77,7 @@ pub(crate) fn guarded_until(deadline: Instant) -> Result<GuardedManager, String>
     // Query the running manager before any claim is recorded or any unit is submitted.
     let required = "the memory guard requires systemd 251 or newer with ControlGroupId";
     let reply = properties(
-        &mut command("systemctl"),
+        &mut user_command("systemctl"),
         "-.slice",
         &["ControlGroupId"],
         deadline,
@@ -154,11 +138,19 @@ pub fn state() -> Result<bool, String> {
 }
 
 /// `program`, able to reach the user manager. systemd's tools find the manager only through
-/// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
+/// `XDG_RUNTIME_DIR`, so it names the folder [`manager_runtime`] picks. A cleared environment
+/// lacks it, a test points it at a folder of its own, and another login of the same user names
+/// the same folder, so recovery reaches the manager that made the unit.
 pub fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(fastgate_base::executable::program(program));
     cmd.env("XDG_RUNTIME_DIR", manager_runtime());
     cmd
+}
+
+/// Makes a busctl `cmd` use the bus in its `XDG_RUNTIME_DIR`, the one the manager listens on. With
+/// no bus address set, busctl takes that one; an inherited address belongs to the payload.
+pub fn manager_bus(cmd: &mut Command) {
+    cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
 }
 
 /// Gives a scope's command the caller's own `XDG_RUNTIME_DIR` when [`user_command`] replaced it
@@ -197,10 +189,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_manager_clients_use_the_resolved_program_and_keep_explicit_paths() {
+    fn a_manager_client_uses_the_resolved_program_and_keeps_explicit_paths() {
         for name in ["systemctl", "busctl", "systemd-run", "/fixture/busctl"] {
             let expected = fastgate_base::executable::program(name);
-            assert_eq!(command(name).get_program(), expected.as_os_str());
             assert_eq!(user_command(name).get_program(), expected.as_os_str());
         }
     }

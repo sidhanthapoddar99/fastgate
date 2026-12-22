@@ -1,6 +1,8 @@
 use super::*;
 use crate::rerun;
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule};
 use std::fs;
+use std::path::Path;
 
 const INVOCATION: &str = "a123456789abcdef0123456789abcdef";
 const DIGIT_INVOCATION: &str = "3123456789abcdef0123456789abcdef";
@@ -31,10 +33,13 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
     ] {
         let fixture = tempfile::tempdir().unwrap();
         rerun::client(fixture.path(), "systemctl", SHOW);
-        rerun::client(fixture.path(), "busctl", BUS);
-        fs::write(fixture.path().join("state"), "original failed\n").unwrap();
+        rerun::host_client(fixture.path(), "busctl");
+        let state = fixture.path().join("state");
+        fs::write(&state, "original failed\n").unwrap();
+        let bus = FakeSystemd::start(manager(mode, &state)).unwrap();
         let name = "an_owned_failed_scope_is_reset_by_its_invocation";
-        let output = rerun::scripted(module_path!(), name, fixture.path())
+        let output = bus
+            .point(&mut rerun::scripted(module_path!(), name, fixture.path()))
             .env(MODE, mode)
             .output()
             .unwrap();
@@ -55,30 +60,51 @@ if [ "$FGQ_TEST_INVOCATION_RESET" = digit ]; then
 fi
 printf '%s\n' LoadState=loaded ActiveState=failed Result=oom-kill "InvocationID=$invocation""#;
 
-const BUS: &str = r#"set -eu
-object=/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef
-first=161
-if [ "$FGQ_TEST_INVOCATION_RESET" = digit ]; then
-    object=/org/freedesktop/systemd1/unit/_33123456789abcdef0123456789abcdef
-    first=49
-fi
-case "$8" in
-    GetUnitByInvocationID)
-        [ "$9 ${10} ${11}" = "ay 16 $first" ]
-        path=$object
-        case "$FGQ_TEST_INVOCATION_RESET" in
-            replaced) printf '%s\n' 'successor failed' > state ;;
-            named) path=/org/freedesktop/systemd1/unit/fixture_2escope ;;
-        esac
-        printf '{"type":"o","data":["%s"]}\n' "$path"
-        ;;
-    ResetFailed)
-        [ "$6" = "$object" ] || {
-            printf '%s\n' 'wrong unit reset' > state
-            exit 2
-        }
-        [ "$FGQ_TEST_INVOCATION_RESET" != replaced ] || exit 1
-        printf '%s\n' reset > state
-        ;;
-    *) exit 2 ;;
-esac"#;
+/// The manager's answers for `mode`: the object of the invocation, and its reset, which each
+/// write the scope's new state to `state`.
+fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
+    let (object, first) = if mode == "digit" {
+        (
+            "/org/freedesktop/systemd1/unit/_33123456789abcdef0123456789abcdef",
+            "0x31",
+        )
+    } else {
+        (
+            "/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef",
+            "0xa1",
+        )
+    };
+    let found = match mode {
+        "named" => "/org/freedesktop/systemd1/unit/fixture_2escope",
+        _ => object,
+    };
+    let write = |text: &'static str| {
+        let state = state.to_owned();
+        move |_: &Call| fs::write(&state, text).unwrap()
+    };
+    let lookup = Rule::on("GetUnitByInvocationID")
+        .and(move |call| call.args.starts_with(&format!("([byte {first},")))
+        .answer(Answer::Path(found.into()));
+    let reset = Rule::on("ResetFailed").and(move |call| call.path == object);
+    let refused = Answer::error("org.freedesktop.DBus.Error.Failed", "fixture: no reset");
+    vec![
+        match mode {
+            "replaced" => lookup.before(write("successor failed\n")),
+            _ => lookup,
+        },
+        match mode {
+            "replaced" => reset.answer(refused),
+            _ => reset.before(write("reset\n")).answer(Answer::Empty),
+        },
+        Rule::on("ResetFailed")
+            .before(write("wrong unit reset\n"))
+            .answer(Answer::error(
+                "org.freedesktop.DBus.Error.Failed",
+                "fixture: wrong unit",
+            )),
+        Rule::any().answer(Answer::error(
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "the fixture does not expect this call",
+        )),
+    ]
+}

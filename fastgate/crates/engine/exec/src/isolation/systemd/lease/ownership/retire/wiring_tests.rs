@@ -1,9 +1,11 @@
 use super::*;
 use crate::rerun;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::fs::{self, File};
 
 const MODE: &str = "FG_TEST_PINNED_STOP_CONFLICT";
 const INVOCATION: &str = "123456789abcdef0123456789abcdef0";
+const OBJECT: &str = "/org/freedesktop/systemd1/unit/_3123456789abcdef0123456789abcdef0";
 
 #[test]
 fn a_cancelled_pinned_wait_requests_stop_once() {
@@ -19,29 +21,31 @@ fn assert_one_stop(mode: &str) {
     let root = tempfile::tempdir().expect("fixture");
     let dir = root.path();
     fs::create_dir(dir.join("owned")).expect("linked original cgroup");
-    rerun::client(
-        dir,
-        "busctl",
-        r#"invocation=/org/freedesktop/systemd1/unit/_3123456789abcdef0123456789abcdef0
-case "$*" in
-    *" $invocation org.freedesktop.systemd1.Unit Kill si all 9") ;;
-    *" $invocation org.freedesktop.systemd1.Unit Stop s fail")
-        printf 'stop\n' >> stops
-        printf '%s\n' "Call failed: Transaction for app-parent.slice/stop is destructive (app-parent-child.slice has 'start' job queued, but 'stop' is included in transaction)." >&2
-        exit 1
-        ;;
-    *) exit 2 ;;
-esac"#,
-    );
-    let output = rerun::scripted(module_path!(), "child", dir)
+    rerun::host_client(dir, "busctl");
+    let bus = FakeSystemd::start(vec![
+        Rule::on("Kill")
+            .and(|call| call.path == OBJECT && call.args == r#"("all", 9)"#)
+            .answer(Answer::Empty),
+        Rule::on("Stop")
+            .and(|call| call.path == OBJECT && call.first.as_deref() == Some("fail"))
+            .answer(Answer::error(
+                "org.freedesktop.systemd1.TransactionIsDestructive",
+                "Transaction for app-parent.slice/stop is destructive (app-parent-child.slice has \
+                 'start' job queued, but 'stop' is included in transaction).",
+            )),
+        Rule::any().answer(Answer::error(
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "the fixture does not expect this call",
+        )),
+    ])
+    .expect("fake systemd bus");
+    let output = bus
+        .point(&mut rerun::scripted(module_path!(), "child", dir))
         .env(MODE, mode)
         .output()
         .expect("run the real pinned stop in a private environment");
     rerun::passed(&output, mode);
-    assert_eq!(
-        fs::read_to_string(dir.join("stops")).expect("the shim received Stop"),
-        "stop\n"
-    );
+    assert_eq!(bus.calls_to("Stop").len(), 1, "{:?}", bus.calls());
 }
 
 #[test]
