@@ -7,6 +7,11 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// How long a case may take, the `budget` of the target `cli-tests`. What comes before the interrupt
+/// is the fixture's own way there, a server's start or a build, and says nothing about fastgate. So a
+/// loaded machine may take all of it, and only a producer that never starts is a fault.
+const CASE_BUDGET: Duration = Duration::from_mins(3);
+
 pub(crate) fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
     interrupt_at_barrier(command, ready, || {})
 }
@@ -52,7 +57,7 @@ fn interrupt_with(
         .spawn()
         .expect("start fastgate");
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + CASE_BUDGET;
     while !ready() {
         if let Some(status) = child.try_wait().expect("status") {
             let out = child.wait_with_output().expect("the early exit report");
