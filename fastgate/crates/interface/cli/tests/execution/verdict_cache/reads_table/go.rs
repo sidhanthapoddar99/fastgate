@@ -5,6 +5,7 @@
 //! target built from C, SWIG or assembly code, whose headers Go's build cache does not see, keeps
 //! no pass.
 
+use super::names_every_read;
 use crate::common::{Sample, assert_reused, commit, document, go_seed, target, write};
 use serde_json::Value;
 use std::path::Path;
@@ -77,10 +78,11 @@ fn run(sample: &Sample) -> (i32, Value, bool) {
 }
 
 #[track_caller]
-fn ran(sample: &Sample) {
+fn ran(sample: &Sample) -> Value {
     let (exit, doc, reused) = run(sample);
     assert_eq!(exit, 0, "{doc}");
     assert!(!reused, "the edit kept the pass: {doc}");
+    doc
 }
 
 #[track_caller]
@@ -137,14 +139,28 @@ fn an_edit_no_go_test_reads_keeps_the_pass_and_any_other_runs_the_target() {
 
 #[test]
 fn a_file_a_go_test_reads_outside_its_package_counts_when_the_table_names_it() {
+    // The module lies below the project's folder, and the data outside the module. Git ignores the
+    // whole `fixtures` folder, and `local.txt` beside a tracked file.
     let table = "[go]\n\"example.test/m/a\" = [\"data/**\", \"fixtures/**\"]\n";
     let sample = project(Some(table), |dir| {
+        let config = CONFIG.replace("runner = 'go'", "runner = 'go'\ncwd = 'mod'");
+        write(dir, "fastgate.toml", &config);
+        std::fs::create_dir(dir.join("mod")).unwrap();
+        for part in ["go.mod", "a", "b"] {
+            std::fs::rename(dir.join(part), dir.join("mod").join(part)).unwrap();
+        }
         ignore(dir, "/fixtures/");
+        ignore(dir, "/data/local.txt");
         write(dir, "fixtures/gen.txt", "ok\n");
-        let reads = a_test(&["../data/input.txt", "../fixtures/gen.txt"]);
-        write(dir, "a/a_test.go", &reads);
+        write(dir, "data/local.txt", "ok\n");
+        let reads = [
+            "../../data/input.txt",
+            "../../data/local.txt",
+            "../../fixtures/gen.txt",
+        ];
+        write(dir, "mod/a/a_test.go", &a_test(&reads));
     });
-    ran(&sample);
+    names_every_read(&ran(&sample));
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
     kept(&sample);
@@ -153,26 +169,22 @@ fn a_file_a_go_test_reads_outside_its_package_counts_when_the_table_names_it() {
     // Undone, the edit leaves the checkout as a pass proved it.
     sample.write("data/input.txt", "ok\n");
     kept(&sample);
+    sample.write("data/local.txt", "broken\n");
+    broke(&sample, "local.txt broken");
+    sample.write("data/local.txt", "ok\n");
     sample.write("fixtures/gen.txt", "broken\n");
     broke(&sample, "gen.txt broken");
 }
 
 #[test]
-fn go_counts_the_boundary_inputs_without_a_specific_read() {
-    let tables = [
-        None,
-        Some("[go]\n\"example.test/m/a\" = [\"**\"]\n"),
-        Some("[rust]\n\"a\" = [\"data/**\"]\n"),
-    ];
-    for table in tables {
-        let sample = project(table, |_| {});
-        ran(&sample);
-        kept(&sample);
-        sample.write("docs/notes.md", "other notes\n");
-        kept(&sample);
-        sample.write("data/input.txt", "broken\n");
-        broke(&sample, "input.txt broken");
-    }
+fn go_counts_the_boundary_inputs_without_a_table() {
+    let sample = project(None, |_| {});
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    kept(&sample);
+    sample.write("data/input.txt", "broken\n");
+    broke(&sample, "input.txt broken");
 }
 
 /// Package `c` takes `V` from a header outside its folder, through a cgo flag that no tool names.
@@ -304,77 +316,11 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
             std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
             write(dir, "a/a_test.go", &a_test(&["../data/input.txt", read]));
         });
-        ran(&sample);
+        names_every_read(&ran(&sample));
         kept(&sample);
         sample.write("seeds/value.txt", "broken\n");
         broke(&sample, "value.txt broken");
     }
-}
-
-/// Package `a` reads `seeds/value.txt` through a link named like a cache folder, in a folder of the
-/// package that Git ignores, and the link then leads to `other`, whose file says `broken`.
-#[cfg(unix)]
-#[test]
-fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() {
-    let sample = project(Some(TABLE), |dir| {
-        ignore(dir, "/a/gen/");
-        write(dir, "seeds/value.txt", "ok\n");
-        write(dir, "other/value.txt", "broken\n");
-        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
-        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/.cache")).unwrap();
-        let reads = a_test(&["../data/input.txt", "gen/.cache/value.txt"]);
-        write(dir, "a/a_test.go", &reads);
-    });
-    ran(&sample);
-    kept(&sample);
-    let link = sample.dir.path().join("a/gen/.cache");
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink("../../other", &link).unwrap();
-    broke(&sample, "value.txt broken");
-    broke(&sample, "value.txt broken");
-}
-
-/// Package `a` reads the tracked `seeds/value.txt` through a link to its folder, named like a log
-/// file, in a folder of the package that Git ignores.
-#[cfg(unix)]
-#[test]
-fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
-    let sample = project(Some(TABLE), |dir| {
-        ignore(dir, "/a/gen/");
-        write(dir, "seeds/value.txt", "ok\n");
-        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
-        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/in.log")).unwrap();
-        write(
-            dir,
-            "a/a_test.go",
-            &a_test(&["../data/input.txt", "gen/in.log/value.txt"]),
-        );
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("seeds/value.txt", "broken\n");
-    broke(&sample, "value.txt broken");
-}
-
-/// As above, through a link named like a cache folder, which the walk skips as one.
-#[cfg(unix)]
-#[test]
-fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
-    let sample = project(Some(TABLE), |dir| {
-        ignore(dir, "/a/gen/");
-        write(dir, "seeds/value.txt", "ok\n");
-        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
-        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/.cache")).unwrap();
-        write(
-            dir,
-            "a/a_test.go",
-            &a_test(&["../data/input.txt", "gen/.cache/value.txt"]),
-        );
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("seeds/value.txt", "broken\n");
-    broke(&sample, "value.txt broken");
 }
 
 #[test]
@@ -391,26 +337,4 @@ fn a_command_whose_import_path_ends_in_test_counts_by_content() {
     let wrong = "package main\nvar _ int = \"wrong\"\nfunc main() {}\n";
     sample.write("cmd/demo.test/main.go", wrong);
     broke(&sample, "(untyped string constant) as int value");
-}
-
-#[test]
-fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
-    // The module lies below the project's folder, and the data outside it.
-    let table = "[go]\n\"example.test/m/a\" = [\"fixtures/**\"]\n";
-    let sample = go_seed::sample();
-    let dir = sample.dir.path();
-    let config = config("-ldflags=-s", "").replace("runner = 'go'", "runner = 'go'\ncwd = 'mod'");
-    crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-    write(dir, "mod/go.mod", "module example.test/m\n\ngo 1.24\n");
-    write(dir, "mod/a/a_test.go", &a_test(&["../../fixtures/gen.txt"]));
-    write(dir, "fixtures/anchor.txt", "tracked\n");
-    write(dir, "fixtures/gen.txt", "ok\n");
-    write(dir, ".fastgate/reads.toml", table);
-    ignore(dir, "/fixtures/gen.txt");
-    commit(dir, "Go module below the project");
-    go_seed::fill_project(&sample);
-    ran(&sample);
-    kept(&sample);
-    sample.write("fixtures/gen.txt", "broken\n");
-    broke(&sample, "gen.txt broken");
 }

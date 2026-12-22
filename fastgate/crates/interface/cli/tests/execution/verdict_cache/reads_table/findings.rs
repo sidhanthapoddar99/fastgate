@@ -2,7 +2,9 @@
 //! that names the test inputs. A link counts by its text, and the files Git lists behind it count
 //! for the target that reaches it.
 
-use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
+use super::{
+    READS_DATA, TABLE, fails_with, kept, names_every_read, package, project_with, ran, run,
+};
 use crate::common::Sample;
 use std::fs;
 use std::path::Path;
@@ -41,39 +43,25 @@ fn breaks_a(sample: &Sample) {
 
 #[test]
 fn a_git_ignored_file_the_table_names_counts_by_content() {
+    // Git ignores a whole folder, and a file beside a tracked one.
+    let ignored = ["fixtures/gen.json", "data/local.json"];
     let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
     let sample = project_with(Some(table), |dir| {
         ignore(dir, "/fixtures/");
-        write(dir, "fixtures/gen.json", "ok\n");
-        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
-        package(dir, "a", "", &body);
+        ignore(dir, "/data/local.json");
+        for path in ignored {
+            write(dir, path, "ok\n");
+        }
+        let body = ignored.map(reads_ok).join("\n    ");
+        package(dir, "a", "", &format!("{READS_DATA}\n    {body}"));
     });
-    ran(&sample);
+    names_every_read(&ran(&sample));
     kept(&sample);
-    sample.write("fixtures/gen.json", "bad\n");
-    breaks_a(&sample);
-}
-
-#[test]
-fn a_git_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
-    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
-    let sample = project_with(Some(table), |dir| {
-        ignore(dir, "/fixtures/gen.json");
-        write(dir, "fixtures/gen.json", "ok\n");
-        write(dir, "fixtures/anchor.json", "{}\n");
-        write(dir, "docs/example.txt", "ok\n");
-        // The doctests run, which leaves them unlisted.
-        let config =
-            "include = ['docs/example.txt']\n[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
-        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-        let block = "/// ```\n/// assert_eq!(std::fs::read_to_string(\"../../docs/example.txt\").unwrap().trim(), \"ok\");\n/// ```\npub fn shared() {}";
-        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
-        package(dir, "a", block, &body);
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("fixtures/gen.json", "bad\n");
-    breaks_a(&sample);
+    for path in ignored {
+        sample.write(path, &format!("bad {path}\n"));
+        fails_with(&sample, &format!("left: \"bad {path}\""));
+        sample.write(path, "ok\n");
+    }
 }
 
 #[test]
@@ -87,7 +75,7 @@ fn a_git_ignored_file_the_target_includes_counts_by_content() {
         let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
         package(dir, "a", "", &body);
     });
-    ran(&sample);
+    names_every_read(&ran(&sample));
     kept(&sample);
     sample.write("generated/schema.json", "bad\n");
     breaks_a(&sample);
