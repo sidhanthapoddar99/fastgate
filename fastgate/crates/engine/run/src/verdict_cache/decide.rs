@@ -13,7 +13,7 @@
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
-use super::{Pending, Run, around, boundary, fresh};
+use super::{Choice, Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
@@ -171,7 +171,7 @@ impl<'a> Run<'a> {
         // A run cannot check a pass of more than it makes, so no such pass is drawn.
         // Nor is one of a target that always runs, because every other gate runs it anyway.
         let more = matched.extract_if(.., |found| {
-            found.looked.pending.more || self.always_runs(&found.looked.target)
+            found.looked.pending.choice.more || self.always_runs(&found.looked.target)
         });
         let more: Vec<_> = more.collect();
         if self.shadow.is_none()
@@ -184,7 +184,7 @@ impl<'a> Run<'a> {
             if self
                 .pending
                 .get(target)
-                .is_some_and(|p| p.sampled.is_some())
+                .is_some_and(|p| p.choice.sampled.is_some())
             {
                 decided.sampled.insert(target.clone());
             }
@@ -395,13 +395,13 @@ impl<'a> Run<'a> {
             store
                 .confirm_verdict_at(
                     root,
-                    &pending.key,
+                    &pending.choice.key,
                     &pending.attempt,
                     confirmations.stamps(),
                     selecting,
                 )
                 .map_err(Unkeyable::new)?;
-            if !store.same_failure(&pending.key, &pending.failed, root) {
+            if !store.same_failure(&pending.choice.key, &pending.choice.failed, root) {
                 return Err(Unkeyable::new(
                     "a failure ended the pass during lookup".into(),
                 ));
@@ -597,22 +597,24 @@ impl<'a> Run<'a> {
         let looked = Looked {
             target,
             pending: Pending {
+                choice: Choice {
+                    missed: matches!(decision, Lookup::Miss(_)),
+                    matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
+                    moved,
+                    key,
+                    grouped,
+                    more,
+                    failed,
+                    looked,
+                    sampled: None,
+                },
                 watch: boundary::Watch::Idle,
-                missed: matches!(decision, Lookup::Miss(_)),
-                matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
-                moved,
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,
-                key,
-                grouped,
-                more,
-                failed,
-                looked,
                 before,
                 environment,
                 launched,
-                sampled: None,
             },
             note,
         };
@@ -689,7 +691,7 @@ impl<'a> Run<'a> {
             mut note,
         } = looked;
         note.why.push_str(&pending.before.data_note);
-        pending.sampled = sampled;
+        pending.choice.sampled = sampled;
         if self.selecting {
             return;
         }
@@ -699,7 +701,7 @@ impl<'a> Run<'a> {
             self.look_learned(&target, &mut pending);
         }
         self.decisions
-            .insert(target.clone(), (Some(pending.key.clone()), note));
+            .insert(target.clone(), (Some(pending.choice.key.clone()), note));
         self.pending.insert(target, pending);
     }
 
@@ -727,7 +729,7 @@ impl<'a> Run<'a> {
         note.state = VerdictState::Reused;
         note.why = "the action, tools, environment and inputs match a verified pass".into();
         if let Some(part) = self.part(&target) {
-            note.why.push_str(&match pending.more {
+            note.why.push_str(&match pending.choice.more {
                 true => format!(" of the whole target, which covers {part}"),
                 false => format!(" of {part} alone, not of the whole target"),
             });
@@ -735,11 +737,12 @@ impl<'a> Run<'a> {
         note.why.push_str(&pending.before.data_note);
         self.store.bind_ignored(
             &mut note,
-            &pending.key,
+            &pending.choice.key,
             pending.before.inputs().whole(),
             &pass.origin,
         );
-        self.decisions.insert(target, (Some(pending.key), note));
+        self.decisions
+            .insert(target, (Some(pending.choice.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
             passed: pass.counts.passed.get(),

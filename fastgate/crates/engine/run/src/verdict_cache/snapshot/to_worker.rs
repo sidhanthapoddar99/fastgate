@@ -1,0 +1,91 @@
+//! What a worker gets of the look that its coordinator took at a target.
+
+use super::{Facts, Snapshot, until};
+use fastgate_cache::declared::{Place, RunInputs, RunInputsHandoff};
+use fastgate_cache::files::Files;
+use fastgate_cache::outputs::{Outputs, OutputsHandoff};
+use fastgate_workspace::config::Loaded;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
+
+/// A [`Snapshot`] but for its look at the checkout, which all targets of one file share.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::verdict_cache) struct SnapshotHandoff {
+    warning: Option<String>,
+    computed: BTreeSet<String>,
+    test_files: Option<Vec<String>>,
+    pub(in crate::verdict_cache) inputs: RunInputsHandoff,
+    facts: Facts,
+    outputs: OutputsHandoff,
+}
+
+impl Snapshot {
+    /// This look for the worker of `target`, or `None` when the worker must look for itself. Each
+    /// field is named, so a new one does not compile until someone says whether a worker needs it.
+    pub(in crate::verdict_cache) fn to_handoff(
+        &self,
+        target: &str,
+        max_bytes: usize,
+    ) -> Option<SnapshotHandoff> {
+        let Self {
+            warning,
+            computed,
+            test_files,
+            files,
+            inputs,
+            facts,
+            outputs,
+            // The target's note, which goes with it, ends with these words.
+            data_note: _,
+            // The coordinator is done with both: it has decided, and made the build folders.
+            draft: _,
+            unbuilt: _,
+            // Each is a hash of the fields above.
+            digest: _,
+            toolchain: _,
+        } = self;
+        // Go's settings can hold the credentials of a private proxy, and depend on a `go.work`
+        // above the checkout, so no file ever holds them.
+        if facts.iter().any(|(name, _)| name == "go env") {
+            return None;
+        }
+        Some(SnapshotHandoff {
+            warning: warning.clone(),
+            computed: computed.clone(),
+            test_files: test_files.clone(),
+            inputs: inputs.to_handoff(files, target, max_bytes)?,
+            facts: facts.clone(),
+            outputs: outputs.to_handoff(),
+        })
+    }
+
+    /// The look that `handoff` was made of, over the checkout's `files`, and `wide` for a target
+    /// that counts the whole checkout.
+    pub(in crate::verdict_cache) fn from_handoff(
+        handoff: SnapshotHandoff,
+        (files, wide): (&Arc<Files>, Option<&Arc<Files>>),
+        target: &str,
+        place: &Place<'_>,
+        loaded: &Loaded,
+    ) -> Option<Self> {
+        let SnapshotHandoff {
+            warning,
+            computed,
+            test_files,
+            inputs,
+            facts,
+            outputs,
+        } = handoff;
+        let project = &loaded.project;
+        let inputs = RunInputs::from_handoff(inputs, files, wide, target, place, project, until())?;
+        let prefix = Path::new(&place.repo.prefix);
+        let (top, root) = (files.root(), &loaded.root);
+        let outputs = Outputs::from_handoff(outputs, top, prefix, &place.exclude, root)?;
+        Some(Self {
+            computed,
+            test_files,
+            ..Self::new(warning, Arc::clone(files), inputs, facts, outputs)
+        })
+    }
+}

@@ -18,10 +18,7 @@ fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
     };
     write(".gitignore", "/data/\n");
     files.iter().for_each(|(path, text)| write(path, text));
-    let git = fastgate_base::test_git::command(dir.path())
-        .args(["init", "-q"])
-        .status();
-    assert!(git.expect("git starts").success());
+    fastgate_base::test_git::git(dir.path(), &["init", "-q"]);
     dir
 }
 

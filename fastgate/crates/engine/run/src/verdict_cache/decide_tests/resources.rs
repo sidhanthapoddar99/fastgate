@@ -16,7 +16,7 @@ fn fixture() -> Checkout {
         let text = fs::read_to_string(c.loaded.root.join(&file)).unwrap();
         c.write(&file, &format!("resources=['inbox']\n{text}"));
     }
-    super::super::tests::committed_checkout(&c.loaded.root);
+    committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();
     c
 }
@@ -47,7 +47,7 @@ fn recipe(text: &str) -> Checkout {
     c.write(".gitignore", "generated/\n");
     fs::create_dir_all(c.loaded.root.join("generated")).unwrap();
     c.write("generated/data.sql", "one");
-    super::super::tests::committed_checkout(&c.loaded.root);
+    committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();
     c
 }
@@ -168,7 +168,7 @@ fn admitted_resource_identity_is_observed_once_per_round_and_rechecked() {
     let calls = c.dir.path().join("calls");
     fs::write(&token, "one").unwrap();
     c.write(".fastgate/resources/team/inbox.yaml",&format!("inputs: []\nidentity:\n  run: [sh, -c, 'test -z \"$FG_TEST_RUNTIME\" && echo call >> \"$CALLS\" && cat \"$TOKEN_FILE\"']\n  env:\n    TOKEN_FILE: '{}'\n    CALLS: '{}'\nstart: [{{run: ['true', '{{identity}}']}}]\nstop: []",token.display(),calls.display()));
-    super::super::tests::committed_checkout(&c.loaded.root);
+    committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();
     let lang = StubRust::default();
     let languages = Languages::new()
@@ -200,17 +200,7 @@ fn proved(c: &Checkout, tag: &str) -> BTreeSet<String> {
     let lang = StubRust::default();
     let languages = Languages::new().with(&lang);
     let dir = c.claim(tag);
-    let scope = Scope {
-        loaded: &c.loaded,
-        scoped: &NONE,
-        home: &c.home,
-        project: &c.project,
-        run_id: "plan",
-        dir: &dir,
-        languages: &languages,
-        shadow: false,
-        repo: fastgate_workspace::git::Repo::open(&c.loaded.root).unwrap(),
-    };
+    let scope = scope(&c.loaded, (&c.home, &c.project), &dir, &languages);
     let Some(run) = Run::open(scope, Box::new(|| Some(c.loaded.options.clone())), true) else {
         return BTreeSet::new();
     };
@@ -224,7 +214,7 @@ fn selection_requires_the_same_seed_and_the_code_that_earned_the_pass() {
     c.prime(&c.names);
     assert!(proved(&c, "first").contains("mail"));
     c.write("README.md", "unrelated");
-    super::super::tests::committed_checkout(&c.loaded.root);
+    committed_checkout(&c.loaded.root);
     assert!(proved(&c, "advanced").contains("mail"));
     c.write("seed.sql", "two");
     assert!(proved(&c, "moved").is_empty());
@@ -254,7 +244,13 @@ fn verification_samples_keep_resource_inputs_and_turn_off_inner_results() {
     run.sample_every_match();
     let result = run.decide_all(&c.asked(&c.names[..1]));
     assert!(result.sampled.contains("mail"));
-    assert!(run.pending["mail"].key.parts.contains_key("resource inbox"));
+    assert!(
+        run.pending["mail"]
+            .choice
+            .key
+            .parts
+            .contains_key("resource inbox")
+    );
     assert!(
         super::super::tool_replay(&c.loaded.config, "mail", None, Some(&run))
             == crate::contract::ToolReplay::Off
@@ -324,7 +320,7 @@ fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
     let mut c = fixture();
     let marker = c.dir.path().join("touched");
     c.write(".fastgate/resources/team/inbox.yaml",&format!("inputs: []\nidentity:\n  run: [sh, -c, 'touch {} && echo release']\nstart: [{{run: ['true']}}]\nstop: []",marker.display()));
-    super::super::tests::committed_checkout(&c.loaded.root);
+    committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();
     let lang = StubRust::default();
     let events = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
@@ -357,7 +353,7 @@ fn resource_compose_file_after_f_enters_the_key_even_when_inputs_omit_it() {
             "inputs: []\nstart: [{{run: {argv}, env: {{PATH: '{path}'}}}}]\nstop: []"
         ));
         c.write("stack.yaml", "services: {}\n");
-        super::super::tests::committed_checkout(&c.loaded.root);
+        committed_checkout(&c.loaded.root);
         c.prime(&c.names);
         assert_eq!(reused(&c, "same", || {}), ["copy", "mail", "plain"]);
         c.write("stack.yaml", "services: {mail: {image: local}}\n");

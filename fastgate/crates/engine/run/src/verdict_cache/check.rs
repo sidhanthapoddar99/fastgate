@@ -49,7 +49,7 @@ impl Run<'_> {
         pending: &Pending,
         (pass, unchanged): (Option<&VerdictPass>, bool),
     ) -> Option<&'static str> {
-        let stored = pending.sampled.as_ref()?;
+        let stored = pending.choice.sampled.as_ref()?;
         if target.status == TargetStatus::NotRun {
             return Some("the check of the stored pass could not end, so no pass is stored");
         }

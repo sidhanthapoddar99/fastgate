@@ -156,17 +156,11 @@ pub(super) fn shared_build_check(
     // The borrowed build ran between the two looks, so the folders' stamps count: a file made
     // and removed in that time shows only there, and the build may have read it.
     let mut parts = expected.split(':');
-    let inputs = before.key().split(':').next();
-    let (files_changed, toolchain_changed, folders_only) =
-        match (parts.next(), parts.next(), parts.next()) {
-            (Some(exp_inputs), Some(exp_toolchain), Some(exp_strict)) => (
-                exp_strict != before.strict_inputs_digest(),
-                exp_toolchain != before.toolchain_digest() || compiler_changed,
-                // The strict part adds only the folders' stamps to the files.
-                Some(exp_inputs) == inputs,
-            ),
-            _ => (expected != before.key(), compiler_changed, false),
-        };
+    let (inputs, toolchain, strict) = (parts.next(), parts.next(), parts.next());
+    let files_changed = strict != Some(before.strict_inputs_digest());
+    let toolchain_changed = toolchain != Some(before.toolchain_digest()) || compiler_changed;
+    // The strict part adds only the folders' stamps to the files.
+    let folders_only = inputs == before.key().split(':').next();
     match (files_changed, toolchain_changed) {
         (false, false) => None,
         (true, false) if folders_only => Some((

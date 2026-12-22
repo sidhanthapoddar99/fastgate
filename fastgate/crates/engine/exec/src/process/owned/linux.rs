@@ -349,25 +349,31 @@ mod last_word_tests {
     fn child(script: &str) -> Child {
         Command::new("sh")
             .args(["-c", script])
+            .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("a child")
     }
 
-    /// The helper keeps the pipe open for ten seconds, so a read that waits for its end is late.
+    /// The helper keeps the child's stderr open until this test closes its stdin, so it cannot end
+    /// before the read does, and it never outlives the test.
     #[test]
     fn an_ended_child_is_quoted_without_waiting_for_its_helper() {
-        let began = std::time::Instant::now();
-        let mut refused = child("sleep 10 >/dev/null & echo ' no such property ' >&2; exit 1");
-        let over = crate::isolation::poll::wait(std::time::Duration::from_secs(5), || {
+        let limit = std::time::Duration::from_secs(30);
+        let mut refused =
+            child("exec 3<&0; cat <&3 >/dev/null & echo ' no such property ' >&2; exit 1");
+        let helper = refused.stdin.take().expect("the helper's stdin");
+        let over = crate::isolation::poll::wait(limit, || {
             crate::isolation::systemd::scope::ended(refused.id())
         });
         assert!(over, "the child ends by itself");
-        assert_eq!(
-            last_words(&mut refused).as_deref(),
-            Some("no such property")
-        );
-        assert!(began.elapsed() < std::time::Duration::from_secs(8));
+        std::thread::scope(|scope| {
+            let said = scope.spawn(|| last_words(&mut refused));
+            let at_once = crate::isolation::poll::wait(limit, || said.is_finished());
+            drop(helper);
+            assert!(at_once, "the read waited for the helper");
+            assert_eq!(said.join().unwrap().as_deref(), Some("no such property"));
+        });
         refused.wait().expect("reaped");
     }
 

@@ -417,7 +417,7 @@ impl Run<'_> {
             snapshot: pending.before.key().to_owned(),
             attempt: pending.attempt.to_handoff(),
             key: key.clone(),
-            failed: pending.failed.clone(),
+            failed: pending.choice.failed.clone(),
             pass,
             artifacts,
         });

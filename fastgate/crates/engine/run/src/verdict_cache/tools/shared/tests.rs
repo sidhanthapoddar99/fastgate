@@ -328,6 +328,7 @@ fn shared_metadata_misses_when_cargo_symlink_or_path_order_changes() {
 mod recording {
     use super::*;
     use crate::verdict_cache::tools::Answers;
+    use fastgate_base::test_git::git;
 
     /// A Cargo that prints the fixture's answer to `cargo metadata` in a folder.
     struct FakeCargo {
@@ -457,24 +458,13 @@ mod recording {
         let root = dir.path();
         let home = root.join("home");
         let mut cargo = FakeCargo::new(root);
-        let path_env = crate::verdict_cache::test_path::host();
         let fake = std::path::PathBuf::from(&cargo.env["PATH"]);
         cargo.env.insert(
             "PATH".into(),
             crate::verdict_cache::test_path::with(&[fake]),
         );
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(root)
-                    .args(args)
-                    .env("PATH", &path_env)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "--", "Cargo.toml", "pkg/Cargo.toml"]);
+        git(root, &["init", "-q"]);
+        git(root, &["add", "--", "Cargo.toml", "pkg/Cargo.toml"]);
 
         let mut coordinator = Answers::new(test_keys(&home));
         coordinator.record_shared();
@@ -551,19 +541,8 @@ mod recording {
         fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
         let settings = rustup_home.join("settings.toml");
         fs::write(&settings, "default_toolchain = \"1.100.1\"\n").unwrap();
-        let path_env = crate::verdict_cache::test_path::host();
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(&root)
-                    .args(args)
-                    .env("PATH", &path_env)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "--", "a.rs"]);
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "--", "a.rs"]);
 
         let fake_cargo = bin.join("cargo");
         make_compiled_executable(&fake_cargo);
@@ -702,19 +681,8 @@ mod recording {
             "negative manager answer must never be shared"
         );
 
-        let path_env = crate::verdict_cache::test_path::host();
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(&root)
-                    .args(args)
-                    .env("PATH", &path_env)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "--", "a.txt"]);
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "--", "a.txt"]);
         let repo = Repo::open(&root).unwrap();
         let files = Arc::new(
             Files::look(
@@ -872,24 +840,13 @@ mod recording {
         let root = dir.path();
         let home = root.join("home");
         let mut cargo = FakeCargo::new(root);
-        let path_env = crate::verdict_cache::test_path::host();
         let fake = std::path::PathBuf::from(&cargo.env["PATH"]);
         cargo.env.insert(
             "PATH".into(),
             crate::verdict_cache::test_path::with(&[fake]),
         );
-        let git = |args: &[&str]| {
-            assert!(
-                fastgate_base::test_git::command(root)
-                    .args(args)
-                    .env("PATH", &path_env)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q"]);
-        git(&["add", "--", "Cargo.toml", "pkg/Cargo.toml"]);
+        git(root, &["init", "-q"]);
+        git(root, &["add", "--", "Cargo.toml", "pkg/Cargo.toml"]);
 
         let mut coordinator = Answers::new(test_keys(&home));
         coordinator.record_shared();

@@ -35,7 +35,7 @@ fn consumers() -> Checkout {
     );
     checkout.write("target/.rustc_info.json", "{}");
     checkout.write("target/debug/app.d", "dep");
-    super::super::tests::committed_checkout(root);
+    committed_checkout(root);
     checkout.loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
     checkout
 }
@@ -152,7 +152,7 @@ fn with_a_user_of_the_include() -> Checkout {
 
 fn recommit(c: &mut Checkout) {
     let root = c.loaded.root.clone();
-    super::super::tests::committed_checkout(&root);
+    committed_checkout(&root);
     c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
 }
 
@@ -287,7 +287,7 @@ fn borrowed(between: fn(&Checkout)) -> bool {
     let seen = worker.look_up(c.asked(&["web".to_owned()]), &[]);
     let admission = worker.verify_preparation("web", seen.snapshots.get("web"), &seal);
     assert!(admission.is_ok(), "{admission:?}");
-    let mut report = passing_report(&["web".to_owned()]);
+    let mut report = passing_report(&["web"]);
     let compiler = None;
     report.targets[0].shared_build = Some(crate::contract::SharedBuild { compiler });
     let finished = worker.finish(&report, Ok(()));

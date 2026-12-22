@@ -12,26 +12,23 @@ pub use sealed::SealedFile;
 
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
-use super::snapshot::{Snapshot, until};
+use super::snapshot::{Snapshot, SnapshotHandoff};
 use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
-use super::{CheckoutIdentity, Pending, Run, around, boundary};
+use super::{CheckoutIdentity, Choice, Pending, Run, around, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
-    declared::RunInputsHandoff,
     files::Files,
-    ordinary::{Attempt, AttemptHandoff, VerdictKey, VerdictNote, VerdictPass, ignored},
-    outputs::{Outputs, OutputsHandoff},
+    ordinary::{Attempt, AttemptHandoff, VerdictNote, ignored},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
-const WIRE_MAGIC: &[u8] = b"fgbh2";
+const WIRE_MAGIC: &[u8] = b"fgbh3";
 
 type MatchedHandoff<'h> = (
     String,
@@ -97,35 +94,13 @@ impl From<CheckoutIdentity> for CheckoutIdentityDto {
 struct TargetHandoff {
     target: String,
     key_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    warning: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    computed: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    test_files: Option<Vec<String>>,
-    inputs: RunInputsHandoff,
-    facts: Vec<(String, String)>,
-    outputs: OutputsHandoff,
+    before: SnapshotHandoff,
     attempt: AttemptHandoff,
-    key: VerdictKey,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    grouped: Option<VerdictKey>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    more: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    missed: bool,
-    matched: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    moved: Vec<VerdictKey>,
-    failed: VerdictKey,
-    looked: SystemTime,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sampled: Option<VerdictPass>,
+    choice: Choice,
     note: VerdictNote,
     /// The note's baseline of the ignored files at the last pass, which the note never writes out
     /// because no report holds it. The worker that keeps the miss compares against it to name the
     /// ignored files that changed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     ignored_pass: Option<ignored::Baseline>,
 }
 
@@ -230,28 +205,33 @@ impl Run<'_> {
         let mut checkout_wide_bin: Option<Vec<u8>> = None;
         let mut entries = Vec::with_capacity(self.pending.len());
         for (target, pending) in &self.pending {
-            if !accepts(target) || !Arc::ptr_eq(&pending.before.files, base_files) {
-                continue;
-            }
-            // Never write raw Go environment facts (which may hold private GOPROXY credentials or
-            // depend on parent go.work discovery) to the worker handoff file.
-            if pending.before.facts().iter().any(|(k, _)| k == "go env") {
+            // Each field is named, so a new one does not compile until someone says whether a worker
+            // needs it.
+            let Pending {
+                choice,
+                attempt,
+                before,
+                environment,
+                // The worker's job holds it.
+                launched: _,
+                // The worker plans its own watch and looks at the learned files itself.
+                watch: _,
+                observed: _,
+                learned: _,
+            } = pending;
+            if !accepts(target) || !Arc::ptr_eq(&before.files, base_files) {
                 continue;
             }
             let Some((_, note)) = self.decisions.get(target) else {
                 continue;
             };
-            let Some(key_digest) = self.handoff_digest(target, &pending.environment) else {
+            let Some(key_digest) = self.handoff_digest(target, environment) else {
                 continue;
             };
-            let Some(inputs) = pending
-                .before
-                .inputs()
-                .to_handoff(base_files, target, budget)
-            else {
+            let Some(before) = before.to_handoff(target, budget) else {
                 continue;
             };
-            if inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
+            if before.inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
                 let wide = base_files.export_widened_bounded("", budget)?;
                 budget = budget.checked_sub(wide.len())?;
                 checkout_wide_bin = Some(wide);
@@ -259,22 +239,9 @@ impl Run<'_> {
             let entry = TargetHandoff {
                 target: target.clone(),
                 key_digest,
-                warning: pending.before.warning.clone(),
-                computed: pending.before.computed.clone(),
-                test_files: pending.before.test_files.clone(),
-                inputs,
-                facts: pending.before.facts().to_vec(),
-                outputs: pending.before.outputs.to_handoff(),
-                attempt: pending.attempt.to_handoff(),
-                key: pending.key.clone(),
-                grouped: pending.grouped.clone(),
-                more: pending.more,
-                missed: pending.missed,
-                matched: pending.matched,
-                moved: pending.moved.clone(),
-                failed: pending.failed.clone(),
-                looked: pending.looked,
-                sampled: pending.sampled.clone(),
+                before,
+                attempt: attempt.to_handoff(),
+                choice: choice.clone(),
                 note: note.clone(),
                 ignored_pass: note.ignored_pass.clone(),
             };
@@ -365,7 +332,7 @@ impl Run<'_> {
                 &looked.pending.before,
                 &mut decided.snapshots,
             );
-            let sampled = looked.pending.sampled.take();
+            let sampled = looked.pending.choice.sampled.take();
             if sampled.is_some() {
                 decided.sampled.insert(looked.target.clone());
             }
@@ -448,62 +415,43 @@ impl Run<'_> {
         base_files: &Arc<Files>,
         checkout_wide: Option<&Arc<Files>>,
     ) -> Option<Vec<Looked>> {
-        let project_prefix = Path::new(&self.place.repo.prefix);
-        let mut built = Vec::with_capacity(matched.len());
-        for (target, effective, launched, entry) in matched {
-            let attempt = Attempt::from_handoff(entry.attempt.clone(), &self.store)?;
-            let inputs = fastgate_cache::declared::RunInputs::from_handoff(
-                entry.inputs.clone(),
-                base_files,
-                checkout_wide,
-                &target,
-                &self.place,
-                &self.loaded.project,
-                until(),
-            )?;
-            let outputs = Outputs::from_handoff(
-                entry.outputs.clone(),
-                base_files.root(),
-                project_prefix,
-                &self.place.exclude,
-                &self.loaded.root,
-            )?;
-            let mut before = Snapshot::new(
-                entry.warning.clone(),
-                Arc::clone(base_files),
-                inputs,
-                entry.facts.clone(),
-                outputs,
-            );
-            before.computed = entry.computed.clone();
-            before.test_files = entry.test_files.clone();
-            built.push(Looked {
-                target,
+        let looks = (base_files, checkout_wide);
+        let built = matched.into_iter();
+        let built = built.map(|(target, environment, launched, entry)| {
+            let TargetHandoff {
+                target: _,
+                key_digest: _,
+                before,
+                attempt,
+                choice,
+                note,
+                ignored_pass,
+            } = entry.clone();
+            Some(Looked {
                 pending: Pending {
-                    missed: entry.missed,
-                    matched: entry.matched,
-                    moved: entry.moved.clone(),
+                    choice,
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
                     learned: boundary::Recorded::default(),
-                    attempt,
-                    key: entry.key.clone(),
-                    grouped: entry.grouped.clone(),
-                    more: entry.more,
-                    failed: entry.failed.clone(),
-                    looked: entry.looked,
-                    before,
-                    environment: effective,
+                    attempt: Attempt::from_handoff(attempt, &self.store)?,
+                    before: Snapshot::from_handoff(
+                        before,
+                        looks,
+                        &target,
+                        &self.place,
+                        self.loaded,
+                    )?,
+                    environment,
                     launched,
-                    sampled: entry.sampled.clone(),
                 },
                 note: VerdictNote {
-                    ignored_pass: entry.ignored_pass.clone(),
-                    ..entry.note.clone()
+                    ignored_pass,
+                    ..note
                 },
-            });
-        }
-        Some(built)
+                target,
+            })
+        });
+        built.collect()
     }
 
     /// Keyed HMAC-SHA256 digest binding a target's handoff entry to its target name, effective
