@@ -83,6 +83,16 @@ impl Ended {
 }
 
 impl Launch {
+    /// Hands it to the thread that will run it, which takes it with [`Launch::taken`].
+    pub(in crate::runner) fn pass(&mut self) {
+        self.grant.iter_mut().for_each(Grant::pass);
+    }
+
+    /// This thread runs it from now on.
+    pub(in crate::runner) fn taken(&mut self) {
+        self.grant.iter_mut().for_each(Grant::taken);
+    }
+
     /// Gives both back as `ended` allows, or leaves them held and stops the run. An error says why.
     pub(in crate::runner) fn end(self, ended: Ended) -> Result<(), String> {
         let Some(grant) = self.grant else {

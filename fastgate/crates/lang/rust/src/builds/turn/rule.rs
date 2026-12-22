@@ -3,7 +3,8 @@
 //! It may wait for a process that already runs, because that process needs nothing more to end.
 //!
 //! Every such wait calls [`waits`] first. A debug build, which the tests run, stops there when the
-//! thread holds a grant. A release build checks nothing.
+//! thread holds a grant. A release build checks nothing. A grant that one thread asks for and
+//! another uses belongs to neither between the two.
 
 #[cfg(debug_assertions)]
 use {
@@ -20,8 +21,9 @@ static HELD: Mutex<Option<HashMap<ThreadId, usize>>> = Mutex::new(None);
 /// One grant's entry, for as long as it is held.
 #[derive(Debug)]
 pub(super) struct Holding {
+    /// `None` between the thread that asked for the grant and the one that uses it.
     #[cfg(debug_assertions)]
-    thread: ThreadId,
+    thread: Option<ThreadId>,
 }
 
 impl Holding {
@@ -33,24 +35,40 @@ impl Holding {
                 .get_or_insert_default()
                 .entry(thread)
                 .or_default() += 1;
-            Self { thread }
+            Self {
+                thread: Some(thread),
+            }
         }
         #[cfg(not(debug_assertions))]
         Self {}
+    }
+
+    /// This thread hands the grant on, and holds it no more.
+    pub(super) fn pass(&mut self) {
+        #[cfg(debug_assertions)]
+        self.release();
+    }
+
+    #[cfg(debug_assertions)]
+    fn release(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let mut held = lock(&HELD);
+        let held = held.get_or_insert_default();
+        if let Some(count) = held.get_mut(&thread) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&thread);
+            }
+        }
     }
 }
 
 #[cfg(debug_assertions)]
 impl Drop for Holding {
     fn drop(&mut self) {
-        let mut held = lock(&HELD);
-        let held = held.get_or_insert_default();
-        if let Some(count) = held.get_mut(&self.thread) {
-            *count -= 1;
-            if *count == 0 {
-                held.remove(&self.thread);
-            }
-        }
+        self.release();
     }
 }
 

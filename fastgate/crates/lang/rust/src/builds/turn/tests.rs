@@ -250,3 +250,24 @@ fn a_refusal_is_read_while_a_writer_holds_the_lock() {
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
+
+/// A pool's dispatcher asks for a slot and another thread runs the case, so only that one may wait
+/// for nothing more.
+#[cfg(debug_assertions)]
+#[test]
+fn a_grant_belongs_to_the_thread_that_uses_it() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let mut case = turns.launch(("a", 0), GIB).unwrap().expect("free");
+    case.pass();
+    assert_eq!(turns.waits("a slot"), Ok(()), "it handed the grant on");
+    std::thread::scope(|scope| {
+        let turns = &turns;
+        let user = scope.spawn(move || {
+            case.taken();
+            let refused = std::panic::catch_unwind(|| turns.waits("a slot")).is_err();
+            case.end().unwrap();
+            refused && turns.waits("a slot").is_ok()
+        });
+        assert!(user.join().expect("no panic"));
+    });
+}

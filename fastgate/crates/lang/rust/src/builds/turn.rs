@@ -73,7 +73,7 @@ pub(crate) struct Grant {
     pub(crate) turns: Turns,
     member: String,
     held: Held,
-    _holds: rule::Holding,
+    holds: rule::Holding,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +106,16 @@ impl Grant {
             Err(why) => format!("its memory could not be given back: {why}"),
         };
         Err(self.turns.fault(&self.member, &why))
+    }
+
+    /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
+    pub(crate) fn pass(&mut self) {
+        self.holds.pass();
+    }
+
+    /// This thread uses it from now on.
+    pub(crate) fn taken(&mut self) {
+        self.holds = rule::Holding::here();
     }
 
     /// Leaves it charged for good, because `why` says its processes were not shown gone. Nothing of
@@ -309,7 +319,7 @@ impl Turns {
             turns: self.clone(),
             member: member.to_owned(),
             held,
-            _holds: rule::Holding::here(),
+            holds: rule::Holding::here(),
         }
     }
 

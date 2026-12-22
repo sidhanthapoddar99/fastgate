@@ -25,6 +25,11 @@ enum Work {
 }
 
 impl Work {
+    fn launch(&mut self) -> &mut Launch {
+        let (Self::Case(launch) | Self::Doctests(launch)) = self;
+        launch
+    }
+
     fn unused(self) -> Result<(), String> {
         let (Self::Case(launch) | Self::Doctests(launch)) = self;
         launch.end(Ended::NotStarted)
@@ -113,16 +118,18 @@ impl<'e> Desk<'e> {
     }
 
     /// Starts a worker with `work`. When its thread cannot start, the slot goes back.
-    fn start<'s>(self, scope: &'s Scope<'s, 'e>, work: Work, send: mpsc::SyncSender<Msg>)
+    fn start<'s>(self, scope: &'s Scope<'s, 'e>, mut work: Work, send: mpsc::SyncSender<Msg>)
     where
         'e: 's,
     {
+        work.launch().pass();
         let given = Arc::new(Mutex::new(Some(work)));
         let taken = Arc::clone(&given);
         let started = std::thread::Builder::new()
             .name("rust-case".into())
             .spawn_scoped(scope, move || {
-                let work = lock(&taken).take();
+                let mut work = lock(&taken).take();
+                work.iter_mut().for_each(|work| work.launch().taken());
                 self.work(work, &send);
             });
         if let Err(error) = started {
