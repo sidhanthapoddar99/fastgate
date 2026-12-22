@@ -57,6 +57,57 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(events.grow(&lease, 3, 8).unwrap(), 3);
 }
 
+/// The width of a run after a peer ended. It has a part of the usual budget, on memory that holds
+/// three threads by plan and more by what its last run used.
+fn width_after_a_release(no_loan: bool) -> u32 {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4).lending(true));
+    q.probe = Probe::Fixed(Machine::fixed(6, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", 6, 12 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.no_loan = no_loan;
+    ticket.ask.grow = Some(model::Growth {
+        per_thread: 4 * GIB,
+        measured: 5 * GIB / 3,
+        most: 32 * GIB,
+        ..Default::default()
+    });
+    ticket.ask.borrow_by_measure();
+    let record = model::Lease::fixture(ticket, 3);
+    let file = {
+        let mut launch = LaunchRecord::for_ticket(&record.ticket);
+        launch.stage = Stage::Running;
+        let admission = store.admission().unwrap();
+        store
+            .write_lease_with_launch(&admission, &record, &launch)
+            .unwrap()
+    };
+    let lease = Lease::held(&q, record, file, Duration::ZERO, 12 * GIB);
+    let ceiling = lease.width_limit();
+    if ceiling <= lease.threads() {
+        return lease.threads();
+    }
+    let peer = store
+        .write_ticket(
+            &store.admission().unwrap(),
+            &Ticket::fixture("peer", 3, GIB),
+        )
+        .unwrap();
+    let events = lease.subscribe(q, ceiling, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 3, 6).unwrap(), 3);
+    drop(peer);
+    events.grow(&lease, 3, 6).unwrap()
+}
+
+/// The measure says little about a run that was stopped on more threads than its grant, so it may
+/// not widen it within the usual budget either.
+#[test]
+fn a_run_that_may_not_borrow_grows_by_its_plan_alone() {
+    assert_eq!(width_after_a_release(false), 6);
+    assert_eq!(width_after_a_release(true), 3);
+}
+
 #[test]
 fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
