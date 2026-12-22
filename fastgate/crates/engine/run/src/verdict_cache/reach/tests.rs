@@ -2,7 +2,7 @@ mod commands;
 mod evidence;
 mod routes;
 
-use super::{Reach, reach};
+use super::{Allowed, Reach, reach};
 use fastgate_cache::files::Files;
 use fastgate_workspace::git::Repo;
 use std::path::Path;
@@ -43,10 +43,14 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
     let files = files.expect("a look");
     let env = [("TOOLS".to_owned(), "tools".to_owned())].into();
     let argv = argv.iter().map(|&word| word.to_owned()).collect();
+    let allowed = Allowed {
+        containers: images,
+        ..Allowed::default()
+    };
     reach(
         &Default::default(),
         &files,
-        images,
+        allowed,
         [(files.root().join(cwd), argv, &env)],
         |_| {},
         None,

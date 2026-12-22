@@ -53,8 +53,24 @@ fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
         })
     };
     assert!(stop(&SliceOwnership::submitting("lost-reply"), &fields).is_err());
-    assert!(stop(&owner, &fields.replace("Job=\n", "Job=17\n")).is_err());
     assert_eq!(stop(&owner, &fields), Ok(()));
+    let successor = fields.replace(invocation, "fedcba9876543210fedcba9876543210");
+    assert!(stop(&owner, &successor).is_err());
+    // The manager answered while its own removal, or another collector's, was still under way.
+    let answered = fields.replace("ActiveState=inactive", "ActiveState=active");
+    assert_eq!(stop(&owner, &answered), Ok(()));
+    assert_eq!(
+        stop(&owner, &answered.replace("Job=\n", "Job=17\n")),
+        Ok(())
+    );
+    // Another cgroup at the same name is not the recorded one, and says nothing about it.
+    std::fs::create_dir(&slice.dir).expect("another cgroup at the name");
+    let other = SliceOwnership::Owned {
+        device: stat.st_dev,
+        inode: 1,
+        invocation: invocation.to_owned(),
+    };
+    assert!(stop(&other, &answered).is_err());
 }
 
 #[test]

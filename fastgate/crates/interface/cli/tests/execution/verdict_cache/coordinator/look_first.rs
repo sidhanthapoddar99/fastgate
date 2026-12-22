@@ -3,26 +3,19 @@
 //! some passes asks for what is left alone. What the first look settled stays settled, and speaks
 //! for the content of that moment. What it did not settle is looked up again after the wait.
 
-mod busy;
 mod gates;
 mod metadata;
 
 use super::super::Fixture;
 use super::{NAMES, assert_only_ran, counted, executions, run_all, workspace};
+use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{Sample, assert_json_exit, assert_reused, commit, target, write};
-use busy::{Busy, piped};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
 const RUN: [&str; 5] = ["run", "--json", "alpha", "beta", "gamma"];
-
-/// How many requests the sample's queue has numbered.
-fn tickets(project: &Sample) -> String {
-    let seq = project.runtime().join("fastgate/queue/v5/seq");
-    fs::read_to_string(seq).unwrap()
-}
 
 /// Ends `run`, which must need no grant: the machine stays held while it runs.
 #[track_caller]

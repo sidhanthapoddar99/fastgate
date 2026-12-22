@@ -6,7 +6,7 @@
 # crates' tests.
 
 [general]
-min-version = "0.4.2" # the oldest config 0.4.4 reads; 0.4.3 reads it too
+min-version = "0.5.2" # the oldest fastgate that checks this repo: turns for Rust builds and the vulnerability check
 
 # Tests get the variables named here and the ones the tools need, so a pass holds in every shell and
 # under `ctl`, which exports its settings. Each switch below turns on tests or rewrites their files.

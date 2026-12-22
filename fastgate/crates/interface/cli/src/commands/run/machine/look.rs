@@ -44,12 +44,17 @@ impl Work<'_> {
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
         self.deciding(home, &dir, args, None, |verdicts, planned, languages| {
-            let Some(verdicts) = verdicts else {
+            let Some(mut verdicts) = verdicts else {
                 return Answered::default();
             };
+            let drawn = self.answered.map(|answered| &answered.sampled);
+            if let Some(drawn) = drawn.filter(|drawn| !drawn.is_empty()) {
+                verdicts.sample(drawn);
+            }
             let names = self.picked.targets.iter();
             // There is no lease yet, and no key holds what one grants.
             let mut asked = self.asked(names, &[], (planned, languages), &verdicts);
+            asked.retain(|(name, _)| !verdicts.only_keeps(name));
             for (_, env) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
                 // The lease gives the run a folder of its own, which no key holds.
                 env.remove("TMPDIR");

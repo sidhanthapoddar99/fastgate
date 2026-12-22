@@ -4,6 +4,7 @@
 //! are, and a tool neither module owns gets nothing from them, so a language crate's hooks decide.
 
 pub(crate) mod chains;
+mod git_ignores;
 pub mod js;
 pub(crate) mod python;
 #[cfg(test)]
@@ -144,8 +145,11 @@ pub(crate) fn reads_project_files(tool: Tool) -> bool {
 }
 
 /// The files that a tool opens, for a pass that rests on their content and on every other name.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct PassReads {
+    /// Whether every file of the checkout counts by content, because the tool's configs or plugins
+    /// may lead it to any.
+    pub every: bool,
     /// Endings without the dot.
     pub endings: &'static [&'static str],
     /// Names it opens in any folder.
@@ -159,14 +163,20 @@ pub struct PassReads {
     pub own_files: bool,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
+    /// Whether it leaves out what Git ignores, a file that Git lists all the same too.
+    pub git_ignores: bool,
 }
 
-/// What a pass of `tool` reads. `None` for a tool whose passes are not kept: the linters of single
-/// files and the formatters answer sooner than a look at the checkout would.
+/// What a pass of `tool` reads. `None` for a tool whose passes are not kept.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     python::pass_reads(tool)
         .or_else(|| js::pass_reads(tool))
         .or_else(|| crate::language::of(tool)?.pass_reads(tool))
+}
+
+/// Whether a pass of `tool` is kept at all.
+pub fn keeps_pass(tool: Tool) -> bool {
+    pass_reads(tool).is_some()
 }
 
 /// The virtual environment whose packages the tool loads, when one of its programs or variables
@@ -210,9 +220,11 @@ pub(crate) fn environment(command: &mut Command, tool: Tool, ctx: &Ctx<'_>) {
     js::environment(command, tool, ctx);
 }
 
-/// The variables removed from every tool's environment.
+/// The variables removed from every tool's environment: the tools' own, and what a shell or systemd
+/// sets for each process, so that no tool sees a value that its stored pass does not hold.
 pub(crate) fn removed_env() -> impl Iterator<Item = &'static str> {
-    python::REMOVED_ENV.iter().copied()
+    let own = python::REMOVED_ENV.iter().copied();
+    own.chain(fastgate_base::env::LAUNCHER_STRIPPED_NAMES)
 }
 
 /// File and folder names that decide how these tools resolve their inputs.
@@ -254,9 +266,21 @@ pub(crate) fn config_names(tool: Tool) -> &'static [&'static str] {
 
 /// The configs a unit reads besides the ones in its folders and the ones its options name.
 pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
-    let mut files = python::configs::tool_configs(unit, root);
+    let mut files = python::configs::tool_configs(unit);
     files.extend(js::configs::tool_configs(unit, root));
+    if pass_reads(unit.tool).is_some_and(|reads| reads.git_ignores) {
+        files.extend(git_ignores::files(root));
+    }
     files
+}
+
+/// The files and places that the unit's `configs` lead its tool to, for a tool that does not say
+/// what it read. A pass is kept only while its key holds each of them.
+pub(crate) fn led_to(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
+    match unit.tool {
+        Tool::Oxlint | Tool::Oxfmt => js::configs::leads::places(root, configs),
+        _ => Vec::new(),
+    }
 }
 
 /// Files explicitly named by the tool's options are config inputs.

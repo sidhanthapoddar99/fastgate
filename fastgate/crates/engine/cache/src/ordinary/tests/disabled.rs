@@ -393,3 +393,55 @@ fn a_replacement_counts_only_its_growth_and_a_purge_subtracts_the_receipt() {
         check();
     }
 }
+
+/// The pass stands between two marks of one run, and the marks of another run between them ended it.
+#[test]
+fn no_later_mark_brings_back_a_pass_that_an_earlier_one_ended() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let of = (&failed, v.root.as_path());
+    let fail = |id: &str| store.remember_failure(&failed, id);
+    let start = |id: &str| store.remember_start([], of, id);
+    for mark in [&fail as &dyn Fn(&str), &start] {
+        let look = || {
+            let mut key = failed.clone();
+            store.since_failure([&mut key], &failed, &v.root);
+            assert!(store.same_failure(&key, &failed, &v.root));
+            key
+        };
+        mark("a");
+        let stored = look();
+        v.remember(&attempt(store, &v.root, "t", &stored), &stored, "a")
+            .unwrap();
+        assert!(matches!(v.lookup(&look(), 0), Lookup::Hit(_)));
+        for id in ["c", "a"] {
+            mark(id);
+            assert!(matches!(v.lookup(&look(), 0), Lookup::Miss(_)), "{id}");
+            assert!(!store.same_failure(&stored, &failed, &v.root), "{id}");
+        }
+    }
+}
+
+/// A run keeps the pass of its own start alone, and not when the target failed since its look.
+#[test]
+fn a_start_moves_the_key_of_its_own_run_and_forgets_no_failure() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let of = (&failed, v.root.as_path());
+    let same = |key: &VerdictKey| store.same_failure(key, &failed, &v.root);
+    store.remember_failure(&failed, "red");
+    let mut key = failed.clone();
+    store.since_failure([&mut key], &failed, &v.root);
+    for run in ["one", "two"] {
+        store.remember_start([&mut key], of, run);
+        assert!(same(&key), "{run}: {}", key.selector);
+    }
+    let elsewhere = v.root.join("another checkout");
+    store.remember_start([], (&failed, &elsewhere), "three");
+    assert!(same(&key), "a start in another checkout");
+    store.remember_failure(&failed, "red again");
+    store.remember_start([&mut key], of, "four");
+    assert!(!same(&key), "a failure from before the start");
+}

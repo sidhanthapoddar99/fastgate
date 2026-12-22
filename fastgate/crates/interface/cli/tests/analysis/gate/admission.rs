@@ -110,6 +110,8 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     let first = gate(&sample, &["--all", "--cache"], 0);
     assert_eq!(statuses(&first), ["passed"; 4], "{first}");
     let checks = ran("tsc.checks");
+    // The linter counts every file, and nothing else reads this one.
+    fs::write(root.join("notes.txt"), "a note\n").unwrap();
     let second = gate(&sample, &["--all", "--cache"], 0);
     assert_eq!(statuses(&second), ["passed"; 4], "{second}");
     conforms(&sample, &["gate"], &second);
@@ -145,6 +147,8 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     assert_reused(&tests(&report), &["app-tests"]);
 
     fs::write(root.join(".git/writes"), "").unwrap();
+    // The linter counts every file, so it runs, and nothing else reads this one.
+    fs::write(root.join("notes.txt"), "a note\n").unwrap();
     let report = gate(&sample, &["--all"], 3);
     assert!(report.to_string().contains("FG6036"), "{report}");
     // The files are as they were, and the deleted pass does not answer for them.

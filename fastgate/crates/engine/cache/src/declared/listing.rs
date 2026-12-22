@@ -97,6 +97,8 @@ pub struct Listing<'a> {
     ignored: OnceLock<Result<Entries, Unkeyable>>,
     /// The commit of HEAD and the tags.
     refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
+    /// What a command that may read anything could read beside the listed files.
+    everything: OnceLock<Result<Vec<(String, String)>, Unkeyable>>,
     /// The links and nested repositories in each folder that targets derived.
     unusual: Mutex<BTreeMap<PathBuf, UnusualCell>>,
     /// This moment's look extended to the whole reach of each target that may read any file there.
@@ -120,7 +122,8 @@ impl<'a> Listing<'a> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
         let (repo, folder, exclude) = (&place.repo, &place.folder, &place.exclude);
         let files = Files::look_with(repo, folder, exclude, until, None, confirmed)?;
-        Ok(Self::of(place, Arc::new(files), Vec::new()))
+        let observed = Observation::of_look(repo, confirmed);
+        Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 
     /// Looks again at the checkout of an earlier look, and names what moved since that look began.
@@ -131,13 +134,14 @@ impl<'a> Listing<'a> {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        let listing = match files.later(until)? {
-            None => Self::of(place, Arc::clone(files), Vec::new()),
-            Some((later, moved)) => Self::of(place, Arc::new(later), moved),
+        let (now, moved) = match files.later(until)? {
+            None => (Arc::clone(files), Vec::new()),
+            Some((later, moved)) => (Arc::new(later), moved),
         };
+        let observed = Observation::of_look(&place.repo, false);
         Ok(Self {
             earlier: Some(Arc::clone(files)),
-            ..listing
+            ..Self::of(place, now, moved, observed)
         })
     }
 
@@ -150,7 +154,12 @@ impl<'a> Listing<'a> {
         })
     }
 
-    fn of(place: Arc<Place<'a>>, files: Arc<Files>, moved: Vec<PathBuf>) -> Self {
+    fn of(
+        place: Arc<Place<'a>>,
+        files: Arc<Files>,
+        moved: Vec<PathBuf>,
+        observed: Arc<Observation>,
+    ) -> Self {
         Self {
             root: files.root().join(&place.repo.prefix),
             place,
@@ -161,11 +170,12 @@ impl<'a> Listing<'a> {
             reached: OnceLock::new(),
             ignored: OnceLock::new(),
             refs: OnceLock::new(),
+            everything: OnceLock::new(),
             unusual: Mutex::default(),
             wide: Mutex::default(),
             earlier: None,
             stamps: Stamps::default(),
-            observed: Arc::default(),
+            observed,
             whole: Shared::default(),
             #[cfg(test)]
             mapped_paths: AtomicUsize::new(0),

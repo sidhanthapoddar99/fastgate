@@ -8,12 +8,15 @@ use super::{Checkout, Folder, Home, ProjectId};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
-use fastgate_run::{language::Languages, verdict_cache};
+use fastgate_run::{
+    language::Languages,
+    verdict_cache::{self, Always},
+};
 use fastgate_workspace::config::{Config, Loaded, Run};
 use std::{borrow::Cow, collections::BTreeMap};
 
 /// The run's reuse flags.
-pub(super) fn args() -> [Arg; 4] {
+pub(super) fn args() -> [Arg; 5] {
     [
         Arg::new("cache")
             .long("cache")
@@ -23,7 +26,7 @@ pub(super) fn args() -> [Arg; 4] {
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target fresh, also an unchanged one, which otherwise answers from its last pass. It saves no pass, so the next run answers only from passes saved before"),
+            .help("Run every target fresh, also an unchanged one, which otherwise answers from its last pass. In a gate that is also a target with `cache-inputs = \"never\". It saves no pass, so the next run answers only from passes saved before"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)
@@ -35,7 +38,25 @@ pub(super) fn args() -> [Arg; 4] {
             .value_parser(clap::value_parser!(std::path::PathBuf))
             .conflicts_with_all(["no-cache", "cache-shadow"])
             .hide(true),
+        Arg::new(KEEPS)
+            .long(KEEPS)
+            .action(ArgAction::SetTrue)
+            .conflicts_with_all(["no-cache", "cache-shadow", AUDIT])
+            .hide(true),
     ]
+}
+
+/// The flag a gate starts its runs with, so that a target that always runs keeps a pass that a
+/// later gate may answer from.
+pub(super) const KEEPS: &str = "keeps-always";
+
+/// What a run with the arguments `m` does with the passes of the targets that always run.
+fn always(m: &ArgMatches) -> Always {
+    // `gate` has no such flag.
+    match m.try_get_one::<bool>(KEEPS) {
+        Ok(Some(true)) => Always::Keeps,
+        _ => Always::Runs,
+    }
 }
 
 /// The flag `fastgate check --reads` starts its run with.
@@ -120,6 +141,17 @@ impl<'a> Keyed<'a> {
                 .ok()
                 .map(|(options, _)| options)
         });
-        verdict_cache::Run::new(scope, reload)
+        Some(verdict_cache::Run::new(scope, reload)?.with_always(always(args)))
+    }
+
+    /// Remembers a mark of `target`. Only one that always runs has marks, so a run that reuses
+    /// nothing opens the passes for no other, and a read audit leaves the store as it is.
+    pub(super) fn mark(&self, args: &ArgMatches, target: &str, mark: verdict_cache::Mark) {
+        if audit(args).is_none()
+            && verdict_cache::always_runs(&self.planned, target)
+            && let Some(mut verdicts) = self.verdicts(args)
+        {
+            verdicts.mark(target, mark);
+        }
     }
 }

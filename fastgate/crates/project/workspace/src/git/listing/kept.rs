@@ -218,6 +218,23 @@ impl Repo {
         store().keep(self, reading, listed, false)
     }
 
+    /// Lists the checkout now, whatever this process kept, for a reader that must see each file as
+    /// it is. The readers after it take this listing.
+    pub fn list_now(&self) -> fastgate_diag::Result<Arc<LsFiles>> {
+        let reading = self.reading();
+        let read = |args: &[&str]| self.git(args, &[]).map(|ran| ran.stdout);
+        Ok(self.keep_read(reading, LsFiles::read(read)?))
+    }
+
+    /// Lets the next look start from the kept listing though a look took it before. Only for a
+    /// caller that knows that no process ran since that listing which may have made or removed a
+    /// file: the look that confirms the next one lists again and names what anyone else changed.
+    pub fn offer_listing(&self) {
+        if let Some(kept) = store().of(self) {
+            kept.looked = false;
+        }
+    }
+
     /// The listing of this checkout that this process keeps, or a new one, which it keeps for the
     /// readers after this one. A reader that comes while another thread lists the checkout waits
     /// for that listing instead of asking Git again.

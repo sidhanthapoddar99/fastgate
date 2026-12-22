@@ -16,6 +16,24 @@ Rust
   - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
 - Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
 
+## 0.6.0
+
+Gate
+
+- **A gate on an unchanged project ends at once.** `fastgate gate`, `lint` and `typecheck` now look at their stored passes before they ask the queue, so they no longer wait while other runs hold the machine. On an 8-core server, an unchanged gate of vite with oxlint and oxfmt went from 3.1 s to 0.4 s. In `--json`, `lease` is then null, and so are `threads` and `memory_bytes` of `lint` and `typecheck`.
+- **A gate with nothing else to run now also answers for the targets with `cache-inputs = "never"`**, from their last green run in a gate, for at most 24 hours. The gate, and `fastgate merge`, name each one with the age of its result, and `--json` has them as `always_run_reused`. Any changed file, ignored ones included but not what `.fastignore` leaves out, any change in Git's own state and any red run makes them run again. So does any other start of the target in the same checkout: the old result goes before the target's first process starts, and only a green gate keeps a new one, so a run that was stopped or killed leaves none. Such a target may call `git`, `docker`, `kubectl`, `ssh` or a database session. One that may choose its tests by the last run, such as `pytest --lf`, still runs every time. A service or a list on the network is not checked again, so before a release use `fastgate gate --all --no-cache`, or `fastgate run <target>`, which starts such a target every time, as before. In a project with seven such targets and about 30,000 files, ignored ones included, an unchanged gate takes 1.7 s instead of 5.4 s. The price: a gate after an edit takes about 0.8 s longer there, 10.0 s instead of 9.2 s, because it looks at every file to keep these results. More files cost more, and a project without such a target pays nothing for this.
+- **Ruff, oxlint and oxfmt units keep their pass** when they checked their full scope and found nothing. They run again when a file of the checkout changes, a docs page too. Before, they ran in every gate. The price is a second look at the files after the tools ran: a gate of vite after an edit takes 3.3 s instead of 3.1 s.
+- **Ruff runs again in a project that sorts imports with it** (`"I"` in Ruff's `select`) or sets `per-file-target-version`. Before, the unit ended as "could not run" with "unrecognized Ruff progress record".
+- `PWD`, `OLDPWD`, `SHLVL` and `INVOCATION_ID` never reach a lint or typecheck tool, on any system. On macOS and Windows a check from another folder or a deeper shell could miss its stored pass.
+
+Runs
+
+- **A gate, a commit of exactly that tree, and a second gate: the second reuses the passes of the first**, also when the commit holds `fastgate.toml`, a boundary file or `.fastignore`. Before, a run with such a file uncommitted stored no pass, so every test target ran again after the commit. While the file is uncommitted, no pass is reused, as before. A target that needs a shared step still runs again after the commit.
+- **A project keeps its stored passes when a folder or a boundary has a name like a secret**, such as `docs/api-key/.fastignore`, `.fastgate/boundaries/private.toml` or a project in `apps/token-api/`. Before, one such name made every target and every lint or type check of the project run again each time, and `fastgate why` said "expected a non-secret file relative to the project".
+- Services of `share: run` that do not all fit in a run's memory now start one after another, so that the run keeps enough for a build job and a test case. Before, they could leave it as little as 256 MiB, and every Rust target stopped with "the run's memory cannot fund one Rust case". A resource that no selected target uses no longer changes that split.
+- A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
+- With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
+
 ## 0.5.3
 
 Lint and type checks
@@ -28,11 +46,11 @@ Busy machines
 
 - On Linux, fastgate now asks systemd itself, over a connection it keeps. Before, it started a `systemctl` or `busctl` process for nearly every question. A small lint run with two rustfmt units started 18 of them and now starts 1. This helps most while many runs keep systemd busy.
 - A run that starts right after another one gets all the threads the machine has free. Before, the CPU time of the run that had just ended could count as other programs' work, and the next run kept fewer threads for its whole life.
-- On a large machine a run gets memory for all of its threads. Before, no run got more than 32 GiB, so a machine with 96 threads ran at most 21 Rust tests at once. Past 32 GiB a run takes at most half of the memory that is free, and it never waits for that part. Where fastgate may use 64 GiB or less, nothing changes, and neither does it for runs with a pool of databases or copies.
 
 Runs
 
 - Stopping a run no longer sometimes waits its whole 10 seconds. A process whose parent had just ended is now asked to stop too.
+- A command that needs the room of a killed run now waits while that run's services are cleaned up. In a rare moment it ended with FG8003, "could not retire the service worker's empty slice", and ran nothing.
 
 Databases
 

@@ -5,7 +5,7 @@ description: Set up, run and read fastgate, the command-line program that runs a
 
 # fastgate
 
-fastgate runs the targets in the project's config, each one a test suite, linter or type checker of the project, with the project's own tools. It keeps each pass with everything the target read, so an unchanged target answers in about a tenth of a second, in any worktree. Every run on the machine waits its turn in one queue.
+fastgate runs the targets in the project's config, each one a test suite, linter or type checker of the project, with the project's own tools. It keeps each pass with everything the target read, so an unchanged target answers in about a tenth of a second, in any worktree. Every run on the machine that has work to do waits its turn in one queue.
 
 This skill is also the one home for testing practice: which checks and tests a project runs, where they live, how fast they must be, the review passes a second party runs, and how hidden state machines are found and made explicit. Pages 13 to 17 hold it.
 
@@ -69,7 +69,7 @@ Upgrading to 0.4.3? A project whose `min-version` is below 0.4.2 stops with FG20
 
 Upgrading to 0.4.2? Projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must run `fastgate config migrate`. Review the preview first (`references/01_install.md` § After an update to 0.4.2). For TypeScript, 0.4.2 can choose `bun check` for an existing `tsc` unit. Check the choice with `fastgate why <unit>`.
 
-Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is stored while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is reused while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
@@ -84,7 +84,7 @@ fastgate gate --all                        # the whole project, with lint and ty
 - Name the change set, the changes a command checks, every time, because a bare `fastgate gate` checks only uncommitted changes and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` names your uncommitted work and `--changed <branch>` all work since that branch. On `gate`, name branch work with `--delta <branch>`, because its `--changed` takes no branch.
 - Prove a change with `fastgate gate`, not `fastgate lint` and `fastgate typecheck`, because only the gate runs the project's command units. Read `references/03_commands.md` § `fastgate gate` when it exits 3 with FG9016.
 - Answer each `fastgate drift` finding in your reply: say why a test changed, or undo the change.
-- Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself.
+- Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself. One case needs a fresh run: before a release, run each target with `cache-inputs = "never"` by name, because a gate with nothing else to run answers for it from its green run in a gate of the last 24 hours.
 - Report green only for exit 0 over a named change set. Name the command that proved it, so the user can run it again.
 
 ## When you run this skill

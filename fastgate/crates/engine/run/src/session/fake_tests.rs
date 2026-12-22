@@ -136,6 +136,7 @@ fn run_in(
         guard,
         fail_fast: false,
         close_on_failure: None,
+        mark: &|_, _| {},
         queue_job: false,
         prepared: None,
         shares_passes: false,

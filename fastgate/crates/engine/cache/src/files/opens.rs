@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 /// The files that one tool opens, and the installed packages that it reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Opens {
+    /// Whether it may open any file, so each counts by its content.
+    pub every: bool,
     /// The endings of its file kinds, in lower case and without the dot.
     pub endings: &'static [&'static str],
     /// Names that it opens in any folder.
@@ -22,6 +24,9 @@ pub struct Opens {
 impl Opens {
     /// Whether the file at `path`, relative to the checkout's top, counts by its content.
     pub(crate) fn holds(&self, path: &Path) -> bool {
+        if self.every {
+            return true;
+        }
         if let Some(files) = &self.within
             && files.contains(path)
         {

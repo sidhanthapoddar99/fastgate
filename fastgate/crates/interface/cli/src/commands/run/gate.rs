@@ -12,6 +12,7 @@ use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
@@ -80,12 +81,41 @@ pub(in crate::commands) struct Tests<'a> {
     pub picked: &'a Picked,
     pub home: &'a Home,
     pub project: &'a ProjectId,
+    /// Whether the gate checks everything, so that its targets that always run matter to a later
+    /// gate: they keep a pass here, and may be answered from one before the gate asks the queue.
+    pub whole: bool,
+    /// The commit checked out, `None` when it could not be read.
+    pub commit: Option<&'a str>,
 }
 
 impl Tests<'_> {
-    /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`.
-    pub(in crate::commands) fn look(&self, queue: &Queue) -> Answered {
-        self.with(self.picked, None, |work| {
+    /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`. Those
+    /// in `drawn` run fresh although a pass matches, because an earlier look of the gate drew them.
+    pub(in crate::commands) fn look(&self, queue: &Queue, drawn: &BTreeSet<String>) -> Answered {
+        self.looked(queue, drawn, false)
+    }
+
+    /// The same for a gate that has nothing else to run. A target that always runs is then
+    /// answered from a pass no older than a day.
+    pub(in crate::commands) fn look_at_all(
+        &self,
+        queue: &Queue,
+        drawn: &BTreeSet<String>,
+    ) -> Answered {
+        self.looked(queue, drawn, self.whole)
+    }
+
+    fn looked(&self, queue: &Queue, drawn: &BTreeSet<String>, answers_always: bool) -> Answered {
+        let own = self.picked.targets.iter();
+        let earlier = Answered {
+            sampled: own.filter(|name| drawn.contains(*name)).cloned().collect(),
+            ..Answered::default()
+        };
+        self.with(self.picked, Some(&earlier), |work| {
+            let work = machine::Work {
+                answers_always,
+                ..*work
+            };
             work.look(self.home, queue, |_| {})
         })
     }
@@ -148,15 +178,14 @@ impl Tests<'_> {
         answered: Option<&Answered>,
         then: impl FnOnce(&machine::Work<'_>) -> T,
     ) -> T {
-        let command = test_command(self.args, self.picked);
+        let command = test_command(self.args, self.picked, self.whole);
         let run = RunId::generate();
         let opened = Checkout::new(&self.loaded.root);
-        let commit = super::head_of(&opened);
         let selection = &self.picked.targets;
         then(&machine::Work {
             selection,
             answered,
-            commit: commit.as_deref(),
+            commit: self.commit,
             worker_command: Some(&command),
             reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)
@@ -173,12 +202,15 @@ pub(super) fn coordinator<'a>(ctx: &Ctx<'a>) -> Ctx<'a> {
     }
 }
 
-fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
+fn test_command(args: &ArgMatches, picked: &Picked, whole: bool) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
     for flag in ["cache", "no-cache"] {
         if args.get_flag(flag) {
             words.push(format!("--{flag}").into());
         }
+    }
+    if whole && !args.get_flag("no-cache") {
+        words.push(format!("--{}", super::reuse::KEEPS).into());
     }
     words.extend(crate::commands::load_args::given(args));
     if let Some(base) = picked
@@ -220,6 +252,7 @@ pub(super) fn work<'a>(
         write_cap: None,
         checkout,
         reuse: None,
+        answers_always: false,
         audit: false,
     }
 }

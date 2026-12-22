@@ -247,8 +247,6 @@ impl Pools {
         ask.memory = ask.memory.saturating_add(base).min(ceiling).max(minimum);
         if let Some(growth) = &mut ask.grow {
             growth.min_memory = floor;
-            // What a pool used becomes the least it waits for, so its grant keeps the usual most.
-            growth.wide = 0;
             growth.base = controller.saturating_add(fixed);
             growth.per_thread = growth
                 .per_thread

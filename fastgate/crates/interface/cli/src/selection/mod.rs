@@ -149,7 +149,7 @@ pub(crate) fn checkers(loaded: &mut Loaded, picked: &[String]) -> Result<Chosen,
 /// passes. The tracked inventory is also used for project advice.
 pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
     let read = || -> fastgate_diag::Result<_> {
-        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
+        let repo = fastgate_workspace::git::Repo::open_kept(&loaded.root)?;
         let files = repo.tracked_on_disk()?;
         let unignored = private::unignored(loaded, &repo, &files)?;
         Ok((files, unignored))

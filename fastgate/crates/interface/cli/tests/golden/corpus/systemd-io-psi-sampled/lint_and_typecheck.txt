@@ -214,9 +214,9 @@ exit: Some(0)
   "checkers": {
     "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
   },
-  "lease": "<gate-run>",
-  "threads": 2,
-  "memory_bytes": 268435456,
+  "lease": null,
+  "threads": null,
+  "memory_bytes": null,
   "diagnostics": [],
   "next": []
 }

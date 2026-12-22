@@ -7,6 +7,7 @@
 mod boundaries;
 pub(crate) use boundaries::{bounded, project_text, write_project, write_test_project};
 pub(crate) mod build_notes;
+pub(crate) mod busy;
 pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod interrupt;
@@ -164,8 +165,12 @@ impl Sample {
         Self::at(tempfile::tempdir().expect("temp"), Self::tmp_home())
     }
 
+    /// A sample on the disk that holds the build, never among the sources: a check that reads the
+    /// tree beside the tests would meet its files.
     pub(crate) fn on_disk() -> Self {
-        Self::on_disk_at(&std::env::current_dir().unwrap())
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(base).expect("fixture parent");
+        Self::on_disk_at(base)
     }
 
     pub(crate) fn on_disk_at(parent: &std::path::Path) -> Self {
@@ -176,7 +181,11 @@ impl Sample {
     }
 
     pub(crate) fn with_home(home: tempfile::TempDir) -> Self {
-        let sample = Self::at(tempfile::tempdir().expect("temp"), home);
+        Self::with_home_and_checkout_in(home, &std::env::temp_dir())
+    }
+
+    pub(crate) fn with_home_and_checkout_in(home: tempfile::TempDir, parent: &Path) -> Self {
+        let sample = Self::at(tempfile::tempdir_in(parent).expect("temp"), home);
         fixture::configure_home(&sample.home.path().join("fastgate"));
         sample
     }

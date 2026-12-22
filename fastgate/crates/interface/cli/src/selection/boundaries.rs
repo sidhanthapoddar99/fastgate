@@ -31,7 +31,7 @@ pub(crate) fn warnings(
     tracked: Option<&[String]>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     warnings_with(loaded, targets, tracked, || {
-        Repo::open(&loaded.root)?.tracked()
+        Repo::open_kept(&loaded.root)?.tracked()
     })
 }
 

@@ -21,40 +21,31 @@ pub(crate) fn names(tool: Tool) -> Option<&'static [&'static str]> {
     })
 }
 
-/// The configs a unit reads besides the ones in its folders: ty's view of Git's exclude file, and
-/// the user configs each tool uses when no project config takes precedence.
-pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
-    let git_exclude = (unit.tool == Tool::Ty && root.join(".git").is_dir())
-        .then(|| root.join(".git/info/exclude"));
-    git_exclude
-        .into_iter()
-        .chain(user_configs(unit.tool))
-        .collect()
+/// The user configs that a unit reads besides the ones in its folders. Each tool uses them when no
+/// project config takes precedence.
+pub(crate) fn tool_configs(unit: &Unit) -> Vec<PathBuf> {
+    user_configs(unit.tool)
 }
 
 fn user_configs(tool: Tool) -> Vec<PathBuf> {
     let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match tool {
-        Tool::Ruff => xdg
-            .or_else(|| home.map(|h| h.join(".config")))
-            .map(|base| {
-                names(tool)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|name| base.join("ruff").join(name))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        Tool::Ty => {
-            let base = xdg.or_else(|| home.as_ref().map(|home| home.join(".config")));
-            let git = home.map(|home| home.join(".gitconfig"));
-            let git = git
+        Tool::Ruff => {
+            // The last one is where Windows keeps them.
+            let base = xdg.or_else(|| home.map(|home| home.join(".config")));
+            let bases = base
                 .into_iter()
-                .chain(base.iter().map(|base| base.join("git/config")));
-            let own = base.iter();
-            let own = own.flat_map(|base| [base.join("ty/ty.toml"), base.join("git/ignore")]);
-            own.chain(git.flat_map(|config| git_excludes(&config)))
+                .chain(std::env::var_os("APPDATA").map(PathBuf::from));
+            let names = names(tool).unwrap_or_default();
+            bases
+                .flat_map(|base| names.iter().map(move |name| base.join("ruff").join(name)))
+                .collect()
+        }
+        Tool::Ty => {
+            let base = xdg.or_else(|| home.map(|home| home.join(".config")));
+            base.into_iter()
+                .map(|base| base.join("ty/ty.toml"))
                 .collect()
         }
         Tool::Mypy => {
@@ -66,19 +57,6 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
         }
         _ => Vec::new(),
     }
-}
-
-/// The files that Git's `config` names for `core.excludesFile`. ty leaves out what they name, so one
-/// that changes can add a source. ty looks for the key in any section, and so does this.
-fn git_excludes(config: &Path) -> Vec<PathBuf> {
-    let text = crate::tools::chains::read(config).ok().flatten();
-    let text = text.unwrap_or_default();
-    let values = text.lines().filter_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        let named = key.trim().eq_ignore_ascii_case("excludesfile");
-        named.then(|| value.trim_matches([' ', '\t', '"']))
-    });
-    values.map(|value| beside(config, value)).collect()
 }
 
 /// The folders that a variable adds to those a checker searches.

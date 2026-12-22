@@ -293,7 +293,8 @@ fn run_warnings(
         return Ok(Vec::new());
     }
     crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked, || {
-        opened.repo()?.tracked()
+        // The package check lists the checkout beside this.
+        opened.repo()?.first_tracked()
     })
 }
 
@@ -651,15 +652,10 @@ fn run_targets(
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
     // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
     let selection = run.job.map_or(work.selection, |job| &job.selection);
-    let at = reuse::At {
-        home: run.home,
-        project: work.project,
-        run_id: work.run_id,
-        dir: run.run_dir,
-        checkout: work.checkout,
-    };
-    let keyed = reuse::Keyed::new(work.loaded, selection, &picked.rust_scopes, languages, at);
+    let keyed = keyed(run, selection, languages);
     let config = &keyed.planned.config;
+    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
+    let mark = |name: &str, mark| keyed.mark(run.args, name, mark);
     let req = Request {
         root: &work.loaded.root,
         config,
@@ -690,8 +686,8 @@ fn run_targets(
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        mark: &mark,
     };
-    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mut verdicts = decisions(work.reuse.is_some());
     let audit = reuse::audit(run.args);
     if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
@@ -783,15 +779,18 @@ fn run_targets(
         };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
-    let place = (work.loaded.root.as_path(), config, languages);
-    let asked = work.reuse.is_some() && filter.is_none();
-    machine::again::failed(
-        &report,
-        &run.machine.lease().env(),
-        place,
-        |_| asked,
-        || decisions(true),
-    );
+    // A read audit leaves the store as it is.
+    if audit.is_none() {
+        let place = (work.loaded.root.as_path(), config, languages);
+        let asked = work.reuse.is_some() && filter.is_none();
+        machine::again::failed(
+            &report,
+            &run.machine.lease().env(),
+            place,
+            |name| asked && !fastgate_run::verdict_cache::always_runs(work.loaded, name),
+            || decisions(true),
+        );
+    }
 
     let timing = if part.is_some() || keys.is_none() {
         None
@@ -806,6 +805,29 @@ fn run_targets(
     Ok((report, timing, finished))
 }
 
+/// Where a run with `selection` finds and keeps its passes.
+fn keyed<'a>(
+    run: &'a Started<'_>,
+    selection: &[String],
+    languages: &'a fastgate_run::language::Languages<'a>,
+) -> reuse::Keyed<'a> {
+    let work = &run.work;
+    let at = reuse::At {
+        home: run.home,
+        project: work.project,
+        run_id: work.run_id,
+        dir: run.run_dir,
+        checkout: work.checkout,
+    };
+    reuse::Keyed::new(
+        work.loaded,
+        selection,
+        &work.picked.rust_scopes,
+        languages,
+        at,
+    )
+}
+
 /// Runs the shared steps `steps` in this worker, for every leaf of its run that needs them. Its
 /// leaf only names the selection it verified, so no target runs, and no history row is kept.
 fn shared_steps(
@@ -816,6 +838,8 @@ fn shared_steps(
 ) -> Result<TargetResults, Failure> {
     let work = &run.work;
     let none = Default::default();
+    let selection = run.job.map_or(work.selection, |job| &job.selection);
+    let keyed = keyed(run, selection, languages);
     let req = Request {
         root: &work.loaded.root,
         config: &work.loaded.config,
@@ -843,6 +867,7 @@ fn shared_steps(
         guard,
         fail_fast: false,
         close_on_failure: None,
+        mark: &|name, mark| keyed.mark(run.args, name, mark),
     };
     let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
     Ok((report, None, Default::default()))

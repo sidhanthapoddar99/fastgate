@@ -1,9 +1,10 @@
 //! Whether a target may reuse a pass, and the reasons that say why not.
 
+use super::always::{Always, always_runs};
 use super::reach::SESSION_NAMES;
 use crate::contract::ToolReplay;
 use fastgate_diag::Code;
-use fastgate_workspace::config::{Config, Loaded, RunKind, keys::target::CacheInputs};
+use fastgate_workspace::config::{Config, Loaded, RunKind};
 
 pub(super) struct Reason {
     pub(super) why: String,
@@ -23,7 +24,7 @@ const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it alw
 
 /// Why `target` may reuse no pass in a run that reuses passes, or `None` when it may. Every runner asks here
 /// and nowhere else.
-pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
+pub(super) fn refusal(loaded: &Loaded, target: &str, always: Always) -> Option<Reason> {
     let Some(run) = loaded.config.runs.get(target) else {
         return Some("the config has no such target".into());
     };
@@ -31,12 +32,7 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
         return Some("each part keeps its own pass".into());
     }
     let mut reasons = Vec::new();
-    if loaded
-        .project
-        .target
-        .get(target)
-        .is_some_and(|target| target.value.cache_inputs == CacheInputs::Never)
-    {
+    if always == Always::Runs && always_runs(loaded, target) {
         reasons.push(ALWAYS_RUNS);
     }
     if matches!(&run.kind, RunKind::Rust(rust) if !rust.case_wrap.is_empty()) {
@@ -152,7 +148,7 @@ mod tests {
     }
 
     fn why(body: &str, rest: &str) -> Option<String> {
-        refusal(&loaded(body, rest), "t").map(|reason| reason.why)
+        refusal(&loaded(body, rest), "t", Always::Runs).map(|reason| reason.why)
     }
 
     #[test]
@@ -248,7 +244,7 @@ mod resource_replay {
         );
         let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
         let cfg = &loaded.config;
-        assert!(refusal(&loaded, "t").is_none());
+        assert!(refusal(&loaded, "t", Always::Runs).is_none());
         assert!(tool_replay(cfg, "plain", None, None) == ToolReplay::Allow);
         assert!(tool_replay(cfg, "t", None, None) == ToolReplay::Off);
         assert!(fresh_steps(cfg, &["c".into()], &["pre".into()], |_| true));

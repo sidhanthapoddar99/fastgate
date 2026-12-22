@@ -1,9 +1,11 @@
-//! Answering a check of a whole program from its last pass, with the store, the second look and the
+//! Answering a check of a whole unit from its last pass, with the store, the second look and the
 //! verification samples that a test target has. Only a run that found nothing at all leaves a
 //! pass, because a person should read a warning again.
 
 use crate::commands::native_check::probe::Observation;
 use crate::commands::run::{cap_clear, refusal};
+use fastgate_base::RunId;
+use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::declared::Opens;
 use fastgate_diag::Diagnostic;
@@ -11,12 +13,12 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::run::{Basis, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
+use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::{self, Check, Checked, Clean, Notes};
 use fastgate_store::{Area, Home, ProjectId};
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
 use fastgate_workspace::git::Repo;
@@ -24,7 +26,17 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(in crate::commands::native_check) type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
+/// Where a check looks up its passes and keeps them.
+#[derive(Clone, Copy)]
+pub(in crate::commands) struct Scoped<'a> {
+    pub run: &'a RunId,
+    /// The grant the check runs its tools under. Without one it can only answer from stored passes.
+    pub lease: Option<&'a Lease>,
+    pub home: &'a Home,
+    pub project: &'a ProjectId,
+    /// The units that an earlier look drew for a verification sample: each runs fresh.
+    pub drawn: &'a BTreeSet<String>,
+}
 
 /// A check always runs in full.
 static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
@@ -50,6 +62,8 @@ pub(super) struct Ground<'a> {
 /// The checks that stored passes answered, and what decides the passes of the others.
 pub(super) struct Answers<'g> {
     pub units: Vec<UnitResult>,
+    /// The checks that a stored pass matches and that were drawn to run all the same.
+    pub sampled: BTreeSet<String>,
     verdicts: verdict_cache::Run<'g>,
 }
 
@@ -61,9 +75,9 @@ pub(super) struct Settled {
     pub stored: BTreeSet<String>,
 }
 
-/// Whether the store still answers each of the checks `names` from the files as they are now. It
-/// holds what a build read beyond the project's own files, which no look at the project shows. A
-/// pass that no longer stands is deleted.
+/// Fails unless the store still answers each of the checks `names` from the files as they are now,
+/// and says what moved. The store holds what a build read beyond the project's own files, which no
+/// look at the project shows. A pass that no longer stands is deleted.
 pub(in crate::commands::native_check) fn stand(
     loaded: &Loaded,
     jobs: &[Job<'_>],
@@ -71,21 +85,30 @@ pub(in crate::commands::native_check) fn stand(
     scope: Scoped<'_>,
     repo: &Repo,
     names: &BTreeSet<String>,
-) -> bool {
+) -> Result<(), String> {
     if names.is_empty() {
-        return true;
+        return Ok(());
     }
     let mut jobs = jobs.to_vec();
     jobs.retain(|job| names.contains(&job.unit.name));
     let Some(ground) = Ground::of(loaded, &jobs, observed, scope, repo) else {
-        return false;
+        return Err("no stored pass could be looked up again".to_owned());
     };
+    if let Some(name) = names.iter().find(|name| !ground.checks.contains_key(*name)) {
+        return Err(format!("the pass of `{name}` can no longer be looked up"));
+    }
     let asked = ground.checks.keys();
     let asked = asked.map(|name| (name.clone(), ground.environment.clone(), Vec::new()));
-    ground.checks.len() == names.len()
-        && ground
-            .verdicts()
-            .is_some_and(|verdicts| verdicts.moved(asked.collect(), ground.began).is_empty())
+    let Some(verdicts) = ground.verdicts() else {
+        return Err("the stored passes could not be opened again".to_owned());
+    };
+    let moved = verdicts.moved(asked.collect(), ground.began);
+    moved.first_key_value().map_or(Ok(()), |(name, moved)| {
+        Err(match &moved.path {
+            Some(path) => format!("`{path}`, which `{name}` read"),
+            None => format!("the pass of `{name}` no longer matches, and no changed file is known"),
+        })
+    })
 }
 
 impl<'a> Ground<'a> {
@@ -115,9 +138,10 @@ impl<'a> Ground<'a> {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
             builds: BTreeSet::new(),
-            environment: environment()?,
+            environment: environment(scope.lease.is_some())?,
             languages: Languages::new(),
-            dir: Folder::open_private(&scope.1.project_dir(Area::Logs, scope.2).ok()?.0).ok()?,
+            dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
+                .ok()?,
             scope,
             began: Some((
                 began.as_secs().try_into().ok()?,
@@ -179,8 +203,8 @@ impl<'a> Ground<'a> {
         let configs = observed.baseline().configs.get(name);
         let basis = configs.and_then(|configs| basis(job.unit, root, configs));
         if let Some(mut basis) = basis {
-            if job.unit.tool == Tool::Ty {
-                // Its absence counts too, so one that appears while ty checks keeps no pass.
+            if basis.reads.git_ignores {
+                // Its absence counts too, so one that appears during the check keeps no pass.
                 basis.files.push(self.exclude.clone());
             }
             let own_files = basis.reads.own_files.then(|| {
@@ -204,12 +228,11 @@ impl<'a> Ground<'a> {
     }
 
     fn verdicts(&self) -> Option<verdict_cache::Run<'_>> {
-        let (lease, home, project) = self.scope;
         let scope = verdict_cache::Scope {
             loaded: &self.loaded,
-            home,
-            project,
-            run_id: lease.run().as_str(),
+            home: self.scope.home,
+            project: self.scope.project,
+            run_id: self.scope.run.as_str(),
             dir: &self.dir,
             languages: &self.languages,
             shadow: false,
@@ -220,9 +243,25 @@ impl<'a> Ground<'a> {
         Some(verdict_cache::Run::new(scope, reload)?.with_checks(self.checks.clone()))
     }
 
-    /// Looks every check up.
+    /// Whether each of `jobs` may be answered from a stored pass.
+    pub(super) fn holds_all(&self, jobs: &[Job<'_>]) -> bool {
+        jobs.iter()
+            .all(|job| self.checks.contains_key(&job.unit.name))
+    }
+
+    /// Looks every check up. Those the scope says were drawn run fresh although a pass matches: an earlier look of
+    /// this command drew them for a verification sample, so this one draws none.
     pub(super) fn look(&self) -> Option<Answers<'_>> {
         let mut verdicts = self.verdicts()?;
+        let own = self
+            .scope
+            .drawn
+            .iter()
+            .filter(|name| self.checks.contains_key(*name));
+        let own: BTreeSet<_> = own.cloned().collect();
+        if !own.is_empty() {
+            verdicts.sample(&own);
+        }
         verdicts.draw_test_samples();
         let asked = self.checks.keys();
         let asked: Vec<_> = asked
@@ -242,7 +281,11 @@ impl<'a> Ground<'a> {
                 None => verdicts.forget(name),
             }
         }
-        Some(Answers { units, verdicts })
+        Some(Answers {
+            units,
+            sampled: decided.sampled,
+            verdicts,
+        })
     }
 
     /// Takes back each answer whose files moved while the other checks ran.
@@ -288,7 +331,9 @@ impl<'a> Ground<'a> {
             }
             (name, checked)
         });
-        let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
+        // Without a grant nothing ran, so no cap can have touched it.
+        let cap = self.scope.lease.map_or(Ok(()), cap_clear);
+        let finished = verdicts.finish_checks(ran.collect(), cap);
         Settled {
             notes: finished.notes,
             warnings: finished.wrong,
@@ -297,12 +342,22 @@ impl<'a> Ground<'a> {
     }
 }
 
-/// Every variable a tool can see. `None` when one is not text, so nothing can be keyed.
-fn environment() -> Option<BTreeMap<String, String>> {
-    let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
-        Some((name.into_string().ok()?, value.into_string().ok()?))
+/// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
+/// sees what the caller's shell or systemd set for one process. A grant gives the tool a temporary
+/// folder of its own, so a look that is not `granted` leaves out the caller's.
+fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
+    let unseen = |name: &str| {
+        LAUNCHER_STRIPPED_NAMES.contains(&name) || (!granted && OWN_TMPDIR && name == "TMPDIR")
     };
-    std::env::vars_os().map(text).collect()
+    let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
+        Some((
+            fold_name(name.into_string().ok()?),
+            value.into_string().ok()?,
+        ))
+    };
+    let mut all: BTreeMap<_, _> = std::env::vars_os().map(text).collect::<Option<_>>()?;
+    all.retain(|name, _| !unseen(name));
+    Some(all)
 }
 
 /// The run that stands for a check in the config, and what its key holds beside that.
@@ -342,6 +397,7 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
             ..PassInputs::default()
         },
         opens: Opens {
+            every: reads.every,
             endings: reads.endings,
             names: reads.names,
             node: reads.node,

@@ -5,7 +5,8 @@
 //! with their file identities, and every selector/state file the answer depends on (or its
 //! absence). Version managers (`<manager> which`, and tools delegated through managers such as
 //! `mise`), Go probes, scripts, and negative answers are never shared or stamp-verified across
-//! phases; they are deduplicated only within a single phase and asked fresh in every new phase.
+//! phases; they are deduplicated only within a single phase and asked again in every new phase.
+//! What settles mise's answers is asked then instead, as [`super::toolset`] says.
 
 mod state;
 
@@ -22,9 +23,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Known version managers; `<manager> which` answers are never exported in `SharedMetadata` or
-/// reused across phases. Instead, a coordinator records a keyed [`ManagerCheck`] in
-/// `BeforeHandoff` so each worker re-runs its matching manager probes fresh before accepting the
-/// handed-off checkout look, and blocks handoff only when a manager probe errors or conflicts.
+/// stamped here. Instead, a coordinator records a keyed [`ManagerCheck`] in `BeforeHandoff` so each
+/// worker asks its matching manager probes again before accepting the handed-off checkout look, and
+/// blocks handoff only when a manager probe errors or conflicts.
 const ALL_MANAGERS: [&str; 9] = [
     "asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv", "rustup", "volta",
 ];
@@ -328,7 +329,7 @@ pub(super) fn verify_tool_entry(
 
 /// Re-verifies a sound local stamp during warm-hit confirmation (before any commands run), when
 /// the checkout look is unchanged. Managers, Go probes, scripts, and mise-delegated compilers
-/// never produce stamps, so they are always asked fresh on confirmation.
+/// never produce stamps, so they are asked again on confirmation.
 pub(super) fn verify_confirm_entry(
     entry: &SharedEntry,
     query: &ToolQuery,
@@ -409,7 +410,11 @@ fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
     None
 }
 
-fn key_digest(keys: &CaseKeys, query: &ToolQuery, effective: &[(OsString, OsString)]) -> String {
+pub(super) fn key_digest(
+    keys: &CaseKeys,
+    query: &ToolQuery,
+    effective: &[(OsString, OsString)],
+) -> String {
     let mut hasher = Sha256::new();
     hash_bytes(&mut hasher, query.program.as_bytes());
     hash_bytes(&mut hasher, query.cwd.as_os_str().as_encoded_bytes());

@@ -8,6 +8,7 @@ use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::io;
 
 /// What a command hands each worker it starts.
@@ -103,9 +104,16 @@ pub(crate) enum WorkerPlan {
         /// The test targets the gate settled from their stored passes before it asked the queue.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
+        /// The native and command units that the gate's own look drew for a verification sample:
+        /// each runs fresh.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        drawn: BTreeSet<String>,
     },
     Native {
         binding: String,
+        /// The units that the check's starter drew for a verification sample: each runs fresh.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        drawn: BTreeSet<String>,
     },
     Run {
         targets: Vec<String>,
@@ -291,6 +299,14 @@ impl WorkerPlan {
         }
     }
 
+    /// The units beside the test targets that the starter drew for a verification sample.
+    pub(crate) fn drawn(&self) -> BTreeSet<String> {
+        match self {
+            Self::Native { drawn, .. } | Self::Gate { drawn, .. } => drawn.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
     /// What was settled before the queue, for the worker that runs the rest.
     pub(crate) fn answered(&self) -> Answered {
         match self {
@@ -374,9 +390,11 @@ impl Recipe {
 
     /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
     /// worker what the tools told this command so far. `name` tells the reports apart where the link
-    /// names them.
+    /// names them. The worker may run a command that changes a tool, so no later worker takes what
+    /// mise said before this one.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
         let known = crate::languages::answers();
+        fastgate_run::verdict_cache::toolset::forget();
         Report::create(Link::host(), name, &self.0, &known)
     }
 

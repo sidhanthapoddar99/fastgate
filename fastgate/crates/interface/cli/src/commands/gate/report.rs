@@ -14,11 +14,13 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 
 mod costs;
+mod day_old;
 mod insights;
 mod publish;
 mod timing;
 mod vulnerabilities;
 
+pub(super) use day_old::DayOld;
 pub(super) use publish::Kept;
 
 #[cfg(test)]
@@ -45,7 +47,7 @@ pub(super) enum Status {
 /// that had nothing to check.
 pub(in crate::commands) fn passing_status(name: &str) -> bool {
     serde_json::from_value::<Status>(serde_json::Value::String(name.to_owned()))
-        .is_ok_and(|status| status.exit() == Some(0))
+        .is_ok_and(Status::passes)
 }
 
 impl Status {
@@ -57,6 +59,11 @@ impl Status {
             Self::Interrupted => Some(130),
             Self::NotRun => None,
         }
+    }
+
+    /// Whether it lets the gate pass: a rung that passed, or one that had nothing to check.
+    pub(super) fn passes(self) -> bool {
+        self.exit() == Some(0)
     }
 
     pub(super) fn stops(self) -> bool {
@@ -117,6 +124,9 @@ pub(super) struct Report {
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
+    /// What the gate answered from the passes of targets that always run.
+    #[serde(skip)]
+    pub(super) day_old: Option<DayOld>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
     /// What the verdict line says of a Rust other than the pinned one.
@@ -308,6 +318,7 @@ impl Report {
             origin: None,
             kept: None,
             packages: None,
+            day_old: None,
             judged: None,
             other_rust: Vec::new(),
             show_insights: false,

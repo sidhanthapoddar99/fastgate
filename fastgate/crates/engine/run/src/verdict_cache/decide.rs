@@ -13,7 +13,7 @@
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
-use super::{Pending, Run, around, boundary, fresh};
+use super::{Pending, Run, always_runs, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
@@ -165,7 +165,10 @@ impl<'a> Run<'a> {
         };
         let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots, multiple);
         // A run cannot check a pass of more than it makes, so no such pass is drawn.
-        let more = matched.extract_if(.., |found| found.looked.pending.more);
+        // Nor is one of a target that always runs, because every other gate runs it anyway.
+        let more = matched.extract_if(.., |found| {
+            found.looked.pending.more || self.always_runs(&found.looked.target)
+        });
         let more: Vec<_> = more.collect();
         if self.shadow.is_none()
             && let Some(place) = self.checks.draw(matched.len())
@@ -377,7 +380,8 @@ impl<'a> Run<'a> {
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
         let (store, root) = (&self.store, &self.loaded.root);
-        let runs = &self.loaded.config.runs;
+        let loaded = self.loaded;
+        let runs = &loaded.config.runs;
         let selecting = self.selecting;
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
@@ -393,11 +397,12 @@ impl<'a> Run<'a> {
                     selecting,
                 )
                 .map_err(Unkeyable::new)?;
-            if !runs[&found.looked.target].resources.is_empty()
-                && !store.same_failure(&pending.key, &pending.failed)
+            let target = &found.looked.target;
+            if (always_runs(loaded, target) || !runs[target].resources.is_empty())
+                && !store.same_failure(&pending.key, &pending.failed, root)
             {
                 return Err(Unkeyable::new(
-                    "a failure changed the resource consumer's pass during lookup".into(),
+                    "a failure ended the pass during lookup".into(),
                 ));
             }
             Ok(())
@@ -468,7 +473,7 @@ impl<'a> Run<'a> {
 
     /// Where every key of the run is made: the checkout, the repository's shared Git directory and
     /// the project's place in it.
-    fn scope(&self) -> VerdictScope<'_> {
+    pub(super) fn scope(&self) -> VerdictScope<'_> {
         VerdictScope {
             root: &self.loaded.root,
             common_git_dir: &self.common_git_dir,
@@ -512,11 +517,15 @@ impl<'a> Run<'a> {
             own: keyed(part.unwrap_or(run), Built::Alone)?,
             grouped: either.then(|| keyed(run, Built::Group)).flatten(),
             whole: part.and_then(|_| keyed(run, Built::Alone)),
-            failed: keyed(run, Built::Any)?,
+            failed: match self.always_runs(target) {
+                true => self.always_failed(target),
+                false => keyed(run, Built::Any)?,
+            },
         };
         let own = std::iter::once(&mut keys.own);
         let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
-        self.store.since_failure(variants, &keys.failed);
+        self.store
+            .since_failure(variants, &keys.failed, &self.loaded.root);
         Some(keys)
     }
 
@@ -546,7 +555,10 @@ impl<'a> Run<'a> {
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
         self.note_start(&target, &before, snapshots);
-        let sample = self.checks.rate(self.drawn.contains(&target));
+        let sample = match self.always_runs(&target) {
+            true => SampleRate::NEVER,
+            false => self.checks.rate(self.drawn.contains(&target)),
+        };
         let Found {
             key,
             attempt,
@@ -606,9 +618,19 @@ impl<'a> Run<'a> {
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
-    fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+    fn sort(&mut self, mut looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
-        if self.audit || self.preparation.contains_key(&looked.target) {
+        if self.audit
+            || self.preparation.contains_key(&looked.target)
+            || self.only_keeps(&looked.target)
+        {
+            self.wait(looked, None);
+            return None;
+        }
+        if !self.confirms
+            && let Some(why) = looked.pending.before.draft.take()
+        {
+            looked.note.why = why;
             self.wait(looked, None);
             return None;
         }

@@ -234,9 +234,11 @@ mod tests {
             Some("truecolor"),
         ));
         argv.extend(starter_handoff_args());
+        argv.extend(["__rust".into(), "null".into()]);
         argv.extend(["run".into(), "rust".into()]);
         let (handed, replay) = parse_invocation(argv);
         assert!(handed.starter.is_some());
+        assert_eq!(handed.rust.as_deref(), Some(OsStr::new("null")));
         assert_eq!(handed.worktree.as_deref(), Some(OsStr::new("7:/tmp/slot")));
         let decoded = handed
             .display
