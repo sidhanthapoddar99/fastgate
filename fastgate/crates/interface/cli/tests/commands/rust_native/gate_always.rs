@@ -7,6 +7,8 @@ use crate::analysis::gate::packages::{LOCK, served_list};
 use crate::common::{assert_json_exit, conforms, git};
 use std::path::PathBuf;
 
+mod marks;
+
 const GATE: [&str; 3] = ["gate", "--all", "--json"];
 
 /// A project with a check and a test target that always run. Each notes its runs in a folder
@@ -21,7 +23,8 @@ impl Always {
         Self::asking("", "")
     }
 
-    /// The same project, whose units first run `ask` and a script of `lines`.
+    /// The same project, whose units first run `ask`, where `{at}` is the folder outside, and a
+    /// script of `lines`.
     fn asking(ask: &str, lines: &str) -> Self {
         let outside = tempfile::tempdir().unwrap();
         let at = outside.path().display();
@@ -31,6 +34,7 @@ impl Always {
             )
         };
         let units = unit("scan", "rung = 'check'\n") + &unit("probe", "");
+        let ask = ask.replace("{at}", &at.to_string());
         let units = units.replace("'echo ran", &format!("'{ask}echo ran"));
         let sample = stored(&units);
         sample.write(".gitignore", "target/\nprivate/\n");
@@ -108,7 +112,7 @@ fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
     }
     assert!(!text.contains("ago ago"), "{text}");
 
-    // Every other command runs them as before.
+    // Every other command runs them as before, and a plain run keeps no pass of them.
     let before = always.runs();
     always.json(&["run", "scan", "probe", "--json"], 0);
     assert_eq!(always.runs(), before.map(|ran| ran + 1));

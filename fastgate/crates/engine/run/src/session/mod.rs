@@ -87,6 +87,8 @@ pub struct Request<'a> {
     pub fail_fast: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
+    /// Remembers a mark of a target when the run opened no passes that could.
+    pub mark: &'a dyn Fn(&str, verdict_cache::Mark),
     /// Build children must respect the grant of this individual queue job.
     pub queue_job: bool,
     /// Whether another worker of this run may store a pass from a build this one makes, so a
@@ -754,8 +756,28 @@ fn reused_by(
     report
 }
 
-/// Starts `t` fresh in the environment its key holds.
+/// Runs `t` between the marks that end its older passes: one before its first process, whatever
+/// becomes of the run then, and one as soon as it ended red.
 fn launch(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    stage: &mut Stage<'_>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
+) -> target::Leaf {
+    let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| match cache {
+        Some(cache) => cache.mark(t.name, mark),
+        None => (req.mark)(t.name, mark),
+    };
+    mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
+    let leaf = start(req, t, stage, cache.as_deref_mut());
+    if leaf.report.ran_red() {
+        mark(cache, verdict_cache::Mark::Red);
+    }
+    leaf
+}
+
+/// Starts `t` fresh in the environment its key holds.
+fn start(
     req: &Request<'_>,
     t: &target::In<'_>,
     stage: &mut Stage<'_>,

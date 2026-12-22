@@ -34,7 +34,7 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub use always::{Always, DAY, always_runs};
+pub use always::{Always, DAY, Mark, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
@@ -518,10 +518,10 @@ impl<'a> Run<'a> {
     /// Whether a later run could find a pass of `target` from before its run ended red. A Rust
     /// target has passes of its parts and of more than one build. Any other has the one that
     /// another run stored meanwhile. An older one rests on files outside the checkout that moved,
-    /// and is right again when they move back.
+    /// and is right again when they move back. One that always runs was marked as it ended.
     fn can_have_a_pass(&self, target: &str, pending: &Pending) -> bool {
         if self.always_runs(target) {
-            return true;
+            return false;
         }
         let run = self.loaded.config.runs.get(target);
         run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
@@ -827,13 +827,18 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
         };
-        // Another checkout may have been red since this target began. A pass from before that must
-        // not stay behind, because the store can drop the older mark of the failure first.
+        // Another checkout may have been red since this target began, or another run may have
+        // started it here. A pass from before that must not stay behind, because the store can drop
+        // the older mark first.
         if pass.is_some()
             && self.always_runs(&target.name)
-            && !self.store.same_failure(key, &pending.failed)
+            && !self
+                .store
+                .same_failure(key, &pending.failed, &self.loaded.root)
         {
-            return Ok("the target was red elsewhere while it ran, so its pass is not stored");
+            return Ok(
+                "the target was red elsewhere or started again while it ran, so its pass is not stored",
+            );
         }
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);

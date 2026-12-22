@@ -660,6 +660,15 @@ fn run_targets(
     };
     let keyed = reuse::Keyed::new(work.loaded, selection, &picked.rust_scopes, languages, at);
     let config = &keyed.planned.config;
+    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
+    // Only a target that always runs has marks, so a run that reuses nothing opens the passes for
+    // no other.
+    let mark = |name: &str, mark| {
+        let always = fastgate_run::verdict_cache::always_runs(work.loaded, name);
+        if let Some(mut verdicts) = decisions(always) {
+            verdicts.mark(name, mark);
+        }
+    };
     let req = Request {
         root: &work.loaded.root,
         config,
@@ -690,8 +699,8 @@ fn run_targets(
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        mark: &mark,
     };
-    let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mut verdicts = decisions(work.reuse.is_some());
     let audit = reuse::audit(run.args);
     if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
@@ -843,6 +852,7 @@ fn shared_steps(
         guard,
         fail_fast: false,
         close_on_failure: None,
+        mark: &|_, _| {},
     };
     let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
     Ok((report, None, Default::default()))

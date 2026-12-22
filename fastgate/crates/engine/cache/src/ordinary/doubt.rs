@@ -8,6 +8,7 @@ use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -41,47 +42,83 @@ impl Results {
     /// long. The target's passes for other files stay. A store that cannot be written to keeps
     /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
+        self.mark(&self.failure(key), &unique(id));
+    }
+
+    /// Remembers that the run `id` starts, in the checkout at `root`, the target whose failures
+    /// `failed` remembers. No earlier pass of that checkout answers any more, and `keys` are from
+    /// now on those of a pass that this very start makes. A failure they already count stays in
+    /// them, so one that came since then still ends that pass.
+    pub fn remember_start<'k>(
+        &self,
+        keys: impl IntoIterator<Item = &'k mut VerdictKey>,
+        (failed, root): (&VerdictKey, &Path),
+        id: &str,
+    ) {
+        let id = unique(id);
+        self.mark(&self.start(failed, root), &id);
+        for key in keys {
+            let known = key.selector.find(STARTED).unwrap_or(key.selector.len());
+            key.selector.truncate(known);
+            key.selector.push_str(STARTED);
+            key.selector.push_str(&id);
+        }
+    }
+
+    fn mark(&self, path: &Path, id: &str) {
         if let Ok(id) = serde_json::to_vec(id) {
             let bytes = super::sealed::seal(&id);
-            let _ = with_ordinary(&self.failure(key), LockMode::Shared, |path| {
+            let _ = with_ordinary(path, LockMode::Shared, |path| {
                 crate::maintenance::automatic::write(path, &bytes)
             });
         }
     }
 
     /// Makes each key find no pass from before the last failure that `failed` remembers, over the
-    /// same files. The failure can be one of another part or another build, and still lie in what
-    /// the keys are for.
+    /// same files, nor from before the target's last start in the checkout at `root`. The failure
+    /// can be one of another part or another build, and still lie in what the keys are for.
     pub fn since_failure<'k>(
         &self,
         keys: impl IntoIterator<Item = &'k mut VerdictKey>,
         failed: &VerdictKey,
+        root: &Path,
     ) {
-        if let Some(id) = self.failure_id(failed) {
-            let suffix = format!(" since {id}");
-            for key in keys {
-                key.selector.push_str(&suffix);
-            }
+        let suffix = self.marks(failed, root).concat();
+        for key in keys {
+            key.selector.push_str(&suffix);
         }
     }
 
-    fn failure_id(&self, failed: &VerdictKey) -> Option<String> {
-        let path = self.failure(failed);
-        if fs::symlink_metadata(&path).is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
-            return None;
-        }
-        Some(read(&path).unwrap_or_default())
+    /// What a key says of the last failure and of the last start, each empty when there is none.
+    fn marks(&self, failed: &VerdictKey, root: &Path) -> [String; 2] {
+        let said = |(word, path): (&str, PathBuf)| {
+            let id = mark_id(&path);
+            id.map_or_else(String::new, |id| format!("{word}{id}"))
+        };
+        [
+            (SINCE, self.failure(failed)),
+            (STARTED, self.start(failed, root)),
+        ]
+        .map(said)
     }
 
-    /// A second check must see the generation used to select the receipt.
-    pub fn same_failure(&self, key: &VerdictKey, failed: &VerdictKey) -> bool {
-        let last = self.failure_id(failed);
-        last.as_deref() != Some("")
-            && key.selector.split_once(" since ").map(|(_, id)| id) == last.as_deref()
+    /// Whether no failure and no other start came since `key` was made, so that a pass under it
+    /// may be stored or answer. A mark that cannot be read says no.
+    pub fn same_failure(&self, key: &VerdictKey, failed: &VerdictKey, root: &Path) -> bool {
+        let marks = self.marks(failed, root);
+        let unread = marks.iter().any(|mark| mark == SINCE || mark == STARTED);
+        let at = [SINCE, STARTED].map(|word| key.selector.find(word));
+        let known = at.into_iter().flatten().min();
+        !unread && key.selector[known.unwrap_or(key.selector.len())..] == marks.concat()
     }
 
     fn failure(&self, key: &VerdictKey) -> PathBuf {
         self.entry(&format!("{} failed", key.selector))
+    }
+
+    fn start(&self, failed: &VerdictKey, root: &Path) -> PathBuf {
+        let checkout = super::checkout_id(root);
+        self.entry(&format!("{} started in {checkout}", failed.selector))
     }
 
     /// Whether the files of `target` moved during a run of the last month.
@@ -111,6 +148,26 @@ impl Results {
             .and_then(|done: io::Result<Distrust>| done)
             .map_err(unavailable)
     }
+}
+
+/// What stands in a key's selector before the mark of a failure, and before that of a start.
+const SINCE: &str = " since ";
+const STARTED: &str = " started ";
+
+/// A mark of the run `id` that no other mark equals, not even another one of the same run. An
+/// equal one would bring back the passes that a mark between the two had ended.
+fn unique(id: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{id}-{}-{next}", std::process::id())
+}
+
+/// The mark at `path`, which is empty when it cannot be read. `None` when there is none.
+fn mark_id(path: &Path) -> Option<String> {
+    if fs::symlink_metadata(path).is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
+        return None;
+    }
+    Some(read(path).unwrap_or_default())
 }
 
 /// The file of the same target as `marker` whose name begins with `kind`.

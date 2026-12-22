@@ -4,6 +4,17 @@
 //! unchanged may, for a day: its key holds the whole checkout, the ignored files and Git's own
 //! state with it. What lies outside, such as a service or a list on the network, no key can hold,
 //! so the pass says only that the target was green a short while ago over these very files.
+//!
+//! Such a pass answers only for the target's last start. A run marks the start before the target's
+//! first process, its build included, and that ends the older passes of this checkout. Only a green
+//! end stores a new one, and only while that mark is still the last. So a run that is stopped,
+//! killed or never reports leaves no pass, whatever the cause. A target that never started, as in a
+//! run that waits for its turn, keeps its pass. A red end is marked by the target's name alone and
+//! ends the passes of every checkout.
+//!
+//! Two limits are accepted. A mark is not flushed to the disk, so a power cut in the second after a
+//! start can lose it. And a run that is stopped after a failed case, but before its target ended,
+//! ends only the pass of its own checkout: that of another one stands on a green run of its own.
 
 use super::snapshot::{Snapshot, until};
 use super::{Run, VerdictKey};
@@ -25,6 +36,15 @@ pub enum Always {
     Keeps,
     /// One whose pass is no older than a day is answered from it.
     Answers,
+}
+
+/// What a run remembers about a target that always runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// Its first process is about to start.
+    Start,
+    /// It ended red.
+    Red,
 }
 
 /// Whether `target` sets `cache-inputs = "never"`.
@@ -87,6 +107,25 @@ impl Run<'_> {
     pub fn remember_always_failed(&self, target: &str) {
         self.store
             .remember_failure(&self.always_failed(target), self.run_id);
+    }
+
+    /// Remembers `mark` of `target` when it always runs. The other targets need none, and a read
+    /// audit leaves the store as it is.
+    pub fn mark(&mut self, target: &str, mark: Mark) {
+        if self.audit || !self.always_runs(target) {
+            return;
+        }
+        if mark == Mark::Red {
+            return self.remember_always_failed(target);
+        }
+        let failed = self.always_failed(target);
+        let pending = self.pending.get_mut(target);
+        let keys = pending.map(|pending| (&mut pending.key, pending.grouped.as_mut()));
+        let keys = keys
+            .into_iter()
+            .flat_map(|(key, grouped)| [Some(key), grouped]);
+        let of = (&failed, self.loaded.root.as_path());
+        self.store.remember_start(keys.flatten(), of, self.run_id);
     }
 
     /// Why the pass that `key` finds no longer answers for `target`, when it always runs.
