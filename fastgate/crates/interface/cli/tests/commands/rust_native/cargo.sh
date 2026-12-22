@@ -115,7 +115,8 @@ case "$1" in
       printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
     fi
     if [ -n "${FG_FIXTURE_MEET:-}" ]; then
-      echo "$CARGO_TARGET_DIR" > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
+      cores=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status 2>/dev/null || :)
+      printf '%s\n%s\n' "$CARGO_TARGET_DIR" "$cores" > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
       wanted=$(sed -n 's|^// fixture-meets: ||p' src/lib.rs)
       tries=0
       while [ "$(ls "$FG_FIXTURE_MEET" | wc -l)" -lt "$wanted" ]; do

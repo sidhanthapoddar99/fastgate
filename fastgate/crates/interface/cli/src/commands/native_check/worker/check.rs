@@ -15,6 +15,7 @@ use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,6 +237,9 @@ pub(in crate::commands::native_check) fn check(
                 .and_then(|check| check.threads)
                 .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
             job_ctx.threads = capped;
+            // Cargo starts as many compilers as it is told, so the system may put each on any core
+            // that is free. Bound to the first cores, two lanes or two runs would share those.
+            job_ctx.control.inherit_affinity |= job.unit.tool == Tool::Clippy;
             run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
         },
     );

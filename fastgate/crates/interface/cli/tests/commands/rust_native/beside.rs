@@ -44,7 +44,7 @@ fn met(sample: &Sample, memory: &str) -> BTreeSet<String> {
     places(sample, memory).into_keys().collect()
 }
 
-/// [`met`], each with the folder it built in.
+/// [`met`], each with the folder it built in, and on the next line the cores it could use.
 fn places(sample: &Sample, memory: &str) -> BTreeMap<String, String> {
     let meet = sample.home.path().join("meet");
     fs::create_dir(&meet).unwrap();
@@ -95,7 +95,7 @@ fn two_systems_of_one_workspace_are_checked_at_the_same_time() {
     let places = places(&sample, "4096");
     let folders: BTreeSet<_> = places
         .values()
-        .map(|place| place.trim().rsplit_once('/').unwrap())
+        .map(|place| place.lines().next().unwrap().rsplit_once('/').unwrap())
         .collect();
     let names: Vec<_> = folders.iter().map(|(_, name)| *name).collect();
     assert_eq!(
@@ -109,6 +109,23 @@ fn two_systems_of_one_workspace_are_checked_at_the_same_time() {
         1,
         "both lie in the folder of the workspace: {places:?}"
     );
+}
+
+/// Cargo is told how many compilers to run. Bound to the first cores, two of them would share those
+/// while others are idle.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "its mock reads the core mask from /proc, which only Linux has"
+)]
+fn clippy_may_run_on_every_core_whatever_its_number_of_jobs() {
+    let own = fs::read_to_string("/proc/thread-self/status").unwrap();
+    let own = own
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"));
+    let places = places(&two_workspaces(1), "2048");
+    let cores: BTreeSet<_> = places.values().map(|place| place.lines().nth(1)).collect();
+    assert_eq!(cores, BTreeSet::from([own.map(str::trim)]), "{places:?}");
 }
 
 #[test]
