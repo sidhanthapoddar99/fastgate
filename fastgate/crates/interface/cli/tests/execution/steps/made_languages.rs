@@ -5,8 +5,7 @@ use super::*;
 
 /// The step `view` copies each changed file of `src` into `made/view`, which Git and fastgate ignore, and `inview` is a
 /// `runner` target that starts there; `plain` needs the step too and starts at the root. `keys` are more lines of the target; `files` are committed.
-fn project(runner: &str, keys: &str, files: &[(&str, &str)]) -> Sample {
-    let s = Sample::new();
+fn project(s: Sample, runner: &str, keys: &str, files: &[(&str, &str)]) -> Sample {
     let text = format!(
         "[boundary.fixture]\npaths=['**']\n[step.view]\ncommand=['sh','-ec','cd src; for f in $(find . -type f); do mkdir -p ../made/view/${{f%/*}}; cmp -s $f ../made/view/$f || cp $f ../made/view/$f; done']\n\
 [target.plain]\nneeds=['view']\nrunner='command'\ncommand=['true']\n\
@@ -69,7 +68,7 @@ echo 'bun test v1.4.5 (abc)'\nprintf '%s' '{report}' > \"$out\"\nprintf 'a.test.
         ("src/a.test.ts", ""),
         ("src/package.json", "{\"private\":true}"),
     ];
-    starts_cold_and_reuses(&project("bun", &path, &files));
+    starts_cold_and_reuses(&project(Sample::new(), "bun", &path, &files));
 }
 
 /// Go is asked its version and settings in `cwd`. The module stays at the root, so Go can list it
@@ -84,7 +83,10 @@ fn a_go_target_in_a_made_folder_starts_on_a_fresh_checkout() {
             "package made\n\nimport \"testing\"\n\nfunc TestMade(t *testing.T) {}\n",
         ),
     ];
-    starts_cold_and_reuses(&project("go", env, &files));
+    let s = project(common::go_seed::sample(), "go", env, &files);
+    // The checkout stays fresh: only Go's cache in the home is filled, with the standard library.
+    common::go_seed::fill_project(&s);
+    starts_cold_and_reuses(&s);
 }
 
 /// Cargo is asked its version and the package's metadata in `cwd`. The package stays at the root,
@@ -98,7 +100,7 @@ fn a_rust_target_in_a_made_folder_starts_on_a_fresh_checkout() {
         ("Cargo.lock", lock),
         ("src/lib.rs", "#[test]\nfn made() {}\n"),
     ];
-    starts_cold_and_reuses(&project("rust", "", &files));
+    starts_cold_and_reuses(&project(Sample::new(), "rust", "", &files));
 }
 
 /// The Python is asked its version and where its packages are in `cwd`.
@@ -109,7 +111,7 @@ fn a_pytest_target_in_a_made_folder_starts_on_a_fresh_checkout() {
         .expect("requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist");
     let keys = format!("executable = '{python}'");
     let files = [("src/test_made.py", "def test_made():\n    pass\n")];
-    starts_cold_and_reuses(&project("pytest", &keys, &files));
+    starts_cold_and_reuses(&project(Sample::new(), "pytest", &keys, &files));
 }
 
 /// A command that names a container image keys the GOFLAGS that Go on PATH would fill in, and Go
@@ -123,7 +125,7 @@ fn an_image_backed_command_in_a_made_folder_starts_on_a_fresh_checkout() {
 case $PWD in */made/view) echo -p=2 ;; *) echo -p=3 ;; esac\n";
     common::write_script(&dir.path().join("go"), go);
     let keys = "command=['sh','-c','true']\ncontainer-images=['fixture:1']";
-    let s = project("command", keys, &[("src/keep", "")]);
+    let s = project(Sample::new(), "command", keys, &[("src/keep", "")]);
     let path = format!("{}:/usr/bin:/bin", dir.path().display());
     starts_cold_and_reuses_with(&s, &[("PATH", &path)]);
 }
@@ -156,7 +158,7 @@ fn vitest(installs: bool) -> (Sample, tempfile::TempDir) {
         files.push(("src/node_modules/vitest/package.json", package));
         files.push(("src/node_modules/vitest/vitest.mjs", ""));
     }
-    (project("vitest", &keys, &files), bin)
+    (project(Sample::new(), "vitest", &keys, &files), bin)
 }
 
 /// The tool a step installs is not there before the steps, whether the folder is missing or there
