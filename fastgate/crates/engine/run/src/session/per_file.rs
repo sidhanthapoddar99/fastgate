@@ -254,8 +254,7 @@ fn stop(
         verdict.status = TargetStatus::NotRun;
         verdict.diagnostics.push(*why);
     }
-    let redactor = super::run_redactor(req.config, req.filter);
-    let show = |id: &CaseId| CaseId(redactor.apply(&id.0));
+    let show = |id: &CaseId| CaseId(req.redactor.apply(&id.0));
     let not_run: Vec<_> = verdict
         .cases
         .iter()
@@ -299,12 +298,12 @@ fn report(
         Some(_) => (req.case_key)(&super::parts::case_name(target.name, raw)),
         None => (req.case_key)(raw),
     };
-    let redactor = super::run_redactor(req.config, req.filter);
-    let verdict = mask::shown(verdict, &|text| redactor.apply(text), &key);
+    let show = |text: &str| req.redactor.apply(text);
+    let verdict = mask::shown(verdict, &show, &key);
     TargetReport {
         cases: verdict.cases,
         skipped: verdict.skipped,
-        skip_list: list.map(&|text| redactor.apply(text)),
+        skip_list: list.map(&show),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,

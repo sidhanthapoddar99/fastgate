@@ -38,7 +38,7 @@ struct Preparation<'a> {
     staging: PathBuf,
     /// Whether a step checks its services afresh: some leaf that needs it may reuse no pass.
     fresh: bool,
-    filter: Option<&'a crate::contract::Filter>,
+    redactor: &'a crate::process::redact::Redactor,
 }
 
 impl Request<'_> {
@@ -65,7 +65,7 @@ pub(super) fn shared(
         dir: req.dir,
         staging,
         fresh,
-        filter: req.filter,
+        redactor: &req.redactor,
     };
     let mut result = Prepared {
         staging: preparation.staging.clone(),
@@ -202,7 +202,7 @@ pub(super) fn run_needed(
             dir: req.dir,
             staging: req.staging(),
             fresh,
-            filter: req.filter,
+            redactor: &req.redactor,
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
@@ -314,21 +314,19 @@ fn one(
     {
         return failed(log, d.cause.clone());
     }
-    let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
-    {
-        Ok(launcher) => launcher,
-        Err(d) => return failed(log, d.cause.clone()),
-    };
-    let redactor = super::run_redactor(req.config, req.filter);
-    let isolated = req.config.strict_env;
-    let launcher = match super::environment::equipped(
-        launcher,
-        (req.config, req.languages),
+    let launcher = Launcher::new(
+        req.root,
+        &step.wrap,
+        &env,
+        (req.dir, &log_name),
+        slice,
         share,
-        redactor,
-        &step.env,
-        isolated,
-    ) {
+        req.redactor,
+    );
+    let settings = (req.config, req.languages);
+    let launcher = match launcher
+        .and_then(|made| super::environment::equipped(made, settings, share, &step.env))
+    {
         Ok(launcher) => launcher,
         Err(d) => return failed(log, d.cause.clone()),
     };

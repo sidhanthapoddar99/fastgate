@@ -172,27 +172,30 @@ impl<'a> RunOutput<'a> {
 }
 
 impl Launcher {
-    /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
+    /// A launcher whose children log to `name` in `folder` and, when `slice` is given, run in it.
+    /// It hides what `redactor` hides, and the secrets of `env` too.
     pub fn new(
         root: &Path,
         wrap: &[String],
         env: &BTreeMap<String, String>,
-        folder: &Folder,
-        name: &str,
+        (folder, name): (&Folder, &str),
         slice: Option<Slice>,
         share: &dyn crate::machine::Share,
+        redactor: &Redactor,
     ) -> fastgate_diag::Result<Self> {
         let log = file_launch::new_log(folder, name, share)?;
-        Ok(Self::with_log(
+        Ok(Self::with_shared_log(
             root,
             wrap,
             env,
             folder.path().join(name),
-            log,
+            Arc::new(Mutex::new(log)),
             slice,
+            redactor,
         ))
     }
 
+    #[cfg(test)]
     fn with_log(
         root: &Path,
         wrap: &[String],
@@ -208,7 +211,7 @@ impl Launcher {
             log_path,
             Arc::new(Mutex::new(log)),
             slice,
-            Redactor::from_process(env).with_arguments(wrap),
+            &Redactor::default(),
         )
     }
 
@@ -219,9 +222,9 @@ impl Launcher {
         log_path: PathBuf,
         log: Arc<Mutex<TextLog>>,
         slice: Option<Slice>,
-        redactor: Redactor,
+        redactor: &Redactor,
     ) -> Self {
-        Self {
+        let launcher = Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
@@ -231,7 +234,7 @@ impl Launcher {
             log,
             log_path,
             file_markers: None,
-            redactor: Mutex::new(Arc::new(redactor)),
+            redactor: Mutex::new(Arc::new(redactor.clone())),
             home: Home::own(slice, launcher_grace()).for_launcher(),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
@@ -252,7 +255,9 @@ impl Launcher {
             apart_peak: AtomicU64::new(0),
             unproven: AtomicBool::new(false),
             deferred: AtomicBool::new(false),
-        }
+        };
+        launcher.hide(env);
+        launcher
     }
 
     /// A supervised sibling stays up through the test. The caller proves
@@ -287,11 +292,6 @@ impl Launcher {
         } else {
             (exports, None)
         }
-    }
-
-    pub fn with_redactor(mut self, redactor: Redactor) -> Self {
-        self.redactor = Mutex::new(Arc::new(redactor));
-        self
     }
 
     fn redactor(&self) -> Arc<Redactor> {
@@ -848,6 +848,33 @@ mod log_tests {
         assert_eq!(faults.len(), 1, "{faults:?}");
         assert_eq!(faults[0].exit_code(), 3);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_launcher_hides_the_secrets_of_the_run_of_its_environment_and_of_what_it_borrows() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let vars = |name: &str, value: &str| BTreeMap::from([(name.to_owned(), value.to_owned())]);
+    let file = std::fs::File::create(dir.path().join("log")).expect("a log");
+    let launcher = Launcher::with_shared_log(
+        dir.path(),
+        &[],
+        &vars("OWN_TOKEN", "own-secret"),
+        dir.path().join("log"),
+        Arc::new(Mutex::new(TextLog::new(file))),
+        None,
+        &Redactor::from_vars([("RUN_TOKEN", "run-secret")]),
+    )
+    .borrowing(
+        vars("API", "http://u:lent-secret@h"),
+        Instant::now(),
+        Vec::new(),
+    );
+    let mut copy = Copy::none(&launcher.launch_env());
+    copy.set = vars("DATABASE_URL", "copy-secret");
+    launcher.bound_env(&[], Some(&copy));
+    let shown = launcher.redact("run-secret own-secret lent-secret copy-secret plain");
+    assert_eq!(shown, "[redacted] [redacted] [redacted] [redacted] plain");
 }
 
 #[cfg(test)]

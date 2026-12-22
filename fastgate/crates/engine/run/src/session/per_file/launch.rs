@@ -6,7 +6,7 @@ use crate::contract::{CasePriority, Listing};
 use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
-use crate::process::{FileLog, busy, redact::Redactor, target_home};
+use crate::process::{FileLog, busy, target_home};
 use crate::session::environment;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -28,7 +28,6 @@ pub(super) struct Group<'a, 'r> {
     env: BTreeMap<String, String>,
     folder: Folder,
     log: FileLog,
-    redactor: Redactor,
     deadline: Instant,
     case_cap: Duration,
     pub(super) slice: Option<Slice>,
@@ -81,7 +80,6 @@ impl<'a, 'r> Group<'a, 'r> {
             env,
             folder,
             log,
-            redactor: crate::session::run_redactor(req.config, req.filter),
             deadline,
             case_cap,
             slice,
@@ -239,9 +237,10 @@ impl<'a, 'r> Group<'a, 'r> {
                 batch.fence(self.req, &result.id);
             }
             let mut shown = result.clone();
-            shown.id.0 = self.redactor.apply(&shown.id.0);
-            shown.output = self.redactor.apply(&shown.output);
-            shown.message = shown.message.as_deref().map(|msg| self.redactor.apply(msg));
+            let show = |text: &str| self.req.redactor.apply(text);
+            shown.id.0 = show(&shown.id.0);
+            shown.output = show(&shown.output);
+            shown.message = shown.message.as_deref().map(show);
             progress(target::in_part(
                 Event::Case(CaseEvent {
                     target: self.t.name,
@@ -270,19 +269,12 @@ impl<'a, 'r> Group<'a, 'r> {
             .transpose()
             .map_err(bad)?;
         let cwd = super::super::target::start_folder(self.t.name, self.t.run, self.req.root)?;
-        let (config, own) = (self.req.config, &self.t.run.env);
-        let launcher = self
-            .log
-            .launch(cwd, &self.t.run.wrap, &self.env, &folder, slice);
-        let (share, redactor) = (self.t.share, self.redactor.clone());
-        let isolated = config.strict_env;
+        let (wrap, share, hidden) = (&self.t.run.wrap, self.t.share, &self.req.redactor);
         let launcher = environment::equipped(
-            launcher,
+            (self.log).launch(cwd, wrap, &self.env, &folder, slice, hidden),
             (self.req.config, self.req.languages),
             share,
-            redactor,
-            own,
-            isolated,
+            &self.t.run.env,
         )?
         .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {

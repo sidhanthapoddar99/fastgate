@@ -561,23 +561,23 @@ fn launcher(
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
-    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
-    let mut redactor = super::run_redactor(req.config, req.filter);
-    if let Some(workers) = &mut workers
-        && !workers.secrets.is_empty()
-    {
+    let mut redactor = req.redactor.clone();
+    if let Some(workers) = &mut workers {
         redactor = redactor.with_values(std::mem::take(&mut workers.secrets));
     }
-    let launcher = super::environment::equipped(
-        launcher,
-        (req.config, req.languages),
+    let launcher = Launcher::new(
+        cwd,
+        &t.run.wrap,
+        &env,
+        (t.dir, log_name),
+        slice,
         t.share,
-        redactor,
-        &t.run.env,
-        req.config.strict_env,
-    )?
-    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-    .with_lease_slice(t.share.unit());
+        &redactor,
+    )?;
+    let launcher =
+        super::environment::equipped(launcher, (req.config, req.languages), t.share, &t.run.env)?
+            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+            .with_lease_slice(t.share.unit());
     let launcher = if let Some(workers) = workers {
         if workers
             .exports

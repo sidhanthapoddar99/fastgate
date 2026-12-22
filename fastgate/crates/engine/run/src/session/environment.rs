@@ -2,7 +2,7 @@
 
 use super::Share;
 use crate::language::Languages;
-use crate::process::{Launcher, redact::Redactor};
+use crate::process::Launcher;
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
 use fastgate_base::search_path;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -241,21 +241,17 @@ fn is_git_local(git: &[String], name: &str) -> bool {
     git.iter().any(|local| *local == name)
 }
 
-/// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
-/// and `isolated` says whether its environment stands alone instead of over fastgate's.
+/// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`.
 pub(super) fn equipped(
     launcher: Launcher,
     (config, languages): (&Config, &Languages<'_>),
     share: &dyn Share,
-    redactor: Redactor,
     own: &BTreeMap<String, String>,
-    isolated: bool,
 ) -> fastgate_diag::Result<Launcher> {
     Ok(launcher
         .with_unexported_env(languages.unexported_env())
         .with_removed_env(removed(own, config)?)
-        .with_isolated_environment(isolated)
-        .with_redactor(redactor)
+        .with_isolated_environment(config.strict_env)
         .with_work_check(share.work_check())
         .with_unit_evidence(share.unit()))
 }

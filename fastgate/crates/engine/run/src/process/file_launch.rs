@@ -66,6 +66,7 @@ impl FileLog {
         env: &BTreeMap<String, String>,
         folder: &Folder,
         slice: Option<scope::Slice>,
+        redactor: &Redactor,
     ) -> Launcher {
         let mut launcher = Launcher::with_shared_log(
             cwd,
@@ -74,7 +75,7 @@ impl FileLog {
             self.path.clone(),
             self.file.clone(),
             slice,
-            Redactor::from_process(env).with_arguments(wrap),
+            redactor,
         );
         launcher.file_markers = Some(folder.path().join("case"));
         launcher

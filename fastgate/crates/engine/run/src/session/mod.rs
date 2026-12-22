@@ -71,6 +71,8 @@ pub struct Request<'a> {
     pub invocation: &'a str,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
+    /// What every log and result of the run hides: [`run_redactor`] of `config` and `filter`.
+    pub redactor: crate::process::redact::Redactor,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<CasePriority>>,
     /// The files the run's change holds, relative to `root`, for runners to order by.
