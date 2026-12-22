@@ -198,6 +198,25 @@ fn a_run_admitted_soon_after_a_busy_one_gets_its_full_grant() {
     );
 }
 
+/// A platform without a count of running threads would start on half its threads, so it measures the
+/// short window too, and a quiet machine gives every thread.
+#[test]
+fn a_platform_without_a_running_count_measures_before_it_halves_a_grant() {
+    let first = sample_at(5_000, 0, 10_000);
+    let later = sample_at(5_250, 0, 10_200);
+    let mut readings = vec![first, later].into_iter();
+    let measured = measure_from(
+        &mut Ring::default(),
+        &mut [],
+        0.0,
+        Some((8, 0)),
+        |_| Ok((readings.next().expect("a reading"), None)),
+        |_| (),
+    )
+    .expect("measured");
+    assert_eq!(measured, (0.0, Some(250)));
+}
+
 /// A reader such as the status view reads its ring as it is: on a stale ring and a loaded
 /// machine it takes one reading and no window, because only admission waits for one.
 #[test]
@@ -754,8 +773,11 @@ fn a_ring_is_written_only_when_a_reading_is_added_or_dropped() {
 mod machine_counters {
     use super::*;
 
-    /// Ends `lease`, sets it aside, and returns the readings left in `cpu.json`.
-    fn readings_after_reclaim(lease: &fastgate_schedule::model::Lease) -> Vec<Reading> {
+    /// Stores `reading`, ends `lease`, sets it aside, and returns the readings left in `cpu.json`.
+    fn readings_after_reclaim(
+        lease: &fastgate_schedule::model::Lease,
+        reading: Reading,
+    ) -> Vec<Reading> {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
@@ -763,7 +785,7 @@ mod machine_counters {
         let boot = crate::store::boot_id().expect("boot");
         let ring = Ring {
             format: fastgate_schedule::model::FORMAT,
-            readings: vec![sample(1_000)],
+            readings: vec![reading],
             boot_id: boot.to_owned(),
         };
         store.write_ring(&ring, None).expect("reading");
@@ -771,32 +793,48 @@ mod machine_counters {
         let scan = store.scan().expect("scan");
         assert_eq!(scan.dead, [store.lease_path(lease.run())], "it has ended");
         store.reclaim(&admission, &scan.dead).expect("set aside");
-        assert!(
-            store.root.join(FILE).exists(),
-            "cpu.json must be kept after reclaim"
-        );
         parse_ring(store.read_stored().as_deref(), boot).readings
     }
 
+    /// A child's CPU stays in its parent's count, so only a lease of its own spoils a reading.
     #[test]
-    fn reclaiming_a_lease_keeps_the_stored_cpu_readings() {
+    fn a_lease_that_ended_drops_the_readings_unless_a_parent_counts_it() {
         let mut lease = super::super::super::entries::tests::lease("ended", 1, 256 << 20);
-        let after_top = readings_after_reclaim(&lease);
-        assert_eq!(after_top.len(), 1);
-        assert_eq!(
-            after_top[0].boot_ms, 1_000,
-            "top-level reclaim keeps cpu.json intact so the next admission computes a delta without sleeping"
-        );
+        let after_top = readings_after_reclaim(&lease, sample(1_000));
+        assert!(after_top.is_empty(), "{after_top:?}");
         lease.ticket.seq = 2;
         lease.ticket.parent = Some(fastgate_schedule::model::Registration {
             run: fastgate_base::RunId::new("parent").expect("run"),
             seq: 1,
             ledger_root: None,
         });
-        let after_child = readings_after_reclaim(&lease);
+        let after_child = readings_after_reclaim(&lease, sample(1_000));
         assert_eq!(
             after_child[0].boot_ms, 1_000,
             "a child lease leaves stored readings intact"
+        );
+    }
+
+    /// A run on all eight processors ends, and the next one is admitted five seconds after the last
+    /// reading. What the first did since then is no outside work, so the second gets every thread,
+    /// though the load average still carries the first.
+    #[test]
+    fn a_run_admitted_right_after_another_ended_gets_its_full_grant() {
+        use fastgate_schedule::schedule::Verdict;
+
+        let ended = super::super::super::entries::tests::lease("ended", 8, 256 << 20);
+        let mut ring = Ring {
+            readings: readings_after_reclaim(&ended, sample_at(1_000, 0, 10_000)),
+            ..Ring::default()
+        };
+        // Three of the eight were busy on average since that reading.
+        let first = sample_at(6_000, 1_500, 14_000);
+        let later = sample_at(6_250, 1_500, 14_200);
+        let ((busy, window), _, _) = measured_from(&mut ring, 7.4, Some(1), vec![first, later]);
+        let verdict = schedule_with((8, 0), &[], true, busy, window, 7.4, 6_250);
+        assert!(
+            matches!(verdict, Verdict::Granted { threads: 8, .. }),
+            "{busy} busy: {verdict:?}"
         );
     }
 
@@ -914,21 +952,5 @@ mod machine_counters {
             .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("follow-up look");
         assert_eq!(pauses(), before, "follow-up look with young reading slept");
-
-        // Reclaiming a dead top-level lease keeps cpu.json rather than deleting it, and the next
-        // admission look takes no fixed sleep.
-        let ended = super::super::super::entries::tests::lease("done", 2, 256 << 20);
-        let held = store.write_lease(&admission, &ended).expect("lease");
-        held.release().expect("ended");
-        let scan = store.scan().expect("scan");
-        store.reclaim(&admission, &scan.dead).expect("reclaim");
-        assert!(
-            store.root.join(FILE).exists(),
-            "reclaim must keep cpu.json rather than forcing the next run to sleep"
-        );
-        store
-            .sample_cpu(&admission, &mut [], 0.0, None)
-            .expect("post-reclaim look");
-        assert_eq!(pauses(), before, "post-reclaim admission slept");
     }
 }

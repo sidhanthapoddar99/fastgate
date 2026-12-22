@@ -92,6 +92,13 @@ impl Store {
         Ok(busy)
     }
 
+    /// Drops every reading, because a lease has ended. No later look names it, so what it used since
+    /// an older reading would count as work outside fastgate, and the next run would start on too
+    /// few threads for its whole life.
+    pub(super) fn forget_cpu(&self) -> fastgate_diag::Result<()> {
+        super::entries::remove(&self.root.join(FILE))
+    }
+
     /// The ring's bytes, read without following a link or blocking, and bounded. A file that
     /// cannot be read gives none.
     fn read_stored(&self) -> Option<Vec<u8>> {
@@ -329,10 +336,13 @@ fn measure_from(
     wait: impl FnOnce(std::time::Duration),
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
     let (now, running) = read(leases)?;
-    if !holds_fresh(ring, now.boot_ms) && load_would_lower(&now, load1, running, leases) {
+    if !holds_fresh(ring, now.boot_ms)
+        && guess_would_lower(&now, load1, running, leases, unmeasured_cap)
+    {
         // The load average trails the machine by a minute, so it still carries a run that just
-        // ended. Measure a short window instead of letting it cut the grant. A quiet machine,
-        // or a ring with a fresh reading, is admitted at once.
+        // ended, and a platform without a runnable count gives half its threads. Measure a short
+        // window instead of letting such a guess cut the grant for the run's whole life. A quiet
+        // machine, or a ring with a fresh reading, is admitted at once.
         keep(ring, now);
         wait(std::time::Duration::from_millis(EVERY_MS));
         let (later, running) = read(leases)?;
@@ -403,11 +413,15 @@ fn holds_fresh(ring: &Ring, boot_ms: u64) -> bool {
     })
 }
 
-/// Whether the load fallback would count work outside fastgate, and so lower a grant. Only the
-/// load and the runnable count say so here: the bounded grant of a platform without that count
-/// is a rule, not a reading, and no window is waited for it.
-fn load_would_lower(now: &Reading, load1: f64, running: Option<u32>, leases: &[Live]) -> bool {
-    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, None);
+/// Whether the fallback without a reading would count work outside fastgate, and so lower a grant.
+fn guess_would_lower(
+    now: &Reading,
+    load1: f64,
+    running: Option<u32>,
+    leases: &[Live],
+    unmeasured_cap: Option<(u32, u32)>,
+) -> bool {
+    let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, unmeasured_cap);
     outside >= 0.5
 }
 

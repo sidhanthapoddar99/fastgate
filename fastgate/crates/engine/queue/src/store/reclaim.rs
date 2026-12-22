@@ -111,6 +111,11 @@ impl Store {
                 continue;
             };
             let witness = self.pend_launch(path)?;
+            // A child's CPU stays in its parent's count, so only a lease of its own spoils a reading.
+            let child = |lease: fastgate_schedule::model::Lease| lease.ticket.parent.is_some();
+            if !self.read_lease(path).ok().flatten().is_some_and(child) {
+                self.forget_cpu()?;
+            }
             // Unavailable broker evidence must keep its objects, without stranding queue room.
             let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
