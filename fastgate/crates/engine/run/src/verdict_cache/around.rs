@@ -144,6 +144,20 @@ impl Beside {
         Ok(beside)
     }
 
+    /// Adds what the steps of each target that the unit `name` follows read, because an edit there
+    /// selects the unit too.
+    pub(super) fn follow(&mut self, loaded: &Loaded, name: &str) {
+        let config = &loaded.config;
+        let followed = loaded.compiled.leads().followed.get(name);
+        let parts = followed.into_iter().flatten();
+        let parts = parts.flat_map(|followed| config.execution_names(followed));
+        let runs = parts.filter_map(|part| config.runs.get(part));
+        let steps = runs.flat_map(|run| &run.needs);
+        let steps = steps.filter_map(|step| config.steps.get(step));
+        let inputs = steps.flat_map(|step| &step.inputs);
+        self.reads.extend(inputs.map(placed));
+    }
+
     /// Adds the programs of each step that starts in the target's environment, the steps not
     /// `apart`, to the target's own.
     pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
