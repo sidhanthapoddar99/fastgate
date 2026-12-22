@@ -80,6 +80,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub picked: &'a Picked,
     pub home: &'a Home,
     pub project: &'a ProjectId,
+    /// The commit checked out, `None` when it could not be read.
+    pub commit: Option<&'a str>,
 }
 
 impl Tests<'_> {
@@ -151,12 +153,11 @@ impl Tests<'_> {
         let command = test_command(self.args, self.picked);
         let run = RunId::generate();
         let opened = Checkout::new(&self.loaded.root);
-        let commit = super::head_of(&opened);
         let selection = &self.picked.targets;
         then(&machine::Work {
             selection,
             answered,
-            commit: commit.as_deref(),
+            commit: self.commit,
             worker_command: Some(&command),
             reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)

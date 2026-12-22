@@ -36,7 +36,7 @@ pub fn ignored_hints(
         return Ok(Vec::new());
     }
     let repo =
-        Repo::open(&loaded.root).map_err(|_| refusal("Git could not identify the project"))?;
+        Repo::open_kept(&loaded.root).map_err(|_| refusal("Git could not identify the project"))?;
     let root = fastgate_base::path::canonical(&loaded.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let rules = &loaded.project.fastignore;

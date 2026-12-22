@@ -39,7 +39,7 @@ pub(super) fn run(
         crate::frame::worker::receive_known(0);
     }
     let loaded = run::session_environment::load(args)?;
-    let repo = Repo::open(&loaded.root)?;
+    let repo = Repo::open_kept(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its worker, so this check is under it.
         super::exact::check(args, &repo, &loaded)?;
@@ -193,7 +193,7 @@ fn supervise(
         home: home.clone(),
         project: Some(project.clone()),
         root: inputs.loaded.root.clone(),
-        commit: inputs.repo.head().ok().flatten(),
+        commit: inputs.head().ok().flatten().map(str::to_owned),
         filter: None,
         args: runview::costs::own_args(
             "gate",
@@ -291,6 +291,7 @@ impl Coordinator<'_, '_> {
             picked,
             home: self.home,
             project: self.project,
+            commit: self.inputs.head().ok().flatten(),
         };
         let answered = tests.look(queue);
         let left = tests.left(&answered);

@@ -597,7 +597,8 @@ fn managed_environment(program: &str) {
         fs::create_dir_all(manager.parent().unwrap()).unwrap();
         let run = format!("exec '{}' \"$@\"\n", tool.display());
         let body = format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'which {program}' ]; then echo '{}'; exit; fi\n{run}",
+            "#!/bin/sh\nif [ \"$1 $2\" = 'which {program}' ]; then echo '{}'; exit; fi\n\
+             if [ \"$1\" = bin-paths ]; then exit 1; fi\n{run}",
             tool.display()
         );
         crate::common::write_script(&manager, &body);

@@ -18,9 +18,8 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, toolset};
 use fastgate_store::{Home, ProjectId};
-use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;
 use std::time::{Duration, Instant};
 
@@ -82,18 +81,17 @@ impl Work<'_, '_> {
                         Row::outcome("run", outcome, start.elapsed())
                     }
                     _ => {
-                        // Selected from the tree as this rung finds it, not as the tests found it.
-                        match self.inputs.current(self.args, self.mode) {
-                            Ok(current) => {
-                                let outcome = current.check();
-                                let commands = current.commands(self.mode, &[Rung::Check], None);
-                                self.with_commands(
-                                    Row::outcome("check", outcome, start.elapsed()),
-                                    (&current.loaded, commands.transpose()),
-                                    start,
-                                )
+                        // Selected from the tree as this rung finds it, which is the tree the
+                        // worker selected from while no process ran since.
+                        if self.moved.get() {
+                            match self.inputs.current(self.args, self.mode) {
+                                Ok(current) => self.check_row(&current, start),
+                                Err(failure) => {
+                                    Row::outcome("check", Err(failure), start.elapsed())
+                                }
                             }
-                            Err(failure) => Row::outcome("check", Err(failure), start.elapsed()),
+                        } else {
+                            self.check_row(self.inputs, start)
                         }
                     }
                 }
@@ -111,6 +109,24 @@ impl Work<'_, '_> {
         Ok(())
     }
 
+    /// The row of the check rung, with its command units, selected from `inputs`.
+    fn check_row(&self, inputs: &Inputs, start: Instant) -> Row {
+        let outcome = inputs.check();
+        let commands = inputs.commands(self.mode, &[Rung::Check], None);
+        let row = Row::outcome("check", outcome, start.elapsed());
+        match self.commands_row(inputs, commands.transpose(), start) {
+            Some((commands, _)) => row.with_commands(commands),
+            None => row,
+        }
+    }
+
+    /// Notes that a process ran which may have changed a file, a tool or its settings, so nothing
+    /// that was read before it is used again.
+    fn process_ran(&self) {
+        self.moved.set(true);
+        toolset::forget();
+    }
+
     /// The row of native rung `index`, lint or typecheck, joined to its command units.
     fn native_row(
         &self,
@@ -126,22 +142,20 @@ impl Work<'_, '_> {
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
-        let commands = self.commands_row((&self.inputs.loaded, commands.transpose()), start);
-        if commands.is_some() {
-            self.moved.set(true);
-            if let Some(clippy) = clippy.as_deref() {
-                clippy.ran();
-            }
+        let commands = self.commands_row(self.inputs, commands.transpose(), start);
+        let ran = commands.as_ref().is_some_and(|(_, ran)| *ran);
+        if ran && let Some(clippy) = clippy.as_deref() {
+            clippy.ran();
         }
         let lent = clippy.as_deref().filter(|clippy| clippy.lent());
-        let native = match (lent, &commands, picks) {
-            (Some(clippy), Some(_), Some([lint, _])) => {
+        let native = match (lent, ran, picks) {
+            (Some(clippy), true, Some([lint, _])) => {
                 self.still_lent(name, native, clippy, lint, start)
             }
             _ => native,
         };
         match commands {
-            Some(commands) => native.with_commands(commands),
+            Some((commands, _)) => native.with_commands(commands),
             None => native,
         }
     }
@@ -154,38 +168,36 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    /// The row of the rung's command units, run by the test runner inside the gate's lease.
+    /// The row of the rung's command units, run by the test runner inside the gate's lease, and
+    /// whether one of them ran instead of answering from its stored pass.
     fn commands_row(
         &self,
-        (loaded, commands): (&Loaded, Option<Result<Picked, Failure>>),
+        inputs: &Inputs,
+        commands: Option<Result<Picked, Failure>>,
         start: Instant,
-    ) -> Option<Row> {
+    ) -> Option<(Row, bool)> {
         let picked = commands?;
+        if !self.moved.get() {
+            inputs.repo.offer_listing();
+        }
+        let mut ran = false;
         let outcome = picked.and_then(|picked| {
             let tests = run::Tests {
                 args: self.args,
-                loaded,
+                loaded: &inputs.loaded,
                 picked: &picked,
                 home: self.home,
                 project: self.project,
+                commit: inputs.head().ok().flatten(),
             };
             let answered = tests.look(&self.queue);
+            ran = !tests.left(&answered).targets.is_empty();
+            if ran {
+                self.process_ran();
+            }
             tests.run(self.ctx, (&self.queue, self.lease), (&answered, false))
         });
-        Some(Row::outcome("run", outcome, start.elapsed()))
-    }
-
-    /// The rung's command units, joined to `row`.
-    fn with_commands(
-        &self,
-        row: Row,
-        commands: (&Loaded, Option<Result<Picked, Failure>>),
-        start: Instant,
-    ) -> Row {
-        match self.commands_row(commands, start) {
-            Some(commands) => row.with_commands(commands),
-            None => row,
-        }
+        Some((Row::outcome("run", outcome, start.elapsed()), ran))
     }
 
     /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence, once its command
@@ -254,7 +266,7 @@ impl Work<'_, '_> {
         );
         // A rung that stopped may have started a tool first, and nothing says it did not.
         if outcome.as_ref().ok().is_none_or(|(_, ran)| *ran) {
-            self.moved.set(true);
+            self.process_ran();
         }
         let outcome = outcome.map(|(outcome, _)| {
             let outcome = outcome.diagnostics(chosen.notes);
@@ -285,8 +297,12 @@ impl Work<'_, '_> {
                 picked: &picked,
                 home: self.home,
                 project: self.project,
+                commit: self.inputs.head().ok().flatten(),
             };
             let ran = self.moved.get();
+            if !tests.left(self.answered).targets.is_empty() {
+                self.process_ran();
+            }
             let outcome = tests.run(&ctx, (&self.queue, self.lease), (self.answered, ran))?;
             *memory = receipts
                 .into_inner()

@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod admission;
+mod calls;
 mod command_selection;
 mod command_units;
 mod coverage;
