@@ -2,14 +2,12 @@
 
 use super::{Attempt, Receipt, Results, checkout_id};
 use crate::declared::Stamps;
-use crate::input::{InputStamp, verify_inputs_at, verify_shared};
+use crate::input::{InputStamp, label, verify_input, verify_shared};
 use crate::maintenance::{LockMode, with_ordinary};
-use crate::probe;
+use crate::probe::{self, Ended};
+use fastgate_base::bounded_io::read_limit;
 use fastgate_base::fs::regular;
-use std::{
-    path::Path,
-    time::{Duration, Instant, SystemTime},
-};
+use std::{path::Path, sync::Arc, time::SystemTime};
 
 pub enum Lookup<T = String> {
     Miss(String),
@@ -133,19 +131,36 @@ pub(super) fn verify_artifacts(
             (stamp, cell)
         })
         .collect();
-    let until = Instant::now() + Duration::from_secs(2);
-    probe::within(until, move || {
-        if !own.is_empty() {
-            verify_inputs_at(&root, &own, until, SystemTime::now())?;
-        }
-        compiled
-            .iter()
-            .try_for_each(|(stamp, cell)| verify_shared(&root, stamp, cell, until))
+    let own = own.into_iter().map(|stamp| (stamp, None));
+    let compiled = compiled
+        .into_iter()
+        .map(|(stamp, cell)| (stamp, Some(cell)));
+    let inputs = Arc::new(own.chain(compiled).collect::<Vec<_>>());
+    let limit = read_limit(None);
+    probe::each(&inputs, limit, move |(stamp, cell), until| match cell {
+        None => verify_input(&root, stamp, until, SystemTime::now()),
+        Some(cell) => verify_shared(&root, stamp, cell, until),
     })
-    .map_err(|error| format!("the recorded artifacts could not be rechecked ({error})"))?
+    .map_err(|ended| match ended {
+        Ended::Refused(why) => why,
+        Ended::Silent(at) => {
+            let input = at.map_or_else(
+                || "the recorded artifacts".to_owned(),
+                |at| label(&inputs[at].0),
+            );
+            let limit = limit.as_secs();
+            format!("{input} could not be rechecked: the file system gave no answer in {limit} s")
+        }
+        Ended::Unavailable(error) => {
+            format!("the recorded artifacts could not be rechecked ({error})")
+        }
+    })
 }
 
 /// A marker that still counts, or one that could not be read, keeps the target out of reuse.
 pub(super) fn disabled(marker: &Path) -> bool {
     !matches!(regular::open(marker), Ok(None)) && super::doubt::remembered(marker)
 }
+
+#[cfg(test)]
+mod tests;
