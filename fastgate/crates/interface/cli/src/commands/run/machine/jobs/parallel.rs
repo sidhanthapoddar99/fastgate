@@ -29,7 +29,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
-use fastgate_run::verdict_cache::unsettled::Unsettled;
+use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -650,7 +650,7 @@ impl Driver<'_, '_> {
                         .cloned()
                         .map(|mut prepared| {
                             let unsettled = batch.unsettled.get(id.run_name());
-                            prepared.seal.unsettled = unsettled.cloned();
+                            prepared.seal.unsettled = unsettled.map(|found| found.why.clone());
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
                                 for peer in batch.active.keys().take(3) {
@@ -971,8 +971,17 @@ impl Driver<'_, '_> {
                 "during preparation",
             );
         }
+        let mut changed = after
+            .unsettled
+            .values()
+            .filter_map(|found| found.changed.as_deref());
+        batch.warnings.extend(changed.next().map(may_not_fit));
         batch.starts.extend(after.starts);
         batch.baseline = after.revisions;
+        // The steps do not run again, so nobody compares these looks any more.
+        for row in batch.baseline.values_mut().flatten() {
+            row.look = None;
+        }
         batch.unsettled = after.unsettled;
         batch.steps.extend(reports);
         batch.steps_said = said;

@@ -109,6 +109,10 @@ impl Snapshot {
         &self.inputs
     }
 
+    pub(super) fn shared_inputs(&self) -> Arc<RunInputs> {
+        Arc::clone(&self.inputs)
+    }
+
     /// The ignored files that the target's pass rests on. `None` when this process did not see them
     /// all as the pass holds them.
     pub(super) fn ignored(&self) -> Option<&fastgate_cache::files::ignored::Ignored> {

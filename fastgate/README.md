@@ -59,8 +59,8 @@ When several targets need the same private setup, fastgate checks for stored
 passes first. A hit waits for a shared setup that a peer needs and is rechecked
 before it counts. If file or directory revisions change across successful setup,
 fastgate repeats the recipe once in fresh staging. After a second change the
-consumers run and store no pass, unless only ignored files moved behind a step
-without `inputs`. A lost proof blocks the consumers with FG6025. A failed
+consumers run and store no pass, unless only ignored files moved that no step
+names in `inputs`. A lost proof blocks the consumers with FG6025. A failed
 command is never retried.
 Leave correct outputs untouched, since even replacing identical bytes changes a
 revision. Each parallel worker gets its own copy of the regular staged files

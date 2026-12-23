@@ -66,6 +66,14 @@ impl Ignored {
         })
     }
 
+    /// Whether what counts of `path` is something else in the later look `now`.
+    pub(crate) fn changed(&self, now: &Self, path: &Path) -> bool {
+        path.to_str().is_none_or(|name| {
+            self.files.get(name) != now.files.get(name)
+                || self.installed.get(name) != now.installed.get(name)
+        })
+    }
+
     /// Whether `path` counts by its content, or lies in a folder that counts by what was installed
     /// there. In any other folder a file that does not count by itself does not count at all.
     pub fn answers_for(&self, path: &Path) -> bool {

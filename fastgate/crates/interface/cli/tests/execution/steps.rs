@@ -561,3 +561,15 @@ fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
         );
     }
 }
+
+/// Replaces each first text of `changes` in the config of `s` and commits it.
+fn configure(s: &Sample, changes: &[(&str, &str)]) {
+    let path = s.dir.path().join("fastgate.toml");
+    let mut text = common::project_text(&path).unwrap();
+    for (from, to) in changes {
+        assert!(text.contains(from), "{from}: {text}");
+        text = text.replace(from, to);
+    }
+    common::write_project(&path, text).unwrap();
+    common::commit(s.dir.path(), "another config");
+}

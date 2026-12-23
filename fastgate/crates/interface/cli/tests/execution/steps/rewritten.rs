@@ -70,7 +70,7 @@ fn a_step_that_writes_an_input_again_costs_the_pass_and_not_the_run() {
         for (says, rules) in [
             ("", ""),
             ("inputs=['seed']", ""),
-            ("inputs=['seed']", IGNORED),
+            ("inputs=['gen','sub/keep']", IGNORED),
         ] {
             let s = stage(says, rules, script);
             let case = format!("{says} {rules:?} {script}");
@@ -79,7 +79,7 @@ fn a_step_that_writes_an_input_again_costs_the_pass_and_not_the_run() {
             let cache = &common::target(&doc, "a")["cache"];
             let why = cache["why"].as_str().unwrap();
             assert!(
-                why.contains(&format!("`{path}` moved")) && why.contains("`outputs`"),
+                why.contains(&format!("`{path}`")) && why.contains("`outputs`"),
                 "{case}: {cache}"
             );
             assert_eq!(
@@ -90,12 +90,15 @@ fn a_step_that_writes_an_input_again_costs_the_pass_and_not_the_run() {
     }
 }
 
-/// What such a file holds right after the step counts for the targets, so the pass stands.
+/// What such a file holds right after the step counts for the targets, so the pass stands, also when
+/// the step says that it reads other files.
 #[test]
-fn an_ignored_file_that_a_step_with_no_inputs_writes_again_keeps_the_pass() {
-    for (_, script) in &AGAIN[..2] {
-        let s = stage("", IGNORED, script);
-        twice(&s, true, script);
+fn an_ignored_file_that_no_step_names_keeps_the_pass_when_one_writes_it_again() {
+    for says in ["", "inputs=['seed']"] {
+        for (_, script) in &AGAIN[..2] {
+            let s = stage(says, IGNORED, script);
+            twice(&s, true, script);
+        }
     }
 }
 
@@ -127,4 +130,66 @@ fn an_edit_during_both_attempts_stores_no_pass() {
     assert_eq!(runs(&s, "attempts"), 3, "{doc}");
     let why = common::target(&doc, "b")["cache"]["why"].to_string();
     assert!(why.contains("a verified pass was stored"), "{doc}");
+}
+
+/// The same with an ignored file that one step names while another step names nothing. The second
+/// attempt reads `good`, and the file holds `bad` before the targets start.
+#[test]
+fn an_edit_to_a_named_ignored_input_stores_no_pass_beside_a_step_that_names_none() {
+    let s = stage(
+        "inputs=['seed']\n[step.other]\ncommand=['true']",
+        "/seed\n/gen\n",
+        "cp seed gen; cp gen seed; if test $(wc -l < .git/attempts) = 2; then echo bad > seed; fi",
+    );
+    configure(&s, &[("needs=['stage']", "needs=['stage','other']")]);
+    s.write("check", "grep good gen\n");
+    common::commit(s.dir.path(), "two steps");
+    let run = |exit| {
+        let args = ["run", "--cache", "--no-fail-fast"];
+        let (doc, out) = s.json_env(&args, &[common::FIXED_QUEUE]);
+        assert_eq!(code(&out), exit, "{doc}");
+        doc
+    };
+    let first = run(0);
+    let next = run(1);
+    assert_eq!(next["cases"]["failed"], 2, "{next}");
+    let told = first["diagnostics"].as_array().unwrap();
+    let told = told.iter().filter(|d| d["code"] == "FG6046");
+    assert_eq!(told.count(), 1, "{first}");
+}
+
+/// Targets that run one after another get the same advice.
+#[test]
+fn the_note_of_a_waiting_target_names_the_line_that_keeps_its_pass() {
+    let s = stage("outputs=['made']", "/made\n", "cp seed gen; echo > made");
+    let doc = twice(&s, false, "serial");
+    let why = common::target(&doc, "b")["cache"]["why"].to_string();
+    assert!(why.contains("`gen`") && why.contains("`outputs`"), "{doc}");
+    let quiet = |d: &Value| d["code"] != "FG6046";
+    assert!(
+        doc["diagnostics"].as_array().unwrap().iter().all(quiet),
+        "{doc}"
+    );
+}
+
+/// The step names a listed file outside the boundary as what it reads and writes.
+#[test]
+fn a_file_outside_the_boundary_that_a_step_writes_again_keeps_the_pass() {
+    let s = stage("inputs=['seed','gen']\noutputs=['gen']", "", "cp seed gen");
+    configure(&s, &[("paths=['**']", "paths=['check']")]);
+    twice(&s, true, "outside");
+}
+
+/// The step changes what it read, each time it runs. The run says so once, in its text too.
+#[test]
+fn a_result_that_may_not_fit_the_files_is_told_in_the_text() {
+    for says in ["", "outputs=['made']"] {
+        let s = stage(says, "/made\n", "echo again >> seed");
+        let args = ["run", "--cache", "--no-fail-fast"];
+        let out = s.command().envs([common::FIXED_QUEUE]).args(args).output();
+        let out = out.unwrap();
+        let text = format!("{}{}", common::stdout(&out), common::stderr(&out));
+        assert_eq!(code(&out), 0, "{says}: {text}");
+        assert_eq!(text.matches("warning[FG6046]: `seed`").count(), 1, "{text}");
+    }
 }

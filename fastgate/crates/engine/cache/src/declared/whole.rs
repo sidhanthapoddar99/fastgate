@@ -12,6 +12,7 @@ mod made;
 mod once;
 mod projected;
 mod scope;
+mod unlike;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
@@ -19,6 +20,7 @@ use crate::Unkeyable;
 use crate::files::ignored::{Counted, Entries, Ignored, Through, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
+use crate::input::InputStamp;
 pub use created::Created;
 use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
@@ -34,6 +36,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use unlike::Unlike;
 
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
@@ -111,8 +114,6 @@ pub struct Outputs {
     /// What every counted ignored path that appeared during the run comes to, over all of them,
     /// not only those the two lists above name.
     pub created: Created,
-    /// Whether only steps ran in between, which make ignored files for what runs after them.
-    pub by_steps: bool,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -217,7 +218,7 @@ impl Whole {
         ]
     }
 
-    fn files(&self) -> [u8; 32] {
+    pub(super) fn files(&self) -> [u8; 32] {
         let opened = self.opens.as_ref().map(|(_, digest)| *digest);
         opened.unwrap_or_else(|| self.kept.digest())
     }
@@ -234,6 +235,11 @@ impl Whole {
         marker
             .strip_prefix(self.kept.files.root())
             .is_ok_and(|path| self.ignored.recorded(path))
+    }
+
+    /// The checkout's top.
+    pub fn root(&self) -> &Path {
+        self.kept.files.root()
     }
 
     /// The ignored files the key counts.
@@ -294,10 +300,7 @@ impl Whole {
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = match out.by_steps {
-            true => Ok(()),
-            false => self.compare_ignored(after, out, publishing, visible, advice),
-        };
+        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -360,38 +363,24 @@ impl Whole {
             .filter(held)
     }
 
+    /// Whether the config says that a step writes the file of `stamp`.
+    pub(super) fn step_writes(&self, stamp: &InputStamp) -> bool {
+        let path = self.stamped_at(stamp);
+        path.is_ok_and(|path| self.made.may_write(&path, false))
+    }
+
+    /// Where the file of `stamp` lies below the checkout's top, or its absolute path outside it.
+    pub(super) fn stamped_at(&self, stamp: &InputStamp) -> Result<PathBuf, PathBuf> {
+        let root = self.kept.files.root();
+        let path = stamp.path_from(&root.join(&self.made.project));
+        let own = path.strip_prefix(root).map(Path::to_owned);
+        own.map_err(|_| path)
+    }
+
     /// The files of the key that something wrote again with the content that they had.
     fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
         let same = |path: &&PathBuf| self.kept.files.file(path) == after.kept.files.file(path);
         self.moved(after).filter(same).cloned().collect()
-    }
-
-    /// Whether the later look `now` found the same content in every listed file of the key, and if
-    /// not, one path that differs when the key opens it.
-    pub(super) fn same_content(&self, now: &Self) -> Result<(), Option<PathBuf>> {
-        if self.files() == now.files() {
-            return Ok(());
-        }
-        let (was, is) = (&self.kept.files, &now.kept.files);
-        let mut paths = was.paths().chain(is.paths());
-        let differs =
-            |path: &&Path| (self.opens(path) || now.opens(path)) && was.file(path) != is.file(path);
-        Err(paths.find(differs).map(Path::to_owned))
-    }
-
-    /// An ignored file that `counts` holds and that the later look `now` found changed. With
-    /// `writes` also one that something wrote again with what it held, unless a step may.
-    pub fn ignored_change(
-        &self,
-        now: &Self,
-        writes: bool,
-        counts: impl Fn(&Path) -> bool,
-    ) -> Option<PathBuf> {
-        let mut moved = self.ignored.moved(&now.ignored).into_iter();
-        moved.find(|path| {
-            let same = self.ignored.same(&now.ignored, path);
-            counts(path) && (!same || writes && !self.made.may_write(path, false))
-        })
     }
 
     /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.

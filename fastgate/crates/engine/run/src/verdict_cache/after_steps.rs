@@ -2,7 +2,6 @@
 //! target behind a step that does not say what it reads.
 
 use super::{Asked, Reused, Run};
-use fastgate_cache::declared::Outputs;
 use fastgate_cache::files::ignored::Ignored;
 use std::sync::Arc;
 
@@ -89,21 +88,15 @@ impl Run<'_> {
             return None;
         }
         let first = self.pending.remove(target)?;
-        // The later look then tells what moved since the first one, not since one in between.
-        self.files = Some(Arc::clone(&first.before.files));
         let asked = [(target.to_owned(), first.launched)];
         let reused = self.decide_all(&asked).reused.remove(target);
-        let mut steps = Outputs {
-            by_steps: true,
-            ..Outputs::default()
-        };
-        let same = self.pending.get(target).map(|now| {
-            let (first, redactor) = (&first.before, self.redactor());
-            first.verify_unchanged(&now.before, Some(&mut steps), redactor, &|_| None)
-        });
-        if let Some(Err(why)) = same {
-            self.pending.remove(target);
-            self.refuse(target, why.0);
+        if let Some(now) = self.pending.get(target).map(|now| now.before.look()) {
+            let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+            let first = first.before.look();
+            if let Err(unrested) = self.rests((target, above), (&first, &now), true) {
+                self.pending.remove(target);
+                self.refuse(target, unrested.why);
+            }
         }
         reused
     }

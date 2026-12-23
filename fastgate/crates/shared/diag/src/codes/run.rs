@@ -345,6 +345,18 @@ as with `mise exec --`. The warning never changes the exit code.",
     next: Some("rustup show active-toolchain"),
 };
 
+pub const MAY_NOT_FIT: Code = Code {
+    id: "FG6046",
+    exit: ExitClass::Failed,
+    title: "a file changed between a run's steps and its targets",
+    explain: "A step read a file, or may have read it, and then somebody changed the file before the \
+targets that need the step started. The targets ran with what the step made from the old file, so \
+their results may not fit the files as they are now. No pass was stored for them. Run again to test \
+the current files. If a step itself writes the file, name it in the step's `outputs`. The warning \
+never changes the exit code.",
+    next: Some("fastgate run"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -378,4 +390,5 @@ pub const ALL: &[&Code] = &[
     &PROJECT_DRIVER,
     &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
+    &MAY_NOT_FIT,
 ];

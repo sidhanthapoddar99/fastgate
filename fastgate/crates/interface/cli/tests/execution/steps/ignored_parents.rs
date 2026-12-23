@@ -105,7 +105,7 @@ fn a_missing_exception_keeps_the_scratch_parent_watched() {
 #[test]
 fn an_edit_to_the_tracked_exception_is_still_an_input() {
     let s = project(RULES, "echo '# still ignored' >> logs/.gitignore", "");
-    assert!(no_pass(&s).contains("`logs/.gitignore` moved"));
+    assert!(no_pass(&s).contains("`logs/.gitignore` changed"));
 }
 
 #[test]

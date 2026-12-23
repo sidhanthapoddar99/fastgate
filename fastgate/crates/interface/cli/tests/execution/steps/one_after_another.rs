@@ -1,6 +1,6 @@
 //! A step runs once for the targets that need it. When they run one after another, somebody can
 //! edit what it read before the last of them starts. A pass then says what the step saw, or there
-//! is none.
+//! is none, and the run says so.
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -102,6 +102,8 @@ fn a_target_behind_a_step_that_ran_earlier_stores_no_pass_over_a_later_edit() {
         let s = builds(ignored, part);
         let first = edited(&s, during, &["bad"]);
         assert_eq!(names(&first, "steps"), ["build"], "{first}");
+        let told = stale(&first);
+        assert!(told.len() == 1 && told[0].contains("`seed`"), "{first}");
         let next = again(&s, 1);
         let case = format!("ignored {ignored}, part {part}, during {during}: {next}");
         assert_eq!(next["cases"]["failed"], 2, "{case}");
@@ -114,7 +116,8 @@ fn a_target_behind_a_step_that_ran_earlier_stores_no_pass_over_a_later_edit() {
 fn an_edit_that_was_undone_costs_a_waiting_target_its_pass_only_while_the_step_ran() {
     for (during, kept) in [("build", false), ("a", true)] {
         let s = builds(false, false);
-        edited(&s, during, &["bad", "good"]);
+        let first = edited(&s, during, &["bad", "good"]);
+        assert!(stale(&first).is_empty(), "{first}");
         let next = again(&s, 0);
         let reused = !common::target(&next, "b")["reused"].is_null();
         assert_eq!(reused, kept, "during {during}: {next}");
@@ -132,4 +135,49 @@ fn a_target_behind_a_step_that_ran_earlier_keeps_its_pass() {
         assert_eq!(reused("b"), run > 0, "run {run}: {doc}");
         assert!(run < 2 || reused("a"), "run {run}: {doc}");
     }
+}
+
+/// The warnings of `doc` that say its results may not fit the files.
+fn stale(doc: &Value) -> Vec<&str> {
+    let all = doc["diagnostics"].as_array().unwrap().iter();
+    all.filter(|d| d["code"] == "FG6046")
+        .map(|d| d["cause"].as_str().unwrap())
+        .collect()
+}
+
+/// `b` counts the ignored `seed` by its own `reads`, and the step names no `inputs`. The key of `b`
+/// then holds `seed` twice, as the step left it and as `b` found it, so no later run matches it.
+#[test]
+fn an_edit_to_an_ignored_file_that_no_step_names_is_no_pass_for_a_later_run() {
+    let s = builds(true, false);
+    configure(
+        &s,
+        &[
+            ("inputs=['seed']\n", ""),
+            ("needs=['build']\n", "needs=['build']\nreads=['seed']\n"),
+        ],
+    );
+    edited(&s, "a", &["bad"]);
+    let next = again(&s, 1);
+    assert_eq!(next["cases"]["failed"], 2, "{next}");
+}
+
+/// A step that says what it reads is asked for that also when another one does not say it.
+#[test]
+fn an_input_of_one_step_counts_beside_a_step_that_names_none() {
+    let s = builds(true, false);
+    configure(
+        &s,
+        &[
+            (
+                "[step.build]",
+                "[step.other]\ncommand=['true']\n[step.build]",
+            ),
+            ("needs=['build']", "needs=['build','other']"),
+        ],
+    );
+    let first = edited(&s, "build", &["bad"]);
+    let next = again(&s, 1);
+    assert_eq!(next["cases"]["failed"], 2, "{next}");
+    assert_eq!(stale(&first).len(), 1, "{first}");
 }

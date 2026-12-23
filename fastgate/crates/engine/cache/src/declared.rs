@@ -74,7 +74,9 @@ pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, makes, only_ignored};
+pub use whole::{
+    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, makes, only_ignored,
+};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -247,29 +249,15 @@ impl RunInputs {
         if self.stamps != after.stamps {
             return Err(refusal("the declared inputs changed during the command"));
         }
-        if self
-            .stamps
-            .iter()
-            .zip(&after.stamps)
-            .any(|(left, right)| !left.same_observation(right))
-        {
+        let again = |(was, now): (&InputStamp, &InputStamp)| {
+            !was.same_observation(now) && !self.whole.step_writes(was)
+        };
+        if self.stamps.iter().zip(&after.stamps).any(again) {
             return Err(refusal(
                 "a declared input was replaced or edited during the command",
             ));
         }
         Ok(())
-    }
-
-    /// Whether the later look `now` found what this one did in every listed file and declared
-    /// input, whoever wrote one of them again in between. An error names a path that differs.
-    pub fn same_content(&self, now: &Self) -> Result<(), Option<PathBuf>> {
-        self.whole.same_content(&now.whole)?;
-        let differs = |(was, is): &(&InputStamp, &InputStamp)| was != is;
-        match self.stamps.iter().zip(&now.stamps).find(differs) {
-            Some((stamp, _)) => Err(Some(stamp.key().0.to_path_buf())),
-            None if self.stamps.len() != now.stamps.len() => Err(None),
-            None => Ok(()),
-        }
     }
 
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything

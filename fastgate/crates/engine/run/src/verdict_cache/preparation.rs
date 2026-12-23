@@ -9,12 +9,18 @@ use std::collections::BTreeMap;
 use std::io;
 use tempfile::NamedTempFile;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Revision {
     pub snapshot: String,
-    /// The digest of what no file of the checkout holds, such as the tools.
-    pub facts: String,
     pub paths: std::sync::Arc<Preparation>,
+    /// What the snapshot stands for, while the steps may still run again.
+    pub look: Option<super::unsettled::Look>,
+}
+
+impl PartialEq for Revision {
+    fn eq(&self, other: &Self) -> bool {
+        self.snapshot == other.snapshot && self.paths == other.paths
+    }
 }
 
 /// Each consumer's revision, or why its look gave none.
@@ -210,8 +216,8 @@ impl Run<'_> {
         let row = before.map_err(|why| why.0.clone()).and_then(|before| {
             Ok(Revision {
                 snapshot: before.key().into(),
-                facts: before.facts_digest(),
                 paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
+                look: Some(before.look()),
             })
         });
         rows.insert(target.to_owned(), row);

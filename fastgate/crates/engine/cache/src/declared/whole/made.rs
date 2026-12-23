@@ -27,7 +27,7 @@ pub(super) struct Made {
     rewrites: Option<GlobScope>,
     rewrites_globs: Vec<String>,
     /// The project's folder, where the globs begin.
-    project: PathBuf,
+    pub(super) project: PathBuf,
 }
 
 impl Made {
