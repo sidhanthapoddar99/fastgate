@@ -51,6 +51,9 @@ pub struct UnitResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<serde_json::Value>,
     pub millis: u64,
+    /// How long its commands waited until the machine had room for them, which `millis` leaves out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_wait: Option<crate::room::Room>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_build_guard: Option<Box<crate::StaleBuildGuard>>,
     /// The Cargo build folder that another build held first, so `millis` counts that wait.
@@ -87,6 +90,7 @@ impl UnitResult {
             reused: None,
             cache: None,
             millis: 0,
+            start_wait: None,
             stale_build_guard: None,
             waited_for_build_in: None,
             covered_paths: BTreeSet::new(),

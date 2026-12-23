@@ -167,6 +167,36 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
     );
 }
 
+/// While a start waits for room, each line of the progress says what the machine lacks, and the
+/// queue's readers see it at the target.
+#[test]
+fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
+    let origin = std::time::Instant::now();
+    let plan = |name: &str| Planned {
+        name: name.into(),
+        median: None,
+        cases: None,
+    };
+    let mut model = Model::new(origin, ["a", "b", "c"].map(plan).into());
+    let line = |model: &Model| heartbeat(&model.snapshot(origin));
+    let quiet = "… 0ms · 0 of 3 targets done · 0 cases · unknown left";
+    let said = format!("{quiet} · b waits for room to start a command: memory is low");
+    // Two commands of one target wait, then one.
+    assert!(model.waits("b", "memory is low") && model.waits("b", "memory is low"));
+    assert_eq!(line(&model), said);
+    assert!(model.waited("b"));
+    assert_eq!(line(&model), said);
+    let shown = model.shown((origin, 0));
+    let waits: Vec<_> = shown.iter().map(|t| t.waits.as_deref()).collect();
+    assert_eq!(waits, [None, Some("memory is low"), None]);
+    model.waits("c", "memory is low");
+    assert_eq!(line(&model), format!("{said}, and so does 1 more target"));
+    // A target that ended waits for nothing, whatever its worker still had to say.
+    model.end("c", fastgate_base::progress::State::NotRun, origin);
+    assert!(model.waited("b") && !model.waited("b"));
+    assert_eq!(line(&model), quiet.replace("0 of 3", "1 of 3"));
+}
+
 #[test]
 fn skipped_cases_are_named_beside_the_count() {
     let mut doc = doc("green", Vec::new());

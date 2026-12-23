@@ -5,6 +5,8 @@
 
 use super::busy::Activity;
 use fastgate_base::sync::lock;
+use fastgate_diag::room::Room;
+use fastgate_exec::process::room::Waits;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -45,17 +47,27 @@ impl super::Launcher {
         let started = Instant::now();
         self.work.build_started();
         let out = build();
-        self.work.build_ended(started.elapsed());
+        let wall = started.elapsed();
+        let waited = self.work.waits.here_since(started);
+        self.work.build_ended(wall.saturating_sub(waited));
         out
     }
 
     /// Runs `test`, test work the target's runner starts as a producer, and counts it in the
     /// target's test span.
     pub fn testing<T>(&self, test: impl FnOnce() -> T) -> T {
-        self.work.test_started(Instant::now());
+        let started = Instant::now();
+        self.work.test_started(started);
         let out = test();
-        self.work.test_ended(Instant::now());
+        let waited = self.work.waits.here_since(started);
+        self.work.test_ended(Instant::now(), waited);
         out
+    }
+
+    /// How long the target's starts waited until the machine had room for them, and what the
+    /// longest wait was for. Waits at the same time count once.
+    pub fn start_wait(&self) -> Option<Room> {
+        self.work.waits.whole()
     }
 
     /// The runner's tool said it waited this long on a file lock.
@@ -71,7 +83,10 @@ impl super::Launcher {
 
 /// The launcher's running record, shared with the CPU sampler.
 #[derive(Debug, Default)]
-pub(super) struct Work(Mutex<Record>);
+pub(super) struct Work {
+    record: Mutex<Record>,
+    pub(super) waits: Waits,
+}
 
 #[derive(Debug, Default)]
 struct Record {
@@ -81,12 +96,14 @@ struct Record {
     tests_live: u64,
     /// When the first of the live test processes started.
     testing_since: Option<Instant>,
+    /// How many tests the current span held, whether or not they still run.
+    spanned: u64,
     tested: Option<Duration>,
 }
 
 impl Work {
     fn record(&self) -> std::sync::MutexGuard<'_, Record> {
-        lock(&self.0)
+        lock(&self.record)
     }
 
     pub(super) fn activity(&self) -> Activity {
@@ -122,16 +139,22 @@ impl Work {
     pub(super) fn test_started(&self, at: Instant) {
         let mut r = self.record();
         r.tests_live += 1;
+        r.spanned += 1;
         r.testing_since.get_or_insert(at);
     }
 
-    pub(super) fn test_ended(&self, at: Instant) {
+    /// A test ended, whose start had `waited` for room. A test that ran alone tested nothing
+    /// meanwhile.
+    pub(super) fn test_ended(&self, at: Instant, waited: Duration) {
         let mut r = self.record();
         r.tests_live = r.tests_live.saturating_sub(1);
         if r.tests_live == 0
             && let Some(since) = r.testing_since.take()
         {
-            r.tested = Some(r.tested.unwrap_or_default() + at.saturating_duration_since(since));
+            let alone = std::mem::take(&mut r.spanned) == 1;
+            let waited = if alone { waited } else { Duration::ZERO };
+            let span = at.saturating_duration_since(since).saturating_sub(waited);
+            r.tested = Some(r.tested.unwrap_or_default() + span);
         }
     }
 
@@ -145,7 +168,7 @@ impl Work {
     /// A native case ended, with the CPU its process tree used, or `None` when it could not be
     /// read, which leaves every span that saw it end unmeasured.
     pub(super) fn case_ended(&self, at: Instant, cpu: Option<Duration>) {
-        self.test_ended(at);
+        self.test_ended(at, Duration::ZERO);
         let mut r = self.record();
         let a = &mut r.activity;
         a.cases_live = a.cases_live.saturating_sub(1);
@@ -215,6 +238,21 @@ mod tests {
         work.case_ended(t0 + ms(10), None);
         assert_eq!(work.activity().case_unknown, 1);
         assert_eq!(work.activity().case_usec, 0);
+    }
+
+    #[test]
+    fn a_test_that_waited_for_room_alone_tested_nothing_meanwhile() {
+        let work = Work::default();
+        let now = Instant::now();
+        work.test_started(now);
+        work.test_ended(now + ms(9_000), ms(7_000));
+        assert_eq!(work.phases().test, Some(ms(2_000)));
+        // Another test ran while this one waited.
+        work.case_started(now + ms(10_000));
+        work.test_started(now + ms(10_000));
+        work.case_ended(now + ms(11_000), None);
+        work.test_ended(now + ms(12_000), ms(500));
+        assert_eq!(work.phases().test, Some(ms(4_000)));
     }
 
     #[test]

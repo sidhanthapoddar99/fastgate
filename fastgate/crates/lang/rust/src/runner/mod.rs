@@ -2,7 +2,6 @@
 
 pub(crate) mod args;
 mod cargo;
-mod clock;
 mod docs;
 mod group;
 mod harness;
@@ -26,6 +25,7 @@ use fastgate_run::contract::{
 };
 use fastgate_run::database::{Databases, TargetDatabase};
 use fastgate_run::placement::Placement;
+use fastgate_run::process::clock;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
 use std::collections::BTreeSet;

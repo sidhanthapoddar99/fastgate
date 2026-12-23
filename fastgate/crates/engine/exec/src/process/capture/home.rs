@@ -9,6 +9,7 @@ use super::{
 };
 use crate::process::Retire;
 use crate::process::owned::WorkPhase;
+use crate::process::room::Checked;
 use crate::producer::{Check, Exited, Gate, Home, Producer, Sharing, Spec};
 use fastgate_diag::codes;
 use std::collections::BTreeMap;
@@ -123,6 +124,7 @@ impl Session {
             marker: self.folder.path().join("ready"),
         };
         let home = Home::own(None, GRACE);
+        super::wait_for_room(check, limit)?;
         let started = Instant::now();
         let deadline = started + limit;
         let producer = start(&home, &spec, deadline, limit, check)?;
@@ -185,6 +187,9 @@ impl Session {
             marker: self.folder.path().join("ready"),
         };
         let home = Home::own(None, GRACE);
+        if let Err(why) = super::wait_for_room(Some(check), startup_limit) {
+            return failed(why);
+        }
         let started = Instant::now();
         let deadline = started + startup_limit;
         let producer = match start(&home, &spec, deadline, startup_limit, Some(check)) {
@@ -445,11 +450,7 @@ fn retire(
 /// only by reference, and it may be called from any thread.
 fn shareable<'a>(
     check: WorkCheck<'a>,
-) -> impl Fn(
-    WorkPhase,
-    Option<Instant>,
-    &mut dyn FnMut() -> fastgate_diag::Result<()>,
-) -> fastgate_diag::Result<()>
+) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
 + Send
 + Sync
 + 'a {

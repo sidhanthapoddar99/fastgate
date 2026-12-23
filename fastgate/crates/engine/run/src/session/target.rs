@@ -378,6 +378,7 @@ pub(super) fn run(
         in_run_queue_ms: None,
         broker_wait_ms: broker.since(),
         left_running,
+        start_wait: launcher.start_wait(),
         compiled_inputs: pass.built.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),

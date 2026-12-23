@@ -5,6 +5,7 @@ use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
+use fastgate_base::progress::waits_for_room;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
 use serde::Serialize;
@@ -80,6 +81,12 @@ fn text(s: &Snapshot) -> String {
     out
 }
 
+/// What each target of the run says that it waits for.
+fn waits(r: &Running) -> impl Iterator<Item = String> + '_ {
+    let targets = r.targets.iter().flatten();
+    targets.filter_map(|t| Some(waits_for_room(&t.name, t.waits.as_ref()?)))
+}
+
 fn running_line(r: &Running) -> String {
     let used = r
         .memory_now
@@ -95,8 +102,9 @@ fn running_line(r: &Running) -> String {
         .flatten()
         .map(|why| format!(", {why}"))
         .collect();
+    let waits: String = waits(r).map(|why| format!(", {why}")).collect();
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}, started by {}{orphan}{uncertainty}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}, started by {}{orphan}{uncertainty}{waits}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -252,6 +260,9 @@ fn why_text(w: &Why) -> String {
             bytes(r.memory),
             duration(r.running_ms)
         );
+        for why in waits(r) {
+            let _ = write!(text, "; {why}");
+        }
         for why in [&r.disk_start_block, &w.memory_start_block]
             .into_iter()
             .flatten()
@@ -344,6 +355,39 @@ mod tests {
             holding: Vec::new(),
             estimate_ms,
         }
+    }
+
+    /// A run that waits for room to start a command says so on its own line and in `queue why`.
+    #[test]
+    fn a_running_run_tells_the_target_that_waits_for_room() {
+        let mut r = running(4_200);
+        let target = |name: &str, waits: Option<&str>| fastgate_base::progress::Target {
+            name: name.into(),
+            state: fastgate_base::progress::State::Building,
+            started_ms: Some(1),
+            ended_ms: None,
+            usual_ms: None,
+            tests: None,
+            waits: waits.map(str::to_owned),
+        };
+        r.targets = Some(vec![target("a", None), target("b", Some("memory is low"))]);
+        let said = "b waits for room to start a command: memory is low";
+        let line = running_line(&r);
+        assert!(
+            line.ends_with(&format!("started by you, {said}\n")),
+            "{line}"
+        );
+        let run = r.run.clone();
+        let why = Why {
+            run: &run,
+            state: "running",
+            ahead: Vec::new(),
+            waiting: None,
+            running: Some(&r),
+            memory_start_block: None,
+        };
+        let text = why_text(&why);
+        assert!(text.ends_with(&format!("for 4.2s; {said}\n")), "{text}");
     }
 
     #[test]

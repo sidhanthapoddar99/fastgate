@@ -5,9 +5,10 @@
 
 use crate::process::Retire;
 use crate::process::owned::WorkPhase;
+use crate::process::room::Checked;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod home;
 mod leader;
@@ -111,17 +112,22 @@ pub struct Spec<'a> {
 }
 
 /// The queue's check of a held share: wait for room before the start, take one fresh reading
-/// before the workload is let run.
-pub type Check<'a> = dyn Fn(
-        WorkPhase,
-        Option<Instant>,
-        &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>
+/// before the workload is let run. It gives a wait that was long enough to tell.
+pub type Check<'a> = dyn Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
     + Send
     + Sync
     + 'a;
 
-/// What a start waits on before the producer's workload may run.
+/// Waits until the machine has room for a start, for at most `limit`. Whoever starts a producer
+/// calls this first and only then begins its time and its limit, so the wait is part of neither.
+pub fn wait_for_room(check: Option<&Check<'_>>, limit: Option<Duration>) -> Checked {
+    let until = limit.and_then(|limit| Instant::now().checked_add(limit));
+    check.map_or(Ok(None), |check| {
+        check(WorkPhase::Preflight, until, &mut || Ok(()))
+    })
+}
+
+/// What the start of a producer that has room waits on before the workload may run.
 pub struct Gate<'a> {
     pub deadline: Option<Instant>,
     pub check: Option<&'a Check<'a>>,

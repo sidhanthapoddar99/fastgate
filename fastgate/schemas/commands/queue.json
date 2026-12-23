@@ -276,7 +276,8 @@
               "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
               "ended_ms": {"type": "integer", "minimum": 0},
               "usual_ms": {"type": "integer", "minimum": 0},
-              "tests": {"type": "integer", "minimum": 0}
+              "tests": {"type": "integer", "minimum": 0},
+              "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."}
             }
           }
         },

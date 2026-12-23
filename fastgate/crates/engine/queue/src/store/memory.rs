@@ -613,8 +613,17 @@ fn reason(state: &Retirement, registration: &Registration) -> Option<String> {
 fn memory_wait(why: String) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::WOULD_WAIT,
-        format!("{LOW}: new work did not start because {why}"),
+        format!("{}{why}", not_started()),
     ))
+}
+
+fn not_started() -> String {
+    format!("{LOW}: new work did not start because ")
+}
+
+/// What the machine lacks, from the cause of a start that has to wait.
+pub(crate) fn lacking(cause: &str) -> &str {
+    cause.strip_prefix(&not_started()).unwrap_or(cause)
 }
 
 #[cfg(all(test, target_os = "linux"))]

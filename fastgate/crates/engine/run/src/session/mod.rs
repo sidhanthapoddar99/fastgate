@@ -39,6 +39,7 @@ use crate::skips::SkipList;
 use crate::verdict::{CaseStatus, Judged, TargetStatus};
 use crate::verdict_cache::{self, Mark};
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_diag::room::Room;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::left::Left;
@@ -138,6 +139,9 @@ pub struct TargetReport {
     pub broker_wait_ms: Option<u64>,
     /// The longest wait for a process that the target or one of its cases left running.
     pub left_running: Option<Left>,
+    /// How long its commands waited until the machine had room to start them. The target's wall
+    /// time holds the wait, and no command's time or limit does.
+    pub start_wait: Option<Room>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     /// The memory its processes held on average, when a cgroup measured it.
@@ -188,6 +192,7 @@ impl TargetReport {
             in_run_queue_ms: None,
             broker_wait_ms: None,
             left_running: None,
+            start_wait: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             average: None,
@@ -286,6 +291,8 @@ pub struct StepReport {
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,
+    /// How long it waited until the machine had room to start it, which its time leaves out.
+    pub start_wait: Option<Room>,
 }
 
 /// A verified plan outcome that allows a run with zero producers to succeed.

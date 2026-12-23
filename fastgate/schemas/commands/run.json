@@ -138,7 +138,8 @@
               },
               "log": {
                 "type": "string"
-              }
+              },
+              "start_wait": { "$ref": "envelope.json#/$defs/start-wait" }
             }
           }
         },
@@ -780,6 +781,7 @@
           },
           "description": "The longest wait for a process that the target or one of its cases left running. Absent when each ended by itself within a second."
         },
+        "start_wait": { "$ref": "envelope.json#/$defs/start-wait" },
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,

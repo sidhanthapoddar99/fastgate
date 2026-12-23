@@ -1,6 +1,6 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{Launcher, owned, redact::Redactor, scope};
+use super::{Launcher, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -17,6 +17,8 @@ use std::time::Instant;
 pub(crate) struct FileLog {
     file: Arc<Mutex<TextLog>>,
     path: PathBuf,
+    /// What every launch of the target did.
+    work: Arc<super::work::Work>,
 }
 
 pub(super) fn new_log(
@@ -52,7 +54,13 @@ impl FileLog {
         Ok(Self {
             file: Arc::new(Mutex::new(new_log(folder, name, share)?)),
             path: folder.path().join(name),
+            work: Arc::default(),
         })
+    }
+
+    /// [`Launcher::start_wait`] over all launches.
+    pub(crate) fn start_wait(&self) -> Option<fastgate_diag::room::Room> {
+        self.work.waits.whole()
     }
 
     pub(crate) fn publish(&self) -> std::io::Result<()> {
@@ -78,12 +86,14 @@ impl FileLog {
             redactor,
         );
         launcher.file_markers = Some(folder.path().join("case"));
+        launcher.work = Arc::clone(&self.work);
         launcher
     }
 }
 
 impl Launcher {
-    /// Verify the enclosing allocation once, before its native case pool starts.
+    /// Verify the enclosing allocation once, before its native case pool starts. `deadline` is on
+    /// the target's [`super::clock`].
     pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
         let _auth = fastgate_base::trace::span("authorize_cases");
         if self.scoped() && self.lease_slice.is_none() {
@@ -91,12 +101,10 @@ impl Launcher {
                 super::texts::NATIVE_NEEDS_ALLOCATION,
             ));
         }
-        use owned::WorkPhase;
-        if let Some(check) = &self.work_check {
-            // Native cases do not bracket a scope spawn, so one preflight check already verifies
-            // the enclosing lease, disk space and memory floor without a redundant second pass.
-            check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
-        }
+        // Native cases do not bracket a scope spawn, so this one check already verifies the
+        // enclosing lease, disk space and memory floor without a redundant second pass.
+        let left = deadline.saturating_duration_since(super::clock::now());
+        self.wait_for_room(Some(left))?;
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;
         let backend = self.home.kind();

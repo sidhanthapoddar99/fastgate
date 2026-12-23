@@ -65,7 +65,7 @@ pub(super) fn board(snap: &Snapshot, first: Option<&Failure>) -> Board {
     Board {
         now: running(snap),
         bars,
-        notes: Vec::new(),
+        notes: agent::waits(snap).into_iter().collect(),
         failure,
     }
 }
@@ -196,7 +196,7 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         }
     }
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
-    let waited = crate::runview::left::lines(doc).into_iter();
+    let waited = crate::runview::waited::lines(doc).into_iter();
     tail.extend(waited.map(|line| ("waited".to_owned(), line)));
     if doc["next_action"].is_object() {
         let next = agent::next_line(doc);

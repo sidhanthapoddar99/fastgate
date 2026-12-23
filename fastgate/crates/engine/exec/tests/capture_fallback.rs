@@ -214,7 +214,7 @@ fn a_second_capture_can_lose_admission_after_preflight() {
                     let mut seen = checks.lock().unwrap();
                     seen.push((phase, deadline.expect("one producer deadline")));
                     if seen.len() == 1 {
-                        allow()
+                        allow().map(|()| None)
                     } else {
                         Err(Box::new(Diagnostic::error(
                             &codes::queue::FLOOR_BROKEN,

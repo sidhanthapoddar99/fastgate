@@ -11,6 +11,7 @@ use crate::runview::model::Model;
 use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::{rows, verdict::single_line};
+use fastgate_base::progress::waits_for_room;
 use fastgate_workspace::git::Place;
 use serde_json::Value;
 use std::time::Instant;
@@ -146,13 +147,30 @@ fn status(snap: &Snapshot) -> String {
         0 => String::new(),
         n => format!(", {} failed", count(n)),
     };
+    let waits = waits(snap).map_or_else(String::new, |waits| format!(" · {waits}"));
     format!(
-        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left",
+        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{waits}",
         snap.targets_ended,
         snap.targets_total,
         count(snap.cases.done),
         millis(snap.left_ms),
     )
+}
+
+/// Which target waits for room to start a command, and what the machine lacks.
+pub(super) fn waits(snap: &Snapshot) -> Option<String> {
+    let mut waiting = snap
+        .targets
+        .iter()
+        .filter_map(|t| Some((&t.name, t.waits.as_ref()?)));
+    let (name, why) = waiting.next()?;
+    let mut said = waits_for_room(name, why);
+    match waiting.count() {
+        0 => {}
+        1 => said.push_str(", and so does 1 more target"),
+        n => said.push_str(&format!(", and so do {} more targets", count(n))),
+    }
+    Some(said)
 }
 
 /// One failure in at most six lines: its place and first cause, two more cause lines, the cases
@@ -255,7 +273,7 @@ pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
-    lines.extend(crate::runview::left::lines(doc));
+    lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));
     let packages = doc["vulnerabilities"]["line"].as_str();
     lines.extend(packages.map(str::to_owned));

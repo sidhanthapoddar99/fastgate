@@ -1,6 +1,7 @@
 //! The darwin producer rules over real processes, read through `/proc` on Linux.
 
 use super::*;
+use crate::process::room::Checked;
 use std::sync::Mutex as StdMutex;
 
 type Calls = Arc<StdMutex<Vec<String>>>;
@@ -24,11 +25,7 @@ fn sh(script: &str) -> Vec<String> {
 fn logging_check(
     calls: Calls,
     refuse: bool,
-) -> impl Fn(
-    WorkPhase,
-    Option<Instant>,
-    &mut dyn FnMut() -> fastgate_diag::Result<()>,
-) -> fastgate_diag::Result<()>
+) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
 + Send
 + Sync
 + 'static {
@@ -41,7 +38,7 @@ fn logging_check(
         if phase == WorkPhase::Handoff {
             lock(&calls).push("authorized".into());
         }
-        out
+        out.map(|()| None)
     }
 }
 
@@ -66,7 +63,7 @@ fn a_refused_handoff_starts_nothing_because_the_spawn_is_its_authorization() {
     assert!(refused.is_err(), "the refusal comes back");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!ran.exists(), "a refused handoff started the producer");
-    assert_eq!(*lock(&calls), ["Preflight", "Handoff"]);
+    assert_eq!(*lock(&calls), ["Handoff"]);
     assert!(lock(&groups.held).is_empty(), "no group is held");
 }
 
@@ -92,10 +89,7 @@ fn an_authorized_start_spawns_inside_the_final_check_and_places_before_returning
             },
         )
         .expect("started");
-    assert_eq!(
-        *lock(&calls),
-        ["Preflight", "Handoff", "authorized", "placed true"]
-    );
+    assert_eq!(*lock(&calls), ["Handoff", "authorized", "placed true"]);
     let read = |stream: Option<Box<dyn std::io::Read>>| {
         let mut text = String::new();
         stream

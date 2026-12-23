@@ -306,6 +306,11 @@ impl Session {
             }
             // Even when the worker owns its execution deadlines, the startup limit must fit.
             limits.check_with_stop(stop_grace).map_err(Failed::Start)?;
+            super::wait_for_room(check, limit).inspect_err(|_| {
+                if owned::launches_blocked() {
+                    self.scratch.retain_for_recovery();
+                }
+            })?;
             let started = Instant::now();
             self.start(&mut command, slice.as_ref(), check, started + limit, limit)
                 .map(|begun| (started, begun))
@@ -386,13 +391,6 @@ impl Session {
             )
             .boxed()
         };
-        let authorize = |phase, end, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-            if let Some(check) = check {
-                check(phase, end, allow)
-            } else {
-                allow()
-            }
-        };
         let mut spawned = Instant::now();
         let mut kills = None;
         let mut unplaced = false;
@@ -412,20 +410,16 @@ impl Session {
             kills = Some(held.map_err(|why| fault(&io::Error::other(why)))?);
             Ok(())
         };
-        authorize(owned::WorkPhase::Preflight, Some(deadline), &mut || Ok(()))
-            .and_then(|()| {
-                owned::launch_in(
-                    || {
-                        spawned = Instant::now();
-                        command.spawn()
-                    },
-                    Some(self.scratch.path()),
-                    Some(deadline),
-                    place,
-                    |end, open| authorize(owned::WorkPhase::Handoff, end, open),
-                    fault,
-                )
-            })
+        let authorize = |end, open: &mut dyn FnMut() -> fastgate_diag::Result<()>| match check {
+            Some(check) => check(owned::WorkPhase::Handoff, end, open).map(drop),
+            None => open(),
+        };
+        let start = || {
+            spawned = Instant::now();
+            command.spawn()
+        };
+        let scratch = Some(self.scratch.path());
+        owned::launch_in(start, scratch, Some(deadline), place, authorize, fault)
             .map(|opened| (opened, spawned, kills))
             .map_err(|error| {
                 if owned::launches_blocked() {

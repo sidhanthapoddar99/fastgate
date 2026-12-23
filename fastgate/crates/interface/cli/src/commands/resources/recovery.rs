@@ -337,13 +337,9 @@ impl Report {
                     let owner = retired.registration.clone();
                     let funding = funding.clone();
                     std::sync::Arc::new(move |_, deadline, allow| {
-                        store.authorize_service_stop(
-                            &owner,
-                            &key,
-                            funding.as_ref(),
-                            deadline,
-                            allow,
-                        )
+                        store
+                            .authorize_service_stop(&owner, &key, funding.as_ref(), deadline, allow)
+                            .map(|()| None)
                     })
                 },
             )

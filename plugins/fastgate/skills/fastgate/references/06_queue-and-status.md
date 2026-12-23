@@ -14,6 +14,8 @@ A suite that may take 10 s or more, or one fastgate has not measured yet, waits 
 
 A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
 
+A run that holds its share can still wait before each command it starts: while the machine has less free memory than the memory floor, or while programs stall for want of memory. From 0.7.1 it says so once a wait has lasted a second. The progress line, the run's log and the run's line in `fastgate queue` show `<target> waits for room to start a command: <what is lacking>` while it lasts. The end of the run says `fastgate waited 20s for room to start a command: …` for the target. The wait counts neither as the command's time nor against its time limit. Do not stop such a run. It goes on by itself once memory is free.
+
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |

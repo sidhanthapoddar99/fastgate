@@ -10,6 +10,7 @@ use fastgate_base::process::Identity;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
+use fastgate_exec::process::room::{Checked, Told, Wait};
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -264,23 +265,25 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>
+    ) -> Checked
     + use<> {
         self.capture_check(false)
     }
 
-    /// Like [`Self::work_check`], but a start that waits for resources ends as cancelled at its
-    /// next try once `stop` says the run no longer wants it.
-    pub fn work_check_until<S: Fn() -> bool>(
+    /// Like [`Self::work_check`], for a run that is shown: `tell` hears of a start that waits for
+    /// room, and the start ends as cancelled at its next try once `stop` says that the run no
+    /// longer wants it.
+    pub fn work_check_telling<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         stop: S,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>
-    + use<S> {
-        self.checked(false, stop)
+    ) -> Checked
+    + use<S, T> {
+        self.checked(false, stop, tell)
     }
 
     /// The producer gate can also verify the enclosing scope that direct captures inherit.
@@ -291,21 +294,22 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>
+    ) -> Checked
     + use<> {
-        self.checked(direct, never)
+        self.checked(direct, || false, |_| {})
     }
 
-    fn checked<S: Fn() -> bool>(
+    fn checked<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         direct: bool,
         stop: S,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>
-    + use<S> {
+    ) -> Checked
+    + use<S, T> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
@@ -317,12 +321,16 @@ impl Lease {
             .map(|file| file.path().to_owned())
             .collect::<Vec<_>>();
         move |phase, deadline, authorize| {
-            let wait_for_memory = phase == WorkPhase::Preflight;
+            let mut wait = Wait::new(&tell);
+            let waits = phase == WorkPhase::Preflight;
             // A worker's producer must recheck its own output claims. A sibling's paths
             // remain charged for disk admission and cannot prevent unrelated producers.
             let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
-            let admission =
-                crate::launch::check_start_until(deadline, wait_for_memory, &stop, |deadline| {
+            let admission = crate::launch::check_start_until(
+                deadline,
+                waits.then_some(&mut wait),
+                &stop,
+                |deadline| {
                     let disk = store.observe_start_disks(&registration, &includes_claim)?;
                     let admission = store.admission_for_start(deadline)?;
                     let record = store.registered_launch(&registration)?;
@@ -333,17 +341,18 @@ impl Lease {
                         inherited,
                         &includes_claim,
                     )?;
-                    if direct && !wait_for_memory {
+                    if direct && !waits {
                         verify_capture_scope(record, &lease)?;
                     }
                     Ok(admission)
-                })?;
+                },
+            )?;
             crate::launch::check_time(deadline, None)?;
             let result = authorize();
             admission
                 .release()
                 .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            result
+            result.map(|()| wait.over())
         }
     }
 
@@ -557,9 +566,4 @@ impl CancelProbe {
     pub fn placed(&self) -> fastgate_diag::Result<bool> {
         self.store.cancelled(&self.registration)
     }
-}
-
-/// A stop that never comes, for a check whose caller has no run to stop.
-fn never() -> bool {
-    false
 }

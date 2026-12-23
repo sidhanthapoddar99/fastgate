@@ -291,6 +291,23 @@ impl Sample {
             .flatten()
     }
 
+    /// Sets one limit that `run` keeps free on the sample's machine, such as `floor`, and gives the
+    /// one before. A limit over all memory makes the machine short until it is set back.
+    pub(crate) fn keep_free(&self, run: &str, limit: &str, bytes: u64) -> u64 {
+        let root = self.runtime().join("fastgate/queue/v5");
+        let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
+        let admission = store.admission().expect("admission lock");
+        let path = root.join(format!("leases/{run}.json"));
+        let mut lease: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
+        let before = std::mem::replace(&mut lease["kept"][limit], Value::from(bytes));
+        // The run reads its lease all the time, so the file is replaced and never cut short.
+        let text = serde_json::to_vec(&lease).expect("encoded lease");
+        let _ = fastgate_base::fs::atomic::write(&path, &text).expect("change fixture limit");
+        admission.release().expect("release admission");
+        before.as_u64().expect("a limit in bytes")
+    }
+
     /// Observe the fixture's private lease before starting a producer deadline.
     pub(crate) fn await_admission(&self, child: &mut Child) -> Instant {
         let suffix = format!("-{}.json", child.id());

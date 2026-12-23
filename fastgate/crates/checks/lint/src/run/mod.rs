@@ -42,6 +42,7 @@ pub use build_dir::{BuildDirFault, build_dir};
 pub(crate) use build_dir::{located, unique, unit_folder};
 pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
+use fastgate_exec::process::room::Waits;
 pub use launch::Unseen;
 pub use report_budget::{ReportBudget, ReportLimits};
 
@@ -135,9 +136,12 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
         );
     }
     let budget = ctx.control.report_limits.map(ReportBudget::new);
+    let waits = Waits::default();
+    let counted = ctx.control.before_child.map(|check| waits.counting(check));
     let ctx = Ctx {
         control: Control {
             report_budget: budget.as_ref(),
+            before_child: counted.as_ref().map(|check| check as WorkCheck<'_>),
             ..ctx.control
         },
         ..ctx
@@ -150,7 +154,9 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
             )),
         };
     if let Some(result) = &mut result {
-        result.millis = fastgate_base::time::millis(start.elapsed());
+        result.start_wait = waits.whole();
+        let waited = result.start_wait.as_ref().map_or(0, |room| room.waited_ms);
+        result.millis = fastgate_base::time::millis(start.elapsed()).saturating_sub(waited);
     }
     result
 }

@@ -250,7 +250,7 @@ fn change_during_mypy_authorization(
         if phase == WorkPhase::Handoff && handoffs.fetch_add(1, Ordering::Relaxed) == 1 {
             p.set(name, "[mypy]\nplugins = late_plugin\n");
         }
-        allow()
+        allow().map(|()| None)
     };
     let result = common::run_one(
         &p.unit(Tool::Mypy, &["pkg"], &[]),
@@ -268,6 +268,45 @@ fn change_during_mypy_authorization(
     );
     assert_eq!(handoffs.into_inner(), 2);
     (p, result)
+}
+
+/// A unit's time is its tool's own. What a start waited until the machine had room is told apart.
+#[test]
+fn a_units_time_leaves_out_what_its_starts_waited_for_room() {
+    use fastgate_diag::room::Room;
+    use fastgate_exec::process::owned::WorkPhase;
+    use fastgate_lint::{Control, Ctx};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    let room = Room {
+        waited_ms: 600_000,
+        why: "memory is low".to_owned(),
+    };
+    let waited = AtomicBool::new(false);
+    let check = |phase, _, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+        allow()?;
+        let first = phase == WorkPhase::Preflight && !waited.swap(true, Ordering::Relaxed);
+        Ok(first.then(|| room.clone()))
+    };
+    let control = Control {
+        before_child: Some(&check),
+        ..Control::default()
+    };
+    let ctx = Ctx {
+        root: p.root(),
+        project_files: &p.files,
+        threads: 1,
+        limit: std::time::Duration::from_secs(30),
+        control,
+    };
+    let result = common::run_one(&p.unit(Tool::Ruff, &["pkg"], &[]), ctx, 1);
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    assert_eq!(result.start_wait.as_ref(), Some(&room));
+    assert_eq!(result.millis, 0, "ten minutes less than it took");
+    let text = fastgate_diag::findings::report::text(&[result], "lint");
+    let said = "  fastgate waited 600000 ms for room to start a command: memory is low\n";
+    assert!(text.contains(said), "{text}");
 }
 
 /// A unit looks only at the files it names. Every other tracked file is the command's to watch.

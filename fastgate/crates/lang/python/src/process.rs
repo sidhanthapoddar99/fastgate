@@ -16,6 +16,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::CaseResult;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::events::EVENTS_ENV;
+use fastgate_run::process::clock;
 use fastgate_workspace::config::Suite;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -48,6 +49,7 @@ pub(crate) struct Bench<'a> {
     /// The tests' temporary folders, on a short path.
     temp: TempDir,
     started: Cell<usize>,
+    /// When the target's time is up, on its [`clock`].
     until: Instant,
 }
 
@@ -80,7 +82,7 @@ impl<'a> Bench<'a> {
             files,
             temp,
             started: Cell::new(0),
-            until: Instant::now() + ctx.run.timeout,
+            until: clock::now() + ctx.run.timeout,
         })
     }
 

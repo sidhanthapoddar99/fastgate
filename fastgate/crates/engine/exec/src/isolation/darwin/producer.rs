@@ -64,9 +64,9 @@ impl Groups {
         }
     }
 
-    /// Runs the queue's checks, then starts the producer as the leader of a new group: the spawn
-    /// is the final check's authorization, so a refused check starts nothing. Once started, the
-    /// leader's ID goes to the gate's `placed`; a failure there ends the group again.
+    /// Starts the producer as the leader of a new group inside the queue's final check: the spawn is
+    /// what that check authorizes, so a refused check starts nothing. Once started, the leader's ID
+    /// goes to the gate's `placed`; a failure there ends the group again.
     pub(crate) fn start(
         &self,
         composed: &Composed,
@@ -75,9 +75,6 @@ impl Groups {
     ) -> fastgate_diag::Result<Started> {
         let mut command = command(composed, cwd)?;
         refuse_if_stopped(gate.deadline)?;
-        if let Some(check) = gate.check {
-            check(WorkPhase::Preflight, gate.deadline, &mut || Ok(()))?;
-        }
         let mut started: Option<Group> = None;
         let budget = self.budget;
         let deadline = gate.deadline;
@@ -93,7 +90,7 @@ impl Groups {
             Ok(())
         };
         let authorized = match gate.check {
-            Some(check) => check(WorkPhase::Handoff, deadline, &mut spawn),
+            Some(check) => check(WorkPhase::Handoff, deadline, &mut spawn).map(drop),
             None => spawn(),
         };
         let placed = match (authorized, started) {

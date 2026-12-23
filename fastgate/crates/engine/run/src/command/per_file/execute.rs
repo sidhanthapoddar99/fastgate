@@ -7,7 +7,7 @@ use crate::contract::{Listing, Report, RunEnd};
 use crate::database::{Copy, TargetDatabase, on_copy};
 use crate::folder::Producer;
 use crate::judge::evidence::Evidence;
-use crate::process::{Launcher, On};
+use crate::process::{Launcher, On, clock};
 use crate::verdict::{self, TargetStatus};
 use fastgate_base::env::JUNIT_ENV;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -27,6 +27,7 @@ pub(crate) struct Launch<'a> {
     pub folder: Folder,
     pub scratch: &'a Scratch,
     pub launcher: Launcher,
+    /// On the target's [`clock`].
     pub deadline: Instant,
     pub case_cap: Duration,
     /// The target's test database, whose fresh copy this file's launch gets alone.
@@ -68,7 +69,7 @@ impl Launch<'_> {
     pub(crate) fn execute(mut self) -> Completed {
         let mut instance = match self
             .cases
-            .map(|c| c.open(self.file, &self.launcher, self.deadline))
+            .map(|c| c.open(self.file, &self.launcher, clock::real(self.deadline)))
             .transpose()
         {
             Ok(copy) => copy,
@@ -126,7 +127,7 @@ impl Launch<'_> {
     fn result(&self, on: On<'_>) -> fastgate_diag::Result<CaseResult> {
         let cap = self
             .case_cap
-            .min(self.deadline.saturating_duration_since(Instant::now()));
+            .min(self.deadline.saturating_duration_since(clock::now()));
         if cap.is_zero() {
             return Err(
                 Diagnostic::error(&code::CANNOT_START, "the file's deadline elapsed").into(),

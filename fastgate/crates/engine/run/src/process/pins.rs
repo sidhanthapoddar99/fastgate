@@ -167,7 +167,7 @@ fn logged_check() -> crate::machine::WorkCheck {
         if phase == owned::WorkPhase::Handoff {
             call("released");
         }
-        out
+        out.map(|()| None)
     })
 }
 

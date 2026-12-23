@@ -173,9 +173,6 @@ impl LinuxHome {
             placed,
         } = gate;
         let deadline = *deadline;
-        if let Some(check) = check {
-            check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
-        }
         let fault = |e: &std::io::Error| start_fault(&words[0], e);
         let started = owned::launch(
             &mut cmd,
@@ -186,7 +183,7 @@ impl LinuxHome {
                     .map_err(not_placed)
             },
             |deadline, authorize| match check {
-                Some(check) => check(WorkPhase::Handoff, deadline, authorize),
+                Some(check) => check(WorkPhase::Handoff, deadline, authorize).map(drop),
                 None => authorize(),
             },
             fault,

@@ -13,6 +13,7 @@ mod plan;
 mod run;
 mod session_environment;
 mod stage_timers;
+mod start_room;
 mod steps;
 mod stop_grace;
 mod terminal;

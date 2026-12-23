@@ -225,7 +225,10 @@ fn clean_scratch(keep_records: bool) -> Result<(), String> {
 /// hitting another process, even when the process table cannot be read.
 static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
-/// Preflight can wait for resources. The final handoff takes a fresh reading once.
+/// What starts a payload, or lets one run, once a check allows it.
+pub type Allow<'a> = &'a mut dyn FnMut() -> fastgate_diag::Result<()>;
+
+/// Preflight waits for room, before a start. The handoff takes one fresh reading within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkPhase {
     Preflight,

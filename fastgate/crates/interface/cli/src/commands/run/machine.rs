@@ -24,6 +24,7 @@ use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::room::Told;
 use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
@@ -35,6 +36,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 pub(super) fn verify_scope(
     queue: &Queue,
@@ -66,7 +68,12 @@ pub(super) struct Reserved {
     allowance: Option<Allowance>,
     /// What the machine keeps free, for the threads the run takes while it runs.
     limits: fastgate_schedule::Limits,
+    /// Who hears of a start that waits for room, once someone shows the run.
+    tells: OnceLock<Arc<Teller>>,
 }
+
+/// Hears what a start tells of its wait, from the thread that starts the command.
+pub(super) type Teller = dyn Fn(Told<'_>) + Send + Sync;
 
 /// Whether `lease` is a native gate's own grant.
 fn is_gate(lease: &Lease) -> bool {
@@ -131,6 +138,7 @@ impl Reserved {
             width,
             allowance,
             limits,
+            tells: OnceLock::new(),
         })
     }
 
@@ -320,6 +328,22 @@ fn width_env(lease: &Lease, width: u32) -> Vec<(String, String)> {
         .collect()
 }
 
+impl Reserved {
+    pub(super) fn tells(&self, teller: Arc<Teller>) {
+        let _ = self.tells.set(teller);
+    }
+
+    fn telling_check(&self) -> fastgate_run::machine::WorkCheck {
+        let teller = self.tells.get().cloned();
+        let tell = move |told: Told<'_>| {
+            if let Some(teller) = &teller {
+                teller(told);
+            }
+        };
+        Arc::new(self.lease.work_check_telling(|| false, tell))
+    }
+}
+
 impl Machine for Reserved {
     fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
         let width = self.width;
@@ -335,7 +359,7 @@ impl Machine for Reserved {
                 .slice
                 .clone()
                 .and_then(|(root, dir)| lease_unit(&self.lease, &root, dir)),
-            work_check: std::sync::Arc::new(self.lease.work_check()),
+            work_check: self.telling_check(),
         }))
     }
 }

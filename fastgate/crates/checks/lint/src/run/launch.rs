@@ -10,6 +10,7 @@ use crate::tools::{self, js::packages};
 use fastgate_base::{executable::which, search_path};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
+use fastgate_exec::process::room::Checked;
 use fastgate_workspace::check::Unit;
 #[cfg(unix)]
 use rustix::fs::{Access, AtFlags, CWD, accessat};
@@ -169,11 +170,7 @@ pub(super) fn guard<'a>(
     unit: &'a Unit,
     ctx: &'a Ctx<'a>,
     watch: &'a Watch,
-) -> impl Fn(
-    WorkPhase,
-    Option<Instant>,
-    &mut dyn FnMut() -> fastgate_diag::Result<()>,
-) -> fastgate_diag::Result<()>
+) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
 + Sync
 + 'a {
     move |phase, deadline, allow| {
@@ -200,12 +197,14 @@ pub(super) fn guard<'a>(
             if let Some(check) = ctx.control.before_child {
                 check(phase, deadline, &mut authorized)
             } else {
-                authorized()
+                authorized().map(|()| None)
             }
         };
         match &configs {
             Some((pins, limit, config_changed)) => {
+                let gate = |pinned: &mut dyn FnMut() -> io::Result<()>| gate(pinned).map(drop);
                 pins.within_gate(*limit, gate, || config_changed(unit))
+                    .map(|()| None)
             }
             None => gate(&mut || Ok(())),
         }

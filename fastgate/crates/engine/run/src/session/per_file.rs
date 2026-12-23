@@ -13,6 +13,7 @@ use crate::machine::LoadWatch;
 use crate::process::busy;
 use crate::skips::SkipList;
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
+use fastgate_diag::room::Room;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::writes::Usage;
 use fastgate_exec::process::{Retire, left::Left};
@@ -141,6 +142,7 @@ struct Batch {
     first_failure: Option<CaseId>,
     deferred: Vec<CaseId>,
     left: Option<Left>,
+    start_wait: Option<Room>,
 }
 
 impl Batch {
@@ -315,6 +317,7 @@ fn report(
         unmatched: verdict.unmatched,
         filterable: true,
         broker_wait_ms: samples.broker_wait_ms,
+        start_wait: batch.start_wait,
         wall: samples.wall,
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),

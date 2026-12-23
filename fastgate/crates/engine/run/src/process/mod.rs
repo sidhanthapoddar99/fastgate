@@ -8,6 +8,7 @@ pub use apart::Apart;
 mod ask;
 pub mod busy;
 mod charges;
+pub mod clock;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub(crate) use file_launch::finish_case_group;
@@ -27,7 +28,7 @@ pub(crate) mod scope {
     pub(crate) use fastgate_exec::producer::Slice;
 }
 use fastgate_exec::isolation::{HoldEvidence, Unit};
-use fastgate_exec::process::{Retire, left::Left, owned};
+use fastgate_exec::process::{Retire, left::Left, owned, room};
 use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
 use fastgate_exec::producer::{Home, Producer, Sharing};
 
@@ -509,14 +510,17 @@ impl Launcher {
             return Err(Diagnostic::error(&code::CANNOT_START, texts::NO_EXECUTABLE).boxed());
         };
         let exec = self.wrap.first().unwrap_or(program);
-        let started = Instant::now();
-        let cap = match self.resource_deadline {
+        // The target's services end at their own deadline, whatever its command waits for.
+        let within = |cap: Option<Duration>| match self.resource_deadline {
             Some(until) => {
-                let left = until.saturating_duration_since(started);
+                let left = until.saturating_duration_since(Instant::now());
                 Some(cap.map_or(left, |cap| cap.min(left)))
             }
             None => cap,
         };
+        self.wait_for_room(within(cap))?;
+        let cap = within(cap);
+        let started = Instant::now();
         let limits = drain::Limits {
             cap,
             grace: self.grace,
@@ -615,6 +619,18 @@ impl Launcher {
             stdout,
             stderr,
         })
+    }
+
+    /// Waits until the machine has room for the next start, for at most `limit`. No time or limit
+    /// of the target holds that wait, so its log says it.
+    fn wait_for_room(&self, limit: Option<Duration>) -> fastgate_diag::Result<()> {
+        let _stands = clock::starts();
+        let check = self.work_check.as_deref();
+        if let Some(room) = fastgate_exec::producer::wait_for_room(check, limit)? {
+            self.note(&room::said(&room));
+            self.work.waits.add(room);
+        }
+        Ok(())
     }
 
     fn start_producer(

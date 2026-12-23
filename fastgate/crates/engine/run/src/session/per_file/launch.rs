@@ -6,7 +6,7 @@ use crate::contract::{CasePriority, Listing};
 use crate::database::TargetDatabase;
 use crate::driver::{CaseEvent, Event};
 use crate::judge::said::Folders;
-use crate::process::{FileLog, busy, target_home};
+use crate::process::{FileLog, busy, clock, target_home};
 use crate::session::environment;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -28,6 +28,7 @@ pub(super) struct Group<'a, 'r> {
     env: BTreeMap<String, String>,
     folder: Folder,
     log: FileLog,
+    /// On the target's [`clock`].
     deadline: Instant,
     case_cap: Duration,
     pub(super) slice: Option<Slice>,
@@ -51,7 +52,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
         let folder = t.dir.claim_child(t.name).map_err(bad)?;
         let log = FileLog::create(t.dir, log_name, t.share)?;
-        let deadline = Instant::now()
+        let deadline = clock::now()
             .checked_add(t.run.timeout)
             .ok_or_else(|| bad("the per-file target deadline overflowed".to_owned()))?;
         let case_cap = t.run.budget.map_or(t.run.timeout, |budget| {
@@ -72,7 +73,8 @@ impl<'a, 'r> Group<'a, 'r> {
                 .map(str::to_owned)
                 .collect(),
         };
-        let database = TargetDatabase::named((t.name, t.run, launch), by, move || deadline);
+        let database =
+            TargetDatabase::named((t.name, t.run, launch), by, move || clock::real(deadline));
         Ok(Self {
             req,
             t,
@@ -151,6 +153,7 @@ impl<'a, 'r> Group<'a, 'r> {
             .deferred
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
+        batch.start_wait = self.log.start_wait();
         // Every file's copy was dropped when its launch ended; what is left goes with the session.
         let closed = self.database.as_ref().map(TargetDatabase::close);
         batch.faults.extend(closed.unwrap_or_default());
@@ -265,7 +268,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let slice = self
             .slice
             .as_ref()
-            .map(|slice| slice.case(index, self.deadline))
+            .map(|slice| slice.case(index, clock::real(self.deadline)))
             .transpose()
             .map_err(bad)?;
         let cwd = super::super::target::start_folder(self.t.name, self.t.run, self.req.root)?;
@@ -278,7 +281,10 @@ impl<'a, 'r> Group<'a, 'r> {
         )?
         .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {
-            Some(home) => launcher.in_home(home.case(index, self.deadline).map_err(bad)?),
+            Some(home) => {
+                let until = clock::real(self.deadline);
+                launcher.in_home(home.case(index, until).map_err(bad)?)
+            }
             None => launcher,
         };
         Ok(Launch {

@@ -101,7 +101,13 @@ impl Plan<'_> {
             fresh: crate::selection::reuses_nothing(self.args, &work.loaded.config)
                 || reuse::audit(self.args).is_some(),
         };
-        let mut progress = Progress::new(self.ctx, run_id, work.rerun);
+        // What runs before the first target starts is a step that it waits for.
+        let first = match self.role.job() {
+            Some(job) => (job.target.clone(), job.part.clone()),
+            None => (work.selection.first().cloned().unwrap_or_default(), None),
+        };
+        let mut progress = Progress::new(self.ctx, run_id, work.rerun, first);
+        machine.tells(progress.teller());
         // The coordinator of a target's worker looks for the whole run.
         let alone = job.is_none().then_some(&run.work);
         let _looks = alone.and_then(|work| machine.looks(work, invocation_folder));

@@ -16,13 +16,13 @@ pub trait Machine {
     fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>>;
 }
 
-/// Checks whether the queue can still start work for a held share.
+/// Checks whether the queue can still start work for a held share, and gives what a start waited.
 pub type WorkCheck = Arc<
     dyn Fn(
             fastgate_exec::process::owned::WorkPhase,
             Option<std::time::Instant>,
             &mut dyn FnMut() -> fastgate_diag::Result<()>,
-        ) -> fastgate_diag::Result<()>
+        ) -> fastgate_exec::process::room::Checked
         + Send
         + Sync,
 >;

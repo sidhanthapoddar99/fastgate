@@ -35,7 +35,7 @@ pub(crate) fn open(
             held.resume().map_err(|e| fault(&e))
         };
         match check {
-            Some(check) => check(WorkPhase::Handoff, deadline, &mut release),
+            Some(check) => check(WorkPhase::Handoff, deadline, &mut release).map(drop),
             None => release(),
         }
     });
@@ -60,6 +60,7 @@ pub(crate) fn allowed(deadline: Option<Instant>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::room::Checked;
     use fastgate_diag::codes;
     use std::sync::{Arc, Mutex};
 
@@ -91,7 +92,7 @@ mod tests {
         let check = move |phase: WorkPhase,
                           _: Option<Instant>,
                           release: &mut dyn FnMut() -> fastgate_diag::Result<()>|
-              -> fastgate_diag::Result<()> {
+              -> Checked {
             seen.lock().unwrap().push(match phase {
                 WorkPhase::Preflight => "preflight",
                 WorkPhase::Handoff => "handoff",
@@ -101,7 +102,7 @@ mod tests {
             }
             release()?;
             seen.lock().unwrap().push("released");
-            Ok(())
+            Ok(None)
         };
         let placed_log = log.clone();
         let out = open(

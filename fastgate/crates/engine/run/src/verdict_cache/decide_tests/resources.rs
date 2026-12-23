@@ -141,7 +141,7 @@ impl crate::session::ResourceGrant for Granted {
             if let Some(events) = &deny {
                 if phase == fastgate_exec::process::owned::WorkPhase::Preflight {
                     events.fetch_or(2, std::sync::atomic::Ordering::SeqCst);
-                    return allow();
+                    return allow().map(|()| None);
                 }
                 events.fetch_or(4, std::sync::atomic::Ordering::SeqCst);
                 return Err(fastgate_diag::Diagnostic::error(
@@ -150,7 +150,7 @@ impl crate::session::ResourceGrant for Granted {
                 )
                 .boxed());
             }
-            allow()
+            allow().map(|()| None)
         }))
     }
     fn cancelled(&self) -> bool {

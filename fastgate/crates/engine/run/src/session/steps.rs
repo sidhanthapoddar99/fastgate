@@ -281,6 +281,7 @@ fn one(
         wall: Duration::ZERO,
         log,
         why: Some(why),
+        start_wait: None,
     };
     let Some(step) = req.config.steps.get(name) else {
         return failed(log, format!("the config has no step `{name}`"));
@@ -358,6 +359,7 @@ fn one(
         wall,
         log,
         why,
+        start_wait: launcher.start_wait(),
     }
 }
 
