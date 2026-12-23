@@ -21,6 +21,25 @@ const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
 
+/// What following a suggestion wins, when the kept runs can tell its time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Wins {
+    /// Its target ends earlier.
+    EarlierEnd,
+    /// Its target is as fast as it was.
+    OldTime,
+}
+
+/// What the suggestion of this code wins. `None` when no time of a run says it: the kept runs know
+/// targets and not cases, and output or memory near its limit costs no time that they know.
+pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
+    match code {
+        LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT => Some(Wins::EarlierEnd),
+        TREND if subject.is_none() => Some(Wins::OldTime),
+        _ => None,
+    }
+}
+
 /// Identifies the kind of measured unit, even when two rungs use the same name.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]

@@ -6,8 +6,10 @@ mod end;
 mod failure;
 mod usual;
 
+pub(crate) use end::alone_at_the_end;
 pub use end::{Before, End, Step};
 pub use failure::Failure;
+pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;
 pub use usual::{Difference, Usual};
 

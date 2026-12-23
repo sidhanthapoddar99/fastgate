@@ -61,7 +61,28 @@ struct Series<'a> {
 /// `target` in these runs, oldest first, once for each project and command that ran it, the most
 /// runs first. `days` are the local days of the runs, oldest first.
 pub fn trend(runs: &[&Command], target: &str, days: &[Day]) -> Vec<Trend> {
-    let mut found: BTreeMap<TargetKey, Series<'_>> = BTreeMap::new();
+    let mut trends: Vec<Trend> = (series(runs, target).into_iter())
+        .map(|(what, series)| of(what, &series, days))
+        .collect();
+    trends.sort_by_key(|trend| Reverse(trend.runs));
+    trends
+}
+
+/// The days from which `target` clearly built and tested longer or shorter for each case.
+pub(crate) fn case_turns(
+    runs: &[&Command],
+    target: &str,
+    days: &[Day],
+) -> Vec<(TargetKey, Vec<Turn>)> {
+    let turned = |(what, series): (TargetKey, Series<'_>)| {
+        let (days, versions) = (by_day(&series, days), by_version(&series));
+        (what, turns(&days, &versions, Sample::work_ms_per_case))
+    };
+    series(runs, target).into_iter().map(turned).collect()
+}
+
+fn series<'a>(runs: &[&'a Command], target: &str) -> BTreeMap<TargetKey, Series<'a>> {
+    let mut found: BTreeMap<TargetKey, Series<'a>> = BTreeMap::new();
     for run in runs {
         let ran = (run.targets.iter()).filter(|t| t.target == target && !t.wall.is_zero());
         for target in ran {
@@ -75,11 +96,7 @@ pub fn trend(runs: &[&Command], target: &str, days: &[Day]) -> Vec<Trend> {
             }
         }
     }
-    let mut trends: Vec<Trend> = (found.into_iter())
-        .map(|(what, series)| of(what, &series, days))
-        .collect();
-    trends.sort_by_key(|trend| Reverse(trend.runs));
-    trends
+    found
 }
 
 fn of(what: TargetKey, series: &Series<'_>, days: &[Day]) -> Trend {

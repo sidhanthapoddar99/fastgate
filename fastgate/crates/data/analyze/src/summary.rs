@@ -64,7 +64,7 @@ impl Read {
 }
 
 /// The runs by what `key` gives for each.
-fn groups<'a, K: Ord>(
+pub(crate) fn groups<'a, K: Ord>(
     runs: &[&'a Command],
     key: impl Fn(&Command) -> K,
 ) -> BTreeMap<K, Vec<&'a Command>> {

@@ -3,7 +3,7 @@
 //! ran whole for the same command.
 
 use super::judge::{Change, Side};
-use crate::numbers::{core_of, core_time, past_wait, share};
+use crate::numbers::{core_of, core_time, past_wait, phase, share};
 use fastgate_analytics::commands::{Cases, Command, TargetCost};
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -75,6 +75,8 @@ pub(crate) fn is_whole_and_green(run: &Command, target: &TargetCost) -> bool {
 pub(crate) struct Sample {
     time: Option<Duration>,
     core: Option<Duration>,
+    /// What a target built and tested, without its waits for other targets.
+    work: Option<Duration>,
     /// How many cases were judged.
     cases: Option<u64>,
 }
@@ -85,6 +87,7 @@ impl Sample {
         Self {
             time: past_wait(run),
             core: core_of(run).whole(),
+            work: None,
             cases: run.targets.iter().map(|t| judged(t.cases.as_ref())).sum(),
         }
     }
@@ -93,6 +96,9 @@ impl Sample {
         Self {
             time: Some(target.wall),
             core: core_time(target),
+            work: phase(target, |p| {
+                Some(p.build.unwrap_or_default() + p.test.unwrap_or_default())
+            }),
             cases: judged(target.cases.as_ref()),
         }
     }
@@ -103,6 +109,21 @@ impl Sample {
 
     pub(crate) fn core_ms(&self) -> Option<f64> {
         self.core.map(ms)
+    }
+
+    pub(crate) fn work_ms(&self) -> Option<f64> {
+        self.work.map(ms)
+    }
+
+    pub(crate) fn work_ms_per_case(&self) -> Option<f64> {
+        let cases = self.cases().filter(|cases| *cases > 0.0)?;
+        Some(self.work_ms()? / cases)
+    }
+
+    pub(crate) fn cases(&self) -> Option<f64> {
+        self.cases
+            .and_then(|n| u32::try_from(n).ok())
+            .map(f64::from)
     }
 
     /// How many threads were busy on average: the utilisation, without the number of threads that

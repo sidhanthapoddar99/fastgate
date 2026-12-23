@@ -40,10 +40,7 @@ pub struct Before {
 type Spanned<'a> = (&'a TargetCost, (Duration, Duration));
 
 pub(super) fn of(run: &Command) -> Option<End> {
-    let mut spans: Vec<Spanned<'_>> = (run.targets.iter())
-        .filter_map(|target| Some((target, target.span?)))
-        .collect();
-    spans.sort_by_key(|(_, (_, end))| *end);
+    let spans = spans(run)?;
     let (last, others) = spans.split_last()?;
     let before = others.last().map(|(target, (_, end))| Before {
         target: target.target.clone(),
@@ -53,6 +50,26 @@ pub(super) fn of(run: &Command) -> Option<End> {
         way: way(*last, others),
         before,
     })
+}
+
+/// When the targets ran, the one that ended last at the end. `None` when one of them does not say,
+/// because it can be the one that ended last.
+fn spans(run: &Command) -> Option<Vec<Spanned<'_>>> {
+    let ran = |target: &&TargetCost| target.span.is_some() || !target.wall.is_zero();
+    let spans = run.targets.iter().filter(ran);
+    let spans = spans.map(|target| Some((target, target.span?)));
+    let mut spans = spans.collect::<Option<Vec<Spanned<'_>>>>()?;
+    spans.sort_by_key(|(_, (_, end))| *end);
+    Some(spans)
+}
+
+/// The target that ended last, and how long it still ran after every other one had ended. `None`
+/// when not every target says when it ran.
+pub(crate) fn alone_at_the_end(run: &Command) -> Option<(&TargetCost, Duration)> {
+    let spans = spans(run)?;
+    let ((target, (start, end)), others) = spans.split_last()?;
+    let others = others.last().map_or(Duration::ZERO, |(_, (_, end))| *end);
+    Some((*target, end.saturating_sub(others.max(*start))))
 }
 
 /// The way to `last` through `others`.

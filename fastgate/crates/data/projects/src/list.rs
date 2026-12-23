@@ -8,7 +8,7 @@ use fastgate_analytics::timings;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::{Area, Home, ProjectId};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What fastgate keeps of one project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,6 +79,17 @@ pub fn read(home: &Home) -> fastgate_diag::Result<Vec<Project>> {
     }
     all.sort_by(|a, b| (b.last_run_ms.cmp(&a.last_run_ms)).then_with(|| a.project.cmp(&b.project)));
     Ok(all)
+}
+
+/// The projects here of which every checkout lies in a folder for temporary files.
+pub fn temporary(home: &Home) -> fastgate_diag::Result<BTreeSet<String>> {
+    let folders = Temporary::of_this_machine();
+    let is_temporary = |(name, stored): (String, Stored)| {
+        let id = ProjectId::explicit(&name).ok()?;
+        let places = Places::of(&id, stored.checkouts.keys().map(String::as_str));
+        places.temporary(&folders).then_some(name)
+    };
+    Ok(known(home)?.into_iter().filter_map(is_temporary).collect())
 }
 
 /// What the store holds of each project, and an empty entry for one that has only a folder.

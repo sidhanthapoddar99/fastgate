@@ -7,6 +7,7 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Question | Command |
 |---|---|
 | Where did the time of this project's runs go this week? | `fastgate analyze` |
+| What is worth doing about it? | the last part of `fastgate analyze` |
 | Which targets and runs cost the most on this machine? | `fastgate analyze --all-projects` |
 | Why did this run take so long, or why did it fail? The user gave you a run ID | `fastgate analyze run <ID>` |
 | Did a release of fastgate make runs faster? | `fastgate analyze compare --fastgate 0.6.2 0.7.0` |
@@ -83,6 +84,40 @@ Read it in this order:
 2. The three numbers. Core time is the processor time of the targets, so it says how much work there was: better reuse and narrower targets lower it. The time from command to verdict is what people waited. "Granted threads used" is how well the work filled the threads: a low share means that something ran alone, such as one long build or one long case.
 3. Where the time went. Much `waited` is a full machine (`06_queue-and-status.md`), much `built` is compiling (`15_test-speed.md`), and much `tested` is the tests themselves (`07_flaky-and-slow.md`).
 4. The targets at the top, then one run of them with `fastgate analyze run <ID>`.
+5. What is worth doing, the last part.
+
+## What is worth doing
+
+`fastgate analyze` ends with at most five findings, the most hours first:
+
+```text
+What is worth doing, the most hours first
+  1. api-tests set the end of 60 of 74 runs: 2h23m in which nothing else still ran
+     evidence: it was the only target of 20 of these runs. In all of them it took 33m25s to build and 2h13m to test
+     at most: so much earlier the runs had ended without api-tests. A faster or a split one wins a part of it
+     more: fastgate analyze --target api-tests --since 7d
+  2. 10 commands ran again after the same command was green at the same commit, with no newer uncommitted file, which took 28m03s
+     evidence: all of them ran whole targets
+     likely: The records do not say whether a file was reverted or deleted in between, or whether an ignored file or the environment changed. A command with --no-cache does not count
+     counted twice: up to 27m43s of it can be in the findings above too
+     more: fastgate analyze run 6fc6a981e8d6
+```
+
+Start with the first one and run its last line. The hours are time from a command to its verdict, added up over the runs. Do not add up two findings when the later one says "counted twice". The word before the reason says how sure the hours are: `measured` went there, `at most` is the limit of what a change wins, and `likely` is worked out from records that do not say it themselves.
+
+| Finding | What its hours are | What to do |
+|---|---|---|
+| a target set the end of most runs | the time in which nothing else still ran | make it faster or split it (`15_test-speed.md`) |
+| runs waited for threads, or for memory | their waits in line | start fewer runs at once, or narrower ones (`06_queue-and-status.md`) |
+| a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | run its last line, which says why |
+| one cause was red in 5 runs or more | the runs after the first one | fix the cause, or run only that case until it is green |
+| a target was red and green for the same command at the same commit | in its red runs, the time in which nothing else still ran | check first that no file was reverted or deleted in between, then make the case it names steady (`07_flaky-and-slow.md`) |
+| a target takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran | look at what changed on that day |
+| green commands ran again at the same commit, with no newer uncommitted file | those runs | do not repeat a green command |
+
+- A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
+- A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
+- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
 
 ## One run
 
