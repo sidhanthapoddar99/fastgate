@@ -6,7 +6,7 @@
 //! keep state without being asked, beside the tsconfig. A call that keeps no state gets an empty
 //! folder of its own that is deleted after it.
 
-use crate::run::{Ctx, Watch, build_dir, invoke, unique, unit_folder};
+use crate::run::{CheckoutDir, Ctx, Watch, invoke, unique, unit_folder};
 use crate::tool::Argv;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_diag::findings::result::Status;
@@ -34,8 +34,8 @@ const RUN: &str = "run-";
 pub(crate) enum State {
     /// No state is read or kept: Bun writes into a private, empty folder that is deleted after.
     Cold(Throwaway),
-    /// The unit's kept state, under its lock for this run.
-    Warm(Kept),
+    /// The unit's kept state, under its lock for this run, in the checkout's folder.
+    Warm(Kept, CheckoutDir),
 }
 
 /// A private folder, made empty for one call and deleted with it.
@@ -68,15 +68,15 @@ pub(crate) fn take(
     let kept = if crate::tools::state::keeps(unit, ctx) {
         // The stamp is read before the lock, so a config that cannot be read fails the run.
         let stamp = crate::tools::state::stamp(unit, ctx, watch, version)?;
-        folder(unit, ctx).and_then(|dir| Kept::open(dir, stamp))
+        folder(unit, ctx).and_then(|(dir, own)| Some((Kept::open(dir, stamp)?, own)))
     } else {
         None
     };
     let state = match kept {
-        Some(kept) => State::Warm(kept.map_err(fault)?),
+        Some((kept, own)) => State::Warm(kept.map_err(fault)?, own),
         None => State::Cold(Throwaway::new().map_err(fault)?),
     };
-    put(argv, &state.file(), matches!(state, State::Warm(_)))
+    put(argv, &state.file(), matches!(state, State::Warm(..)))
         .map_err(|why| invoke::unreadable(unit, why))?;
     Ok(state)
 }
@@ -123,9 +123,11 @@ pub(crate) fn named(words: &[String]) -> bool {
 }
 
 /// The unit's state folder in the home. `None` when the run has none, which then keeps no state.
-fn folder(unit: &Unit, ctx: &Ctx<'_>) -> Option<PathBuf> {
+fn folder(unit: &Unit, ctx: &Ctx<'_>) -> Option<(PathBuf, CheckoutDir)> {
     ctx.control.project?;
-    build_dir(ctx, &unit_folder(unit, "bun-check", &unit.cwd(ctx.root))).ok()
+    let own = CheckoutDir::open(ctx).ok()?;
+    let name = unit_folder(unit, "bun-check", &unit.cwd(ctx.root));
+    Some((own.folder(&name).ok()?, own))
 }
 
 /// The digest a mark holds: the stamp and the bytes of the file it trusts.
@@ -151,7 +153,7 @@ impl State {
     fn file(&self) -> PathBuf {
         match self {
             Self::Cold(throwaway) => throwaway.file(),
-            Self::Warm(kept) => kept.dir.join(&kept.run),
+            Self::Warm(kept, _) => kept.dir.join(&kept.run),
         }
     }
 
@@ -165,7 +167,7 @@ impl State {
         read: &BTreeSet<String>,
     ) {
         match self {
-            Self::Warm(kept) => {
+            Self::Warm(kept, _own) => {
                 kept.settle(status != Status::NotRun && crate::tools::state::settled(read))
             }
             Self::Cold(_) if status == Status::Failed => forget(unit, ctx),
@@ -176,7 +178,9 @@ impl State {
 
 /// Deletes the unit's kept state and its mark, waiting for a run that holds them.
 pub(crate) fn forget(unit: &Unit, ctx: &Ctx<'_>) {
-    let Some(dir) = folder(unit, ctx) else { return };
+    let Some((dir, _own)) = folder(unit, ctx) else {
+        return;
+    };
     let Ok(lock) = open_lock_file(&dir.with_extension("lock")) else {
         return;
     };

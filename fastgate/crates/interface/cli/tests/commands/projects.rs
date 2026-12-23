@@ -180,15 +180,33 @@ fn a_project_with_a_live_run_is_refused_by_name_and_stays_with_a_filter() {
 #[test]
 fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run() {
     let m = Machine::new();
+    let gone = tempfile::tempdir().expect("a checkout");
+    let lints = m.claimed("cache", "shop").join("lint");
+    // The same look takes the builds of a checkout that is gone, in any project.
+    let build = |key: &str| {
+        let dir = lints.join(format!("checkout-{}", key.repeat(16)));
+        std::fs::create_dir_all(&lints).expect("mkdir");
+        let checkout = gone.path().join("gone");
+        std::fs::create_dir_all(&checkout).expect("mkdir");
+        drop(fastgate_base::fs::upkeep::share(&dir, &checkout).expect("a build"));
+        std::fs::remove_dir(checkout).expect("rmdir");
+        dir
+    };
+    let first = build("0a");
     let out = m.ask(&["run", "t"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
-    assert!(stderr(&out).contains("trial-old"), "{}", stderr(&out));
+    let said = stderr(&out);
+    assert!(said.contains("trial-old"), "{said}");
+    assert!(said.contains("1 build folder that nobody needs"), "{said}");
+    assert!(!first.exists());
     assert_eq!(m.listed(), json!(["ours", "trial-new", "shop"]));
 
     // The next one of the day does not look again.
     let again = run("trial-again", "/tmp/made-up/again", "dddd00000004", 9 * DAY);
     m.sample.keep(&[again]);
+    let second = build("0b");
     assert_eq!(code(&m.ask(&["run", "t"])), 0);
+    assert!(second.exists());
     let left = m.listed();
     assert_eq!(left, json!(["ours", "trial-new", "trial-again", "shop"]));
 }

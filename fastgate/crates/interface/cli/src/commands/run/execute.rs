@@ -8,7 +8,7 @@ use super::{
     Checkout, Prepared, Stream, filter_of, head_of, last_save, log_flag, machine, max_output,
     new_run_id, prepare_stream, refuse_write_cap, rerun_of, reuse,
 };
-use crate::commands::cache::old_builds::AfterAnswer;
+use crate::commands::cache::daily::AfterAnswer;
 use crate::frame::WorkerPlan;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::{self, Picked};
