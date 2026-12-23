@@ -58,6 +58,8 @@ pub mod refusals;
 #[cfg(target_os = "linux")]
 pub mod roles;
 #[cfg(target_os = "linux")]
+mod room;
+#[cfg(target_os = "linux")]
 pub mod runfile;
 #[cfg(target_os = "linux")]
 pub mod server;

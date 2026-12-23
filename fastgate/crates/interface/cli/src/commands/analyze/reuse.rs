@@ -3,7 +3,7 @@
 use super::args::{Asked, filters_but};
 use super::page::{Column, Page, count, known, maybe, percent, time};
 use super::source::{self, Source, Told};
-use super::summary::{of_project, what_was_read};
+use super::summary::{of_project, part_of, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
 use fastgate_analytics::commands;
@@ -29,7 +29,7 @@ pub(super) const DOC: Doc = Doc {
         run: "fastgate analyze reuse --since yesterday",
         does: "Exit 2: yesterday is no time; 24h, a day such as 2026-12-19 or a release such as 0.7.0 is",
     }],
-    related: &["analyze", "improve", "cache status"],
+    related: &["analyze", "analyze time", "cache status"],
     exit_codes: &[
         (0, "the runs were read; none that fits is not an error"),
         (2, "a wrong filter, or a zip that is no export"),
@@ -198,7 +198,7 @@ fn targets(page: &mut Page, reuse: &Reuse, several: bool) {
         vec![
             of.target.clone(),
             of.kind.clone(),
-            of.reused.to_string(),
+            part_of(of.reused, of.reused + of.ran.times),
             of.ran.times.to_string(),
             time(&of.ran.time),
             time(&of.ran.core),

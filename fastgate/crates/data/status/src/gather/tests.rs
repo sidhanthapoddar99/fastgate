@@ -225,10 +225,17 @@ fn the_runs_listed_are_the_projects_a_view_asks_for_read_at_once() {
     let (all, ids) = listed(&g.first());
     assert_eq!((all.project, all.limit), (None, 1_000));
     assert_eq!(ids, ["p2", "p1", "q1"]);
-    g.want_runs_of(Some("q".into()));
+    g.want_runs_of(Some("q".into()), Vec::new());
     let (of_q, ids) = listed(&g.first());
     assert_eq!(of_q.project.as_deref(), Some("q"), "read again at once");
     assert_eq!(ids, ["q1"]);
+    g.want_runs_of(None, vec!["p".into()]);
+    let (without_p, ids) = listed(&g.first());
+    assert_eq!(
+        (without_p.project, without_p.without),
+        (None, vec!["p".into()])
+    );
+    assert_eq!(ids, ["q1"], "the runs of a hidden project take no place");
 }
 
 #[test]
@@ -270,8 +277,8 @@ fn the_window_of_runs_is_read_at_once_when_asked_and_left_out_when_not() {
         find: Vec::new(),
         anchor: crate::doc::RunsAnchor::Run("p1".into()),
         around: 0,
-
         narrowed: true,
+        without: Vec::new(),
     };
     g.want_runs_window(Some(ask.clone()));
     let status = g.first();

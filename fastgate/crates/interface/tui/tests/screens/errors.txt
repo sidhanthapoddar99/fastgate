@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │▌3 ✗2  │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 41, 12%      │ │ ! 3 runs        │
  │ 5     │ │ in 1 project │ │ 2 projects │ │ was 9% ▲     │ │ 1 today         │
@@ -199,7 +199,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │▌3 ?   │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ unknown      │ │ unknown    │ │ unknown      │ │ unknown         │
  │ 5     │ │              │ │            │ │              │ │                 │
@@ -224,7 +224,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1     │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │▌3     │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ —            │ │ —          │ │ —            │ │ —               │
  │ 5     │ │              │ │            │ │              │ │                 │
@@ -249,7 +249,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since …  counting since 29 Nov
  │ 1 ●3  │
- │ 2     │  t  Today   7 days  [30 days]    p  all projects ▾   n
+ │ 2     │  t  Today   7 days  [30 days]    p  all projects ▾
  │▌3 ✗2  │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ───────╮ ╭ Could no… ╮
  │ 4     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 68, 11%            │ │ ! 4 runs  │
  │ 5     │ │ in 1 project │ │ 2 projects │ │ not counted before │ │ 1 today   │

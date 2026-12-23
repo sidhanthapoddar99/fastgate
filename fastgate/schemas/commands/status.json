@@ -710,6 +710,7 @@
           "$ref": "#/$defs/part_insights"
         },
         "vulnerabilities": {"$ref": "#/$defs/part_vulnerabilities"},
+        "temporary": {"$ref": "#/$defs/part_temporary"},
         "commands": {"$ref": "#/$defs/part_commands"},
         "disks": {"$ref": "#/$defs/part_disks"},
         "activity": {"$ref": "#/$defs/part_activity"},
@@ -1873,6 +1874,21 @@
                 }
               }
             }
+          }
+        }
+      ]
+    },
+    "part_temporary": {
+      "description": "The projects whose every checkout lies in a folder for temporary files, such as those that trials and tests make. fastgate projects lists them with their marks.",
+      "oneOf": [
+        {"$ref": "#/$defs/not_read"},
+        {
+          "type": "object",
+          "required": ["state", "projects", "read_at_ms"],
+          "properties": {
+            "state": {"const": "read"},
+            "projects": {"type": "array", "items": {"type": "string"}},
+            "read_at_ms": {"$ref": "#/$defs/count"}
           }
         }
       ]

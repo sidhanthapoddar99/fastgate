@@ -1,11 +1,15 @@
 //! `fastgate analyze`: what the kept runs say. Alone it adds up many runs, and `analyze run` tells
-//! everything about one. Both read this machine's store, or an export from any machine, and work
+//! everything about one. All of them read this machine's store, or an export from any machine, and work
 //! out nothing here: `fastgate-analyze` does, over the records alone.
 
 mod args;
 mod change;
+mod elsewhere;
+mod failures;
 mod findings;
+mod hours;
 mod kept;
+mod machine;
 mod page;
 pub(super) mod period;
 mod reuse;
@@ -59,10 +63,10 @@ pub(crate) const SPEC: Spec = Spec {
                 },
             ],
             related: &[
+                "analyze time",
                 "analyze compare",
                 "analyze reuse",
                 "last",
-                "status",
                 "times",
                 "export",
             ],
@@ -105,6 +109,9 @@ pub(crate) const SPEC: Spec = Spec {
         change::compare::DOC,
         change::trend::DOC,
         reuse::DOC,
+        hours::DOC,
+        machine::DOC,
+        failures::DOC,
     ],
     env: &[HOME_VAR, CONFIG_VAR],
 };
@@ -119,9 +126,12 @@ fn command() -> Command {
              the runs ended, what they waited for, and the targets and runs that took the most. \
              `fastgate analyze run <ID>` tells everything about one run, `fastgate analyze \
              compare` whether something got faster, `fastgate analyze trend <TARGET>` since \
-             when, and `fastgate analyze reuse` why targets ran again. It reads the records only, never a log, and changes nothing. A number that \
+             when, and `fastgate analyze reuse` why targets ran again. `fastgate analyze time` \
+             splits the time by day, target, worktree or starter, `machine` tells whether the \
+             machine held the runs back, and `failures` what went red. It reads the records \
+             only, never a log, and changes nothing. A number that \
              nobody measured reads unknown, never 0, and a sum says how many of its parts are \
-             unknown. The store keeps the last 92 days with runs.",
+             unknown; with less than half of them recorded it reads unknown too. The store keeps the last 92 days with runs.",
         )
         .args_conflicts_with_subcommands(true)
         .arg(source::from_arg())
@@ -140,6 +150,10 @@ fn command() -> Command {
         .subcommand(change::compare::command())
         .subcommand(change::trend::command())
         .subcommand(reuse::command())
+        .subcommand(hours::command())
+        .subcommand(machine::command())
+        .subcommand(failures::command())
+        .subcommands(elsewhere::commands())
 }
 
 fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -148,7 +162,11 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(("compare", sub)) => change::compare::run(sub),
         Some(("trend", sub)) => change::trend::run(sub),
         Some(("reuse", sub)) => reuse::run(sub),
-        _ => many(m),
+        Some(("time", sub)) => hours::run(sub),
+        Some(("machine", sub)) => machine::run(sub),
+        Some(("failures", sub)) => failures::run(sub),
+        Some((word, _)) => Err(elsewhere::named(word)),
+        None => many(m),
     }
 }
 

@@ -1,12 +1,29 @@
-//! The rows of narrowed runs, those given `--filter` or `--case`, that the toggle leaves out.
-//! While they are hidden, the held document has none of them, so every page's sums leave them
-//! out by the same rule. Each row keeps its place, so showing them restores the document exactly.
+//! The rows that the toggles leave out: those of narrowed runs, given `--filter` or `--case`, and
+//! those of projects in temporary folders. While they are hidden, the held document has none of
+//! them, so every page's lists, filters and sums leave them out by the same rule. Each row keeps
+//! its place, so showing them restores the document exactly.
+
+mod projects;
 
 use fastgate_status::{Bucket, CommandDay, Part, StarterSums, Status, TargetDay};
+use projects::Projects;
+use std::collections::BTreeSet;
+
+/// What the toggles leave out now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Left {
+    /// Narrowed runs are shown.
+    pub(crate) narrowed: bool,
+    /// The projects that are hidden, by ID.
+    pub(crate) projects: BTreeSet<String>,
+}
 
 /// The rows taken out of the document, each with its place in its list.
 #[derive(Debug, Default)]
 pub(crate) struct Aside {
+    /// What they were taken out for. `None`: nothing was.
+    left: Option<Left>,
+    projects: Projects,
     days: Vec<(usize, CommandDay)>,
     targets: Vec<(usize, TargetDay)>,
     hours: Vec<(usize, Bucket)>,
@@ -15,11 +32,17 @@ pub(crate) struct Aside {
 }
 
 impl Aside {
-    /// Takes out of `doc` what the toggle leaves out: with narrowed runs hidden, every row of
-    /// them, and the sums of each starter that count them; with them shown, the starter sums
-    /// that count full runs only, because those of every run stand for them then.
-    pub(crate) fn take(doc: &mut Status, shown: bool) -> Self {
-        let mut aside = Self::default();
+    /// Takes out of `doc` what the toggles leave out: every row of a hidden project; with narrowed
+    /// runs hidden, every row of them, and the sums of each starter that count them; with them
+    /// shown, the starter sums that count full runs only, because those of every run stand for
+    /// them then.
+    pub(crate) fn take(doc: &mut Status, left: Left) -> Self {
+        let mut aside = Self {
+            // First, so what the narrowed runs count is of the projects shown.
+            projects: Projects::take(doc, &left.projects),
+            ..Self::default()
+        };
+        let shown = left.narrowed;
         if let Some(Part::Read(c)) = &mut doc.commands
             && !shown
         {
@@ -33,6 +56,7 @@ impl Aside {
             }
             aside.starters = split(&mut a.starters, |s| s.narrowed != shown);
         }
+        aside.left = Some(left);
         aside
     }
 
@@ -47,6 +71,21 @@ impl Aside {
             join(&mut a.days, self.buckets);
             join(&mut a.starters, self.starters);
         }
+        self.projects.give(doc);
+    }
+
+    /// Whether these rows were taken out for just this.
+    pub(crate) fn is_for(&self, left: &Left) -> bool {
+        self.left.as_ref() == Some(left)
+    }
+
+    /// The projects that are hidden.
+    pub(crate) fn hidden(&self) -> impl ExactSizeIterator<Item = &String> {
+        const NONE: &BTreeSet<String> = &BTreeSet::new();
+        self.left
+            .as_ref()
+            .map_or(NONE, |left| &left.projects)
+            .iter()
     }
 
     /// The narrowed commands set aside, of the days and projects `counted` lets through.
@@ -93,19 +132,4 @@ fn join<T>(rows: &mut Vec<T>, taken: Vec<(usize, T)>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rows_taken_out_go_back_to_their_places() {
-        let mut rows = vec![1, 2, 3, 4, 5, 6];
-        let taken = split(&mut rows, |n| n % 2 == 0);
-        assert_eq!(rows, [1, 3, 5]);
-        assert_eq!(taken, [(1, 2), (3, 4), (5, 6)]);
-        join(&mut rows, taken);
-        assert_eq!(rows, [1, 2, 3, 4, 5, 6]);
-        let taken = split(&mut rows, |n| *n < 3);
-        join(&mut rows, taken);
-        assert_eq!(rows, [1, 2, 3, 4, 5, 6]);
-    }
-}
+mod tests;

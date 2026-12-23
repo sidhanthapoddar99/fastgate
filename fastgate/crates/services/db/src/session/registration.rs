@@ -103,8 +103,7 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
 }
 
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
-/// `room` is what the run reserves on each shard, and what one of its cases may hold when its
-/// cases reserve their own.
+/// `room` is what the run reserves on each shard.
 ///
 /// The management connections come before the admissions lock, as they do for every case that
 /// reserves its room: the other order lets a run hold the lock while it waits for a connection
@@ -112,7 +111,7 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
 pub(super) fn record(
     server: &Server,
     row: &RunRow,
-    room: (u32, Option<u32>),
+    room: u32,
     until: Option<std::time::Instant>,
 ) -> fastgate_diag::Result<()> {
     let mut connections = (0..server.record.shards.len())
@@ -138,10 +137,10 @@ pub(super) fn record(
 fn record_shard(
     mgmt: &mut crate::wire::Conn,
     row: &RunRow,
-    (connections, first_case): (u32, Option<u32>),
+    connections: u32,
 ) -> fastgate_diag::Result<()> {
     records::check_format(mgmt).map_err(|e| sql_error("read the broker's record format", &e))?;
-    crate::capacity::check(mgmt, connections, first_case)?;
+    crate::capacity::check(mgmt, connections)?;
     records::reserve_run(mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
 }
 

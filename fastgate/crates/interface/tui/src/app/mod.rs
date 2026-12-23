@@ -16,6 +16,8 @@ pub(crate) mod trail;
 use crate::clean;
 use crate::copy::Takes;
 use crate::cx::{Cx, Facts};
+use crate::model::aside::Left;
+use crate::model::temporary;
 use crate::model::totals::{Range, Scope};
 use crate::pages::Page;
 use crate::pages::said::Tip;
@@ -25,11 +27,12 @@ use crate::updates::UpgradeMove;
 use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
-pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, Work, is_move};
+pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, RunsOf, Work, is_move};
 use mode::{Mode, SettingPage};
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
 pub(crate) use shown::Shown;
+use std::collections::BTreeSet;
 use trail::{PageState, Place};
 
 /// Why the rows must be worked out again.
@@ -78,8 +81,8 @@ pub(crate) struct App {
     home: Option<String>,
     /// The last log asked for.
     tickets: u64,
-    /// The project whose runs the document was last asked to list.
-    pub(crate) runs_of: Option<String>,
+    /// Whose runs the document was last asked to list.
+    pub(crate) runs_of: RunsOf,
     /// The window of the list of runs last asked for, while the Runs page shows.
     pub(crate) runs_asked: Option<fastgate_status::RunsAsk>,
     /// End was pressed past the runs read: the bottom is asked for, and its last row is selected
@@ -91,6 +94,7 @@ pub(crate) struct App {
     pub(crate) agents: crate::cx::Agents,
     pub(crate) upgrade: crate::updates::Upgrade,
     pub(crate) export: crate::export::Export,
+    pub(crate) projects: crate::projects::Projects,
     /// How many choices of the person are being saved.
     pub(crate) saving: usize,
     /// When the last key, click or move of the mouse came, by the steady clock.
@@ -117,6 +121,7 @@ impl App {
                 range: Range::Week,
                 look: Default::default(),
                 narrowed: false,
+                temporary: false,
             },
             pages: Default::default(),
             trail: Vec::new(),
@@ -128,7 +133,7 @@ impl App {
             takes: start.takes,
             home: start.home,
             tickets: 0,
-            runs_of: None,
+            runs_of: RunsOf::default(),
             runs_asked: None,
             runs_end: false,
             offered: crate::cx::Offered::NotAsked,
@@ -136,6 +141,7 @@ impl App {
             agents: crate::cx::Agents::NotAsked,
             upgrade: crate::updates::Upgrade::NotAsked,
             export: crate::export::Export::NotStarted,
+            projects: crate::projects::Projects::default(),
             saving: 0,
             touched_ms: 0,
             back: None,
@@ -201,6 +207,7 @@ impl App {
             Msg::NotRestarted(why) => self.not_restarted(&why),
             Msg::CameBack(said) => self.come_back(&said),
             Msg::Export(step) => self.export_came(step),
+            Msg::Projects(answer) => effects = self.projects_came(answer),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
                 self.need = Need::Document;
@@ -269,14 +276,34 @@ impl App {
             return;
         }
         clean::document(&mut doc);
-        let mut facts = Facts::of(&doc, self.home.as_deref());
-        facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
-            facts,
+            facts: Facts::of(&doc, self.home.as_deref()),
             doc,
             came_ms: self.clock.steady_ms,
         });
         self.need = Need::Document;
+        self.leave_out();
+    }
+
+    /// Takes out of the document what the toggles hide now, and puts back what they hide no more.
+    /// A project that a person named or whose folder is in view is never hidden.
+    pub(crate) fn leave_out(&mut self) {
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        let (scope, here) = (&self.scope, &held.facts.here);
+        let named = |id: &&String| here.as_ref() == Some(id) || scope.project.as_ref() == Some(id);
+        let hidden = temporary(&held.doc).iter().filter(|id| !named(id));
+        let left = Left {
+            narrowed: scope.narrowed,
+            projects: match scope.temporary {
+                true => BTreeSet::new(),
+                false => hidden.cloned().collect(),
+            },
+        };
+        if held.facts.leave_out(&mut held.doc, left) && self.need == Need::Nothing {
+            self.need = Need::Person;
+        }
     }
 
     fn log(&mut self, ticket: u64, read: Result<Log, String>) {
@@ -326,6 +353,7 @@ impl App {
             offered: &self.offered,
             catalogue: &self.catalogue,
             agents: &self.agents,
+            projects: &self.projects,
             export: &self.export,
             upgrade: &self.upgrade,
             width,

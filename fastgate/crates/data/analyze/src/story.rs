@@ -9,8 +9,8 @@ mod failure;
 mod usual;
 
 pub use behind::{Behind, Holder, held_up_in};
-pub(crate) use end::alone_at_the_end;
 pub use end::{Before, End, Step};
+pub(crate) use end::{alone_at_the_end, from_first_to_last};
 pub use failure::Failure;
 pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;

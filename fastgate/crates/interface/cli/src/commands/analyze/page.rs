@@ -2,7 +2,7 @@
 //! write to the terminal, because names and messages come from test output and from other machines.
 
 use fastgate_analytics::local_time;
-use fastgate_analyze::Time;
+use fastgate_analyze::{Bytes, Part, Sum, Time};
 use fastgate_base::{format, plain};
 
 /// The longest cell of a table.
@@ -87,20 +87,32 @@ fn clip(cell: &str) -> String {
     }
 }
 
-/// What is known of a sum.
+/// What is known of a time, for a table that says beside it how much is not.
 pub(super) fn known(sum: &Time) -> String {
-    maybe(sum.total().map(|time| time.as_millis()), |ms| {
-        format::duration(u64::try_from(ms).unwrap_or(u64::MAX))
-    })
+    maybe(sum.total(), |time| format::duration(time.number()))
+}
+
+/// The same, or `unknown` when less than half of its parts are recorded.
+pub(super) fn mostly(sum: &Time) -> String {
+    maybe(sum.mostly(), |time| format::duration(time.number()))
 }
 
 /// A sum, with how many of its parts nobody measured.
 pub(super) fn time(sum: &Time) -> String {
-    let known = known(sum);
-    match sum.unknown() {
-        0 => known,
-        unknown if sum.total().is_some() => format!("{known} ({unknown} unknown)"),
-        _ => known,
+    told(sum, format::duration)
+}
+
+pub(super) fn written(sum: &Bytes) -> String {
+    told(sum, format::bytes)
+}
+
+fn told<T: Part>(sum: &Sum<T>, say: impl Fn(u64) -> String) -> String {
+    let (recorded, unknown) = (sum.recorded(), sum.unknown());
+    match sum.mostly().map(|sum| say(sum.number())) {
+        Some(known) if unknown == 0 => known,
+        Some(known) => format!("{known} ({unknown} unknown)"),
+        None if recorded == 0 => "unknown".to_owned(),
+        None => format!("unknown ({recorded} of {} recorded)", recorded + unknown),
     }
 }
 

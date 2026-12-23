@@ -1,5 +1,5 @@
 //! The agent skill that ships with fastgate names every config key in the committed schemas and
-//! every top-level command, so a key or a command added without its documentation fails here.
+//! every command, so a key or a command added without its documentation fails here.
 //! The check is by name only: it proves the skill's references mention each one as code, not that
 //! what they say is right.
 
@@ -21,7 +21,7 @@ fn the_skill_names_every_config_key_and_every_command() {
             missing.push(format!("config key `{key}`"));
         }
     }
-    for command in top_level_commands() {
+    for command in commands() {
         if !names_command(&text, &command) {
             missing.push(format!("command `fastgate {command}`"));
         }
@@ -55,6 +55,10 @@ fn a_name_counts_only_where_it_is_written_as_code() {
     }
     assert!(names_command("run `fastgate db status`.", "db"));
     assert!(!names_command("run `fastgate dbx`.", "db"));
+    assert!(!names_command(
+        "run `fastgate projects`.",
+        "projects remove"
+    ));
 }
 
 /// Whether `text` holds `fastgate <command>` with the command's whole name, so `db` does not count
@@ -109,8 +113,8 @@ fn collect_keys(node: &Value, keys: &mut BTreeSet<String>) {
     }
 }
 
-/// The program's own top-level commands, from its catalog.
-fn top_level_commands() -> BTreeSet<String> {
+/// The program's own commands and their subcommands, such as `projects remove`, from its catalog.
+fn commands() -> BTreeSet<String> {
     let (doc, _) = Sample::new().json(&["help"]);
     let commands = doc["catalog"]["commands"]
         .as_array()
@@ -118,12 +122,11 @@ fn top_level_commands() -> BTreeSet<String> {
     let commands: BTreeSet<String> = commands
         .iter()
         .filter_map(|c| c["path"].as_str())
-        .filter_map(|path| path.split(' ').next())
         .map(str::to_owned)
         .collect();
     assert!(
-        commands.contains("run"),
-        "the catalog lists `run`: {commands:?}"
+        commands.contains("run") && commands.contains("projects remove"),
+        "the catalog lists `run` and `projects remove`: {commands:?}"
     );
     commands
 }

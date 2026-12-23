@@ -1012,10 +1012,17 @@ fn the_list_of_one_project_holds_its_newest_commands_behind_newer_ones_of_others
     };
     let quiet = ids(Listing {
         project: Some("quiet"),
-        limit: 100,
+        ..Listing::all(100)
     });
     let newest_first: Vec<String> = (0..41).rev().map(|n| format!("quiet-{n}")).collect();
     assert_eq!(quiet, newest_first);
+    // A project left out takes no place, so the others' older commands come into the list.
+    let without = ["busy".to_owned(), "p".to_owned()];
+    let left = ids(Listing {
+        without: &without,
+        ..Listing::all(100)
+    });
+    assert_eq!(left, newest_first);
     let all = ids(Listing::all(100));
     assert_eq!(all.len(), 100);
     assert_eq!(all[0], "busy-160");

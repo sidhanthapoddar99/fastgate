@@ -132,6 +132,7 @@ impl Links {
                 self.keeping += u32::from(self.places.send(place).is_ok());
             }
             Effect::Export => self.run_export()?,
+            Effect::Projects(errand) => self.run_projects(errand)?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
                 thread("fastgate-tui-log", move || {

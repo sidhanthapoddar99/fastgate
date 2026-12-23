@@ -14,9 +14,12 @@ Added
 - **Each gate records its lint, typecheck and check units:** which ones an earlier pass answered, how long the others took and why they ran. `fastgate analyze run <ID>` lists them.
 - **Each run records how many uncommitted files it had,** so a clean checkout is no longer the same as "nobody looked", and `fastgate analyze` finds green commands that ran again in one.
 - **`fastgate analyze run <ID>` names the runs that a run waited behind,** those that had been granted threads while it was in line, of any project. It works for the runs that are kept already.
+- **Three more views of many runs:** `fastgate analyze time` splits the time by day, or with `--by` by project, target, command, worktree, starter, agent session or hour of the day, with the core time and the bytes written. `fastgate analyze machine` shows what the runs waited for, how many were at work at once, and how much of their memory their targets held. `fastgate analyze failures` lists each red cause once with its runs, and the targets that were red and green in one state. A sum with less than half of its parts recorded reads `unknown`, with how many are.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
 - **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
+- **The live view hides the projects in temporary folders,** such as those of trials and tests, from every list and sum, and says how many it hides. `P`, or a click on that number, shows them. A run that is active now is always shown.
+- **The live view's page Global lists the projects and removes the ones you choose.** Space or a click chooses one, `a` every temporary one, and `X` shows what a removal takes. Only a yes there removes it, with the same code as the command.
 - **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 - A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
 
@@ -41,8 +44,9 @@ Changed
   - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
   - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
   - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
+- Test cases with their own database copy wait far less for each other while the copies are made and dropped.
 - The end of a run with many database copies is faster, because all secrets are searched for at once.
-- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, beside one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
+- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, run together with one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
 
@@ -58,6 +62,7 @@ Fixed
 - **With Vitest 3, a test file that crashes or does not load is red.** Such a run ended with exit 3 and named no file, or left the file out of the failures. Vitest 4 and 5 were right already.
 - **`FG6038` names every file at once.** It named the first file that a run read and changed, so each new line in `rewrites` led to the next file. The one line it prints now holds all of them, and the files the run put back too.
 - **A queue's folder in RAM goes with its last run.** The empty folder stayed in `/tmp/.fastgate-<uid>` before.
+- On a full and busy PostgreSQL server, a case with its own copy is no longer refused with "too many connections" by a connection of fastgate's own.
 
 ## 0.7.0
 

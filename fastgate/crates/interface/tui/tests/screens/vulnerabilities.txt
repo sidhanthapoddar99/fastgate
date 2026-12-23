@@ -422,22 +422,22 @@
  │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            days                                          │
  │ Integrations     · │ │                   reason. Then it counts again.                        │ │ n          show or hide narrowed runs, those given       │
  │                    │ │ Lists             u reads them again from the internet, beside the     │ │            --filter or --case                            │
- │                    │ │                   view. fastgate does so by itself after a run when    │ │ Tab        Activity: the next tab, and Shift+Tab the one │
- │                    │ │                   they are old.                                        │ │            before, also v and V                          │
- │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ x          Improve: set the suggestion's status: in      │
- │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            progress, fixed, dropped, open again          │
- │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ d          Global: take the recommended option of the    │
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            row                                           │
- │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ D          Global: list every recommended option not     │
- │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            taken, and take them all                      │
- │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ u          Vulnerabilities: read the lists again from    │
- │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            the internet                                  │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ m          Activity: count runs, tests run, time or      │
- │                    │ │ ·         in a small chart: no run that day                            │ │            processor hours                               │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ b          Activity: colour the bars by who started      │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            them, by project or by result                 │
- │ fastgate slot-3    │                                                                            │ c          copy the command                              │
- │ ○ this project     │                                                                            │ i          copy the ID of the run, which `fastgate why   │
- ╰────────────────────╯                                                                            │            --run` takes                                  │
+ │                    │ │                   view. fastgate does so by itself after a run when    │ │ P          show or hide the projects in temporary        │
+ │                    │ │                   they are old.                                        │ │            folders                                       │
+ │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        Activity: the next tab, and Shift+Tab the one │
+ │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            before, also v and V                          │
+ │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ x          Improve: set the suggestion's status: in      │
+ │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            progress, fixed, dropped, open again          │
+ │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ d          Global: take the recommended option of the    │
+ │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            row                                           │
+ │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ D          Global: list every recommended option not     │
+ │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            taken, and take them all                      │
+ │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ Space      Global: choose the project of the row, or     │
+ │                    │ │ ·         in a small chart: no run that day                            │ │            leave it out again                            │
+ │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ a          Global: choose every temporary project, or    │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            none of them                                  │
+ │ fastgate slot-3    │                                                                            │ X          Global: show what removing the chosen         │
+ │ ○ this project     │                                                                            │            projects takes, and ask                       │
+ ╰────────────────────╯                                                                            │ u          Vulnerabilities: read the lists again from    │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

@@ -16,6 +16,7 @@ mod insights;
 mod local;
 mod roots;
 mod stored_parts;
+mod temporary;
 mod vulnerabilities;
 mod window;
 
@@ -23,7 +24,8 @@ pub use commands::Runs;
 
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, Disks, FORMAT, Listed,
-    NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Status, Vulnerabilities,
+    NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Status, TemporaryProjects,
+    Vulnerabilities,
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
@@ -106,6 +108,7 @@ pub struct Gatherer {
     cases_wanted: bool,
     insights: insights::Reader,
     vulnerabilities: vulnerabilities::Reader,
+    temporary: temporary::Reader,
     commands: commands::Reader,
     /// Whose newest commands the document lists, and how many: `[retention] listed-runs`.
     listed: Listed,
@@ -134,6 +137,7 @@ struct Live {
     disks: Part<Disks>,
     insights: Part<ProjectInsights>,
     vulnerabilities: Part<Vulnerabilities>,
+    temporary: Part<TemporaryProjects>,
 }
 
 /// Whether a run that held a lease is there no more.
@@ -171,6 +175,7 @@ impl Gatherer {
             cases: None,
             insights: insights::Reader::default(),
             vulnerabilities: vulnerabilities::Reader::default(),
+            temporary: temporary::Reader::default(),
             commands: commands::Reader::default(),
             activity: activity::Reader::default(),
             runs_window: window::Reader::default(),
@@ -194,6 +199,7 @@ impl Gatherer {
         self.cases = None;
         self.insights = insights::Reader::default();
         self.vulnerabilities = vulnerabilities::Reader::default();
+        self.temporary = temporary::Reader::default();
         self.commands = commands::Reader::default();
         self.activity.forget();
         self.disks = disks::Reader::default();
@@ -211,9 +217,11 @@ impl Gatherer {
         self.cases_wanted = wanted;
     }
 
-    /// Lists the newest commands of the project a view shows, so others' never push them out.
-    pub fn want_runs_of(&mut self, project: Option<String>) {
+    /// Lists the newest commands of the project a view shows, or of every project `without` those
+    /// it hides, so others' never push them out.
+    pub fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>) {
         self.listed.project = project;
+        self.listed.without = without;
     }
 
     /// Whether the kept commands are added up for the activity: a view asks while it shows it,
@@ -248,6 +256,7 @@ impl Gatherer {
         let insights = self.insights.get(&self.setup.home, config, now, at_ms);
         let set = self.slow.as_ref().map(|s| &s.vulnerabilities);
         let vulnerabilities = (self.vulnerabilities).get(&self.setup.home, set, now, at_ms);
+        let temporary = self.temporary.get(&self.setup.home, now, at_ms);
         let live = Live {
             machine,
             queue: look.queue,
@@ -256,6 +265,7 @@ impl Gatherer {
             disks,
             insights,
             vulnerabilities,
+            temporary,
         };
         let status = self.document(live, now, at_ms);
         self.remember(status)
@@ -286,6 +296,7 @@ impl Gatherer {
             },
             insights: Some(live.insights),
             vulnerabilities: Some(live.vulnerabilities),
+            temporary: Some(live.temporary),
             commands: Some(self.commands.part()),
             disks: Some(live.disks),
             activity: self.activity.part(),

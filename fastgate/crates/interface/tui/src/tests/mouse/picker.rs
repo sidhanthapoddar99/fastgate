@@ -3,6 +3,7 @@
 
 use super::{CLICK, chip, entry};
 use crate::app::mode::Mode;
+use crate::app::trail::Pick;
 use crate::shell::layout::Frame;
 use crate::testing::{Stage, story};
 use ratatui::crossterm::event::MouseEventKind;
@@ -33,7 +34,11 @@ fn row(s: &mut Stage, name: &str) -> ((u16, u16), Option<String>) {
         panic!("the list is open");
     };
     let project = picker.shown().into_iter().find(|r| r.name == name);
-    let project = project.expect("a listed project").project.clone();
+    let project = project.expect("a listed project").pick.clone();
+    let project = match project {
+        Pick::One(id) => Some(id),
+        _ => None,
+    };
     ((page.x + 6, y), project)
 }
 

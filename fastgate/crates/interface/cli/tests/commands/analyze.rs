@@ -3,6 +3,7 @@
 
 mod change;
 mod findings;
+mod many;
 mod reuse;
 
 use crate::common::{Sample, code, conforms, stderr, stdout, write};
@@ -213,7 +214,7 @@ fn a_store_and_its_export_give_the_same_answer() {
     let summary = same(&["--since", "1h"], "summary");
     assert_eq!(
         summary["cost"]["wall"],
-        json!({"ms": 240_000, "unknown": 0})
+        json!({"ms": 240_000, "recorded": 8, "unknown": 0})
     );
     assert_eq!(summary["targets"][0]["ran"], 7);
     assert_eq!(summary["targets"][0]["reused"], 1);

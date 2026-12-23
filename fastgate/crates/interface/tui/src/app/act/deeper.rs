@@ -56,6 +56,11 @@ impl App {
             Enter::CheckUpdates => self.check_updates(),
             Enter::InstallUpdate => self.install_update(),
             Enter::Export => self.start_export(),
+            Enter::ChooseTemporary => {
+                self.choose_temporary();
+                Vec::new()
+            }
+            Enter::RemoveProjects => self.preview_removal(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
                 vec![Effect::Work(Work::SaveTheme(self.theme.scheme))]

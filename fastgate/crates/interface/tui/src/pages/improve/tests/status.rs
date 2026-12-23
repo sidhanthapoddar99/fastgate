@@ -14,6 +14,7 @@ fn statuses(screen: &str) -> Vec<String> {
             "not addressed",
             "fixed",
             "dropped",
+            "gone",
             "—",
         ];
         let found = words.into_iter().find(|w| row.ends_with(w));
@@ -107,21 +108,19 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
 
 #[test]
 fn a_closed_suggestion_goes_after_the_open_ones() {
-    let mut doc = story();
-    for project in &mut stored(&mut doc).projects {
-        for t in &mut project.tracked {
-            if t.status == "not-started" {
-                t.status = "dropped".into();
+    for closed in ["dropped", "gone"] {
+        let mut doc = story();
+        for project in &mut stored(&mut doc).projects {
+            for t in &mut project.tracked {
+                if t.status == "not-started" {
+                    t.status = closed.into();
+                }
             }
         }
+        let shown = statuses(&at(&doc, "7", ROOMY));
+        assert_eq!(shown.last().map(String::as_str), Some(closed), "{shown:?}");
+        assert_eq!(shown.iter().filter(|s| *s == closed).count(), 1);
     }
-    let shown = statuses(&at(&doc, "7", ROOMY));
-    assert_eq!(
-        shown.last().map(String::as_str),
-        Some("dropped"),
-        "{shown:?}"
-    );
-    assert_eq!(shown.iter().filter(|s| *s == "dropped").count(), 1);
 }
 
 #[test]

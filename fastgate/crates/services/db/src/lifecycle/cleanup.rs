@@ -101,8 +101,16 @@ fn drop_locked(
         None
     };
     let timings = &mut cleaned.drop_timings;
+    // The first drop of a copy uses the one connection that its room keeps for the broker. A later
+    // one takes a place, because the connection of the first may still be open.
+    let spare = lease.has_room() && lease.take_spare(&rf.cases_dir);
     let connect = |shard, timings: &mut DropTimings| {
-        elapsed(&mut timings.management_connect_us, || management(rf, shard))
+        elapsed(&mut timings.management_connect_us, || match spare {
+            true => rf
+                .management_in_room(shard, &copy.name)
+                .map_err(|e| crate::server::sql_error("reach the test server", &e)),
+            false => management(rf, shard),
+        })
     };
     let mut mgmt = connect(lease.shard, timings)?;
     let started = Instant::now();
@@ -131,7 +139,7 @@ fn drop_locked(
     {
         connect_for_cleanup(rf, lease, &mut mgmt)?;
         drop(width);
-        drop(mgmt);
+        capacity::leave_room(mgmt)?;
         let before = before_drop(rf, &urls(rf, lease), bound, lease, hook, stop);
         cleaned.before_drop_ms = fastgate_base::time::millis(started.elapsed());
         before?;
@@ -139,26 +147,28 @@ fn drop_locked(
     } else {
         drop(width);
     }
-    drop_copy(rf, (&copy, &inside), mgmt, cleaned)
+    drop_copy(rf, (&copy, lease.room(), &inside), mgmt, cleaned)
 }
 
 fn drop_copy(
     rf: &RunFile,
-    (copy, inside): (&copy::Copy, &crate::wire::Target),
+    (copy, room, inside): (&copy::Copy, Option<&str>, &crate::wire::Target),
     mut mgmt: Conn,
     cleaned: &mut Cleaned,
 ) -> fastgate_diag::Result<()> {
     let timings = &mut cleaned.drop_timings;
     let dropping = Instant::now();
     let disposable = || crate::server::dedicated(&rf.server_dir());
-    let dropped = copy::drop_timed(&mut mgmt, copy, (Some(inside), &disposable), timings);
+    let on: (_, &dyn Fn() -> bool) = (Some(inside), &disposable);
+    let dropped = copy::drop_timed(&mut mgmt, copy, on, timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
     dropped?;
+    let returns = capacity::before_return(rf, mgmt, room)?;
     elapsed(&mut timings.lease_remove_us, || {
         retire_lease(rf, &copy.name)
     })?;
-    capacity::give_back(rf, &mut mgmt)
+    capacity::give_back(rf, returns)
 }
 
 pub(super) fn before_drop(

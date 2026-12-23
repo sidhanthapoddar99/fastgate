@@ -256,12 +256,24 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
 
 /// How often a target was green in one state, and its red runs.
 #[derive(Default)]
-struct Both<'a> {
-    green: usize,
-    red: Vec<&'a Command>,
+pub(crate) struct Both<'a> {
+    pub(crate) green: usize,
+    pub(crate) red: Vec<&'a Command>,
 }
 
-fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
+/// A target, by its kind and its name, with each state in which it was red and green.
+pub(crate) type InBoth<'a> = ((&'a str, &'a str), Vec<Both<'a>>);
+
+/// Each target of these runs that was red and green in one state, and how many of the runs do not
+/// say in what state they ran.
+pub(crate) fn both_ways<'a>(runs: &[&'a Command]) -> (Vec<InBoth<'a>>, usize) {
+    let known = stated(runs);
+    let targets = both(&known).into_iter();
+    let targets = targets.map(|(about, states)| ((about.kind, about.target), states));
+    (targets.collect(), runs.len() - known.len())
+}
+
+fn both<'a>(known: &[Stated<'a>]) -> BTreeMap<About<'a>, Vec<Both<'a>>> {
     let mut states: HashMap<_, Both<'a>> = HashMap::new();
     // How often a run found a change, after which it is another state whatever the rest says.
     let mut changes: HashMap<_, usize> = HashMap::new();
@@ -278,13 +290,18 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
             }
         }
     }
-    let mut targets: BTreeMap<About<'a>, Vec<&'a Command>> = BTreeMap::new();
+    let mut targets: BTreeMap<About<'a>, Vec<Both<'a>>> = BTreeMap::new();
     for (((about, _), _), both) in states {
         if both.green > 0 && !both.red.is_empty() {
-            targets.entry(about).or_default().extend(both.red);
+            targets.entry(about).or_default().push(both);
         }
     }
-    let found = |(about, mut red): (About<'a>, Vec<&'a Command>)| {
+    targets
+}
+
+fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
+    let found = |(about, states): (About<'a>, Vec<Both<'a>>)| {
+        let mut red: Vec<&Command> = states.into_iter().flat_map(|both| both.red).collect();
         red.sort_by_key(|run| run.started_ms);
         let ends = red.iter().filter_map(|run| at_the_end(run, about));
         let claims: Vec<Claim<'a>> = ends.collect();
@@ -305,11 +322,14 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
             claims,
         })
     };
-    targets.into_iter().filter_map(found).collect()
+    both(known).into_iter().filter_map(found).collect()
 }
 
-/// The case that was red in the most of these runs.
-fn most_red(target: &str, red: &[&Command]) -> String {
+/// How many cases of the target were red in these runs, and the one that was in the most of them.
+pub(crate) fn red_cases<'a>(
+    target: &str,
+    red: &[&'a Command],
+) -> (usize, Option<(&'a str, usize)>) {
     let mut cases: BTreeMap<&str, usize> = BTreeMap::new();
     for run in red {
         let failed = run.failures.iter().filter(|f| f.cause.target == target);
@@ -318,11 +338,18 @@ fn most_red(target: &str, red: &[&Command]) -> String {
             *cases.entry(case).or_default() += 1;
         }
     }
-    let differ = count(cases.len(), "case");
+    let differ = cases.len();
     // Of several the first by name.
-    match cases.into_iter().rev().max_by_key(|(_, runs)| *runs) {
+    let most = cases.into_iter().rev().max_by_key(|(_, runs)| *runs);
+    (differ, most)
+}
+
+fn most_red(target: &str, red: &[&Command]) -> String {
+    let (cases, most) = red_cases(target, red);
+    match most {
         Some((case, runs)) => format!(
-            "{differ} failed in them, the most often {case}, {}",
+            "{} failed in them, the most often {case}, {}",
+            count(cases, "case"),
             count(runs, "time")
         ),
         None => "the records name no case".to_owned(),
