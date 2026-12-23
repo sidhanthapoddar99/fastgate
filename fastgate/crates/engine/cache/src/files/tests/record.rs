@@ -21,7 +21,8 @@ fn moment() -> (i64, i64) {
 
 fn record(fixture: &Fixture, wanted: &Wanted) -> Counted {
     let since = moment();
-    let counted = ignored(fixture, wanted).record(|_| false);
+    let listed = ["package.json", "web/package.json", "pyproject.toml"].map(Path::new);
+    let counted = ignored(fixture, wanted).record(|_| false, listed.into_iter());
     counted.trace(&recheck(fixture), since).expect("a record")
 }
 
@@ -274,6 +275,70 @@ fn the_first_package_of_an_environment_is_told() {
         fixture.write(&path, &text);
     }
     assert_eq!(moved(&fixture, &counted), Some(format!("{site}/")));
+}
+
+/// A checkout can pass before anything is installed there, or with an empty folder.
+#[test]
+fn a_package_folder_that_comes_later_is_told() {
+    super::later();
+    let bun = INSTALLS[1].2;
+    for (home, empty) in [
+        ("node_modules", false),
+        ("node_modules", true),
+        ("web/node_modules", false),
+        ("web/node_modules", true),
+        (".venv", false),
+    ] {
+        let fixture = ignoring("node_modules\n.venv\n");
+        fixture.write("web/package.json", "{}");
+        if empty {
+            fs::create_dir_all(fixture.root.join(home)).expect("a folder");
+        }
+        let counted = record(&fixture, &all());
+        assert_eq!(moved(&fixture, &counted), None, "{home}");
+        if home == ".venv" {
+            fixture.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+        }
+        for (path, text) in bun("one", "1.0") {
+            fixture.write(&path.replace("node_modules", home), &text);
+        }
+        let told = moved(&fixture, &counted);
+        assert_eq!(told, Some(format!("{home}/")), "empty: {empty}");
+        let counted = record(&fixture, &all());
+        assert_eq!(moved(&fixture, &counted), None, "{home}");
+    }
+}
+
+/// The key reads code that a tool generated beside the packages, and Bun's own folder. It reads
+/// nothing that a tool keeps there for itself.
+#[test]
+fn a_hidden_folder_beside_the_packages_is_told_where_the_key_reads_it() {
+    super::later();
+    let client = "node_modules/.pnpm/@prisma+client@6.0.0/node_modules";
+    for (new, told) in [
+        ("node_modules/.prisma/client/index.js", "node_modules/"),
+        ("node_modules/.bun/one@1.0/package.json", "node_modules/"),
+        (&format!("{client}/.prisma/client/index.js"), client),
+        ("node_modules/.cache/one", ""),
+        ("node_modules/.vite-temp/one", ""),
+        ("node_modules/.modules.yaml", ""),
+    ] {
+        let fixture = ignoring("node_modules\n");
+        fixture.write("node_modules/one/package.json", r#"{"version":"1.0"}"#);
+        fixture.write(&format!("{client}/@prisma/client/package.json"), "{}");
+        let before = ignored(&fixture, &all());
+        let counted = record(&fixture, &all());
+        fixture.write(new, "new");
+        let after = ignored(&fixture, &all());
+        let same = (before.installed(), before.files()) == (after.installed(), after.files());
+        assert_eq!(same, told.is_empty(), "{new}: the key");
+        let moved = moved(&fixture, &counted).unwrap_or_default();
+        assert_eq!(
+            moved.trim_end_matches('/'),
+            told.trim_end_matches('/'),
+            "{new}"
+        );
+    }
 }
 
 /// The files of a folder that became a link are other files, whatever they hold. A link that the

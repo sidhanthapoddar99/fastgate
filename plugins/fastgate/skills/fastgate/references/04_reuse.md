@@ -171,7 +171,7 @@ One file does not count: the file that this command's own output goes to, as in 
 
 Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` would hide it. To skip output inside only one application, put `/logs/` in that application’s `.fastignore`. A `!` rule can restore a required input if its parents are open. See `02_config.md` § Paths every boundary leaves out. Name inputs a single target requires in its `reads`, with the folder: `logs/**` takes the folder back for that target, and `**` does not.
 
-**Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
+**Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly. A Python package of the checkout that is installed as editable counts by the files in the folder that the install leads to, for each target whose boundary holds a `pyproject.toml` that names the package, and so on through the `pyproject.toml` of that package. Where no such file names it, add its boundary to `uses`.
 
 **Programs and settings.**
 
@@ -461,6 +461,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`;
 - a file in Cargo's `target/` that is no program, such as a type file that a generator writes there. Let the generator write it elsewhere;
 - an installed package that a person edited by hand in `node_modules` or in a Python environment;
+- an installed package that its installer wrote again with other content at the same version, when no record tells: after `bun install --force`, and for a Python package whose `RECORD` holds no hashes;
 - a file in an ignored folder above 5,000 files or 256 MiB, when a tool changes the file and keeps its size and time;
 - a change in an ignored folder that the tests write into, when it was made and undone during one run.
 

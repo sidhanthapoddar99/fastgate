@@ -29,6 +29,11 @@ impl Compiled {
         self.targets.iter().map(|(name, all)| (name.as_str(), all))
     }
 
+    /// What the builds of `target` read.
+    pub fn of(mut self, target: &str) -> impl Iterator<Item = String> {
+        self.targets.remove(target).into_iter().flatten()
+    }
+
     /// The first of `changed` that a build of `target` read.
     pub fn first<'a>(&self, target: &str, changed: &'a [String]) -> Option<&'a str> {
         let read = self.targets.get(target)?;

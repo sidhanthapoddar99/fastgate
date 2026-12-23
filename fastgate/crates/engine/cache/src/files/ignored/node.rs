@@ -8,6 +8,7 @@ use super::walk::Walk;
 use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::{refused, refused_outside};
+use crate::outputs::cache_name;
 use fastgate_base::fs::file::without_mark;
 use std::collections::BTreeSet;
 
@@ -78,17 +79,39 @@ pub(super) fn installed(
         }
     }
     let dots = names(look, path)?.into_iter().map(|entry| entry.name);
-    let dots = dots.filter(|name| name.starts_with('.') && !KEPT.contains(&name.as_str()));
-    let mut generated: Vec<String> = dots.map(|name| format!("{path}/{name}")).collect();
-    // pnpm keeps each package, with what is generated beside it, in a folder of its own.
-    for package in names(look, &format!("{path}/.pnpm"))? {
-        if package.name.starts_with("@prisma+client@") {
-            let home = format!("{path}/.pnpm/{}/node_modules", package.name);
-            generated.push(format!("{home}/{GENERATED}"));
+    let dots = dots.filter(|name| generated(look, path, name));
+    let mut found: Vec<String> = dots.map(|name| format!("{path}/{name}")).collect();
+    let clients = clients(look, path)?.into_iter();
+    let clients = clients.filter(|home| generated(look, home, GENERATED));
+    found.extend(clients.map(|home| format!("{home}/{GENERATED}")));
+    Ok(found)
+}
+
+/// Whether `name` in the `node_modules` at `path` is a folder of generated code.
+fn generated(look: &Look, path: &str, name: &str) -> bool {
+    let folder = || look.root.join(path).join(name).is_dir();
+    name.starts_with('.') && !KEPT.contains(&name) && folder()
+}
+
+/// pnpm keeps each package, with what is generated beside it, in a folder of its own.
+pub(super) fn clients(look: &Look, path: &str) -> Result<Vec<String>, Stop> {
+    let packages = names(look, &format!("{path}/.pnpm"))?.into_iter();
+    let clients = packages.filter(|package| package.name.starts_with("@prisma+client@"));
+    let homes = clients.map(|package| format!("{path}/.pnpm/{}/node_modules", package.name));
+    Ok(homes.collect())
+}
+
+/// Whether the key can tell that `name` is in `folder`, one of packages of either language or one
+/// above it. A new file of [`MARKERS`] says of the same packages the same.
+pub(super) fn counts(look: &Look, folder: &str, name: &str) -> bool {
+    let shown = !name.starts_with('.') && name != "__pycache__";
+    shown
+        || match folder.rsplit('/').next() {
+            Some("site-packages") => name != "__pycache__",
+            Some("node_modules") if [".bun", ".pnpm"].contains(&name) => true,
+            Some("node_modules") => !cache_name(name) && generated(look, folder, name),
+            _ => false,
         }
-    }
-    generated.retain(|path| look.root.join(path).is_dir());
-    Ok(generated)
 }
 
 /// Node looks for a package in every folder above the checkout too, where the main checkout of a

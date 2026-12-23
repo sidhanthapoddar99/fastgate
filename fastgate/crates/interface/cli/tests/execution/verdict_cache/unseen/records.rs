@@ -303,6 +303,57 @@ fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
     }
 }
 
+/// A package that is used where it lies is an input of each target whose manifest names it, with
+/// those that it names itself. Another one in the same environment is not.
+#[test]
+fn a_package_used_where_it_lies_counts_for_who_names_it() {
+    let config = LANE.replace("'data/**'", "'data/**', 'api/**'");
+    let project = Project::command(&config);
+    project.write(".gitignore", "/.venv/\n");
+    project.write("note", "echo run >> 'GIT/ran'\n");
+    project.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+    let manifest = |name: &str, needs: &str| {
+        format!("[project]\nname = \"{name}\"\ndependencies = [{needs}]\n")
+    };
+    project.write("api/pyproject.toml", &manifest("api", "\"My_Shared>=1\""));
+    let root = project.root().canonicalize().expect("a folder");
+    for (name, needs) in [
+        ("my_shared", "\"core\""),
+        ("core", ""),
+        ("other", "\"core\""),
+    ] {
+        let folder = format!("libs/{name}");
+        project.write(&format!("{folder}/pyproject.toml"), &manifest(name, needs));
+        project.write(&format!("{folder}/src/{name}.py"), "ONE = 1\n");
+        let site = ".venv/lib/python3.13/site-packages";
+        let at = root.join(&folder).display().to_string();
+        let url = format!(r#"{{"url":"file://{at}","dir_info":{{"editable":true}}}}"#);
+        let info = format!("{site}/{name}-1.0.dist-info");
+        project.write(&format!("{info}/direct_url.json"), &url);
+        project.write(&format!("{info}/RECORD"), &format!("_{name}.pth,,\n"));
+        project.write(&format!("{site}/_{name}.pth"), &format!("{at}/src\n"));
+    }
+    commit(project.root(), "a workspace");
+    project.fresh_once("the first run");
+    project.write("libs/my_shared/src/my_shared.py", "ONE = 2\n");
+    project.fresh_once("a plain run sees the package that the manifest names");
+    for (path, runs) in [
+        ("libs/my_shared/src/my_shared.py", 1),
+        ("libs/core/src/new.py", 1),
+        ("libs/other/src/other.py", 0),
+        ("libs/core/README.md", 0),
+    ] {
+        project.write(path, "ONE = 3\n");
+        let before = project.ran();
+        let (report, exit) = changed(&project);
+        assert_eq!(
+            (exit, project.ran()),
+            (0, before + runs),
+            "{path}: {report}"
+        );
+    }
+}
+
 /// `cache prune` may drop what a checkout noted, but not silently what its passes count.
 #[cfg(target_os = "linux")]
 #[test]

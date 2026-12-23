@@ -3,9 +3,9 @@
 
 use super::output::{Read, one};
 use super::packages::{self, Packages};
-use super::python;
 use super::walk::Chain;
 use super::{Digests, Ignored};
+use super::{node, python};
 use crate::files::scan::look;
 use crate::files::seen::{Look, Seen};
 use crate::files::stamp::{Stamp, Time, sealed};
@@ -13,6 +13,7 @@ use fastgate_base::fs::file::{self, QUIET};
 use fastgate_base::hex;
 use fastgate_workspace::config::FastIgnore;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::path::{Component, Path};
@@ -87,13 +88,16 @@ pub struct Recheck {
     look: Look,
     /// Whether to read a file that was written since. Unread, it counts as changed.
     reads: bool,
+    /// Whether each folder looked at so far is a link.
+    links: RefCell<BTreeMap<String, bool>>,
 }
 
 impl Recheck {
     /// Below `top`, the checkout's top. `rules` are those of its `.fastignore`.
     pub fn new(top: &Path, rules: &FastIgnore, reads: bool) -> Self {
         let look = look(top, rules, Instant::now() + LIMIT);
-        Self { look, reads }
+        let links = RefCell::default();
+        Self { look, reads, links }
     }
 
     /// The rows that the key can hold for the file at `path`, of which `seen` says what is there:
@@ -161,7 +165,7 @@ impl Recheck {
     }
 
     /// The row of a file that an installer wrote, by its bytes, or of a folder of packages, by the
-    /// names in it. What tools hide there for themselves is no package.
+    /// names in it that the key can tell.
     fn installed(&self, path: &str) -> Option<Row> {
         if !path.ends_with('/') {
             let mut found = Packages::default();
@@ -171,9 +175,9 @@ impl Recheck {
         }
         let stamp = self.behind(path)?;
         let names = packages::names(&self.look, path).ok()?;
-        let names = names.iter().map(|entry| entry.name.as_bytes());
-        let shown = names.filter(|name| !name.starts_with(b".") && name != b"__pycache__");
-        let names: Vec<&[u8]> = shown.collect();
+        let names = names.iter().map(|entry| entry.name.as_str());
+        let names = names.filter(|name| node::counts(&self.look, path.trim_end_matches('/'), name));
+        let names: Vec<&[u8]> = names.map(str::as_bytes).collect();
         Some(Row::new(&sealed(&names), Some(&packages::revision(&stamp))))
     }
 
@@ -220,8 +224,10 @@ impl Recheck {
     }
 
     fn link(&self, folder: &str) -> bool {
-        let meta = self.look.root.join(folder).symlink_metadata();
-        meta.is_ok_and(|meta| file::is_link(&meta))
+        let meta = || self.look.root.join(folder).symlink_metadata();
+        let mut links = self.links.borrow_mut();
+        let link = links.entry(folder.to_owned());
+        *link.or_insert_with(|| meta().is_ok_and(|meta| file::is_link(&meta)))
     }
 }
 
@@ -308,10 +314,13 @@ impl Counted {
     /// of packages, and which folders above the recorded paths are links. `None` when a package
     /// came or went at or after `since`, the time before the look that the pass counts by.
     pub fn trace(mut self, look: &Recheck, since: (i64, i64)) -> Option<Self> {
-        // An environment that holds no package yet has no row that says so.
+        // A folder that holds no package yet has no row that says so.
         let homes = self.installed.keys();
-        let homes = homes.filter_map(|path| path.strip_suffix(python::CONFIG)?.strip_suffix('/'));
-        let sites = homes.map(|home| python::environment_sites(&look.look, home));
+        let homes = homes.filter_map(|path| path.strip_suffix('/'));
+        let sites = homes.map(|home| match home.ends_with("node_modules") {
+            true => node::clients(&look.look, home),
+            false => python::environment_sites(&look.look, home),
+        });
         for site in sites.collect::<Result<Vec<_>, _>>().ok()?.concat() {
             let site = site + "/";
             if look.behind(&site).is_some() {
@@ -321,8 +330,10 @@ impl Counted {
         let quiet = (since.0.saturating_sub_unsigned(QUIET.as_secs()), since.1);
         for (path, row) in self.files.iter_mut().chain(&mut self.installed) {
             if path.ends_with('/') && row.0.is_empty() {
-                let still = look.behind(path)?.newest() < since;
-                *row = look.installed(path).filter(|_| still)?;
+                let Some(there) = look.behind(path) else {
+                    continue;
+                };
+                *row = look.installed(path).filter(|_| there.newest() < since)?;
             }
             look.vouch(path, row, quiet);
         }
@@ -348,8 +359,12 @@ impl Counted {
 
 impl Ignored {
     /// The key's own list, less what Git `lists`. What an installer left above the checkout is not
-    /// in it.
-    pub(crate) fn record(&self, lists: impl Fn(&Path) -> bool) -> Counted {
+    /// in it. `listed` are the names of all that Git lists.
+    pub(crate) fn record<'p>(
+        &self,
+        lists: impl Fn(&Path) -> bool,
+        listed: impl Iterator<Item = &'p Path>,
+    ) -> Counted {
         let own = |path: &str| {
             let path = Path::new(path);
             let mut parts = path.components();
@@ -372,8 +387,18 @@ impl Ignored {
                 packages.any(|folder| Path::new(home).starts_with(folder))
             })
         });
-        let homes: BTreeSet<String> = homes.map(|home| format!("{home}/")).collect();
-        installed.extend(homes.into_iter().map(|home| (home, Row::default())));
+        let mut homes: BTreeSet<String> = homes.map(str::to_owned).collect();
+        homes.extend(self.packages.iter().filter(|folder| own(folder)).cloned());
+        // An installer can still make its folder beside each manifest.
+        homes.extend(listed.filter_map(|path| {
+            let home = match path.file_name()?.to_str()? {
+                "package.json" if self.homes.0 => "node_modules",
+                "pyproject.toml" if self.homes.1 => ".venv",
+                _ => return None,
+            };
+            fastgate_base::path::slashes(&path.with_file_name(home))
+        }));
+        installed.extend(homes.into_iter().map(|home| (home + "/", Row::default())));
         Counted {
             files,
             installed,

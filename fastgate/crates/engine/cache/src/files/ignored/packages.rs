@@ -8,7 +8,7 @@ use crate::files::stamp::{Stamp, refused, sealed, unreadable};
 use fastgate_base::forbidden;
 use fastgate_base::fs::{file::is_absent, regular};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const LARGEST: usize = 256 << 20;
@@ -17,6 +17,10 @@ const LARGEST: usize = 256 << 20;
 pub(super) struct Packages {
     pub(super) content: Digests,
     pub(super) revisions: Digests,
+    /// The Python packages that are used where they lie in the checkout, by name and folder.
+    pub(super) members: Vec<(String, PathBuf)>,
+    /// The folders of the checkout that an environment looks for modules in.
+    pub(super) led: Vec<PathBuf>,
 }
 
 impl Packages {
@@ -111,7 +115,7 @@ fn on_disk(full: &Path, path: &str, until: Instant) -> Result<Vec<Name>, Stop> {
     Ok(names)
 }
 
-fn read(look: &Look, path: &str) -> Result<Record, Stop> {
+pub(super) fn read(look: &Look, path: &str) -> Result<Record, Stop> {
     if Instant::now() >= look.until {
         return Err(Stop::Late);
     }

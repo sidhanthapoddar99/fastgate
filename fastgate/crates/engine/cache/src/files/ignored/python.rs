@@ -2,10 +2,10 @@
 //! edits in place keeps the key, as one in `node_modules` does. Code that lies outside both the
 //! environment and the checkout has no sign at all, so it means a fresh run.
 
-use super::packages::{Packages, names};
-use crate::files::Stop;
+use super::packages::{Packages, names, read};
 use crate::files::seen::Look;
 use crate::files::stamp::{Stamp, refused, refused_outside, unreadable};
+use crate::files::{Files, Stop};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -173,7 +173,8 @@ fn package(
         let text = |bytes: &[u8]| Ok((portable(look, bytes).into_bytes(), bytes.to_vec()));
         let bytes = found.file(look, path.clone(), text)?.unwrap_or_default();
         let led = led_to(&String::from_utf8_lossy(&bytes), Path::new(site));
-        return stays(look, home, &path, led);
+        found.led.extend(stays(look, home, &path, led)?);
+        return Ok(());
     }
     if name.ends_with(".egg-info") {
         return Err(refused(&path, "does not list the files of its package"));
@@ -192,7 +193,52 @@ fn package(
     let origin = found.file(look, format!("{path}/direct_url.json"), |bytes| {
         Ok((portable(look, bytes).into_bytes(), edited(bytes)))
     })?;
-    stays(look, home, &path, origin.flatten())
+    let package = plain_name(name.split('-').next().unwrap_or(name));
+    let folders = stays(look, home, &path, origin.flatten())?;
+    // The checkout's top holds more than one package.
+    let folders = folders.into_iter().filter(|at| at.parent().is_some());
+    let members = folders.map(|at| (package.clone(), at));
+    found.members.extend(members);
+    Ok(())
+}
+
+/// Where a manifest leads that names a package used where it lies: to its modules, as a link would
+/// beside the manifest and in the modules the manifest is for. The packages of a workspace share an
+/// environment, so being there does not say who uses one.
+pub(super) fn named(
+    look: &Look,
+    files: &Files,
+    Packages { members, led, .. }: &Packages,
+) -> Result<Vec<(PathBuf, PathBuf)>, Stop> {
+    let ends = members.iter().flat_map(|(name, folder)| {
+        let own = led.iter().filter(move |led| led.starts_with(folder));
+        let whole = own.clone().next().is_none().then_some(folder);
+        own.chain(whole).map(move |to| (name, folder, to))
+    });
+    let mut links = Vec::new();
+    let manifests = files.paths().filter(|at| at.ends_with("pyproject.toml"));
+    for manifest in manifests.filter(|_| !members.is_empty()) {
+        let Some((bytes, _)) = read(look, &manifest.to_string_lossy())? else {
+            continue;
+        };
+        let text = plain_name(&String::from_utf8_lossy(&bytes));
+        let words = text.split(|c: char| !c.is_alphanumeric() && c != '-');
+        let words: BTreeSet<&str> = words.collect();
+        let beside = manifest.with_file_name("");
+        let own = ends.clone().filter(|(_, folder, _)| beside == **folder);
+        let from: Vec<_> = own.map(|(_, _, to)| to).chain([&beside]).collect();
+        for (name, folder, to) in ends.clone() {
+            if words.contains(name.as_str()) && !manifest.starts_with(folder) {
+                links.extend(from.iter().map(|at| (at.join(name).join(to), to.clone())));
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// A package's name as every spelling of it reads.
+fn plain_name(name: &str) -> String {
+    name.to_lowercase().replace(['_', '.'], "-")
 }
 
 /// Files that lead Python to a package outside the environment. They hold the checkout's path.
@@ -240,20 +286,23 @@ fn unquoted(path: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// An error when one of the folders `led` lies outside the checkout and the environment `home`.
+/// Those of the folders `led` that lie in the checkout, by path from its top. An error when one
+/// lies outside it and the environment `home`.
 fn stays(
     look: &Look,
     home: &Path,
     path: &str,
     led: impl IntoIterator<Item = PathBuf>,
-) -> Result<(), Stop> {
+) -> Result<Vec<PathBuf>, Stop> {
     let real = |path: &Path| fastgate_base::path::canonical(path).unwrap_or(path.to_owned());
     let home = real(&look.root.join(home));
-    let mut led = led.into_iter().map(|folder| real(&folder));
-    match led.find(|folder| !folder.starts_with(&look.root) && !folder.starts_with(&home)) {
-        None => Ok(()),
-        Some(folder) => Err(refused_outside(path, "leads to", &folder)),
-    }
+    let led = led.into_iter().map(|folder| real(&folder));
+    let led = led.filter(|folder| !folder.starts_with(&home));
+    let own = led.map(|folder| match folder.strip_prefix(&look.root) {
+        Ok(own) => Ok(own.to_owned()),
+        Err(_) => Err(refused_outside(path, "leads to", &folder)),
+    });
+    own.collect()
 }
 
 /// The lines of a `RECORD`, without the hash of each file whose bytes hold the checkout's path or

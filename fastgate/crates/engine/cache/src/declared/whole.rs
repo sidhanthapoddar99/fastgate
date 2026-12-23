@@ -245,7 +245,8 @@ impl Whole {
     /// Everything a pass counts that Git does not list, with `ignored` for its ignored files, and
     /// which listed files count that the config does not name. Git's changes lead to none of it.
     pub fn unlisted(&self, ignored: &Ignored) -> Counted {
-        let mut counted = ignored.record(|path| self.kept.files.lists(path));
+        let files = &self.kept.files;
+        let mut counted = ignored.record(|path| files.lists(path), files.paths());
         let folders = self.linked_folders().iter().chain(self.hidden_ends());
         counted.destinations = folders
             .filter_map(|folder| fastgate_base::path::slashes(folder))

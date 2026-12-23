@@ -141,11 +141,17 @@ impl Run<'_> {
         since: (i64, i64),
         pass: Option<Baseline>,
     ) -> Record {
-        let mut counted = self.counts(at, artifacts, since);
-        if let Some(known) = self.store.counted(&self.loaded.root, target) {
+        let known = self.store.counted(&self.loaded.root, target);
+        let scoped = self.scoped.contains_key(target);
+        // Nor does this checkout know the rest where only parts passed. Another one can have built it.
+        let whole = known.as_ref().and_then(|known| known.counted.as_ref());
+        let rest = self.store.compiled().of(target);
+        let rest = rest.filter(|path| scoped && !whole.is_some_and(|whole| whole.holds(path)));
+        let mut counted = self.counts(at, artifacts, rest, since);
+        if let Some(known) = known {
             opened.extend(known.opened);
             // A pass of one part says nothing of what the rest of the target counts.
-            if self.scoped.contains_key(target) {
+            if scoped {
                 let both = counted.zip(known.counted);
                 counted = both.and_then(|(own, whole)| own.beside(whole));
             }
@@ -156,19 +162,27 @@ impl Run<'_> {
         Record::new(pass, counted, opened)
     }
 
-    /// What a pass counts that Git does not list: all that its key counts at the look `at`, and
-    /// each of its `artifacts`. `None` when a file with a stamp of its own changed at or after
-    /// `since`, or could not be read.
+    /// What a pass counts that Git does not list: all that its key counts at the look `at`, each of
+    /// its `artifacts`, and `rest`, by path from the checkout's top. `None` when a file with a stamp
+    /// of its own changed at or after `since`, or could not be read.
     fn counts(
         &self,
         at: &Snapshot,
         artifacts: &[InputStamp],
+        rest: impl Iterator<Item = String>,
         since: (i64, i64),
     ) -> Option<Counted> {
         let look = self.recheck(true);
         let whole = at.inputs().whole();
         let mut counted = whole.unlisted(at.ignored()?);
-        for path in self.stamped(at.inputs().stamps().iter().chain(artifacts))? {
+        let stamps = at.inputs().stamps().iter().chain(artifacts);
+        let stamps = stamps.map(|stamp| (stamp.key().0.to_owned(), stamp.key().1));
+        let rest = rest.map(|path| self.place.repo.top.join(path));
+        let rest = rest.map(|path| match path.is_dir() {
+            true => (path, InputKind::CompiledDir),
+            false => (path, InputKind::CompiledBytes),
+        });
+        for path in self.stamped(stamps.chain(rest))? {
             let own = Path::new(&path);
             let known = at.files.lists(own) || whole.answers_for(&at.files.root().join(own));
             if !known && !counted.add(&look, path, since) {
@@ -178,17 +192,17 @@ impl Run<'_> {
         counted.trace(&look, since)
     }
 
-    /// The files in the checkout that have a stamp in `stamps`, by path from its top, those of a
+    /// The files in the checkout that have a stamp of these, by path from its top, those of a
     /// watched folder one by one.
-    fn stamped<'a>(
+    fn stamped(
         &self,
-        stamps: impl Iterator<Item = &'a InputStamp>,
+        stamps: impl Iterator<Item = (PathBuf, InputKind)>,
     ) -> Option<BTreeSet<String>> {
         let canonical = |path: &Path| fastgate_base::path::canonical(path).ok();
         let (root, top) = (&self.loaded.root, &self.place.repo.top);
         let (real_root, real_top) = (canonical(root)?, canonical(top)?);
         let mut paths = BTreeSet::new();
-        for (path, kind) in stamps.map(InputStamp::key) {
+        for (path, kind) in stamps {
             let full = real_root.join(path);
             let own = full.strip_prefix(&real_top).or(full.strip_prefix(top));
             let Ok(own) = own else { continue };
