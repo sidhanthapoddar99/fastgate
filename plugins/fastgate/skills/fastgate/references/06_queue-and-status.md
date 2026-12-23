@@ -12,7 +12,7 @@ The queue shares CPU across runs. Once a run has started and the machine has a f
 
 A suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
 
-A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. A command that already runs keeps the threads it started with, because it read its count when it started.
+A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
 
 | Command | Shows |
 |---|---|

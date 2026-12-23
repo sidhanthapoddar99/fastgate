@@ -15,8 +15,9 @@ struct Machine {
     sample: Sample,
     /// The files the targets write and wait for, outside the checkout.
     signs: tempfile::TempDir,
-    /// The memory of a first run and of each of its threads, where a test sets them.
-    memory: &'static [(&'static str, &'static str)],
+    /// The memory of a first run and of each of its threads, and the cores that its looks find busy,
+    /// where a test sets them.
+    env: Vec<(&'static str, &'static str)>,
 }
 
 impl Machine {
@@ -30,7 +31,7 @@ impl Machine {
         Self {
             sample,
             signs,
-            memory: &[],
+            env: Vec::new(),
         }
     }
 
@@ -58,8 +59,8 @@ impl Machine {
     }
 
     /// The Rust targets of these names, each with a case for each of its own names, which waits as
-    /// those targets do.
-    fn rust_targets(&self, targets: &[(&str, &[String])]) {
+    /// those targets do, and with these further keys.
+    fn rust_targets(&self, targets: &[(&str, &[String])], more: &str) {
         let case = |name: &String| {
             let sign = self.sign(name);
             format!("#[test]\nfn {name}() {{ wait({:?}); }}\n", sign.display())
@@ -83,7 +84,7 @@ impl Machine {
         generate_lockfile(root);
         let target = |(name, _): &(&str, &[String])| {
             format!(
-                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"60s\"\n"
+                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"60s\"\n{more}"
             )
         };
         self.project(&targets.iter().map(target).collect::<String>());
@@ -115,7 +116,7 @@ impl Machine {
     fn start(&self, args: &[&str]) -> Child {
         let mut command = self.sample.kept_command();
         command.env(FIXED.0, FIXED.1).args(args);
-        command.envs(self.memory.iter().copied());
+        command.envs(self.env.iter().copied());
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command.spawn().unwrap()
     }
@@ -220,8 +221,8 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
         ("lend", BY_THREAD, 12),
     ] {
         let mut machine = Machine::new(idle_cores);
-        machine.memory = memory;
-        machine.rust_targets(&[("one", &tests)]);
+        machine.env = memory.to_vec();
+        machine.rust_targets(&[("one", &tests)], "");
         let first = machine.holds("first", "8");
         let run = machine.start(&["run", "one", "--no-cache", "--json"]);
         assert_eq!(machine.at_once(&tests, 4), 4, "{idle_cores}, beside a peer");
@@ -238,6 +239,42 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
     }
 }
 
+/// Cases that wait for something use no core. While the run and the machine both leave one of the
+/// usual twelve idle, more of them start than the run has threads, up to the target's own `threads`.
+/// The run has no coordinator with one target and has one with two.
+#[test]
+fn cases_that_leave_a_core_idle_let_more_of_them_start() {
+    if crate::common::guard_off() {
+        return;
+    }
+    const IDLE: Option<&str> = Some("0.5 11");
+    let tests = names('t');
+    let (one, two) = tests.split_at(7);
+    for (busy, targets, threads, width) in [
+        (IDLE, &[("one", &tests[..])][..], "", 14),
+        (IDLE, &[("one", one), ("two", two)], "", 14),
+        (IDLE, &[("one", &tests)], "threads = 13\n", 13),
+        (Some("0.5 11.1"), &[("one", &tests)], "", 12),
+        (Some("11.1 0.5"), &[("one", one), ("two", two)], "", 12),
+        (None, &[("one", &tests)], "", 12),
+    ] {
+        let mut machine = Machine::new("keep");
+        let busy = busy.map(|busy| ("FG_TEST_BUSY_CORES", busy));
+        let memory = [("FG_TEST_COLD_MEMORY_MIB", "24576")];
+        machine.env = memory.into_iter().chain(busy).collect();
+        machine.rust_targets(targets, threads);
+        let mut args = vec!["run", "--no-cache", "--json"];
+        args.extend(targets.iter().map(|(name, _)| *name));
+        let run = machine.start(&args);
+        assert_eq!(machine.at_once(&tests, width), width, "{busy:?} {args:?}");
+        // Time for three more looks.
+        std::thread::sleep(Duration::from_millis(750));
+        assert_eq!(machine.at_once(&tests, width), width, "{busy:?} {args:?}");
+        machine.end(&tests);
+        passed(run);
+    }
+}
+
 /// One target ends its cases while another still has some that wait. They take none of the threads
 /// that come free, because those go to the other run, which starts at once.
 #[test]
@@ -247,8 +284,8 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     }
     let (short, long) = (&names('s')[..8], [names('t'), names('u')].concat());
     let mut machine = Machine::new("lend");
-    machine.memory = &[("FG_TEST_COLD_MEMORY_MIB", "24576")];
-    machine.rust_targets(&[("short", short), ("long", &long)]);
+    machine.env = vec![("FG_TEST_COLD_MEMORY_MIB", "24576")];
+    machine.rust_targets(&[("short", short), ("long", &long)], "");
     let all = [short, &long].concat();
     let run = machine.start(&["run", "short", "long", "--no-cache", "--json"]);
     assert_eq!(machine.at_once(&all, 16), 16);
@@ -307,7 +344,7 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
     }
     let tests = names('t');
     let mut machine = Machine::new("lend");
-    machine.memory = &[("FG_TEST_THREAD_MEMORY_MIB", "512")];
+    machine.env = vec![("FG_TEST_THREAD_MEMORY_MIB", "512")];
     let granted = machine.sign("granted");
     machine.project(&machine.targets(&tests, "").replace(
         "touch ",

@@ -12,6 +12,7 @@ mod allowance;
 pub(super) mod builds;
 pub(super) mod forecast;
 mod growth;
+mod idle;
 mod jobs;
 pub(super) mod look;
 mod lost;

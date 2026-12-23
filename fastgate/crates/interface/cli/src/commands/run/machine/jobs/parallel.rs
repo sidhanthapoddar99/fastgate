@@ -10,6 +10,7 @@ mod reused;
 mod services;
 
 use super::super::builds;
+use super::super::idle::Looks;
 use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
@@ -262,7 +263,9 @@ impl Driver<'_, '_> {
             .suites
             .open(&dir, allowance, batch.width)
             .map_err(fault)?;
+        let looks = self.looks(&batch);
         let driven = self.drive(&mut batch, &dir, steps);
+        drop(looks);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
             batch
@@ -297,6 +300,13 @@ impl Driver<'_, '_> {
             batch.warnings.extend(builds::settle(cache, passed));
         }
         report::render_selection(self, &dir, &mut batch)
+    }
+
+    /// The looks at the run's cores, when one of its targets starts its cases by the run's table.
+    fn looks(&self, batch: &Batch) -> Option<Looks> {
+        let starts_cases = batch.graph.nodes().any(|id| self.is_rust(id));
+        let turns = batch.suites.table().filter(|_| starts_cases)?;
+        Looks::start(self.lease, turns)
     }
 
     /// Ends the older pass of each started leaf that used a shared service, in a run that could not

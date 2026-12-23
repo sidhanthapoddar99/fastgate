@@ -102,6 +102,9 @@ impl Plan<'_> {
                 || reuse::audit(self.args).is_some(),
         };
         let mut progress = Progress::new(self.ctx, run_id, work.rerun);
+        // The coordinator of a target's worker looks for the whole run.
+        let alone = job.is_none().then_some(&run.work);
+        let _looks = alone.and_then(|work| machine.looks(work, invocation_folder));
         machine.growing(&run.work, invocation_folder, |most| {
             targets(&run, most, self.guard, &mut progress, diags)
         })
