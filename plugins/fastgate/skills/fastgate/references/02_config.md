@@ -566,7 +566,7 @@ components = ["clippy", "rustfmt"]
 | Key | What to write |
 |---|---|
 | `version` | the exact version, as `<tool> --version` prints it, without the build hash. Another version stops the unit with FG9003 |
-| `follows` | the test targets, groups or other check units whose selection selects this unit, on any rung: a changed path, a changed config file of a native unit, or a Git-ignored file a target counts. With no explicit list the unit follows its boundary |
+| `follows` | the test targets, groups or other check units whose selection selects this unit, on any rung: a changed path, a changed config file of a native unit, or a Git-ignored file a target counts. With no explicit list the unit follows its boundary. An explicit list replaces that: name the boundary too when any of its files should run the unit. A run that leaves the unit out for a file of its boundary warns with FG9021 |
 | `reads` | globs that select the unit by themselves. |
 | `root` | the unit's working folder, relative to the project root |
 | `paths` | the files or folders it checks |

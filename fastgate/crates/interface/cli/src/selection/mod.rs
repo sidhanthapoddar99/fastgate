@@ -2,6 +2,7 @@
 //! and a plan as text and as JSON.
 
 pub(crate) mod boundaries;
+pub(crate) mod follows;
 pub(crate) mod inputs;
 pub(crate) mod json;
 pub(crate) mod missing;

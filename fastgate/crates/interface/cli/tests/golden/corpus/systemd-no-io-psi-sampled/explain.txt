@@ -331,6 +331,7 @@ Every error code, its exit code and its title:
   FG9018  3  the TypeScript checker of a tsc target
   FG9019  3  a lint run's report is full
   FG9020  3  a gate.without-paths glob matches no tracked file
+  FG9021  2  a check unit did not run for a file of its own boundary
 next: fastgate explain FG1001
 --- stderr
 

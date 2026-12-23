@@ -254,6 +254,7 @@ fn supervise(
         targets,
         Some(inputs.tracked()),
     )?);
+    warnings.extend(inputs.passed_over(mode)?);
     AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
     coordinator.run(
         (tests.unwrap_or(&empty), tests.is_some()),

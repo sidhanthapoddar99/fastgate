@@ -75,7 +75,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, Run as TargetRun},
+    config::{JobId, LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
 use serde::{Deserialize, Serialize};
@@ -452,19 +452,25 @@ impl<'a> Run<'a> {
         self.checks = Checks::Every;
     }
 
-    /// Parallel workers each see one parent, but the store has only one key per part.
-    /// Match a serial run's second lookup even when the two parents start together.
+    /// A parallel worker sees one parent, but the store has only one pass per part. So a part that
+    /// other parents of the `selection` run after other steps is keyed for none of them.
     pub fn check_part_owners(&mut self, part: &str, selection: &[String]) {
-        let mut owners = selection.iter().filter(|parent| {
-            self.loaded
-                .config
-                .graph
-                .leaves(parent)
-                .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.id.run_name() == part))
-        });
-        if owners.nth(1).is_some() {
+        let config = &self.loaded.config;
+        let leaves = |parent| config.graph.leaves(parent).unwrap_or_default();
+        let leaves = selection.iter().flat_map(|parent| leaves(parent));
+        let mut above = leaves
+            .filter(|leaf| leaf.id.run_name() == part)
+            .map(|leaf| match &leaf.id {
+                JobId::Part { parent, .. } => &config.runs[parent].needs[..],
+                JobId::Target(_) => &[],
+            });
+        let first = above.next();
+        if above.any(|other| Some(other) != first) {
             self.looked.insert(part.to_owned());
-            self.refuse(part, "more than one selected target runs this part");
+            self.refuse(
+                part,
+                "the selected targets run this part after different steps",
+            );
         }
     }
 
@@ -582,7 +588,8 @@ impl<'a> Run<'a> {
             Some(Cow::Borrowed("the run did not retire cleanly"))
         };
         let leaves = std::mem::take(&mut self.leaves);
-        let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
+        // A part that also ran as a target of its own was asked about last, or it is not here.
+        let ended_targets: Vec<&TargetReport> = leaves.iter().chain(&report.targets).collect();
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
@@ -1144,9 +1151,9 @@ impl Run<'_> {
         permit::refusal(self.loaded, target, self.always).is_none()
     }
 
-    /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. A
-    /// target asked about twice in one run is keyed by neither, because the two can follow
-    /// different steps and the run stores one pass by name.
+    /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. The
+    /// run stores one pass by name: the one of the last time it asked about a target, or none when
+    /// the steps were others then.
     pub(crate) fn look_up(
         &mut self,
         asked: Vec<(String, BTreeMap<String, String>)>,
@@ -1164,7 +1171,9 @@ impl Run<'_> {
         }
         let mut once = Vec::new();
         for (target, environment) in asked {
-            if self.looked.insert(target.clone()) {
+            let first = self.looked.insert(target.clone());
+            if first || self.above.get(&target).is_some_and(|was| was == above) {
+                self.leaves.retain(|leaf| leaf.name != target);
                 self.above.insert(target.clone(), above.to_vec());
                 if let Some(settled) = self.settled_key(&target, &environment) {
                     self.settled.insert(target.clone(), settled);

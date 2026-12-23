@@ -195,6 +195,17 @@ from `fastgate check`, and never changes the exit code.",
     next: Some("fastgate check"),
 };
 
+pub const UNIT_NOT_FOLLOWED: Code = Code {
+    id: "FG9021",
+    exit: ExitClass::Usage,
+    title: "a check unit did not run for a file of its own boundary",
+    explain: "A lint, format, typecheck or check unit without `follows` runs when a file of its \
+boundary changes. An explicit `follows` replaces that, so the unit runs only for the names in the \
+list. The changed file belongs to the unit's boundary and reached none of them. Add the boundary's \
+name to `follows` when the unit reads such files. The warning never changes the exit code.",
+    next: Some("fastgate help selection"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -212,4 +223,5 @@ pub const ALL: &[&Code] = &[
     &TYPESCRIPT_CHECKER,
     &REPORT_FULL,
     &WAIVER_MATCHES_NOTHING,
+    &UNIT_NOT_FOLLOWED,
 ];

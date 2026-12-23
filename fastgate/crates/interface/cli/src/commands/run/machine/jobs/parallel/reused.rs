@@ -181,7 +181,7 @@ impl Driver<'_, '_> {
         config: &Config,
         dir: &Folder,
         verdicts: &mut verdict_cache::Run<'_>,
-        mut hits: BTreeMap<String, verdict_cache::Reused>,
+        hits: BTreeMap<String, verdict_cache::Reused>,
     ) -> Vec<(JobId, TargetReport)> {
         let mut pending = BTreeSet::new();
         let mut reports = Vec::new();
@@ -193,7 +193,8 @@ impl Driver<'_, '_> {
             .flat_map(|name| config.graph.leaves(name).unwrap_or_default());
         for leaf in leaves {
             let name = leaf.id.run_name();
-            if let Some((pass, skipped)) = hits.remove(name) {
+            // Two selected parents can run one part, and the pass answers for both.
+            if let Some((pass, skipped)) = hits.get(name).cloned() {
                 if let Some(report) = session::reused_report(dir, name, pass, skipped) {
                     reports.push((leaf, report));
                     continue;
@@ -217,8 +218,8 @@ impl Driver<'_, '_> {
             .collect()
     }
 
-    /// A pass is stored by name. Two selected parents can give the same
-    /// part different steps, so leave those parts to the workers.
+    /// What to look up, and the parts that two selected parents run after different steps. The
+    /// store has one pass by name, so those are left to the workers.
     fn leaves(
         &self,
         batch: &Batch,
@@ -236,7 +237,7 @@ impl Driver<'_, '_> {
             let (name, above) = again::leaf(config, id);
             // The recipe still needs a baseline even when the store cannot
             // identify this part uniquely. Match check_steps' prepared parent.
-            if ready.contains_key(&name) {
+            if ready.get(&name).is_some_and(|other| *other != above) {
                 multiple.insert(name.clone());
                 if !super::prepare::needs_steps(config, id) {
                     continue;

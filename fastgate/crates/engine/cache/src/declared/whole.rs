@@ -173,9 +173,10 @@ impl Whole {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let kept = kept(request, listing, until)?;
-        let mut refused = listing.files().refused();
-        if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
-            return Err(Unkeyable::new(why.into()));
+        // A test target counts what its boundary leads to, so only there it is known whether it
+        // needs a path that nothing stands for.
+        if request.around.opens.is_some() {
+            kept.refuse(&|_| true)?;
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);

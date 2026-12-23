@@ -508,7 +508,7 @@ This can hide a failure when the started program reads Go source that the change
 
 fastgate checks folder revisions for every form of declared read. List optional files too. For example, `reads = ["settings/override.json"]` lets a pass cover the file's absence while the path is plain. Creating the file invalidates the pass. If a declared read appears during the command, fastgate stores no pass. During a command, fastgate checks the file’s containing folder or the nearest existing parent for a missing path. For a directory or glob, it checks folders where an input could appear, including through links and when the glob initially matches nothing. If a folder changes, fastgate stores no pass because a temporary input could have come and gone. A broken link cannot establish absence. Give fastgate a resolvable path before expecting reuse.
 
-A target that must run fresh, for example because a shared step starts a service with outside state, still checks the step's file inputs before using its staged files. A part selected through two parents also runs fresh. Neither case allows a stored pass to stand in for that execution.
+A target that must run fresh, for example because a shared step starts a service with outside state, still checks the step's file inputs before using its staged files. So does a part that two selected targets run after different steps. After the same steps, or none, one pass answers for both. Neither case allows a stored pass to stand in for that execution.
 
 With `"declared"`, the project promises to name the target’s inputs. The target still needs a boundary. Account for the files that the target reads indirectly, such as paths reached through `CARGO_MANIFEST_DIR/..`, because the runtime watch cannot prove the list complete.
 
