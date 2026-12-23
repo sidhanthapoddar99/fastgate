@@ -58,7 +58,13 @@ impl Results {
     /// long. The target's passes for other files stay. A store that cannot be written to keeps
     /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
-        self.mark(&self.failure(key), &unique(id));
+        self.mark(&self.failure(key), &red(id));
+    }
+
+    /// Whether the last failure or start over the files of `key` is a failure of the run `id`.
+    pub fn failed_in(&self, key: &VerdictKey, id: &str) -> bool {
+        mark_id(&self.failure(key))
+            .is_some_and(|mark| mark.starts_with(&format!("{id}-")) && mark.ends_with(RED))
     }
 
     /// Remembers that the run `id` starts, in the checkout at `root`, the target whose failures
@@ -126,7 +132,7 @@ impl Results {
         if apart.is_empty() {
             return self.remember_failure(failed, id);
         }
-        let id = unique(id);
+        let id = red(id);
         // No other mark comes between the look at the last one and this one.
         let _ = with_ordinary(&self.failure(failed), LockMode::Exclusive, |path| {
             let standing = apart.into_iter();
@@ -237,6 +243,8 @@ impl Results {
 /// What stands in a key's selector before the mark of the last end of all passes, before that of a
 /// failure, and before that of a start, in this order.
 const WORDS: [&str; 3] = [ENDED, SINCE, STARTED];
+/// What a mark of a failure ends with.
+const RED: &str = "-red";
 const ENDED: &str = " ended ";
 const SINCE: &str = " since ";
 const STARTED: &str = " started ";
@@ -278,6 +286,11 @@ fn unique(id: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{id}-{}-{next}", std::process::id())
+}
+
+/// Such a mark for a failure.
+fn red(id: &str) -> String {
+    format!("{}{RED}", unique(id))
 }
 
 /// The mark at `path`, which is empty when it cannot be read. `None` when there is none.

@@ -700,6 +700,7 @@ fn run_targets(
     if let Some(verdicts) = verdicts.as_mut()
         && let (Some(job), Some(leaf)) = (run.job, leaf)
     {
+        verdicts.part_of(job.coordinator.run.as_str());
         if let Some(part) = &job.part {
             verdicts.check_part_owners(part, &job.selection);
         }

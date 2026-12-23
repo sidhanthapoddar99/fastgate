@@ -2,7 +2,7 @@
 //! tests reach the link keeps no pass, and every other target keeps its own.
 
 use super::whole::{NOTE, Project};
-use crate::common::commit;
+use crate::common::{commit, git};
 use std::os::unix::fs::symlink;
 
 /// A project whose target `t` counts `data` and what `says` adds, with such a link at `link`.
@@ -48,6 +48,34 @@ fn a_target_that_reaches_a_link_out_of_the_checkout_keeps_no_pass() {
                 report.contains("outside the checkout"),
                 "{says}{link}: {report}"
             );
+        }
+    }
+}
+
+/// What a step or a `parts` target reads can lie below the path that nothing stands for.
+#[test]
+fn a_step_or_a_suite_that_reads_below_such_a_path_leaves_the_target_no_pass() {
+    let step = |inputs: &str| {
+        format!("needs = ['s']\n[step.s]\ncommand = ['true']\ninputs = ['{inputs}']\n")
+    };
+    let suite = |reads: &str| {
+        format!(
+            "selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n\
+             reads = ['{reads}']\n"
+        )
+    };
+    for (says, why) in [
+        // The config refuses a step input behind such a link.
+        (step("other/inner/a.txt"), "is a Git repository"),
+        (suite("other/link/*.txt"), "outside the checkout"),
+        (suite("other/inner/a.txt"), "is a Git repository"),
+    ] {
+        let (project, _outside) = project(&says, "other/link");
+        project.write("other/inner/a.txt", "one");
+        git(&project.root().join("other/inner"), &["init", "-q"]);
+        for run in ["first", "second"] {
+            let report = project.fresh(&format!("{run} run, {says}")).to_string();
+            assert!(report.contains(why), "{says}: {report}");
         }
     }
 }

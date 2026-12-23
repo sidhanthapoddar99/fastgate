@@ -66,20 +66,57 @@ fn a_part_after_other_steps_runs_for_each_target() {
     }
 }
 
-/// The first of the two is green, and the other one red over the same files.
+/// One of the two is green, and the other one red over the same files. Red once in a run is red,
+/// whichever came first and whether the two run one after another or side by side.
 #[test]
-fn a_part_that_is_red_for_the_second_of_its_targets_keeps_no_pass() {
-    for (step, needs) in [("", ""), (SERIAL, "'make'")] {
-        let project = project(step, needs, needs);
-        project.write(
-            "note",
-            &format!("{NOTE}[ -e 'GIT/calm' ] || mkdir 'GIT/first'\n"),
-        );
-        commit(project.root(), "a test that is red once");
-        let (count, report) = ran(&project, &["--no-fail-fast", "one", "two"], 1);
-        assert_eq!(count, 2, "{step}: {report}");
+fn a_part_that_is_red_for_one_of_its_targets_keeps_no_pass() {
+    let first = "if mkdir 'GIT/first' 2> /dev/null; then exit 1; fi\n";
+    let second = "mkdir 'GIT/first'\n";
+    let alone = "[share]\ncpu = '1'\n";
+    let serial = (SERIAL, "'make'");
+    for (step, red) in [
+        (("", ""), first),
+        (("", ""), second),
+        // With one thread, the second target would find the pass of the first.
+        ((alone, ""), first),
+        (serial, first),
+        (serial, second),
+    ] {
+        for older in [false, true] {
+            red_once(step, red, older);
+        }
+    }
+}
+
+/// Runs both targets with a test that `red` makes red for one of them, over an `older` pass or none.
+fn red_once((step, needs): (&str, &str), red: &str, older: bool) {
+    let project = project(step, needs, needs);
+    project.write("note", &format!("{NOTE}[ -e 'GIT/calm' ] && exit 0\n{red}"));
+    commit(project.root(), "a test that is red once");
+    let mut args = vec!["--no-fail-fast", "one", "two"];
+    if older {
         project.write(".git/calm", "");
-        let (count, report) = ran(&project, &["one", "two"], 0);
-        assert_eq!(count, 2, "{step}: {report}");
+        assert_eq!(ran(&project, &["one"], 0).0, 1, "nothing is known yet");
+        assert_eq!(ran(&project, &["one"], 0).0, 0, "the older pass answers");
+        std::fs::remove_file(project.root().join(".git/calm")).expect("removed");
+        args.insert(0, "--no-cache");
+    }
+    let (count, report) = ran(&project, &args, 1);
+    assert_eq!(count, 2, "{step}{red}: {report}");
+    project.write(".git/calm", "");
+    let (count, report) = ran(&project, &["one"], 0);
+    assert_eq!(count, 1, "no pass, {older}, {step}{red}: {report}");
+}
+
+/// A target that is named beside the one that runs it as a part runs once, as that part.
+#[test]
+fn a_target_named_beside_the_one_that_runs_it_runs_once() {
+    for step in ["", SERIAL] {
+        let project = project(step, if step.is_empty() { "" } else { "'make'" }, "");
+        for (round, names) in [["one", "t"], ["t", "one"]].into_iter().enumerate() {
+            project.write("data/input.txt", &format!("{round}"));
+            let (count, report) = ran(&project, &names, 0);
+            assert_eq!(count, 1, "{names:?}, {step}: {report}");
+        }
     }
 }

@@ -125,6 +125,9 @@ pub struct Run<'a> {
     step_environments: std::sync::Mutex<around::StepEnvironments>,
     reload: Reload<'a>,
     run_id: &'a str,
+    /// The run that the marks of a start and of a red end name: that of a worker's coordinator, or
+    /// this one.
+    invocation: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
     configs: Vec<PathBuf>,
     store: Results,
@@ -372,6 +375,7 @@ impl<'a> Run<'a> {
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
+            invocation: run.run_id,
             dir: run.dir,
             configs: run
                 .loaded
@@ -452,6 +456,11 @@ impl<'a> Run<'a> {
     /// the verification sample.
     pub fn sample_every_match(&mut self) {
         self.checks = Checks::Every;
+    }
+
+    /// Names the run that this worker does a part of, so that its workers know each other's red ends.
+    pub fn part_of(&mut self, invocation: &'a str) {
+        self.invocation = invocation;
     }
 
     /// A parallel worker sees one parent, but the store has only one pass per part. So a part that
@@ -590,8 +599,10 @@ impl<'a> Run<'a> {
             Some(Cow::Borrowed("the run did not retire cleanly"))
         };
         let leaves = std::mem::take(&mut self.leaves);
-        // A part that also ran as a target of its own was asked about last, or it is not here.
-        let ended_targets: Vec<&TargetReport> = leaves.iter().chain(&report.targets).collect();
+        // A unit ends more than once as a part of two targets. Red once in a run is red, so a red
+        // end takes the unit's look, and no green one beside it stores a pass.
+        let mut ended_targets: Vec<&TargetReport> = leaves.iter().chain(&report.targets).collect();
+        ended_targets.sort_by_key(|end| !ended_red(end));
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
@@ -879,11 +890,11 @@ impl<'a> Run<'a> {
         // Another run may have been red over the same files since this target began, or may have
         // started it anew. A pass from before that must not stay behind, because the store can drop
         // the older mark first.
-        if pass.is_some()
-            && !self
-                .store
-                .same_failure(key, &pending.choice.failed, &self.loaded.root)
-        {
+        let failed = &pending.choice.failed;
+        if pass.is_some() && self.store.failed_in(failed, self.invocation) {
+            return Ok("the target was red once in this run, so its pass is not stored");
+        }
+        if pass.is_some() && !self.store.same_failure(key, failed, &self.loaded.root) {
             return Ok(
                 "the target was red elsewhere or started again while it ran, so its pass is not stored",
             );
@@ -1179,7 +1190,9 @@ impl Run<'_> {
         for (target, environment) in asked {
             let first = self.looked.insert(target.clone());
             if first || self.above.get(&target).is_some_and(|was| was == above) {
-                self.leaves.retain(|leaf| leaf.name != target);
+                // This look is for the end that comes, and a green one before it proves no more.
+                self.leaves
+                    .retain(|leaf| leaf.name != target || ended_red(leaf));
                 self.above.insert(target.clone(), above.to_vec());
                 if let Some(settled) = self.settled_key(&target, &environment) {
                     self.settled.insert(target.clone(), settled);
