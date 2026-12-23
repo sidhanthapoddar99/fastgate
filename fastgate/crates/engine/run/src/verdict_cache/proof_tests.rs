@@ -116,7 +116,6 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                         targets: RustTargets::default(),
                         shares: Vec::new(),
                         guests: Vec::new(),
-                        selected: Vec::new(),
                         build_settings: Default::default(),
                         only_held: false,
                     })

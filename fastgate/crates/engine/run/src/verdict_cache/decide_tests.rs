@@ -396,7 +396,6 @@ fn keys_equal_one_verdict_key_per_build() {
         targets: RustTargets::default(),
         shares: Vec::new(),
         guests: Vec::new(),
-        selected: Vec::new(),
         build_settings: Default::default(),
         only_held: true,
     }));

@@ -8,7 +8,8 @@
 //! `package/feature`, and selects every target kind a member names; each member takes only its
 //! own tests from it. Targets that take Cargo's default kinds group only with each other, because
 //! a call that names kinds no longer selects Cargo's defaults. A target that names its kinds is a
-//! guest of their group when they test each of its packages, as [`guests`] says.
+//! guest of their group when they test each of its packages, as [`guests`] says: it builds with
+//! them beside a member that runs, and alone in every other run.
 //!
 //! A target keeps its own build when Cargo cannot say its part of that call: it names no packages,
 //! so Cargo picks them; it runs documentation tests alone; or it sets features and names several
@@ -63,7 +64,7 @@ pub fn loaded_for_run<'a>(loaded: &'a Loaded, selection: &[String]) -> Cow<'a, L
     Cow::Owned(planned)
 }
 
-/// For each group that builds together in this run: its selected members and guests, and its build.
+/// The selected targets that plan the same build in this run, with the group they plan it with.
 fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)> {
     if !config.rust.build_once {
         return Vec::new();
@@ -73,39 +74,35 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .flat_map(|target| config.execution_names(target))
         .collect();
     let waits = waits_in(config, selection);
-    declared(config)
-        .into_iter()
-        .filter_map(|mut group| {
-            let of = |shares: &[RustShare]| -> Vec<String> {
-                let names = shares.iter().map(|share| &share.name);
-                let run = names.filter(|name| selected.contains(name.as_str()));
-                run.cloned().collect()
-            };
-            let (members, mut guests) = (of(&group.shares), of(&group.guests));
-            if !wait_alike(&waits, members.iter().chain(&guests)) {
-                guests.clear();
-            }
-            if !wait_alike(&waits, &members) {
-                return None;
-            }
-            let together = match members.len().max(guests.len()) {
-                0 => false,
-                1 => match config.rust.one_target {
-                    OneTarget::Alone => false,
-                    OneTarget::Group => true,
-                    OneTarget::Auto => {
-                        // The build of every member at once is no more than they ask for.
-                        group.only_held = members.len() < group.members.len();
-                        true
-                    }
-                },
-                _ => true,
-            };
-            group.selected = members;
-            group.selected.append(&mut guests);
-            together.then(|| (group.selected.clone(), group))
-        })
-        .collect()
+    let of = |shares: &[RustShare]| -> Vec<String> {
+        let names = shares.iter().map(|share| &share.name);
+        let run = names.filter(|name| selected.contains(name.as_str()));
+        run.cloned().collect()
+    };
+    let mut chosen = Vec::new();
+    for mut group in declared(config) {
+        let (mut members, guests) = (of(&group.shares), of(&group.guests));
+        if !wait_alike(&waits, &members) {
+            members.clear();
+        }
+        let beside = !members.is_empty() && wait_alike(&waits, members.iter().chain(&guests));
+        group
+            .guests
+            .retain(|share| beside && guests.contains(&share.name));
+        let one = members.len() + group.guests.len() < 2;
+        if one && config.rust.one_target == OneTarget::Alone {
+            continue;
+        }
+        // Either of two builds makes a guest's tests, as [`guests`] says.
+        let as_guest = RustGroup {
+            only_held: true,
+            ..group.clone()
+        };
+        group.only_held = one && config.rust.one_target == OneTarget::Auto;
+        chosen.extend([(members, group), (guests, as_guest)]);
+    }
+    chosen.retain(|(names, _)| !names.is_empty());
+    chosen
 }
 
 /// Whether every one of `names` waits for the same steps before it builds.
@@ -197,7 +194,6 @@ pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
     };
     let mut group = group(vec![share], build.settings.clone());
     group.only_held = true;
-    group.selected = vec![name.to_owned()];
     group
 }
 
@@ -210,7 +206,6 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         targets: RustTargets::default(),
         shares: Vec::new(),
         guests: Vec::new(),
-        selected: Vec::new(),
         build_settings,
         only_held: false,
     };
