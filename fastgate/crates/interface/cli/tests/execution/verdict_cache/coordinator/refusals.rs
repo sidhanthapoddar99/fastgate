@@ -12,7 +12,7 @@ use super::{
     NAMES, a_worker_ran, assert_only_ran, executions, fully_reused, ran_fresh, run_all,
     run_in_shell, workspace, workspace_with,
 };
-use crate::common::{Sample, commit, fixture, target, write, write_script};
+use crate::common::{Sample, assert_moved, commit, fixture, target, write, write_script};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,22 +29,28 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     let env = compiler.env();
     run_all(&project, &env);
     fully_reused(&project, &env);
+    let every_target_moves = |env: &[(&str, &str)], part: &str| {
+        let report = ran_fresh(&project, env, &NAMES);
+        for name in NAMES {
+            assert_moved(&report, name, part);
+        }
+    };
 
     // The targets see fastgate's whole environment, so a variable none was given still counts.
     let mut undeclared = env.to_vec();
     undeclared.push(("FIXTURE_UNDECLARED", "1"));
-    ran_fresh(&project, &undeclared, &NAMES);
+    every_target_moves(&undeclared, "environment");
     fully_reused(&project, &env);
 
     write(&root, ".cargo/config.toml", "[term]\nverbose = false\n");
-    ran_fresh(&project, &env, &NAMES);
+    every_target_moves(&env, "tools");
     fully_reused(&project, &env);
 
     let config = root.join("fastgate.toml");
     let text = crate::common::project_text(&config).unwrap();
     crate::common::write_test_project(&config, format!("{text}# edited\n")).unwrap();
     commit(&root, "the edited project config");
-    ran_fresh(&project, &env, &NAMES);
+    every_target_moves(&env, "configuration");
     fully_reused(&project, &env);
 
     fs::write(&compiler.mark, "mark: two\n").unwrap();

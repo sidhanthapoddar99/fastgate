@@ -10,13 +10,6 @@ fn search_behind(f: &mut Fixture, bin: &Path) {
     f.search = std::env::join_paths(folders).unwrap();
 }
 
-/// Whether the run stored the pass it proved, which its cache note's why ends by saying.
-fn stored(report: &Value) -> bool {
-    report["targets"][0]["cache"]["why"]
-        .as_str()
-        .is_some_and(|why| why.ends_with("a verified pass was stored"))
-}
-
 /// The next run reuses the pass `first` stored.
 fn next_reuses(f: &Fixture, first: &Value) {
     let next = f.assert_reused();
@@ -66,7 +59,9 @@ fn a_search_folder_that_gains_an_unrelated_file_during_the_run_keeps_its_pass() 
 
 #[test]
 fn an_absent_config_that_appears_between_runs_runs_fresh() {
-    Fixture::new().changed(|f| f.write("fastgate.local.toml", "# now present\n"));
+    Fixture::new().changed("configuration", |f| {
+        f.write("fastgate.local.toml", "# now present\n")
+    });
 }
 
 #[test]
@@ -74,7 +69,9 @@ fn a_tool_that_appears_earlier_on_the_search_path_runs_fresh() {
     let mut f = Fixture::new();
     let bin = tempfile::tempdir().unwrap();
     search_behind(&mut f, bin.path());
-    f.changed(|_| std::os::unix::fs::symlink("/bin/sh", bin.path().join("sh")).unwrap());
+    f.changed("declared inputs", |_| {
+        std::os::unix::fs::symlink("/bin/sh", bin.path().join("sh")).unwrap();
+    });
 }
 
 #[test]

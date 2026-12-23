@@ -69,7 +69,8 @@ fn a_step_program_counts_where_the_steps_own_search_path_finds_it() {
     assert!(exit == 0 && !ran, "the same files reuse the pass: {report}");
     // Only the program the step finds changes; neither search path does.
     tool(inherited.path(), 1);
-    crate::common::assert_step_blocked(&output(&project, &env), "s", "t");
+    let report = crate::common::assert_step_blocked(&output(&project, &env), "s", "t");
+    crate::common::assert_moved(&report, "t", "tools");
 }
 
 #[test]

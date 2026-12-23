@@ -226,6 +226,7 @@ fn link_cases_edit_during_run_never_stores_a_false_pass() {
 
         let (rc1, r1) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
         assert_eq!(rc1, 0, "{name} edit-during-run pass 1 failed: {r1}");
+        assert!(!cache_why(&r1).contains("was stored"), "{name}: {r1}");
 
         // Next run sees the edit made during run 1, runs fresh, and fails.
         let (rc2, r2) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
@@ -246,21 +247,17 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf2']\n",
     )
     .unwrap();
-    fs::write(root.join(".gitignore"), "/target\n/mathlib/src/gen/\n").unwrap();
+    fs::write(root.join(".gitignore"), "/target\n/gen/\n").unwrap();
     fs::write(root.join("README.md"), "three\n").unwrap();
     write(root, "shared/v.in", "3\n");
-    write(
-        root,
-        "mathlib/src/gen/extra.rs",
-        "pub const EXTRA: i32 = 0;\n",
-    );
+    write(root, "gen/extra.rs", "pub const EXTRA: i32 = 0;\n");
     write_crate(
         root,
         "mathlib",
         "",
         "#![doc = include_str!(\"../../README.md\")]\n\
          include!(concat!(env!(\"OUT_DIR\"), \"/val.rs\"));\n\
-         include!(\"gen/extra.rs\");\n\
+         include!(\"../../gen/extra.rs\");\n\
          pub fn value() -> i32 { V + EXTRA }\n\
          pub fn head_len() -> usize { env!(\"GIT_HEAD_VAL\").len() }\n",
     );
@@ -283,17 +280,19 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
         "[dependencies]\nmathlib = { path = '../mathlib' }\n",
         "#[test] fn witness() { assert!(mathlib::head_len() > 0); assert_eq!(mathlib::value(), 3); }\n",
     );
+    // The key holds none of the files that the build reads outside the packages.
     crate::common::write_project(
         root.join("fastgate.toml"),
-        "[target.leaf2]\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
+        "[boundary.crates]\npaths = ['leaf2/**', 'mathlib/**', '**/Cargo.toml']\n\
+         [target.leaf2]\nboundary = 'crates'\nrunner = 'rust'\npackages = ['leaf2']\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
     )
     .unwrap();
     commit_workspace(root);
     // Make the gitignored generated folder strictly older than the 2s quiet window so Run 1 records it.
     let status = std::process::Command::new("touch")
         .args(["-d", "2020-01-01"])
-        .arg(root.join("mathlib/src/gen/extra.rs"))
-        .arg(root.join("mathlib/src/gen"))
+        .arg(root.join("gen/extra.rs"))
+        .arg(root.join("gen"))
         .status()
         .unwrap();
     assert!(status.success());
@@ -323,10 +322,7 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
     write(root, "shared/v.in", "3\n");
     let (rc4, r4) = run_targets(&project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc4, 0, "{r4}");
-    write_with_restored_mtime(
-        &root.join("mathlib/src/gen/extra.rs"),
-        "pub const EXTRA: i32 = 1;\n",
-    );
+    write_with_restored_mtime(&root.join("gen/extra.rs"), "pub const EXTRA: i32 = 1;\n");
     let (rc5, r5) = run_targets(&project, &["--why"], &["leaf2"], &[]);
     assert_eq!(
         rc5, 1,
