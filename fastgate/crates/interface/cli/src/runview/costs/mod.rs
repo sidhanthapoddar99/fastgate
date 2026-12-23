@@ -9,6 +9,7 @@ mod saved;
 mod targets;
 #[cfg(test)]
 mod tests;
+mod units;
 mod why_ran;
 
 pub(crate) use asked::own_args;
@@ -41,7 +42,7 @@ pub(crate) struct Origin {
     pub grant_threads: Option<u32>,
     /// The targets it was to run.
     pub picked: Vec<String>,
-    /// When its newest uncommitted file was saved.
+    /// Its uncommitted files and when the newest was saved.
     pub saved: LastSave,
 }
 
@@ -202,6 +203,7 @@ pub(crate) fn of(
             str::to_owned,
         );
     let (wait_reason, wait_kind) = asked::wait(doc);
+    let uncommitted = origin.saved.known();
     let mut costs = Costs {
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")
@@ -213,7 +215,8 @@ pub(crate) fn of(
             short_id: None,
             project: origin.project.as_str().to_owned(),
             started_ms: now_ms.saturating_sub(whole_ms),
-            saved_ms: origin.saved.known(),
+            saved_ms: uncommitted.saved_ms,
+            uncommitted: uncommitted.files,
             command: name.to_owned(),
             args: origin.args.clone(),
             started_by: Starter::of_this_process().clone(),
@@ -240,6 +243,7 @@ pub(crate) fn of(
             failures: failures::all(name, doc, tests, rungs, exit),
             targets,
             reused,
+            units: units::all(rungs),
         },
         origin,
     };

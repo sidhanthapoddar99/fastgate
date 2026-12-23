@@ -2,10 +2,10 @@
 //! and a target that is red one time and green the next.
 //!
 //! Two runs are in the same state when they are the same command in the same worktree at the same
-//! commit, with the same version of fastgate, and the newest uncommitted file was saved at the same
-//! moment. That does not prove that nothing changed: nobody recorded a file that was reverted or
-//! deleted. So each finding says what is the same, and not that nothing changed. A run that does
-//! not say one of these is left out.
+//! commit, with the same version of fastgate and as many uncommitted files, and the newest of these
+//! was saved at the same moment. That does not prove that nothing changed: nobody recorded a file
+//! that was reverted or deleted. So each finding says what is the same, and not that nothing
+//! changed. A run that does not say one of these is left out.
 
 use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::{FEW, is_whole_and_green};
@@ -23,11 +23,30 @@ const NOT_SAID: &str = "The records do not say whether a file was reverted or de
 struct State<'a> {
     worktree: &'a str,
     commit: &'a str,
-    saved_ms: i64,
+    uncommitted: Uncommitted,
     fastgate: &'a str,
     command: &'a str,
     args: &'a [String],
     filter: Option<&'a str>,
+}
+
+/// How many uncommitted files there were, and when the newest was saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Uncommitted {
+    files: Option<u32>,
+    saved_ms: Option<i64>,
+}
+
+impl Uncommitted {
+    /// `None` when the run does not say. One before 0.7.1 says only when the newest was saved, and
+    /// so nothing of a checkout that had none.
+    fn of(run: &Command) -> Option<Self> {
+        let known = run.uncommitted.is_some() || run.saved_ms.is_some();
+        known.then_some(Self {
+            files: run.uncommitted,
+            saved_ms: run.saved_ms,
+        })
+    }
 }
 
 impl<'a> State<'a> {
@@ -39,7 +58,7 @@ impl<'a> State<'a> {
         Some(Self {
             worktree: &run.worktree,
             commit: run.commit.as_deref()?,
-            saved_ms: run.saved_ms?,
+            uncommitted: Uncommitted::of(run)?,
             fastgate: &run.fastgate,
             command: &run.command,
             args: run.args.as_deref()?,
@@ -63,11 +82,10 @@ fn after_green<'a>(known: &[Stated<'a>]) -> Vec<&'a Command> {
     let mut green = HashSet::new();
     let mut again = Vec::new();
     for (run, state) in known {
-        // One that ran no target answered from its passes.
-        if run.targets.is_empty() || run.asked_for_new_runs() {
+        if answered(run) || run.asked_for_new_runs() {
             continue;
         }
-        if green.contains(state) && !run.targets.iter().any(names_a_change) {
+        if green.contains(state) && !run.targets.iter().any(|t| names_a_change(run, t)) {
             again.push(*run);
         }
         if run.result() == outcome::PASSED {
@@ -84,10 +102,21 @@ pub(crate) fn repeats<'a>(runs: &[&'a Command]) -> (Vec<&'a Command>, usize) {
     (after_green(&known), runs.len() - known.len())
 }
 
-/// Whether the run itself found that something a pass counts was different, and so another state.
-fn names_a_change(target: &TargetCost) -> bool {
-    let why = target.why_ran.as_ref();
-    why.is_some_and(|why| why.is(WhyRan::CHANGED))
+/// Whether its passes answered all of it. A gate keeps the time of its lint and typecheck then too,
+/// so there its units tell.
+fn answered(run: &Command) -> bool {
+    let tests = run.targets.iter().any(|t| t.kind == TEST);
+    let units = !run.units.is_empty() && run.units.iter().all(|unit| unit.reused);
+    run.targets.is_empty() || (units && !tests)
+}
+
+/// Whether the run itself found that something a pass of `target`, or of a unit of this step,
+/// counts was different, and so another state.
+fn names_a_change(run: &Command, target: &TargetCost) -> bool {
+    let units = run.units.iter().filter(|unit| unit.step == target.kind);
+    let whys = units.map(|unit| &unit.why_ran).chain([&target.why_ran]);
+    let mut whys = whys.flatten();
+    whys.any(|why| why.is(WhyRan::CHANGED))
 }
 
 fn stated<'a>(runs: &[&'a Command]) -> Vec<Stated<'a>> {
@@ -135,7 +164,8 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
 /// How many reasons a finding names.
 const REASONS: usize = 3;
 
-/// The kind of target whose reused passes the records name.
+/// The kind of target that this looks at. A gate's other steps come before its tests, so they
+/// hardly ever set its end.
 const TEST: &str = "test";
 
 /// The time the target ran alone at the end of the run. `None` when it did not, or nobody knows.
@@ -190,7 +220,7 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
         for target in run.targets.iter().filter(|t| is_it(run, t)) {
             let (times, again) = ran.entry(&target.target).or_default();
             *times += 1;
-            if !green.insert((*state, &target.target)) && !names_a_change(target) {
+            if !green.insert((*state, &target.target)) && !names_a_change(run, target) {
                 let claim = at_the_end(run, About::of(target));
                 again.extend(claim.map(|claim| (claim, target.why_ran.as_ref())));
             }
@@ -239,7 +269,7 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
         for target in &run.targets {
             let what = (About::of(target), *state);
             let changed = changes.entry(what).or_default();
-            *changed += usize::from(names_a_change(target));
+            *changed += usize::from(names_a_change(run, target));
             let both = states.entry((what, *changed)).or_default();
             match target.status.as_str() {
                 outcome::PASSED => both.green += 1,

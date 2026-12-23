@@ -1142,6 +1142,7 @@
         "ended_ms",
         "worktree",
         "commit",
+        "uncommitted",
         "fastgate",
         "started_by",
         "wait_kind",
@@ -1222,6 +1223,14 @@
             "string",
             "null"
           ]
+        },
+        "uncommitted": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many uncommitted files it had as it started, deleted ones too, but none that Git ignores. 0 for a clean checkout. null when nobody knows, as before fastgate 0.7.1."
         },
         "fastgate": {
           "type": "string",

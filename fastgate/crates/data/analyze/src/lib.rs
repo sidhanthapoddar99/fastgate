@@ -28,7 +28,8 @@ pub use findings::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findi
 pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
 pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
-    About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
+    About, Before, Behind, Difference, End, Failure, Grant, Holder, Later, Pass, Ran, Step, Story,
+    Unit, Usual, held_up_in, story,
 };
 pub use summary::{Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, summary};
 pub use trend::{OfDay, OfVersion, Trend, Turn, trend};

@@ -70,6 +70,7 @@ fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
         project: "p".into(),
         started_ms,
         saved_ms: None,
+        uncommitted: None,
         command: "run".into(),
         args: None,
         started_by: fastgate_base::starter::Starter::Person,
@@ -88,6 +89,7 @@ fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
         grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }

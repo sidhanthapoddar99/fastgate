@@ -5,6 +5,7 @@ mod newest;
 mod periods;
 mod reuse;
 mod short_ids;
+mod units;
 mod window;
 use super::*;
 use crate::store::MIGRATIONS;
@@ -77,10 +78,12 @@ fn command(id: &str, started_ms: i64) -> Command {
         wait_kind: None,
         edited: None,
         saved_ms: Some(NOON - 12_000),
+        uncommitted: None,
         grant_bytes: None,
         grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }

@@ -60,6 +60,7 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         project: project.into(),
         started_ms: now - minutes * MINUTE,
         saved_ms: None,
+        uncommitted: None,
         command: "run".into(),
         args: Some(vec!["t".into()]),
         started_by: Starter::Person,
@@ -84,6 +85,7 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         grant_threads: Some(4),
         targets: vec![target],
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }

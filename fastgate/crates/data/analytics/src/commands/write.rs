@@ -3,10 +3,13 @@
 //! together never lose a total.
 
 use super::cause::cause_key;
-use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk, short_id};
+use super::{
+    Command, DiskReading, KEEP_DAYS, Measured, NEWEST_FOR_A_PASS, Reused, TargetCost, disk,
+    short_id, units, why_ran,
+};
 use crate::Store;
 use crate::insights::{Snapshot, track};
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA};
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -97,6 +100,7 @@ pub(crate) fn insert_command(
         }
     }
     insert_reused(tx, &day, c)?;
+    units::insert(tx, c, known)?;
     insert_failures(tx, c, ended_ms)?;
     if known >= SUMMARIES_SCHEMA {
         super::sums::add_queued(tx)?;
@@ -109,10 +113,16 @@ fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
     let (starter, agent, session) = c.started_by.parts();
     let short_id = c.short_id.clone().unwrap_or_else(|| c.made_short_id());
-    let (newest, new_cells): (&str, &[&dyn ToSql]) = match known >= SHORT_ID_SCHEMA {
-        true => (", short_id, report", &[&short_id, &c.report]),
-        false => ("", &[]),
-    };
+    let mut newest = String::new();
+    let mut new_cells: Vec<&dyn ToSql> = Vec::new();
+    if known >= SHORT_ID_SCHEMA {
+        newest.push_str(", short_id, report");
+        new_cells.extend([&short_id as &dyn ToSql, &c.report]);
+    }
+    if known >= UNITS_SCHEMA {
+        newest.push_str(", uncommitted");
+        new_cells.push(&c.uncommitted);
+    }
     let cells = params![
         c.id,
         c.project,
@@ -150,7 +160,7 @@ fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result
          VALUES ({marks})"
     );
     tx.prepare_cached(&sql)?
-        .execute(params_from_iter(cells.iter().chain(new_cells)))?;
+        .execute(params_from_iter(cells.iter().chain(&new_cells)))?;
     Ok(())
 }
 
@@ -164,11 +174,7 @@ fn insert_target(
     let busy = t.cpu.as_ref().ok();
     let phases = t.phases.as_ref().ok();
     let (others, broker) = (t.waits.others.map(nanos), t.waits.broker.map(nanos));
-    let why = t.why_ran.as_ref();
-    let changed = why.filter(|why| !why.changed.is_empty());
-    let changed = changed.map(|why| why.changed.join("\n"));
-    let name = why.and_then(|why| why.name.as_ref());
-    let why = why.map(|why| &why.why);
+    let (why, changed, name) = why_ran::cells(t.why_ran.as_ref());
     let mut newest = String::new();
     let mut new_cells: Vec<&dyn ToSql> = Vec::new();
     if known >= WAITS_SCHEMA {
@@ -324,9 +330,6 @@ fn insert_reused(tx: &Transaction<'_>, day: &str, c: &Command) -> rusqlite::Resu
     }
     Ok(())
 }
-
-/// How many of a project's newest commands are looked through for a target's last whole pass.
-const NEWEST_FOR_A_PASS: i64 = 1_000;
 
 /// The newest whole pass of target `?2` among the newest `?3` commands of project `?1`. CROSS JOIN
 /// keeps SQLite walking back from the newest command, where a pass is soon found, and the limit

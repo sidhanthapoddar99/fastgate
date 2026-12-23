@@ -188,7 +188,11 @@ fn one(m: &ArgMatches) -> Result<Outcome, Failure> {
     let history = source.runs(Some(&named.project), (i64::MIN, i64::MAX))?;
     let run = history.iter().find(|run| run.id == named.id);
     let run = run.ok_or_else(|| named_run::none(id))?;
-    let story = fastgate_analyze::story(run, &history);
+    let beside = match fastgate_analyze::held_up_in(run) {
+        Some(period) => source.runs(None, period)?,
+        None => Vec::new(),
+    };
+    let story = fastgate_analyze::story(run, &history, &beside);
     let kept = Kept::of(&source, run)?;
     Ok(Outcome::new()
         .text(story::text(&source.told, &story, &kept))

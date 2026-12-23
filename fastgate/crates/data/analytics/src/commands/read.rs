@@ -342,7 +342,7 @@ pub(crate) fn unsigned(n: i64) -> u64 {
     u64::try_from(n).unwrap_or(0)
 }
 
-fn lines(text: Option<&str>) -> Vec<String> {
+pub(crate) fn lines(text: Option<&str>) -> Vec<String> {
     text.into_iter()
         .flat_map(str::lines)
         .map(str::to_owned)

@@ -162,10 +162,11 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each target's last result in this worktree |
 | `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For a lint, format or typecheck unit it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all targets and units that share it: `web-oxlint ran: …` |
-| `fastgate analyze run <ID>` | from 0.7.1, everything about one kept run: where its time went, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
+| `fastgate analyze run <ID>` | from 0.7.1, everything about one kept run: where its time went, behind which runs it waited, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
 | `fastgate analyze` | from 0.7.1, the kept runs added up: core time, time to the verdict, threads used, the targets and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
 | `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
+| `fastgate analyze reuse` | from 0.7.1, how often an earlier pass answered for a test target or a unit of a gate, and why the others ran (`19_analyze.md` § Why targets ran again) |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, from 0.7.1 the time it can win at most, the most first, the version and the run ID that first and last showed it, and what to change |
 | `fastgate improve set <id> <status>` | saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash |

@@ -12,6 +12,7 @@ mod short_id;
 mod sums;
 #[cfg(test)]
 mod tests;
+mod units;
 mod waits;
 mod why_ran;
 mod write;
@@ -29,6 +30,7 @@ pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
 pub(crate) use short_id::{SHOWN_COLUMNS, shown, shown_columns};
 pub use sums::spread;
+pub use units::UnitCost;
 pub use waits::for_what;
 pub use why_ran::WhyRan;
 pub use write::{Ended, record_ended};
@@ -40,6 +42,10 @@ use std::time::Duration;
 /// How many days with commands the store keeps of commands, causes, day totals and disk days: a
 /// month and the month before it to compare with, and one more to spare.
 pub const KEEP_DAYS: u32 = 92;
+
+/// How many of a project's newest commands are looked through for the last whole pass of a target
+/// or a unit.
+const NEWEST_FOR_A_PASS: i64 = 1_000;
 
 /// A number, or why it is unknown. An unmeasured number is never stored or shown as zero.
 pub type Measured<T> = Result<T, String>;
@@ -57,8 +63,12 @@ pub struct Command {
     pub started_ms: i64,
     /// When the newest uncommitted file had been saved as it started, in the same milliseconds. The
     /// time from there to the start is what an early build could have used. `None` without such a
-    /// file, or when it was not looked up.
+    /// file, or when nobody knows; [`Self::uncommitted`] tells the two apart.
     pub saved_ms: Option<i64>,
+    /// How many files with no commit it had as it started, deleted ones too, but none that Git
+    /// ignores. `None` when nobody looked, the answer came too late, or fastgate was older than
+    /// 0.7.1.
+    pub uncommitted: Option<u32>,
     /// What was asked for, such as `run` or `gate`.
     pub command: String,
     /// Its own arguments, already free of secrets. `None` when they are not known.
@@ -89,6 +99,8 @@ pub struct Command {
     pub grant_threads: Option<u32>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<Reused>,
+    /// Those of a gate's lint, typecheck and check. None for a gate of a fastgate before 0.7.1.
+    pub units: Vec<UnitCost>,
     pub failures: Vec<Failed>,
 }
 
@@ -117,10 +129,23 @@ impl Command {
             None
         } else if self.filter.is_some() {
             Some(WhyRan::new(WhyRan::CHOSEN))
-        } else if self.asked_for_new_runs() {
-            Some(WhyRan::new(WhyRan::NO_CACHE))
         } else {
-            target.why_ran.clone()
+            self.why_new(target.why_ran.as_ref())
+        }
+    }
+
+    /// The same for `unit`, one of its own. The cases that a command chose are the tests' only.
+    pub fn why_unit_ran(&self, unit: &UnitCost) -> Option<WhyRan> {
+        match unit.reused || unit.time.is_none() {
+            true => None,
+            false => self.why_new(unit.why_ran.as_ref()),
+        }
+    }
+
+    fn why_new(&self, looked: Option<&WhyRan>) -> Option<WhyRan> {
+        match self.asked_for_new_runs() {
+            true => Some(WhyRan::new(WhyRan::NO_CACHE)),
+            false => looked.cloned(),
         }
     }
 }

@@ -1,4 +1,5 @@
-//! When the newest uncommitted file was saved, looked up beside the command, which never waits for it.
+//! How many uncommitted files a checkout has and when the newest was saved, looked up beside the
+//! command, which never waits for it.
 
 use fastgate_workspace::git::Repo;
 use std::path::PathBuf;
@@ -7,7 +8,17 @@ use std::time::UNIX_EPOCH;
 
 /// The answer, once it is there.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct LastSave(Arc<OnceLock<i64>>);
+pub(crate) struct LastSave(Arc<OnceLock<Uncommitted>>);
+
+/// The files of a checkout that differ from its commit, those that Git ignores left out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Uncommitted {
+    /// `None` when nobody knows, which is not none.
+    pub files: Option<u32>,
+    /// When the newest was saved, in milliseconds since the Unix epoch. `None` when nobody knows,
+    /// or only deleted files are among them.
+    pub saved_ms: Option<i64>,
+}
 
 impl LastSave {
     /// Starts to look in a checkout. The caller starts git itself, so a report always counts it.
@@ -16,17 +27,20 @@ impl LastSave {
         if let Some(listing) = repo.and_then(|repo| repo.uncommitted().ok()) {
             let answer = found.clone();
             std::thread::spawn(move || {
-                if let Some(saved) = listing.paths().and_then(|paths| newest(&paths)) {
-                    let _ = answer.0.set(saved);
+                if let Some(paths) = listing.paths() {
+                    let _ = answer.0.set(Uncommitted {
+                        files: u32::try_from(paths.len()).ok(),
+                        saved_ms: newest(&paths),
+                    });
                 }
             });
         }
         found
     }
 
-    /// The time in milliseconds since the Unix epoch, when it is known by now.
-    pub(super) fn known(&self) -> Option<i64> {
-        self.0.get().copied()
+    /// What is known by now.
+    pub(super) fn known(&self) -> Uncommitted {
+        self.0.get().copied().unwrap_or_default()
     }
 }
 

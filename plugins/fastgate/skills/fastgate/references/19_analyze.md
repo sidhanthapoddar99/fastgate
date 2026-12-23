@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <target>` since when, and `fastgate analyze reuse` why tests ran again. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <target>` since when, and `fastgate analyze reuse` why targets ran again. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -14,7 +14,8 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Is this week faster than the week before? | `fastgate analyze compare` |
 | Why did this run take longer than that one? | `fastgate analyze compare <ID> <ID>`, the earlier one first |
 | Since when is this target slower? | `fastgate analyze trend <target>` |
-| Why do tests run again instead of answering from their last pass? | `fastgate analyze reuse` |
+| Why do tests, lint or typecheck run again instead of answering from their last pass? | `fastgate analyze reuse` |
+| Behind which run did this one wait? | `fastgate analyze run <ID>` |
 | What happened on another machine? | `fastgate analyze --from <zip>`, with a zip that `fastgate export` wrote there |
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the target |
 | Why would this target run again now? | `fastgate why <target>` |
@@ -128,6 +129,7 @@ Start with the first one and run its last line. The hours are time from a comman
 run 5e31044a3327 (internal ID 1797996237293-897765): passed, exit 0, after 1m08s
   fastgate run --no-fail-fast api-tests web-tests worker-tests mail-tests
   project shop-4f2a9c01d7be, worktree /code/shop/slot-17, commit 6ae5fb6b6875
+  no uncommitted file
   2026-12-23 08:53 to 2026-12-23 08:55, started by Claude Code, fastgate 0.7.1
 
 Where its time went
@@ -167,7 +169,9 @@ Its report and log are no longer kept.
 
 "What set its end" is the way to look for time: only a faster step on that way makes the run end earlier. Here the build of `api-tests` held up the other two, so the 47 s of building matter and the 8.9 s of `mail-tests` do not.
 
-A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. The answer also says why each target ran again: in the words of the report while that is still on this machine, and later in the short words of "Why tests ran again". It ends with the paths of the report and the log.
+A run that waited in line for a second or longer lists the runs that had been granted threads meanwhile, of any project, at most three, the most threads for the longest first. That comes from the start and the end of the kept runs, so a run that is still going, or that an export leaves out, is missing. `no uncommitted file` means a clean checkout, and `uncommitted files: unknown` that nobody knows, as in every run before 0.7.1. A gate from 0.7.1 on lists the units of its lint, typecheck and check too, with the time each ran, or for a reused one the time of its pass.
+
+A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. The answer also says why each target ran again: in the words of the report while that is still on this machine, and later in the short words of "Why targets ran again". It ends with the paths of the report and the log.
 
 ## Did it get faster
 
@@ -211,12 +215,13 @@ The time is the core time divided by the threads used, so the two rows below it 
 - **Waits.** A target's time is without what it waited for others of its run, such as a shared build, a test slot or memory. fastgate records that since 0.7.1. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited, or their waits for the test database are long enough to make it. Do not call the target slower or faster then. Look at its core time, which no wait changes, or compare runs of 0.7.1 or later.
 - **`trend`** shows the middle wait of each day beside the time. It gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
 
-## Why tests ran again
+## Why targets ran again
 
 `fastgate analyze reuse` takes the same filters as `fastgate analyze`. A part of what `--top 4` prints:
 
 ```text
-An earlier pass answered for a test target 473 times, and the targets took 8h43m there. 13175 times a target ran: 152h14m, core time 517h45m (415 unknown).
+An earlier pass answered 473 times for a test target or a unit of a gate, which took 8h43m there. 13175 times one ran: 152h14m, core time 517h45m (415 unknown).
+140 gates do not say what became of the units of the lint and typecheck, as every gate of a fastgate before 0.7.1, so those are in no number here.
 
 Why they ran
   why                                        times    time  share              core time  names it gave
@@ -244,7 +249,8 @@ The runs that chose some of the cases
 | unknown | a fastgate before 0.7.1 ran it, or `[cache] reuse = false` is set | |
 
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
-- Only tests count. The records do not name the passes that lint, typecheck and check reused.
+- A test target counts, and so does each unit of a gate's lint, typecheck and check, such as one linter in one folder. `kind` in the list of targets tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that test target counts.
+- Two runs are in the same state when the command, the worktree, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. From 0.7.1 that holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
 
 ## Traps
 
