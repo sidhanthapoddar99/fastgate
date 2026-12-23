@@ -38,6 +38,8 @@ Changed
   - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
   - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
   - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
+- The end of a run with many database copies is faster, because all secrets are searched for at once.
+- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, beside one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
 

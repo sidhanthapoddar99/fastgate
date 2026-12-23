@@ -24,6 +24,7 @@ schema = ["dep:schemars"]
 test-project = []
 
 [dependencies]
+aho-corasick.workspace = true
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
 globset.workspace = true

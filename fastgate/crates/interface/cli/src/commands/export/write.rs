@@ -8,6 +8,7 @@ use super::files::{self, Found, Held, Projects};
 use super::{Exported, LeftOut, Part, Place, Step, Sum};
 use crate::commands::queue::capture::credentials;
 use crate::commands::report::redact::{Redaction, Redactor};
+use fastgate_workspace::config::secret::Secrets;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -168,8 +169,8 @@ impl Out<'_> {
     }
 
     /// `text` with these known secrets masked, counted with the other secrets.
-    pub(super) fn masked(&mut self, text: &str, secrets: &[String]) -> String {
-        let out = fastgate_workspace::config::secret::mask_values(text, secrets);
+    pub(super) fn masked(&mut self, text: &str, secrets: &Secrets) -> String {
+        let out = secrets.mask(text);
         let mask = fastgate_base::secret::MASK;
         let count = out
             .matches(mask)
@@ -308,20 +309,19 @@ impl Out<'_> {
 }
 
 /// The secrets a list of words holds when it is a command's, by the rule `queue exec` hides them
-/// by in live output.
-fn argument_secrets(items: &[Value]) -> Vec<String> {
+/// by in live output, if it holds any.
+fn argument_secrets(items: &[Value]) -> Option<Secrets> {
     let words: Vec<&[u8]> = items
         .iter()
         .map_while(Value::as_str)
         .map(str::as_bytes)
         .collect();
     if words.len() != items.len() || words.len() < 2 {
-        return Vec::new();
+        return None;
     }
-    credentials::of_arguments(&words)
-        .into_iter()
-        .map(|secret| String::from_utf8_lossy(&secret).into_owned())
-        .collect()
+    let found = credentials::of_arguments(&words);
+    let text = |secret: &Vec<u8>| String::from_utf8_lossy(secret).into_owned();
+    (!found.is_empty()).then(|| Secrets::default().with(found.iter().map(text)))
 }
 
 /// One table's rows not yet written, and whether its file is started.
