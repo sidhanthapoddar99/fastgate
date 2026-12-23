@@ -15,7 +15,7 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 
 In a JUnit report, a case counts as retried when it has a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element, or a `fastgate.retries` property above zero.
 
-The built-in runners need no reporter. When you run Vitest as a `command` with `junit = true`, its JUnit report does not show retries. Ask the user for a fastgate checkout then, copy `fastgate/reporters/vitest-retries.mjs` into the project, and pass `--reporter=./vitest-retries.mjs` to `vitest run`.
+The built-in runners need no reporter. When you run Vitest as a `command` with `junit = true`, its JUnit report does not show retries. Ask the user for a fastgate checkout then, copy `fastgate/reporters/vitest-retries.mjs` into the project, and pass `--reporter=./vitest-retries.mjs` to `vitest run`. It needs Vitest 5.1 or newer: Vitest 3 cannot load it, and with Vitest 4 a test that passed on a retry shows as a plain pass.
 
 ## A case that ran over its time limit
 

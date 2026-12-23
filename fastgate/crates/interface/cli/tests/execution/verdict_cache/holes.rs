@@ -210,6 +210,26 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
         "{said}"
     );
     super::whole::assert_hint(&said, "state/db/log.txt");
+    assert!(!said.contains("The same holds"), "{said}");
+    // Every other folder is named at once.
+    let more = "mkdir -p more/a more/b; echo run >> more/a/x; echo run >> more/b/x\n";
+    project.write(
+        "note",
+        &format!("{NOTE}{more}mkdir -p state/db; echo run >> state/db/log.txt\n"),
+    );
+    project.write(".gitignore", "state/\nmore/\n");
+    project.fresh("two more folders");
+    let said = told(&project.fresh("they grew")).expect("a warning");
+    assert!(
+        said.contains("The same holds for what changed in `more/b` and `state/db`."),
+        "{said}"
+    );
+    project.write(".gitignore", "state/\n");
+    std::fs::remove_dir_all(project.root().join("more")).expect("removed");
+    project.write(
+        "note",
+        &format!("{NOTE}mkdir -p state/db; echo run >> state/db/log.txt\n"),
+    );
     project.write(".fastignore", "/state/\n");
     commit(project.root(), "exclude the generated state");
     assert_eq!(told(&project.fresh_once("nothing reads it")), None);

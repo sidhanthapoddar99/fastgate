@@ -28,8 +28,8 @@ pub(super) struct Concluded {
     pub(super) learned: Vec<PathBuf>,
     /// Why this run stores no pass.
     pub(super) withhold: Option<String>,
-    /// The file a test read that changed during the run, relative to the checkout's top.
-    pub(super) changed: Option<PathBuf>,
+    /// The files a test read that changed during the run, relative to the checkout's top.
+    pub(super) changed: Vec<PathBuf>,
     /// What the pass checks now that it did not before.
     pub(super) stamped: Option<Stamped>,
     pub(super) gaps: Vec<Gap>,
@@ -68,13 +68,18 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
         gaps,
         ..
     } = observed;
-    if let Some(path) = changed.iter().find_map(|path| view.unclaimed(path)) {
+    let changed: Vec<PathBuf> = changed
+        .iter()
+        .filter_map(|path| view.unclaimed(path))
+        .collect();
+    if let Some(first) = changed.first() {
         return Concluded {
             withhold: Some(format!(
-                "{} was read and changed during the command, so no pass is stored",
-                view.redactor.ignored_description(&path)
+                "{} {} read and changed during the command, so no pass is stored",
+                with_more(view.redactor.ignored_description(first), changed.len()),
+                if changed.len() == 1 { "was" } else { "were" }
             )),
-            changed: Some(path),
+            changed,
             gaps,
             ..Concluded::default()
         };
@@ -86,6 +91,15 @@ pub(super) fn conclude(observed: Observed, view: &View<'_>, bound: Bound) -> Con
     let mut done = stamp_all(&opened, view, before, bound);
     done.gaps = gaps;
     done
+}
+
+/// The `first` of `count` files, and how many more there are.
+pub(super) fn with_more(first: String, count: usize) -> String {
+    match count {
+        0 | 1 => first,
+        2 => format!("{first} and 1 more file"),
+        n => format!("{first} and {} more files", n - 1),
+    }
 }
 
 /// Stamps each of `opened`, relative to the checkout's top, until the bound is spent. A file that
