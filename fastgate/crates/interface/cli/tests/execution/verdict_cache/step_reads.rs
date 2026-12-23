@@ -134,18 +134,33 @@ impl Stepped {
     }
 }
 
-/// Runs `check` for each runner, with one target and with two that share the step.
+type Project = (&'static str, &'static [&'static str]);
+
+const ONE: &[&str] = &["t"];
+const TWO: &[&str] = &["t", "u"];
+/// Each runner, with one target and with two that share the step.
+const EVERY: [Project; 6] = [
+    (RUST, ONE),
+    (RUST, TWO),
+    (GO, ONE),
+    (GO, TWO),
+    (COMMAND, ONE),
+    (COMMAND, TWO),
+];
+/// Each runner once, for one more step under a rule that [`EVERY`] project meets with another. What
+/// a step may read is found without a look at the runner or at how many targets share the step.
+const ONCE: [Project; 3] = [(RUST, TWO), (GO, ONE), (COMMAND, TWO)];
+
+/// Runs `check` for [`EVERY`] project.
 fn each(step: &str, body: &str, check: impl Fn(&Stepped) + Sync) {
-    each_of(&[RUST, GO, COMMAND], step, body, check);
+    each_of(&EVERY, step, body, check);
 }
 
-fn each_of(kinds: &[&'static str], step: &str, body: &str, check: impl Fn(&Stepped) + Sync) {
+fn each_of(projects: &[Project], step: &str, body: &str, check: impl Fn(&Stepped) + Sync) {
     std::thread::scope(|scope| {
-        for kind in kinds {
-            for targets in [&["t"][..], &["t", "u"]] {
-                let check = &check;
-                scope.spawn(move || check(&Stepped::new(kind, targets, step, body)));
-            }
+        for (kind, targets) in projects {
+            let check = &check;
+            scope.spawn(move || check(&Stepped::new(kind, targets, step, body)));
         }
     });
 }
@@ -165,8 +180,9 @@ fn what_a_step_writes_ends_no_reuse() {
         (SCRIPT, NEW),
         (SCRIPT, more),
     ];
+    let mut projects = &EVERY[..];
     for (step, body) in bodies.into_iter().chain([(LISTED, NEW), (NAMED, NEW)]) {
-        each(step, body, |project| {
+        each_of(projects, step, body, |project| {
             let (first, notes) = project.green();
             assert!(!first, "the first run: {notes}");
             for _ in 0..2 {
@@ -174,6 +190,7 @@ fn what_a_step_writes_ends_no_reuse() {
                 assert!(reused, "{step}{body}{notes}");
             }
         });
+        projects = &ONCE;
     }
 }
 
@@ -184,8 +201,9 @@ fn what_a_step_writes_ends_no_reuse() {
 fn a_folder_that_nobody_here_may_open_ends_no_reuse() {
     use std::fs::{Permissions, set_permissions};
     use std::os::unix::fs::PermissionsExt;
-    for step in [SCRIPT, "command = ['sh', 'prepare.sh']\n"] {
-        each(step, SAME, |project| {
+    let beside = "command = ['sh', 'prepare.sh']\n";
+    for (step, projects) in [(SCRIPT, &EVERY[..]), (beside, &ONCE)] {
+        each_of(projects, step, SAME, |project| {
             let dir = project.sample.dir.path();
             write(dir, "prepare.sh", SAME);
             commit(dir, "a script beside the boundary");
@@ -293,8 +311,8 @@ fn a_new_worktree_reuses_the_pass_of_another_after_its_steps() {
 }
 
 /// Checks that a file which the step alone reads, outside the boundary, counts.
-fn only_the_step_reads(step: &str) {
-    each(step, "grep -q one data/local.in\n", |project| {
+fn only_the_step_reads(projects: &[Project], step: &str) {
+    each_of(projects, step, "grep -q one data/local.in\n", |project| {
         let set = |text| write(project.sample.dir.path(), "data/local.in", text);
         assert!(!project.reused(), "the first run");
         assert!(project.reused(), "the same files");
@@ -322,23 +340,26 @@ fn only_the_step_reads(step: &str) {
 
 #[test]
 fn an_ignored_file_that_a_script_of_the_step_reads_counts() {
-    only_the_step_reads(SCRIPT);
+    only_the_step_reads(&EVERY, SCRIPT);
 }
 
 #[test]
 fn an_ignored_file_that_the_words_of_the_step_read_counts() {
-    only_the_step_reads("command = ['sh', '-c', 'grep -q one data/local.in']\n");
+    only_the_step_reads(
+        &ONCE,
+        "command = ['sh', '-c', 'grep -q one data/local.in']\n",
+    );
 }
 
 #[test]
 fn an_ignored_file_that_a_program_of_the_step_reads_counts() {
-    only_the_step_reads(PROGRAM);
+    only_the_step_reads(&ONCE, PROGRAM);
 }
 
 /// No script leads the run to the rest of the checkout here.
 #[test]
 fn an_ignored_file_that_the_step_names_to_a_program_counts() {
-    only_the_step_reads("command = ['grep', '-q', 'one', 'data/local.in']\n");
+    only_the_step_reads(&ONCE, "command = ['grep', '-q', 'one', 'data/local.in']\n");
 }
 
 /// A step that names its `inputs` is taken at its word.
@@ -356,7 +377,7 @@ fn an_ignored_file_that_no_input_names_does_not_count() {
 #[test]
 fn an_installed_package_out_of_the_checkout_costs_the_pass_and_not_the_run() {
     let beside = tempfile::tempdir().expect("a folder");
-    each_of(&[RUST, GO], SCRIPT, "true\n", |project| {
+    each_of(&EVERY[..4], SCRIPT, "true\n", |project| {
         let dir = project.sample.dir.path();
         write(dir, "node_modules/.package-lock.json", "{}");
         let link = dir.join("node_modules/linked");
@@ -431,7 +452,7 @@ fn a_changed_run_finds_an_edit_to_a_file_that_only_the_step_reads() {
 fn a_step_that_leads_a_package_out_of_the_checkout_costs_the_pass_and_not_the_run() {
     let body = "mkdir -p node_modules\n: > node_modules/.package-lock.json\n\
                 [ -e node_modules/linked ] || ln -s \"${0%/*}\" node_modules/linked\n";
-    each_of(&[RUST, GO], PROGRAM, body, |project| {
+    each_of(&EVERY[..4], PROGRAM, body, |project| {
         for _ in 0..2 {
             let (report, exit) = project.run(project.targets);
             assert_eq!(exit, 0, "{report}");
@@ -555,9 +576,10 @@ fn a_listed_file_that_the_step_puts_back_leaves_the_pass_with_the_later_look() {
 #[test]
 fn a_file_that_another_target_writes_takes_back_no_reused_pass() {
     let writes = "mkdir -p data\ndate +%s%N > data/report.txt\n";
-    for step in [SCRIPT, LISTED] {
-        each(step, "true\n", |project| {
-            beside_a_writer(project, step, (writes, &["two\n", "three\n"]));
+    let edits: &[&str] = &["two\n", "three\n"];
+    for (step, projects, edits) in [(SCRIPT, &EVERY[..], edits), (LISTED, &ONCE, &edits[..1])] {
+        each_of(projects, step, "true\n", |project| {
+            beside_a_writer(project, step, (writes, edits));
         });
     }
 }
@@ -568,7 +590,7 @@ fn a_file_that_another_target_writes_takes_back_no_reused_pass() {
 fn a_link_that_another_target_leaves_takes_back_no_reused_pass() {
     let writes = "[ $(cat beside/note) = one ] || {\nmkdir -p node_modules\n\
                   : > node_modules/.package-lock.json\nln -sfn /usr node_modules/linked\n}\n";
-    each_of(&[RUST, GO], SCRIPT, "true\n", |project| {
+    each_of(&EVERY[..4], SCRIPT, "true\n", |project| {
         beside_a_writer(project, SCRIPT, (writes, &["two\n"]));
     });
 }
