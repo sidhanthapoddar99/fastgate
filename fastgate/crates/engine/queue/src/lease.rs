@@ -135,10 +135,14 @@ impl Lease {
         &self.store
     }
 
-    /// The folder for a file this run's starter hands its command, and how the file's name must
-    /// begin. The queue removes what a killed starter left there once the run's lease is gone.
-    pub fn handover(&self) -> (std::path::PathBuf, String) {
-        (self.store.dir("launch"), format!("{}+", self.run()))
+    /// A new file for what this run's starter hands the processes it starts, which only this
+    /// account can read. It goes when it drops, and one that a killed starter left goes when the
+    /// queue sets the run's lease aside.
+    pub fn hand_over(&self) -> std::io::Result<tempfile::NamedTempFile> {
+        tempfile::Builder::new()
+            .prefix(&format!("{}+", self.run()))
+            .suffix(crate::store::HANDED)
+            .tempfile_in(std::path::absolute(self.store.dir("launch"))?)
     }
 
     /// Keep this lease's exact retirement proof for a dependent resource owner.

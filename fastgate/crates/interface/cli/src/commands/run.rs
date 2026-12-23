@@ -705,18 +705,10 @@ fn run_targets(
             verdicts.sample_every_match();
         }
         Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
-        if let Some(metadata) = leaf
-            .shared_metadata
-            .as_ref()
-            .and_then(|meta_ref| load_shared_metadata(run.invocation_folder, meta_ref))
-        {
+        if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
             verdicts.with_shared_metadata(metadata);
         }
-        if let Some(handoff) = leaf
-            .before_handoff
-            .as_ref()
-            .and_then(|handoff_ref| load_before_handoff(run.invocation_folder, handoff_ref))
-        {
+        if let Some(handoff) = leaf.before_handoff.as_ref().and_then(load_before_handoff) {
             verdicts.with_before_handoff(handoff);
         }
     }
@@ -1004,29 +996,20 @@ fn new_run_id(started: SystemTime) -> String {
     format!("{ms}-{}", std::process::id())
 }
 
-/// Reads and verifies the coordinator's pre-run `cargo metadata` answers from `invocation_folder`.
-/// Checks regular-file type and byte cap before reading so a large or special file is never pulled
-/// into memory. Any missing file, invalid filename, size/digest mismatch or malformed JSON returns
-/// `None` so the worker asks Cargo itself.
+/// Reads and verifies the coordinator's pre-run `cargo metadata` answers. Checks regular-file type
+/// and byte cap before reading so a large or special file is never pulled into memory. Any missing
+/// file, size/digest mismatch or malformed JSON returns `None` so the worker asks Cargo itself.
 fn load_shared_metadata(
-    invocation_folder: &Folder,
     meta_ref: &fastgate_run::verdict_cache::SealedFile,
 ) -> Option<fastgate_run::verdict_cache::SharedMetadata> {
-    let bytes = meta_ref.read(
-        invocation_folder,
-        fastgate_run::verdict_cache::SharedMetadata::MAX_BYTES,
-    )?;
+    let bytes = meta_ref.read(fastgate_run::verdict_cache::SharedMetadata::MAX_BYTES)?;
     serde_json::from_slice(&bytes).ok()
 }
 
 fn load_before_handoff(
-    invocation_folder: &Folder,
     handoff_ref: &fastgate_run::verdict_cache::SealedFile,
 ) -> Option<fastgate_run::verdict_cache::BeforeHandoff> {
-    let bytes = handoff_ref.read(
-        invocation_folder,
-        fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES,
-    )?;
+    let bytes = handoff_ref.read(fastgate_run::verdict_cache::BeforeHandoff::MAX_BYTES)?;
     fastgate_run::verdict_cache::BeforeHandoff::from_bytes(&bytes)
 }
 

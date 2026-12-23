@@ -5,7 +5,6 @@ use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::{Sample, assert_reused, commit, document, target};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
 
 const NAMES: [&str; 3] = ["alpha", "beta", "gamma"];
 
@@ -74,27 +73,13 @@ impl Fixture {
     }
 }
 
-fn assert_no_shared_metadata_left(root: &Path) {
-    fn walk(dir: &Path) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            assert!(
-                !matches!(
-                    path.file_name().and_then(|n| n.to_str()),
-                    Some(".shared-metadata.json" | ".before-handoff.bin")
-                ),
-                "coordinator handoff file left behind: {}",
-                path.display()
-            );
-            if path.is_dir() {
-                walk(&path);
-            }
-        }
-    }
-    walk(root);
+/// Everything that a run hands its workers lies in the queue's folder and goes with the run.
+fn assert_nothing_handed_is_left(sample: &Sample) {
+    let launch = sample.runtime().join("fastgate/queue/v5/launch");
+    let files = fs::read_dir(launch).unwrap().flatten();
+    let names = files.map(|entry| entry.file_name().into_string().unwrap());
+    let left: Vec<_> = names.filter(|name| name.ends_with(".plan")).collect();
+    assert!(left.is_empty(), "handed files left behind: {left:?}");
 }
 
 fn has_stage(report: &Value, name: &str) -> bool {
@@ -332,7 +317,7 @@ fn a_run_that_ends_before_its_first_worker_leaves_no_handoff_file() {
     let (doc, exit) = document(&run.output().unwrap());
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(doc["targets"], Value::Null, "{doc}");
-    assert_no_shared_metadata_left(fixture.sample.home.path());
+    assert_nothing_handed_is_left(&fixture.sample);
 }
 
 #[test]
@@ -341,7 +326,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
 
     let cold = fixture.run_json(&[], &[]);
     assert_cold_run(&cold);
-    assert_no_shared_metadata_left(fixture.sample.home.path());
+    assert_nothing_handed_is_left(&fixture.sample);
     assert_history_names_head(&fixture.sample);
 
     let reused = fixture.run_json(&[], &[]);

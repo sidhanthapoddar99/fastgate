@@ -75,7 +75,7 @@ impl Batch<'_> {
         workers: &mut Workers,
     ) -> Result<(), ResourceFault> {
         let dir = Claimed::reopen_claim(&ticket.folder, ticket.id)?;
-        let bytes = ticket.seal.read_checked(&dir, 1024 * 1024)?;
+        let bytes = ticket.seal.read_checked(1024 * 1024)?;
         let exports: Exports =
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
@@ -237,7 +237,7 @@ impl Workers {
             values: std::mem::take(&mut self.exports),
         };
         let bytes = serde_json::to_vec(&output).map_err(|_| "invalid shared service exports")?;
-        let seal = SealedFile::write(handoff, "exports.json", &bytes)?;
+        let seal = SealedFile::write(&handoff.path().join("exports.json"), &bytes)?;
         Ok(SharedTicket {
             loss: self.servers.iter().map(|s| s.ended.clone()).collect(),
             folder: handoff.path().to_owned(),
