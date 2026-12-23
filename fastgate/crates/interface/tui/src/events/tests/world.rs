@@ -32,7 +32,7 @@ impl Source for Stories {
     fn refresh(&mut self) {}
     fn want_cases(&mut self, _: bool) {}
     fn want_activity(&mut self, _: bool) {}
-    fn want_runs_of(&mut self, _: Option<String>) {}
+    fn want_runs_of(&mut self, _: Option<String>, _: Vec<String>) {}
     fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
@@ -113,6 +113,18 @@ impl Actions for Does {
         std::thread::sleep(SAVING + Duration::from_millis(200));
         self.installed.fetch_add(1, Ordering::Relaxed);
         Ok(placed(1))
+    }
+    fn projects(&self, _: bool) -> Result<Vec<crate::projects::Project>, String> {
+        Ok(Vec::new())
+    }
+    fn preview_removal(&self, _: &[String]) -> Result<crate::projects::Removal, String> {
+        Err("the world keeps no projects".into())
+    }
+    fn remove_projects(
+        &self,
+        _: &[crate::projects::Going],
+    ) -> Result<crate::projects::Removal, String> {
+        Err("the world keeps no projects".into())
     }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)

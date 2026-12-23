@@ -23,6 +23,7 @@ fn window(whole: &Status, ask: &RunsAsk) -> RunWindow {
         .filter(|r| ask.project.as_ref().is_none_or(|p| &r.project == p))
         .filter(|r| run_ended(r) >= ask.since_ms)
         .filter(|r| ask.narrowed || r.filter.is_none())
+        .filter(|r| !ask.without.contains(&r.project))
         .collect();
     let all = listed.len() as u64;
     let mut list: Vec<CommandRun> = listed

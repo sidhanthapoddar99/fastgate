@@ -4,6 +4,7 @@
 
 use super::{Body, Boxed, EDGES, Piece, TILE, groups, thumb, window};
 use crate::app::{App, Shown};
+use crate::pages::RowKey;
 use ratatui::layout::{Position, Rect};
 
 /// Which part of the sheet is in view.
@@ -64,14 +65,19 @@ pub(super) fn body(app: &App, shown: &Shown, tiles: bool, page: Rect) -> Body {
     let mut y = tiles.bottom();
     let mut boxes = Vec::new();
     for (group, rows) in groups(shown) {
-        let lines = lines(shown, group, &rows);
+        let limit = shown.sections.get(group).and_then(|s| s.limit);
+        let sum = ends_in_sum(shown, &rows);
+        let (view, top) = in_view(app, limit, &rows, sum);
+        let lines = lines(shown, group, &view);
         let height = EDGES.saturating_add(u16::try_from(lines.len()).unwrap_or(u16::MAX));
         boxes.push(Boxed {
             group,
             area: Rect { y, height, ..page },
             lines,
+            limited: view.len() < rows.len(),
+            sum,
             rows,
-            top: 0,
+            top,
         });
         y = y.saturating_add(height);
     }
@@ -94,6 +100,26 @@ pub(super) fn body(app: &App, shown: &Shown, tiles: bool, page: Rect) -> Body {
         }),
         ..Body::default()
     }
+}
+
+/// The rows of a box that are in view, and the first of them: all, or in a box that shows only so
+/// many the ones about the selected row, with their sum under them.
+fn in_view(app: &App, limit: Option<usize>, rows: &[usize], sum: bool) -> (Vec<usize>, usize) {
+    let Some(limit) = limit else {
+        return (rows.to_vec(), 0);
+    };
+    let (list, sum) = rows.split_at(rows.len() - usize::from(sum));
+    let at = app.position();
+    let at = at.and_then(|at| list.iter().position(|row| *row == at));
+    let top = window(list.len(), limit, app.state().rows, at);
+    let view = list.iter().skip(top).take(limit).chain(sum);
+    (view.copied().collect(), top)
+}
+
+/// Whether the last of these rows is the sum of the others.
+fn ends_in_sum(shown: &Shown, rows: &[usize]) -> bool {
+    let last = rows.last().and_then(|row| shown.item(*row));
+    last.is_some_and(|item| item.key == RowKey::projects_sum())
 }
 
 /// A box's lines: its column heads, then its rows, each heading over the first row it holds and

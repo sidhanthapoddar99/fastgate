@@ -164,6 +164,11 @@ exit: Some(0)
       "state": "none",
       "why": "no project's packages were checked yet: `fastgate run` and `fastgate vulnerabilities` check them"
     },
+    "temporary": {
+      "state": "read",
+      "projects": [],
+      "read_at_ms": <live>
+    },
     "commands": {
       "state": "read",
       "runs": [

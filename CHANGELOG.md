@@ -13,6 +13,8 @@ Added
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
 - **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
+- **The live view hides the projects in temporary folders,** such as those of trials and tests, from every list and sum, and says how many it hides. `P`, or a click on that number, shows them. A run that is active now is always shown.
+- **The live view's page Global lists the projects and removes the ones you choose.** Space or a click chooses one, `a` every temporary one, and `X` shows what a removal takes. Only a yes there removes it, with the same code as the command.
 - **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 - A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
 

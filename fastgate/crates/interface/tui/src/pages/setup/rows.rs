@@ -1,7 +1,7 @@
 //! The table: its columns at each width, and the cells of a row.
 
 use super::ability::Ability;
-use super::parts::{self, Look, files, storage, updates};
+use super::parts::{self, Look, files, projects, storage, updates};
 use super::{Place, Setup, Shelf, advice, detail, look, setting};
 use crate::catalogue::Entry;
 use crate::cx::{Cx, Width};
@@ -23,6 +23,11 @@ pub(super) fn sections(setup: &Setup, cx: &Cx<'_>) -> Vec<Section> {
             Look::Note => vec![Column::rest("")],
             Look::Disk => vec![Column::left("", storage::widest()), Column::rest("")],
             Look::Files => files::columns(setup, cx),
+            Look::Projects => return projects::section(setup, cx, boxed.title.clone()),
+            Look::Clean => vec![
+                Column::left("", projects::actions_width()),
+                Column::rest(""),
+            ],
         };
         let head = Some(at) == first || boxed.look == Look::Files;
         // Each box has its title on its edge, which costs no row.
@@ -229,6 +234,12 @@ pub(super) fn cells(
         Place::Quiet => vec![Line::from(t.span(Role::Dim, super::QUIET))],
         Place::Source(at) => files::cells(setup, cx, at, widths),
         Place::Look | Place::Install => updates::cells(cx, place, widths),
+        // Their cells follow the columns, which the page's own `row` knows.
+        Place::Project(_)
+        | Place::ProjectSum
+        | Place::NoProjects
+        | Place::ChooseTemporary
+        | Place::RemoveProjects => Vec::new(),
     }
 }
 

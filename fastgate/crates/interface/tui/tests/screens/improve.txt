@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾   n
+ │ 2     │  The last 7 days, always    p  all projects ▾
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~5m 16s/day    │ │ 4            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ fastgate       │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -215,7 +215,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾   n
+ │ 2     │  The last 7 days, always    p  all projects ▾
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~8m 36s/day    │ │ 5            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ +~18 GB wri…   │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -281,7 +281,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾   n
+ │ 2     │  The last 7 days, always    p  all projects ▾
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~5m 16s/day    │ │ 4            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ fastgate       │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -356,7 +356,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾   n
+ │ 2     │  The last 7 days, always    p  all projects ▾
  │ 3 ✗2  │ ╭ Best single ch… ╮ ╭ Suggesti… ╮ ╭ Time on runs ╮ ╭ Written by r… ╮
  │ 4     │ │ —               │ │ 0         │ │ 1h 32m a day │ │ 200 GB/day+   │
  │ 5     │ │                 │ │           │ │ 54% building │ │ 3 unknown     │
