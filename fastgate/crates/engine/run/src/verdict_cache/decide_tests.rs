@@ -395,8 +395,10 @@ fn keys_equal_one_verdict_key_per_build() {
         features: Vec::new(),
         targets: RustTargets::default(),
         shares: Vec::new(),
+        guests: Vec::new(),
         build_settings: Default::default(),
         only_held: true,
+        either: true,
     }));
     let dir = checkout.claim("keys-held");
     let mut run = checkout.run(&checkout.home, &dir, &languages);

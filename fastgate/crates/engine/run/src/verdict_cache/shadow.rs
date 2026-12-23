@@ -62,7 +62,7 @@ impl Ledger {
         let proved = super::proof::judged_pass(target, crate::CaseResult::retry_free).is_some();
         let shared_build = target.build_mode == Some("group")
             && group_members(run)
-                .is_some_and(|members| self.shares_build_with_fresh(&target.name, members));
+                .is_some_and(|members| self.shares_build_with_fresh(&target.name, &members));
         let origin = self.would_reuse.get(&target.name).cloned();
         Shadow {
             would_reuse: origin.is_some(),
@@ -81,15 +81,13 @@ impl Ledger {
 
 /// The targets a Rust target shares its one build with in this run, itself included; `None` when
 /// it builds alone.
-fn group_members(run: Option<&Run>) -> Option<&[String]> {
-    match run.map(|run| &run.kind) {
-        Some(RunKind::Rust(rust)) => rust
-            .build
-            .group
-            .as_ref()
-            .map(|group| group.members.as_slice()),
-        _ => None,
-    }
+fn group_members(run: Option<&Run>) -> Option<Vec<String>> {
+    let Some(RunKind::Rust(rust)) = run.map(|run| &run.kind) else {
+        return None;
+    };
+    let group = rust.build.group.as_ref()?;
+    let guests = group.guests.iter().map(|share| &share.name);
+    Some(group.members.iter().chain(guests).cloned().collect())
 }
 
 /// The part of a target's `wall` time reuse would have saved: all of it, or without its `build`
