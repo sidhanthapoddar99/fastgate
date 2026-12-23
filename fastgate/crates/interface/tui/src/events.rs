@@ -136,7 +136,7 @@ impl Links {
                 let actions = &self.actions;
                 // The command reads the keys of its own questions, so nobody else may.
                 let ended = match self.keys.hold() {
-                    Ok(_held) => screen.hand_over(|| actions.run_here(&command))?,
+                    Ok(_held) => screen.aside(|| actions.run_here(&command))?,
                     Err(why) => Err(why),
                 };
                 drop(self.mail.send(Mail::Said(Msg::RanHere { command, ended })));

@@ -34,14 +34,14 @@ timeout = "4s"
 
 /// Starts a run of the project, and holds it before its command starts until [`go`] is called.
 /// Gives the run and its ID.
-fn held(s: &Sample, args: &[&str]) -> (std::process::Child, String) {
+pub(super) fn held(s: &Sample, args: &[&str]) -> (std::process::Child, String) {
     let run = busy::piped(s.command().args(args).envs([FIXED_QUEUE]));
     let mark = s.dir.path().join("held");
     busy::until("the step runs", || mark.exists());
     (run, s.running_lease())
 }
 
-fn go(s: &Sample) {
+pub(super) fn go(s: &Sample) {
     s.write("go", "");
 }
 

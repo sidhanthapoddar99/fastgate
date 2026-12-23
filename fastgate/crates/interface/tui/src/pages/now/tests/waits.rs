@@ -114,7 +114,7 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
         stage.press("up up up");
         let screen = stage.screen(width, height);
         assert!(
-            super::told(&screen, "Threads  ").contains("1.0 busy of the 12 threads it holds"),
+            super::told(&screen, "Cores  ").contains("1.0 busy now"),
             "{screen}"
         );
         assert!(
@@ -130,19 +130,82 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
     );
 }
 
+/// A run that keeps more cores busy than its share beside one that uses little of a larger one.
 #[test]
-fn one_thread_is_no_threads() {
+fn the_cores_and_the_share_are_two_numbers_and_the_details_say_what_they_are() {
     let doc = with(|q| {
-        q.running.truncate(1);
-        (q.running[0].threads, q.running[0].cpu_threads) = (1, Some(0.9));
+        q.waiting.clear();
+        q.running.truncate(2);
+        let numbers = [(8, 8.8, 24), (16, 5.5, 24)];
+        for (run, (threads, cores, most)) in q.running.iter_mut().zip(numbers) {
+            (run.threads, run.cpu_threads) = (threads, Some(cores));
+            run.threads_max = Some(most);
+        }
     });
     let mut stage = Stage::new(doc);
-    stage.styled(120, 40);
-    stage.press("up up up");
-    let screen = stage.screen(120, 40);
+    stage.styled(180, 48);
+    let wide = stage.screen(180, 48);
+    assert!(line(&wide, "SHARE").contains("CORES NOW  SHARE"), "{wide}");
     assert!(
-        super::told(&screen, "Threads  ").contains("0.9 busy of the 1 thread it holds"),
-        "{screen}"
+        line(&wide, "slot-3    ● Agy").contains("8.8      8  "),
+        "{wide}"
+    );
+    assert!(
+        line(&wide, "slot-4    ● Claude").contains("5.5     16  "),
+        "{wide}"
+    );
+    stage.press("up up");
+    let told = stage.screens(120, 40);
+    let share = super::told(&told, "Share  ");
+    for said in [
+        "8 threads at once, of the 24 for all runs.",
+        "Other runs hold the rest.",
+        "Its tests can start programs of their own, so it uses more now.",
+    ] {
+        assert!(share.contains(said), "{said}\n{told}");
+    }
+}
+
+/// The whole target takes minutes, and what a filter names takes seconds. So a narrowed run says
+/// that its time is not known, and is held against none of the full runs.
+#[test]
+fn a_run_with_a_filter_is_held_against_the_runs_with_the_same_filter() {
+    let filter = "--filter lane";
+    let narrowed = |usual: Option<u64>| {
+        let mut doc = with(|q| {
+            q.running.truncate(1);
+            q.waiting.clear();
+            let run = &mut q.running[0];
+            (run.filter, run.usual_ms) = (Some(filter.into()), usual);
+        });
+        if let Some(fastgate_status::Part::Read(c)) =
+            doc.commands.as_mut().filter(|_| usual.is_some())
+        {
+            let mut like: Vec<_> = c.runs.iter_mut().collect();
+            like.retain(|r| r.targets.iter().any(|t| t.target == "api"));
+            assert!(like.len() > 2, "the story has more runs of api");
+            like.truncate(2);
+            like.into_iter()
+                .for_each(|r| r.filter = Some(filter.into()));
+        }
+        let mut stage = Stage::new(doc);
+        stage.styled(120, 40);
+        stage.press("up up up");
+        stage.screens(120, 40)
+    };
+    let unknown = narrowed(None);
+    assert!(line(&unknown, "api  ").contains("no usual time yet"));
+    let asked = super::told(&unknown, "Asked for  ");
+    assert!(
+        asked.contains("--filter lane, whose usual time is not known yet"),
+        "{unknown}"
+    );
+    assert!(!unknown.contains("Last runs"), "{unknown}");
+    let known = narrowed(Some(150_000));
+    assert!(line(&known, "api  ").contains("of ~2m 30s"), "{known}");
+    assert!(
+        known.contains("Last runs of api with its filter"),
+        "{known}"
     );
 }
 

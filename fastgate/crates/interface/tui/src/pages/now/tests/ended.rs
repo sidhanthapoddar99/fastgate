@@ -282,7 +282,8 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
         "Started",
         "this machine, dev-desktop",
         "Ubuntu 24.04.1 LTS",
-        "Threads",
+        "Cores",
+        "Share",
     ] {
         assert!(running.contains(said), "{said}\n{running}");
     }

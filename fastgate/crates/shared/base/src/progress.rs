@@ -48,10 +48,13 @@ pub struct Target {
     pub started_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
-    /// The median time of its full runs; `None` with no history.
+    /// The filter of a run that was given `--filter` or `--case`, so it runs only some tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    /// The median time of its full runs, or of those with the same filter; `None` with no history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usual_ms: Option<u64>,
-    /// The tests its newest full run judged; `None` with no history.
+    /// The tests that the newest of those runs judged; `None` with no history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<u64>,
     /// What the machine lacks, while a command of the target waits for room to start.

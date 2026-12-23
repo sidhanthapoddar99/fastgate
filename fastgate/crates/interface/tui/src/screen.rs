@@ -28,6 +28,9 @@ pub(crate) trait Screen {
     /// Gives the terminal back as quitting does and does `work`, in which another program has it.
     /// Once that is over the view takes the terminal again and draws everything next time.
     fn hand_over<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T>;
+    /// Leaves the view's screen for `work`, which shows and asks something at the terminal in the
+    /// modes that the view set. They stay the view's, so every way out of `work` gives them back.
+    fn aside<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T>;
 }
 
 /// One frame goes out in one piece when it fits here, and it nearly always does.
@@ -82,6 +85,11 @@ pub fn give_back_modes() {
 /// Nothing can be done about a terminal that does not take it.
 fn give_back() {
     let _ = disable_raw_mode();
+    leave();
+}
+
+/// The first screen, the mouse and the cursor, in the modes as they are.
+fn leave() {
     let _ = execute!(
         std::io::stdout(),
         EndSynchronizedUpdate,
@@ -117,6 +125,16 @@ impl Owned {
     }
 }
 
+impl Owned {
+    /// Takes what it left or gave back. It draws everything next time.
+    fn come_back(&mut self) -> std::io::Result<()> {
+        take()?;
+        execute!(self.terminal.backend_mut(), EnableMouseCapture)?;
+        let (width, height) = size()?;
+        self.terminal.resize(Rect::new(0, 0, width, height))
+    }
+}
+
 impl Screen for Owned {
     fn draw(&mut self, app: &App) -> std::io::Result<()> {
         if GIVEN_BACK.load(Ordering::SeqCst) {
@@ -148,10 +166,18 @@ impl Screen for Owned {
         Write::flush(self.terminal.backend_mut())?;
         give_back();
         let done = work();
-        take()?;
-        execute!(self.terminal.backend_mut(), EnableMouseCapture)?;
-        let (width, height) = size()?;
-        self.terminal.resize(Rect::new(0, 0, width, height))?;
+        self.come_back()?;
+        Ok(done)
+    }
+
+    fn aside<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T> {
+        Write::flush(self.terminal.backend_mut())?;
+        leave();
+        let done = work();
+        self.come_back()?;
         Ok(done)
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

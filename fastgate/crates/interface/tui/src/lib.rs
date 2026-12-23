@@ -124,9 +124,9 @@ pub trait Actions: Send + Sync + 'static {
     /// arguments, folder and environment, and with `back` in [`VIEW_ENV`], which says where the
     /// person was. It returns only when that could not be done, with why.
     fn restart(&self, back: &str) -> String;
-    /// Runs `command`, one that the view shows, in this terminal, which the view is off meanwhile,
-    /// and comes back once the person has read what it said. A Ctrl-C ends the command and not the
-    /// view. Why it did not do its part, if so.
+    /// Runs `command`, one that the view shows, where the view's screen was, and comes back once
+    /// the person has read what it said. The terminal is in raw mode and stays so. A Ctrl-C ends
+    /// the command and not the view. Why it did not do its part, if so.
     fn run_here(&self, command: &str) -> Result<(), String>;
     /// Keeps where the person is for a later view that opens there, in place of what was kept
     /// before. A place that cannot be kept is not worth a word, so it says nothing.

@@ -193,7 +193,7 @@ pub fn all_target_stats(reader: &Reader) -> fastgate_diag::Result<Vec<(String, S
              WHERE t.status IN ('passed', 'failed') AND r.filter IS NULL {completion}
              ORDER BY r.started_ms DESC, r.id DESC"
         ),
-        &[],
+        &[] as &[&str],
         |row| {
             Ok((
                 row.get::<_, String>(0)?,

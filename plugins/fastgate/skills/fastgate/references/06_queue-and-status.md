@@ -54,7 +54,7 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 `fastgate doctor` shows what fastgate can measure on this machine: whether disk writes are counted, the memory Rust builds may keep, and the disk space each checkout takes. Run it when a run stops for memory or for disk, or when `fastgate status` shows writes as `unknown`, and read its advice to the user.
 
 - `fastgate doctor --ram-retained-mib <n> --ram-peak-mib <n> --ram-checkouts <n>` says whether that many checkouts' kept builds fit beside one active build. Use it to choose `[ram] budget`, which only the user sets, in the home's file.
-- `fastgate doctor --fix io-accounting` lets systemd count the bytes each run writes. Without it, most runs show `not recorded` for what they wrote, because fastgate can count it only while one target runs alone. It shows the change, asks for a yes, and `sudo` asks for the password. It works after the user's next login. Only the user runs it: in a terminal, or on the live view's page Global, where `f` on the row that is off, or a click on its button, runs the same command.
+- `fastgate doctor --fix io-accounting` lets systemd count the bytes each run writes. Without it, most runs show `not recorded` for what they wrote, because fastgate can count it only while one target runs alone. It shows the change, asks for a yes, and `sudo` asks for the password. It works after the user's next login. Only the user runs it: in a terminal, or on the live view's page Global, where `f` on the row that is off, or a click on its button, runs the same command. The view steps aside for it, passes on what is typed and keeps none of it, and the command ends with the view.
 
 ## Limits for one project or target
 

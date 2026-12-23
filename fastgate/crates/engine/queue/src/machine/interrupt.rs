@@ -10,29 +10,22 @@ use std::sync::atomic::AtomicBool;
 #[cfg(unix)]
 pub(crate) type Caught = signal_hook::SigId;
 
+#[cfg(unix)]
+const STOP_SIGNALS: [std::ffi::c_int; 3] = [
+    signal_hook::consts::SIGTERM,
+    signal_hook::consts::SIGINT,
+    signal_hook::consts::SIGHUP,
+];
+
 /// Sets `flag` on each request to stop, adding each one caught to `caught` as it is, so a failure
 /// part way leaves the earlier ones for the caller to release.
-pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
-    on_end(flag, caught)?;
-    caught.push(on_ctrl_c(flag)?);
-    Ok(())
-}
-
-/// The requests to stop that nobody types.
 #[cfg(unix)]
-pub(crate) fn on_end(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGTERM};
-    for signal in [SIGTERM, SIGHUP] {
-        caught.push(signal_hook::flag::register(signal, flag.clone())?);
+pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+    for signal in STOP_SIGNALS {
+        let id = signal_hook::flag::register(signal, flag.clone())?;
+        caught.push(id);
     }
     Ok(())
-}
-
-/// Ctrl-C alone. Once it is released, a Ctrl-C does nothing to this process, and a child that
-/// starts then still ends on it.
-#[cfg(unix)]
-pub(crate) fn on_ctrl_c(flag: &Arc<AtomicBool>) -> io::Result<Caught> {
-    signal_hook::flag::register(signal_hook::consts::SIGINT, flag.clone())
 }
 
 /// Sets `flag` on a request to settle a coordinator's own partial results.
@@ -87,17 +80,11 @@ mod console {
     }
 }
 
-/// Windows sends no other request to stop than the console's.
+/// Sets `flag` on the console's Ctrl-C or Ctrl-Break.
 #[cfg(windows)]
-pub(crate) fn on_end(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
-    let _ = (flag, caught);
+pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+    caught.push(Caught(console::add(flag)?));
     Ok(())
-}
-
-/// The console's Ctrl-C or Ctrl-Break.
-#[cfg(windows)]
-pub(crate) fn on_ctrl_c(flag: &Arc<AtomicBool>) -> io::Result<Caught> {
-    Ok(Caught(console::add(flag)?))
 }
 
 /// Windows has no signal that asks a coordinator to settle, so nothing more is caught.

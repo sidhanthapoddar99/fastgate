@@ -26,11 +26,11 @@ mod worktree;
 mod write;
 
 pub(crate) use cases::pack_older_rows;
-pub use count::{last_case_count, longest_case};
+pub use count::{last_case_count, last_narrowed_count, longest_case};
 pub use native::{native_p95, record_native};
 pub use read::{
-    Dispatch, all_case_stats, case_history, case_stats, dispatch_stats, open_reader,
-    open_reader_at, open_reader_within, snapshot_at, target_stats,
+    Dispatch, all_case_stats, case_history, case_stats, dispatch_stats, narrowed_stats,
+    open_reader, open_reader_at, open_reader_within, snapshot_at, target_stats,
 };
 pub use recent::{
     Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs_known,

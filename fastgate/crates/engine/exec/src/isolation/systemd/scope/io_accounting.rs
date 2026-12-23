@@ -24,11 +24,14 @@ pub(super) fn stand_in() -> Option<PathBuf> {
 }
 
 pub fn install(path: &str, content: &str) -> io::Result<ExitStatus> {
-    // Whoever answers the question in a test, nothing asks for a password.
-    if TESTED {
-        return Err(io::Error::other("a test build changes no system file"));
-    }
-    fastgate_base::launch::status(Command::new("/usr/bin/sudo").args([
+    // Whoever answers the question in a test, nothing asks for a real password: a test build
+    // starts only the stand-in that `FG_TEST_SUDO` names.
+    let sudo = match TESTED {
+        true => std::env::var_os("FG_TEST_SUDO")
+            .ok_or_else(|| io::Error::other("a test build changes no system file"))?,
+        false => "/usr/bin/sudo".into(),
+    };
+    fastgate_base::launch::status(Command::new(sudo).args([
         "--",
         "/usr/bin/python3",
         "-I",

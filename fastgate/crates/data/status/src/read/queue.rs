@@ -2,9 +2,10 @@
 
 use super::count;
 use crate::doc::{Budget, Clock, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
+use fastgate_base::progress::Target;
 use fastgate_queue::view::{Containment, Snapshot};
 use fastgate_queue::{CpuWindow, DiskProbes, Queue, Store};
-use fastgate_schedule::{Limits, Priority};
+use fastgate_schedule::{Class, Limits, Priority};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -100,7 +101,10 @@ pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, a
         .iter()
         .map(|r| {
             let named = super::label::of_run(&r.target, r.targets.as_deref());
-            let usual_ms = named.timed.as_deref().and_then(|t| usual(&r.project, t));
+            let usual_ms = named.timed.as_deref().and_then(|target| {
+                let whole = || usual(&r.project, target);
+                usual_of(r.class, r.targets.as_deref(), whole)
+            });
             running(r, named.shown, usual_ms)
         })
         .collect();
@@ -118,6 +122,25 @@ pub(crate) fn seen(snap: &Snapshot, usual: &dyn Fn(&str, &str) -> Option<u64>, a
         busy_threads: Ok(snap.machine.busy_threads),
         queue: Part::Read(view(snap, rows, clock)),
     }
+}
+
+/// The usual time of a run of one target. The run knows what it was asked for, such as a filter, so
+/// what it says of its target counts before `whole`, the time of the whole target. A narrowed run
+/// that says no filter is one of an earlier fastgate, which tells the time of the whole target, so
+/// its own is not known.
+fn usual_of(
+    class: Class,
+    targets: Option<&[Target]>,
+    whole: impl FnOnce() -> Option<u64>,
+) -> Option<u64> {
+    let told = targets.and_then(|targets| match targets {
+        [one] => Some(one),
+        _ => None,
+    });
+    if class == Class::Edit && told.is_none_or(|one| one.filter.is_none()) {
+        return None;
+    }
+    told.map_or_else(whole, |one| one.usual_ms)
 }
 
 /// The queue kept in `slot`, opened when there is none yet.
@@ -185,7 +208,9 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         priority: priority(r.priority).into(),
         started_by: r.started_by.clone(),
         fastgate: r.fastgate.clone(),
+        filter: r.targets.iter().flatten().find_map(|t| t.filter.clone()),
         threads: r.threads,
+        threads_max: Some(r.threads_max),
         memory: r.memory,
         memory_now: r.memory_now,
         cpu_threads: r.cpu_threads,
@@ -349,7 +374,9 @@ mod tests {
             priority: "normal".into(),
             started_by: Starter::Unknown,
             fastgate: None,
+            filter: None,
             threads: 4,
+            threads_max: Some(4),
             memory: 1 << 30,
             memory_now: memory,
             cpu_threads: cpu,
@@ -363,6 +390,35 @@ mod tests {
             targets: None,
             note: None,
         }
+    }
+
+    #[test]
+    fn a_narrowed_run_never_takes_the_time_of_the_whole_target() {
+        let told = |filter: Option<&str>, usual_ms| {
+            [Target {
+                name: "api".into(),
+                state: fastgate_base::progress::State::Running,
+                started_ms: None,
+                ended_ms: None,
+                filter: filter.map(str::to_owned),
+                usual_ms,
+                tests: None,
+                waits: None,
+            }]
+        };
+        let whole = || Some(557_000);
+        let usual = |class, told: Option<&[Target]>| usual_of(class, told, whole);
+        let lane = Some("--filter lane");
+        assert_eq!(
+            usual(Class::Edit, Some(&told(lane, Some(30_000)))),
+            Some(30_000)
+        );
+        assert_eq!(usual(Class::Edit, Some(&told(lane, None))), None);
+        // A run of an earlier fastgate says no filter, and the time of the whole target.
+        assert_eq!(usual(Class::Edit, Some(&told(None, whole()))), None);
+        assert_eq!(usual(Class::Edit, None), None);
+        assert_eq!(usual(Class::Suite, Some(&told(None, whole()))), whole());
+        assert_eq!(usual(Class::Suite, None), whole());
     }
 
     #[test]

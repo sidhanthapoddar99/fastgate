@@ -142,7 +142,7 @@ impl Names {
 
 /// The progress's head names what it is measured against where the column has room for it.
 fn running(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
-    let mut columns = running_in(cx.page, names);
+    let mut columns = running_in(cx, names);
     let widths = crate::shell::layout::widths(&columns, cx.wide);
     for (column, width) in columns.iter_mut().zip(widths) {
         if column.head == LONG_PROGRESS && fmt::cells(LONG_PROGRESS) > usize::from(width) {
@@ -154,9 +154,17 @@ fn running(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
 
 const LONG_PROGRESS: &str = "Progress of its usual time";
 
-fn running_in(width: Width, names: &Names) -> Vec<Column> {
-    let mut columns = names.named(width, true);
-    columns.extend(match width {
+/// From so many cells on, the head over the cores says that they are of this moment. Under that,
+/// its cells are the progress's.
+const ROOMY: u16 = 140;
+
+fn running_in(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
+    let mut columns = names.named(cx.page, true);
+    let cores = match cx.wide >= ROOMY {
+        true => Column::right("Cores now", 9),
+        false => Column::right("Cores", 5),
+    };
+    columns.extend(match cx.page {
         // A small screen gives the progress what no time left needs.
         Width::Compact => vec![
             Column::rest("Progress"),
@@ -165,8 +173,9 @@ fn running_in(width: Width, names: &Names) -> Vec<Column> {
         Width::Full => vec![Column::rest(LONG_PROGRESS), Column::right("Left", 11)],
         Width::Wide => vec![
             Column::rest(LONG_PROGRESS),
-            Column::right("Left", 13),
-            Column::right("Threads", 10),
+            Column::right("Left", 11),
+            cores,
+            Column::right("Share", 5),
             Column::right("Memory", 18),
             Column::right("Started", 8),
         ],

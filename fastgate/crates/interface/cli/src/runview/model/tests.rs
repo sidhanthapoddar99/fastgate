@@ -9,6 +9,7 @@ fn secs(n: u64) -> Duration {
 fn planned(name: &str, median: Option<u64>, cases: Option<usize>) -> Planned {
     Planned {
         name: name.into(),
+        filter: None,
         median: median.map(secs),
         cases,
     }

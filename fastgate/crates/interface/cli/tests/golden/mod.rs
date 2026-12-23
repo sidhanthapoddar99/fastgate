@@ -6,9 +6,9 @@
 //! again after a deliberate change; review that diff line by line.
 
 mod cases;
-mod io_host;
 mod normalize;
 
+use crate::common::io_host::IoHost;
 use crate::common::{FIXED_QUEUE as FIXED, Sample};
 use std::path::Path;
 use std::process::Output;
@@ -26,7 +26,7 @@ pub(super) struct Recorder<'a> {
     sample: &'a Sample,
     steps: Vec<Step>,
     host: bool,
-    io: Option<io_host::IoHost>,
+    io: Option<IoHost>,
 }
 
 impl<'a> Recorder<'a> {
@@ -45,7 +45,7 @@ impl<'a> Recorder<'a> {
     }
 
     /// Lets every later command read `io` in place of this computer's write counter.
-    fn on(&mut self, io: io_host::IoHost) {
+    fn on(&mut self, io: IoHost) {
         self.io = Some(io);
     }
 
@@ -60,7 +60,7 @@ impl<'a> Recorder<'a> {
     /// Runs `args` exactly as given.
     fn text(&mut self, args: &[&str], env: &[(&str, &str)]) {
         let mut all = vec![FIXED];
-        all.extend(self.io.as_ref().map(io_host::IoHost::env));
+        all.extend(self.io.as_ref().map(IoHost::env));
         all.extend_from_slice(env);
         let output = crate::common::fixture::run_example(self.sample, args, &all);
         let shown: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
@@ -105,7 +105,7 @@ impl<'a> Recorder<'a> {
 /// The host facts that change what Linux prints: whether runs get systemd scopes, whether the
 /// kernel keeps memory pressure, and whether process-tree write sampling works. Whether the user
 /// manager delegates `io` is none of them, because a person turns that on: a case that prints it
-/// brings its own [`io_host::IoHost`], and the normalizer masks which counter a run's writes came
+/// brings its own [`IoHost`], and the normalizer masks which counter a run's writes came
 /// from. Each combination has its own corpus folder, recorded on such a host.
 /// Where a user manager runs, `doctor` also prints whether it delegates `cpu` and whether its
 /// memory controller can turn swap off; a host where either is not so, or cannot be read, adds

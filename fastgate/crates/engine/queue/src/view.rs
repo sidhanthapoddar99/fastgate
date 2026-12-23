@@ -74,6 +74,9 @@ pub struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fastgate: Option<String>,
     pub threads: u32,
+    /// The most it asked for. It is not in the queue's JSON.
+    #[serde(skip)]
+    pub threads_max: u32,
     pub memory: u64,
     /// What its cgroup measures now, when it names one.
     pub memory_now: Option<u64>,
@@ -122,6 +125,7 @@ impl Running {
             started_by: ticket.who.started_by.clone(),
             fastgate: ticket.who.fastgate.clone(),
             threads: live.charged_threads(),
+            threads_max: ticket.ask.threads_max,
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
             cpu_threads: live.cpu_threads,

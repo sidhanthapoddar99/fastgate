@@ -1,7 +1,7 @@
 //! The corpus cases: one test per command family, each over a fixture project.
 
-use super::io_host::{IoHost, State};
 use super::{Recorder, check, compare};
+use crate::common::io_host::{IoHost, State};
 use crate::common::{LIGHT_JOBS, Sample, git};
 use std::fs;
 use std::process::Stdio;

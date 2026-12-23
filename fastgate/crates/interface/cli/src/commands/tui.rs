@@ -110,6 +110,9 @@ command that the row stands for, r to read everything again, R to restart at onc
 fastgate installed in this one's place, as the view does by itself once you pause for 10 \
 seconds, ? to explain the page, q to quit.";
 
+/// The view starts itself with it for a command that it runs where its person is.
+const LEAD: &str = "lead";
+
 const LAST_PAGE: &str = "last-page";
 /// As a person writes it.
 pub(crate) const LAST_PAGE_FLAG: &str = "--last-page";
@@ -149,6 +152,14 @@ fn command() -> Command {
                      cannot be read, it opens on Now [default: open on Now]",
                 ),
         )
+        .arg(
+            Arg::new(LEAD)
+                .long(LEAD)
+                .num_args(1..)
+                .allow_hyphen_values(true)
+                .value_parser(clap::value_parser!(std::ffi::OsString))
+                .hide(true),
+        )
         .subcommand(
             Command::new("theme")
                 .about("Show or save the live view's colour theme")
@@ -168,6 +179,9 @@ fn command() -> Command {
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    if let Some(words) = m.get_many::<std::ffi::OsString>(LEAD) {
+        return Err(Diagnostic::error(&code::TERMINAL, here::lead(words)).into());
+    }
     match m.subcommand() {
         Some(("theme", sub)) => theme(sub.get_one::<String>("name").map(String::as_str)),
         _ => open(

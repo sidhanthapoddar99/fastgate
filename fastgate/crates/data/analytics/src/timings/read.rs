@@ -67,6 +67,17 @@ pub fn target_stats(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<Stats>> {
+    narrowed_stats(reader, project, target, None)
+}
+
+/// As [`target_stats`], of the runs that were given this very `filter`, as the store keeps its
+/// text. `None` stands for the full runs.
+pub fn narrowed_stats(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+    filter: Option<&str>,
+) -> fastgate_diag::Result<Option<Stats>> {
     let completion = if reader.schema().written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
@@ -77,10 +88,10 @@ pub fn target_stats(
         &format!(
             "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
              WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
-             AND r.filter IS NULL {completion}
+             AND r.filter IS ?3 {completion}
              ORDER BY r.started_ms DESC, r.id DESC"
         ),
-        &[project, target],
+        &[Some(project), Some(target), filter],
         |row| Ok(nanos(row.get(0)?)),
     )?;
     Ok(Stats::of(&times))
@@ -170,7 +181,7 @@ fn cases(
 pub(crate) fn query<T>(
     reader: &Reader,
     sql: &str,
-    args: &[&str],
+    args: &[impl rusqlite::ToSql],
     map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
 ) -> fastgate_diag::Result<Vec<T>> {
     let conn: &Connection = reader.connection();
@@ -401,6 +412,10 @@ pub(crate) mod tests {
             (1, 180_000.0),
             "only the whole run is the target's time"
         );
+        let narrowed = |filter| narrowed_stats(&reader, "p", "t", Some(filter)).expect("stats");
+        let st = narrowed("a").expect("the runs with this filter");
+        assert_eq!((st.runs, st.p50_ms), (2, 1_000.0));
+        assert_eq!(narrowed("b"), None, "another filter says nothing");
         let cases = case_stats(&reader, "p", Some("t")).expect("cases");
         assert_eq!(
             cases[0].stats.runs, 3,

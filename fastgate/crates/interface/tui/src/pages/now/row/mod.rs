@@ -4,4 +4,5 @@
 pub(super) mod ended;
 pub(super) mod history;
 pub(super) mod run;
+mod share;
 pub(super) mod wait;

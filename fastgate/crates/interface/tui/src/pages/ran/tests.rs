@@ -18,6 +18,7 @@ fn several() -> Status {
             state,
             started_ms: from.map(at),
             ended_ms: to.map(at),
+            filter: None,
             usual_ms: usual.map(|s| s * SECOND),
             tests: Some(120),
             waits: None,

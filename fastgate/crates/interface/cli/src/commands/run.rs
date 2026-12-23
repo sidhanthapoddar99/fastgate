@@ -379,8 +379,10 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
                 .flatten()
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
         });
+        let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
+        let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
-            targets: runview::expected(s.home, s.project, &s.picked.targets),
+            targets: runview::expected(s.home, s.project, &s.picked.targets, filter.as_deref()),
             header: s.picked.header.clone(),
             log,
             theme: theme.flatten(),

@@ -165,7 +165,7 @@ impl fastgate_tui::Actions for Local {
     }
 
     fn run_here(&self, command: &str) -> Result<(), String> {
-        self.stop.lend_ctrl_c(|| super::here::run(command))
+        super::here::run(command, &|| self.stop.requested())
     }
 
     fn keep_place(&self, place: &str) {

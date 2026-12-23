@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 /// How far the counter is turned on.
 #[derive(Clone, Copy)]
-pub(super) enum State {
+pub(crate) enum State {
     Off,
     /// The change is in place, and the user manager runs since before it.
     Waits,
@@ -14,9 +14,9 @@ pub(super) enum State {
 }
 
 impl State {
-    pub(super) const ALL: [Self; 3] = [Self::Off, Self::Waits, Self::On];
+    pub(crate) const ALL: [Self; 3] = [Self::Off, Self::Waits, Self::On];
 
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Waits => "waits",
@@ -26,10 +26,10 @@ impl State {
 }
 
 /// The files that fastgate reads in place of this computer's, in one [`State`].
-pub(super) struct IoHost(tempfile::TempDir);
+pub(crate) struct IoHost(tempfile::TempDir);
 
 impl IoHost {
-    pub(super) fn new(state: State) -> Self {
+    pub(crate) fn new(state: State) -> Self {
         let host = Self(tempfile::tempdir().expect("a stand-in host"));
         let (without, with) = ("cpu memory pids\n", "cpu io memory pids\n");
         let (configured, manager) = match state {
@@ -50,7 +50,7 @@ impl IoHost {
     }
 
     /// What makes a test build read these files.
-    pub(super) fn env(&self) -> (&str, &str) {
+    pub(crate) fn env(&self) -> (&str, &str) {
         let path = self.0.path().to_str().expect("a UTF-8 path");
         ("FG_TEST_IO_HOST", path)
     }

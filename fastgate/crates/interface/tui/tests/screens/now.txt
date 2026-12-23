@@ -74,10 +74,10 @@
  │ Resources          │ │ ! 1 over its time            │ │ earliest start ~28s            │ │ ✓ 43  ✗ 5  ! 1            │ │ by 70 passes reused               │
  │ Speed            4 │ ╰──────────────────────────────╯ ╰────────────────────────────────╯ ╰───────────────────────────╯ ╰───────────────────────────────────╯
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME           LEFT     THREADS              MEMORY   STARTED │
- │ Remote CI        · │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━! 41s of ~30s           ! 11s over    2.9 of 3      1.4 of 3.9 GiB  14:31:25 │
- │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━╸─ 1m 52s of ~2m 20s           ~28s   9.6 of 10    11.2 of 24.0 GiB  14:30:14 │
- │ Analytics          │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━╸────── 34s of ~3m 10s           ~2m 36s    6.3 of 7     6.0 of 12.0 GiB  14:31:32 │
+ │ Activity         6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME         LEFT  CORES  SHARE              MEMORY   STARTED │
+ │ Remote CI        · │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━! 41s of ~30s         ! 11s over    2.9      3      1.4 of 3.9 GiB  14:31:25 │
+ │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━╸─ 1m 52s of ~2m 20s         ~28s    9.6     10    11.2 of 24.0 GiB  14:30:14 │
+ │ Analytics          │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━╸────── 34s of ~3m 10s         ~2m 36s    6.3      7     6.0 of 12.0 GiB  14:31:32 │
  │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          7 │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ Vulnerable    !2 · │ │                                                 WHY IT WAITS                     EARLIEST      WAITED     THREADS, MEMORY     SINCE │
@@ -134,24 +134,24 @@
  │ Code quality     · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Settings           │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
- │ In force         8 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
- │ Global        !1 9 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          │
- │ Project          · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                │
- │ Project local    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Fastgate     0.1.230                      │
- │ Export           · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    │
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
- │ Help             ? │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ Threads      2.9 busy of the 3 threads it │
- │ Integrations     · │ │ ! ● lumen     gate       you        6s  13:48 │ │              holds                        │
- │                    │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ │
- │                    │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Memory       1.4 of the 3.9 GiB it holds  │
- │ Machine            │ ╰───────────────────────────────────────────────╯ │              ━━━━━━━━━━────────────────── │
- │ Processor      72% │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Holds up     harbor · web in slot-2 and   │
- │ Memory         65% │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              fastgate · fastgate in       │
- │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │              slot-1                       │
- │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ Last runs    one passed, in 20s, at 13:55 │
- │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ Project ID   notebook-5e6f7a8b9c0d        │
- │ ○ this project     │ │            10 minutes ago      now            │ │                                           │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
+ │ In force         8 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     ▐
+ │ Global        !1 9 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          ▐
+ │ Project          · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                ▐
+ │ Project local    · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Fastgate     0.1.230                      ▐
+ │ Export           · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    ▐
+ │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ Help             ? │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ Cores        2.9 busy now                 ▐
+ │ Integrations     · │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ ▐
+ │                    │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ Share        3 threads at once, of the 24 ▐
+ │                    │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              for all runs. No more were   ▐
+ │ Machine            │ ╰───────────────────────────────────────────────╯ │              free when it started.        ▐
+ │ Processor      72% │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Memory       1.4 of the 3.9 GiB it holds  ▐
+ │ Memory         65% │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              ━━━━━━━━━━────────────────── ▐
+ │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │ Holds up     harbor · web in slot-2 and   ▐
+ │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │              fastgate · fastgate in       ▐
+ │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │              slot-1                       ▐
+ │ ○ this project     │ │            10 minutes ago      now            │ │ Last runs    one passed, in 20s, at 13:55 │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 1 below, J or the wheel ─╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project                                         ? explain  q quit
 === A finished run is selected, 80 by 24 ===

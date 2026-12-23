@@ -189,6 +189,10 @@ impl<F: FnMut(&str)> Screen for Frames<F> {
         self.handed += 1;
         Ok(work())
     }
+    fn aside<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T> {
+        self.handed += 1;
+        Ok(work())
+    }
 }
 
 pub(super) fn app() -> App {

@@ -35,8 +35,12 @@ fn screen(view: &View) -> String {
     lines.join("\n")
 }
 
-fn shows(view: &View, what: &str) {
-    view.wait_for(what, |v| screen(v).contains(what));
+pub(super) fn shows(view: &View, what: &str) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !screen(view).contains(what) {
+        assert!(Instant::now() < end, "no {what}:\n{}", screen(view));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

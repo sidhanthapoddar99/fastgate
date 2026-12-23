@@ -22,21 +22,24 @@ const TOOK: usize = 7;
 /// What one kept run says of the selected one: its time and its result word.
 pub(in crate::pages::now) type Of<'a> = &'a dyn Fn(&CommandRun) -> Option<(u64, &str)>;
 
-/// The runs of a target, by the target's own time in each.
+/// The runs of a target under the same filter, or its full ones, by the target's own time in each.
+/// A few cases say nothing of the whole target, nor it of them.
 pub(in crate::pages::now) fn target<'a>(
-    project: &'a str,
+    (project, filter): (&'a str, Option<&'a str>),
     name: &'a str,
 ) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + 'a {
     move |run| {
         let cost = run.targets.iter().find(|t| t.target == name)?;
         let started = cost.status != fastgate_status::outcome::NOT_RUN || cost.wall_ms > 0;
-        (run.project == project && started).then_some((cost.wall_ms, cost.status.as_str()))
+        let same = run.project == project && run.filter.as_deref() == filter;
+        (same && started).then_some((cost.wall_ms, cost.status.as_str()))
     }
 }
 
-/// The runs of the same targets, reused ones counted too, by their whole time. `names` in order.
+/// The runs of the same targets under the same filter, reused ones counted too, by their whole
+/// time. `names` in order.
 pub(in crate::pages::now) fn same<'a>(
-    project: &'a str,
+    (project, filter): (&'a str, Option<&'a str>),
     names: &'a [&'a str],
 ) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + 'a {
     move |run| {
@@ -44,16 +47,18 @@ pub(in crate::pages::now) fn same<'a>(
         let reused = run.reused.iter().map(|t| t.target.as_str());
         let mut theirs: Vec<&str> = ran.chain(reused).collect();
         theirs.sort_unstable();
-        (run.project == project && theirs == names).then_some((run.whole_ms, run.result.as_str()))
+        let same = run.project == project && run.filter.as_deref() == filter;
+        (same && theirs == names).then_some((run.whole_ms, run.result.as_str()))
     }
 }
 
-/// The runs of the same command, by their whole time.
+/// The runs of the same command under the same filter, by their whole time.
 pub(in crate::pages::now) fn command(
     like: &CommandRun,
 ) -> impl Fn(&CommandRun) -> Option<(u64, &str)> + '_ {
     move |run| {
-        let same = run.project == like.project && run_name(run) == run_name(like);
+        let same = (&run.project, &run.filter) == (&like.project, &like.filter)
+            && run_name(run) == run_name(like);
         same.then_some((run.whole_ms, run.result.as_str()))
     }
 }
@@ -171,7 +176,7 @@ mod tests {
         let mut run = commands.runs[0].clone();
         run.targets[0].status = outcome::NO_TESTS.into();
         let name = run.targets[0].target.clone();
-        let of = target(&run.project, &name);
+        let of = target((&run.project, None), &name);
         assert_eq!(of(&run).map(|(_, word)| word), Some(outcome::NO_TESTS));
     }
 }

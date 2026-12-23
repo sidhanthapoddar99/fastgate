@@ -1296,6 +1296,7 @@ dependencies = [
  "jsonschema",
  "ratatui",
  "serde_json",
+ "tempfile",
  "toml_edit",
 ]
 

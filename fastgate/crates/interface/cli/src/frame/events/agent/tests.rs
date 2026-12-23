@@ -145,6 +145,7 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
     let origin = std::time::Instant::now();
     let plan = |median: Option<u64>, cases| Planned {
         name: "t".into(),
+        filter: None,
         median: median.map(Duration::from_secs),
         cases,
     };
@@ -174,6 +175,7 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
     let origin = std::time::Instant::now();
     let plan = |name: &str| Planned {
         name: name.into(),
+        filter: None,
         median: None,
         cases: None,
     };
