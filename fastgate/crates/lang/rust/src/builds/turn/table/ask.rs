@@ -115,8 +115,12 @@ pub(crate) enum Ask<'a> {
     /// now on. More can be in use until enough of the work that holds them ended.
     Width { slots: Option<u32> },
     /// So many cores were busy. When a core of the run is idle although its cases hold every slot,
-    /// one more case may start until the time `until`. `None` when nothing could be measured.
+    /// one more case may start until the time `until`. `None` when nothing could be measured. The
+    /// answer's bytes are the loan that the run's work could use.
     Look { busy: Option<Busy>, until: u64 },
+    /// The run may borrow so many bytes beside its own memory. The answer's bytes are those of a loan
+    /// that its work uses, which can be more until enough of it ended.
+    Lent { bytes: u64 },
     /// The coordinator has shown that every process of the member is gone.
     Gone,
     /// The coordinator could not show that, so the member's room never comes back.

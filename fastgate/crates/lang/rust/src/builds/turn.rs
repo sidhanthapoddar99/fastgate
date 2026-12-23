@@ -373,10 +373,24 @@ impl Turns {
 
     /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
     /// is idle and its cases hold every slot, one more case than now may start. `None`, when nothing
-    /// could be measured, takes back what an earlier look allowed.
-    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<(), String> {
+    /// could be measured, takes back what an earlier look allowed. Gives the loan that the run could
+    /// use beside its own memory, for what it holds and for that case.
+    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<u64, String> {
         let until = boot_ms().saturating_add(millis(lasts));
-        self.ask("", Ask::Look { busy, until }).map(drop)
+        self.loan(Ask::Look { busy, until })
+    }
+
+    /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases
+    /// use, which can be more until enough of them ended.
+    pub fn lend(&self, bytes: u64) -> Result<u64, String> {
+        self.loan(Ask::Lent { bytes })
+    }
+
+    fn loan(&self, ask: Ask<'_>) -> Result<u64, String> {
+        match self.ask("", ask)? {
+            Answer::Granted(room) => Ok(room.bytes),
+            Answer::Wait(_) => Err("the run's table did not say what loan the run uses".into()),
+        }
     }
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.

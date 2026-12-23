@@ -88,8 +88,9 @@ pub struct LaunchRecord {
     /// it charges the original grant, or what the run uses when that is more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expanded_memory: Option<u64>,
-    /// The memory the run is charged for before its limit goes up, and for as long as nobody knows
-    /// whether it did. It is nothing the run or a command inside it may use yet.
+    /// What the run is charged for beyond the memory it has: what it is about to have, for as long as
+    /// nobody knows whether its limit went up, and what it borrows. No command inside the run may count
+    /// on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) promised_memory: Option<u64>,
     /// The coordinator has permanently released the rest of its CPU grant.

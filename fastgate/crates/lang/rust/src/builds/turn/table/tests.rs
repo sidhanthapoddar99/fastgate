@@ -164,8 +164,19 @@ struct World {
     threads: u32,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
-    /// Whether a look can find the cores idle at any time.
-    looks: bool,
+    looks: Looks,
+    /// What the queue charges the run for beside its own memory.
+    charged: u64,
+}
+
+/// What the looks at the cores do at any time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Looks {
+    Nothing,
+    /// They find them idle.
+    Idle,
+    /// So too, and a loan comes and goes.
+    Lend,
 }
 
 fn is_build(ask: &Ask<'_>) -> bool {
@@ -179,7 +190,7 @@ fn is_build(ask: &Ask<'_>) -> bool {
 }
 
 impl World {
-    fn new(table: Table, actors: &[Actor], looks: bool) -> Self {
+    fn new(table: Table, actors: &[Actor], looks: Looks) -> Self {
         Self {
             threads: table.slots,
             table,
@@ -188,6 +199,7 @@ impl World {
             lost: false,
             wide: true,
             looks,
+            charged: 0,
         }
     }
 
@@ -212,6 +224,23 @@ impl World {
             }
         }
         (next, true)
+    }
+
+    /// The world after the run asked for a loan of `wanted` bytes in all, or gave back the rest. The
+    /// queue charges it before the work hears of more, and after it heard of less.
+    fn lent(&self, wanted: u64) -> Self {
+        let mut next = self.clone();
+        let (table, answer) = self
+            .table
+            .next("coordinator", Ask::Lent { bytes: wanted })
+            .unwrap();
+        let Answer::Granted(uses) = answer else {
+            panic!("a loan waits for nothing: {self:?}");
+        };
+        next.table = table;
+        next.charged = wanted.max(uses.bytes);
+        assert!(next.charged <= self.charged.max(wanted), "{self:?}");
+        next
     }
 
     fn told(&self, member: &str, ask: Ask<'_>) -> Self {
@@ -265,8 +294,11 @@ impl World {
                 Worker::Settled => {}
             }
         }
-        if self.looks {
+        if self.looks != Looks::Nothing {
             worlds.push(self.told("coordinator", IDLE));
+        }
+        if self.looks == Looks::Lend {
+            worlds.push(self.lent(if self.charged > 0 { 0 } else { CASE }));
         }
         if self.wide {
             let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
@@ -314,7 +346,8 @@ impl World {
 
     fn check(&self, actors: &[Actor]) {
         let Room { bytes, slots, .. } = self.used();
-        assert!(bytes <= self.table.allowance.memory, "{bytes}: {self:?}");
+        let most = self.table.allowance.memory + self.charged;
+        assert!(bytes <= most, "{bytes}: {self:?}");
         // What ran when the run shrank goes on, so the table can hold more than its slots. So does a
         // case that the idle cores let start.
         let beyond = self.table.beyond;
@@ -340,8 +373,8 @@ impl World {
     }
 }
 
-/// Visits every world that `actors` can reach, and returns how many there are.
-fn walk(table: Table, actors: &[Actor], looks: bool) -> usize {
+/// Visits every world that `actors` can reach, and returns them.
+fn walk(table: Table, actors: &[Actor], looks: Looks) -> BTreeSet<World> {
     let start = World::new(table, actors, looks);
     let mut seen = BTreeSet::from([start.clone()]);
     let mut left = vec![start];
@@ -353,7 +386,7 @@ fn walk(table: Table, actors: &[Actor], looks: bool) -> usize {
             }
         }
     }
-    seen.len()
+    seen
 }
 
 /// Walks through every order of `actors` on a run that is short of memory, on one that has plenty and
@@ -367,11 +400,11 @@ fn holds(actors: &[Actor]) {
     let amounts = [2048, 4096, 9216].map(|mib| gate(mib * MIB));
     for allowance in amounts.into_iter().chain([plain]) {
         for slots in [1, 3] {
-            let count = walk(Table::new(allowance, slots), actors, false);
+            let count = walk(Table::new(allowance, slots), actors, Looks::Nothing).len();
             assert!(count > 100, "{count}");
         }
     }
-    walk(Table::new(amounts[2], 2), actors, true);
+    walk(Table::new(amounts[2], 2), actors, Looks::Idle);
 }
 
 fn small(place: u32) -> Ask<'static> {
@@ -484,6 +517,39 @@ fn no_order_of_doctests_beside_cases_breaks_a_rule() {
         ("s", small(2)),
         ("c", doctests(3, 2, 2)),
     ]);
+}
+
+/// The memory of the run is used up before its two threads and an idle core are, and a loan comes and
+/// goes at any time: beside a build, beside a doctest call, and with cases of every rank.
+#[test]
+fn no_order_of_loans_breaks_a_rule() {
+    let rank = |place, failed, takes| ranked(place, Next::Case { failed, takes });
+    let beside = Ask::Case {
+        next: ANY,
+        place: 0,
+        each: CASE,
+        job: Some(JOB),
+    };
+    let lists: [(u64, &[Actor]); 3] = [
+        (
+            2 * CASE,
+            &[("a", build(0, 4)), ("a", case(0)), ("b", case(1))],
+        ),
+        (2 * CASE, &[("a", beside), ("b", case(1)), ("b", case(1))]),
+        (
+            CASE,
+            &[
+                ("a", rank(0, false, SHORT)),
+                ("b", rank(1, false, LONG)),
+                ("c", rank(2, true, SHORT)),
+            ],
+        ),
+    ];
+    for (memory, actors) in lists {
+        let worlds = walk(Table::new(gate(memory), 2), actors, Looks::Lend);
+        let borrowed = |world: &World| world.used().bytes > memory;
+        assert!(worlds.iter().any(borrowed), "{actors:?}");
+    }
 }
 
 /// A run that became narrower holds the builds of workers it started before to its new width. A

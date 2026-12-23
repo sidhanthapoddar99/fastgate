@@ -80,6 +80,16 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
+/// Whether the work of `lease` is its own to size: that of the run `run_id`, or of a rung of a gate
+/// that `plan` lets borrow. Another run inside an enclosing grant leaves that grant alone.
+fn owns_grant(lease: &Lease, plan: Option<&crate::frame::WorkerPlan>, run_id: &str) -> bool {
+    use crate::frame::WorkerPlan;
+    match is_gate(lease) {
+        true => matches!(plan, Some(WorkerPlan::Run { borrows: true, .. })),
+        false => lease.run().as_str() == run_id,
+    }
+}
+
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
 /// hold one that its probe could not show, so an unread Job cap counts as held.
 fn kernel_cap(declared: &fastgate_exec::capabilities::Declared) -> bool {
@@ -629,6 +639,8 @@ pub(super) fn gate_launch(
             &mut |_| interrupt.requested(),
         )
         .exit;
+    // However the worker ended. A queue that cannot be told now starts no later rung either.
+    let _ = lease.end_loans();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
         work.settle_open_ends(home, lease, interrupt.requested());

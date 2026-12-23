@@ -79,6 +79,8 @@ A running run takes no more threads while another run waits for threads. For the
 
 A run of Rust tests does not keep its first width. When other runs or programs leave threads free, its cases spread over them, and its memory limit grows along, to at most what a run that starts at that moment would get. On Linux without a user systemd manager, on macOS and on Windows the limit stays, and so does the width it pays for.
 
+While a core is idle and the run's own memory is used up, a run of Rust tests borrows memory for the next case. It borrows at most half of what is free, nothing while the machine is short of memory, and nothing that a waiting run could start with. The rest stays free for a run that asks for as much as this one did. The loan goes back as the cases end, sooner when another run waits for memory. `fastgate queue` counts it as memory of the run. A run whose own services hold a part of its memory borrows none.
+
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.

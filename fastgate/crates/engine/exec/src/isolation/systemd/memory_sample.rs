@@ -25,7 +25,7 @@ pub fn read(path: &Path) -> io::Result<Option<MemoryReading>> {
     Ok(sample)
 }
 
-pub fn read_at(dir: &OwnedFd) -> io::Result<Option<MemoryReading>> {
+fn read_at(dir: &OwnedFd) -> io::Result<Option<MemoryReading>> {
     steady(dir, |max| {
         let before = current(dir)?;
         field(dir, "memory.stat")?

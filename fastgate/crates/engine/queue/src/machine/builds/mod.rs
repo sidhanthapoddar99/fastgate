@@ -180,21 +180,14 @@ impl Lease {
         grant: u64,
         deadline: MonotonicDeadline,
     ) -> Result<Cache, String> {
-        use crate::machine::cgroup;
         let registration = self.record().ticket.registration();
         let slice = self
             .enclosing_slice()
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
-        let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
-        // Another process of the run may be growing it. What the queue charges goes up first, so a
-        // record read after the limit covers it.
         let record = self.store.registered_launch(&registration);
-        let charged = record.and_then(|record| record.charged_memory(self.record()));
-        let charged = charged.map_err(|d| d.cause)?;
-        if memory.is_none_or(|m| m.max == 0 || m.max > charged) || !cgroup::swap_off(&slice) {
-            return Err("the build's slice does not prove a bounded no-swap grant".into());
-        }
+        let record = record.map_err(|d| d.cause)?;
+        record.verify_limit(self.record())?;
         if !never_swapped(Path::new("/proc/swaps"), &slice) {
             return Err(
                 "the host has swap, and the kept build files could reach it, because no \
