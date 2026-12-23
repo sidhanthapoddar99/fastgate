@@ -2,8 +2,9 @@
 
 use crate::Store;
 use fastgate_base::amount::Amount;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::model::{DiskPolicy, Registration};
+use fastgate_schedule::model::{DiskPolicy, Registration, Ticket};
 use fastgate_schedule::schedule::Reason;
 #[cfg(unix)]
 use rustix::fs;
@@ -124,15 +125,21 @@ impl ProbeSet {
         &self,
         policies: impl IntoIterator<Item = &'a DiskPolicy>,
     ) -> fastgate_diag::Result<()> {
-        let Some(reason) = self.blockages(policies) else {
-            return Ok(());
-        };
-        Err(unusable(&reason).unwrap_or_else(|| {
-            Box::new(Diagnostic::error(
-                &code::WOULD_WAIT,
-                fastgate_schedule::reason::reason_text(&reason),
-            ))
-        }))
+        self.blockages(policies)
+            .map_or(Ok(()), |reason| Err(refusal(&reason)))
+    }
+
+    /// What holds `ticket` back. A claim belongs to a run that has its threads, so a disk below its
+    /// floor does not, because the wait would free nothing. A disk that can never serve it does.
+    pub(crate) fn holding(&self, ticket: &Ticket) -> Option<Reason> {
+        let reason = self.blockages(&ticket.disk)?;
+        let starts = ticket.supplemental_parent().is_none();
+        (starts || unusable(&reason).is_some()).then_some(reason)
+    }
+
+    pub(crate) fn admits(&self, ticket: &Ticket) -> fastgate_diag::Result<()> {
+        self.holding(ticket)
+            .map_or(Ok(()), |reason| Err(refusal(&reason)))
     }
 
     fn path_blockage(&self, path: &Path, floor: Amount) -> Option<Reason> {
@@ -178,6 +185,37 @@ pub(crate) fn policies_for<'a>(
     })
 }
 
+/// How long a run that works waits for a disk to say what it has left.
+const SOON: Duration = Duration::from_millis(100);
+
+/// Whether a command may start inside a run that writes to the disks of `policies`. The floor holds
+/// back no such command, but on a full disk it would only fail, and that looks like a fault of what
+/// it checks. A disk is read once a second at most, and one that does not answer refuses nothing.
+pub(crate) fn has_room<'a>(
+    policies: impl IntoIterator<Item = &'a DiskPolicy>,
+) -> fastgate_diag::Result<()> {
+    static READER: OnceLock<ProbeReader> = OnceLock::new();
+    static READ: Mutex<BTreeMap<PathBuf, (Instant, Arc<Pending>)>> = Mutex::new(BTreeMap::new());
+    let reader = READER.get_or_init(ProbeReader::default);
+    let mut read = lock(&READ);
+    for policy in policies {
+        for path in policy.paths() {
+            let now = Instant::now();
+            let last = read.remove(path);
+            let last =
+                last.filter(|(asked, _)| now.duration_since(*asked) < Duration::from_secs(1));
+            let (asked, answer) =
+                last.unwrap_or_else(|| (now, reader.submit(path, disk_deadline())));
+            let space = answer.wait(asked + SOON);
+            read.insert(path.clone(), (asked, answer));
+            if let Ok(Some(space)) = space {
+                space.starts(policy.floor())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Reads the disks of a run that works. The run goes on when one falls below its floor, because
 /// its wait would free nothing, and says at its end what was left.
 #[derive(Debug, Default)]
@@ -188,17 +226,40 @@ pub(crate) struct Watched {
 }
 
 impl Watched {
-    const EVERY: Duration = Duration::from_secs(1);
+    const EVERY: Duration = Duration::from_secs(5);
 
     /// Never waits for a disk: each look takes what the one before it asked for.
     pub(crate) fn look(&mut self, store: &Store, registration: &Registration) {
-        static READER: OnceLock<ProbeReader> = OnceLock::new();
         let now = Instant::now();
-        if self.low.is_some() || self.next.is_some_and(|next| now < next) {
+        if self.next.is_some_and(|next| now < next) {
             return;
         }
         self.next = Some(now + Self::EVERY);
-        self.low = low(&std::mem::take(&mut self.asked));
+        self.take();
+        self.ask(store, registration);
+    }
+
+    /// The look once the command ended, which also says what it left behind since the last one.
+    pub(crate) fn last_look(&mut self, store: &Store, registration: &Registration) {
+        self.take();
+        self.ask(store, registration);
+        let end = Instant::now() + SOON;
+        for (_, read) in &self.asked {
+            let _ = read.wait(end);
+        }
+        self.take();
+    }
+
+    fn take(&mut self) {
+        let asked = std::mem::take(&mut self.asked);
+        self.low = self.low.take().or_else(|| low(&asked));
+    }
+
+    fn ask(&mut self, store: &Store, registration: &Registration) {
+        static READER: OnceLock<ProbeReader> = OnceLock::new();
+        if self.low.is_some() {
+            return;
+        }
         let Ok(scan) = store.scan() else { return };
         let (reader, end) = (READER.get_or_init(ProbeReader::default), disk_deadline());
         for policy in policies_for(&scan.leases, registration, true) {
@@ -336,12 +397,21 @@ impl ProbeReader {
         let work = pending.clone();
         let path = path.to_owned();
         if let Err(error) = self.workers.submit(end, move || {
-            work.finish(Space::read_now(&path).map_err(|error| error.to_string()));
+            let read = Space::fixture(&path)
+                .map_or_else(|| Space::read_now(&path), |space| Ok(Some(space)));
+            work.finish(read.map_err(|error| error.to_string()));
         }) {
             pending.finish(Err(error.to_string()));
         }
         pending
     }
+}
+
+fn refusal(reason: &Reason) -> Box<Diagnostic> {
+    unusable(reason).unwrap_or_else(|| {
+        let why = fastgate_schedule::reason::reason_text(reason);
+        Box::new(Diagnostic::error(&code::WOULD_WAIT, why))
+    })
 }
 
 pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
@@ -386,6 +456,23 @@ impl Space {
             space.floor = floor.of(space.total);
         }
         Ok(space)
+    }
+
+    /// In a test build, `FG_TEST_DISK_LEFT` names a file. Once it exists, every disk has 100 GiB, and
+    /// as many bytes free as the file says.
+    fn fixture(path: &Path) -> Option<Self> {
+        if !cfg!(feature = "test-queue") {
+            return None;
+        }
+        let left = std::fs::read_to_string(std::env::var_os("FG_TEST_DISK_LEFT")?).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            filesystem_device: 0,
+            total: 100 << 30,
+            user_capacity_ceiling: 100 << 30,
+            available: left.trim().parse().ok()?,
+            floor: 0,
+        })
     }
 
     #[cfg(unix)]
@@ -455,6 +542,23 @@ impl Space {
             available: bytes(stat.f_bavail)?,
             floor: 0,
         })
+    }
+
+    /// Whether the disk has room for one more command of a run whose disks keep `floor` free.
+    fn starts(&self, floor: Amount) -> fastgate_diag::Result<()> {
+        const LEAST: u64 = 512 << 20;
+        let least = floor.of(self.total).min(self.total / 100).min(LEAST);
+        if self.available >= least {
+            return Ok(());
+        }
+        let bytes = fastgate_base::format::bytes;
+        let cause = format!(
+            "{} has {} free, and a command starts only with {}",
+            self.path.display(),
+            bytes(self.available),
+            bytes(least)
+        );
+        Err(Box::new(Diagnostic::error(&code::DISK_FULL, cause)))
     }
 
     fn blocked(self) -> Option<Reason> {
@@ -576,6 +680,32 @@ mod tests {
         let said = "/home has 4.0 GiB free, below the disk floor of 5.0 GiB. \
                     /full has 0 B free, below the disk floor of 5.0 GiB";
         assert_eq!(low(&reads).as_deref(), Some(said));
+    }
+
+    /// A command needs 1 % of the disk or 512 MiB, whichever is less, and never more than the floor
+    /// that a new run needs.
+    #[test]
+    fn a_command_starts_until_the_disk_is_full() {
+        const MIB: u64 = 1 << 20;
+        let least = |total: u64, floor| {
+            let starts = |available| {
+                let space = Space {
+                    path: "/disk".into(),
+                    filesystem_device: 1,
+                    total,
+                    user_capacity_ceiling: total,
+                    available,
+                    floor: 0,
+                };
+                space.starts(floor)
+            };
+            (0..=total / MIB).find(|mib| starts(mib * MIB).is_ok())
+        };
+        let share = Amount::Percent(5);
+        assert_eq!(least(100 << 30, share), Some(512));
+        assert_eq!(least(10_000 * MIB, share), Some(100));
+        assert_eq!(least(100 << 30, Amount::Count(3 * MIB)), Some(3));
+        assert_eq!(least(100 << 30, Amount::Percent(0)), Some(0));
     }
 
     #[test]

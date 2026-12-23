@@ -320,6 +320,18 @@ again.",
     next: Some("fastgate doctor"),
 };
 
+pub const DISK_FULL: Code = Code {
+    id: "FG8037",
+    exit: ExitClass::CouldNotRun,
+    title: "a command was not started, because a disk is full",
+    explain: "A run that has its share goes on below `[reserve] disk-floor`, but it starts no further \
+command on a disk with less free space than 1% of it or 512 MiB, whichever is less. The command \
+would run out of space, which looks like a fault of the code it checks. The message names the disk \
+and what is free. Nothing is known about what did not start: free some space and run again. A lower \
+`disk-floor` lowers this limit too, and `0` turns it off.",
+    next: Some("fastgate doctor"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -350,4 +362,5 @@ pub const ALL: &[&Code] = &[
     &MEMORY_BUDGET_KILLED,
     &MEMORY_LIMIT_REACHED,
     &DISK_LOW,
+    &DISK_FULL,
 ];

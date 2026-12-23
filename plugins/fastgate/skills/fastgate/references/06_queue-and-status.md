@@ -14,7 +14,7 @@ A suite that may take 10 s or more, or one fastgate has not measured yet, waits 
 
 A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
 
-A run that holds its share can still wait before each command it starts: while the machine has less free memory than the memory floor, or while programs stall for want of memory. From 0.7.1 it says so once a wait has lasted a second. The progress line, the run's log and the run's line in `fastgate queue` show `<target> waits for room to start a command: <what is lacking>` while it lasts. The end of the run says `fastgate waited 20s for room to start a command: …` for the target. The wait counts neither as the command's time nor against its time limit. Do not stop such a run. It goes on by itself once memory is free.
+A run that holds its share can still wait before each command it starts: while the machine has less free memory than the memory floor, or while programs stall for want of memory. From 0.7.1 it says so once a wait has lasted a second. The progress line, the run's log and the run's line in `fastgate queue` show `<target> waits for room to start a command: <what is lacking>` while it lasts. The end of the run says `fastgate waited 20s for room to start a command: …` for the target. The wait counts neither as the command's time nor against its time limit. The target's own time stands still too while nothing else of the target runs. All waits of one target or step together last at most its `timeout`. Then it ends with FG8011 and exit 3, because its command never started. Do not stop such a run. It goes on by itself once memory is free.
 
 | Command | Shows |
 |---|---|
@@ -24,7 +24,7 @@ A run that holds its share can still wait before each command it starts: while t
 | `fastgate tui` | the same as a live view; its Vulnerabilities page shows every project's findings |
 
 - The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
-- fastgate starts no new run while a disk it writes to is almost full (`[reserve] disk-floor`). Free some space then. From 0.7.1 a run that has its share goes on, because its wait would free nothing, and its end says once what the disk had left (FG8036).
+- fastgate starts no new run while a disk it writes to is almost full (`[reserve] disk-floor`). Free some space then. From 0.7.1 a run that has its share goes on, because its wait would free nothing, and its end says once what the disk had left (FG8036). It starts no further command on a disk with less than 1% or 512 MiB free, whichever is less, and what did not start ends with FG8037 and exit 3. A command that stops a service of the run still starts.
 - Once a run has waited for 10 minutes, no newer run may pass it (`[reserve] starve-after` in the global config).
 
 ## How memory is asked for

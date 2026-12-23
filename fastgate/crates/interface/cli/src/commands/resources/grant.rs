@@ -266,7 +266,11 @@ impl ResourceGrant for Grant<'_> {
     }
     fn probe_check(&self) -> Result<fastgate_run::machine::WorkCheck, String> {
         let lease = self.lease.ok_or("resource inspection needs admission")?;
-        Ok(std::sync::Arc::new(lease.capture_check(true)))
+        Ok(std::sync::Arc::new(lease.capture_check(true, |_| {})))
+    }
+    fn stop_check(&self) -> Result<fastgate_run::machine::WorkCheck, String> {
+        let lease = self.lease.ok_or("resource inspection needs admission")?;
+        Ok(std::sync::Arc::new(lease.stop_check()))
     }
     fn scratch(&self, path: &std::path::Path) -> Result<(), String> {
         self.lease

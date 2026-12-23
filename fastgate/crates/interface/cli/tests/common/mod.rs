@@ -291,6 +291,17 @@ impl Sample {
             .flatten()
     }
 
+    /// The ID of the one run that holds a lease. The claims of its workers lie beside the lease, and
+    /// keep nothing free.
+    pub(crate) fn running_lease(&self) -> String {
+        let lease = self.queue_entries("leases").find_map(|entry| {
+            let lease: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            let run = lease["run"].as_str().filter(|_| lease["kept"].is_object());
+            run.map(str::to_owned)
+        });
+        lease.expect("the run's lease")
+    }
+
     /// Sets one limit that `run` keeps free on the sample's machine, such as `floor`, and gives the
     /// one before. A limit over all memory makes the machine short until it is set back.
     pub(crate) fn keep_free(&self, run: &str, limit: &str, bytes: u64) -> u64 {

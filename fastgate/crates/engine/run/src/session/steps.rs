@@ -325,13 +325,13 @@ fn one(
         req.redactor,
     );
     let settings = (req.config, req.languages);
-    let launcher = match launcher
-        .and_then(|made| super::environment::equipped(made, settings, share, &step.env))
-    {
+    let launcher = match launcher.and_then(|made| {
+        super::environment::equipped(made, settings, share, (&step.env, step.timeout))
+    }) {
         Ok(launcher) => launcher,
         Err(d) => return failed(log, d.cause.clone()),
     };
-    let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
+    let ended = launcher.run(&step.argv, &[], step.timeout, &mut |_| true);
     let finished = launcher.finish();
     let (mut evidence, wall) = match &ended {
         Ok(e) => (whole(&id, e), e.wall),

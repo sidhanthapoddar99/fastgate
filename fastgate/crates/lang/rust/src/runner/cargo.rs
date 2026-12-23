@@ -855,7 +855,6 @@ pub(super) fn run_build(
     deadline: Instant,
     (stdout, on_exit): (Watch, &dyn Fn(&Captured)),
 ) -> fastgate_diag::Result<Captured> {
-    let _runs = super::clock::running();
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);

@@ -275,7 +275,7 @@ pub(super) fn retire(
     capture: &Session,
 ) -> Result<Option<ResourceFault>, ResourceFault> {
     close(grant.home(), entry, grant, capture, None, |_| {
-        grant.probe_check()
+        grant.stop_check()
     })
 }
 

@@ -277,7 +277,7 @@ impl<'a, 'r> Group<'a, 'r> {
             (self.log).launch(cwd, wrap, &self.env, &folder, slice, hidden),
             (self.req.config, self.req.languages),
             share,
-            &self.t.run.env,
+            (&self.t.run.env, self.t.run.timeout),
         )?
         .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {

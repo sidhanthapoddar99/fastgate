@@ -1,7 +1,6 @@
 //! The darwin producer rules over real processes, read through `/proc` on Linux.
 
 use super::*;
-use crate::process::room::Checked;
 use std::sync::Mutex as StdMutex;
 
 type Calls = Arc<StdMutex<Vec<String>>>;
@@ -25,7 +24,11 @@ fn sh(script: &str) -> Vec<String> {
 fn logging_check(
     calls: Calls,
     refuse: bool,
-) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
+) -> impl Fn(
+    WorkPhase,
+    Option<Instant>,
+    &mut dyn FnMut() -> fastgate_diag::Result<()>,
+) -> fastgate_diag::Result<()>
 + Send
 + Sync
 + 'static {
@@ -38,7 +41,7 @@ fn logging_check(
         if phase == WorkPhase::Handoff {
             lock(&calls).push("authorized".into());
         }
-        out.map(|()| None)
+        out
     }
 }
 

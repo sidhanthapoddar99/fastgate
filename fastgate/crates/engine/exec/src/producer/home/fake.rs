@@ -254,7 +254,6 @@ impl FakeHome {
                     match check {
                         Some(check) => {
                             check(WorkPhase::Handoff, deadline, &mut || authorize(&mut *open))
-                                .map(drop)
                         }
                         None => authorize(open),
                     }

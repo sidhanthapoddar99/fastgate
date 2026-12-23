@@ -167,8 +167,22 @@ fn logged_check() -> crate::machine::WorkCheck {
         if phase == owned::WorkPhase::Handoff {
             call("released");
         }
-        out.map(|()| None)
+        out
     })
+}
+
+struct Logged;
+
+impl crate::machine::Share for Logged {
+    fn width(&self) -> u32 {
+        1
+    }
+    fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
+    fn work_check(&self, _: crate::machine::Tell) -> Option<crate::machine::WorkCheck> {
+        Some(logged_check())
+    }
 }
 
 /// Starts one producer that prints a line, then retires it, and gives the calls it made.
@@ -184,11 +198,11 @@ fn one_start(slice: Option<Slice>) -> Vec<String> {
         TextLog::new(std::fs::File::create(&log).expect("the log")),
         slice,
     )
-    .with_work_check(Some(logged_check()));
+    .with_share(&Logged, Duration::MAX);
     launcher.hold_unit = Some(hold as HoldEvidence);
     let argv = ["/bin/sh".to_owned(), "-c".to_owned(), "echo ran".to_owned()];
     let ended = launcher
-        .run(&argv, &[], Some(Duration::from_secs(30)), &mut |line| {
+        .run(&argv, &[], Duration::from_secs(30), &mut |line| {
             call(format!("output {line}"));
             false
         })

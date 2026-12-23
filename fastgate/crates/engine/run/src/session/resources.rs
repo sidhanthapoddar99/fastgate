@@ -86,6 +86,10 @@ pub trait ResourceGrant: Journal + Sync {
     fn home(&self) -> &std::path::Path;
     fn runner_memory(&self) -> Result<u64, String>;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
+    /// The check for a command that ends a service.
+    fn stop_check(&self) -> Result<crate::machine::WorkCheck, String> {
+        self.probe_check()
+    }
     fn cancelled(&self) -> bool;
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
@@ -357,7 +361,7 @@ impl<'a> Batch<'a> {
     ) -> Self {
         Self {
             count,
-            check: t.share.work_check(),
+            check: t.share.work_check(Box::new(|_| {})),
             slice: t.slice.into(),
             checked: Default::default(),
             loaded,

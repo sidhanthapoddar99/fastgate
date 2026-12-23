@@ -219,7 +219,7 @@ impl Started {
     }
 
     fn finish(
-        self,
+        mut self,
         status: std::process::ExitStatus,
         sampled: Option<SampledSlice>,
         ack: Option<Ack>,
@@ -228,6 +228,9 @@ impl Started {
     ) -> fastgate_diag::Result<Finished> {
         let _retire = fastgate_base::trace::span("scope_retire");
         let wall_ms = fastgate_base::time::millis(self.began.elapsed());
+        if self.owns {
+            self.disks.last_look(&self.store, &self.registration);
+        }
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
         let mut retired = self.settle(
             deadline,

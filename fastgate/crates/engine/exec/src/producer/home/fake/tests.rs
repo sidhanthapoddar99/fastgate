@@ -15,7 +15,6 @@ use crate::isolation::spec::UnitSpec;
 use crate::isolation::{Backend, Unit};
 use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
-use crate::process::room::Checked;
 use crate::rerun;
 use std::io::Read;
 use std::sync::Mutex;
@@ -137,12 +136,16 @@ fn drain(mut producer: Producer) -> (String, Ending, Exited) {
 /// A queue check that notes each phase it was asked about, and grants each one.
 fn noting(
     phases: &'static Mutex<Vec<WorkPhase>>,
-) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
+) -> impl Fn(
+    WorkPhase,
+    Option<Instant>,
+    &mut dyn FnMut() -> fastgate_diag::Result<()>,
+) -> fastgate_diag::Result<()>
 + Send
 + Sync {
     move |phase, _, authorize| {
         phases.lock().expect("phases").push(phase);
-        authorize().map(|()| None)
+        authorize()
     }
 }
 
@@ -209,9 +212,9 @@ fn under_macos_a_refused_handoff_starts_nothing() {
     let refuse = |phase: WorkPhase,
                   _: Option<Instant>,
                   _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
-     -> Checked {
+     -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(None),
+            WorkPhase::Preflight => Ok(()),
             WorkPhase::Handoff => Err(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::run::CANNOT_START,
                 "the share was revoked",

@@ -90,7 +90,7 @@ impl Groups {
             Ok(())
         };
         let authorized = match gate.check {
-            Some(check) => check(WorkPhase::Handoff, deadline, &mut spawn).map(drop),
+            Some(check) => check(WorkPhase::Handoff, deadline, &mut spawn),
             None => spawn(),
         };
         let placed = match (authorized, started) {

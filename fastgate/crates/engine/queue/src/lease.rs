@@ -10,7 +10,7 @@ use fastgate_base::process::Identity;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
-use fastgate_exec::process::room::{Checked, Told, Wait};
+use fastgate_exec::process::room::{Told, Wait};
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -264,9 +264,9 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<> {
-        self.capture_check(false)
+        self.capture_check(false, |_| {})
     }
 
     /// Like [`Self::work_check`], for a run that is shown: `tell` hears of a start that waits for
@@ -280,34 +280,49 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<S, T> {
-        self.checked(false, stop, tell)
+        self.checked(false, self.record.ticket.disk.clone(), stop, tell)
     }
 
-    /// The producer gate can also verify the enclosing scope that direct captures inherit.
-    pub fn capture_check(
+    /// The producer gate can also verify the enclosing scope that direct captures inherit. `tell` hears
+    /// of a start that waits for room.
+    pub fn capture_check<T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
+    + use<T> {
+        self.checked(direct, self.record.ticket.disk.clone(), || false, tell)
+    }
+
+    /// The check for a command that ends a service. It needs no room on a disk.
+    pub fn stop_check(
+        &self,
+    ) -> impl Fn(
+        WorkPhase,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
     + use<> {
-        self.checked(direct, || false, |_| {})
+        self.checked(true, None, || false, |_| {})
     }
 
     fn checked<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        disk: Option<model::DiskPolicy>,
         stop: S,
         tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<S, T> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
@@ -315,6 +330,7 @@ impl Lease {
         let lease = self.record.clone();
         let inherited = self.is_inherited();
         move |phase, deadline, authorize| {
+            crate::disk::has_room(&disk)?;
             let mut wait = Wait::new(&tell);
             let waits = phase == WorkPhase::Preflight;
             let admission = crate::launch::check_start_until(
@@ -336,7 +352,7 @@ impl Lease {
             admission
                 .release()
                 .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            result.map(|()| wait.over())
+            result
         }
     }
 

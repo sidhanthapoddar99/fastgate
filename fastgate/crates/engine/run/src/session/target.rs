@@ -577,10 +577,14 @@ fn launcher(
         t.share,
         &redactor,
     )?;
-    let launcher =
-        super::environment::equipped(launcher, (req.config, req.languages), t.share, &t.run.env)?
-            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-            .with_lease_slice(t.share.unit());
+    let launcher = super::environment::equipped(
+        launcher,
+        (req.config, req.languages),
+        t.share,
+        (&t.run.env, t.run.timeout),
+    )?
+    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+    .with_lease_slice(t.share.unit());
     let launcher = if let Some(workers) = workers {
         if workers
             .exports

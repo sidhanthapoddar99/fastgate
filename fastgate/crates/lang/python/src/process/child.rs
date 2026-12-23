@@ -53,7 +53,7 @@ impl Ready {
         let ended = launcher.run_observed(
             &self.argv,
             &self.env,
-            Some(cap),
+            cap,
             &mut |line| keep(line),
             &mut errors,
         )?;

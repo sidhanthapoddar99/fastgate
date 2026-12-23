@@ -196,7 +196,7 @@ mod tests {
         let mut server = Server::start(
             capture,
             child,
-            Arc::new(|_, _, go| go().map(|()| None)),
+            Arc::new(|_, _, go| go()),
             until,
             Default::default(),
             false,

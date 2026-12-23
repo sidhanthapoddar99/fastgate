@@ -70,12 +70,10 @@ pub(in crate::runner) struct Launch {
     counted: Counted,
 }
 
-/// One launch among those of its target, until this is dropped. The target runs so long, so its
-/// clock goes on.
+/// One launch among those of its target, until this is dropped.
 #[derive(Debug)]
 pub(in crate::runner) struct Counted {
     launches: Arc<AtomicU32>,
-    _runs: clock::Running,
 }
 
 impl Drop for Counted {
@@ -239,7 +237,6 @@ impl Asker<'_> {
             grant,
             counted: Counted {
                 launches: Arc::clone(&target.launches),
-                _runs: clock::running(),
             },
         }))
     }

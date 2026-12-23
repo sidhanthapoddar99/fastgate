@@ -55,8 +55,7 @@ fn assert_observed_capture_stops() {
     let session = Session::under(None, |_| Ok(())).unwrap();
     let mut command = Command::new("sleep");
     command.arg("30");
-    let check =
-        |_, _, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| authorize().map(|()| None);
+    let check = |_, _, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| authorize();
     let run = session.run_redirected_observed(
         &command,
         Duration::from_secs(10),

@@ -1,19 +1,32 @@
 //! How long a command's start waited until the machine had room for it. The command does not run in
 //! that time, so neither its own time nor its time limit holds the wait.
 
-use super::capture::WorkCheck;
 use super::left::{WORTH_SAYING, waited_for};
-use super::owned::{Allow, WorkPhase};
+use super::owned::WorkPhase;
 use fastgate_base::sync::lock;
 use fastgate_base::time::millis;
-use fastgate_diag::Diagnostic;
 use fastgate_diag::room::{ROOM, Room};
 use std::sync::Mutex;
-use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-/// What a check of a start gives: its wait, when that was long enough to tell.
-pub type Checked = Result<Option<Room>, Box<Diagnostic>>;
+/// The queue's check of a held share, as every start takes it.
+type Check<'a> = dyn Fn(
+        WorkPhase,
+        Option<Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
+    + 'a;
+
+/// Waits until the machine has room for a start, until `until` at most. Whoever starts a command
+/// calls this first and only then begins its time and its limit, so the wait is part of neither.
+pub fn wait_for_room(
+    check: Option<&Check<'_>>,
+    until: Option<Instant>,
+) -> fastgate_diag::Result<()> {
+    check.map_or(Ok(()), |check| {
+        check(WorkPhase::Preflight, until, &mut || Ok(()))
+    })
+}
 
 /// The wait in one line.
 pub fn said(room: &Room) -> String {
@@ -56,94 +69,80 @@ impl<'a> Wait<'a> {
             (self.tell)(Told::Waits(why));
         }
     }
-
-    /// The start waits no longer.
-    pub fn over(&mut self) -> Option<Room> {
-        let waited = self.began.take()?.elapsed();
-        let room = (waited >= WORTH_SAYING).then(|| Room {
-            waited_ms: millis(waited),
-            why: std::mem::take(&mut self.why),
-        })?;
-        (self.tell)(Told::Over(&room));
-        Some(room)
-    }
 }
 
+/// The start waits no longer, whether or not the command starts now.
 impl Drop for Wait<'_> {
     fn drop(&mut self) {
-        self.over();
+        let waited = self.began.map_or(Duration::ZERO, |began| began.elapsed());
+        if waited >= WORTH_SAYING {
+            (self.tell)(Told::Over(&Room {
+                waited_ms: millis(waited),
+                why: std::mem::take(&mut self.why),
+            }));
+        }
     }
 }
 
-/// The waits of one target's or one check's starts, which can overlap when several threads start
-/// commands.
+/// The waits of one target's or one check's starts as one: a moment in which several waited counts
+/// once, and the longest says why.
 #[derive(Debug, Default)]
-pub struct Waits(Mutex<Vec<Span>>);
+pub struct Waits(Mutex<Waited>);
 
-#[derive(Debug)]
-struct Span {
-    thread: ThreadId,
-    from: Instant,
-    to: Instant,
-    why: String,
+#[derive(Debug, Default)]
+struct Waited {
+    waiting: usize,
+    /// When the first of those that wait now began.
+    since: Option<Instant>,
+    before: Duration,
+    longest: Option<Room>,
+}
+
+impl Waited {
+    fn total(&self) -> Duration {
+        self.before + self.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
 }
 
 impl Waits {
-    /// Adds a wait of this thread that is just over.
-    pub fn add(&self, room: Room) {
-        let to = Instant::now();
-        let waited = Duration::from_millis(room.waited_ms);
-        self.span(to.checked_sub(waited).unwrap_or(to), to, room.why);
+    /// Counts the time that `wait` takes.
+    pub fn during<T>(&self, wait: impl FnOnce() -> T) -> T {
+        let mut waited = lock(&self.0);
+        waited.waiting += 1;
+        waited.since.get_or_insert_with(Instant::now);
+        drop(waited);
+        let out = wait();
+        let mut waited = lock(&self.0);
+        waited.waiting -= 1;
+        if waited.waiting == 0 {
+            waited.before = waited.total();
+            waited.since = None;
+        }
+        out
     }
 
-    fn span(&self, from: Instant, to: Instant, why: String) {
-        let thread = std::thread::current().id();
-        lock(&self.0).push(Span {
-            thread,
-            from,
-            to,
-            why,
-        });
-    }
-
-    /// `check`, with each of its waits added here.
-    pub fn counting<'a>(
-        &'a self,
-        check: WorkCheck<'a>,
-    ) -> impl Fn(WorkPhase, Option<Instant>, Allow<'_>) -> Checked + Sync + 'a {
-        move |phase, until, allow| {
-            let room = check(phase, until, allow)?;
-            room.iter().cloned().for_each(|room| self.add(room));
-            Ok(room)
+    /// Hears what a start tells of its wait.
+    pub fn hear(&self, told: Told<'_>) {
+        let mut waited = lock(&self.0);
+        let longest = waited.longest.as_ref().map_or(0, |room| room.waited_ms);
+        if let Told::Over(room) = told
+            && room.waited_ms > longest
+        {
+            waited.longest = Some(room.clone());
         }
     }
 
-    /// How long starts on this thread have waited since `from`.
-    pub fn here_since(&self, from: Instant) -> Duration {
-        let here = std::thread::current().id();
-        let spans = lock(&self.0);
-        let own = spans.iter().filter(|s| s.thread == here && s.from >= from);
-        own.map(|s| s.to.saturating_duration_since(s.from)).sum()
+    /// How long they have waited so far.
+    pub fn total(&self) -> Duration {
+        lock(&self.0).total()
     }
 
-    /// All of them as one: a moment in which several waited counts once, and the longest says why.
+    /// All of them, when one was long enough to tell.
     pub fn whole(&self) -> Option<Room> {
-        let mut spans = lock(&self.0);
-        spans.sort_by_key(|s| s.from);
-        let longest = spans
-            .iter()
-            .max_by_key(|s| s.to.saturating_duration_since(s.from))?;
-        let why = longest.why.clone();
-        let mut told = spans.first()?.from;
-        let mut waited = Duration::ZERO;
-        for s in spans.iter() {
-            waited += s.to.saturating_duration_since(s.from.max(told));
-            told = told.max(s.to);
-        }
-        Some(Room {
-            waited_ms: millis(waited),
-            why,
-        })
+        let waited = lock(&self.0);
+        let why = waited.longest.as_ref()?.why.clone();
+        let waited_ms = millis(waited.total());
+        Some(Room { waited_ms, why })
     }
 }
 
@@ -152,22 +151,33 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// Waits at the same time count once, and a thread is told only its own.
+    /// Waits at the same time count once, short ones too.
     #[test]
     fn overlapping_waits_are_one_wait_with_the_reason_of_the_longest() {
         let waits = Waits::default();
-        assert_eq!(waits.whole(), None);
-        let now = Instant::now();
-        let at = |s: u64| now + Duration::from_secs(s);
-        let span = |from: u64, to: u64, why: &str| waits.span(at(from), at(to), why.to_owned());
-        // The second lies in the first, and the third begins before the first is over.
-        span(0, 5, "memory");
-        std::thread::scope(|s| s.spawn(|| span(1, 2, "short")).join()).unwrap();
-        span(4, 7, "pressure");
+        let ms = Duration::from_millis;
+        let over = |waited_ms, why: &str| {
+            let why = why.to_owned();
+            waits.hear(Told::Over(&Room { waited_ms, why }));
+        };
+        waits.during(|| {
+            std::thread::sleep(ms(60));
+            waits.during(|| std::thread::sleep(ms(30)));
+            assert!(waits.total() >= ms(90), "the first goes on");
+        });
+        assert_eq!(waits.whole(), None, "nothing was long enough to tell");
+        let one = waits.total();
+        std::thread::sleep(ms(200));
+        assert_eq!(waits.total(), one, "nothing waits");
+        assert!(one < ms(200), "{one:?}");
+        waits.hear(Told::Waits("a look"));
+        over(5_000, "memory");
+        over(2_000, "short");
         let whole = waits.whole().expect("a wait");
-        assert_eq!((whole.waited_ms, whole.why.as_str()), (7_000, "memory"));
-        assert_eq!(waits.here_since(now), Duration::from_secs(8));
-        assert_eq!(waits.here_since(at(3)), Duration::from_secs(3));
+        assert_eq!(
+            (whole.waited_ms, whole.why.as_str()),
+            (millis(one), "memory")
+        );
     }
 
     /// Whoever shows the run hears of a long wait once while it lasts, with what is lacking, and
@@ -183,8 +193,8 @@ mod tests {
         };
         let mut short = Wait::new(&tell);
         short.lacks("one");
-        assert_eq!(short.over(), None);
-        assert_eq!(Wait::new(&tell).over(), None, "it never waited");
+        drop(short);
+        drop(Wait::new(&tell));
         assert!(told.borrow().is_empty());
 
         let mut long = Wait::new(&tell);

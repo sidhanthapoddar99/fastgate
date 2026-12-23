@@ -411,7 +411,7 @@ impl Session {
             Ok(())
         };
         let authorize = |end, open: &mut dyn FnMut() -> fastgate_diag::Result<()>| match check {
-            Some(check) => check(owned::WorkPhase::Handoff, end, open).map(drop),
+            Some(check) => check(owned::WorkPhase::Handoff, end, open),
             None => open(),
         };
         let start = || {
