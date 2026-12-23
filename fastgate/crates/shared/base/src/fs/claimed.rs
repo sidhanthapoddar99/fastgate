@@ -123,6 +123,32 @@ impl Claimed {
     }
 }
 
+/// A folder for one short use, which goes with this value when nothing is left in it. A run makes one
+/// for each of its cases, and thousands of empty folders make every later look at the logs slow.
+#[derive(Debug)]
+pub struct Passing(Claimed);
+
+impl Passing {
+    pub fn new(folder: Claimed) -> Self {
+        Self(folder)
+    }
+}
+
+impl std::ops::Deref for Passing {
+    type Target = Claimed;
+
+    fn deref(&self) -> &Claimed {
+        &self.0
+    }
+}
+
+impl Drop for Passing {
+    fn drop(&mut self) {
+        // The system refuses this for a folder that holds anything.
+        let _ = std::fs::remove_dir(self.path());
+    }
+}
+
 fn publish(dir: &super::dir::Dir, name: &str, bytes: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (temp, mut file) = loop {

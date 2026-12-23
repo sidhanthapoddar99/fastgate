@@ -42,6 +42,7 @@ Changed
   - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
 - Test cases with their own database copy wait far less for each other while the copies are made and dropped.
 - The end of a run with many database copies is faster, because all secrets are searched for at once.
+- **No half minute at the end of some runs.** Each Rust or Python test left an empty folder in the logs, and about once an hour the end of a run looked into all of them: about 30 seconds after a run of 9,600 tests on a slow disk. A test's folder now goes with the test unless something is in it. The first look after the update removes the old ones.
 - **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, run together with one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
