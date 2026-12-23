@@ -172,9 +172,11 @@ fn a_missing_function_and_a_cmake_that_does_not_start_are_named() {
     let path = format!("{}:{path}", shim.path().display());
     let (doc, exit) = project.run_env(&["c"], &[("PATH", &path)]);
     assert_eq!(exit, 3, "{doc:#}");
-    let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
+    // A warning that no pass is stored can stand before it.
     let want = "`cmake --version` failed: mise ERROR No version is set for shim: cmake";
-    assert!(cause.ends_with(want), "{doc:#}");
+    let mut said = doc["diagnostics"].as_array().expect("a list").iter();
+    let named = |d: &serde_json::Value| d["cause"].as_str().is_some_and(|c| c.ends_with(want));
+    assert!(said.any(named), "{doc:#}");
 }
 
 #[test]
