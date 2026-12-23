@@ -81,8 +81,12 @@ impl Report {
     }
 }
 
+/// The units that measured their own work: a wait for a build folder that another build held is in
+/// the time of the one that waited.
 fn native(row: &Row, kind: UnitKind) -> impl Iterator<Item = NativeUnit> + '_ {
-    measured(row, "units", "millis").filter_map(move |unit| {
+    let units = measured(row, "units", "millis");
+    let units = units.filter(|unit| unit["waited_for_build_in"].is_null());
+    units.filter_map(move |unit| {
         Some(NativeUnit {
             name: unit["name"].as_str()?.to_owned(),
             kind,
@@ -113,4 +117,23 @@ fn finished(word: &str) -> bool {
             TargetStatus::named(word),
             Some(TargetStatus::Passed | TargetStatus::Failed)
         )
+}
+
+#[cfg(test)]
+#[test]
+fn a_unit_that_waited_for_a_build_folder_says_nothing_of_its_own_time() {
+    let unit = |name: &str, folder: Option<&str>| {
+        serde_json::json!({"name": name, "status": "passed", "millis": 9_000,
+            "waited_for_build_in": folder})
+    };
+    let units = [unit("quiet", None), unit("waited", Some("/code/target"))];
+    let details = serde_json::json!({"units": units});
+    let row = Row::new(
+        super::Status::Passed,
+        std::time::Duration::from_secs(9),
+        Some(details),
+        String::new(),
+    );
+    let names: Vec<_> = native(&row, UnitKind::Lint).map(|unit| unit.name).collect();
+    assert_eq!(names, ["quiet"]);
 }

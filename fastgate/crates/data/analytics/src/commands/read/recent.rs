@@ -4,9 +4,10 @@ use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::short_id;
-use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
+use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
 use crate::store::{
     ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
+    WAITS_SCHEMA,
 };
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
@@ -76,10 +77,11 @@ pub(in crate::commands) fn whole(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,
            write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns, lock_wait_ns,
            phases_reason, placement, placement_reason, peak_bytes, log, passed, failed, skipped,
-           not_run, {}, {}
+           not_run, {}, {}, {}
          FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target",
         newest(MEANS_SCHEMA, "average_bytes", "NULL"),
         newest(OVERLAP_SCHEMA, "overlap", "NULL"),
+        newest(WAITS_SCHEMA, "others_wait_ns, broker_wait_ns", "NULL, NULL"),
     ))?;
     let mut reused = conn.prepare_cached(
         "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
@@ -197,6 +199,10 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         writes: measured(writes, row.get(8)?),
         cpu: measured(busy, row.get(11)?),
         phases: phases_reason.map_or(Ok(phases), Err),
+        waits: Waits {
+            others: duration(row, 26)?,
+            broker: duration(row, 27)?,
+        },
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,

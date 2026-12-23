@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_analytics::commands::Waits;
 use fastgate_base::trace::{ProcessRole, StageSpan};
 use serde_json::json;
 use std::path::Path;
@@ -51,7 +52,7 @@ fn target(name: &str, status: &str) -> Value {
         "name": name, "status": status, "wall_ms": 100.0, "log": "/l",
         "write_bytes": 4096, "write_source": "io.stat", "write_reason": null,
         "build_placement": "disk", "build_placement_reason": "no budget",
-        "cpu_ms": 250, "waiting_ms": 3, "peak_bytes": 9, "average_bytes": 6,
+        "cpu_ms": 250, "waiting_ms": 3, "others_wait_ms": 7, "peak_bytes": 9, "average_bytes": 6,
         "phases": {"build_ms": 60, "build_cpu_ms": null, "test_ms": 40, "lock_wait_ms": null},
         "cases": {"selected": 5, "passed": 2, "failed": 1, "not_run": 1, "unjudged": 1, "skipped": 0},
     })
@@ -96,6 +97,14 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     assert_eq!(api.writes, Ok((4096, "io.stat".into())));
     assert_eq!((api.peak_bytes, api.average_bytes), (Some(9), Some(6)));
     let ms = Duration::from_millis;
+    let waits = Waits {
+        others: Some(ms(7)),
+        broker: Some(ms(0)),
+    };
+    assert_eq!(
+        api.waits, waits,
+        "without a database it waits for no broker"
+    );
     assert_eq!(api.span, Some((ms(50), ms(150))), "on the report's clock");
     assert_eq!(api.cases.expect("cases").not_run, 2);
     assert_eq!(command.reused[0].origin, "r0");
@@ -109,6 +118,7 @@ fn what_a_report_does_not_know_stays_unknown_with_its_reason() {
     blind["write_reason"] = json!("overlapped");
     blind["cpu_ms"] = Value::Null;
     blind["phases"] = Value::Null;
+    blind["others_wait_ms"] = Value::Null;
     let mut waiting = target("web", "not_run");
     waiting["wall_ms"] = json!(0.0);
     let doc = json!({"run_id": "r", "targets": [blind, waiting]});
@@ -120,6 +130,7 @@ fn what_a_report_does_not_know_stays_unknown_with_its_reason() {
     };
     assert_eq!(api.writes, Err("overlapped".into()));
     assert!(api.cpu.is_err() && api.phases.is_err());
+    assert_eq!(api.waits, Waits::default());
     assert_eq!(web.writes, Err("it never started".into()));
     assert!(web.wall.is_zero());
 }

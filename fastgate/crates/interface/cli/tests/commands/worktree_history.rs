@@ -282,6 +282,7 @@ fn record(
         status: status.into(),
         completion: Completion::Complete,
         wall: Duration::from_secs(1),
+        waits: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: None,

@@ -1,6 +1,7 @@
 //! Keeping a finished run in the home's store.
 
 use super::costs::Costs;
+use fastgate_analytics::commands::Waits;
 use fastgate_analytics::commands::{self, DiskReading, Ended};
 use fastgate_analytics::store::{self, Store};
 use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow};
@@ -332,6 +333,10 @@ fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {
             Completion::Complete
         },
         wall: t.wall,
+        waits: Waits {
+            others: t.waits.others,
+            broker: t.waits.broker,
+        },
         tool: t.tool.clone(),
         peak_bytes: t.peak_bytes,
         peak_scope: Some(t.peak_scope.to_owned()),
@@ -395,6 +400,7 @@ mod tests {
             status: "passed".into(),
             completion: Completion::Complete,
             wall: Duration::from_secs(1),
+            waits: Default::default(),
             tool: None,
             peak_bytes: None,
             peak_scope: None,

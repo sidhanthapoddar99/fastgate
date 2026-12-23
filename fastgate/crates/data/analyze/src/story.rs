@@ -6,8 +6,10 @@ mod end;
 mod failure;
 mod usual;
 
+pub(crate) use end::alone_at_the_end;
 pub use end::{Before, End, Step};
 pub use failure::Failure;
+pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;
 pub use usual::{Difference, Usual};
 
@@ -81,6 +83,12 @@ pub struct Ran {
     pub time_ms: u64,
     pub built_ms: Option<u64>,
     pub tested_ms: Option<u64>,
+    /// All that is known of its waits.
+    pub waited_ms: Option<u64>,
+    /// For others of the run, while it ran nothing itself. Unknown in a run of an older fastgate.
+    pub others_wait_ms: Option<u64>,
+    /// For a connection of the test database broker, whatever else of it ran meanwhile.
+    pub broker_wait_ms: Option<u64>,
     /// For the build of another command.
     pub lock_wait_ms: Option<u64>,
     /// For a build that served it too, in the time of another target of the run.
@@ -178,6 +186,9 @@ fn ran(t: &TargetCost) -> Ran {
         time_ms: millis(t.wall),
         built_ms: ms(numbers::phase(t, |p| p.build)),
         tested_ms: ms(numbers::phase(t, |p| p.test)),
+        waited_ms: ms(numbers::known_waits(t)),
+        others_wait_ms: ms(numbers::waited(t)),
+        broker_wait_ms: ms(t.waits.broker),
         lock_wait_ms: ms(numbers::phase(t, |p| p.lock_wait)),
         build_wait_ms: ms(numbers::build_wait(t)),
         core_ms: ms(core),

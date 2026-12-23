@@ -7,6 +7,7 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Question | Command |
 |---|---|
 | Where did the time of this project's runs go this week? | `fastgate analyze` |
+| What is worth doing about it? | the last part of `fastgate analyze` |
 | Which targets and runs cost the most on this machine? | `fastgate analyze --all-projects` |
 | Why did this run take so long, or why did it fail? The user gave you a run ID | `fastgate analyze run <ID>` |
 | Did a release of fastgate make runs faster? | `fastgate analyze compare --fastgate 0.6.2 0.7.0` |
@@ -83,6 +84,40 @@ Read it in this order:
 2. The three numbers. Core time is the processor time of the targets, so it says how much work there was: better reuse and narrower targets lower it. The time from command to verdict is what people waited. "Granted threads used" is how well the work filled the threads: a low share means that something ran alone, such as one long build or one long case.
 3. Where the time went. Much `waited` is a full machine (`06_queue-and-status.md`), much `built` is compiling (`15_test-speed.md`), and much `tested` is the tests themselves (`07_flaky-and-slow.md`).
 4. The targets at the top, then one run of them with `fastgate analyze run <ID>`.
+5. What is worth doing, the last part.
+
+## What is worth doing
+
+`fastgate analyze` ends with at most five findings, the most hours first:
+
+```text
+What is worth doing, the most hours first
+  1. api-tests set the end of 60 of 74 runs: 2h23m in which nothing else still ran
+     evidence: it was the only target of 20 of these runs. In all of them it took 33m25s to build and 2h13m to test
+     at most: so much earlier the runs had ended without api-tests. A faster or a split one wins a part of it
+     more: fastgate analyze --target api-tests --since 7d
+  2. 10 commands ran again after the same command was green at the same commit, with no newer uncommitted file, which took 28m03s
+     evidence: all of them ran whole targets
+     likely: The records do not say whether a file was reverted or deleted in between, or whether an ignored file or the environment changed. A command with --no-cache does not count
+     counted twice: up to 27m43s of it can be in the findings above too
+     more: fastgate analyze run 6fc6a981e8d6
+```
+
+Start with the first one and run its last line. The hours are time from a command to its verdict, added up over the runs. Do not add up two findings when the later one says "counted twice". The word before the reason says how sure the hours are: `measured` went there, `at most` is the limit of what a change wins, and `likely` is worked out from records that do not say it themselves.
+
+| Finding | What its hours are | What to do |
+|---|---|---|
+| a target set the end of most runs | the time in which nothing else still ran | make it faster or split it (`15_test-speed.md`) |
+| runs waited for threads, or for memory | their waits in line | start fewer runs at once, or narrower ones (`06_queue-and-status.md`) |
+| a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | run its last line, which says why |
+| one cause was red in 5 runs or more | the runs after the first one | fix the cause, or run only that case until it is green |
+| a target was red and green for the same command at the same commit | in its red runs, the time in which nothing else still ran | check first that no file was reverted or deleted in between, then make the case it names steady (`07_flaky-and-slow.md`) |
+| a target takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran. A wait for others is not in it, and runs before 0.7.1 since that day prove nothing | look at what changed on that day |
+| green commands ran again at the same commit, with no newer uncommitted file | those runs | do not repeat a green command |
+
+- A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
+- A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
+- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
 
 ## One run
 
@@ -127,6 +162,8 @@ What came next in its worktree
 Its report and log are no longer kept.
 ```
 
+`waited` is what the target waited for others: the lock of another command's build and, inside the run, a shared build, a test slot or memory. A run of a fastgate before 0.7.1 did not record the slots and the memory, so there they stand under `other`.
+
 "What set its end" is the way to look for time: only a faster step on that way makes the run end earlier. Here the build of `api-tests` held up the other two, so the 47 s of building matter and the 8.9 s of `mail-tests` do not.
 
 A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. When its report is still on this machine, the answer says why each target ran again, and it ends with the paths of the report and the log.
@@ -145,19 +182,19 @@ A part of the output of `fastgate analyze compare --fastgate 0.6.2 0.7.0`:
 
 ```text
 Targets that ran whole and green on both sides: 2
-  time          2 less, 0 more, 0 no clear difference
+  time          2 less, 0 more, 0 no clear difference; 2 of the clear ones can be a wait
   core time     1 less, 0 more, 1 no clear difference
-  threads used  0 less, 1 more, 1 no clear difference
+  threads used  0 less, 1 more, 1 no clear difference; 1 of the clear ones can be a wait
   over the runs after, the clear changes come to 3m43s less time and 9m56s less core time
 
   2 of 2, the largest clear change first
                           number        runs  before    usual spread  runs  after    usual spread  difference
-  api-tests               time            12   1m02s    59s to 1m06s     9    46s      45s to 49s  25% less
+  api-tests               time            12   1m02s    59s to 1m06s     9    46s      45s to 49s  25% less, can be a wait
     in fastgate run       core time       12   4m24s  4m06s to 4m37s     9  3m18s  3m05s to 3m27s  25% less
     cases: 933, then 941  threads used    12     4.1      4.1 to 4.3     9    4.2      4.1 to 4.3  no clear difference
-  web-tests               time             8     39s      37s to 43s     7    27s      25s to 28s  30% less
+  web-tests               time             8     39s      37s to 43s     7    27s      25s to 28s  30% less, can be a wait
     in fastgate run       core time        8   1m04s  1m00s to 1m07s     7  1m07s  1m01s to 1m10s  no clear difference
-    cases: 671            threads used     8     1.6      1.6 to 1.6     7    2.4      2.4 to 2.5  50% more
+    cases: 671            threads used     8     1.6      1.6 to 1.6     7    2.4      2.4 to 2.5  50% more, can be a wait
 
   Without a partner on the other side, 1 of 1
                                runs before  runs after
@@ -170,7 +207,8 @@ The time is the core time divided by the threads used, so the two rows below it 
 - **The rule.** A difference is clear when each side has at least 5 runs and the middle run of each side lies outside the usual spread of the other. The usual spread goes from the lowest run to the highest, without the lowest and the highest tenth. Report "no clear difference" as that, and never as "a bit faster".
 - **Like against like.** The table of targets compares a target with itself, when it ran whole and green under the same command, `run` or `gate`. The table of commands compares green commands with the same words that ran and reused the same targets. Everything left out is counted with its reason.
 - **Two runs** have no spread. They differ clearly when they are further apart than the usual spread of the last 20 runs like them is wide. When the two are not alike, the answer says why, and the targets that ran whole in both are still compared.
-- **`trend`** gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
+- **Waits.** A target's time is without what it waited for others of its run, such as a shared build, a test slot or memory. fastgate records that since 0.7.1. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited, or their waits for the test database are long enough to make it. Do not call the target slower or faster then. Look at its core time, which no wait changes, or compare runs of 0.7.1 or later.
+- **`trend`** shows the middle wait of each day beside the time. It gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
 
 ## Traps
 

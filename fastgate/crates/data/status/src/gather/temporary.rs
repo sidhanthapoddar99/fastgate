@@ -69,7 +69,7 @@ fn read(home: &Result<PathBuf, String>, at_ms: u64) -> Result<Part<TemporaryProj
     };
     let projects = fastgate_projects::temporary(&home).map_err(|fault| fault.cause.clone())?;
     Ok(Part::Read(TemporaryProjects {
-        projects,
+        projects: projects.into_iter().collect(),
         read_at_ms: at_ms,
     }))
 }

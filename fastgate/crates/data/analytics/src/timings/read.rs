@@ -223,6 +223,7 @@ pub(crate) mod tests {
             status: "passed".into(),
             completion: Completion::Complete,
             wall: Duration::from_secs(secs),
+            waits: Default::default(),
             tool: None,
             peak_bytes: None,
             peak_scope: None,

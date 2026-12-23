@@ -4,7 +4,7 @@ use super::super::page::{Column, Page, count, maybe, moment};
 use super::super::source::Told as Origin;
 use super::super::summary::{place, projects_and_gaps};
 use super::compare::Told;
-use super::{Unit, rule, runs, said, short};
+use super::{Unit, WAITS, rule, runs, said, short};
 use fastgate_analyze::{
     Alone, Change, Comparison, Counts, Filter, Pair, RunKey, Table, Taken, TargetKey,
 };
@@ -34,6 +34,7 @@ pub(super) fn text(
     table(&mut page, commands, several, &found.commands, of_run);
     page.line("");
     page.line(rule());
+    page.line(WAITS);
     page.line("Versions of fastgate and periods also differ in the project's own code, so look at the cases beside a difference. --json gives every number here.");
     page.into_text()
 }
@@ -97,8 +98,12 @@ fn verdicts(counts: &Counts) -> String {
         0 => String::new(),
         few => format!(" ({few} with too few runs)"),
     };
+    let waits = match counts.can_be_waiting {
+        0 => String::new(),
+        waits => format!("; {waits} of the clear ones can be a wait"),
+    };
     format!(
-        "{} less, {} more, {none} no clear difference{few}",
+        "{} less, {} more, {none} no clear difference{few}{waits}",
         counts.less, counts.more
     )
 }
@@ -171,7 +176,7 @@ fn row(what: String, number: &str, unit: Unit, change: &Change) -> Vec<String> {
         runs(after),
         unit.middle(after),
         unit.spread(after),
-        said(change.verdict, change.by),
+        said(change.verdict, change.by, change.can_be_waiting),
     ]
 }
 

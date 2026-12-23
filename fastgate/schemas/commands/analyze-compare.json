@@ -518,7 +518,8 @@
         "less",
         "more",
         "no_clear_difference",
-        "too_few_runs"
+        "too_few_runs",
+        "can_be_waiting"
       ],
       "additionalProperties": false,
       "properties": {
@@ -537,6 +538,11 @@
         "too_few_runs": {
           "type": "integer",
           "minimum": 0
+        },
+        "can_be_waiting": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of the clear ones can be a wait for others."
         }
       }
     },
@@ -609,7 +615,8 @@
         "after",
         "by",
         "usual",
-        "verdict"
+        "verdict",
+        "can_be_waiting"
       ],
       "additionalProperties": false,
       "properties": {
@@ -648,6 +655,10 @@
             }
           ],
           "description": "Two runs differ clearly when they are further apart than the usual spread is wide. Null when the two are not alike."
+        },
+        "can_be_waiting": {
+          "type": "boolean",
+          "description": "A clear difference can be a wait for others: the slower side does not say what it waited, or its waits for the database broker are long enough to make it."
         }
       }
     },

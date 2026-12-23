@@ -81,7 +81,8 @@ pub(in super::super) fn command() -> Command {
              Only like is held against like: a green command against one with the same words that \
              ran and reused the same targets, and a target that ran whole and green against \
              itself. What has no partner is counted and named. Three numbers stand apart: the \
-             time, without the wait in line; the core time, which is how much work there was; and \
+             time, without the wait in line and, of a target, without what it waited for others \
+             where the run recorded it; the core time, which is how much work there was; and \
              the threads used on average, which is how well that work was spread. The time is the \
              core time divided by the threads used. {} {} It reads the records only and changes \
              nothing.",

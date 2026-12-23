@@ -2,8 +2,8 @@
 //! targets ran, and the same ones answered from an earlier pass. Two times of a target are when it
 //! ran whole for the same command.
 
-use super::judge::{Change, Side};
-use crate::numbers::{core_of, core_time, past_wait, share};
+use super::judge::{Change, Side, Verdict};
+use crate::numbers::{core_of, core_time, past_wait, phase, share, waited};
 use fastgate_analytics::commands::{Cases, Command, TargetCost};
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -73,8 +73,16 @@ pub(crate) fn is_whole_and_green(run: &Command, target: &TargetCost) -> bool {
 /// What one run, or one target of it, adds to its group.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
+    /// Without what is known of its waits for others.
     time: Option<Duration>,
+    /// Without every wait for others, and so perhaps less than it took. `None` when nobody recorded
+    /// the waits.
+    surely: Option<Duration>,
+    waited: Option<Duration>,
     core: Option<Duration>,
+    /// What a target built and tested, which holds no wait for other targets.
+    work: Option<Duration>,
+    surely_work: Option<Duration>,
     /// How many cases were judged.
     cases: Option<u64>,
 }
@@ -82,33 +90,119 @@ pub(crate) struct Sample {
 impl Sample {
     /// Without its wait in line, which says how busy the machine was and nothing of the run.
     pub(super) fn run(run: &Command) -> Self {
+        let time = past_wait(run);
         Self {
-            time: past_wait(run),
+            time,
+            surely: time,
+            waited: None,
             core: core_of(run).whole(),
+            work: None,
+            surely_work: None,
             cases: run.targets.iter().map(|t| judged(t.cases.as_ref())).sum(),
         }
     }
 
     pub(crate) fn target(target: &TargetCost) -> Self {
+        let waited = waited(target);
+        let own = target.wall.saturating_sub(waited.unwrap_or_default());
+        // Other cases of the target can have run while one waited for the broker.
+        let broker = waited.and(target.waits.broker);
+        let work = phase(target, |p| {
+            Some(p.build.unwrap_or_default() + p.test.unwrap_or_default())
+        });
+        let without = |time: Duration| Some(time.saturating_sub(broker?));
         Self {
-            time: Some(target.wall),
+            time: Some(own),
+            surely: without(own),
+            waited,
             core: core_time(target),
+            work,
+            surely_work: work.and_then(without),
             cases: judged(target.cases.as_ref()),
         }
     }
 
-    pub(crate) fn time_ms(&self) -> Option<f64> {
-        self.time.map(ms)
+    pub(crate) fn cases(&self) -> Option<f64> {
+        self.cases
+            .and_then(|n| u32::try_from(n).ok())
+            .map(f64::from)
     }
 
-    pub(crate) fn core_ms(&self) -> Option<f64> {
-        self.core.map(ms)
+    fn for_each_case(&self, time: Option<Duration>) -> Option<f64> {
+        let cases = self.cases().filter(|cases| *cases > 0.0)?;
+        Some(ms(time?) / cases)
     }
+}
 
+/// A number of a sample, and what waits for others can have to do with it.
+#[derive(Clone, Copy)]
+pub(crate) struct Number {
+    pub(crate) of: fn(&Sample) -> Option<f64>,
+    /// The number without any wait, so on the side that a wait would make slower only this proves
+    /// that something else did. `None` for a number that no wait changes.
+    without_waits: Option<fn(&Sample) -> Option<f64>>,
+    /// What a longer wait makes of the number.
+    waiting: Verdict,
+}
+
+impl Number {
+    pub(crate) const TIME: Self = Self {
+        of: |sample| sample.time.map(ms),
+        without_waits: Some(|sample| sample.surely.map(ms)),
+        waiting: Verdict::More,
+    };
+    pub(crate) const CORE: Self = Self {
+        of: |sample| sample.core.map(ms),
+        without_waits: None,
+        waiting: Verdict::NoClearDifference,
+    };
     /// How many threads were busy on average: the utilisation, without the number of threads that
     /// were there. The time is the core time divided by it.
-    pub(crate) fn threads_used(&self) -> Option<f64> {
-        share(self.core?, self.time?)
+    pub(crate) const THREADS_USED: Self = Self {
+        of: |sample| share(sample.core?, sample.time?),
+        without_waits: Some(|sample| share(sample.core?, sample.surely?)),
+        waiting: Verdict::Less,
+    };
+    pub(crate) const WORK: Self = Self {
+        of: |sample| sample.work.map(ms),
+        without_waits: Some(|sample| sample.surely_work.map(ms)),
+        waiting: Verdict::More,
+    };
+    pub(crate) const WORK_PER_CASE: Self = Self {
+        of: |sample| sample.for_each_case(sample.work),
+        without_waits: Some(|sample| sample.for_each_case(sample.surely_work)),
+        waiting: Verdict::More,
+    };
+
+    pub(crate) fn side<'a>(self, samples: impl IntoIterator<Item = &'a Sample>) -> Side {
+        Side::of(samples.into_iter().map(self.of))
+    }
+
+    pub(crate) fn change(self, before: &[Sample], after: &[Sample]) -> Change {
+        let judged = |was: Self, is: Self| Change::between(was.side(before), is.side(after));
+        let change = judged(self, self);
+        Change {
+            can_be_waiting: self.can_be_waiting(change.verdict, |was, is| judged(was, is).verdict),
+            ..change
+        }
+    }
+
+    /// Whether the clear `verdict` goes away when the side that waits would make slower is taken
+    /// without its waits. `judged` gives the verdict on the number of each side.
+    pub(super) fn can_be_waiting(
+        self,
+        verdict: Verdict,
+        judged: impl Fn(Self, Self) -> Verdict,
+    ) -> bool {
+        let Some(of) = self.without_waits.filter(|_| verdict.is_clear()) else {
+            return false;
+        };
+        let surely = Self { of, ..self };
+        let without = match verdict == self.waiting {
+            true => judged(self, surely),
+            false => judged(surely, self),
+        };
+        without != verdict
     }
 }
 
@@ -120,21 +214,24 @@ fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
 
-/// The three numbers of some runs that are alike.
+/// The numbers of some runs that are alike.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Sides {
+    /// Without what is known of the waits for others.
     pub time_ms: Side,
+    /// How long a target waited for others and ran nothing itself.
+    pub waited_ms: Side,
     pub core_ms: Side,
     pub threads_used: Side,
 }
 
 impl Sides {
     pub(crate) fn of(samples: &[Sample]) -> Self {
-        let side = |number: fn(&Sample) -> Option<f64>| Side::of(samples.iter().map(number));
         Self {
-            time_ms: side(Sample::time_ms),
-            core_ms: side(Sample::core_ms),
-            threads_used: side(Sample::threads_used),
+            time_ms: Number::TIME.side(samples),
+            waited_ms: Side::of(samples.iter().map(|sample| sample.waited.map(ms))),
+            core_ms: Number::CORE.side(samples),
+            threads_used: Number::THREADS_USED.side(samples),
         }
     }
 }
@@ -150,11 +247,10 @@ pub struct Changes {
 
 impl Changes {
     pub(crate) fn between(before: &[Sample], after: &[Sample]) -> Self {
-        let (before, after) = (Sides::of(before), Sides::of(after));
         Self {
-            time_ms: Change::between(before.time_ms, after.time_ms),
-            core_ms: Change::between(before.core_ms, after.core_ms),
-            threads_used: Change::between(before.threads_used, after.threads_used),
+            time_ms: Number::TIME.change(before, after),
+            core_ms: Number::CORE.change(before, after),
+            threads_used: Number::THREADS_USED.change(before, after),
         }
     }
 

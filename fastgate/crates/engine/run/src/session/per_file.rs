@@ -45,7 +45,7 @@ pub(super) fn execute(
         Err(fault) => return target::Leaf::blocked(faulted(target.name, log, *fault)),
     };
     let started = Instant::now();
-    let broker = target::BrokerWait::start(target.run);
+    let waits = target::WaitsFrom::start(target.run);
     progress(target::in_part(
         Event::Start {
             target: target.name,
@@ -86,7 +86,7 @@ pub(super) fn execute(
         peak,
         used,
         wall: started.elapsed(),
-        broker_wait_ms: broker.since(),
+        waits: waits.so_far(),
         left: batch.left.take(),
     };
     let retired = !batch.unretired;
@@ -288,7 +288,7 @@ struct Samples {
     peak: Option<u64>,
     used: busy::Used,
     wall: Duration,
-    broker_wait_ms: Option<u64>,
+    waits: super::Waits,
     left: Option<Left>,
 }
 
@@ -315,7 +315,7 @@ fn report(
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
         filterable: true,
-        broker_wait_ms: samples.broker_wait_ms,
+        waits: samples.waits,
         start_wait: batch.start_wait,
         wall: samples.wall,
         peak_bytes: samples.peak,

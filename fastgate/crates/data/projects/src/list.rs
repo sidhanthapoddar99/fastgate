@@ -8,7 +8,7 @@ use fastgate_analytics::timings;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::{Area, Home, ProjectId};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What fastgate keeps of one project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,15 +81,15 @@ pub fn read(home: &Home) -> fastgate_diag::Result<Vec<Project>> {
     Ok(all)
 }
 
-/// The IDs of the projects that lie only in folders for temporary files, in order. It asks
-/// neither the queue nor how much each takes, so a view can read it again and again.
-pub fn temporary(home: &Home) -> fastgate_diag::Result<Vec<String>> {
-    let temporary = Temporary::of_this_machine();
-    let mut found = known(home)?;
-    found.retain(|name, stored| {
-        ProjectId::explicit(name).is_ok_and(|id| places(&id, stored).temporary(&temporary))
-    });
-    Ok(found.into_keys().collect())
+/// The IDs of the projects that lie only in folders for temporary files. It asks neither the queue
+/// nor how much each takes, so a view can read it again and again.
+pub fn temporary(home: &Home) -> fastgate_diag::Result<BTreeSet<String>> {
+    let folders = Temporary::of_this_machine();
+    let is_temporary = |(name, stored): (String, Stored)| {
+        let id = ProjectId::explicit(&name).ok()?;
+        places(&id, &stored).temporary(&folders).then_some(name)
+    };
+    Ok(known(home)?.into_iter().filter_map(is_temporary).collect())
 }
 
 fn places(id: &ProjectId, stored: &Stored) -> Places {

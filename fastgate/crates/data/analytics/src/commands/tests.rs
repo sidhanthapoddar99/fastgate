@@ -1,6 +1,7 @@
 mod causes;
 mod dispatch;
 mod held;
+mod newest;
 mod periods;
 mod reuse;
 mod short_ids;
@@ -48,6 +49,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         phases: Ok(Phases::default()),
         placement: None,
         peak_bytes: None,
+        waits: Waits::default(),
         average_bytes: None,
         log: None,
     }
@@ -437,6 +439,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     let mut c = command("a", NOON - 5_000);
     c.grant_threads = Some(24);
     c.targets = vec![TargetCost {
+        waits: Waits::default(),
         average_bytes: Some(4),
         ..cost("api", Ok(5))
     }];
@@ -753,6 +756,7 @@ fn what_was_written_reads_back_whole() {
             }),
             placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
+            waits: Waits::default(),
             average_bytes: Some(4),
             log: Some("/l".into()),
             ..cost("api", Ok(5))
