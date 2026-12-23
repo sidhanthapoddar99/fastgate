@@ -9,7 +9,7 @@ use super::{Digests, Ignored};
 use crate::files::scan::look;
 use crate::files::seen::{Look, Seen};
 use crate::files::stamp::{Stamp, Time, sealed};
-use fastgate_base::fs::file::QUIET;
+use fastgate_base::fs::file::{self, QUIET};
 use fastgate_base::hex;
 use fastgate_workspace::config::FastIgnore;
 use serde::{Deserialize, Serialize};
@@ -114,7 +114,7 @@ impl Recheck {
     /// when that moved.
     fn file(&self, path: &str, was: &Row, (meta, stamp): (Metadata, Stamp)) -> Option<Row> {
         let behind = || Stamp::behind(&self.look.root.join(path)).ok()?;
-        let behind = meta.is_symlink().then(behind);
+        let behind = file::is_link(&meta).then(behind);
         let behind = behind.flatten().filter(|(meta, _)| meta.is_file());
         let unread = Seen {
             stamp: Some(stamp),
@@ -126,9 +126,10 @@ impl Recheck {
         if vouched && self.rows(path, &unread).any(same) {
             return Some(was.clone());
         }
-        // A new hard link moves the change time alone, and must not pass for an edit.
+        // On Unix, a new hard link moves the change time alone, and must not pass for an edit.
         let last = unread.behind.as_ref().or(unread.stamp.as_ref())?;
-        if !self.reads && vouched && last.written == last.changed {
+        let edited = cfg!(windows) || last.written == last.changed;
+        if !self.reads && vouched && edited {
             return None;
         }
         // A large file counts by its size and time, so its bytes are read last.
@@ -181,7 +182,7 @@ impl Recheck {
     fn vouch(&self, path: &str, row: &mut Row, quiet: Time) {
         let old = || {
             let (meta, own) = Stamp::at(&self.look.root.join(path)).ok()??;
-            let behind = !meta.is_symlink() || self.behind(path)?.newest() < quiet;
+            let behind = !file::is_link(&meta) || self.behind(path)?.newest() < quiet;
             Some(behind && own.newest() < quiet)
         };
         if !row.revision().is_empty() && old() != Some(true) {
@@ -220,7 +221,7 @@ impl Recheck {
 
     fn link(&self, folder: &str) -> bool {
         let meta = self.look.root.join(folder).symlink_metadata();
-        meta.is_ok_and(|meta| meta.is_symlink())
+        meta.is_ok_and(|meta| file::is_link(&meta))
     }
 }
 

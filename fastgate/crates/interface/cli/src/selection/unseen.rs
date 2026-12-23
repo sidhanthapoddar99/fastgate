@@ -73,7 +73,7 @@ pub(crate) fn unseen(
 
 fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
     let repo = candidates.repo;
-    let store = store(loaded, repo);
+    let store = crate::runview::kept_results(loaded, Some(repo));
     let records = records(loaded, store.as_ref());
     let mut seen = Seen {
         found: declared(loaded, candidates, &records),
@@ -157,16 +157,13 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
     let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
-        let globs = spelled_inputs(loaded, name);
-        if globs.is_empty() {
-            return false;
-        }
+        let mut globs = spelled_inputs(loaded, name);
         // A literal input already in the pass has its own revision check below.
         // A glob can acquire a new ignored file without Git naming a change.
-        let recorded = records.get(name).and_then(|record| record.counted.as_ref());
-        let known =
-            |p: &Pattern| recorded.is_some_and(|r| r.holds(&format!("{}{}", repo.prefix, p.glob)));
-        if globs.iter().all(known) {
+        if let Some(counted) = records.get(name).and_then(|record| record.counted.as_ref()) {
+            globs.retain(|p| !counted.holds(&format!("{}{}", repo.prefix, p.glob)));
+        }
+        if globs.is_empty() {
             return false;
         }
         let Some(entries) = candidates.ignored() else {
@@ -234,19 +231,6 @@ impl<'a> Kept<'a> {
             source: at,
         }))
     }
-}
-
-/// The project's store, or none when there is no home or no store yet. A home that is not there is
-/// not made.
-fn store(loaded: &Loaded, repo: &Repo) -> Option<Results> {
-    let located = fastgate_store::locate().ok()?;
-    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
-        return None;
-    }
-    let home = fastgate_store::Home::open(&located).ok()?;
-    let common = || Ok(repo.common_dir()?);
-    let project = crate::runview::project_id_with(loaded, common).ok()?;
-    Results::open_read_only(&home, &project).ok()
 }
 
 /// The record of each target that passed in this checkout.

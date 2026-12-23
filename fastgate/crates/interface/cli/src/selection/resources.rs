@@ -5,7 +5,6 @@ use super::unseen::{Seen, Sight};
 use crate::commands::run::{Stands, keyed_leaf};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_run::verdict_cache::{Run, Scope};
-use fastgate_store::Home;
 use fastgate_workspace::{
     config::{Loaded, Reuse},
     git::Repo,
@@ -102,8 +101,7 @@ fn confirmed(
     repo: &Repo,
     candidates: &[(&str, &str)],
 ) -> Option<BTreeSet<String>> {
-    let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
-    let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?)).ok()?;
+    let (home, project) = crate::runview::kept_home(loaded, Some(repo))?;
     let dir = Claimed::open_private(home.root()).ok()?;
     crate::languages::of_project((loaded, &home, &project), None, |languages| {
         let scope = Scope {

@@ -31,11 +31,13 @@ use crate::frame::spec::Failure;
 use crate::selection::{Times, unseen};
 use clap::ArgMatches;
 use fastgate_analytics::Reader;
+use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_run::machine::Seen;
 use fastgate_run::session::Report;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -245,6 +247,23 @@ pub(crate) fn project_id_of(
         Some(id) => ProjectId::explicit(id)?,
         None => ProjectId::from_git_common_dir(&common_dir()?),
     })
+}
+
+/// The home and the project's ID in it, for a command that only reads. `None` when there is no home
+/// yet, or none that this build can read. `repo` saves opening the repository again.
+pub(crate) fn kept_home(loaded: &Loaded, repo: Option<&Repo>) -> Option<(Home, ProjectId)> {
+    let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
+    let project = match repo {
+        Some(repo) => project_id_with(loaded, || Ok(repo.common_dir()?)),
+        None => project_id(loaded),
+    };
+    Some((home, project.ok()?))
+}
+
+/// The project's stored passes, notes and records there.
+pub(crate) fn kept_results(loaded: &Loaded, repo: Option<&Repo>) -> Option<Results> {
+    let (home, project) = kept_home(loaded, repo)?;
+    Results::open_read_only(&home, &project).ok()
 }
 
 /// Lets Cargo's answers reach later commands through the project's cache folder in the home, once

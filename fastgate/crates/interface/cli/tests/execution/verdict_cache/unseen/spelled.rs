@@ -145,3 +145,27 @@ fn a_read_that_matches_a_folder_selects_its_reader_for_an_edit_below_it() {
     std::fs::remove_file(project.root().join("shared/api/schema.json")).unwrap();
     assert_eq!(planned(&project), ["s", "t"], "a deletion below the folder");
 }
+
+/// The record of a pass holds the ignored file by its name, so that file alone tells of an edit.
+/// The tracked one beside it is Git's to tell of.
+#[test]
+fn a_read_of_an_ignored_and_of_a_tracked_file_looks_nothing_up_by_itself() {
+    let project = lanes(
+        Web {
+            boundary: "paths = ['web/**']\n",
+            reads: "['made/table', 'README.md']",
+        },
+        &[("made", &["table"])],
+    );
+    assert_eq!(planned(&project), ["t"], "no pass has counted the file");
+    let run = project
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output();
+    let (report, exit) = document(&run.expect("the binary runs"));
+    assert_eq!(exit, 0, "{report}");
+    assert!(planned(&project).is_empty(), "nothing changed");
+    project.write("made/table", "two\n");
+    assert_eq!(planned(&project), ["t"]);
+}

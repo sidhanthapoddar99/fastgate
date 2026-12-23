@@ -11,13 +11,7 @@ pub(super) fn warnings(loaded: &Loaded) -> Vec<Diagnostic> {
 }
 
 fn all(loaded: &Loaded) -> Option<Vec<Diagnostic>> {
-    let location = fastgate_store::locate().ok()?;
-    if !location.path.is_dir() {
-        return None;
-    }
-    let home = fastgate_store::Home::open(&location).ok()?;
-    let id = crate::runview::project_id(loaded).ok()?;
-    let store = fastgate_cache::ordinary::Results::open_read_only(&home, &id).ok()?;
+    let store = crate::runview::kept_results(loaded, None)?;
     let list = store.compiled();
     let mut listed = list
         .iter()
