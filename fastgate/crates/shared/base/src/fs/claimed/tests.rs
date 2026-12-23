@@ -1,4 +1,4 @@
-use super::Claimed;
+use super::{Claimed, Passing};
 use crate::fs::link::symlink;
 use std::io::Write;
 
@@ -102,4 +102,14 @@ fn a_replaced_folder_cannot_be_reopened_by_the_old_claim() {
     std::fs::rename(&path, dir.path().join("previous")).unwrap();
     let _replacement = Claimed::claim(&path).unwrap();
     assert!(Claimed::reopen_claim(&path, claimed.identity()).is_err());
+}
+
+#[test]
+fn a_passing_folder_goes_unless_something_is_left_in_it() {
+    let (_dir, folder) = claimed();
+    let [empty, full] = ["empty", "full"].map(|name| folder.claim_child(name).unwrap());
+    let paths = [&empty, &full].map(|one| one.path().to_owned());
+    full.new_file("kept.log").unwrap();
+    drop([empty, full].map(Passing::new));
+    assert_eq!(paths.map(|path| path.exists()), [false, true]);
 }

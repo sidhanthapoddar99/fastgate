@@ -18,10 +18,12 @@
             "about",
             "cost",
             "stages",
+            "behind",
             "grant",
             "end",
             "targets",
             "reused",
+            "units",
             "usual",
             "failures",
             "later"
@@ -36,6 +38,66 @@
             },
             "stages": {
               "$ref": "envelope.json#/$defs/analyzed_stages"
+            },
+            "behind": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "runs",
+                    "in_all"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "maxItems": 3,
+                      "description": "The most threads for the longest first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "run",
+                          "threads",
+                          "memory_bytes",
+                          "together_ms"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "run": {
+                            "$ref": "envelope.json#/$defs/analyzed_run"
+                          },
+                          "threads": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "What it was granted. It can have taken or given back some on the way."
+                          },
+                          "memory_bytes": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0
+                          },
+                          "together_ms": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "How long of the wait it had them."
+                          }
+                        }
+                      }
+                    },
+                    "in_all": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many there were, named or not."
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The runs of any project in the source that had been granted threads for a second or longer while this one waited in line. null: it waited less than a second, or nobody knows."
             },
             "grant": {
               "$ref": "envelope.json#/$defs/analyzed_grant"
@@ -134,6 +196,53 @@
                 }
               },
               "description": "The targets whose earlier pass stood in for a run."
+            },
+            "units": {
+              "type": "array",
+              "description": "The units of a gate's lint, typecheck and check steps. Empty for a gate of a fastgate before 0.7.1, and for a run.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "step",
+                  "unit",
+                  "status",
+                  "reused",
+                  "time_ms",
+                  "why_ran"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "step": {
+                    "enum": [
+                      "lint",
+                      "typecheck",
+                      "check"
+                    ]
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "`passed`, `failed`, `not_run`, or another word of a target's status."
+                  },
+                  "reused": {
+                    "type": "boolean",
+                    "description": "Whether an earlier pass answered it, so that nothing of it ran."
+                  },
+                  "time_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "How long it ran. For a reused one: how long it took when a kept gate last ran it green, and null without such a gate. null for one that never started."
+                  },
+                  "why_ran": {
+                    "$ref": "envelope.json#/$defs/analyzed_why_ran"
+                  }
+                }
+              }
             },
             "usual": {
               "anyOf": [

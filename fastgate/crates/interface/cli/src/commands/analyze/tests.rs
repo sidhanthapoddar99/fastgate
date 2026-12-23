@@ -119,6 +119,7 @@ fn run(project: &str) -> Command {
         project: project.into(),
         started_ms: 1_797_076_800_000,
         saved_ms: None,
+        uncommitted: None,
         command: "run".into(),
         args: Some(vec!["api".into()]),
         started_by: fastgate_base::starter::Starter::Unknown,
@@ -137,6 +138,7 @@ fn run(project: &str) -> Command {
         grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }

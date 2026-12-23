@@ -135,6 +135,7 @@ impl<'a> Channel<'a> {
                         f.target == case.target && f.status == fastgate_run::CaseStatus::Failed
                     })
             }
+            Seen::Tool { .. } => true,
             Seen::Start { target, part }
             | Seen::Around { target, part }
             | Seen::Waits { target, part, .. }

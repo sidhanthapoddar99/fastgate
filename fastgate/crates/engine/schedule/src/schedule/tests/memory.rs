@@ -104,12 +104,15 @@ fn a_lease_using_more_than_its_grant_leaves_that_much_less_room() {
     }
 }
 
+/// A run of 16 GiB used all of it when it was looked at. It gave that back before the machine was
+/// read, so the 18 GiB that are free are all the machine has beside what the run may take again.
 #[test]
 fn old_run_usage_cannot_credit_a_new_host_read() {
     let m = Machine::fixed(32, 128 * GIB, 18 * GIB);
     let mut live = live(suite("x", "q", 0), 4);
     live.lease.grant.memory = 16 * GIB;
     live.memory_now = Some(16 * GIB);
+    live.held = 0;
     let p = run(
         &m,
         &[live],
@@ -127,6 +130,74 @@ fn old_run_usage_cannot_credit_a_new_host_read() {
         },
         "{p:?}"
     );
+}
+
+/// 18 GiB are free beside a run of 16 GiB, and the next one asks for 12. The free memory leaves out
+/// what the run holds, so only the rest of its 16 GiB counts against it.
+#[test]
+fn memory_that_a_run_holds_counts_against_the_free_memory_once() {
+    let m = Machine::fixed(32, 128 * GIB, 18 * GIB);
+    let floor = budget(&m).floor;
+    // (GiB held, GiB of the grant that are still to come).
+    for (held, to_come) in [(0, 16), (6, 10), (15, 1), (16, 0), (20, 0)] {
+        let mut live = live(suite("x", "q", 0), 4);
+        live.lease.grant.memory = 16 * GIB;
+        live.memory_now = Some(held * GIB);
+        live.held = held * GIB;
+        let p = run(
+            &m,
+            &[live],
+            vec![ticket("a", "p", Class::Edit, (1, 1), 12, 0)],
+        );
+        if (18 - to_come) * GIB >= 12 * GIB + floor {
+            assert_eq!(granted(&p), [("a".to_owned(), 1)], "{held} GiB held: {p:?}");
+            continue;
+        }
+        let Reason::Floor {
+            available, charged, ..
+        } = reason(&p, "a")
+        else {
+            panic!("{held} GiB held: {p:?}")
+        };
+        assert_eq!((available, charged), ((18 - to_come) * GIB, to_come * GIB));
+    }
+}
+
+/// The sum of the grants still has to fit in what fastgate may give out, however little the runs
+/// use of it.
+#[test]
+fn held_memory_adds_nothing_to_what_fastgate_may_give_out() {
+    let m = machine();
+    let mut live = live(suite("x", "q", 0), 4);
+    live.lease.grant.memory = budget(&m).memory;
+    (live.memory_now, live.held) = (Some(10 * GIB), 10 * GIB);
+    let p = run(
+        &m,
+        &[live],
+        vec![ticket("a", "p", Class::Edit, (1, 1), 2, 0)],
+    );
+    let Reason::Memory { free, .. } = reason(&p, "a") else {
+        panic!("{p:?}")
+    };
+    assert_eq!(free, 0);
+}
+
+/// A command inside another run's grant holds memory of that grant, which counts for it once.
+#[test]
+fn what_a_nested_run_holds_is_part_of_what_its_parent_holds() {
+    let m = Machine::fixed(32, 128 * GIB, 18 * GIB);
+    let mut outer = live(suite("x", "q", 0), 4);
+    outer.lease.grant.memory = 16 * GIB;
+    outer.held = 6 * GIB;
+    let mut inner = live(edit("y", "q", 1), 1);
+    inner.lease.ticket.parent = Some(outer.lease.ticket.registration());
+    inner.held = 6 * GIB;
+    let next = ticket("a", "p", Class::Edit, (1, 1), 12, 2);
+    let p = run(&m, &[outer, inner], vec![next]);
+    let Reason::Floor { available, .. } = reason(&p, "a") else {
+        panic!("{p:?}")
+    };
+    assert_eq!(available, 8 * GIB);
 }
 
 #[test]

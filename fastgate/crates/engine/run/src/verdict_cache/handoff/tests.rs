@@ -520,6 +520,7 @@ mod manager_handoff {
     use super::*;
     use std::{path::PathBuf, process::Command};
 
+    use crate::language::{ToolQuery, ToolStart};
     use crate::verdict_cache::{decide::Decided, test_path};
 
     impl Fixture {
@@ -777,5 +778,119 @@ mod manager_handoff {
             vec!["pkg-a".to_owned()],
             "worker for ta must verify only pkg-a's manager check, not pkg-b's"
         );
+    }
+
+    /// Asks `tool`, which its runner starts with a variable of its own.
+    struct Asks;
+
+    impl Language for Asks {
+        fn runs(&self, _: &TargetConfig) -> bool {
+            true
+        }
+
+        fn runner<'a>(
+            &'a self,
+            _: &'a TargetConfig,
+            _: Schedule<'a>,
+        ) -> Option<Box<dyn Runner + 'a>> {
+            None
+        }
+
+        fn tool_start(&self, _: &TargetConfig) -> ToolStart {
+            ToolStart {
+                env: &[("CI", "true")],
+                ..ToolStart::default()
+            }
+        }
+
+        fn pass_inputs(
+            &self,
+            root: &Path,
+            _: &TargetConfig,
+            _: &BTreeMap<String, String>,
+            ask: &Ask<'_>,
+        ) -> Option<Result<PassInputs, String>> {
+            let said = ask(&ToolQuery::new("tool", ["--version"], root));
+            Some(said.map(|said| PassInputs {
+                facts: vec![Fact::plain("tool", said)],
+                ..PassInputs::default()
+            }))
+        }
+    }
+
+    /// A worker takes the coordinator's answer of what its target's `wrap` sets and does not start the
+    /// `wrap` for its key before its commands. It asks once after them, and stores no pass when the
+    /// tool is another one then. The coordinator asks twice, because nobody knows whether the value
+    /// of `INSIDE` stays.
+    #[test]
+    fn a_worker_asks_the_tool_under_the_wrap_only_after_its_commands() {
+        let mut fixture = Fixture::new(
+            &[("a.txt", "a\n")],
+            "[boundary.b]\npaths = ['a.txt']\n\
+             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
+        );
+        let (log, chosen) = (
+            fixture.dir.path().join("starts"),
+            fixture.dir.path().join("chosen"),
+        );
+        fs::write(&chosen, "1\n").unwrap();
+        // It chooses the tool by a file that no key holds, as a version manager can.
+        let inside = format!(
+            "#!/bin/sh\nread -r INSIDE < '{}'\nexport INSIDE\necho $INSIDE$CI >> '{}'\nexec \"$@\"\n",
+            chosen.display(),
+            log.display()
+        );
+        fixture.program("bin/tool", "#!/bin/sh\necho \"tool $INSIDE\"\n");
+        fixture.program("bin/inside", &inside);
+        fixture.search(&["bin"]);
+        let langs = Languages::new().with(&Asks);
+        let asked = fixture.asked(&["t"]);
+        let d1 = fixture.claim("coord");
+        let mut coord = fixture.run(&d1, &langs);
+        coord.record_shared_metadata();
+        let _ = coord.decide_all(&asked);
+        let handoff = coord.before_handoff().expect("the look");
+        let bytes = handoff.to_bytes().expect("encode");
+        let starts = || fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(starts(), "1true\n1true\n");
+
+        for (name, release, stored) in [("another", "2", false), ("same", "1", true)] {
+            fs::remove_file(&log).unwrap();
+            let folder = fixture.claim(name);
+            let mut worker = fixture.run(&folder, &langs);
+            worker.with_shared_metadata(coord.shared_metadata());
+            worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+            assert!(worker.try_apply_handoff(&asked, &mut Decided::default()));
+            assert!(!log.exists(), "{name}: {}", starts());
+            fs::write(&chosen, format!("{release}\n")).unwrap();
+            let finished = worker.finish(&passing_report(&["t"]), Ok(()));
+            let why = &finished.notes["t"].why;
+            assert_eq!(why.contains("a verified pass was stored"), stored, "{why}");
+            assert_eq!(starts(), format!("{release}true\n"), "{name}");
+        }
+    }
+
+    /// A plan starts nothing of the project's own, and a `wrap` can start a container.
+    #[test]
+    fn a_look_for_a_plan_does_not_start_the_wrap() {
+        let mut fixture = Fixture::new(
+            &[("a.txt", "a\n")],
+            "[boundary.b]\npaths = ['a.txt']\n\
+             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
+        );
+        let started = fixture.dir.path().join("started");
+        fixture.program("bin/tool", "#!/bin/sh\necho tool\n");
+        let inside = format!("#!/bin/sh\ntouch '{}'\nexec \"$@\"\n", started.display());
+        fixture.program("bin/inside", &inside);
+        fixture.search(&["bin"]);
+        let langs = Languages::new().with(&Asks);
+        let asked = fixture.asked(&["t"]);
+        for selecting in [true, false] {
+            let folder = fixture.claim(if selecting { "plan" } else { "run" });
+            let mut run = fixture.run(&folder, &langs);
+            run.selecting = selecting;
+            assert!(run.decide_all(&asked).reused.is_empty());
+            assert_eq!(started.exists(), !selecting);
+        }
     }
 }

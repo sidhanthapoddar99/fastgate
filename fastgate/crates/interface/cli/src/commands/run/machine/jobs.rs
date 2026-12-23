@@ -196,10 +196,10 @@ impl Driver<'_, '_> {
     }
 
     /// Shows what a worker saw, `seen`, in the live view, or sends it on to the foreground that
-    /// draws this run.
-    fn publish(&self, run: &RunId, seen: crate::frame::events::seen::Seen) {
+    /// draws this run. `run` is the worker's, `None` for what this process does itself.
+    fn publish(&self, run: Option<&RunId>, seen: crate::frame::events::seen::Seen) {
         if let Some(live) = self.ctx.live {
-            live.observe(Some(run.as_str()), seen);
+            live.observe(run.map(RunId::as_str), seen);
         } else if let Some(client) = lock(&self.forward).as_mut() {
             client.send(seen);
         }

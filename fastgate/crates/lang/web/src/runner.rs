@@ -1,7 +1,7 @@
 //! Runs a target with one start of its test tool, which spreads the test files over as many
 //! workers as the run was granted.
 
-mod bun;
+pub(crate) mod bun;
 mod chosen;
 mod node;
 mod report;

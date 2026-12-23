@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze time --json",
+  "description": "Where the time of many runs went, by one thing they have.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "time": {
+          "type": "object",
+          "required": [
+            "by",
+            "cost",
+            "rows",
+            "targets",
+            "in_all"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "enum": [
+                "project",
+                "target",
+                "command",
+                "worktree",
+                "starter",
+                "session",
+                "day",
+                "hour"
+              ],
+              "description": "What each row is of: `session` is one session of an agent, and `hour` the local hour of the day, all days together."
+            },
+            "cost": {
+              "$ref": "envelope.json#/$defs/analyzed_cost",
+              "description": "Of all the runs."
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "session",
+                  "runs",
+                  "failed",
+                  "share",
+                  "cost",
+                  "stages",
+                  "written"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The project, the command, the worktree, the kind of starter or the agent, the local day as 2026-12-19, or the hour as 09:00. Null when the runs do not say it."
+                  },
+                  "session": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Which session of the agent. Null by anything else, for a starter that is no agent, and when it was not recorded."
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "share": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Of the time of all the runs. Null when they took none."
+                  },
+                  "cost": {
+                    "$ref": "envelope.json#/$defs/analyzed_cost"
+                  },
+                  "stages": {
+                    "$ref": "envelope.json#/$defs/analyzed_stages"
+                  },
+                  "written": {
+                    "$ref": "envelope.json#/$defs/analyzed_bytes",
+                    "description": "What their targets wrote to disk."
+                  }
+                }
+              },
+              "description": "The rows by their time from command to verdict, the most first, as many as --top says. Days and hours are in their own order, and of the days the last ones are listed. Empty by target."
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "envelope.json#/$defs/analyzed_target"
+              },
+              "description": "The rows by target, by their time from start to end, which adds up to more than the runs took. Empty by anything else."
+            },
+            "in_all": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many rows there are, listed or not."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

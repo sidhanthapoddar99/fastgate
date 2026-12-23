@@ -69,7 +69,7 @@ pub(super) fn run(
     let mut header = None;
     let ended = ctx.launcher.run_observed(
         &start.argv(&program, ours),
-        &environment(),
+        &ENVIRONMENT.map(|(name, value)| (name.to_owned(), value.to_owned())),
         ctx.target_cap(),
         &mut |line| {
             if header.is_none() && line.starts_with("bun test v") {
@@ -90,14 +90,13 @@ pub(super) fn run(
     Ok(ended)
 }
 
-fn environment() -> [(String, String); 2] {
-    [
-        // A missing snapshot fails, and none is written. Bun has no flag for it.
-        ("CI".to_owned(), "true".to_owned()),
-        // Bun prints no passed case to an agent, and only that line tells of a second try.
-        ("AGENT".to_owned(), "0".to_owned()),
-    ]
-}
+/// The variables that every start of Bun gets.
+pub(crate) const ENVIRONMENT: [(&str, &str); 2] = [
+    // A missing snapshot fails, and none is written. Bun has no flag for it.
+    ("CI", "true"),
+    // Bun prints no passed case to an agent, and only that line tells of a second try.
+    ("AGENT", "0"),
+];
 
 /// Reads Bun's first line: its version, and whether it spread the files, which it then names.
 fn told_by(header: &str, parallel: bool, results: &mut Results<'_>) {

@@ -7,16 +7,22 @@ use crate::numbers::past_wait;
 use crate::story::known_key;
 use fastgate_analytics::commands::{Command, Failed};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-struct Met<'a> {
+/// One cause, and the runs that met it.
+pub(crate) struct Met<'a> {
     key: String,
-    failed: &'a Failed,
-    /// Oldest first.
-    runs: Vec<&'a Command>,
+    /// The first failure that had it.
+    pub(crate) failed: &'a Failed,
+    /// In the order they came in.
+    pub(crate) runs: Vec<&'a Command>,
+    /// What each case that met it is called, as far as the runs name them.
+    pub(crate) cases: BTreeSet<&'a str>,
 }
 
-pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
+/// Every cause of these runs, those of the most runs first. A failure that says nothing of its
+/// cause is in none.
+pub(crate) fn met<'a>(runs: &[&'a Command]) -> Vec<Met<'a>> {
     let mut met: HashMap<String, Met<'a>> = HashMap::new();
     for run in runs.iter().copied() {
         for failed in &run.failures {
@@ -27,7 +33,10 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
                 key,
                 failed,
                 runs: Vec::new(),
+                cases: BTreeSet::new(),
             });
+            let cases = std::iter::once(&failed.case_id).chain(&failed.same_cases);
+            (met.cases).extend(cases.map(String::as_str).filter(|case| !case.is_empty()));
             if met.runs.last().is_none_or(|last| last.id != run.id) {
                 met.runs.push(run);
             }
@@ -35,6 +44,11 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     }
     let mut met: Vec<Met<'a>> = met.into_values().collect();
     met.sort_by(|a, b| (Reverse(a.runs.len()), &a.key).cmp(&(Reverse(b.runs.len()), &b.key)));
+    met
+}
+
+pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
+    let met = met(runs);
     let mut counted = HashSet::new();
     let mut found = Vec::new();
     for met in met.iter().take_while(|met| met.runs.len() >= FEW) {

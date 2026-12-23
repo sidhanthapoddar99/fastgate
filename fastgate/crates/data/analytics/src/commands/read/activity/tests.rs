@@ -72,6 +72,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         project: "p".into(),
         started_ms,
         saved_ms: None,
+        uncommitted: None,
         command: "run".into(),
         args: Some(Vec::new()),
         started_by: agent("s1"),
@@ -93,6 +94,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }

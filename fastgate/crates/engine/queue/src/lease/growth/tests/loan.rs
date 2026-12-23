@@ -292,6 +292,35 @@ fn a_run_that_uses_nearly_all_of_its_own_gives_all_of_a_loan_back() {
     run.end();
 }
 
+/// The free memory of the machine leaves out what a run holds, so the queue knows how much that is:
+/// next to nothing for a run that waits, and its programs' memory for one that works.
+#[test]
+fn the_queue_knows_what_a_run_holds_while_it_reads_the_machine() {
+    let case =
+        "lease::growth::tests::loan::the_queue_knows_what_a_run_holds_while_it_reads_the_machine";
+    let Some(root) = private_queue(case) else {
+        return;
+    };
+    const OWN: u64 = 256 << 20;
+    let run = Runs::on(root, OWN, "head -c 243000000 /dev/zero");
+    let slice = run.record().slice_dir.unwrap();
+    let limit = Instant::now() + Duration::from_secs(30);
+    while cgroup::taken(&slice).unwrap() < OWN / 10 * 9 && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let queue = scoped(&run.lease.store);
+    let own = run.lease.registration();
+    let admission = run.lease.store.admission().unwrap();
+    let mut scan = run.lease.store.scan().unwrap();
+    queue.measured(&admission, &mut scan).unwrap();
+    admission.release().unwrap();
+    let held = |live: &fastgate_schedule::schedule::Live| live.held;
+    assert!(held(scan.registered(&own).unwrap()) > OWN / 10 * 9);
+    let peer = run.peer.as_ref().unwrap().registration();
+    assert_eq!(held(scan.registered(&peer).unwrap()), 0, "it has no slice");
+    run.end();
+}
+
 /// Another run waits for memory. What the work of this one does not use is there for it at once, and
 /// the rest as soon as it ends.
 #[test]

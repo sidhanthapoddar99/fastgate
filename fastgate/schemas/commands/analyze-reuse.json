@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate analyze reuse --json",
-  "description": "What the earlier passes of the tests answered, and why the others ran.",
+  "description": "What earlier passes answered of the test targets and of the units of a gate's lint, typecheck and check, and why the others ran.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -29,6 +29,7 @@
             "ran",
             "reasons",
             "chosen",
+            "gates_unstated",
             "targets",
             "targets_in_all"
           ],
@@ -37,15 +38,15 @@
             "reused": {
               "type": "integer",
               "minimum": 0,
-              "description": "How often an earlier pass answered for a test target."
+              "description": "How often an earlier pass answered for a test target or a unit of a gate."
             },
             "saved": {
               "$ref": "envelope.json#/$defs/analyzed_time",
-              "description": "How long the targets took in the runs that earned those passes."
+              "description": "How long they took when they last ran."
             },
             "ran": {
               "type": "object",
-              "description": "The test targets that ran.",
+              "description": "The test targets and the units of gates that ran.",
               "required": [
                 "times",
                 "time",
@@ -56,7 +57,7 @@
                 "times": {
                   "type": "integer",
                   "minimum": 0,
-                  "description": "How often a target ran."
+                  "description": "How often one ran."
                 },
                 "time": {
                   "$ref": "envelope.json#/$defs/analyzed_time",
@@ -64,7 +65,7 @@
                 },
                 "core": {
                   "$ref": "envelope.json#/$defs/analyzed_time",
-                  "description": "The processor time, which is what a pass would have saved the machine."
+                  "description": "The processor time, which is what a pass would have saved the machine. Unknown for a unit, whose processor time fastgate does not measure."
                 }
               }
             },
@@ -119,6 +120,11 @@
                 }
               }
             },
+            "gates_unstated": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The gates that do not say what became of the units of their lint and typecheck, as those of a fastgate before 0.7.1. Their units are in no number here."
+            },
             "targets": {
               "type": "array",
               "description": "The ones that ran the longest first, at most `--top` of them.",
@@ -126,6 +132,7 @@
                 "type": "object",
                 "required": [
                   "project",
+                  "kind",
                   "target",
                   "reused",
                   "times",
@@ -138,8 +145,18 @@
                   "project": {
                     "type": "string"
                   },
+                  "kind": {
+                    "enum": [
+                      "test",
+                      "lint",
+                      "typecheck",
+                      "check"
+                    ],
+                    "description": "`test` for a test target, or the gate's step for one of its units."
+                  },
                   "target": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The name of the target or the unit."
                   },
                   "reused": {
                     "type": "integer",
@@ -149,7 +166,7 @@
                   "times": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "How often a target ran."
+                    "description": "How often one ran."
                   },
                   "time": {
                     "$ref": "envelope.json#/$defs/analyzed_time",
@@ -157,7 +174,7 @@
                   },
                   "core": {
                     "$ref": "envelope.json#/$defs/analyzed_time",
-                    "description": "The processor time, which is what a pass would have saved the machine."
+                    "description": "The processor time, which is what a pass would have saved the machine. Unknown for a unit, whose processor time fastgate does not measure."
                   },
                   "reasons": {
                     "type": "array",
@@ -172,7 +189,7 @@
             "targets_in_all": {
               "type": "integer",
               "minimum": 0,
-              "description": "How many targets there are, listed or not."
+              "description": "How many there are, listed or not."
             }
           }
         }
@@ -218,7 +235,7 @@
         "times": {
           "type": "integer",
           "minimum": 0,
-          "description": "How often a target ran."
+          "description": "How often one ran."
         },
         "time": {
           "$ref": "envelope.json#/$defs/analyzed_time",
@@ -226,7 +243,7 @@
         },
         "core": {
           "$ref": "envelope.json#/$defs/analyzed_time",
-          "description": "The processor time, which is what a pass would have saved the machine."
+          "description": "The processor time, which is what a pass would have saved the machine. Unknown for a unit, whose processor time fastgate does not measure."
         },
         "names": {
           "type": "array",

@@ -26,12 +26,12 @@ pub(crate) fn selected(n: usize, took: Duration, header: &str) -> Said {
     }
 }
 
-/// `Waiting for a build lane`, and why.
-pub(crate) fn lane(why: &str) -> Said {
+/// `Waiting for a build lane`, or for another `what`, and why.
+pub(crate) fn waiting(what: &str, why: &str) -> Said {
     Said {
         verb: "Waiting".into(),
         tone: Tone::Warn,
-        words: vec![Fact::plain("for a build lane")],
+        words: vec![Fact::plain(format!("for {what}"))],
         details: vec![Fact::dim(single_line(why))],
     }
 }

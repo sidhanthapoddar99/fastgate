@@ -4,6 +4,7 @@
 mod bun;
 mod checker;
 mod first_look;
+mod kept;
 mod keys;
 mod links;
 #[cfg(target_os = "linux")]

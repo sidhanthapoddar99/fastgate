@@ -87,6 +87,7 @@ pub fn expected(machine: &Machine, leases: &[Live], t: &Ticket) -> Live {
             kept: None,
         },
         memory_now: None,
+        held: 0,
         promised: None,
         remaining_threads: None,
         cpu_threads: None,

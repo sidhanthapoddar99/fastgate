@@ -70,6 +70,13 @@ pub(super) struct Looked {
     pub(super) note: VerdictNote,
 }
 
+/// The checkout at one moment, and each target asked about with its snapshot then.
+type Look<'a> = (
+    Listing<'a>,
+    Vec<LookupJob>,
+    Vec<Result<Snapshot, Unkeyable>>,
+);
+
 /// A lookup that matched a verified pass, waiting for the second look that confirms it.
 struct Matched {
     looked: Looked,
@@ -162,8 +169,8 @@ impl<'a> Run<'a> {
             return decided;
         }
         // Each pass found is confirmed by a later look before it is reused.
-        let lookups = match self.moment(asked, true) {
-            Ok(lookups) => lookups,
+        let (lookups, jobs, taken) = match self.look(asked, true, true) {
+            Ok(look) => look,
             Err(why) => {
                 for (target, _) in asked {
                     self.refuse(target, why.0.clone());
@@ -171,7 +178,8 @@ impl<'a> Run<'a> {
                 return decided;
             }
         };
-        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots, multiple);
+        let looked = jobs.into_iter().zip(taken);
+        let mut matched = self.look_up_all(looked, &lookups, &mut decided.snapshots, multiple);
         // A run cannot check a pass of more than it makes, so no such pass is drawn.
         // Nor is one of a target that always runs, because every other gate runs it anyway.
         let more = matched.extract_if(.., |found| {
@@ -222,11 +230,9 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return digests;
         }
-        let Ok(listing) = self.moment(asked, false) else {
+        let Ok((_, jobs, taken)) = self.look(asked, false, after_steps) else {
             return digests;
         };
-        let jobs = self.prepare_jobs(asked);
-        let taken = self.take(&jobs, &listing, after_steps);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             let Ok(before) = outcome else { continue };
             self.note_start(&job.target, &before, &mut digests);
@@ -234,6 +240,33 @@ impl<'a> Run<'a> {
             self.after_steps.extend(found);
         }
         digests
+    }
+
+    /// The first look at each of `asked`: the checkout now, and the snapshot of each target at that
+    /// moment, as [`Self::take`] says of `with_steps`. When a tool that a target needs is not
+    /// installed yet, the run installs it and looks again, so what it keys is what it starts.
+    fn look(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        confirmed: bool,
+        with_steps: bool,
+    ) -> Result<Look<'a>, Unkeyable> {
+        let listing = self.moment(asked, confirmed)?;
+        let jobs = self.prepare_jobs(asked);
+        let taken = self.take(&jobs, &listing, with_steps);
+        let starts = !self.selecting && taken.iter().any(Result::is_err);
+        let tell = |why| {
+            self.tells_tools
+                .iter()
+                .for_each(|tell| tell(String::clone(&why)))
+        };
+        if !starts || !self.answers.install_missing(&tell) {
+            return Ok((listing, jobs, taken));
+        }
+        self.take_preparation();
+        let listing = self.moment(asked, confirmed)?;
+        let taken = self.take(&jobs, &listing, with_steps);
+        Ok((listing, jobs, taken))
     }
 
     pub(super) fn prepare_jobs(
@@ -331,19 +364,18 @@ impl<'a> Run<'a> {
         taken
     }
 
-    /// The first look at every asked target. Store lookups and state updates stay on the calling
-    /// thread in `asked` order. Returns the matches waiting for their second look.
+    /// What the first look at every asked target finds in the store. Store lookups and state
+    /// updates stay on the calling thread in `asked` order. Returns the matches waiting for their
+    /// second look.
     fn look_up_all(
         &mut self,
-        asked: &[(String, BTreeMap<String, String>)],
+        looked: impl Iterator<Item = (LookupJob, Result<Snapshot, Unkeyable>)>,
         lookups: &Listing<'a>,
         snapshots: &mut BTreeMap<String, String>,
         multiple: &BTreeSet<String>,
     ) -> Vec<Matched> {
-        let jobs = self.prepare_jobs(asked);
-        let taken = self.take(&jobs, lookups, true);
         let mut matched = Vec::new();
-        for (job, outcome) in jobs.into_iter().zip(taken) {
+        for (job, outcome) in looked {
             // A shared part needed its file proof above. Never look up
             // a pass on behalf of either of its two parents.
             if multiple.contains(&job.target) {
@@ -579,7 +611,10 @@ impl<'a> Run<'a> {
         } = job;
         let before = match outcome {
             Ok(before) => before,
-            Err(why) => return Err((target, why.0)),
+            Err(why) => {
+                self.warn_unanswered(&target, &why.0);
+                return Err((target, why.0));
+            }
         };
         self.warn_computed(&target, &before.computed);
         if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {
@@ -712,6 +747,25 @@ impl<'a> Run<'a> {
                     cause,
                 ));
             }
+        }
+    }
+
+    /// Tells once of a tool that did not answer for the reason `why`, in a run that then stores no
+    /// pass of `target`.
+    fn warn_unanswered(&mut self, target: &str, why: &str) {
+        if self.selecting || self.always_runs(target) {
+            return;
+        }
+        let Some(said) = self.answers.said_instead(why) else {
+            return;
+        };
+        let cause = format!("{why}{said}");
+        let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
+        if !self.wrong.iter().any(|d| d.cause == cause) {
+            self.wrong.push(fastgate_diag::Diagnostic::warning(
+                &fastgate_diag::codes::select::TOOL_UNANSWERED,
+                cause,
+            ));
         }
     }
 

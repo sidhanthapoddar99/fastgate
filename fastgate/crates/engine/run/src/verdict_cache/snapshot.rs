@@ -4,8 +4,9 @@ mod to_worker;
 pub(super) mod unsaid;
 pub(super) use to_worker::SnapshotHandoff;
 
-use super::apart::Apart;
+use super::apart::{Apart, Before, Steps};
 use super::around::{self, Beside};
+use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, reach};
 use super::{Check, Run, containers, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
@@ -165,6 +166,14 @@ impl Snapshot {
         {
             return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
+        let of_a_wrap = |facts: &Facts| -> Vec<_> {
+            let of = facts.iter().filter(|fact| fact.0.ends_with(inside::FACT));
+            of.cloned().collect()
+        };
+        if of_a_wrap(&self.facts) != of_a_wrap(&after.facts) {
+            let why = format!("{} changed during the command", inside::FACT);
+            return Err(Unkeyable::new(why));
+        }
         if let Some(name) = self.moved_fact(after) {
             return Err(Unkeyable::new(format!(
                 "{name} counts for a target that always runs, and it changed during the command"
@@ -272,9 +281,11 @@ fn is_toolchain_fact(key: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
     audit: bool,
+    /// Whether the look is for a plan, which starts nothing of the project's own.
+    selecting: bool,
     pub(super) loaded: &'a Loaded,
     pub(super) languages: &'a Languages<'a>,
-    answers: &'a tools::Answers,
+    pub(super) answers: &'a tools::Answers,
     resources: &'a super::resources::Batch,
     sources: &'a super::reach::Sources,
     configs: &'a [PathBuf],
@@ -295,6 +306,7 @@ impl<'a> Run<'a> {
     pub(super) fn reader(&self) -> Reader<'_> {
         Reader {
             audit: self.audit,
+            selecting: self.selecting,
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
@@ -373,26 +385,69 @@ impl Reader<'_> {
         let declares = check.is_none()
             && definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Declared);
         let mut beside = Beside::of(loaded, run, &steps, declares)?;
+        let wrapped = |wrap: &[String]| check.is_none() && !wrap.is_empty();
+        if self.selecting && (wrapped(&run.wrap) || steps.iter().any(|(_, s)| wrapped(&s.wrap))) {
+            return Err(Unkeyable::new(
+                "its key asks what a `wrap` sets, which only a run starts".into(),
+            ));
+        }
+        let own = match check {
+            Some(_) => Own::plain(environment, launched),
+            None => self.own((run, asked), (environment, launched))?,
+        };
+        // From here on, the environment is the one that the target's own programs get.
+        let (environment, launched) = (&own.launch.effective[..], &own.launch.env);
         if check.is_some() {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
         }
         let same_place = fastgate_base::path::canonical(cwd).ok()
             == fastgate_base::path::canonical(&loaded.root).ok();
-        let apart = self.apart(&steps, (launched, same_place), &beside.stepped)?;
-        beside.join_steps(&apart);
         let root_asked = super::tools::asked_from(&loaded.root, true);
+        let Steps {
+            apart,
+            mut before,
+            facts: step_facts,
+        } = self.apart(
+            &steps,
+            (launched, same_place),
+            (&beside.stepped, root_asked),
+        )?;
+        beside.join_steps(&apart);
+        let mut started = beside.required.clone();
+        if let Some(first) = run.wrap.first().filter(|_| check.is_none()) {
+            started.push(first.clone());
+            before.push(Before::new(first.clone(), from, own.outer.clone()));
+        }
         let whiches: Vec<Box<Which<'_>>> = apart
             .iter()
             .map(|step| around::which(self.answers, root_asked, (&step.effective, &step.env)))
             .collect();
-        let elsewhere: Vec<Elsewhere<'_>> = (apart.iter().zip(&whiches))
-            .map(|(step, which)| Elsewhere {
-                tools: &step.programs,
-                search: &step.search,
-                which: &**which,
+        let whiches_before: Vec<Box<Which<'_>>> = before
+            .iter()
+            .map(|it| {
+                around::which(
+                    self.answers,
+                    it.asked,
+                    (&it.launch.effective, &it.launch.env),
+                )
             })
             .collect();
+        let steps_elsewhere = (apart.iter().zip(&whiches)).map(|(step, which)| Elsewhere {
+            tools: &step.programs,
+            programs: beside.programs,
+            cwd: &loaded.root,
+            search: &step.search,
+            which: &**which,
+        });
+        let before = (before.iter().zip(&whiches_before)).map(|(it, which)| Elsewhere {
+            tools: &it.program,
+            programs: &[],
+            cwd: it.cwd,
+            search: &it.search,
+            which: &**which,
+        });
+        let elsewhere: Vec<Elsewhere<'_>> = steps_elsewhere.chain(before).collect();
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -406,10 +461,12 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, from, (environment, launched), listing)?
+                .derived(target, from, &own, listing)?
                 .unwrap_or_default(),
         };
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
+        facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
+        facts.extend(step_facts);
         // The key of a target that may read any listed file in its reach needs the bytes of each.
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
@@ -531,7 +588,7 @@ impl Reader<'_> {
                     .transpose()?,
             );
             if check.is_none() {
-                let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
+                let reached = (&place, &started[..], &ask as &AskTool<'_>);
                 facts.extend(self.reached(run, (&reach, &own_reach), reached, listing)?);
                 let stepped = (&apart[..], &whiches[..]);
                 let around = (&place, root_asked, &images[..]);
@@ -540,7 +597,7 @@ impl Reader<'_> {
         }
         let images = (&images[..], asked);
         let launch = (environment, launched);
-        facts.extend(self.image_facts(target, &steps, images, &own_reach, launch)?);
+        facts.extend(self.image_facts(target, (&steps, &apart), images, &own_reach, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -566,7 +623,7 @@ impl Reader<'_> {
     fn image_facts(
         &self,
         target: &str,
-        steps: &[(&str, &Step)],
+        (steps, apart): (&[(&str, &Step)], &[Apart]),
         (images, asked): (&[&str], &Path),
         own: &Reach,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
@@ -595,6 +652,7 @@ impl Reader<'_> {
                 target,
                 launched,
                 steps,
+                &|name| apart.iter().find(|it| it.name == name).map(|it| &*it.env),
             )
             .map_err(Unkeyable::new)?,
         );
@@ -728,34 +786,87 @@ impl Reader<'_> {
         Ok(found.into_iter().map(named).collect())
     }
 
+    /// How the programs of the target `run` start, asked from the folder `asked`, when fastgate
+    /// starts the target as `outer`.
+    fn own(
+        &self,
+        (run, asked): (&fastgate_workspace::config::Run, &Path),
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<Own, Unkeyable> {
+        if run.wrap.is_empty() {
+            return Ok(Own::plain(environment, launched));
+        }
+        // The `wrap` can choose by a variable of the runner's too.
+        let start = self.languages.tool_start(run);
+        let (effective, env) = start.around((environment, launched));
+        let outer = Launch { effective, env };
+        let inside = self.inside((&run.wrap, asked), &outer)?;
+        Ok(Own {
+            launch: inside.launch(outer.clone()),
+            fact: inside.digest(self.answers.keys(), &self.loaded.root),
+            outer,
+        })
+    }
+
     /// What the target's language adds to its inputs at `listing`, `None` for a command,
     /// which has none. A language that cannot name its toolchain proves no pass.
     fn derived(
         &self,
         target: &str,
         from: (&Path, &Path),
-        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        own: &Own,
         listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
         let run = &self.loaded.config.runs[target];
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
             return Ok(None);
         }
+        // The key asks the very tool that the runner starts: with the same variables, and as the
+        // target's `wrap` leads to it.
+        let start = self.languages.tool_start(run);
+        let launch = match run.wrap.is_empty() {
+            true => {
+                let plain = (&own.launch.effective[..], &own.launch.env);
+                let (effective, env) = start.around(plain);
+                Cow::Owned(Launch { effective, env })
+            }
+            false => Cow::Borrowed(&own.launch),
+        };
+        let missing = (&start, run.timeout);
+        let note = |query: &ToolQuery, answer: &Result<String, String>| {
+            let steady = |name: &str| self.steady(name);
+            let under = Under {
+                wrap: &run.wrap,
+                cwd: from.1,
+                launch: &own.outer,
+                steady: &steady,
+            };
+            match run.wrap.is_empty() {
+                true => {
+                    let launch = (&launch.effective[..], &launch.env);
+                    (self.answers).note_unanswered(query, launch, missing, answer);
+                }
+                false => (self.answers).note_unanswered_under(query, &under, missing, answer),
+            }
+        };
+        let env = match self.languages.finds_outside_wrap(run) {
+            true => &own.outer.env,
+            false => &launch.env,
+        };
+        let launch = (&launch.effective[..], &launch.env);
         let ask = |query: &ToolQuery| {
             let query = &*moved(query, from);
             let settled_by = self.languages.settled_by(run, query);
             let place = (listing, &settled_by[..]);
-            self.answers.ask_settled_at(
-                query,
-                (environment, launched),
-                place,
-                |answer, settlers| {
+            let answer = self
+                .answers
+                .ask_settled_at(query, launch, place, |answer, settlers| {
                     let sub_ask = |sub: &ToolQuery| {
                         let sub = &*moved(sub, from);
                         let sub_by = self.languages.settled_by(run, sub);
                         self.answers.ask_settled_at(
                             sub,
-                            (environment, launched),
+                            launch,
                             (listing, &sub_by[..]),
                             |sub_ans, sub_set| {
                                 self.languages
@@ -767,14 +878,40 @@ impl Reader<'_> {
                     };
                     self.languages
                         .settled_answer(run, query, answer, settlers, &sub_ask)
-                },
-            )
+                });
+            note(query, &answer);
+            answer
         };
         self.languages
-            .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
+            .snapshot_inputs(&self.loaded.root, run, env, &ask, self.audit)
             .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable::new)
+    }
+}
+
+/// How a target starts.
+struct Own {
+    /// How fastgate starts it: its `wrap`, when it has one.
+    outer: Launch,
+    /// How its own programs start.
+    launch: Launch,
+    /// What its key holds of the difference.
+    fact: Option<String>,
+}
+
+impl Own {
+    /// A target without a `wrap`.
+    fn plain(environment: &[(OsString, OsString)], launched: &BTreeMap<String, String>) -> Self {
+        let launch = Launch {
+            effective: environment.to_vec(),
+            env: launched.clone(),
+        };
+        Self {
+            outer: launch.clone(),
+            launch,
+            fact: None,
+        }
     }
 }
 

@@ -8,7 +8,7 @@ mod pass;
 mod runner;
 
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs};
+use fastgate_run::language::{Ask, Language, PassInputs, ToolStart};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use runner::WebRunner;
 use std::collections::BTreeMap;
@@ -42,6 +42,16 @@ impl Language for Web<'_> {
             jest_cache: self.jest_cache,
             fresh: self.fresh,
         }))
+    }
+
+    fn tool_start(&self, run: &Run) -> ToolStart {
+        match suite(run).map(|suite| &suite.tool) {
+            Some(SuiteTool::Bun { .. }) => ToolStart {
+                env: &runner::bun::ENVIRONMENT,
+                ..ToolStart::default()
+            },
+            _ => ToolStart::default(),
+        }
     }
 
     fn pass_inputs(

@@ -221,12 +221,9 @@ impl Settings {
     }
 
     /// The first setting of the C compiler that differs from Go's default, or one of its include
-    /// paths that the environment `env`, else fastgate's own, sets.
+    /// paths that the environment `env` sets.
     pub(crate) fn c_changed(&self, env: &BTreeMap<String, String>) -> Option<&'static str> {
-        let set = |name: &str| {
-            let value = env.get(name).cloned().or_else(|| std::env::var(name).ok());
-            value.is_some_and(|value| !value.is_empty())
-        };
+        let set = |name: &str| env.get(name).is_some_and(|value| !value.is_empty());
         C_DEFAULTS
             .iter()
             .find(|(name, default)| self.get(name) != *default)
