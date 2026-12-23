@@ -6,6 +6,7 @@
 //! again after a deliberate change; review that diff line by line.
 
 mod cases;
+mod io_host;
 mod normalize;
 
 use crate::common::{FIXED_QUEUE as FIXED, Sample};
@@ -25,6 +26,7 @@ pub(super) struct Recorder<'a> {
     sample: &'a Sample,
     steps: Vec<Step>,
     host: bool,
+    io: Option<io_host::IoHost>,
 }
 
 impl<'a> Recorder<'a> {
@@ -33,12 +35,18 @@ impl<'a> Recorder<'a> {
             sample,
             steps: Vec::new(),
             host: false,
+            io: None,
         }
     }
 
     /// Masks the host's own size, load, pressure and disks, which machine-wide documents print.
     fn host(&mut self) {
         self.host = true;
+    }
+
+    /// Lets every later command read `io` in place of this computer's write counter.
+    fn on(&mut self, io: io_host::IoHost) {
+        self.io = Some(io);
     }
 
     /// Runs `args` once as text and once with `--json`.
@@ -52,6 +60,7 @@ impl<'a> Recorder<'a> {
     /// Runs `args` exactly as given.
     fn text(&mut self, args: &[&str], env: &[(&str, &str)]) {
         let mut all = vec![FIXED];
+        all.extend(self.io.as_ref().map(io_host::IoHost::env));
         all.extend_from_slice(env);
         let output = crate::common::fixture::run_example(self.sample, args, &all);
         let shown: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
@@ -94,8 +103,10 @@ impl<'a> Recorder<'a> {
 }
 
 /// The host facts that change what Linux prints: whether runs get systemd scopes, whether the
-/// user manager delegates `io`, whether the kernel keeps memory pressure, and whether process-tree
-/// write sampling works. Each combination has its own corpus folder, recorded on such a host.
+/// kernel keeps memory pressure, and whether process-tree write sampling works. Whether the user
+/// manager delegates `io` is none of them, because a person turns that on: a case that prints it
+/// brings its own [`io_host::IoHost`], and the normalizer masks which counter a run's writes came
+/// from. Each combination has its own corpus folder, recorded on such a host.
 /// Where a user manager runs, `doctor` also prints whether it delegates `cpu` and whether its
 /// memory controller can turn swap off; a host where either is not so, or cannot be read, adds
 /// that to its folder's name, so it never compares against a host where both hold.
@@ -124,11 +135,6 @@ fn base_facts() -> String {
     } else {
         "systemd"
     };
-    let io = if fastgate_exec::isolation::systemd::scope::io_available() {
-        "io"
-    } else {
-        "no-io"
-    };
     let psi = match fastgate_queue::machine::pressure(
         Path::new(fastgate_queue::machine::MEMORY_PSI),
         "full",
@@ -141,19 +147,22 @@ fn base_facts() -> String {
     } else {
         "unsampled"
     };
-    format!("{scopes}-{io}-{psi}-{writes}")
+    format!("{scopes}-{psi}-{writes}")
 }
 
 /// Compares the case's output with its committed file, or writes it under `FASTGATE_WRITE_GOLDEN`.
 fn check(case: &str, recorder: &Recorder<'_>) {
-    let now = recorder.render();
+    compare(case, &recorder.render());
+}
+
+fn compare(case: &str, now: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/corpus")
         .join(facts())
         .join(format!("{case}.txt"));
     if std::env::var_os(WRITE).is_some() {
         std::fs::create_dir_all(path.parent().expect("corpus folder")).expect("corpus folder");
-        std::fs::write(&path, &now).expect("writing the corpus");
+        std::fs::write(&path, now).expect("writing the corpus");
         return;
     }
     let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
@@ -179,7 +188,7 @@ fn check(case: &str, recorder: &Recorder<'_>) {
             path.display(),
             first + 1,
             show(&committed),
-            show(&now)
+            show(now)
         );
     }
 }
