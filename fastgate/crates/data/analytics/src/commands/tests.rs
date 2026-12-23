@@ -50,6 +50,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         placement: None,
         peak_bytes: None,
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: None,
         log: None,
     }
@@ -440,6 +441,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     c.grant_threads = Some(24);
     c.targets = vec![TargetCost {
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: Some(4),
         ..cost("api", Ok(5))
     }];
@@ -757,6 +759,7 @@ fn what_was_written_reads_back_whole() {
             placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
             waits: Waits::default(),
+            why_ran: None,
             average_bytes: Some(4),
             log: Some("/l".into()),
             ..cost("api", Ok(5))
@@ -1006,10 +1009,17 @@ fn the_list_of_one_project_holds_its_newest_commands_behind_newer_ones_of_others
     };
     let quiet = ids(Listing {
         project: Some("quiet"),
-        limit: 100,
+        ..Listing::all(100)
     });
     let newest_first: Vec<String> = (0..41).rev().map(|n| format!("quiet-{n}")).collect();
     assert_eq!(quiet, newest_first);
+    // A project left out takes no place, so the others' older commands come into the list.
+    let without = ["busy".to_owned(), "p".to_owned()];
+    let left = ids(Listing {
+        without: &without,
+        ..Listing::all(100)
+    });
+    assert_eq!(left, newest_first);
     let all = ids(Listing::all(100));
     assert_eq!(all.len(), 100);
     assert_eq!(all[0], "busy-160");

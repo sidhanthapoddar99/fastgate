@@ -61,7 +61,7 @@ impl App {
         self.mouse_at = Some(at);
         match self.asks(event) {
             Some(Asks::Wheel { menu: false, by })
-                if self.turn_table(at, by) || self.read_at(at, 3 * by) =>
+                if self.turn_table(at, by) || self.read_at(at, 3 * by) || self.turn_box(at, by) =>
             {
                 Vec::new()
             }
@@ -69,6 +69,7 @@ impl App {
             Some(Asks::Entry(Entry::Help)) if !matches!(self.mode, Mode::Explaining { .. }) => {
                 self.act(Act::Explain)
             }
+            Some(Asks::Row(row)) if self.on_mark(at) && self.choose_at(row) => Vec::new(),
             Some(Asks::Row(row)) => self.click_row(row),
             Some(Asks::Target(target)) => self.click_target(at, target),
             Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
@@ -266,6 +267,15 @@ impl App {
         crate::shell::table::row_at(&body, body.under(at)?)
     }
 
+    /// Whether `at` is on the mark that says whether a row is chosen.
+    fn on_mark(&self, at: Position) -> bool {
+        let found = Body::of(self).and_then(|body| {
+            let shown = self.shown.as_ref()?;
+            crate::shell::table::cell_at(shown, &body, body.under(at)?)
+        });
+        found.is_some_and(|(_, column)| column == crate::pages::CHOSEN)
+    }
+
     /// The page opens with the menu holding the keys, as the arrows in the menu leave it.
     fn click_page(&mut self, page: crate::pages::Page) -> Vec<Effect> {
         self.go(page);
@@ -291,6 +301,7 @@ impl App {
             Chip::Days(days) => self.set_days(days),
             Chip::Project => return self.act(Act::Project),
             Chip::Narrowed => return self.act(Act::Narrowed),
+            Chip::Temporary => return self.act(Act::Temporary),
             Chip::Tab(tab) => {
                 let by = tab_steps(self.scope.look.tab, tab);
                 return self.act(Act::Tab(by));

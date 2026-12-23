@@ -2,6 +2,7 @@
 //! not go on without one.
 
 mod last_page;
+mod projects;
 
 use crate::common::Sample;
 use crate::common::terminal::pair;

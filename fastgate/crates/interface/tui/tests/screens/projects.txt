@@ -1,0 +1,888 @@
+=== hidden, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1 ●3  │
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 hidden
+ │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
+ │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ ·     │ ╭ Runs ────────────────────────────────────────────────── 2 of 16 ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ 7     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
+ │ · !2  │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ 8     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ 9 !1  │ │ Time         2m 41s  no usual time yet                           │
+ │ ·     │ │ Project      harbor                                              │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
+=== shown, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1 ●3  │
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 shown
+ │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 4     │ │ ✓ 2m 41s       │ │ 566, 82% ok  │ │ 2m 05s       │ │ 1,402 GB+   │
+ │ 5     │ │ 2 minutes ago  │ │ ✗101 !3 –5   │ │ was 1m 31s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ ·     │ ╭ Runs ────────────────────────────────────────────────── 2 of 28 ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ 7     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
+ │ · !2  │ │ 14:27      ✓ passed    trial-01   gate        main       2m 41s  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ 8     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ 9 !1  │ │ Time         2m 41s  no usual time yet                           │
+ │ ·     │ │ Project      harbor                                              │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ Every page shows 12 temporary projects. P hides them.
+ ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
+=== the list of projects, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Runs   How did each run go, and where did its time go?
+ │ 1 ●3  │
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 hidden
+ │ 3 ✗2  │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 4     │ │    Which project?   ▏                                            │
+ │ 5     │ │                                                                  │
+ │ 6     │ │ ▌  fastgate             this folder    121 runs    13 minutes …  │
+ │ ·     │ │    all projects                        338 runs                  │
+ │ ·     │ │    harbor                              138 runs    5 minutes a…  │
+ │ 7     │ │    notebook                             44 runs    37 minutes …  │
+ │ · !2  │ │    lumen                                23 runs    44 minutes …  │
+ │ ·     │ │    docs-site                            12 runs    52 minutes …  │
+ │ ·     │ │    12 temporary hidden                             Enter shows…  │
+ │ 8     │ │                                                                  │
+ │ 9 !1  │ │                                                                  │
+ │ ·     │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  type to narrow  Enter pick  Esc close
+=== Global, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ───╮ ╭ Machines ───────╮▐
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2 set here  │ │ none            │▐
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 17       │ │ runs stay here  │▐
+ │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
+ │ 6     │ ╭ Projects · Space or a click on [ ] chooses one ─────── 10 of 12 ─╮▐
+ │ ·     │ │      PROJECT           RUNS  LAST RUN      SIZE  MARK            │▐
+ │ ·     │ │ [ ]  trial-01             4  Fri          41 MB  temporary       │▐
+ │ 7     │ │▌     trial-02             5  Fri          42 MB  active          │▐
+ │ · !2  │ │ [ ]  trial-03             6  Thu          43 MB  temporary, gone │▐
+ │ ·     │ │ [ ]  trial-04             7  Thu          44 MB  temporary       │▐
+ │ ·     │ │ [ ]  trial-05             3  Thu          45 MB  temporary       │▐
+ │ 8     │ │ [ ]  trial-06             4  Thu          46 MB  temporary, gone │▐
+ │▌9 !1  │ │ [ ]  trial-07             5  Wed          47 MB  temporary       │▐
+ │ ·     │ │ [ ]  trial-08             6  Wed          48 MB  temporary       │
+ ╰───────╯ │ [ ]  trial-09             7  Wed          49 MB  temporary, gone │
+ find: trial   12 of 58 match
+ ↑↓ select  Enter open  c copy  Space choose  Esc clear find  ? explain  q quit
+=== chosen, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ │ [ ]  harbor           1,207  13:32      18.4 GB                  │
+ │ 3 ✗2  │ │ [ ]  notebook           311  11:32       2.1 GB                  │
+ │ 4     │ │ [ ]  lumen              164  Fri         840 MB                  │
+ │ 5     │ │ [x]  trial-01             4  Fri          41 MB  temporary       │
+ │ 6     │ │      trial-02             5  Fri          42 MB  active          │
+ │ ·     │ │ [x]  trial-03             6  Thu          43 MB  temporary, gone │
+ │ ·     │ │ [x]  trial-04             7  Thu          44 MB  temporary       │
+ │ 7     │ │ [x]  trial-05             3  Thu          45 MB  temporary       │
+ │ · !2  │ │ [x]  trial-06             4  Thu          46 MB  temporary, gone │
+ │ ·     │ │      17 projects      3,595             62.9 GB  11 chosen       │▐
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯▐
+ │ 8     │ ╭ Clean up projects · nothing goes before you say yes ─────────────╮
+ │▌9 !1  │ │ Choose the temporary ones  a   11 projects chosen; again leaves… │
+ │ ·     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; sh… │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+ 11 temporary projects chosen. X shows what would go, and asks.
+ ↑↓ select  Enter show what goes  c copy  X remove            ? explain  q quit
+=== the box that asks, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ ╭ Projects · Remove 11 projects?  1 to 5 of 11 ────────────────────╮
+ │ 3 ✗2  │ │ This cannot be undone. Everything fastgate keeps of them goes:   │
+ │ 4     │ │ runs, failures, logs, passes and builds. Their own folders stay. │
+ │ 5     │ │ ──────────────────────────────────────────────────────────────── │
+ │ 6     │ │ trial-01-5a3f9c110001                           4 runs     41 MB │
+ │ ·     │ │ trial-03-5a3f9c110003                           6 runs     43 MB │
+ │ ·     │ │ trial-04-5a3f9c110004                           7 runs     44 MB │
+ │ 7     │ │ trial-05-5a3f9c110005                           3 runs     45 MB │
+ │ · !2  │ │ trial-06-5a3f9c110006                           4 runs     46 MB │
+ │ ·     │ │ ──────────────────────────────────────────────────────────────── │▐
+ │ ·     │ │ ▸ Cancel                nothing is removed                       │▐
+ │ 8     │ │   Remove 11 projects    54 runs, 756 rows of the history, 516 MB │
+ │▌9 !1  │ │                                                                  │
+ │ ·     │ │ ↑↓ pick   PgUp/PgDn scroll   Enter do it   Esc cancel            │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter cancel  Esc close                                ? help  q quit
+=== remove is picked, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ ╭ Projects · Remove 11 projects?  1 to 5 of 11 ────────────────────╮
+ │ 3 ✗2  │ │ This cannot be undone. Everything fastgate keeps of them goes:   │
+ │ 4     │ │ runs, failures, logs, passes and builds. Their own folders stay. │
+ │ 5     │ │ ──────────────────────────────────────────────────────────────── │
+ │ 6     │ │ trial-01-5a3f9c110001                           4 runs     41 MB │
+ │ ·     │ │ trial-03-5a3f9c110003                           6 runs     43 MB │
+ │ ·     │ │ trial-04-5a3f9c110004                           7 runs     44 MB │
+ │ 7     │ │ trial-05-5a3f9c110005                           3 runs     45 MB │
+ │ · !2  │ │ trial-06-5a3f9c110006                           4 runs     46 MB │
+ │ ·     │ │ ──────────────────────────────────────────────────────────────── │▐
+ │ ·     │ │   Cancel                nothing is removed                       │▐
+ │ 8     │ │ ▸ Remove 11 projects    54 runs, 756 rows of the history, 516 MB │
+ │▌9 !1  │ │                                                                  │
+ │ ·     │ │ ↑↓ pick   PgUp/PgDn scroll   Enter do it   Esc cancel            │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter remove  Esc close                                ? help  q quit
+=== removed, 80 x 20 ===
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭───────╮  Global   What may fastgate…  ~/projects/fastgate/.worktrees/slot-3
+ │ 1 ●3  │
+ │ 2     │ │ [ ]  harbor                    1,207  13:32      18.4 GB         │
+ │ 3 ✗2  │ │ [ ]  notebook                    311  11:32       2.1 GB         │
+ │ 4     │ │ [ ]  lumen                       164  Fri         840 MB         │
+ │ 5     │ │      trial-02                      5  Fri          42 MB  active │
+ │ 6     │ │ [ ]  docs-site                    12  2 Nov         9 MB  gone   │
+ │ ·     │ │      6 projects                3,541             62.3 GB         │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ Clean up projects · nothing goes before you say yes ─────────────╮
+ │ · !2  │ │ Choose the temporary ones  a   none can go now                   │
+ │ ·     │ │▌Remove the chosen ones     X   none is chosen                    │▐
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯▐
+ │ 8     │ ╭ Remote ──────────────────────────────────────────────────────────╮
+ │▌9 !1  │ │ Nothing to set yet: fastgate runs every check on this machine.   │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ ╰───────╯ ╭ Experimental ────────────────────────────────────────────────────╮
+ Removed 11 projects: 54 runs, 516 MB.
+ ↑↓ select  Enter show what goes  c copy  d recommended       ? explain  q quit
+=== hidden, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 hidden   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
+ │                    │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
+ │ Resources          │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
+ │ Speed            4 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
+ │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
+ │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
+ │ Remote CI        · │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓███████▒ ✗ 1 of 183 │
+ │ Analytics          │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │
+ │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
+ │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
+ │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░█████████████████████▒ │
+ │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░ ! │
+ │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░██████████████████▒▒ │
+ │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒ │
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ In force         8 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Global        !1 9 │ │ Run ID       d993cdafc3d6  ⧉ i                                                              ▐
+ │ Project          · │ │ Project      harbor                                                                         ▐
+ │ Project local    · │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                            ▐
+ │ Export           · │ │ Started      14:27, by Claude Code                                                          ▐
+ │                    │ │ Fastgate     0.1.230                                                                        ▐
+ │ Help             ? │ │ Ran on       this machine, dev-desktop                                                      ▐
+ │ Integrations     · │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    ▐
+ │                    │ │ Time         2m 41s  no usual time yet                                                      ▐
+ │                    │ │ Project ID   harbor-3c1d2e4f5a6b                                                            │
+ │ Machine            │ │ Reused       4 of 5                                                                         │
+ │ Processor      72% │ │ ── Run it again ─────────────────────────────────────────────────────────────────────── ⧉ c │
+ │ Memory         65% │ │ fastgate gate --all                                                                         │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────── 2m 41s in all │
+ │ fastgate slot-3    │ │ ·······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████▒▒▒ │
+ │ ○ this project     │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s    │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
+=== shown, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 shown   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
+ │                    │ │ ✓ 2m 41s       │ │ 566, 82% ok  │ │ 2m 05s       │ │ 1,402 GB+  │ │ 6h 40m                  │
+ │ Resources          │ │ 2 minutes ago  │ │ ✗101 !3 –5   │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
+ │ Speed            4 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
+ │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────── 9 of 28 ─╮
+ │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
+ │ Remote CI        · │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │                    │ │ 14:27      ✓ passed    trial-01   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Analytics          │ │ 14:27      ✓ passed    trial-02   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Analytics        · │ │ 14:27      ✓ passed    trial-03   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Improve          7 │ │ 14:27      ✓ passed    trial-04   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Vulnerable    !2 · │ │ 14:27      ✓ passed    trial-05   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ AI slop guard    · │ │ 14:27      ✓ passed    trial-06   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Code quality     · │ │ 14:27      ✓ passed    trial-07   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │                    │ │ 14:27      ✓ passed    trial-08   gate        main       2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ │
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ In force         8 │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Global        !1 9 │ │ Run ID       d993cdafc3d6  ⧉ i                                                              ▐
+ │ Project          · │ │ Project      harbor                                                                         ▐
+ │ Project local    · │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                            ▐
+ │ Export           · │ │ Started      14:27, by Claude Code                                                          ▐
+ │                    │ │ Fastgate     0.1.230                                                                        ▐
+ │ Help             ? │ │ Ran on       this machine, dev-desktop                                                      ▐
+ │ Integrations     · │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    ▐
+ │                    │ │ Time         2m 41s  no usual time yet                                                      ▐
+ │                    │ │ Project ID   harbor-3c1d2e4f5a6b                                                            │
+ │ Machine            │ │ Reused       4 of 5                                                                         │
+ │ Processor      72% │ │ ── Run it again ─────────────────────────────────────────────────────────────────────── ⧉ c │
+ │ Memory         65% │ │ fastgate gate --all                                                                         │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────── 2m 41s in all │
+ │ fastgate slot-3    │ │ ·······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████▒▒▒ │
+ │ ○ this project     │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s    │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+ Every page shows 12 temporary projects. P hides them.
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
+=== the list of projects, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 hidden   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │    Which project?   ▏                                                                       │
+ │ Resources          │ │                                                                                             │
+ │ Speed            4 │ │ ▌  fastgate             this folder    121 runs    13 minutes ago                           │
+ │ Disk             5 │ │    all projects                        338 runs                                             │
+ │ Activity         6 │ │    harbor                              138 runs    5 minutes ago                            │
+ │ Remote CI        · │ │    notebook                             44 runs    37 minutes ago                           │
+ │                    │ │    lumen                                23 runs    44 minutes ago                           │
+ │ Analytics          │ │    docs-site                            12 runs    52 minutes ago                           │
+ │ Analytics        · │ │    12 temporary hidden                             Enter shows them                         │
+ │ Improve          7 │ │                                                                                             │
+ │ Vulnerable    !2 · │ │                                                                                             │
+ │ AI slop guard    · │ │                                                                                             │
+ │ Code quality     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Machine            │ │                                                                                             │
+ │ Processor      72% │ │                                                                                             │
+ │ Memory         65% │ │                                                                                             │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  type to narrow  Enter pick  Esc close
+=== Global, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
+ │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │
+ │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 17         │ │ runs stay here       │
+ │ Resources          │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯
+ │ Speed            4 │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 12 ─╮
+ │ Disk             5 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS    │
+ │ Activity         6 │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │
+ │ Remote CI        · │ │▌     trial-02           5  Fri 04:32     42 MB  active           a run of it is alive       │
+ │                    │ │ [ ]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop     │
+ │ Analytics          │ │ [ ]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop     │
+ │ Analytics        · │ │ [ ]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop     │
+ │ Improve          7 │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │ Vulnerable    !2 · │ │ [ ]  trial-07           5  Wed 17:32     47 MB  temporary        /tmp/fg-trials/07/shop     │
+ │ AI slop guard    · │ │ [ ]  trial-08           6  Wed 10:32     48 MB  temporary        /tmp/fg-trials/08/shop     │
+ │ Code quality     · │ │ [ ]  trial-09           7  Wed 03:32     49 MB  temporary, gone  /tmp/fg-trials/09/shop     │
+ │                    │ │ [ ]  trial-10           3  Tue 20:32     50 MB  temporary        /tmp/fg-trials/10/shop     │
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ In force         8 │
+ │▌Global        !1 9 │
+ │ Project          · │
+ │ Project local    · │
+ │ Export           · │
+ │                    │
+ │ Help             ? │
+ │ Integrations     · │
+ │                    │
+ │                    │
+ │ Machine            │
+ │ Processor      72% │
+ │ Memory         65% │
+ │ Writes    212 MB/s │
+ │                    │
+ │ fastgate slot-3    │
+ │ ○ this project     │
+ ╰────────────────────╯
+ find: trial   12 of 61 match
+ ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find    ? explain  q quit
+=== chosen, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
+ │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
+ │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
+ │ Disk             5 │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
+ │ Activity         6 │ │ log.keep                                       100               50             …  global   │
+ │ Remote CI        · │ │ db.path                                        ·                 ✓ recommended  unset       │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Analytics          │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
+ │ Analytics        · │ │ Build folders                 213 GB in 9 checkouts                                         │
+ │ Improve          7 │ │ Room left                     429 GB free on fastgate's disk                                │
+ │ Vulnerable    !2 · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
+ │ AI slop guard    · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
+ │ Code quality     · │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │▐
+ │                    │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │▐
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ In force         8 │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────── 10 of 17 ─╮▐
+ │▌Global        !1 9 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS    │▐
+ │ Project          · │ │      fastgate       1,842  14:32         41 GB  active           a run of it is alive       │▐
+ │ Project local    · │ │ [ ]  harbor         1,207  13:32       18.4 GB                   ~/projects/harbor          │▐
+ │ Export           · │ │ [ ]  notebook         311  11:32        2.1 GB                   ~/projects/notebook        │▐
+ │                    │ │ [ ]  lumen            164  Fri 12:32    840 MB                   ~/projects/lumen           │▐
+ │ Help             ? │ │ [x]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │▐
+ │ Integrations     · │ │      trial-02           5  Fri 04:32     42 MB  active           a run of it is alive       │▐
+ │                    │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop     │▐
+ │                    │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop     │▐
+ │ Machine            │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop     │
+ │ Processor      72% │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │ Memory         65% │ │      17 projects    3,595              62.9 GB  11 chosen                                   │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                    │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first               │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ 11 temporary projects chosen. X shows what would go, and asks.
+ ↑↓ select  Enter show what goes  / find  c copy  X remove  d recommended  D all of them              ? explain  q quit
+=== the box that asks, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
+ │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
+ │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
+ │ Disk             5 │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
+ │ Activity         6 │ │ log.keep                                       100               50             …  global   │
+ │ Remote CI        · │ │ db╭ Projects · Remove 11 projects? ─────────────────────────────────────────────────────╮   │
+ │                    │ ╰───│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures,      │───╯
+ │ Analytics          │ ╭ St│ logs, passes and builds. Their own folders stay.                                    │───╮
+ │ Analytics        · │ │ Bu│ ─────────────────────────────────────────────────────────────────────────────────── │   │
+ │ Improve          7 │ │ Ro│ trial-01-5a3f9c110001                                              4 runs     41 MB │   │
+ │ Vulnerable    !2 · │ │ fa│ trial-03-5a3f9c110003                                              6 runs     43 MB │   │
+ │ AI slop guard    · │ │ fa│ trial-04-5a3f9c110004                                              7 runs     44 MB │ … │
+ │ Code quality     · │ │ fa│ trial-05-5a3f9c110005                                              3 runs     45 MB │t… │▐
+ │                    │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │p… │▐
+ │ Settings           │ ╰───│ trial-07-5a3f9c110007                                              5 runs     47 MB │───╯▐
+ │ In force         8 │ ╭ Pr│ trial-08-5a3f9c110008                                              6 runs     48 MB │7 ─╮▐
+ │▌Global        !1 9 │ │   │ trial-09-5a3f9c110009                                              7 runs     49 MB │   │▐
+ │ Project          · │ │   │ trial-10-5a3f9c11000a                                              3 runs     50 MB │   │▐
+ │ Project local    · │ │ [ │ trial-11-5a3f9c11000b                                              4 runs     51 MB │   │▐
+ │ Export           · │ │ [ │ trial-12-5a3f9c11000c                                              5 runs     52 MB │   │▐
+ │                    │ │ [ │ ─────────────────────────────────────────────────────────────────────────────────── │   │▐
+ │ Help             ? │ │ [x│ ▸ Cancel                nothing is removed                                          │   │▐
+ │ Integrations     · │ │   │   Remove 11 projects    54 runs, 756 rows of the history, 516 MB                    │   │▐
+ │                    │ │ [x│                                                                                     │   │▐
+ │                    │ │ [x│ ↑↓ pick   Enter do it   Esc cancel                                                  │   │▐
+ │ Machine            │ │ [x╰─────────────────────────────────────────────────────────────────────────────────────╯   │
+ │ Processor      72% │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │ Memory         65% │ │      17 projects    3,595              62.9 GB  11 chosen                                   │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                    │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first               │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter cancel  Esc close                                                                        ? help  q quit
+=== remove is picked, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
+ │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
+ │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
+ │ Disk             5 │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
+ │ Activity         6 │ │ log.keep                                       100               50             …  global   │
+ │ Remote CI        · │ │ db╭ Projects · Remove 11 projects? ─────────────────────────────────────────────────────╮   │
+ │                    │ ╰───│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures,      │───╯
+ │ Analytics          │ ╭ St│ logs, passes and builds. Their own folders stay.                                    │───╮
+ │ Analytics        · │ │ Bu│ ─────────────────────────────────────────────────────────────────────────────────── │   │
+ │ Improve          7 │ │ Ro│ trial-01-5a3f9c110001                                              4 runs     41 MB │   │
+ │ Vulnerable    !2 · │ │ fa│ trial-03-5a3f9c110003                                              6 runs     43 MB │   │
+ │ AI slop guard    · │ │ fa│ trial-04-5a3f9c110004                                              7 runs     44 MB │ … │
+ │ Code quality     · │ │ fa│ trial-05-5a3f9c110005                                              3 runs     45 MB │t… │▐
+ │                    │ │ fa│ trial-06-5a3f9c110006                                              4 runs     46 MB │p… │▐
+ │ Settings           │ ╰───│ trial-07-5a3f9c110007                                              5 runs     47 MB │───╯▐
+ │ In force         8 │ ╭ Pr│ trial-08-5a3f9c110008                                              6 runs     48 MB │7 ─╮▐
+ │▌Global        !1 9 │ │   │ trial-09-5a3f9c110009                                              7 runs     49 MB │   │▐
+ │ Project          · │ │   │ trial-10-5a3f9c11000a                                              3 runs     50 MB │   │▐
+ │ Project local    · │ │ [ │ trial-11-5a3f9c11000b                                              4 runs     51 MB │   │▐
+ │ Export           · │ │ [ │ trial-12-5a3f9c11000c                                              5 runs     52 MB │   │▐
+ │                    │ │ [ │ ─────────────────────────────────────────────────────────────────────────────────── │   │▐
+ │ Help             ? │ │ [x│   Cancel                nothing is removed                                          │   │▐
+ │ Integrations     · │ │   │ ▸ Remove 11 projects    54 runs, 756 rows of the history, 516 MB                    │   │▐
+ │                    │ │ [x│                                                                                     │   │▐
+ │                    │ │ [x│ ↑↓ pick   Enter do it   Esc cancel                                                  │   │▐
+ │ Machine            │ │ [x╰─────────────────────────────────────────────────────────────────────────────────────╯   │
+ │ Processor      72% │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │ Memory         65% │ │      17 projects    3,595              62.9 GB  11 chosen                                   │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                    │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first               │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter remove  Esc close                                                                        ? help  q quit
+=== removed, 120 x 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ Stored passes, and their room per project      512 MiB           ✓ recommended  … default   │
+ │                    │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
+ │ Resources          │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
+ │ Speed            4 │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
+ │ Disk             5 │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
+ │ Activity         6 │ │ log.keep                                       100               50             …  global   │
+ │ Remote CI        · │ │ db.path                                        ·                 ✓ recommended  unset       │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Analytics          │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
+ │ Analytics        · │ │ Build folders                 213 GB in 9 checkouts                                         │
+ │ Improve          7 │ │ Room left                     429 GB free on fastgate's disk                                │
+ │ Vulnerable    !2 · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
+ │ AI slop guard    · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
+ │ Code quality     · │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │▐
+ │                    │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │▐
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ In force         8 │ ╭ Projects · Space or a click on [ ] chooses one ─────────────────────────────────────────────╮▐
+ │▌Global        !1 9 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK    FOLDER, OR WHY IT STAYS             │▐
+ │ Project          · │ │      fastgate       1,842  14:32         41 GB  active  a run of it is alive                │▐
+ │ Project local    · │ │ [ ]  harbor         1,207  13:32       18.4 GB          ~/projects/harbor                   │▐
+ │ Export           · │ │ [ ]  notebook         311  11:32        2.1 GB          ~/projects/notebook                 │▐
+ │                    │ │ [ ]  lumen            164  Fri 12:32    840 MB          ~/projects/lumen                    │▐
+ │ Help             ? │ │      trial-02           5  Fri 04:32     42 MB  active  a run of it is alive                │▐
+ │ Integrations     · │ │ [ ]  docs-site         12  2 Nov          9 MB  gone    ~/projects/docs-site                │▐
+ │                    │ │      6 projects     3,541              62.3 GB                                              │▐
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ Machine            │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮▐
+ │ Processor      72% │ │ Choose the temporary ones  a   none can go now                                              │
+ │ Memory         65% │ │▌Remove the chosen ones     X   none is chosen                                               │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
+ │ ○ this project     │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╰────────────────────╯ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮
+ Removed 11 projects: 54 runs, 516 MB.
+ ↑↓ select  Enter show what goes  / find  c copy  d recommended  D all of them                        ? explain  q quit
+=== hidden, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 temporary hidden   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
+ │                    │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
+ │ Resources          │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
+ │ Speed            4 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
+ │ Disk             5 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT                   WROTE    REUSED │
+ │ Remote CI        · │ │▌14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
+ │ Analytics          │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
+ │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
+ │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
+ │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░░████████████████████████████▒    300 MB    3 of 4 │
+ │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ !         —         — │
+ │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░░░████████████████████████▒▒▒    1.0 GB    1 of 2 │
+ │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒         —    6 of 6 │
+ │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    7.3 GB    0 of 1 │
+ │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒    6.2 GB    0 of 1 │
+ │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,395   11.4 GB    3 of 5 │
+ │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░██████████████████▒ ✗ plan.rs:88      0 GB         — │
+ │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3    ● Agy        2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3    ● Agy        2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │ Help             ? │ │                                                                                                                                     │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ Run ID       d993cdafc3d6  ⧉ i                                                                                                      ▐
+ │                    │ │ Project      harbor                                                                                                                 ▐
+ │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                                                    ▐
+ │ Machine            │ │ Started      14:27, by Claude Code                                                                                                  ▐
+ │ Processor      72% │ │ Fastgate     0.1.230                                                                                                                ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Ran on       this machine, dev-desktop                                                                                              ▐
+ │ 18.8/23.1/32       │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                            ▐
+ │                    │ │ Time         2m 41s  no usual time yet                                                                                              ▐
+ │ Memory         65% │ │ Project ID   harbor-3c1d2e4f5a6b                                                                                                    │
+ │ ━━━━━━━━━━━╸────── │ │ Reused       4 of 5                                                                                                                 │
+ │ 18.6/41.3/64.0 GiB │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │ fastgate gate --all                                                                                                                 │
+ │ Writes    212 MB/s │ │                                                                                                                                     │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
+ │ fastgate slot-3    │ │ ··········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████████████▒▒▒▒ │
+ │ ○ this project     │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                            │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
+=== shown, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 temporary shown   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
+ │                    │ │ ✓ 2m 41s, harbor gate       │ │ 566, 82% passed    │ │ 2m 05s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
+ │ Resources          │ │ in slot-2, 2 minutes ago    │ │ ✗ 101  ! 3  – 5    │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
+ │ Speed            4 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
+ │ Disk             5 │ ╭ Runs ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 17 of 28 ─╮
+ │ Activity         6 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT                   WROTE    REUSED │
+ │ Remote CI        · │ │▌14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │                    │ │ 14:27      ✓ passed    trial-01   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Analytics          │ │ 14:27      ✓ passed    trial-02   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Analytics        · │ │ 14:27      ✓ passed    trial-03   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Improve          7 │ │ 14:27      ✓ passed    trial-04   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Vulnerable    !2 · │ │ 14:27      ✓ passed    trial-05   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ AI slop guard    · │ │ 14:27      ✓ passed    trial-06   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Code quality     · │ │ 14:27      ✓ passed    trial-07   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │                    │ │ 14:27      ✓ passed    trial-08   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Settings           │ │ 14:27      ✓ passed    trial-09   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ In force         8 │ │ 14:27      ✓ passed    trial-10   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Global        !1 9 │ │ 14:27      ✓ passed    trial-11   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Project          · │ │ 14:27      ✓ passed    trial-12   gate        main      ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Project local    · │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
+ │ Export           · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
+ │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
+ │ Help             ? │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ Run ID       d993cdafc3d6  ⧉ i                                                                                                      ▐
+ │                    │ │ Project      harbor                                                                                                                 ▐
+ │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                                                    ▐
+ │ Machine            │ │ Started      14:27, by Claude Code                                                                                                  ▐
+ │ Processor      72% │ │ Fastgate     0.1.230                                                                                                                ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Ran on       this machine, dev-desktop                                                                                              ▐
+ │ 18.8/23.1/32       │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                            ▐
+ │                    │ │ Time         2m 41s  no usual time yet                                                                                              ▐
+ │ Memory         65% │ │ Project ID   harbor-3c1d2e4f5a6b                                                                                                    │
+ │ ━━━━━━━━━━━╸────── │ │ Reused       4 of 5                                                                                                                 │
+ │ 18.6/41.3/64.0 GiB │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │ fastgate gate --all                                                                                                                 │
+ │ Writes    212 MB/s │ │                                                                                                                                     │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
+ │ fastgate slot-3    │ │ ··········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████████████▒▒▒▒ │
+ │ ○ this project     │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                            │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+ Every page shows 12 temporary projects. P hides them.
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
+=== the list of projects, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   P  12 temporary hidden   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │    Which project?   ▏                                                                                                               │
+ │ Resources          │ │                                                                                                                                     │
+ │ Speed            4 │ │ ▌  fastgate             this folder    121 runs    13 minutes ago                                                                   │
+ │ Disk             5 │ │    all projects                        338 runs                                                                                     │
+ │ Activity         6 │ │    harbor                              138 runs    5 minutes ago                                                                    │
+ │ Remote CI        · │ │    notebook                             44 runs    37 minutes ago                                                                   │
+ │                    │ │    lumen                                23 runs    44 minutes ago                                                                   │
+ │ Analytics          │ │    docs-site                            12 runs    52 minutes ago                                                                   │
+ │ Analytics        · │ │    12 temporary hidden                             Enter shows them                                                                 │
+ │ Improve          7 │ │                                                                                                                                     │
+ │ Vulnerable    !2 · │ │                                                                                                                                     │
+ │ AI slop guard    · │ │                                                                                                                                     │
+ │ Code quality     · │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Settings           │ │                                                                                                                                     │
+ │ In force         8 │ │                                                                                                                                     │
+ │ Global        !1 9 │ │                                                                                                                                     │
+ │ Project          · │ │                                                                                                                                     │
+ │ Project local    · │ │                                                                                                                                     │
+ │ Export           · │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Help             ? │ │                                                                                                                                     │
+ │ Integrations     · │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Machine            │ │                                                                                                                                     │
+ │ Processor      72% │ │                                                                                                                                     │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                                                     │
+ │ 18.8/23.1/32       │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Memory         65% │ │                                                                                                                                     │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ Writes    212 MB/s │ │                                                                                                                                     │
+ │                    │ │                                                                                                                                     │
+ │ fastgate slot-3    │ │                                                                                                                                     │
+ │ ○ this project     │ │                                                                                                                                     │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ select  type to narrow  Enter pick  Esc close
+=== Global, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮
+ │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 2 set here               │ │ none                            │
+ │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 17 it can set         │ │ runs stay on this one           │
+ │ Resources          │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯
+ │ Speed            4 │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────────────────────────────────────────────── 10 of 12 ─╮
+ │ Disk             5 │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS                                            │
+ │ Activity         6 │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop                                             │
+ │ Remote CI        · │ │▌     trial-02           5  Fri 04:32     42 MB  active           a run of it is alive                                               │
+ │                    │ │ [ ]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │
+ │ Analytics          │ │ [ ]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │
+ │ Analytics        · │ │ [ ]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │
+ │ Improve          7 │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │ Vulnerable    !2 · │ │ [ ]  trial-07           5  Wed 17:32     47 MB  temporary        /tmp/fg-trials/07/shop                                             │
+ │ AI slop guard    · │ │ [ ]  trial-08           6  Wed 10:32     48 MB  temporary        /tmp/fg-trials/08/shop                                             │
+ │ Code quality     · │ │ [ ]  trial-09           7  Wed 03:32     49 MB  temporary, gone  /tmp/fg-trials/09/shop                                             │
+ │                    │ │ [ ]  trial-10           3  Tue 20:32     50 MB  temporary        /tmp/fg-trials/10/shop                                             │
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ In force         8 │
+ │▌Global        !1 9 │
+ │ Project          · │
+ │ Project local    · │
+ │ Export           · │
+ │                    │
+ │ Help             ? │
+ │ Integrations     · │
+ │                    │
+ │                    │
+ │                    │
+ │                    │
+ │ Machine            │
+ │ Processor      72% │
+ │ ━━━━━━━━━━╸━━╸──── │
+ │ 18.8/23.1/32       │
+ │                    │
+ │ Memory         65% │
+ │ ━━━━━━━━━━━╸────── │
+ │ 18.6/41.3/64.0 GiB │
+ │                    │
+ │ Writes    212 MB/s │
+ │                    │
+ │ fastgate slot-3    │
+ │ ○ this project     │
+ ╰────────────────────╯
+ find: trial   12 of 61 match
+ ↑↓ select  Enter open  / find  c copy  Space choose  d recommended  D all of them  Esc clear find                                            ? explain  q quit
+=== chosen, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │ Analytics        · │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
+ │ Improve          7 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
+ │ Vulnerable    !2 · │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
+ │ AI slop guard    · │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │▐
+ │ Code quality     · │ │ log.keep                                                 100               50             100  global                               │▐
+ │                    │ │ db.path                                                  ·                 ✓ recommended  unset                                     │▐
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ In force         8 │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────────────────────────────────────────────╮▐
+ │▌Global        !1 9 │ │ Build folders                 213 GB in 9 checkouts                                                                                 │▐
+ │ Project          · │ │ Room left                     429 GB free on fastgate's disk                                                                        │▐
+ │ Project local    · │ │ fastgate cache status         Shows the bytes each project keeps.                                                                   │▐
+ │ Export           · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes nothing.                                  │▐
+ │                    │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the retention settings.                          │▐
+ │ Help             ? │ │ fastgate db gc                Drops what ended test runs left in their databases, and stops idle test servers.                      │▐
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │                    │ ╭ Projects · Space or a click on [ ] chooses one ────────────────────────────────────────────────────────────────────────── 10 of 17 ─╮▐
+ │                    │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK             FOLDER, OR WHY IT STAYS                                            │▐
+ │                    │ │      fastgate       1,842  14:32         41 GB  active           a run of it is alive                                               │▐
+ │                    │ │ [ ]  harbor         1,207  13:32       18.4 GB                   ~/projects/harbor                                                  │▐
+ │ Machine            │ │ [ ]  notebook         311  11:32        2.1 GB                   ~/projects/notebook                                                │▐
+ │ Processor      72% │ │ [ ]  lumen            164  Fri 12:32    840 MB                   ~/projects/lumen                                                   │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ [x]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop                                             │▐
+ │ 18.8/23.1/32       │ │      trial-02           5  Fri 04:32     42 MB  active           a run of it is alive                                               │▐
+ │                    │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │
+ │ Memory         65% │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │
+ │ 18.6/41.3/64.0 GiB │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │                    │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                                                            │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first                                                       │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 11 temporary projects chosen. X shows what would go, and asks.
+ ↑↓ select  Enter show what goes  / find  c copy  X remove  d recommended  D all of them                                                      ? explain  q quit
+=== the box that asks, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │ Sto╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
+ │ Analytics        · │ │ Cle│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures, logs, passes and builds. Their own        │     │
+ │ Improve          7 │ │ Cle│ folders stay.                                                                                                            │     │
+ │ Vulnerable    !2 · │ │ cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
+ │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │▐
+ │ Code quality     · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
+ │                    │ │ db.│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │     │▐
+ │ Settings           │ ╰────│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╯▐
+ │ In force         8 │ ╭ Sto│ trial-06-5a3f9c110006                                                                                   4 runs     46 MB │─────╮▐
+ │▌Global        !1 9 │ │ Bui│ trial-07-5a3f9c110007                                                                                   5 runs     47 MB │     │▐
+ │ Project          · │ │ Roo│ trial-08-5a3f9c110008                                                                                   6 runs     48 MB │     │▐
+ │ Project local    · │ │ fas│ trial-09-5a3f9c110009                                                                                   7 runs     49 MB │     │▐
+ │ Export           · │ │ fas│ trial-10-5a3f9c11000a                                                                                   3 runs     50 MB │     │▐
+ │                    │ │ fas│ trial-11-5a3f9c11000b                                                                                   4 runs     51 MB │     │▐
+ │ Help             ? │ │ fas│ trial-12-5a3f9c11000c                                                                                   5 runs     52 MB │     │▐
+ │ Integrations     · │ ╰────│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │─────╯▐
+ │                    │ ╭ Pro│ ▸ Cancel                nothing is removed                                                                               │ 17 ─╮▐
+ │                    │ │    │   Remove 11 projects    54 runs, 756 rows of the history, 516 MB                                                         │     │▐
+ │                    │ │    │                                                                                                                          │     │▐
+ │                    │ │ [ ]│                                                                                                                          │     │▐
+ │ Machine            │ │ [ ]│                                                                                                                          │     │▐
+ │ Processor      72% │ │ [ ]│                                                                                                                          │     │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ [x]│ ↑↓ pick   Enter do it   Esc cancel                                                                                       │     │▐
+ │ 18.8/23.1/32       │ │    ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯     │▐
+ │                    │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │
+ │ Memory         65% │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │
+ │ 18.6/41.3/64.0 GiB │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │                    │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                                                            │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first                                                       │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter cancel  Esc close                                                                                                                ? help  q quit
+=== remove is picked, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │ Sto╭ Projects · Remove 11 projects? ──────────────────────────────────────────────────────────────────────────────────────────╮     │
+ │ Analytics        · │ │ Cle│ This cannot be undone. Everything fastgate keeps of them goes: runs, failures, logs, passes and builds. Their own        │     │
+ │ Improve          7 │ │ Cle│ folders stay.                                                                                                            │     │
+ │ Vulnerable    !2 · │ │ cle│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │     │
+ │ AI slop guard    · │ │ cac│ trial-01-5a3f9c110001                                                                                   4 runs     41 MB │     │▐
+ │ Code quality     · │ │ log│ trial-03-5a3f9c110003                                                                                   6 runs     43 MB │     │▐
+ │                    │ │ db.│ trial-04-5a3f9c110004                                                                                   7 runs     44 MB │     │▐
+ │ Settings           │ ╰────│ trial-05-5a3f9c110005                                                                                   3 runs     45 MB │─────╯▐
+ │ In force         8 │ ╭ Sto│ trial-06-5a3f9c110006                                                                                   4 runs     46 MB │─────╮▐
+ │▌Global        !1 9 │ │ Bui│ trial-07-5a3f9c110007                                                                                   5 runs     47 MB │     │▐
+ │ Project          · │ │ Roo│ trial-08-5a3f9c110008                                                                                   6 runs     48 MB │     │▐
+ │ Project local    · │ │ fas│ trial-09-5a3f9c110009                                                                                   7 runs     49 MB │     │▐
+ │ Export           · │ │ fas│ trial-10-5a3f9c11000a                                                                                   3 runs     50 MB │     │▐
+ │                    │ │ fas│ trial-11-5a3f9c11000b                                                                                   4 runs     51 MB │     │▐
+ │ Help             ? │ │ fas│ trial-12-5a3f9c11000c                                                                                   5 runs     52 MB │     │▐
+ │ Integrations     · │ ╰────│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │─────╯▐
+ │                    │ ╭ Pro│   Cancel                nothing is removed                                                                               │ 17 ─╮▐
+ │                    │ │    │ ▸ Remove 11 projects    54 runs, 756 rows of the history, 516 MB                                                         │     │▐
+ │                    │ │    │                                                                                                                          │     │▐
+ │                    │ │ [ ]│                                                                                                                          │     │▐
+ │ Machine            │ │ [ ]│                                                                                                                          │     │▐
+ │ Processor      72% │ │ [ ]│                                                                                                                          │     │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ [x]│ ↑↓ pick   Enter do it   Esc cancel                                                                                       │     │▐
+ │ 18.8/23.1/32       │ │    ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯     │▐
+ │                    │ │ [x]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop                                             │
+ │ Memory         65% │ │ [x]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop                                             │
+ │ ━━━━━━━━━━━╸────── │ │ [x]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop                                             │
+ │ 18.6/41.3/64.0 GiB │ │ [x]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop                                             │
+ │                    │ │      17 projects    3,595              62.9 GB  11 chosen                                                                           │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Choose the temporary ones  a   11 projects chosen; again leaves them out                                                            │
+ │ ○ this project     │ │▌Remove the chosen ones     X   11 projects, 54 runs, 516 MB; shows them first                                                       │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ ↑↓ pick  Enter remove  Esc close                                                                                                                ? help  q quit
+=== removed, 160 x 48 ===
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Global   What may fastgate use on this machine?                                                 ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
+ │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
+ │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
+ │ Activity         6 │ │ ✓ on       How worn the disk is                  the disk says so itself, and no password is needed                                 │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Analytics          │ │ Stored passes, and their room per project                512 MiB           ✓ recommended  512 MiB  default                          │
+ │ Analytics        · │ │ Clean old Rust builds: after how many days               2 days            ✓ recommended                                            │
+ │ Improve          7 │ │ Clean old Rust builds: copies of each crate always kept  8 copies          ✓ recommended                                            │
+ │ Vulnerable    !2 · │ │ clean-old-builds                                         2                 ✓ recommended  2  global                                 │
+ │ AI slop guard    · │ │ cache.env-mode                                           ·                 ✓ recommended  strict  default                           │
+ │ Code quality     · │ │ log.keep                                                 100               50             100  global                               │▐
+ │                    │ │ db.path                                                  ·                 ✓ recommended  unset                                     │▐
+ │ Settings           │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ In force         8 │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────────────────────────────────────────────╮▐
+ │▌Global        !1 9 │ │ Build folders                 213 GB in 9 checkouts                                                                                 │▐
+ │ Project          · │ │ Room left                     429 GB free on fastgate's disk                                                                        │▐
+ │ Project local    · │ │ fastgate cache status         Shows the bytes each project keeps.                                                                   │▐
+ │ Export           · │ │ fastgate cache prune          Shows what the retention settings would remove, and removes nothing.                                  │▐
+ │                    │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the retention settings.                          │▐
+ │ Help             ? │ │ fastgate db gc                Drops what ended test runs left in their databases, and stops idle test servers.                      │▐
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │                    │ ╭ Projects · Space or a click on [ ] chooses one ─────────────────────────────────────────────────────────────────────────────────────╮▐
+ │                    │ │      PROJECT         RUNS  LAST RUN       SIZE  MARK    FOLDER, OR WHY IT STAYS                                                     │▐
+ │                    │ │      fastgate       1,842  14:32         41 GB  active  a run of it is alive                                                        │▐
+ │                    │ │ [ ]  harbor         1,207  13:32       18.4 GB          ~/projects/harbor                                                           │▐
+ │ Machine            │ │ [ ]  notebook         311  11:32        2.1 GB          ~/projects/notebook                                                         │▐
+ │ Processor      72% │ │ [ ]  lumen            164  Fri 12:32    840 MB          ~/projects/lumen                                                            │▐
+ │ ━━━━━━━━━━╸━━╸──── │ │      trial-02           5  Fri 04:32     42 MB  active  a run of it is alive                                                        │▐
+ │ 18.8/23.1/32       │ │ [ ]  docs-site         12  2 Nov          9 MB  gone    ~/projects/docs-site                                                        │▐
+ │                    │ │      6 projects     3,541              62.3 GB                                                                                      │▐
+ │ Memory         65% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
+ │ ━━━━━━━━━━━╸────── │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────────────────────────────────────────────╮
+ │ 18.6/41.3/64.0 GiB │ │ Choose the temporary ones  a   none can go now                                                                                      │
+ │                    │ │▌Remove the chosen ones     X   none is chosen                                                                                       │
+ │ Writes    212 MB/s │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ fastgate slot-3    │ │ Nothing to set yet: fastgate runs every check on this machine.                                                                      │
+ │ ○ this project     │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ╰────────────────────╯ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ Removed 11 projects: 54 runs, 516 MB.
+ ↑↓ select  Enter show what goes  / find  c copy  d recommended  D all of them                                                                ? explain  q quit

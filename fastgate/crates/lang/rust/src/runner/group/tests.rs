@@ -55,8 +55,10 @@ pub(super) fn group(shares: Vec<RustShare>) -> RustGroup {
         features: shares.iter().flat_map(|s| s.features.clone()).collect(),
         targets,
         shares,
+        guests: Vec::new(),
         build_settings: Default::default(),
         only_held: false,
+        either: false,
     }
 }
 
@@ -207,4 +209,30 @@ fn a_call_that_turns_another_targets_feature_on_in_the_targets_package_is_an_err
     let built = vec![artifact("a-id", "a", &["w", "x"])];
     let why = fault(judged(&group, &metadata, &mut messages(true, built, &[])));
     assert!(why.contains("`a/w`"), "{why}");
+}
+
+/// Beside `a`'s default kinds, a guest names `a`'s library alone, so a test of `a` that does not
+/// compile is not its own: it takes its library's tests where they were built, and else builds
+/// alone.
+#[test]
+fn a_broken_test_that_a_guest_does_not_name_never_fails_it() {
+    let metadata = metadata();
+    let own: BTreeSet<String> = ["a-id".to_owned()].into();
+    let mut group = group(vec![share("a", "a", RustTargets::default(), &[])]);
+    group.guests = vec![share("guest", "a", kinds(true, false), &[])];
+    let mut call = call(&group, 0);
+    call.share = &group.guests[0];
+    let judge = |built| {
+        let mut parsed = messages(false, built, &["a-id"]);
+        judge(
+            &call,
+            &metadata,
+            &own,
+            &call.share.targets,
+            false,
+            &mut parsed,
+        )
+    };
+    assert!(alone(judge(vec![])).contains("before it reached"));
+    assert_eq!(judge(vec![artifact("a-id", "a", &[])]), Outcome::Take);
 }

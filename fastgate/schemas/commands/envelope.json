@@ -638,6 +638,39 @@
         }
       }
     },
+    "analyzed_why_ran": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Why no earlier pass answered for the target. null: the run did not record it, as before fastgate 0.7.1, or the target never started.",
+      "required": [
+        "why",
+        "changed",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "why": {
+          "type": "string",
+          "description": "`chosen`: the command chose some of the cases, which answers from no pass. `no_cache`: the command asked for new runs. `changed`: something that a pass counts was different. `first`: this checkout had no earlier run of it. `no_pass`: no pass was there, and the run named no change. `refused`: a rule or a setting let no pass count. `checked`: a pass matched, and the run was to check it. `parts`: its parts ran for different reasons. A newer fastgate can have other words."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts of what a pass counts that were different, such as `files` or `toolchain`: since the last run in this checkout, or for `first` from the last one in another worktree."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first name the run had: an environment variable, a file that Git ignores, or for `refused` the reason. A changed file that Git tracks is not named."
+        }
+      }
+    },
     "analyzed_cost": {
       "type": "object",
       "description": "What some runs cost.",

@@ -463,3 +463,34 @@ fn a_run_keeps_when_its_newest_uncommitted_file_was_saved() {
     let age: i64 = rows(&sample, saved)[0].parse().expect("a number");
     assert!((29_000..45_000).contains(&age), "{age}: {doc}");
 }
+
+/// Why no earlier pass answered, as the run's own report says it.
+#[test]
+fn a_run_keeps_why_each_target_ran() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.t]\nrunner = 'command'\njunit = true\ncommand = ['sh', 'one.sh']\n",
+    );
+    let script = r#"echo '<testsuites><testsuite name="s"><testcase classname="s" name="one" time="0.01"/></testsuite></testsuites>' > "$FASTGATE_JUNIT""#;
+    fs::write(sample.dir.path().join("one.sh"), script).expect("script");
+    fs::write(sample.dir.path().join("read.txt"), "one").expect("a file");
+    commit(sample.dir.path(), "all");
+    let last = |args: &[&str]| {
+        let (doc, out) = sample.json(args);
+        assert_eq!(code(&out), 0, "{doc}");
+        let why = "SELECT ifnull(why_ran, 'none') || '|' || ifnull(ran_changed, '') FROM command_target \
+                   ORDER BY rowid DESC LIMIT 1";
+        (rows(&sample, why).remove(0), doc)
+    };
+    let (first, doc) = last(&["run", "t"]);
+    assert_eq!(first, "first|", "{doc}");
+    fs::write(sample.dir.path().join("read.txt"), "two").expect("a file");
+    let (changed, doc) = last(&["run", "t"]);
+    assert_eq!(changed, "changed|files", "{doc}");
+    let (asked, doc) = last(&["run", "t", "--no-cache"]);
+    assert_eq!(
+        asked, "none|",
+        "it looked for no pass, and its words say so: {doc}"
+    );
+}

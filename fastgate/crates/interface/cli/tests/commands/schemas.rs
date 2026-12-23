@@ -190,6 +190,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     analyze_run: "analyze run";
     analyze_compare: "analyze compare";
     analyze_trend: "analyze trend";
+    analyze_reuse: "analyze reuse";
     tui: "tui";
     tui_theme: "tui theme";
     why: "why";

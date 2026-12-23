@@ -3,9 +3,9 @@
 
 use super::{DAY, Machine, names, run};
 use crate::common::{code, stderr, stdout};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -111,26 +111,89 @@ fn a_link_in_the_place_of_a_moved_folder_is_not_followed() {
     assert_eq!(m.listed(), json!(["trial-new", "shop"]));
 }
 
+/// Moves the home's cache to another disk, where there is one here that anyone may write to. A link
+/// stands for the mount that only the superuser can make, and a run refuses a link there.
+fn on_another_disk(cache: &Path) -> tempfile::TempDir {
+    let disk = |path: &Path| path.metadata().map(|it| it.dev()).ok();
+    let here = disk(cache);
+    let places = ["/dev/shm", "/tmp", env!("CARGO_TARGET_TMPDIR")].map(Path::new);
+    let other = places
+        .iter()
+        .find(|it| disk(it).is_some_and(|it| Some(it) != here));
+    let other = tempfile::tempdir_in(other.unwrap_or(&places[2])).expect("a folder");
+    copied(cache, other.path());
+    fs::remove_dir_all(cache).expect("rm");
+    symlink(other.path().join("cache"), cache).expect("link");
+    other
+}
+
+fn copied(folder: &Path, to: &Path) {
+    let mut copy = std::process::Command::new("cp");
+    let copy = copy.arg("-pR").arg(folder).arg(to).status();
+    assert!(copy.expect("cp").success());
+}
+
+/// Which passes a deletion has reached when it is stopped is chance, and one can cancel another. So
+/// all of them must be out of use before the first one is deleted.
+#[test]
+fn a_removal_that_is_stopped_on_another_disk_leaves_no_pass_in_use() {
+    let m = Machine::new();
+    let reused = || {
+        let env = [
+            ("HOME", env!("CARGO_TARGET_TMPDIR")),
+            ("PATH", "/usr/bin:/bin"),
+        ];
+        let out = m.sample.run_env(&["run", "--cache", "t", "--json"], &env);
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
+        assert_eq!(doc["ok"], true, "{doc}");
+        !doc["targets"][0]["reused"].is_null()
+    };
+    crate::common::commit(m.sample.dir.path(), "Record the config");
+    assert!(!reused());
+    assert!(reused());
+    let cache = m.sample.home.path().join("fastgate/cache");
+    let disk = on_another_disk(&cache);
+    // So much that the deletion takes a while. Its first folder says when that began.
+    let builds = m.folder("cache", "ours").join("builds");
+    for file in 0..20_000 {
+        let folder = builds.join((file / 500).to_string());
+        if file % 500 == 0 {
+            fs::create_dir_all(&folder).expect("mkdir");
+        }
+        fs::write(folder.join(file.to_string()), "").expect("file");
+    }
+    let whole = || fs::read_dir(&builds).is_ok_and(|all| all.count() == 40);
+    let mut removal = m.sample.command();
+    let words = ["projects", "remove", "ours", "--apply"];
+    let mut removal = removal.args(words).spawn().expect("a removal");
+    while whole() && removal.try_wait().expect("asked").is_none() {}
+    removal.kill().expect("stopped");
+    removal.wait().expect("ended");
+    assert!(m.folder("removed", "ours").exists(), "it was not stopped");
+
+    fs::remove_file(&cache).expect("unlinked");
+    copied(&disk.path().join("cache"), cache.parent().expect("parent"));
+    assert!(!reused(), "an old pass is still in use");
+
+    // The next removal deletes the leftover, and the new pass stays.
+    let left = || {
+        let cache = fs::read_dir(&cache).expect("listed");
+        let names = cache.map(|it| it.expect("entry").file_name().into_string().expect("text"));
+        names.filter(|name| name.starts_with('.')).count()
+    };
+    assert_eq!(left(), 1);
+    let done = m.json(&["projects", "remove", "shop", "--apply"]);
+    assert_eq!(done["finished"], json!(["ours"]));
+    assert_eq!(left(), 0);
+    assert!(reused());
+}
+
 #[test]
 fn a_folder_that_lies_on_another_disk_by_a_link_still_goes_and_nothing_beside_it() {
     let m = Machine::new();
     let builds = m.claimed("cache", "trial-old");
     let other = m.claimed("cache", "shop");
-    let cache = builds.parent().expect("parent").to_owned();
-    // Where there is such a disk here, it is another one, so nothing can be moved off it.
-    let disk = match Path::new("/dev/shm").is_dir() {
-        true => tempfile::tempdir_in("/dev/shm"),
-        false => tempfile::tempdir(),
-    };
-    let disk = disk.expect("a folder");
-    let copied = std::process::Command::new("cp")
-        .arg("-R")
-        .arg(&cache)
-        .arg(disk.path())
-        .status();
-    assert!(copied.expect("cp").success());
-    fs::remove_dir_all(&cache).expect("rm");
-    symlink(disk.path().join("cache"), &cache).expect("link");
+    let disk = on_another_disk(builds.parent().expect("parent"));
 
     m.json(&["projects", "remove", "trial-old", "--apply"]);
     assert_eq!(m.listed(), json!(["trial-new", "shop"]));

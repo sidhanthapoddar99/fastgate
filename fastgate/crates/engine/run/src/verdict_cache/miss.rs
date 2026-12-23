@@ -7,6 +7,11 @@ use fastgate_base::path::canonical;
 use fastgate_cache::ordinary::{ChangedEnvironment, VerdictDiff, VerdictKey, VerdictNote};
 use std::path::PathBuf;
 
+/// How the reason begins when no stored pass has the target's key.
+pub const NO_MATCH: &str = "there is no matching verified pass";
+/// What it says when this checkout has no run of the target on record.
+pub const NONE_HERE: &str = "no earlier run of it is recorded in this checkout";
+
 /// Another worktree of the repository.
 pub(super) struct Worktree {
     top: PathBuf,
@@ -48,7 +53,7 @@ impl Run<'_> {
 
     /// Notes how the last run in another worktree differs, for a target with no run on record here.
     fn note_other(&self, note: &mut VerdictNote, target: &str, keys: &[&VerdictKey]) -> String {
-        let mut words = "no earlier run of it is recorded in this checkout".to_owned();
+        let mut words = NONE_HERE.to_owned();
         let others = self.worktrees.get_or_init(|| self.other_worktrees());
         let roots = others.iter().map(|other| other.root.as_path());
         if let Some((place, diff)) = self.store.verdict_changes_elsewhere(roots, target, keys) {

@@ -7,13 +7,24 @@ use fastgate_base::format::{bytes, duration};
 
 pub(super) fn all(page: &mut Page, story: &Story, kept: &Kept) {
     that_ran(page, story);
-    if !kept.again.is_empty() {
-        page.part("Why they ran again");
-        for again in &kept.again {
-            page.line(format!("  {}: {}", again.target, again.why));
-        }
-    }
+    ran_again(page, story, kept);
     reused(page, story);
+}
+
+/// In the words of the report where it tells, and else in those of the records.
+fn ran_again(page: &mut Page, story: &Story, kept: &Kept) {
+    let told = |target: &str| kept.again.iter().any(|again| again.target == target);
+    let recorded = story.targets.iter().filter(|t| !told(&t.target));
+    let recorded = recorded.filter_map(|t| Some((&t.target, t.why_ran.as_ref()?.in_full())));
+    let reported = (kept.again.iter()).map(|again| (&again.target, again.why.clone()));
+    let lines: Vec<_> = reported.chain(recorded).collect();
+    if lines.is_empty() {
+        return;
+    }
+    page.part("Why they ran again");
+    for (target, why) in lines {
+        page.line(format!("  {target}: {why}"));
+    }
 }
 
 fn that_ran(page: &mut Page, story: &Story) {

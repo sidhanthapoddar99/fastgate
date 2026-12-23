@@ -12,6 +12,7 @@ mod ram_builds;
 mod retry_reporters;
 mod runner_start;
 mod rust;
+mod rust_beside;
 mod rust_docs;
 mod rust_docs_beside;
 mod rust_group;

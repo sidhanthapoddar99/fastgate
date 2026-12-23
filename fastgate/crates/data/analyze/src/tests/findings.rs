@@ -1,8 +1,8 @@
 //! What each rule counts, on runs whose lost time is known because they are made up.
 
-use super::{SHOP, failed, older, reused, run, secs, target, timed};
+use super::{SHOP, failed, older, ran_for, reused, run, secs, target, timed};
 use crate::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
-use fastgate_analytics::commands::{Busy, Command, Phases};
+use fastgate_analytics::commands::{Busy, Command, Phases, WhyRan};
 use fastgate_analytics::local_time::Day;
 use std::time::Duration;
 
@@ -289,6 +289,60 @@ fn a_target_red_and_green_in_one_state_counts_what_it_ran_alone_in_its_red_runs(
         "{}",
         found.evidence
     );
+}
+
+/// A pass counts more than the records say of a state, so a run that names a change was in another.
+#[test]
+fn a_run_that_names_a_change_repeats_nothing() {
+    let ran = |id: i64, why: &str| ran_for(saved(run(&id.to_string(), id), 7), why);
+    let rules = [(Rule::Repeated, None), (Rule::NeverReused, Some("api"))];
+    let counts = |runs: &[Command]| {
+        let found = find(runs);
+        rules.map(|(rule, of_what)| counted(of(&found, rule, of_what)).map(|(runs, _)| runs))
+    };
+    let all = |why: &str| (0..5).map(|n| ran(n, why)).collect::<Vec<_>>();
+    assert_eq!(counts(&all(WhyRan::NO_PASS)), [Some(4), Some(4)]);
+    assert_eq!(counts(&all(WhyRan::CHANGED)), [None, None]);
+    let mut some = all(WhyRan::CHANGED);
+    some[3] = ran(3, WhyRan::REFUSED);
+    some[4].targets[0].why_ran = None;
+    assert_eq!(counts(&some), [Some(2), Some(2)]);
+
+    let red = |run: Command| {
+        let mut run = failed(run, "login", "no");
+        run.targets[0].status = "failed".into();
+        run
+    };
+    let both = |runs: [Command; 2]| counted(of(&find(&runs), Rule::RedAndGreen, Some("api")));
+    let green = || ran(1, WhyRan::CHANGED);
+    assert!(both([green(), red(ran(2, WhyRan::NO_PASS))]).is_some());
+    assert_eq!(both([green(), red(ran(2, WhyRan::CHANGED))]), None);
+}
+
+#[test]
+fn a_test_that_never_reuses_names_the_reasons_its_runs_gave() {
+    let ran = |id: i64| saved(run(&id.to_string(), id), 7);
+    let why = |runs: &[Command]| {
+        let found = of(&find(runs), Rule::NeverReused, Some("api"));
+        found.expect("found").why
+    };
+    let mut runs: Vec<Command> = (0..5).map(ran).collect();
+    assert!(why(&runs).starts_with("the records do not say why it ran again. "));
+    for run in &mut runs[1..4] {
+        *run = ran_for(run.clone(), WhyRan::NO_PASS);
+    }
+    let mut refused = WhyRan::new(WhyRan::REFUSED);
+    refused.name = Some("the target always runs".into());
+    runs[3].targets[0].why_ran = Some(refused);
+    let said = "the runs say why it ran again: no pass was there, and no change is named (2 times); \
+                the target always runs (1 time)";
+    assert!(
+        why(&runs).starts_with(&format!("{said}; 1 of them do not. ")),
+        "{}",
+        why(&runs)
+    );
+    runs[4] = ran_for(runs[4].clone(), WhyRan::NO_PASS);
+    assert!(why(&runs).contains("(3 times); the target always runs (1 time). "));
 }
 
 #[test]

@@ -185,7 +185,7 @@ pub(super) fn borrow(
         .filter(|lease| is_ready(lease, shared))
     {
         let _copy = copy_lock(run, &ready.name)?;
-        let _width = case_width(run)?;
+        let width = case_width(run)?;
         let path = Lease::path(&run.cases_dir, &ready.name);
         if !path
             .try_exists()
@@ -205,6 +205,7 @@ pub(super) fn borrow(
             run,
             &current,
             Lease::new(&current.copy(run), current.shard, case, by, owner),
+            width,
             timings,
         )
         .map(Some);
@@ -216,6 +217,7 @@ fn transfer(
     run: &RunFile,
     ready: &Lease,
     mut borrower: Lease,
+    width: Option<crate::lock::Held>,
     timings: &mut CopyTimings,
 ) -> fastgate_diag::Result<Lease> {
     let mut conn = registered_management(run, ready.shard, timings)?;
@@ -235,6 +237,8 @@ fn transfer(
         borrower.write(&run.cases_dir)
     })?;
     timings.pool_hit = true;
+    // No other case waits for this connection's end.
+    drop(width);
     Ok(borrower)
 }
 

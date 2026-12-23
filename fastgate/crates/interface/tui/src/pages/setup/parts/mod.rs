@@ -4,6 +4,7 @@
 pub(super) mod files;
 mod items;
 pub(super) mod languages;
+pub(super) mod projects;
 pub(super) mod storage;
 pub(super) mod updates;
 
@@ -172,6 +173,10 @@ pub(super) enum Look {
     Note,
     /// The machine's storage and the commands that clear it.
     Disk,
+    /// The projects, of which some can be removed.
+    Projects,
+    /// What chooses and removes them.
+    Clean,
     Files,
 }
 
@@ -234,7 +239,7 @@ impl Setup {
     }
 
     /// What follows a section's settings on its page: the machine's abilities after its
-    /// resources, its disk after storage, the word that nothing is remote or experimental yet,
+    /// resources, its disk and its projects after storage, the word that nothing is remote or experimental yet,
     /// and the files.
     fn after(&self, cx: &Cx<'_>, part: Part, settings: &[Settings], laid: &mut Laid) {
         let machine = self.shelf == Shelf::Machine;
@@ -245,6 +250,8 @@ impl Setup {
             Part::Storage if machine => {
                 let title = "Storage · on disk, and what clears it";
                 laid.put(title, Look::Disk, storage::places());
+                laid.put(projects::TITLE, Look::Projects, projects::places(cx));
+                laid.put(projects::CLEAN, Look::Clean, projects::clean(cx));
             }
             Part::Remote if machine => laid.put("Remote", Look::Note, [Place::Remote]),
             Part::Experimental if machine && !settings.iter().any(|s| s.0 == part) => {

@@ -98,5 +98,6 @@ fn store_ask(ask: &RunsAsk) -> WindowAsk {
         },
         around: ask.around,
         narrowed: ask.narrowed,
+        without: ask.without.clone(),
     }
 }

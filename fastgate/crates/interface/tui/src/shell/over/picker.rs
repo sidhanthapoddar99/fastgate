@@ -105,7 +105,8 @@ fn line(t: &Theme, row: &ProjectRow, names: u16) -> Line<'static> {
     let here = if row.here { "this folder" } else { "" };
     let mut line = filled(Line::raw(row.name.clone()), names, Side::Left);
     line.push_span(t.span(Role::Dim, format!("  {here:<11}  ")));
-    let runs = fmt::count(row.runs, "run", "runs");
+    let runs = row.runs.map(|runs| fmt::count(runs, "run", "runs"));
+    let runs = runs.unwrap_or_default();
     line.push_span(Span::raw(format!("{runs:>10}")));
     line.push_span(t.span(Role::Dim, format!("    {}", row.last)));
     line

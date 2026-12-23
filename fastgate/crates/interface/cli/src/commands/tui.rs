@@ -5,6 +5,7 @@
 mod catalogue;
 mod local;
 mod place;
+mod projects;
 pub(crate) mod settings;
 
 use super::load_args::{
@@ -101,7 +102,9 @@ Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integration
 Analytics, AI slop guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
 page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to find, s to \
 sort, p to show one project, t to change the time range, n to show or hide narrowed runs, \
-those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the \
+those given --filter or --case, P to show or hide the projects in temporary folders, on \
+Global Space to choose the project of the row, a to choose every temporary one and X to show what \
+removing the chosen ones takes and ask, u on Vulnerabilities to read its lists again, c to copy the \
 command that the row stands for, r to read everything again, R to restart at once into another \
 fastgate installed in this one's place, as the view does by itself once you pause for 10 \
 seconds, ? to explain the page, q to quit.";
@@ -318,8 +321,8 @@ impl fastgate_tui::Source for Live {
     fn want_activity(&mut self, wanted: bool) {
         self.0.want_activity(wanted);
     }
-    fn want_runs_of(&mut self, project: Option<String>) {
-        self.0.want_runs_of(project);
+    fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>) {
+        self.0.want_runs_of(project, without);
     }
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>) {
         self.0.want_runs_window(ask);

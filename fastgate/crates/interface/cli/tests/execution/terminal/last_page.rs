@@ -21,7 +21,7 @@ fn page(sample: &Sample) -> Option<String> {
 }
 
 /// A home that is set up, as any run leaves it.
-fn sample() -> Arc<Sample> {
+pub(super) fn sample() -> Arc<Sample> {
     let sample = Sample::new();
     let made = sample.run(&["home", "init"]);
     assert!(made.status.success(), "{made:?}");
@@ -29,7 +29,7 @@ fn sample() -> Arc<Sample> {
 }
 
 /// A view that takes keys.
-fn ready(sample: &Arc<Sample>, args: &[&str]) -> View {
+pub(super) fn ready(sample: &Arc<Sample>, args: &[&str]) -> View {
     let view = View::start(Arc::clone(sample), args);
     // Its keys are in the menu's rows, so the first frame is there.
     view.wait_for("first frame", |v| {

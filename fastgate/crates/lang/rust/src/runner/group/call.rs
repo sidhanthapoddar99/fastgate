@@ -7,8 +7,12 @@
 //! is the call of the members that name the target's own kinds, as the group's call was before
 //! kinds merged. Every member reads the same metadata and the same group, so all of them make the
 //! same choice, and the target's reused pass is keyed by every input of that choice.
+//!
+//! A guest of the group names its own kinds, and the members' call takes Cargo's default ones. It
+//! makes that same call beside a member that runs, where Cargo's metadata says the call builds every
+//! test the guest names, and else no call of the group.
 
-use super::{Unit, expected};
+use super::{Unit, expected, library};
 use crate::builds::group::extend_once;
 use crate::metadata::runner::Metadata;
 use crate::runner::cargo::Artifact;
@@ -28,27 +32,20 @@ pub(super) struct Call<'g> {
     pub build_settings: BuildSettings,
 }
 
-/// The call the target `ctx.target` of `group` makes.
+/// The call the target `ctx.target` of `group` makes, or `None` for a guest that runs beside no
+/// member or whose tests the members' call may lack.
 pub(super) fn of<'g>(
     ctx: &RunCtx<'_>,
     metadata: &Metadata,
     group: &'g RustGroup,
-) -> fastgate_diag::Result<Call<'g>> {
-    let share = group
-        .shares
-        .iter()
-        .find(|share| share.name == ctx.target)
-        .ok_or_else(|| {
-            crate::runner::incomplete(ctx, "the target is not a member of its group's build")
-        })?;
+) -> Option<Call<'g>> {
+    let named = |shares: &'g [RustShare]| shares.iter().find(|share| share.name == ctx.target);
+    if let Some(share) = named(&group.guests) {
+        return holds(metadata, share).then(|| whole(group, share));
+    }
+    let share = named(&group.shares)?;
     if !widens(metadata, group) {
-        return Ok(Call {
-            packages: group.packages.clone(),
-            features: group.features.clone(),
-            targets: group.targets.clone(),
-            share,
-            build_settings: group.build_settings.clone(),
-        });
+        return Some(whole(group, share));
     }
     ctx.launcher.note(
         "fastgate: every target kind of the group would build a test that a member does not \
@@ -69,7 +66,32 @@ pub(super) fn of<'g>(
         extend_once(&mut call.packages, &other.packages);
         extend_once(&mut call.features, &other.features);
     }
-    Ok(call)
+    Some(call)
+}
+
+/// The call that builds the whole `group`, made for the target of `share`.
+fn whole<'g>(group: &RustGroup, share: &'g RustShare) -> Call<'g> {
+    Call {
+        packages: group.packages.clone(),
+        features: group.features.clone(),
+        targets: group.targets.clone(),
+        share,
+        build_settings: group.build_settings.clone(),
+    }
+}
+
+/// Whether Cargo's default kinds build every test the guest names, whatever the features. A name
+/// that no test of its packages has is a no, because Cargo's own error says what is wrong with it.
+fn holds(metadata: &Metadata, guest: &RustShare) -> bool {
+    let Some(own) = exact(metadata, &guest.packages) else {
+        return false;
+    };
+    let tests = expected(metadata, &own, &guest.targets);
+    let is_test = |unit: &Unit, name: &String| unit.name == *name && unit.kind == ["test"];
+    let has = |name: &String| tests.iter().any(|unit| is_test(unit, name));
+    tests.iter().all(|unit| unit.required)
+        && (!guest.targets.lib || tests.iter().any(|unit| library(&unit.kind)))
+        && guest.targets.named.iter().all(has)
 }
 
 /// Whether the group's kinds give some member a test harness its own kinds would not, or whether
@@ -104,6 +126,12 @@ fn exact(metadata: &Metadata, specs: &[String]) -> Option<BTreeSet<String>> {
 }
 
 impl Call<'_> {
+    /// Whether `targets` are some of the kinds this call builds by default, so that a test it built,
+    /// or could not build, may be one that they do not name.
+    pub(super) fn builds_beyond(&self, targets: &RustTargets) -> bool {
+        self.targets.is_default() && !targets.is_default()
+    }
+
     /// The call's features that the target did not ask for: other members'.
     pub(super) fn others(&self) -> Vec<&str> {
         self.features
@@ -230,5 +258,41 @@ mod tests {
             share("again", "a", kinds(true, false), &["a/w"]),
         ]);
         assert_eq!(foreign(&call(&shared, 0), &metadata, &own), Some("a/w"));
+    }
+
+    /// [`metadata`] where `a` also has a program, whose tests its manifest switches off.
+    fn with_program() -> Metadata {
+        let mut metadata = metadata();
+        let program = serde_json::json!({"name": "tool", "kind": ["bin"], "test": false});
+        let program = serde_json::from_value(program).expect("a target");
+        metadata.packages[0].targets.push(program);
+        metadata
+    }
+
+    #[test]
+    fn a_guest_takes_the_members_call_only_where_it_surely_has_every_test_the_guest_names() {
+        let named = |name: &str| RustTargets {
+            named: vec![name.into()],
+            ..RustTargets::default()
+        };
+        let tests_and_bins = RustTargets {
+            bins: true,
+            ..kinds(false, true)
+        };
+        let ask = |metadata: &Metadata, targets| holds(metadata, &share("g", "a", targets, &[]));
+        let plain = metadata();
+        assert!(ask(&plain, kinds(true, false)) && ask(&plain, named("it")));
+        assert!(ask(&plain, kinds(false, true)));
+        assert!(!ask(&plain, named("nowhere")), "no such test");
+        assert!(!ask(&with_program(), tests_and_bins), "its tests are off");
+        assert!(ask(&with_program(), kinds(false, true)));
+        let mut off = metadata();
+        off.packages[0].targets[0].test = false;
+        off.packages[0].targets[1].required_features = vec!["x".into()];
+        assert!(!ask(&off, kinds(true, false)) && !ask(&off, named("it")));
+        assert!(!holds(
+            &plain,
+            &share("g", "nowhere", kinds(true, false), &[])
+        ));
     }
 }

@@ -18,7 +18,7 @@ use start::start;
 use crate::docker;
 use crate::ident::{self, Identity};
 use crate::lock::{self, Held, Mode};
-use crate::owners::{Hold, Holder};
+use crate::owners::{Coming, Hand, Hold, Holder};
 use crate::wire::{Conn, Target};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use serde::{Deserialize, Serialize};
@@ -56,22 +56,15 @@ impl Spec {
         // English messages, unless the project chose a language: a refusal in the log then says
         // whose limit it met. Each log line shows its time, SQLSTATE and role, so a failed case's
         // refused connection is found by its own copy's role.
-        let mut all = vec!["lc_messages=C".to_owned()];
+        // The rooms of the cases leave out what the broker needs, so the server keeps nothing back
+        // for superusers, unless the project says so.
+        let mut all = vec![
+            "lc_messages=C".to_owned(),
+            "superuser_reserved_connections=0".to_owned(),
+        ];
         all.extend(self.settings.iter().cloned());
         all.extend(SPEED_SETTINGS.iter().map(|s| s.to_string()));
         all.push(format!("log_line_prefix={}", crate::refusals::LOG_PREFIX));
-        let reserved = self
-            .settings
-            .iter()
-            .rev()
-            .find_map(|setting| setting.strip_prefix("superuser_reserved_connections="))
-            .and_then(|number| number.parse::<u32>().ok())
-            .unwrap_or(admin::SLOTS);
-        // One more than the broker's places, for the idle watcher inside the container.
-        all.push(format!(
-            "superuser_reserved_connections={}",
-            reserved.max(admin::SLOTS + 1)
-        ));
         all.push(format!("max_connections={}", self.max_connections));
         all
     }
@@ -130,7 +123,7 @@ pub struct Server {
     pub password: String,
     /// This process's hold on the server, from its join on, which keeps the server from stopping
     /// itself. In a mutex, so a server is shared between threads as before.
-    _holder: std::sync::Mutex<Option<crate::owners::Holder>>,
+    holder: std::sync::Mutex<Option<crate::owners::Holder>>,
     _lock: Held,
 }
 
@@ -223,7 +216,7 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
                 .eq(record.shards.iter().map(|shard| shard.port)) =>
         {
             // The command holds the server itself, so the server outlives a starter that died.
-            match Holder::take(&record, &password, None)? {
+            match Holder::take((dir, &record, &password), Hand::Admitted, || Ok(()))? {
                 Hold::Held(holder) => Ok(Server::new(
                     dir.to_owned(),
                     identity,
@@ -243,7 +236,13 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
 /// it cannot, so it looks again under a shared lock every round: a server another run started in the
 /// meantime is joined, not waited out.
 pub fn ensure(db_dir: &Path, spec: &Spec) -> fastgate_diag::Result<Server> {
-    ensure_with_isolation(db_dir, spec, crate::owners::DEFAULT_IDLE, 0, None)
+    let coming = Coming {
+        idle: crate::owners::DEFAULT_IDLE,
+        case: None,
+        until: None,
+        full: None,
+    };
+    ensure_with_isolation(db_dir, spec, coming, 0, None)
 }
 
 /// The identity of the server that `spec` describes, `isolated` of whose shards each host one case,
@@ -258,7 +257,7 @@ pub(crate) fn identity(spec: &Spec, image_id: &str, isolated: usize) -> Identity
 pub(crate) fn ensure_with_isolation(
     db_dir: &Path,
     shared_spec: &Spec,
-    idle: Duration,
+    coming: Coming<'_>,
     isolated: usize,
     queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Server> {
@@ -282,12 +281,12 @@ pub(crate) fn ensure_with_isolation(
     };
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("finding or locking the test server");
-    ensure_running(db_dir, (&spec, idle), identity, &image_id, queue)
+    ensure_running(db_dir, (&spec, coming), identity, &image_id, queue)
 }
 
 fn ensure_running(
     db_dir: &Path,
-    (spec, idle): (&Spec, Duration),
+    (spec, coming): (&Spec, Coming<'_>),
     identity: Identity,
     image_id: &str,
     queue: Option<crate::Borrowers<'_>>,
@@ -310,25 +309,33 @@ fn ensure_running(
                     )
                     .boxed());
                 }
-                let holder = match Holder::take(&record, &password, Some(idle))? {
-                    Hold::Held(holder) => holder,
+                let mut server = Server::new(
+                    dir.clone(),
+                    identity.clone(),
+                    (record, password, None),
+                    shared,
+                );
+                // The room of a run that ended without a word comes back first, or a server full
+                // of them would never have room for this hold.
+                if let Some(queue) = queue {
+                    crate::gc::ended_runs(&server, queue);
+                }
+                let at = (&*dir, &server.record, &*server.password);
+                let full = || coming.full.map_or(Ok(()), |full| full(&server));
+                match Holder::take(at, Hand::Coming(coming), full)? {
+                    Hold::Held(holder) => server.holder = std::sync::Mutex::new(holder),
                     Hold::Retiring(containers) => {
                         // Those shards stopped themselves as this run came: wait for them alone
                         // to go, then look again, so the next round starts the server again.
-                        drop(shared);
+                        drop(server);
                         for id in &containers {
                             docker::wait_stopped(id, found::STOP_WAIT);
                         }
                         continue;
                     }
-                };
+                }
                 touch(&dir)?;
-                return Ok(Server::new(
-                    dir,
-                    identity,
-                    (record, password, holder),
-                    shared,
-                ));
+                return Ok(server);
             }
             Found::Gone => false,
             Found::Degraded { .. } => true,
@@ -341,7 +348,14 @@ fn ensure_running(
             )
             .boxed());
         }
-        match start_if_free(db_dir, &dir, &identity, image_id, (spec, idle), queue)? {
+        match start_if_free(
+            db_dir,
+            &dir,
+            &identity,
+            image_id,
+            (spec, coming.idle),
+            queue,
+        )? {
             Some(s) => started = s,
             None if degraded => return Err(held_degraded(&identity)),
             None => still_waiting(&identity, deadline, &mut said)?,
@@ -447,7 +461,7 @@ impl Server {
             identity,
             record,
             password,
-            _holder: std::sync::Mutex::new(holder),
+            holder: std::sync::Mutex::new(holder),
             _lock: lock,
         }
     }

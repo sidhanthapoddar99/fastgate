@@ -321,6 +321,8 @@ zip 9.10.0 writes the one file `fastgate export` makes, with only its `deflate-f
 
 The check for known vulnerabilities uses pep440_rs 0.7.3 to compare Python versions, whose order has epochs, release candidates and local parts, and cvss 3.0.0 to turn a record's CVSS vector into a severity, because most records give only the vector. jsonc-parser gives serde values for Bun's lockfile, and rusqlite binds unsigned numbers, each through one more feature.
 
+aho-corasick 1.1.5, which regex already brings, finds every secret of a run in one pass over a text. A run holds one password for each database copy, so a search for one secret after another took longer with each case.
+
 pulldown-cmark 0.13.6 parses Markdown for Rust doctests. Only code examples can invoke Rust file macros. The parser needs neither the command line nor the HTML renderer.
 
 zbus 6.8.0 builds and reads the D-Bus messages that `fastgate-exec` exchanges with the user's systemd manager on Linux. fastgate keeps its connection to the user bus, so reading a unit or stopping it costs a message instead of a `systemctl` or `busctl` process. The product takes only zbus's `core` feature: the messages, with no connection and no async runtime, because one blocking socket is all a call needs and it works when no thread can be started. `fastgate-fake-systemd`, a test-only crate, plays the bus itself and adds `p2p` and `default-rt`, zbus's own small executor, so a test changes one call to the manager and the rest go to the real one; futures-core 0.3.34 gives the `Stream` trait its message stream implements.

@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Disk   What writes to my disk, and how much?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
  │ 4     │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
  │▌5     │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
@@ -158,7 +158,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Disk   What writes to my disk, and how much?
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ?   │ ╭ Today, fas… ╮ ╭ Today, whole di… ╮ ╭ Disk wear ─╮ ╭ Build folde… ╮
  │ 4     │ │ unknown     │ │ unknown          │ │ unknown    │ │ unknown      │
  │▌5     │ │ ? says why  │ │ ? says why       │ │ ? says why │ │ room unknown │
@@ -183,7 +183,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Disk   What writes to my disk, and how much?
  │ 1     │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3     │ ╭ Today, fa… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build folde… ╮
  │ 4     │ │ 0 GB       │ │ unknown         │ │ 3% used      │ │ none         │
  │▌5     │ │ no run     │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free  │
@@ -208,7 +208,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Disk   What writes to my disk, and how much?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
  │ 4     │ │ 182 GB      │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
  │▌5     │ │ 30% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │
@@ -233,7 +233,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Disk   What writes to my disk, and how much?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Today, fas… ╮ ╭ Today, whole d… ╮ ╭ Disk wear ───╮ ╭ Build fold… ╮
  │ 4     │ │ 18 MB       │ │ 611 GB          │ │ 3% used      │ │ 213 GB      │
  │▌5     │ │ <1% of disk │ │ ? says why      │ │ 63.1 TB ever │ │ 429 GB free │

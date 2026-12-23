@@ -73,9 +73,12 @@ fn release_prepared(run: &RunFile, lease: &Lease) -> fastgate_diag::Result<()> {
 }
 
 fn fence(run: &RunFile, lease: &mut Lease) -> fastgate_diag::Result<()> {
-    let _width = case_width(run)?;
+    let width = case_width(run)?;
     let mut conn = registered_management(run, lease.shard, &mut CopyTimings::default())?;
     // The separate retirement slot is already reserved above. No capacity is released until
     // the database rejects connections and all existing backends have gone.
-    crate::access::change(run, lease, &mut conn, true, true)
+    let changed = crate::access::change(run, lease, &mut conn, true, true);
+    // No other case waits for this connection's end.
+    drop(width);
+    changed
 }

@@ -12,6 +12,7 @@ use fastgate_diag::findings::result::InvocationExit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
+use fastgate_workspace::config::secret::Secrets;
 use std::path::Path;
 use std::process::Command;
 
@@ -358,7 +359,8 @@ fn said(stderr: &str, secrets: &[&str]) -> Option<String> {
         let text = plain.trim();
         (!text.is_empty()).then(|| text.to_owned())
     })?;
-    let masked = fastgate_workspace::config::secret::mask_values(&line, secrets);
+    let secrets = Secrets::default().with(secrets.iter().copied());
+    let masked = secrets.mask(&line);
     let mut said = String::new();
     for c in masked.chars() {
         if said.len() + c.len_utf8() > SAID_LIMIT {

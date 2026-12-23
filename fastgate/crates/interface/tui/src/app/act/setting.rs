@@ -67,6 +67,9 @@ impl App {
         let Mode::Setting(page) = &mut self.mode else {
             return Vec::new();
         };
+        if matches!(page, SettingPage::Removal(_)) {
+            return self.answer_removal();
+        }
         let save = match page {
             SettingPage::Editor(editor) => {
                 let change = editor.enter();
@@ -80,7 +83,7 @@ impl App {
                 let keys = preview.offers.iter().map(|offer| offer.key.clone());
                 Some(Work::TakeAdvice(keys.collect()))
             }
-            SettingPage::Words | SettingPage::File(_) => None,
+            SettingPage::Words | SettingPage::File(_) | SettingPage::Removal(_) => None,
         };
         self.step(Step::Close);
         if save.is_some() {
@@ -99,7 +102,10 @@ impl App {
             _ => return Vec::new(),
         };
         if by != 0 {
-            return self.act(Act::Move(By::Rows(by)));
+            // The wheel turns the list of projects, and never what is picked under it.
+            let list = matches!(self.mode, Mode::Setting(SettingPage::Removal(_)));
+            let by = if list { By::Screens(by) } else { By::Rows(by) };
+            return self.act(Act::Move(by));
         }
         let at = Position::new(event.column, event.row);
         if self.button_at(at) == Some(Button::Copy) {
@@ -114,6 +120,14 @@ impl App {
             (Some(Some(option)), Mode::Setting(SettingPage::Choice(choice))) => choice.pick(option),
             (Some(Some(option)), Mode::Setting(SettingPage::Editor(editor))) => {
                 editor.click(option);
+            }
+            // The first click picks, and one on what is picked does it.
+            (Some(Some(option)), Mode::Setting(SettingPage::Removal(asks))) => {
+                let remove = option == crate::shell::over::removal::REMOVE;
+                if asks.remove == remove {
+                    return self.answer_removal();
+                }
+                asks.pick(remove);
             }
             _ => {}
         }
