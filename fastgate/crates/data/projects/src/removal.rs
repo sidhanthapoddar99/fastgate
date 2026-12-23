@@ -1,11 +1,12 @@
 //! Removing a project. Its folders in the home are first moved into a folder of their own, so no
 //! part of it can be used any more, then its rows go, and the moved folders are deleted last. The
 //! moved folder stands for the removal: as long as it is there, the removal has not ended, and the
-//! next one finishes it.
+//! next one finishes it. A removal takes only what was there when it began, also one that is finished
+//! later.
 
 use crate::busy::Queue;
 use crate::holds;
-use crate::list;
+use crate::list::{self, Project};
 use fastgate_analytics::{Store, projects, timings};
 use fastgate_base::fs::flock::{self, FileLock};
 use fastgate_base::fs::{erase, io_fault};
@@ -28,12 +29,24 @@ pub struct Removal<'a> {
     _turn: FileLock,
 }
 
-/// A removal that was stopped before its end, and was finished now.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct Unfinished {
-    pub project: String,
-    /// It ran again after the removal began, so what it has by now stays.
-    pub ran_again: bool,
+/// What became of one project.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removed {
+    Whole,
+    /// The time was up. The next removal finishes it.
+    Begun,
+    /// It stays, for this reason.
+    Not(String),
+}
+
+/// The removals that were stopped before their end, and are finished now.
+#[derive(Debug, Default)]
+pub struct Stopped {
+    pub finished: Vec<String>,
+    /// Those that could not be finished, by their project.
+    pub failed: Vec<(String, Diagnostic)>,
+    /// The time was up before all of them were finished.
+    pub more: bool,
 }
 
 impl<'a> Removal<'a> {
@@ -54,43 +67,38 @@ impl<'a> Removal<'a> {
         Ok(Self { home, _turn: turn })
     }
 
-    /// Finishes every removal that was stopped. One whose project ran again since only deletes what
-    /// it had moved, because the rest is by now the new project's.
-    pub fn finish_stopped(&self) -> Result<Vec<Unfinished>> {
-        let stopped = self.home.projects_in(Area::Removed)?;
-        let finished = match stopped.is_empty() {
-            true => Vec::new(),
-            false => self.finish(&stopped, &Queue::now(self.home)?)?,
-        };
-        self.delete_unnamed()?;
-        Ok(finished)
-    }
-
-    pub(crate) fn finish(&self, stopped: &[ProjectId], queue: &Queue) -> Result<Vec<Unfinished>> {
-        let last_run = last_runs(self.home)?;
-        let mut finished = Vec::new();
-        for project in stopped {
-            let since = last_run(project) > began(self.home, project);
-            let ran_again = since || queue.uses(self.home, project).is_some();
-            match ran_again {
-                true => self.delete_moved(project)?,
-                false => self.take(project)?,
+    /// Finishes every removal that was stopped: deletes what it had moved and the rows of before it
+    /// began. It moves nothing, so what has come since stays, and so does what it had not moved yet.
+    pub fn finish_stopped(&self, until: Option<Instant>) -> Result<Stopped> {
+        let mut stopped = Stopped::default();
+        for project in self.home.projects_in(Area::Removed)? {
+            match self.end(&project, until) {
+                Ok(true) => stopped.finished.push(project.to_string()),
+                Ok(false) => stopped.more = true,
+                Err(fault) => stopped.failed.push((project.to_string(), *fault)),
             }
-            finished.push(Unfinished {
-                project: project.to_string(),
-                ran_again,
-            });
         }
-        Ok(finished)
+        stopped.more |= !self.delete_unnamed(until)?;
+        Ok(stopped)
     }
 
     /// Removes everything of `project` from the home, or says why it has to stay.
-    pub fn remove(&self, project: &ProjectId) -> Result<Option<String>> {
-        if let Some(why) = Queue::now(self.home)?.uses(self.home, project) {
-            return Ok(Some(why));
+    pub fn remove(&self, project: &ProjectId, until: Option<Instant>) -> Result<Removed> {
+        let used = || Ok::<_, Box<Diagnostic>>(Queue::now(self.home)?.uses(self.home, project));
+        if let Some(why) = used()? {
+            return Ok(Removed::Not(why));
         }
         self.begin(project)?;
-        self.take(project).map(|()| None)
+        // Asked again directly before the folders are moved, so a run that begins now is hardly
+        // ever missed. One that is missed loses its log and stores no pass.
+        if let Some(why) = used()? {
+            self.delete_moved(project, None)?;
+            return Ok(Removed::Not(why));
+        }
+        Ok(match self.take(project, until)? {
+            true => Removed::Whole,
+            false => Removed::Begun,
+        })
     }
 
     /// Leaves the folder that says that the removal began.
@@ -103,15 +111,32 @@ impl<'a> Removal<'a> {
             .map_err(|e| io_fault(&claim, "changed", &e))
     }
 
-    pub(crate) fn take(&self, project: &ProjectId) -> Result<()> {
+    /// Says whether all of it is gone.
+    pub(crate) fn take(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         for area in holds::areas() {
-            self.move_out(area, project)?;
+            if !self.move_out(area, project, until)? {
+                return Ok(false);
+            }
         }
+        self.end(project, until)
+    }
+
+    /// The part of a removal that comes after the folders are moved.
+    fn end(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
+        let dir = self.moved(project);
+        // A link would lead the deletion out of the home.
+        let _ = entry_dir(&dir)?;
+        let began = began(self.home, project).ok_or_else(|| {
+            let why = format!("{} does not say when it began", dir.display());
+            Diagnostic::error(&code::PROJECT_LEFT, why).boxed()
+        })?;
         let mut store = Store::open(self.home)?;
-        projects::take(&mut store, project.as_str())?;
-        fastgate_vulnerabilities::forget(self.home, project.as_str())
+        if !projects::take(&mut store, project.as_str(), began, until)? {
+            return Ok(false);
+        }
+        fastgate_vulnerabilities::forget(self.home, project.as_str(), began)
             .map_err(|why| Diagnostic::error(&code::PROJECT_LEFT, why).boxed())?;
-        self.delete_moved(project)
+        self.delete_moved(project, until)
     }
 
     /// Where the folders of `project` are moved to.
@@ -119,43 +144,48 @@ impl<'a> Removal<'a> {
         holds::folder(self.home, Area::Removed, project)
     }
 
-    fn move_out(&self, area: Area, project: &ProjectId) -> Result<()> {
+    fn move_out(&self, area: Area, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         let from = holds::folder(self.home, area, project);
         let dir = self.moved(project);
-        // An earlier removal can have left one, and the project ran again since.
+        // An earlier removal that was stopped can have left one.
         let mut names = (0..).map(|n| dir.join(format!("{}-{n}", area.name())));
         let free = names.find(|to| to.symlink_metadata().is_err());
         let moved = free.map_or(Ok(()), |to| fs::rename(&from, to));
         match moved {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
             // The entry is a disk of its own, so there it is deleted in place.
-            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => delete(&from),
-            other => other.map_err(|e| io_fault(&from, "moved", &e)),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => delete(&from, until),
+            Ok(()) => Ok(true),
+            Err(e) => Err(io_fault(&from, "moved", &e)),
         }
     }
 
     /// Deletes what was moved, and last the folder that says a removal began.
-    fn delete_moved(&self, project: &ProjectId) -> Result<()> {
+    fn delete_moved(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         let dir = self.moved(project);
         for entry in entries(&dir)? {
-            if entry.file_name().is_none_or(|name| name != PROJECT_ID_FILE) {
-                delete(&entry)?;
+            let is_claim = entry
+                .file_name()
+                .is_some_and(|name| name == PROJECT_ID_FILE);
+            if !is_claim && !delete(&entry, until)? {
+                return Ok(false);
             }
         }
-        delete(&dir)
+        delete(&dir, None)
     }
 
     /// Deletes what a removal left that was stopped while it deleted the last folder.
-    fn delete_unnamed(&self) -> Result<()> {
+    fn delete_unnamed(&self, until: Option<Instant>) -> Result<bool> {
         let dir = self.home.path(Area::Removed);
         let named = self.home.projects_in(Area::Removed)?;
         let named: Vec<PathBuf> = named.iter().map(|project| self.moved(project)).collect();
         for entry in entries(&dir)? {
-            if !named.contains(&entry) && entry != dir.join(LOCK) {
-                delete(&entry)?;
+            let is_ours = named.contains(&entry) || entry == dir.join(LOCK);
+            if !is_ours && !delete(&entry, until)? {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -170,14 +200,6 @@ pub(crate) fn began(home: &Home, project: &ProjectId) -> Option<i64> {
     i64::try_from(since.as_millis()).ok()
 }
 
-/// When each project's newest kept run started.
-fn last_runs(home: &Home) -> Result<impl Fn(&ProjectId) -> Option<i64>> {
-    let reader = timings::open_reader(home)?;
-    let stored = reader.map(|reader| projects::stored(&reader)).transpose()?;
-    let stored = stored.unwrap_or_default();
-    Ok(move |project: &ProjectId| stored.get(project.as_str()).and_then(|it| it.last_ms))
-}
-
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
     let paths = |entries: fs::ReadDir| entries.map(|entry| entry.map(|it| it.path())).collect();
     match fs::read_dir(dir).and_then(paths) {
@@ -186,39 +208,83 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
     }
 }
 
-fn delete(path: &Path) -> Result<()> {
-    erase::whole(path).map_err(|e| {
+/// Deletes all of it, or as much as it can until then, and says whether all of it is gone.
+fn delete(path: &Path, until: Option<Instant>) -> Result<bool> {
+    let deleted = match until {
+        Some(until) => erase::whole_until(path, until),
+        None => erase::whole(path).map(|()| true),
+    };
+    deleted.map_err(|e| {
         let why = format!("{} could not be deleted: {e}", path.display());
         Diagnostic::error(&code::PROJECT_LEFT, why).boxed()
     })
 }
 
-/// Removes the temporary projects whose last run is more than seven days old, once a day, and gives
-/// their names. It stops at `until`, and the next call of the day goes on.
-pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Result<Vec<String>> {
+/// What the daily removal did.
+#[derive(Debug, Default)]
+pub struct Swept {
+    pub removed: Vec<String>,
+    /// What went wrong, each with its project.
+    pub failed: Vec<String>,
+    /// The time was up. The first run of another day goes on.
+    pub more: bool,
+}
+
+/// Removes the temporary projects whose last run is more than seven days old, once a day. It stops
+/// at `until`. The day is noted before the work, so what fails is tried once a day.
+pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
+    let mut swept = Swept::default();
+    // A store that can not be read or written is for the run itself to say.
+    if first_today(home).unwrap_or(false)
+        && let Err(fault) = swept.work(home, now_ms, until)
+    {
+        swept.failed.push(fault.cause);
+    }
+    swept
+}
+
+fn first_today(home: &Home) -> Result<bool> {
     let reader = timings::open_reader(home)?;
-    let done = reader.map(|reader| projects::looked_today(&reader));
-    if done.transpose()? != Some(false) {
-        return Ok(Vec::new());
+    let looked = reader.map(|reader| projects::looked_today(&reader));
+    match looked.transpose()? {
+        Some(false) => projects::note_look(&mut Store::open(home)?),
+        _ => Ok(false),
     }
-    let removal = Removal::start(home)?;
-    removal.finish_stopped()?;
-    let mut removed = Vec::new();
-    for one in list::read(home)? {
-        let is_old = (one.last_use_ms).is_some_and(|last| last < now_ms - TEMPORARY_FOR_MS);
-        let Some(id) = one
-            .id()
-            .filter(|_| one.temporary && is_old && one.active.is_none())
-        else {
-            continue;
+}
+
+impl Swept {
+    fn work(&mut self, home: &Home, now_ms: i64, until: Instant) -> Result<()> {
+        let removal = Removal::start(home)?;
+        let stopped = removal.finish_stopped(Some(until))?;
+        self.more = stopped.more;
+        let is_old = |one: &Project| {
+            let last = one.last_use_ms;
+            one.temporary && last.is_some_and(|last| last < now_ms - TEMPORARY_FOR_MS)
         };
-        if Instant::now() >= until {
-            return Ok(removed);
+        let mut all = list::read(home)?;
+        all.retain(|one| is_old(one) && one.active.is_none());
+        for (project, fault) in stopped.failed {
+            all.retain(|one| one.project != project);
+            self.failed.push(format!("{project}: {}", fault.cause));
         }
-        if removal.remove(&id)?.is_none() {
-            removed.push(one.project);
+        for one in all {
+            self.more |= Instant::now() >= until;
+            if self.more {
+                break;
+            }
+            let removed = one.id().map(|id| removal.remove(&id, Some(until)));
+            match removed.transpose() {
+                Ok(Some(Removed::Whole)) => self.removed.push(one.project),
+                Ok(Some(Removed::Begun)) => {
+                    self.removed.push(one.project);
+                    self.more = true;
+                }
+                Ok(Some(Removed::Not(_)) | None) => {}
+                Err(fault) => self
+                    .failed
+                    .push(format!("{}: {}", one.project, fault.cause)),
+            }
         }
+        Ok(())
     }
-    projects::note_look(&mut Store::open(home)?)?;
-    Ok(removed)
 }

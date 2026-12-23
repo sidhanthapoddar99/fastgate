@@ -221,7 +221,7 @@ fn supervise(
         &project,
         &inputs.loaded,
     ));
-    runview::started::Started::now("gate").keep(&home, &project, &worktree);
+    fastgate_store::logs::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));

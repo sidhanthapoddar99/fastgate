@@ -5,12 +5,13 @@ use fastgate_analytics::commands::{Command, Ended, record_ended};
 use fastgate_analytics::{Store, projects, timings};
 use fastgate_base::starter::Starter;
 use fastgate_diag::codes::cli as code;
+use fastgate_store::logs::started::Started;
 use fastgate_store::{Area, CacheShare, Home, PROJECT_ID_FILE, ProjectId};
 use fastgate_vulnerabilities::{Checked, Every, Policy};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HERE: &str = "here-4f2a9c01d7be";
 const THERE: &str = "there-0123456789ab";
@@ -164,18 +165,16 @@ impl Fixture {
     fn remove(&self, project: &str) -> fastgate_diag::Result<()> {
         let removal = Removal::start(&self.home)?;
         removal.begin(&id(project))?;
-        removal.take(&id(project))
+        assert!(removal.take(&id(project), None)?, "all of it");
+        Ok(())
     }
 
-    /// As the next removal does, with nothing alive.
-    fn finish(&self) -> Vec<(String, bool)> {
+    /// As the next removal does.
+    fn finish(&self) -> Vec<String> {
         let removal = Removal::start(&self.home).expect("the turn");
-        let stopped = self.home.projects_in(Area::Removed).expect("stopped");
-        let finished = removal.finish(&stopped, &Queue::idle()).expect("finished");
-        finished
-            .into_iter()
-            .map(|it| (it.project, it.ran_again))
-            .collect()
+        let stopped = removal.finish_stopped(None).expect("finished");
+        assert!(stopped.failed.is_empty() && !stopped.more, "{stopped:?}");
+        stopped.finished
     }
 }
 
@@ -222,7 +221,7 @@ fn every_folder_of_the_home_that_a_project_has_is_known() {
 
 #[cfg(unix)]
 #[test]
-fn a_removal_that_is_stopped_at_any_folder_is_finished_by_the_next_one() {
+fn a_removal_that_is_stopped_at_any_folder_is_finished_as_far_as_it_came() {
     use std::os::unix::fs::PermissionsExt;
     let mode = |path: &Path, bits| {
         fs::set_permissions(path, fs::Permissions::from_mode(bits)).expect("chmod");
@@ -243,15 +242,19 @@ fn a_removal_that_is_stopped_at_any_folder_is_finished_by_the_next_one() {
         assert!(!f.rows(HERE).is_empty(), "the rows go after the folders");
         assert_eq!(f.all(THERE), other);
 
-        assert_eq!(f.finish(), [(HERE.to_owned(), false)], "{}", area.name());
+        assert_eq!(f.finish(), [HERE], "{}", area.name());
+        let left = (f.rows(HERE).len(), f.checks(HERE));
+        assert_eq!(left, (0, 0), "{}", area.name());
+        assert_eq!(removal::began(&f.home, &id(HERE)), None);
+        assert!(folder.exists(), "what was not moved waits for the next one");
+        f.remove(HERE).expect("the rest");
         assert_eq!(f.all(HERE), nothing(), "{}", area.name());
         assert_eq!(f.all(THERE), other);
-        assert_eq!(removal::began(&f.home, &id(HERE)), None);
     }
 }
 
 #[test]
-fn a_project_that_ran_again_keeps_what_it_has_since() {
+fn a_stopped_removal_leaves_what_came_after_it_began() {
     let f = Fixture::new();
     let removal = Removal::start(&f.home).expect("the turn");
     removal.begin(&id(HERE)).expect("begun");
@@ -260,15 +263,30 @@ fn a_project_that_ran_again_keeps_what_it_has_since() {
     drop(removal);
     let later = removal::began(&f.home, &id(HERE)).expect("begun") + 60_000;
     f.ran(HERE, later);
-    let before = f.rows(HERE);
-    assert_eq!(f.finish(), [(HERE.to_owned(), true)]);
+    assert_eq!(f.rows(HERE)["command_run"], 2);
+    assert_eq!(f.finish(), [HERE]);
     assert!(!moved.exists(), "what was moved is deleted");
-    assert_eq!(f.rows(HERE), before);
+    assert_eq!(f.rows(HERE)["command_run"], 1, "the later run is left");
     assert!(holds::folder(&f.home, Area::Cache, &id(HERE)).exists());
+}
 
-    // Asked for by name it goes whole, with its new runs.
-    f.remove(HERE).expect("removed");
+/// The daily removal has only so long.
+#[test]
+fn a_removal_whose_time_is_up_is_finished_by_the_next_one() {
+    let f = Fixture::new();
+    let other = f.all(THERE);
+    let removal = Removal::start(&f.home).expect("the turn");
+    removal.begin(&id(HERE)).expect("begun");
+    let ended = removal.take(&id(HERE), Some(Instant::now()));
+    assert!(!ended.expect("stopped"));
+    let again = removal.finish_stopped(Some(Instant::now()));
+    let again = again.expect("stopped again");
+    assert!(again.more && again.finished.is_empty(), "{again:?}");
+    assert!(removal::began(&f.home, &id(HERE)).is_some());
+    drop(removal);
+    assert_eq!(f.finish(), [HERE]);
     assert_eq!(f.all(HERE), nothing());
+    assert_eq!(f.all(THERE), other);
 }
 
 #[test]
@@ -277,8 +295,7 @@ fn what_a_stopped_removal_left_without_a_name_is_deleted() {
     let removed = f.home.path(Area::Removed);
     f.remove(HERE).expect("removed");
     fs::create_dir_all(removed.join("half/cache-0")).expect("mkdir");
-    let removal = Removal::start(&f.home).expect("the turn");
-    assert_eq!(removal.finish_stopped().expect("finished"), []);
+    assert_eq!(f.finish(), [""; 0]);
     assert!(!removed.join("half").exists());
 }
 
@@ -318,15 +335,15 @@ fn the_size_is_what_its_folders_take() {
 }
 
 #[test]
-fn a_command_that_writes_its_log_keeps_the_project() {
+fn a_run_that_left_its_start_keeps_the_project_until_it_ends() {
     let f = Fixture::new();
-    let logs = holds::folder(&f.home, Area::Logs, &id(HERE));
     assert_eq!(Queue::idle().uses(&f.home, &id(HERE)), None);
-    let writes = fastgate_store::logs::Activity::start(&logs).expect("a writer");
+    let (worktree, start) = (f.dir.path().join(HERE), Started::now("run"));
+    start.keep(&f.home, &id(HERE), &worktree);
     let why = Queue::idle().uses(&f.home, &id(HERE)).expect("in use");
-    assert!(why.contains("writes its log"), "{why}");
+    assert!(why.contains("is alive"), "{why}");
     assert_eq!(Queue::idle().uses(&f.home, &id(THERE)), None);
-    drop(writes);
+    start.ended(1, 0, None).keep(&f.home, &id(HERE), &worktree);
     assert_eq!(Queue::idle().uses(&f.home, &id(HERE)), None);
 }
 

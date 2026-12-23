@@ -165,7 +165,7 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
     assert_eq!(
         s.app().scope.look.days,
         Days::Month,
-        "Analytics shows the same days"
+        "Activity shows the same days"
     );
     let kept = chip(&mut s, filter, "92 days");
     s.mouse(CLICK, kept);
@@ -178,7 +178,7 @@ fn a_click_on_a_days_chip_sets_the_days_on_every_page() {
 }
 
 #[test]
-fn analytics_tabs_turn_by_click_and_by_tab() {
+fn activity_tabs_turn_by_click_and_by_tab() {
     use crate::model::look::Tab;
     let mut s = Stage::new(story());
     s.press("6");
@@ -229,7 +229,7 @@ const FILTERED: [(&str, Page); 8] = [
     ("Errors", Page::Errors),
     ("Speed", Page::Speed),
     ("Disk", Page::Disk),
-    ("Analytics", Page::Analytics),
+    ("Activity", Page::Activity),
     ("Improve", Page::Improve),
     ("Vulnerable", Page::Vulnerabilities),
 ];

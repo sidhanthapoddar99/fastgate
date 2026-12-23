@@ -123,7 +123,7 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
     match app.page {
         // The tabs are the title, and the menu says the page's name.
-        Page::Analytics => left = Line::from(tabs(app)),
+        Page::Activity => left = Line::from(tabs(app)),
         _ => left.push_span(t.span(Role::Dim, format!("   {}", app.page.question()))),
     }
     let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
@@ -137,7 +137,7 @@ pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     );
 }
 
-/// The tabs of Analytics as chips, where a click picks one.
+/// The tabs of Activity as chips, where a click picks one.
 fn tabs(app: &App) -> Vec<Span<'static>> {
     filter::tab_pieces(app)
         .into_iter()
@@ -172,8 +172,8 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     }
     let said = match (app.page, stale(cx)) {
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
-        (Page::Now | Page::Analytics | Page::Vulnerabilities, _) => None,
-        (Page::RemoteCi | Page::SlopGuard, _) => Some(t.span(Role::Dim, "coming soon")),
+        (Page::Now | Page::Activity | Page::Vulnerabilities, _) => None,
+        (page, _) if page.is_soon() => Some(t.span(Role::Dim, "coming soon")),
         (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
         _ => since(cx, cx.scope.range).map(|s| t.span(Role::Dim, s)),
     };

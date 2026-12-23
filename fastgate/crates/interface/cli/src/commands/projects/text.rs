@@ -111,19 +111,10 @@ fn folder(one: &Project) -> String {
 pub(super) fn removal(done: &Done) -> String {
     let mut out = String::new();
     for earlier in &done.finished {
-        let _ = match earlier.ran_again {
-            false => writeln!(
-                out,
-                "Finished the removal of {} that was stopped.",
-                earlier.project
-            ),
-            true => writeln!(
-                out,
-                "Deleted what a stopped removal of {} had left; it ran again since, so the rest \
-                 stays.",
-                earlier.project
-            ),
-        };
+        let _ = writeln!(
+            out,
+            "Finished the removal of {earlier} that was stopped. What came after it began stays."
+        );
     }
     let went = done.remove.iter().filter(|row| row.removed == done.applied);
     let rows: u64 = went.clone().map(|row| row.rows).sum();

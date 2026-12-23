@@ -92,12 +92,12 @@ pub fn checkouts(home: &Home) -> Result<Vec<(String, String, u64)>, String> {
     }
 }
 
-/// Drops the last check of every checkout of `project`. What was read from a lockfile stays, by the
+/// Drops the last check of every checkout of `project` that was made up to `until_ms`. What was read from a lockfile stays, by the
 /// key of its content, because another project can have the same one.
-pub fn forget(home: &Home, project: &str) -> Result<(), String> {
+pub fn forget(home: &Home, project: &str, until_ms: i64) -> Result<(), String> {
     match Table::size(home) {
         0 => Ok(()),
-        _ => Table::open(home)?.forget_project(project),
+        _ => Table::open(home)?.forget_project(project, until_ms),
     }
 }
 

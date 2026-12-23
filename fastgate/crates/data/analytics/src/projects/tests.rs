@@ -3,11 +3,22 @@ use crate::Store;
 use crate::store::MIGRATIONS;
 use rusqlite::types::Value;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const ROWS: i64 = 40;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// The rows of `here` that a removal of it finds, by the number of the first one.
+const OLD: i64 = 1000;
+/// Those that came after it began.
+const NEW: i64 = 3000;
 
 /// A store where every table has rows of two projects, whatever columns a later step gives it.
 fn two_projects(dir: &Path) -> Store {
+    made_up(dir, &[(OLD, "here"), (2000, "there")])
+}
+
+/// A store where every table has rows of these projects from these numbers on.
+fn made_up(dir: &Path, projects: &[(i64, &str)]) -> Store {
     let mut store = Store::open_at(&file(dir), MIGRATIONS).expect("open");
     let conn = store.connection_mut();
     // The rows are made up, so they follow the keys between the tables but not the checks.
@@ -15,10 +26,10 @@ fn two_projects(dir: &Path) -> Store {
         .expect("no checks");
     conn.pragma_update(None, "foreign_keys", false)
         .expect("in any order");
-    for (number, project) in [(1, "here"), (2, "there")] {
+    for (first, project) in projects {
         for (table, _) in TABLES {
             for row in 0..ROWS {
-                fill(conn, table, project, number * 1000 + row).expect(table);
+                fill(conn, table, project, first + row).expect(table);
             }
         }
     }
@@ -37,6 +48,7 @@ fn file(dir: &Path) -> PathBuf {
 }
 
 /// One row of `table`, whose every cell comes from `number`, and `project` where a column says so.
+/// It is of so many days after 1970.
 fn fill(conn: &Connection, table: &str, project: &str, number: i64) -> rusqlite::Result<()> {
     let mut columns = conn.prepare("SELECT name, type FROM pragma_table_info(?1)")?;
     let columns: Vec<(String, String)> = columns
@@ -44,6 +56,8 @@ fn fill(conn: &Connection, table: &str, project: &str, number: i64) -> rusqlite:
         .collect::<rusqlite::Result<_>>()?;
     let cells = columns.iter().map(|(name, kind)| match kind.as_str() {
         _ if name == "project" => Value::Text(project.to_owned()),
+        _ if name == "day" => Value::Text(day(conn, number)),
+        _ if name.ends_with("_ms") => Value::Integer(number * DAY_MS),
         "TEXT" => Value::Text(format!("text {number}")),
         "BLOB" => Value::Blob(number.to_be_bytes().to_vec()),
         "REAL" => Value::Real(1.5),
@@ -54,6 +68,12 @@ fn fill(conn: &Connection, table: &str, project: &str, number: i64) -> rusqlite:
     let sql = format!("INSERT OR IGNORE INTO {table} VALUES ({marks})");
     conn.execute(&sql, rusqlite::params_from_iter(cells))
         .map(drop)
+}
+
+fn day(conn: &Connection, number: i64) -> String {
+    let sql = "SELECT date(?1 / 1000, 'unixepoch', 'localtime')";
+    conn.query_row(sql, [number * DAY_MS], |row| row.get(0))
+        .expect("a day")
 }
 
 /// Every row of every table. Each made-up one is told by the numbers in it, so what a removal should
@@ -75,14 +95,23 @@ fn all(dir: &Path) -> BTreeMap<&'static str, Vec<String>> {
     found
 }
 
-/// What a removal of `here` should leave: the rows of `there`, and every row of a shared table.
-fn all_but_here(dir: &Path) -> BTreeMap<&'static str, Vec<String>> {
+/// What a removal of `here` should leave: every row but its old ones, and every row of a shared
+/// table and of the tables in `whole`.
+fn all_but_old(dir: &Path, whole: &[&str]) -> BTreeMap<&'static str, Vec<String>> {
     let mut found = all(dir);
     for (table, belongs) in TABLES {
         let rows = found.get_mut(table).expect(table);
-        if !matches!(belongs, Belongs::Shared(_)) {
-            rows.retain(|row| !(1000..1000 + ROWS).any(|n| row.contains(&n.to_string())));
-            assert_eq!(i64::try_from(rows.len()), Ok(ROWS), "{table}");
+        if !matches!(belongs, Belongs::Shared(_)) && !whole.contains(&table) {
+            let before = rows.len();
+            let is_old = |row: &String| {
+                let cells = row.replace(|c: char| !c.is_ascii_digit(), " ");
+                let mut numbers = cells.split(' ').filter_map(|n| n.parse().ok());
+                let old = OLD..OLD + ROWS;
+                numbers.any(|n: i64| old.contains(&n) || old.contains(&(n / DAY_MS)))
+                    || (0..ROWS).any(|n| row.contains(&format!("{:?}", (OLD + n).to_be_bytes())))
+            };
+            rows.retain(|row| !is_old(row));
+            assert_eq!(i64::try_from(before - rows.len()), Ok(ROWS), "{table}");
         }
     }
     found
@@ -113,7 +142,7 @@ fn the_list_knows_every_table_of_the_store_and_each_column_that_names_a_project(
                 !has(table, named) && !has(table, of_another) && !why.is_empty(),
                 "{table} holds rows of one project"
             ),
-            Belongs::Named => assert!(has(table, named), "{table} has no column `project`"),
+            Belongs::Named(_) => assert!(has(table, named), "{table} has no column `project`"),
             Belongs::Under { .. } => assert!(has(table, of_another), "{table} is under no other"),
         }
     }
@@ -130,12 +159,65 @@ fn a_removal_takes_every_row_of_its_project_and_none_of_another() {
         .count();
     let before = rows(&reader, "here").expect("rows");
     assert_eq!(before.len(), of_a_project, "{before:?}");
-    let expected = all_but_here(dir.path());
+    let expected = all_but_old(dir.path(), &[]);
 
-    take(&mut store, "here").expect("removal");
+    take(&mut store, "here", i64::MAX, None).expect("removal");
 
     assert_eq!(rows(&reader, "here").expect("rows"), BTreeMap::new());
     assert_eq!(all(dir.path()), expected);
+}
+
+/// What says no time of its own stays whole once a newer command was kept.
+#[test]
+fn a_removal_takes_only_what_was_there_when_it_began() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = made_up(dir.path(), &[(OLD, "here"), (2000, "there"), (NEW, "here")]);
+    let expected = all_but_old(
+        dir.path(),
+        &["session_project", "native_timing", "cache_hit"],
+    );
+    let began = 2500 * DAY_MS;
+    assert!(take(&mut store, "here", began, None).expect("removal"));
+    assert_eq!(all(dir.path()), expected);
+}
+
+#[test]
+fn a_day_with_a_newer_run_keeps_its_sums() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = two_projects(dir.path());
+    // It went on when the removal began, on the day of an old one.
+    let went_on = format!(
+        "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate, exit,
+           whole_ns) VALUES ('new', 'here', {OLD} * {DAY_MS}, 'run', '/a', '0', 0, 9000000)"
+    );
+    store.connection_mut().execute_batch(&went_on).expect("row");
+    let began = OLD * DAY_MS + 8;
+    take(&mut store, "here", began, None).expect("removal");
+    let count = |sql: &str| -> i64 {
+        let of = format!("SELECT count(*) FROM {sql}");
+        let reader = Reader::open(&file(dir.path()), MIGRATIONS).expect("reader");
+        let conn = reader.connection();
+        conn.query_row(&of, [], |row| row.get(0)).expect(sql)
+    };
+    let shared = day(store.connection_mut(), OLD);
+    for sums in ["day_total", "hour_sum", "target_day"] {
+        let of_the_day = format!("{sums} WHERE project = 'here' AND day = '{shared}'");
+        assert_eq!(count(&of_the_day), 1, "{sums}");
+        // The other old rows are of days after the removal began.
+        assert_eq!(count(&format!("{sums} WHERE project = 'here'")), ROWS);
+    }
+    assert_eq!(count("command_run WHERE id = 'new'"), 1);
+    assert_eq!(count("command_unsummed WHERE id = 'new'"), 1);
+}
+
+#[test]
+fn a_removal_without_time_left_takes_nothing_more() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = two_projects(dir.path());
+    let before = all(dir.path());
+    let ended = take(&mut store, "here", i64::MAX, Some(Instant::now()));
+    assert!(!ended.expect("stopped"));
+    assert_eq!(all(dir.path()), before);
 }
 
 #[test]
@@ -148,20 +230,20 @@ fn a_removal_that_was_stopped_at_any_table_is_finished_by_the_next_one() {
         }
         let dir = tempfile::tempdir().expect("temp");
         let mut store = two_projects(dir.path());
-        let expected = all_but_here(dir.path());
+        let expected = all_but_old(dir.path(), &[]);
         let stop = format!(
             "CREATE TRIGGER stop BEFORE DELETE ON {table}
                WHEN (SELECT count(*) FROM {table}) < {ROWS} * 2 - 20
              BEGIN SELECT RAISE(ABORT, 'stopped'); END"
         );
         store.connection_mut().execute_batch(&stop).expect("stop");
-        take(&mut store, "here").expect_err(table);
+        take(&mut store, "here", i64::MAX, None).expect_err(table);
         assert_ne!(all(dir.path()), expected, "{table} was not stopped");
         store
             .connection_mut()
             .execute_batch("DROP TRIGGER stop")
             .expect("go on");
-        take(&mut store, "here").expect(table);
+        take(&mut store, "here", i64::MAX, None).expect(table);
         assert_eq!(all(dir.path()), expected, "stopped at {table}");
     }
 }
@@ -173,7 +255,7 @@ fn a_store_with_a_table_of_a_newer_fastgate_is_left_alone() {
     let before = all(dir.path());
     let newer = "CREATE TABLE of_tomorrow (project TEXT)";
     store.connection_mut().execute_batch(newer).expect("table");
-    let refused = take(&mut store, "here").expect_err("refused");
+    let refused = take(&mut store, "here", i64::MAX, None).expect_err("refused");
     assert_eq!(refused.code.id, code::NEWER_STORE.id);
     assert!(refused.cause.contains("of_tomorrow"), "{}", refused.cause);
     assert_eq!(all(dir.path()), before);

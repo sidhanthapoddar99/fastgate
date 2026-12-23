@@ -57,19 +57,8 @@
         },
         "finished": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["project", "ran_again"],
-            "additionalProperties": false,
-            "properties": {
-              "project": { "type": "string" },
-              "ran_again": {
-                "type": "boolean",
-                "description": "It ran again after that removal began, so only what had been moved away was deleted."
-              }
-            }
-          },
-          "description": "Earlier removals that were stopped before their end, and that this command finished."
+          "items": { "type": "string" },
+          "description": "The projects of earlier removals that were stopped before their end, and that this command finished. What a project got after its removal began stays."
         }
       }
     }

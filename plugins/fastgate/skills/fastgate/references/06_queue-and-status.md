@@ -131,4 +131,4 @@ When systemd gives no answer for a run, the run keeps its share until fastgate h
 
 `fastgate status --machine --disk` also measures each worktree's build folders. A part that could not be read says `unknown` and why, never 0.
 
-`fastgate status --machine --json --activity <days>` (1, 7, 30 or 92) also adds up the kept commands of those days and as many before: runs, tests, time, processor and memory by hour, day, who started them and project, the numbers of the live view's Analytics page. Ask for it only when you need it, because on a busy store it is megabytes.
+`fastgate status --machine --json --activity <days>` (1, 7, 30 or 92) also adds up the kept commands of those days and as many before: runs, tests, time, processor and memory by hour, day, who started them and project, the numbers of the live view's Activity page (called Analytics before 0.7.1). Ask for it only when you need it, because on a busy store it is megabytes.

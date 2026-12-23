@@ -1,8 +1,9 @@
 //! Whether a project is in use now, so nothing of it may go.
 
+use crate::holds;
 use fastgate_diag::Result;
 use fastgate_queue::store::Scan;
-use fastgate_store::{Area, Home, ProjectId, logs};
+use fastgate_store::{Area, Home, ProjectId, logs::started};
 use std::path::Path;
 
 /// The machine's queue as it is now.
@@ -44,10 +45,10 @@ impl Queue {
                 false => format!("its run of {target} is alive"),
             });
         }
-        let area = home.path(Area::Logs).join(project.folder_name());
-        match logs::in_use(&area) {
+        // A run asks the queue only once it knows what to start, and says before that it began.
+        match started::any_runs(&holds::folder(home, Area::Logs, project)) {
             Ok(false) => None,
-            Ok(true) => Some("a command of it writes its log".to_owned()),
+            Ok(true) => Some("a run of it is alive".to_owned()),
             Err(e) => Some(format!("its logs can not be looked at: {e}")),
         }
     }

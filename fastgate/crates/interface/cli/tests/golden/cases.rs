@@ -247,7 +247,7 @@ fn explain() {
     check("explain", &r);
 }
 
-/// The sums behind the view's Analytics page come only with `--activity`, and hold the days asked
+/// The sums behind the view's Activity page come only with `--activity`, and hold the days asked
 /// and as many before them.
 #[test]
 fn machine_activity() {

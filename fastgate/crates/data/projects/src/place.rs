@@ -33,7 +33,8 @@ impl Places {
             }
         }
         // The ID of a repository is made of its folder's path. So where no checkout lies in that
-        // folder, the repository is somewhere else, such as that of a worktree in `/tmp`.
+        // folder, the repository is somewhere else, such as that of a worktree in `/tmp`. An ID from a
+        // config says nothing of a place, so there the kept runs alone tell every checkout.
         if project.is_derived() {
             let repository = found.folders.iter().find_map(|it| repository(it, project));
             found.unknown |= repository.is_none();
@@ -101,16 +102,15 @@ impl Temporary {
         const FIXED: &[&str] = &["/tmp", "/var/tmp", "/var/folders"];
         #[cfg(all(unix, not(target_os = "macos")))]
         const FIXED: &[&str] = &["/tmp", "/var/tmp", "/dev/shm"];
-        #[cfg(not(unix))]
-        const FIXED: &[&str] = &[];
+        // Not the one that a variable of this shell names, because it can be any folder.
+        #[cfg(unix)]
         let folders = FIXED.iter().map(PathBuf::from);
-        Self::these(
-            folders.chain([std::env::temp_dir()]),
-            fastgate_store::user_home().as_deref(),
-        )
+        #[cfg(not(unix))]
+        let folders = std::iter::once(std::env::temp_dir());
+        Self::these(folders, fastgate_store::user_home().as_deref())
     }
 
-    /// These folders, but for one that holds the account's own home, as `TMPDIR=/` would.
+    /// These folders, but for one that holds the account's own home.
     pub(crate) fn these(folders: impl Iterator<Item = PathBuf>, user_home: Option<&Path>) -> Self {
         let mut all = BTreeSet::new();
         for folder in folders.filter(|folder| folder.is_absolute()) {
@@ -123,9 +123,17 @@ impl Temporary {
         Self(all)
     }
 
-    /// Whether `folder` lies in one of them. One of them is itself no project.
+    /// Whether `folder` lies in one of them, and where a link leads that is still there does too. One
+    /// of them is itself no project.
     fn holds(&self, folder: &Path) -> bool {
-        let below = |it: &PathBuf| folder != it && folder.starts_with(it);
-        self.0.iter().any(below)
+        let below = |folder: &Path| {
+            let mut all = self.0.iter();
+            all.any(|it| folder != it && folder.starts_with(it))
+        };
+        below(folder)
+            && match fastgate_base::path::canonical(folder) {
+                Ok(real) => below(&real),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            }
     }
 }

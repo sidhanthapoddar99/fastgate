@@ -23,6 +23,8 @@ pub(crate) const fn holds(area: Area) -> Holds {
         Area::Store | Area::Vulnerabilities => Holds::Rows,
         Area::Config => Holds::Shared("the settings of this machine"),
         Area::Tui => Holds::Shared("the live view's own settings"),
+        // It can name a project. The view writes it again, and drops a project that is gone.
+        Area::LastPage => Holds::Shared("where the live view was left"),
         Area::Update => Holds::Shared("the last look for a release"),
         Area::Tools => Holds::Shared("tools by their version, for every project"),
         Area::Db => Holds::Shared("test databases by their server, which `fastgate db gc` ends"),

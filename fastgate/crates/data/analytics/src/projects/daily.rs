@@ -15,8 +15,11 @@ pub fn looked_today(reader: &Reader) -> fastgate_diag::Result<bool> {
     read.map_err(|e| unread(&e))
 }
 
-/// Notes that every one of them was dealt with today.
-pub fn note_look(store: &mut Store) -> fastgate_diag::Result<()> {
-    let sql = format!("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, {TODAY})");
-    store.batch(|tx| tx.execute(&sql, [KEY]).map(drop))
+/// Notes that they are looked for today. `false` when another command did since.
+pub fn note_look(store: &mut Store) -> fastgate_diag::Result<bool> {
+    let sql = format!(
+        "INSERT INTO meta (key, value) VALUES (?1, {TODAY})
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value <> excluded.value"
+    );
+    store.batch(|tx| Ok(tx.execute(&sql, [KEY])? == 1))
 }

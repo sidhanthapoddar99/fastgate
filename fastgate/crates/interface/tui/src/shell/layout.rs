@@ -43,7 +43,7 @@ pub(crate) struct Frame {
     /// The warning of a late document, in the empty row between the title and the filter line.
     pub(crate) late: Rect,
     pub(crate) menu: Rect,
-    /// The page's name and its question, or Analytics' tabs. One empty row stands under it on
+    /// The page's name and its question, or Activity's tabs. One empty row stands under it on
     /// every page, so the title reads apart from what follows.
     pub(crate) title: Rect,
     /// The days and the project the page follows, as chips.
@@ -171,7 +171,7 @@ pub(crate) struct Body {
     pub(crate) detail: Rect,
     /// The box under the detail: Now's charts.
     pub(crate) below: Rect,
-    /// The box across the page over the list: Analytics' graphs.
+    /// The box across the page over the list: Activity's graphs.
     pub(crate) graph: Rect,
     /// On a page that scrolls as a whole, which part of it is in view. The areas above are then
     /// places on the sheet, not on the screen.
@@ -494,11 +494,12 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
         Page::Errors => (5, 13),
         Page::Speed => (5, 13),
         Page::Disk => (4, 16),
-        Page::Analytics => (3, 12),
+        Page::Activity => (3, 12),
         Page::Improve => (4, 15),
         Page::Vulnerabilities => (5, 13),
         Page::Global | Page::Project | Page::Local | Page::InForce => (2, 4),
-        Page::RemoteCi | Page::SlopGuard | Page::Integrations | Page::Export => (2, 4),
+        Page::RemoteCi | Page::Analytics | Page::SlopGuard | Page::CodeQuality => (2, 4),
+        Page::Integrations | Page::Export => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10
 }

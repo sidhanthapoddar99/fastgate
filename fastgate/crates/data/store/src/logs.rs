@@ -1,6 +1,7 @@
 //! The managed log area and the retention lock shared by its writers.
 
 mod stamp;
+pub mod started;
 
 pub use stamp::{wrote, wrote_folder};
 
@@ -15,7 +16,6 @@ use std::{
 };
 
 const LOCK: &str = ".retention-lock";
-const NOT_A_LOCK: &str = "log retention lock is not a plain file";
 /// How long fastgate keeps what no run touched, such as a log or a build lane.
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_RETAINED: u64 = 256 * 1024 * 1024;
@@ -122,7 +122,8 @@ pub struct Activity {
 impl Activity {
     pub fn start(root: &Path) -> io::Result<Self> {
         private_dir(root)?;
-        let lock = flock::open_private_lock(&root.join(LOCK), NOT_A_LOCK)?;
+        let lock =
+            flock::open_private_lock(&root.join(LOCK), "log retention lock is not a plain file")?;
         lock.lock_shared()?;
         Ok(Self {
             root: root.to_owned(),
@@ -144,20 +145,6 @@ impl Drop for Activity {
                 let _ = stamp::restart(&self.root, now);
             }
         }
-    }
-}
-
-/// Whether a command writes to the log area at `root` now. One that nobody used has no writer.
-pub fn in_use(root: &Path) -> io::Result<bool> {
-    let path = root.join(LOCK);
-    if !path.try_exists()? {
-        return Ok(false);
-    }
-    let lock = flock::open_private_lock(&path, NOT_A_LOCK)?;
-    match flock::FileLock::try_exclusive(lock) {
-        Ok(_) => Ok(false),
-        Err(fs::TryLockError::WouldBlock) => Ok(true),
-        Err(fs::TryLockError::Error(error)) => Err(error),
     }
 }
 

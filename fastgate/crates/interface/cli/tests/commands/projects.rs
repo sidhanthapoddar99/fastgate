@@ -4,38 +4,37 @@
 use super::analyze::run;
 use crate::common::{Sample, code, conforms, stderr, stdout, write_project};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::process::Stdio;
+
+mod careful;
 
 const DAY: i64 = 24 * 60;
 const CONFIG: &str =
     "[project]\nid = \"ours\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
-/// A sample whose folder for temporary files is one of its own, so the account's home, which a test
-/// has in the system's one, does not take it out.
+/// A home with two temporary projects, one of them old, and an old one elsewhere.
 struct Machine {
     sample: Sample,
-    temporary: String,
 }
 
 impl Machine {
-    /// Two temporary projects, one of them old, and an old one elsewhere.
     fn new() -> Self {
         let sample = Sample::new();
         configure(&sample, CONFIG);
-        let temporary = sample.dir.path().join("tmp");
-        std::fs::create_dir(&temporary).expect("mkdir");
-        let temporary = temporary.display().to_string();
-        let checkout = |name: &str| format!("{temporary}/{name}");
         sample.keep(&[
-            run("trial-old", &checkout("old"), "aaaa00000001", 8 * DAY),
-            run("trial-new", &checkout("new"), "bbbb00000002", 6 * DAY),
+            run("trial-old", "/tmp/made-up/old", "aaaa00000001", 8 * DAY),
+            run("trial-new", "/tmp/made-up/new", "bbbb00000002", 6 * DAY),
             run("shop", "/code/shop", "cccc00000003", 40 * DAY),
         ]);
-        Self { sample, temporary }
+        Self { sample }
     }
 
+    /// The account's home is not in the system's folder for temporary files, as a test's own is,
+    /// because that folder would then hold no temporary project.
     fn ask(&self, words: &[&str]) -> std::process::Output {
-        self.sample.run_env(words, &[("TMPDIR", &self.temporary)])
+        let home = env!("CARGO_TARGET_TMPDIR");
+        self.sample.run_env(words, &[("HOME", home)])
     }
 
     fn json(&self, words: &[&str]) -> Value {
@@ -49,6 +48,22 @@ impl Machine {
 
     fn listed(&self) -> Value {
         names(&self.json(&["projects"]), "projects")
+    }
+
+    /// The folder in this entry of the home that belongs to `project`.
+    fn folder(&self, entry: &str, project: &str) -> PathBuf {
+        let id = fastgate_store::ProjectId::explicit(project).expect("id");
+        let home = self.sample.home.path().join("fastgate");
+        home.join(entry).join(id.folder_name())
+    }
+
+    /// A folder of `project` with a file in it, as a writer leaves it.
+    fn claimed(&self, entry: &str, project: &str) -> PathBuf {
+        let folder = self.folder(entry, project);
+        std::fs::create_dir_all(&folder).expect("mkdir");
+        std::fs::write(folder.join(".project-id"), format!("{project}\n")).expect("claim");
+        std::fs::write(folder.join("file"), "x").expect("file");
+        folder
     }
 }
 
@@ -171,9 +186,8 @@ fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run
     assert_eq!(m.listed(), json!(["ours", "trial-new", "shop"]));
 
     // The next one of the day does not look again.
-    let old = format!("{}/again", m.temporary);
-    m.sample
-        .keep(&[run("trial-again", &old, "dddd00000004", 9 * DAY)]);
+    let again = run("trial-again", "/tmp/made-up/again", "dddd00000004", 9 * DAY);
+    m.sample.keep(&[again]);
     assert_eq!(code(&m.ask(&["run", "t"])), 0);
     let left = m.listed();
     assert_eq!(left, json!(["ours", "trial-new", "trial-again", "shop"]));

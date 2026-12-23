@@ -83,13 +83,28 @@ impl AfterAnswer {
 
 fn temporary_projects(home: &Home, quiet: bool) {
     let now = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(0);
-    let removed = fastgate_projects::sweep(home, now, Instant::now() + AFTER_AN_ANSWER);
-    let removed = removed.unwrap_or_default();
-    if !quiet && !removed.is_empty() {
+    let swept = fastgate_projects::sweep(home, now, Instant::now() + AFTER_AN_ANSWER);
+    if quiet {
+        return;
+    }
+    let mut err = io::stderr().lock();
+    if !swept.removed.is_empty() {
+        let rest = match swept.more {
+            true => ". The first run of another day goes on",
+            false => "",
+        };
         let _ = writeln!(
-            io::stderr().lock(),
-            "fastgate: removed what was kept of temporary projects that last ran over a week ago: {}",
-            removed.join(", ")
+            err,
+            "fastgate: removed what was kept of temporary projects that last ran over a week ago: {}{rest}",
+            swept.removed.join(", ")
+        );
+    }
+    if !swept.failed.is_empty() {
+        let _ = writeln!(
+            err,
+            "fastgate: could not remove what was kept of old temporary projects, and the first run \
+             of another day tries again: {}",
+            swept.failed.join("; ")
         );
     }
 }

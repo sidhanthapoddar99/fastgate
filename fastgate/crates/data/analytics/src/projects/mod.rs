@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Belongs {
     /// Their column `project` names it.
-    Named,
+    Named(Age),
     /// Their `column` names a row of the table `of` by its `key`, and that row belongs to one.
     Under {
         column: &'static str,
@@ -30,6 +30,26 @@ pub enum Belongs {
     Shared(&'static str),
 }
 
+/// What tells whether a row was there at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// The moment it stands for, in milliseconds: when a run ended, or was seen last.
+    At(&'static str),
+    /// Its `day`, whose runs it adds up. One that also has a newer run is not older than that run.
+    Day,
+    /// Nothing. It counts as newer once a newer command of the project was kept.
+    Untold,
+    /// The names of the cases of a target, which are as new as the newest run that uses them.
+    Names,
+}
+
+/// When a kept command ended.
+const COMMAND_ENDED: &str = "started_ms + whole_ns / 1000000";
+/// When a run ended that has a row for each of its targets.
+const RUN_ENDED: &str = "started_ms
+   + coalesce((SELECT max(t.wall_ns) FROM target_run t WHERE t.run_id = run.id), 0) / 1000000";
+const SUGGESTION_SEEN: &str = "max(first_ms, coalesce(last_seen_ms, 0), coalesce(set_ms, 0))";
+
 /// Every table, in the order in which a removal takes a project's rows out.
 ///
 /// The queue of the sums goes first, because each command that ends adds the queued ones to the
@@ -38,28 +58,28 @@ pub enum Belongs {
 /// would hold the store for long.
 pub const TABLES: [(&str, Belongs); 31] = [
     ("command_unsummed", under("id", "command_run", "id")),
-    ("hour_sum", Belongs::Named),
-    ("day_command", Belongs::Named),
-    ("day_whole_spread", Belongs::Named),
-    ("target_day", Belongs::Named),
-    ("target_full_spread", Belongs::Named),
-    ("day_total", Belongs::Named),
-    ("session_project", Belongs::Named),
-    ("suggestion", Belongs::Named),
-    ("native_timing", Belongs::Named),
-    ("cache_hit", Belongs::Named),
-    ("run", Belongs::Named),
+    ("hour_sum", Belongs::Named(Age::Day)),
+    ("day_command", Belongs::Named(Age::Day)),
+    ("day_whole_spread", Belongs::Named(Age::Day)),
+    ("target_day", Belongs::Named(Age::Day)),
+    ("target_full_spread", Belongs::Named(Age::Day)),
+    ("day_total", Belongs::Named(Age::Day)),
+    ("session_project", Belongs::Named(Age::Untold)),
+    ("suggestion", Belongs::Named(Age::At(SUGGESTION_SEEN))),
+    ("native_timing", Belongs::Named(Age::Untold)),
+    ("cache_hit", Belongs::Named(Age::Untold)),
+    ("run", Belongs::Named(Age::At(RUN_ENDED))),
     ("target_run", under("run_id", "run", "id")),
     ("case_run", under("run_id", "run", "id")),
     ("keyed_case_run", under("run_id", "run", "id")),
     ("case_set", under("run_id", "run", "id")),
     ("case_name", under("group_id", "case_group", "id")),
-    ("case_group", Belongs::Named),
-    ("command_run", Belongs::Named),
+    ("case_group", Belongs::Named(Age::Names)),
+    ("command_run", Belongs::Named(Age::At(COMMAND_ENDED))),
     ("command_target", under("command_id", "command_run", "id")),
     ("command_reused", under("command_id", "command_run", "id")),
     ("command_failure", under("command_id", "command_run", "id")),
-    ("failure_cause", Belongs::Named),
+    ("failure_cause", Belongs::Named(Age::At("last_ms"))),
     ("command_day", Belongs::Shared("the days that have runs")),
     ("disk_last", Belongs::Shared("a disk's own counter")),
     ("disk_day", Belongs::Shared("what a disk wrote in a day")),
@@ -87,14 +107,36 @@ const fn under(column: &'static str, of: &'static str, key: &'static str) -> Bel
 }
 
 impl Belongs {
-    /// The condition that finds the rows of project `?1`.
+    /// The condition that finds the rows of project `?1` that were there at `?2`.
     fn of_project(self) -> Option<String> {
         match self {
-            Self::Named => Some("project = ?1".to_owned()),
-            Self::Under { column, of, key } => Some(format!(
-                "{column} IN (SELECT {key} FROM {of} WHERE project = ?1)"
-            )),
+            Self::Named(age) => Some(format!("project = ?1 AND {}", age.at_most())),
+            Self::Under { column, of, key } => {
+                let (_, belongs) = TABLES.iter().find(|(table, _)| *table == of)?;
+                let theirs = belongs.of_project()?;
+                Some(format!(
+                    "{column} IN (SELECT {key} FROM {of} WHERE {theirs})"
+                ))
+            }
             Self::Shared(_) => None,
+        }
+    }
+}
+
+impl Age {
+    /// The condition that a row of project `?1` was there at `?2`.
+    fn at_most(self) -> String {
+        let newer = format!("FROM command_run WHERE project = ?1 AND {COMMAND_ENDED} > ?2");
+        match self {
+            Self::At(moment) => format!("{moment} <= ?2"),
+            Self::Day => format!(
+                "day NOT IN (SELECT date(({COMMAND_ENDED}) / 1000, 'unixepoch', 'localtime') {newer})"
+            ),
+            Self::Untold => format!("NOT EXISTS (SELECT 1 {newer})"),
+            Self::Names => format!(
+                "id NOT IN (SELECT group_id FROM case_set WHERE run_id IN
+                   (SELECT id FROM run WHERE project = ?1 AND {RUN_ENDED} > ?2))"
+            ),
         }
     }
 }
@@ -119,7 +161,7 @@ fn read(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Stored>> {
     let present = present(conn)?;
     let mut found: BTreeMap<String, Stored> = BTreeMap::new();
     for (table, belongs) in TABLES {
-        if belongs == Belongs::Named && present.contains(table) {
+        if matches!(belongs, Belongs::Named(_)) && present.contains(table) {
             let mut names = conn.prepare(&format!("SELECT DISTINCT project FROM {table}"))?;
             for name in names.query_map([], |row| row.get(0))? {
                 found.entry(name?).or_default();
@@ -167,7 +209,7 @@ pub fn rows(reader: &Reader, project: &str) -> fastgate_diag::Result<BTreeMap<&'
                 continue;
             };
             let sql = format!("SELECT count(*) FROM {table} WHERE {condition}");
-            let n: u64 = conn.query_row(&sql, params![project], |row| row.get(0))?;
+            let n: u64 = conn.query_row(&sql, params![project, i64::MAX], |row| row.get(0))?;
             if n > 0 {
                 counts.insert(table, n);
             }

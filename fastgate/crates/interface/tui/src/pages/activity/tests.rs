@@ -200,7 +200,7 @@ fn the_screens_are_as_committed() {
         }
     }
     shoot(
-        "activity over 30 days",
+        "calendar over 30 days",
         &story(),
         "6 v v v v t t",
         (120, 40),
@@ -214,5 +214,5 @@ fn the_screens_are_as_committed() {
         "6 v",
         (120, 40),
     );
-    crate::testing::committed("analytics", &screens);
+    crate::testing::committed("activity", &screens);
 }

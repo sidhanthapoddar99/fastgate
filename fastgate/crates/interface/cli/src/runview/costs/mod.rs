@@ -14,12 +14,12 @@ pub(crate) use asked::own_args;
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
-use super::{rows, started::Started};
+use super::rows;
 use fastgate_analytics::commands::{self, Command, Measured, Span, split};
 use fastgate_analytics::insights::Snapshot;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
-use fastgate_store::{Home, ProjectId};
+use fastgate_store::{Home, ProjectId, logs::started::Started};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

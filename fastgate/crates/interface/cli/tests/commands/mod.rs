@@ -10,6 +10,8 @@ mod export;
 mod gate_rungs;
 mod home;
 mod init;
+// Which folders are for temporary files is fixed on Unix alone, so the made-up ones are its own.
+#[cfg(unix)]
 mod projects;
 mod report;
 mod rust_native;

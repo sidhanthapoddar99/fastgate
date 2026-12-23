@@ -1,11 +1,12 @@
 //! Taking a project out of the store. A removal is many short writes with a pause after each, so
 //! a run that ends meanwhile keeps its own rows at once. Stopped between two writes, it leaves
-//! rows that the next removal of the project finds and takes.
+//! rows that the next removal of the project finds and takes. It takes the rows that were there when
+//! it began, so a run that ends later keeps its own, also when the removal is finished another day.
 
 use super::{Belongs, TABLES, unknown};
 use crate::Store;
 use fastgate_diag::{Diagnostic, codes::home as code};
-use rusqlite::{Transaction, params};
+use rusqlite::{ToSql, Transaction, params};
 use std::time::{Duration, Instant};
 
 /// How long one write may hold the store. The number of rows follows it up and down, because the
@@ -15,9 +16,15 @@ const ONE_WRITE: Duration = Duration::from_millis(10);
 const FIRST: u32 = 16;
 const MOST: u32 = 4096;
 
-/// Takes every row of `project` out of the store. The file keeps its size: the housekeeping of a
+/// Takes the rows of `project` out of the store that were there at `began_ms`, and says whether all
+/// of them are gone. It stops at `until`. The file keeps its size: the housekeeping of a
 /// later run gives the empty room back, because that holds the store longer than any write here.
-pub fn take(store: &mut Store, project: &str) -> fastgate_diag::Result<()> {
+pub fn take(
+    store: &mut Store,
+    project: &str,
+    began_ms: i64,
+    until: Option<Instant>,
+) -> fastgate_diag::Result<bool> {
     let (newer, keys) = store.batch(|tx| Ok((unknown(tx)?, keys(tx)?)))?;
     if !newer.is_empty() {
         let why = format!(
@@ -33,7 +40,10 @@ pub fn take(store: &mut Store, project: &str) -> fastgate_diag::Result<()> {
         };
         let mut most = FIRST;
         loop {
-            let (gone, held) = one_write(store, &sql, project, most)?;
+            if until.is_some_and(|until| Instant::now() >= until) {
+                return Ok(false);
+            }
+            let (gone, held) = one_write(store, &sql, params![project, began_ms, most])?;
             if gone == 0 {
                 break;
             }
@@ -43,20 +53,19 @@ pub fn take(store: &mut Store, project: &str) -> fastgate_diag::Result<()> {
             std::thread::sleep(held.clamp(Duration::from_millis(1), ONE_WRITE * 2));
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-/// Deletes at most `most` rows, and says how many went and how long the store was held for it.
+/// Deletes some rows, and says how many went and how long the store was held for it.
 fn one_write(
     store: &mut Store,
     sql: &str,
-    project: &str,
-    most: u32,
+    which: &[&dyn ToSql],
 ) -> fastgate_diag::Result<(usize, Duration)> {
     let mut held = Instant::now();
     let gone = store.batch(|tx| {
         held = Instant::now();
-        tx.prepare_cached(sql)?.execute(params![project, most])
+        tx.prepare_cached(sql)?.execute(which)
     })?;
     Ok((gone, held.elapsed()))
 }
@@ -72,11 +81,11 @@ fn next(most: u32, held: Duration) -> u32 {
     }
 }
 
-/// The statement that deletes at most `?2` rows of project `?1` from a table with this key.
+/// The statement that deletes at most `?3` rows of project `?1` from a table with this key.
 fn deletion(table: &str, belongs: Belongs, key: &str) -> Option<String> {
     let condition = belongs.of_project()?;
     Some(format!(
-        "DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM {table} WHERE {condition} LIMIT ?2)"
+        "DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM {table} WHERE {condition} LIMIT ?3)"
     ))
 }
 

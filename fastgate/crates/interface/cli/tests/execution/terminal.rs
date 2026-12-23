@@ -1,6 +1,8 @@
 //! The live view on a real terminal: however it ends, the terminal is given back, and it does
 //! not go on without one.
 
+mod last_page;
+
 use crate::common::Sample;
 use crate::common::terminal::pair;
 use rustix::fd::{AsFd, OwnedFd};
@@ -80,7 +82,7 @@ struct View {
     /// Keeps the output until it is told that the terminal closes.
     reader: Option<std::thread::JoinHandle<()>>,
     closes: Arc<AtomicBool>,
-    _sample: Sample,
+    _sample: Arc<Sample>,
 }
 
 impl Drop for View {
@@ -116,13 +118,20 @@ fn reader(
 impl View {
     /// Opens it at 120 by 40 and waits for the first page with numbers.
     fn open() -> Self {
-        let sample = Sample::without_home();
+        let view = Self::start(Arc::new(Sample::without_home()), &["tui"]);
+        view.wait_for("the first page", |v| first_page(&v.text()));
+        assert!(view.is_raw(), "keys reach the view one by one");
+        view
+    }
+
+    /// Starts it with these arguments and does not wait for anything it shows.
+    fn start(sample: Arc<Sample>, args: &[&str]) -> Self {
         let (master, slave) = pair(Some((40, 120)));
         let before = tcgetattr(&slave).expect("its modes");
         let own = |fd: &OwnedFd| fd.as_fd().try_clone_to_owned().expect("one more handle");
         let child = sample
             .command()
-            .arg("tui")
+            .args(args)
             .env("TERM", "xterm-256color")
             // As a shell starts a command typed at its prompt.
             .process_group(0)
@@ -135,7 +144,7 @@ impl View {
         rustix::io::ioctl_fionbio(&master, true).expect("reads that do not wait");
         let closes = Arc::new(AtomicBool::new(false));
         let reader = reader(own(&master), Arc::clone(&output), Arc::clone(&closes));
-        let view = Self {
+        Self {
             child,
             master: Some(master),
             slave,
@@ -144,10 +153,7 @@ impl View {
             reader: Some(reader),
             closes,
             _sample: sample,
-        };
-        view.wait_for("the first page", |v| first_page(&v.text()));
-        assert!(view.is_raw(), "keys reach the view one by one");
-        view
+        }
     }
 
     /// As when the window of a terminal program closes.

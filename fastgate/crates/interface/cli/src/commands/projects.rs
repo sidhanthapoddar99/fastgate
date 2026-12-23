@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_analytics::{Reader, timings};
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_projects::{Choice, Filter, Kept, Project, Removal, Unfinished};
+use fastgate_projects::{Choice, Filter, Kept, Project, Removal, Removed, Stopped};
 use fastgate_store::{Home, ProjectId};
 use serde::Serialize;
 
@@ -242,7 +242,7 @@ struct Done {
     remove: Vec<Row>,
     stay: Vec<Kept>,
     /// Earlier removals that were stopped, and are finished now.
-    finished: Vec<Unfinished>,
+    finished: Vec<String>,
     faults: Vec<Diagnostic>,
 }
 
@@ -251,18 +251,24 @@ impl Done {
     /// still go.
     fn apply(&mut self, home: &Home) -> Result<(), Failure> {
         let removal = Removal::start(home)?;
-        match removal.finish_stopped() {
-            Ok(finished) => self.finished = finished,
-            Err(fault) => self.faults.push(*fault),
-        }
-        for row in &mut self.remove {
+        let Stopped {
+            finished, failed, ..
+        } = removal.finish_stopped(None).unwrap_or_else(|e| {
+            self.faults.push(*e);
+            Stopped::default()
+        });
+        self.finished = finished;
+        let is_left = |row: &&mut Row| failed.iter().all(|(it, _)| *it != row.project.project);
+        for row in self.remove.iter_mut().filter(is_left) {
             let project = row.project.project.clone();
-            match ProjectId::explicit(&project).and_then(|id| removal.remove(&id)) {
-                Ok(None) => row.removed = true,
-                Ok(Some(why)) => self.stay.push(Kept { project, why }),
+            match ProjectId::explicit(&project).and_then(|id| removal.remove(&id, None)) {
+                Ok(Removed::Whole | Removed::Begun) => row.removed = true,
+                Ok(Removed::Not(why)) => self.stay.push(Kept { project, why }),
                 Err(fault) => self.faults.push(*fault),
             }
         }
+        self.faults
+            .extend(failed.into_iter().map(|(_, fault)| fault));
         Ok(())
     }
 

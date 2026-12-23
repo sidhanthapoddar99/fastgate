@@ -48,6 +48,8 @@ pub(super) struct Does {
     pub(super) restarts: AtomicU32,
     /// What the last restart was told of where the person is.
     pub(super) back: std::sync::Mutex<String>,
+    /// Every place that was kept.
+    pub(super) kept: std::sync::Mutex<Vec<String>>,
 }
 
 impl Actions for Does {
@@ -120,6 +122,11 @@ impl Actions for Does {
     }
     fn still_in_place(&self) -> bool {
         !self.moved.load(Ordering::Relaxed)
+    }
+    fn keep_place(&self, place: &str) {
+        // As a slow disk does.
+        std::thread::sleep(Duration::from_millis(100));
+        lock(&self.kept).push(place.to_owned());
     }
     fn restart(&self, back: &str) -> String {
         *lock(&self.back) = back.to_owned();

@@ -7,19 +7,19 @@
  │ 4     │ │    Which project?   ▏                                            │
  │ 5     │ │                                                                  │
  │ 6     │ │ ▌  fastgate      this folder    121 runs    13 minutes ago       │
- │ 7     │ │    all projects                 338 runs                         │
- │ · !2  │ │    harbor                       138 runs    5 minutes ago        │
- │ ·     │ │    notebook                      44 runs    37 minutes ago       │
- │ ·     │ │    lumen                         23 runs    44 minutes ago       │
- │ 8     │ │    docs-site                     12 runs    52 minutes ago       │
+ │ ·     │ │    all projects                 338 runs                         │
+ │ ·     │ │    harbor                       138 runs    5 minutes ago        │
+ │ 7     │ │    notebook                      44 runs    37 minutes ago       │
+ │ · !2  │ │    lumen                         23 runs    44 minutes ago       │
+ │ ·     │ │    docs-site                     12 runs    52 minutes ago       │
+ │ ·     │ │                                                                  │
+ │ 8     │ │                                                                  │
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  type to narrow  Enter pick  Esc close
@@ -32,19 +32,19 @@
  │ 4     │ │                   passed with the same targets.                  │
  │ 5     │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
  │ 6     │ │ Stopped runs      5 runs were stopped by someone. The key number │
- │ 7     │ │                   counts only runs that came to a result.        │
- │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
- │ ·     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
- │ 8     │ │ Enter      go into the page, also →                              │
- │ 9 !1  │ │ 1 to 9     go to a page                                          │
- │ ·     │ │ ↑↓         select a row, also j and k                            │
- │ ·     │ │ PgUp PgDn  one screen up or down                                 │
+ │ ·     │ │                   counts only runs that came to a result.        │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │ · !2  │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
+ │ ·     │ │ Enter      go into the page, also →                              │
+ │ ·     │ │ 1 to 9     go to a page                                          │
+ │ 8     │ │ ↑↓         select a row, also j and k                            │
+ │ 9 !1  │ │ PgUp PgDn  one screen up or down                                 │
  │ ·     │ │ Home End   the first or the last, also g and G                   │
- │▌?     │ │ J K        scroll the details, also the wheel over them          │
+ │ ·     │ │ J K        scroll the details, also the wheel over them          │
  │ ·     │ │ Enter      open the selected row, if it has more to show         │
- │       │ │ Esc        undo the last thing, else back to the menu. It never  │
- │       │ │            quits                                                 │
+ │▌?     │ │ Esc        undo the last thing, else back to the menu. It never  │
+ │ ·     │ │            quits                                                 │
  ╰───────╯ │ /          find in the table                                     │
 
  Esc close  ↑↓ scroll                                                    q quit
@@ -55,37 +55,37 @@
  │ Runs             2 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────╮
  │ Errors        ✗2 3 │ │ Its usual time    not known yet: it needs 3 listed runs that passed with the same targets.  │
  │                    │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                                           │
- │ Speed            4 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
- │ Disk             5 │ │                   to a result.                                                              │
- │ Analytics        6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Improve          7 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │ Vulnerable    !2 · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │ Remote CI        · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
- │ Slop guard       · │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │                    │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
- │ Settings           │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
- │ In force         8 │ │                                                  │ │ PgUp PgDn  one screen up or down       │
- │ Global        !1 9 │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
- │ Project          · │ │                   not run, – someone stopped it. │ │            g and G                     │
- │ Project local    · │ │                   A second ! means that files    │ │ J K        scroll the details, also    │
- │ Export           · │ │                   changed while it ran, so its   │ │            the wheel over them         │
- │                    │ │                   result is for older code.      │ │ Enter      open the selected row, if   │
- │▌Help             ? │ │ Whole time        From the command to its        │ │            it has more to show         │
- │ Integrations     · │ │                   verdict. ▲ means at least a    │ │ Esc        undo the last thing, else   │
- │                    │ │                   quarter and a second longer    │ │            back to the menu. It never  │
- │ Machine            │ │                   than usual for the same        │ │            quits                       │
- │ Processor      72% │ │                   command. The wait in line is   │ │ /          find in the table           │
- │ ━━━━━━━━━━╸━━╸──── │ │                   in the number and not in the   │ │ s          sort by the next column, S  │
- │ 18.8/23.1/32       │ │                   mark, because it says how busy │ │            the other way               │
+ │ Resources          │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
+ │ Speed            4 │ │                   to a result.                                                              │
+ │ Disk             5 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Activity         6 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Remote CI        · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │                    │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │ Analytics          │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
+ │ Analytics        · │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
+ │ Improve          7 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │ Vulnerable    !2 · │ │                                                  │ │ PgUp PgDn  one screen up or down       │
+ │ AI slop guard    · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
+ │ Code quality     · │ │                   not run, – someone stopped it. │ │            g and G                     │
+ │                    │ │                   A second ! means that files    │ │ J K        scroll the details, also    │
+ │ Settings           │ │                   changed while it ran, so its   │ │            the wheel over them         │
+ │ In force         8 │ │                   result is for older code.      │ │ Enter      open the selected row, if   │
+ │ Global        !1 9 │ │ Whole time        From the command to its        │ │            it has more to show         │
+ │ Project          · │ │                   verdict. ▲ means at least a    │ │ Esc        undo the last thing, else   │
+ │ Project local    · │ │                   quarter and a second longer    │ │            back to the menu. It never  │
+ │ Export           · │ │                   than usual for the same        │ │            quits                       │
+ │                    │ │                   command. The wait in line is   │ │ /          find in the table           │
+ │▌Help             ? │ │                   in the number and not in the   │ │ s          sort by the next column, S  │
+ │ Integrations     · │ │                   mark, because it says how busy │ │            the other way               │
  │                    │ │                   the computer was.              │ │ p          one project, or all         │
- │ Memory         65% │ │ Built, tested     Targets run side by side. Each │ │ t          today, 7 days, 30 days, and │
- │ ━━━━━━━━━━━╸────── │ │                   moment counts once: as         │ │            on Analytics 92 days        │
- │ 18.6/41.3/64.0 GiB │ │                   building while anything        │ │ n          show or hide narrowed runs, │
- │                    │ │                   builds, as testing when only   │ │            those given --filter or     │
+ │                    │ │ Built, tested     Targets run side by side. Each │ │ t          today, 7 days, 30 days, and │
+ │ Machine            │ │                   moment counts once: as         │ │            on Activity 92 days         │
+ │ Processor      72% │ │                   building while anything        │ │ n          show or hide narrowed runs, │
+ │ Memory         65% │ │                   builds, as testing when only   │ │            those given --filter or     │
  │ Writes    212 MB/s │ │                   tests or checks run.           │ │            --case                      │
- │                    │ │ Usual time        The middle one: half of the    │ │ Tab        Analytics: the next tab,    │
- │ fastgate slot-3    │ │                   runs are faster. A row takes   │ │            and Shift+Tab the one       │
- │ ○ this project     │ │                   passed runs of the same        │ │            before, also v and V        │
+ │                    │ │ Usual time        The middle one: half of the    │ │ Tab        Activity: the next tab, and │
+ │ fastgate slot-3    │ │                   runs are faster. A row takes   │ │            Shift+Tab the one before,   │
+ │ ○ this project     │ │                   passed runs of the same        │ │            also v and V                │
  ╰────────────────────╯ │                   targets, without their wait in │ │ x          Improve: set the            │
 
  Esc close  ↑↓ scroll                                                                                            q quit
@@ -98,19 +98,19 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ─────────────────────────────────────────────────── 4 of 5 ─╮
- │ · !2  │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
- │ ·     │ │▌14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ ·     │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s  │
- │ 8     │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
- │ 9 !1  │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
+ │ ·     │ ╭ Runs ─────────────────────────────────────────────────── 4 of 5 ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ 7     │ │▌14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ · !2  │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s  │
+ │ ·     │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
+ │ ·     │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9 !1  │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
  │ ·     │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
- │ ?     │ │ Time         58s  no usual time yet                              │
+ │ ·     │ │ Time         58s  no usual time yet                              │
  │ ·     │ │ Why          timed out after 30s waiting for .sidebar            │
- │       │ │              tests/sidebar.spec.ts:31                            │
- │       │ │ Project      harbor                                              │
+ │ ?     │ │              tests/sidebar.spec.ts:31                            │
+ │ ·     │ │ Project      harbor                                              │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
@@ -123,19 +123,19 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
- │ · !2  │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
- │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
- │ ·     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ 8     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
- │ 9 !1  │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ 7     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
+ │ · !2  │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ ·     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
+ │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9 !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
- │ ?     │ │ Time         2m 41s  no usual time yet                           │
+ │ ·     │ │ Time         2m 41s  no usual time yet                           │
  │ ·     │ │ Project      harbor                                              │
- │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
- │       │ │ Started      14:27, by Claude Code                               │
+ │ ?     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │ ·     │ │ Started      14:27, by Claude Code                               │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
@@ -148,19 +148,19 @@
  │ 4     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
  │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 7     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
- │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
- │ ·     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
- │ ·     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
- │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
- │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
+ │ ·     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
+ │ 7     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
+ │ · !2  │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
+ │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
+ │ 8     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
+ │ 9 !1  │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
  │ ·     │ │ harbor · web in slot-2 is first in line                          │
- │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
- │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
+ │ ?     │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
+ │ ·     │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  c copy  p project         ? explain  q quit
@@ -173,6 +173,8 @@
  │ 4     │
  │ 5     │
  │ 6     │
+ │ ·     │
+ │ ·     │
  │ 7     │
  │ ·     │
  │ ·     │
@@ -184,8 +186,6 @@
  │ ·     │
  │ ?     │
  │ ·     │
- │       │
- │       │
  ╰───────╯
 
                                                                          q quit

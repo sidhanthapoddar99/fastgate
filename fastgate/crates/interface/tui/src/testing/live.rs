@@ -154,6 +154,7 @@ impl Actions for Nothing {
         true
     }
 
+    fn keep_place(&self, _: &str) {}
     fn restart(&self, _: &str) -> String {
         "this view runs on a stage".to_owned()
     }
@@ -170,5 +171,5 @@ fn live_story() {
         settings: std::sync::Mutex::new(super::catalogue::story()),
         updates: super::Answers::default(),
     };
-    crate::run(story, Arc::new(actions), Scheme::Violet, None).expect("the view ran");
+    crate::run(story, Arc::new(actions), Scheme::Violet, None, None).expect("the view ran");
 }

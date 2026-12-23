@@ -432,11 +432,11 @@ impl Table {
         read().map_err(unread)
     }
 
-    /// Drops what was noted of every checkout of `project`.
-    pub(crate) fn forget_project(&mut self, project: &str) -> Result<(), String> {
+    /// Drops what was noted of every checkout of `project` up to `until_ms`.
+    pub(crate) fn forget_project(&mut self, project: &str, until_ms: i64) -> Result<(), String> {
         self.write(|tx| {
-            tx.execute("DELETE FROM project WHERE name = ?1", [project])
-                .map(drop)
+            let sql = "DELETE FROM project WHERE name = ?1 AND checked_ms <= ?2";
+            tx.execute(sql, params![project, until_ms]).map(drop)
         })
     }
 

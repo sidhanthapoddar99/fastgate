@@ -168,6 +168,13 @@ pub(crate) fn installed_dir(launcher: &str) -> Option<&'static str> {
     (launcher == "uv").then_some(".venv/bin")
 }
 
+/// The switch that keeps a Python launcher's own remarks out of the tool's output. uv warns about a
+/// project without `requires-python`, or about a `VIRTUAL_ENV` that is not the project's, and still
+/// starts the tool. Its errors stay.
+pub(crate) fn quiet_switch(launcher: &str) -> Option<&'static str> {
+    (launcher == "uv").then_some("--quiet")
+}
+
 /// Ruff names each file it checked on stderr; that list must be the files it was given.
 pub(crate) fn verify_reported(
     unit: &Unit,

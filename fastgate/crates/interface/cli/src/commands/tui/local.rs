@@ -164,6 +164,12 @@ impl fastgate_tui::Actions for Local {
         self.watch.restart(back)
     }
 
+    fn keep_place(&self, place: &str) {
+        if let Ok(located) = &self.located {
+            super::place::keep(located, place);
+        }
+    }
+
     fn export(
         &self,
         step: &mut dyn FnMut(fastgate_tui::export::Progress),

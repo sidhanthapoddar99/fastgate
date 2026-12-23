@@ -4,6 +4,7 @@ uses = ["library"]
 [target.worker]
 runner = "go"
 cwd = "worker"
+env = { GOFLAGS = "-race" }
 
 # `go vet` over the module, on the gate's lint rung. A command unit runs when its target runs, keeps
 # its pass while nothing it reads changed, and fails the rung when it exits non-zero.

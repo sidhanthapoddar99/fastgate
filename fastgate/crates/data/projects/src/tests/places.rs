@@ -75,6 +75,23 @@ fn a_place_that_is_not_known_makes_a_project_neither_temporary_nor_gone() {
     assert!(!places(&named("p"), &[]).gone());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_temporary_folder_makes_nothing_temporary_that_lies_elsewhere() {
+    let machine = Machine::new();
+    let shop = machine.work.join("shop");
+    std::fs::create_dir(&shop).expect("mkdir");
+    let link = machine.temporary.join("shop");
+    std::os::unix::fs::symlink(&shop, &link).expect("link");
+    let checkouts = [link];
+    assert!(!machine.is_temporary(&named("p"), &checkouts));
+    std::fs::remove_dir(&shop).expect("rmdir");
+    assert!(
+        machine.is_temporary(&named("p"), &checkouts),
+        "nothing is there"
+    );
+}
+
 /// A worktree in `/tmp` of a repository at work: the run history knows only the worktree.
 #[test]
 fn a_temporary_worktree_of_a_repository_elsewhere_is_not_temporary() {

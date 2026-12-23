@@ -69,7 +69,7 @@ pub(crate) enum Act {
     Item(i8),
     Failure(i8),
     Match(i8),
-    /// Analytics: the next tab, what its graphs count, what colours their bars.
+    /// Activity: the next tab, what its graphs count, what colours their bars.
     Tab(i8),
     Measure,
     Colour,
@@ -238,10 +238,10 @@ impl App {
         self.need = Need::Person;
     }
 
-    /// A change of how Analytics is looked at. The keys mean nothing on the other pages.
+    /// A change of how Activity is looked at. The keys mean nothing on the other pages.
     fn look(&mut self, change: impl FnOnce(&mut crate::model::look::Look)) {
-        if self.page != Page::Analytics {
-            self.say("Only Analytics has tabs and graphs to switch.");
+        if self.page != Page::Activity {
+            self.say("Only Activity has tabs and graphs to switch.");
             return;
         }
         change(&mut self.scope.look);
@@ -300,7 +300,7 @@ impl App {
         vec![Effect::Work(Work::ReadLists)]
     }
 
-    /// The days every page counts. Analytics alone has 92 days; the other pages keep the days
+    /// The days every page counts. Activity alone has 92 days; the other pages keep the days
     /// they had, so each shows what it can of the same choice.
     pub(super) fn set_days(&mut self, days: Days) {
         self.scope.look.days = days;
