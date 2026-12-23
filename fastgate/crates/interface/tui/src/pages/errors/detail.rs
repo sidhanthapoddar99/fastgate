@@ -1,6 +1,6 @@
 //! The selected cause: what failed and its kind, why in its whole message as a block of code with
 //! the values it compared, where it lies, how it stands in each worktree, how often it was met and
-//! since when, the other tests that met it, its log, and the command that runs it again in a block
+//! since when, the runs that met it first and last with their versions, the other tests that met it, its log, and the command that runs it again in a block
 //! of its own. The least needed parts give way first in a short box.
 
 use super::row::Row;
@@ -11,7 +11,7 @@ use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::details::{self, Part, code, fitted, heading};
+use crate::widgets::details::{self, Part, code, fitted, heading, shown_by};
 use crate::widgets::{cut, label, told, told_in, under};
 use fastgate_diag::cause::Read;
 use fastgate_status::{CommandRun, FailureCause};
@@ -46,6 +46,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         (1, place(cx, row, room)),
         (1, worktrees(cx, row, few, room)),
         (2, told(t, "Met", &met(cx, row), room.width, NAME)),
+        (2, runs(t, row)),
         (3, under(t, ("Also in", NAME), tests)),
         (4, log(cx, newest, room)),
         (0, again),
@@ -193,6 +194,18 @@ fn met(cx: &Cx<'_>, row: &Row) -> String {
         || since.clone(),
         |id| format!("{since} at {}", say::commit(id)),
     )
+}
+
+/// The runs that met it first and last, each with its version. One run is both.
+fn runs(t: &Theme, row: &Row) -> Vec<Line<'static>> {
+    let last = row.cause.newest().last.as_ref();
+    let mut lines = Vec::new();
+    if row.cause.runs() != (1, true) {
+        let first = row.cause.earliest().first.as_ref();
+        lines.push(label(t, "First run", NAME, shown_by(t, first, false)));
+    }
+    lines.push(label(t, "Last run", NAME, shown_by(t, last, true)));
+    lines
 }
 
 /// The file and line, and the targets that met it there. Where they do not fit on one line, the

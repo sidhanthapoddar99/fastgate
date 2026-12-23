@@ -19,7 +19,7 @@ pub use language::Language;
 pub use list::{
     Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, due, refresh,
 };
-pub use projects::{Machine, Seen, note, projects};
+pub use projects::{Machine, Seen, checkouts, forget, note, projects};
 pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;
 

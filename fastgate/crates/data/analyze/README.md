@@ -8,11 +8,15 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 
 | Type or function | What it gives |
 |---|---|
-| `Filter`, `is_named` | which runs an answer is about. Every view takes the same filter |
+| `Filter` | which runs an answer is about. Every view takes the same filter |
 | `Time`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks, the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
 | `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
 | `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
 | `story`, `Story` | one run: what it was, where its time went, what set its end, its targets, its usual time, its failures and whether earlier runs had them, and what came next |
+| `compare`, `Comparison` | two sets of runs, such as two weeks or two versions: like against like, with what has no partner counted and named |
+| `two_runs`, `TwoRuns` | one run against another, part by part and target by target, with the usual spread of the last runs like them |
+| `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
+| `Side`, `Change`, `Verdict`, `FEW` | one number on both sides of a comparison, and the only rule that says when a difference is one (`src/compare/judge.rs`) |
 
 Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.json` describes.
 
@@ -21,7 +25,7 @@ Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.jso
 - `fastgate-analytics`, for the kept command and the key that is equal for equal causes.
 - `fastgate-base`, for who started a command.
 - `serde`, because every answer is written as JSON.
-- `fastgate-store`, in tests alone, for the guard that keeps them out of the account's own home.
+- `fastgate-store`, for which project a name means, and in tests for the guard that keeps them out of the account's own home.
 
 ## Tests
 

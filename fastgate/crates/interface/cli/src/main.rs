@@ -20,6 +20,7 @@ fn main() -> std::process::ExitCode {
         return code;
     }
     languages::register_lint();
+    version::register();
     if let Err(error) = fastgate_exec::isolation::enter_held() {
         eprintln!("fastgate: the worker could not enter its allocation: {error}");
         return std::process::ExitCode::from(3);

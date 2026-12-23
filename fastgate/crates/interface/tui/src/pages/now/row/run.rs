@@ -31,6 +31,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         worktree: &r.worktree.to_string_lossy(),
         started_ms: started_ms(cx, r),
         by: &r.started_by,
+        fastgate: r.fastgate.as_deref(),
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
     let mut said = Said::default();

@@ -5,13 +5,20 @@
 Added
 
 - **`fastgate analyze` says where the time of your runs went:** core time, the time to the verdict, what was waited, built and tested, and the targets and runs that cost the most. `fastgate analyze run <ID>` tells why one run took that long or failed. Both read another machine's export with `--from <zip>`.
+- **`fastgate analyze compare` says whether something got faster:** this week against the week before, one version of fastgate against another (`--fastgate 0.6.2 0.7.0`), or two runs by their IDs. It holds only like against like, keeps core time and threads used apart, and says "no clear difference" for few runs or a difference inside the usual spread.
+- **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
+- **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
+- **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
+- **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 
 Changed
 
 - **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
 - **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
 - The live view's page Slop guard is called AI slop guard.
+- **What is kept of a project in a temporary folder goes by itself** seven days after its last run. Other projects keep their records as before.
+- **A run's details start with its run ID** and the copy sign, also in a small panel, and show the fastgate version it ran with.
 - **Unchanged Rust and Go runs answer sooner.** To find what doctests read, fastgate parses each Rust source once and several at a time. It asks for Go's list of packages once instead of twice in more projects: also with a `go.work`, with embedded files, and with ignored folders that `.fastignore` names.
 - **After an edit to code that many tests import, Vitest and Jest start the longest test files early again.** The files nearest the change and the longest ones now take turns. Before, all near files came first, and a long file could start last and hold up the run. In a first run, when no times are known, the near files still come first.
 
@@ -20,6 +27,7 @@ Fixed
 - **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.
 - **A Ruff unit reads the debug notes of every Ruff release.** With Ruff 0.17.7, a project with `requires-python` and no `[tool.ruff]` ended with exit 3 and `FG9004`, because one note had new words. fastgate now reads only the files that Ruff names and their count, which must match.
 - **A warning of uv no longer stops a lint or typecheck unit** with `launcher = ["uv", "run"]`. uv writes one for a project without `requires-python`, for example, and the unit ended with exit 3 and `FG9003`.
+- **The live view no longer crashes on the page Global** when the settings could not be read, or came later than the choices of `fastgate setup`.
 - **An export keeps which failures share a cause,** and the names of its columns.
 
 ## 0.7.0

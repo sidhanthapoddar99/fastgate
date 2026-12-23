@@ -84,6 +84,23 @@ pub fn note(
     }
 }
 
+/// The checkouts that were checked here: each one's project, its folder and when.
+pub fn checkouts(home: &Home) -> Result<Vec<(String, String, u64)>, String> {
+    match Table::size(home) {
+        0 => Ok(Vec::new()),
+        _ => Table::open(home)?.checkouts(),
+    }
+}
+
+/// Drops the last check of every checkout of `project` that was made up to `until_ms`. What was read from a lockfile stays, by the
+/// key of its content, because another project can have the same one.
+pub fn forget(home: &Home, project: &str, until_ms: i64) -> Result<(), String> {
+    match Table::size(home) {
+        0 => Ok(()),
+        _ => Table::open(home)?.forget_project(project, until_ms),
+    }
+}
+
 /// Every project that was checked here, with the answer the lists give now, on the day `today`.
 /// Of several checkouts of a project the one checked last counts, and one that is gone does not.
 pub fn projects(home: &Home, every: Every, now: u64, today: &str) -> Result<Machine, String> {

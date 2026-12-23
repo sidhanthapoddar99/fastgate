@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate projects remove --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "applied": {
+          "type": "boolean",
+          "description": "Whether --apply was given. Without it nothing was removed."
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "envelope.json#/$defs/kept_project"
+              },
+              {
+                "type": "object",
+                "required": ["rows", "removed"],
+                "properties": {
+                  "rows": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many rows of the run history are its own."
+                  },
+                  "removed": {
+                    "type": "boolean",
+                    "description": "Whether it is gone now. False for a preview, and for one that `kept` or a diagnostic names."
+                  }
+                }
+              }
+            ]
+          },
+          "description": "The projects that were chosen, as they were before."
+        },
+        "total_bytes": {
+          "$ref": "envelope.json#/$defs/kept_bytes",
+          "description": "What the chosen projects take in fastgate's home, null when a part could not be measured."
+        },
+        "kept": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["project", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "project": { "type": "string" },
+              "why": { "type": "string" }
+            }
+          },
+          "description": "Projects that fit the filters and stay, such as one with a run that is alive."
+        },
+        "finished": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The projects of earlier removals that were stopped before their end, and that this command finished. What a project got after its removal began stays."
+        }
+      }
+    }
+  ]
+}

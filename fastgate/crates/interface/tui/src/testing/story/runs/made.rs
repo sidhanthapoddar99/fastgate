@@ -3,8 +3,8 @@
 use super::super::{GIB, SECOND, starter, tree};
 use super::log_of;
 use fastgate_status::{
-    CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Part, ReusedPass, TargetCost,
-    TargetPhases, Writes,
+    CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Part, ReusedPass, ShownBy,
+    TargetCost, TargetPhases, Writes,
 };
 
 /// One target that ran: kind, name, start, seconds built and tested, tenths of a GB, threads
@@ -66,6 +66,14 @@ fn short_id(id: &str) -> String {
         (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     format!("{:012x}", of >> 16)
+}
+
+/// How the run with this ID shows what it found.
+pub(in crate::testing::story) fn shown_by(id: &str) -> ShownBy {
+    ShownBy {
+        fastgate: "0.1.230".into(),
+        short_id: Some(short_id(id)),
+    }
 }
 
 /// What most runs share. `parts` are seconds.

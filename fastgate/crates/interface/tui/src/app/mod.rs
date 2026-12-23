@@ -95,8 +95,10 @@ pub(crate) struct App {
     pub(crate) saving: usize,
     /// When the last key, click or move of the mouse came, by the steady clock.
     touched_ms: u64,
-    /// What is still to be put back as it was before a restart.
+    /// What is still to be put back as it was in the view before.
     back: Option<back::Back>,
+    /// The place that a later view would open, as it was kept last.
+    kept: String,
     /// Where the mouse is, until a key is pressed, and what stood under it when it came there.
     mouse_at: Option<Position>,
     tip: Option<Tip>,
@@ -106,7 +108,7 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) fn new(start: Start) -> Self {
-        Self {
+        let mut app = Self {
             held: None,
             mode: Mode::Menu,
             page: Page::Now,
@@ -137,11 +139,15 @@ impl App {
             saving: 0,
             touched_ms: 0,
             back: None,
+            kept: String::new(),
             mouse_at: None,
             tip: None,
             need: Need::Nothing,
             dirty: true,
-        }
+        };
+        // A view that nobody touched keeps nothing, so the place of the one before stays.
+        app.kept = app.resting_place();
+        app
     }
 
     /// Takes one message. It gives back what the program must do.
@@ -153,10 +159,13 @@ impl App {
             msg,
             Msg::Tick(_) | Msg::Idle | Msg::Updates(UpgradeMove::Replaced(_))
         );
-        self.dirty |= !quiet && !message::is_move(&msg);
-        if matches!(msg, Msg::Key(_) | Msg::Mouse(_)) {
+        let still = quiet || message::is_move(&msg);
+        self.dirty |= !still;
+        let person = matches!(msg, Msg::Key(_) | Msg::Mouse(_));
+        if person {
             self.touched_ms = self.clock.steady_ms;
         }
+        let waited = self.back.is_some();
         let whole = matches!(msg, Msg::Document { first: false, .. });
         let mut effects = Vec::new();
         match msg {
@@ -164,7 +173,7 @@ impl App {
             Msg::Mouse(event) if message::is_move_event(event) => self.hover(event),
             Msg::Mouse(event) => {
                 self.notice = None;
-                self.back = None;
+                self.wait_no_longer();
                 effects = self.mouse(event);
             }
             Msg::Resized(width, height) => self.resize((width, height)),
@@ -208,6 +217,9 @@ impl App {
         }
         self.follow(page, &mut effects);
         effects.extend(self.put_back(whole));
+        if !still {
+            effects.extend(self.keep_place(person, waited));
+        }
         self.count_saves(&effects);
         effects
     }
@@ -231,7 +243,7 @@ impl App {
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
         self.notice = None;
         self.mouse_at = None;
-        self.back = None;
+        self.wait_no_longer();
         keys::act(self.place(), key).map_or_else(Vec::new, |act| self.act(act))
     }
 

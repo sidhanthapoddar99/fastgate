@@ -164,7 +164,7 @@ impl LogFile {
             && let Some(folder) = history.index.as_ref().or(self.place.claim.as_ref())
             && let Some(directory) = folder.parent()
         {
-            crate::runview::started::reported(directory, &history.worktree);
+            fastgate_store::logs::started::reported(directory, &history.worktree);
         }
         Ok(unlisted)
     }

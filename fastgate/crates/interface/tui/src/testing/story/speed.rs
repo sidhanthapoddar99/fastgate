@@ -143,8 +143,12 @@ pub(super) fn insights() -> ProjectInsights {
         id: id.into(),
         status: status.into(),
         seen,
+        missing: 0,
         first_ms: READ - days * 86_400_000,
+        first: Some(super::runs::shown_by(&format!("first of {id}"))),
         last_seen_ms: Some(READ),
+        last: Some(super::runs::shown_by(id)),
+        set: None,
     };
     let tracked = [
         followed(&split, "5a1c09e2", "in-progress", (6, 4)),

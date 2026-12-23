@@ -1,5 +1,6 @@
 //! `--since` and `--until`: so long ago, a day, or a release of fastgate.
 
+use super::page;
 use super::source::Source;
 use crate::frame::spec::Failure;
 use fastgate_analytics::{commands, local_time};
@@ -18,14 +19,41 @@ pub(super) struct Period {
 impl Period {
     pub(super) fn of(source: &Source, since: &str, until: Option<&str>) -> Result<Self, Failure> {
         let (since_ms, _) = moment(source, since)?;
+        Self::from(source, since_ms, until)
+    }
+
+    /// From a moment that is known already.
+    pub(super) fn from(
+        source: &Source,
+        since_ms: i64,
+        until: Option<&str>,
+    ) -> Result<Self, Failure> {
         let until_ms = match until {
             Some(until) => moment(source, until)?.1,
             // The last run can have started in this very millisecond.
             None => source.now_ms.saturating_add(1),
         };
         if since_ms >= until_ms {
+            let since = page::moment(since_ms);
             let until = until.unwrap_or("now");
             let why = format!("the period from {since} to {until} holds no time");
+            return Err(Diagnostic::error(&USAGE, why).into());
+        }
+        Ok(Self { since_ms, until_ms })
+    }
+
+    /// The period that ends where this one starts: as long as `asked` says, or from the day or the
+    /// release it names. Without it, as long as this one.
+    pub(super) fn before(self, source: &Source, asked: Option<&str>) -> Result<Self, Failure> {
+        let until_ms = self.since_ms;
+        let since_ms = match asked.map(|asked| (asked, length(asked))) {
+            None => until_ms.saturating_sub(self.until_ms.saturating_sub(until_ms)),
+            Some((_, Some(ms))) => until_ms.saturating_sub(ms),
+            Some((asked, None)) => moment(source, asked)?.0,
+        };
+        if since_ms >= until_ms {
+            let asked = asked.unwrap_or_default();
+            let why = format!("--before {asked} holds no time before --since");
             return Err(Diagnostic::error(&USAGE, why).into());
         }
         Ok(Self { since_ms, until_ms })
@@ -56,7 +84,7 @@ fn moment(source: &Source, asked: &str) -> Result<(i64, i64), Failure> {
 }
 
 /// `7d` as milliseconds.
-fn length(text: &str) -> Option<i64> {
+pub(in crate::commands) fn length(text: &str) -> Option<i64> {
     let (number, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     let minutes = match unit {
         "m" => 1,

@@ -3,21 +3,22 @@
 use super::Mode;
 use crate::commands::insights;
 use crate::runview::record::History;
-use fastgate_analytics::insights::{CurrentRun, Observation, refresh};
+use fastgate_analytics::insights::{CurrentRun, Observation, Snapshot, refresh};
 use serde_json::{Value, json};
 
+/// The suggestions the run holds now, and what the live view says of them.
 pub(super) fn after_work(
     history: Option<&History>,
     mode: Mode,
     show: bool,
     exit: u8,
     doc: &mut Value,
-) -> String {
+) -> (Option<Snapshot>, String) {
     if exit > 1 || doc["command"] != "run" {
-        return String::new();
+        return (None, String::new());
     }
     let Some(history) = history.filter(|history| has_measurements(history)) else {
-        return String::new();
+        return (None, String::new());
     };
     let observation = Observation {
         current: history
@@ -40,17 +41,18 @@ pub(super) fn after_work(
         ..Observation::default()
     };
     let Some(snapshot) = refresh(&history.home, &history.project, observation) else {
-        return String::new();
+        return (None, String::new());
     };
     if mode.json()
         && let Some(suggestions) = insights::suggestions(&snapshot)
     {
         doc["insights"] = json!(suggestions);
     }
-    if show && mode == Mode::Live {
-        return insights::text(&snapshot);
-    }
-    String::new()
+    let said = match show && mode == Mode::Live {
+        true => insights::text(&snapshot),
+        false => String::new(),
+    };
+    (Some(snapshot), said)
 }
 
 fn has_measurements(history: &History) -> bool {

@@ -15,6 +15,23 @@ pub struct ProjectId(String);
 
 pub const MAX_LEN: usize = 64;
 
+/// How many characters the hash at the end of a derived ID has.
+const HASH: usize = 12;
+
+/// Whether the project with this ID is the one `asked` means: by its whole ID, or by its name
+/// without the hash that a derived ID ends with.
+pub fn is_named(project: &str, asked: &str) -> bool {
+    project == asked || name_and_hash(project).is_some_and(|(name, _)| name == asked)
+}
+
+/// A derived ID's name and the hash of its repository's place. `None` for an ID that a config
+/// gives, unless it happens to look like a derived one.
+fn name_and_hash(project: &str) -> Option<(&str, &str)> {
+    let (name, hash) = project.rsplit_once('-')?;
+    let is_hash = hash.len() == HASH && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    (is_hash && !name.is_empty()).then_some((name, hash))
+}
+
 impl ProjectId {
     /// The ID a config names. It must already be a safe folder name.
     pub fn explicit(id: &str) -> fastgate_diag::Result<Self> {
@@ -70,6 +87,11 @@ impl ProjectId {
         &self.0
     }
 
+    /// Whether the ID has the form of a derived one, which stands for the place of a repository.
+    pub fn is_derived(&self) -> bool {
+        name_and_hash(&self.0).is_some()
+    }
+
     /// The folder name for this ID: the ID in lower case, then 12 hex digits of the SHA-256 of the
     /// exact ID. IDs that differ only in case get different folders, even on a volume that ignores
     /// case, and the folder still reads as its project.
@@ -103,6 +125,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_project_is_named_by_its_id_or_by_its_name_without_the_hash() {
+        const SHOP: &str = "shop-4f2a9c01d7be";
+        assert!(is_named(SHOP, SHOP));
+        assert!(is_named(SHOP, "shop"));
+        assert!(is_named("shop", "shop"));
+        assert!(!is_named("shop-front-4f2a9c01d7be", "shop"));
+        assert!(!is_named("shop-front", "shop"));
+        assert!(!is_named("shop-4f2a9c01d7bz", "shop"));
+    }
+
+    #[test]
+    fn a_derived_id_is_told_from_one_that_a_config_gives() {
+        let derived = ProjectId::from_git_common_dir(Path::new("/home/me/shop/.git"));
+        assert!(derived.is_derived());
+        assert!(!ProjectId::explicit("shop-front").expect("id").is_derived());
+    }
 
     #[test]
     fn an_explicit_id_must_be_one_safe_folder_name() {

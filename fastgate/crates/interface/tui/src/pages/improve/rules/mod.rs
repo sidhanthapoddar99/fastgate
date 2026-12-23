@@ -291,6 +291,8 @@ pub(super) enum State {
     Dropped,
     /// A person called it fixed, and an analysis since found it again.
     NotAddressed,
+    /// It stopped with another version of fastgate than the one that last held it.
+    Gone,
     /// A word this view does not know, from a newer fastgate.
     Unknown,
 }
@@ -303,6 +305,7 @@ impl State {
             "fixed" => Self::Fixed,
             "dropped" => Self::Dropped,
             "not-addressed" => Self::NotAddressed,
+            "gone" => Self::Gone,
             _ => return None,
         })
     }
@@ -316,6 +319,7 @@ impl State {
             Self::Fixed => Some("fixed"),
             Self::Dropped => Some("dropped"),
             Self::NotAddressed => Some("not addressed"),
+            Self::Gone => Some("gone"),
             Self::Unknown => Some(crate::fmt::UNKNOWN),
         }
     }
@@ -327,14 +331,14 @@ impl State {
             Self::Live => None,
             Self::NotStarted | Self::NotAddressed | Self::Unknown => Some("in-progress"),
             Self::InProgress => Some("fixed"),
-            Self::Fixed => Some("dropped"),
+            Self::Fixed | Self::Gone => Some("dropped"),
             Self::Dropped => Some("not-started"),
         }
     }
 
-    /// Fixed and dropped are closed, and their rows come last.
+    /// Fixed, dropped and gone are closed, and their rows come last.
     pub(super) fn closed(self) -> bool {
-        matches!(self, Self::Fixed | Self::Dropped)
+        matches!(self, Self::Fixed | Self::Dropped | Self::Gone)
     }
 }
 

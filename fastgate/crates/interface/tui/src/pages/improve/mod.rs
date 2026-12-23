@@ -207,6 +207,11 @@ impl PageModel for Improve {
         }
     }
 
+    fn run_id(&self, _: &Cx<'_>, at: usize) -> Option<String> {
+        let last = self.rows[at].followed.as_ref()?.tracked.last.as_ref();
+        last.and_then(|by| by.short_id.clone())
+    }
+
     fn copy(&self, _: &Cx<'_>, at: usize) -> Copied {
         let s = &self.rows[at];
         match (&s.first, &s.folder) {

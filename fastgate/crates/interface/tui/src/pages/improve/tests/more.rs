@@ -123,7 +123,10 @@ fn the_detail_draws_the_targets_days_and_a_folder_has_none() {
     let mut s = Stage::new(story());
     s.press("7");
     let screen = s.screen(ROOMY.0, ROOMY.1);
-    let days = line(&screen, "│ Days ");
+    // The menu's row on this line has a dot of its own.
+    let (_, days) = line(&screen, "│ Days ")
+        .split_once("│ Days ")
+        .expect("found");
     let strip: String = days.chars().filter(|c| "▁▂▃▄▅▆·".contains(*c)).collect();
     assert_eq!(strip.chars().count(), 30, "{days}");
     assert!(

@@ -247,7 +247,9 @@ fn choice_cells(setup: &Setup, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Li
         return vec![title, pick];
     }
     let room = usize::from(widths.last().copied().unwrap_or(0));
-    let force = setup.behind[at].as_ref().map(|e| force(setup, cx, e, room));
+    // None is known until the settings are read, which can be after the choices, or fail.
+    let behind = setup.behind.get(at).and_then(Option::as_ref);
+    let force = behind.map(|e| force(setup, cx, e, room));
     let mut row = vec![title, pick];
     row.extend((widths.len() > 3).then(|| Line::from(look::recommends(cx, choice))));
     row.push(force.unwrap_or_default());

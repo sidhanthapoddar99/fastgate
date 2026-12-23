@@ -36,9 +36,10 @@ impl Report {
             .zip(&self.rungs)
             .filter_map(|(name, row)| settled(name, row))
             .collect();
-        let costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit));
-        self.short_id = costs.as_ref().and_then(|c| c.command.short_id.clone());
-        costs
+        let mut costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit))?;
+        self.short_id.clone_from(&costs.command.short_id);
+        costs.held.clone_from(&self.insights);
+        Some(costs)
     }
 }
 

@@ -7,7 +7,9 @@ use crate::fmt;
 use crate::pages::Side;
 use crate::theme::Role;
 use crate::widgets::bar::bar;
-use crate::widgets::{dash, dotted, filled, label};
+use crate::widgets::details::shown_by;
+use crate::widgets::{dash, dotted, filled, label, told};
+use fastgate_status::Tracked;
 use ratatui::text::{Line, Span};
 
 /// A number, and a bar on the scale of the largest one in its column.
@@ -86,11 +88,31 @@ pub(super) fn facts(cx: &Cx<'_>, s: &Suggestion, width: u16) -> Vec<Line<'static
     if let Some(seen) = &s.seen {
         lines.push(label(t, "Seen", names, vec![Span::raw(seen.clone())]));
     }
+    if let Some(followed) = &s.followed {
+        lines.extend(runs(cx, &followed.tracked, width));
+    }
     let mut status = status(cx, s.state()).spans;
     if s.state().next().is_some() {
         status.push(t.span(Role::Dim, "   x sets it"));
     }
     lines.push(label(t, "Status", names, status));
+    lines
+}
+
+/// The runs that first and last held it, each with its version, and whether the version that is
+/// installed now has looked since.
+fn runs(cx: &Cx<'_>, tracked: &Tracked, width: u16) -> Vec<Line<'static>> {
+    let (t, names) = (cx.theme, super::detail::NAMES);
+    let (first, last) = (tracked.first.as_ref(), tracked.last.as_ref());
+    let mut lines = vec![
+        label(t, "First run", names, shown_by(t, first, false)),
+        label(t, "Last run", names, shown_by(t, last, true)),
+    ];
+    let mine = cx.doc.fastgate.as_str();
+    if last.is_some_and(|by| by.fastgate != mine) {
+        let text = format!("{mine} has not looked yet. It does when the next run here ends.");
+        lines.extend(told(t, "", &text, width, names));
+    }
     lines
 }
 
@@ -121,7 +143,7 @@ pub(super) fn status(cx: &Cx<'_>, state: State) -> Line<'static> {
         State::NotAddressed => Role::Warn,
         State::InProgress => Role::Info,
         State::Fixed => Role::Ok,
-        State::Dropped | State::Unknown => Role::Dim,
+        State::Dropped | State::Gone | State::Unknown => Role::Dim,
         State::NotStarted | State::Live => Role::Text,
     };
     Line::from(cx.theme.span(role, words))
@@ -137,6 +159,7 @@ pub(super) fn rank(state: State) -> Option<u64> {
         State::Unknown => 3,
         State::Fixed => 4,
         State::Dropped => 5,
+        State::Gone => 6,
     })
 }
 

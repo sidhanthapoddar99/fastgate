@@ -289,7 +289,7 @@ fn the_next_view_opens_on_the_page_the_rows_and_the_filters_of_the_one_before() 
 #[test]
 fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
     let mut s = at("6 v v");
-    let project = "harbor";
+    let project = "harbor-3c1d2e4f5a6b";
     s.app().scope.project = Some(project.into());
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
     s.press("R");

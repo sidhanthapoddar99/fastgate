@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::time::Duration;
 
 /// So many of the last runs say what is usual, so a change of a week ago has gone out of it.
-const LAST: usize = 20;
+pub(crate) const LAST: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Usual {

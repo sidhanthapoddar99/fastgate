@@ -36,8 +36,11 @@ pub(super) fn told(screen: &str, name: &str) -> String {
     let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
     let found = lines.iter().enumerate().find_map(|(row, l)| {
         let text: String = l.iter().collect();
-        let at = text.find(name)?;
-        Some((row, text[..at].chars().count()))
+        let mut cols = text
+            .match_indices(name)
+            .map(|(at, _)| text[..at].chars().count());
+        // The side menu says the machine's memory by the same name, in its first cells.
+        cols.find(|col| *col > 3).map(|col| (row, col))
     });
     let (row, col) = found.unwrap_or_else(|| panic!("no {name:?} in\n{screen}"));
     let part = |l: &Vec<char>| -> String {
