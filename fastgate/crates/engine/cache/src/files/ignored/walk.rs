@@ -76,6 +76,8 @@ pub(super) struct Walk<'a> {
     pub(super) folder_links: BTreeSet<String>,
     /// Links whose intermediate hops must count with the outer link text.
     pub(super) chains: BTreeMap<String, Chain>,
+    /// What those lead to, and the folders that a chain passes, relative to the checkout's top.
+    pub(super) ends: BTreeSet<PathBuf>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
     /// Physical parents along declared routes, including between links.
@@ -114,6 +116,7 @@ impl<'a> Walk<'a> {
             counted: Vec::new(),
             folder_links: BTreeSet::new(),
             chains: BTreeMap::new(),
+            ends: BTreeSet::new(),
             resolved: BTreeMap::new(),
             read_routes: BTreeSet::new(),
             programs: BTreeMap::new(),

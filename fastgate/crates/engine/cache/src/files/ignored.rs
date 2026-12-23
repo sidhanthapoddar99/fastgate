@@ -31,6 +31,7 @@ use packages::Packages;
 pub use record::{Counted, Recheck};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -59,6 +60,13 @@ pub struct Wanted {
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
     /// reaches into no folder of a known kind, and into nothing that `.fastignore` names.
     pub reads: Vec<Pattern>,
+    /// The listed files among them that the config does not name for the target itself, relative to
+    /// the checkout's top.
+    pub stamped: BTreeSet<PathBuf>,
+    /// The files that a command names, relative to the checkout's top.
+    pub scripts: Vec<PathBuf>,
+    /// Where a link in an ignored folder leads the target on, though nothing else there counts.
+    pub through: Through,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
@@ -68,6 +76,16 @@ pub struct Wanted {
     pub outputs: Vec<PathBuf>,
     /// The only files that count by content, for a tool that opens no others.
     pub opens: Option<Opens>,
+}
+
+/// The ignored folders in which only the links count for a target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Through {
+    /// The folders that a link the target reaches leads to, relative to the checkout's top. Each
+    /// ignored folder in one of them counts so.
+    pub folders: Vec<PathBuf>,
+    /// The ignored entries that a rule leads from to the target.
+    pub entries: Vec<String>,
 }
 
 /// A checkout-relative name is displayable only after both the credential
@@ -118,6 +136,8 @@ pub struct Ignored {
     /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
     /// it leads to, both relative to the checkout's top.
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
+    /// What each counted link whose own chain was followed leads to, relative to the checkout's top.
+    pub(crate) ends: Vec<PathBuf>,
 }
 
 /// Serializable ignored-state inventory for coordinator-to-worker handoff inside one run.
@@ -134,6 +154,7 @@ pub(crate) struct IgnoredHandoff {
     uncovered: Vec<PathBuf>,
     unopened: Vec<PathBuf>,
     links: Vec<(PathBuf, PathBuf)>,
+    ends: Vec<PathBuf>,
 }
 
 impl Ignored {
@@ -149,6 +170,7 @@ impl Ignored {
             uncovered: self.uncovered.clone(),
             unopened: self.unopened.clone(),
             links: self.links.clone(),
+            ends: self.ends.clone(),
         }
     }
 
@@ -166,6 +188,7 @@ impl Ignored {
             uncovered: handoff.uncovered,
             unopened: handoff.unopened,
             links: handoff.links,
+            ends: handoff.ends,
         }
     }
 }
@@ -378,6 +401,9 @@ fn collect(
     fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let loose = named(&mut walk, entries)?;
+    walk.timed(Phase::LinkedFolders, |walk| {
+        walk.follow_links(files, entries)
+    })?;
     if wanted.node
         && !look
             .exclude
@@ -400,6 +426,7 @@ fn collect(
         counted,
         folder_links,
         chains,
+        ends,
         cover,
         ..
     } = walk;
@@ -439,6 +466,7 @@ fn collect(
         uncovered,
         unopened: read.unopened,
         links,
+        ends: ends.into_iter().collect(),
     })
 }
 

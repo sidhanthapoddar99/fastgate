@@ -137,7 +137,9 @@ pub(super) fn scan(
         Some(scopes) => Owners::of(scopes.owned(), (&paths, &untracked), earlier, until)?,
         None => None,
     };
-    let kept = owners.clone().map(OnceLock::from).unwrap_or_default();
+    let given = scopes.as_ref().zip(owners.as_ref());
+    let given = given.map(|(scopes, owners)| owners.given(scopes.owned()));
+    let kept = owners.map(OnceLock::from).unwrap_or_default();
     let places = Arc::new((0..paths.len()).collect());
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
@@ -147,8 +149,7 @@ pub(super) fn scan(
         }
         // Keep names for the read watch, but never manufacture a digest for omitted bytes.
         let needs = |scope: &Arc<Scopes>| {
-            let owners = owners.as_ref();
-            owners.is_some_and(|owners| owners.lead(at, scope.owned()))
+            given.as_ref().is_some_and(|given| given(at))
                 || scope.needs(Path::new(path), Tracking::of(untracked.contains(path)))
         };
         if scopes.as_ref().is_some_and(|scope| !needs(scope)) {

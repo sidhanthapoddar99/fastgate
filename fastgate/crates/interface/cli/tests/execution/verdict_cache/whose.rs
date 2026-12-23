@@ -1,7 +1,13 @@
-//! Every path whose change selects a target changes that target's key too, so no change picks a
-//! target that then answers with an old pass. One made-up project holds every way a path can
-//! select a target. One reason stands for an old pass: a tracked link that changes selects every
-//! target, because it could redirect any input, and the key knows which targets reach the link.
+//! A change selects the targets whose keys it changes. So no change picks a target that then
+//! answers with an old pass, and none passes over a target that a full run would start again. One
+//! made-up project holds the links and the files that count for every target, and
+//! [`routes`](super::routes) every way that one target leads to another. These reasons stand for a
+//! difference:
+//!
+//! - A tracked link that changes selects every target, because it could redirect any input, and the
+//!   key knows which targets reach the link.
+//! - A target that covers a unit counts the unit's files, because a full run asks it for them. A
+//!   change of one selects the unit itself.
 
 use crate::common::{Sample, commit, document, git_command, stdout, write};
 use serde_json::Value;
@@ -69,6 +75,10 @@ covered-by = ['outer']
 boundary = 'lone-files'
 runner = 'command'
 command = ['sh', 'lone/test.sh']
+[target.twin]
+boundary = 'lone-files'
+runner = 'command'
+command = ['sh', 'lone/test.sh', 'twin']
 
 [target.style]
 boundary = 'style-files'
@@ -117,22 +127,29 @@ paths = ['base-only/**']
 owner = 'base'
 ";
 
-const TARGETS: [&str; 9] = [
-    "api", "app", "e2e", "inner", "late", "lone", "outer", "quiet", "style",
+const TARGETS: [&str; 10] = [
+    "api", "app", "e2e", "inner", "late", "lone", "outer", "quiet", "style", "twin",
 ];
 
 /// What each link leads its readers to, and the targets whose tests reach it.
-const LINKS: [(&str, &str, &[&str]); 6] = [
+const LINKS: [(&str, &str, &[&str]); 9] = [
     ("app/pages", "../kit", &["app", "style"]),
-    ("three", "kit", &["api", "app", "style"]),
+    ("three", "kit", &["api", "app", "lone", "style"]),
     ("kit/more", "../far", &["api", "app", "style"]),
     ("far/back", "../kit", &["api", "app", "style"]),
     ("far/file.txt", "../else/file.txt", &["api", "app", "style"]),
     ("late/file.txt", "../else/file.txt", &["late"]),
+    ("late/hop.txt", "../else/hop.txt", &["late"]),
+    ("else/hop.txt", "two.txt", &["late"]),
+    (
+        "lone/deep.txt",
+        "../three/a.txt",
+        &["lone", "style", "twin"],
+    ),
 ];
 
 /// The files beside the targets' own and the links.
-const FILES: [&str; 20] = [
+const FILES: [&str; 27] = [
     "base/a.txt",
     "lib/a.txt",
     "data/a.json",
@@ -150,15 +167,23 @@ const FILES: [&str; 20] = [
     "kit/README.md",
     "far/a.txt",
     "else/file.txt",
+    "else/two.txt",
+    "else/free.txt",
     "tool.toml",
     "Cargo.lock",
+    "yarn.lock",
     ".mise.toml",
+    ".gitattributes",
+    "docs/.gitignore",
+    "lone/.gitignore",
+    ".fastgate/reads.toml",
 ];
 
 /// Paths that must select these targets, so that the test cannot pass by selecting nothing: a
 /// boundary, one that is used, `reaches`, a rule with a target and one with a group, `reads` of
-/// each kind, a step's input, `follows`, and files behind one link and behind two.
-const LEADS: [(&str, &[&str]); 16] = [
+/// each kind, a step's input, `follows`, files behind one link and behind two, and files that count
+/// for every target.
+const LEADS: [(&str, &[&str]); 21] = [
     ("app/test.sh", &["app", "style"]),
     ("lib/a.txt", &["app", "style"]),
     ("base/a.txt", &["app", "style"]),
@@ -172,16 +197,30 @@ const LEADS: [(&str, &[&str]); 16] = [
     ("fixtures/deep/a.txt", &["app", "style"]),
     ("made/note.txt", &["quiet"]),
     ("proto/a.proto", &["app", "style"]),
-    ("kit/a.txt", &["api", "app"]),
+    ("kit/a.txt", &["api", "app", "lone"]),
     ("far/a.txt", &["api", "app"]),
+    ("else/file.txt", &["api", "app", "late"]),
+    ("else/two.txt", &["late"]),
+    ("Cargo.lock", &TARGETS),
+    (".gitattributes", &TARGETS),
+    (".fastgate/reads.toml", &TARGETS),
     ("fastgate.toml", &["api", "app", "e2e", "late", "lone"]),
+];
+
+/// Files that the keys of these targets hold though a change of one selects none of them, because
+/// the config says so: a check unit runs for the names in its `follows`, `.fastignore` says that no
+/// check reads the lockfile, and a boundary answers for the rules of its own folder.
+const SAID: [(&str, &[&str]); 3] = [
+    ("style/test.sh", &["style"]),
+    ("yarn.lock", &TARGETS),
+    ("lone/.gitignore", &TARGETS),
 ];
 
 fn project() -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
     crate::common::write_test_project(dir.join("fastgate.toml"), CONFIG).unwrap();
-    for name in TARGETS {
+    for name in TARGETS.iter().filter(|name| **name != "twin") {
         write(dir, &format!("{name}/test.sh"), "exit 0\n");
     }
     write(
@@ -190,6 +229,7 @@ fn project() -> Sample {
         "mkdir -p generated; cp proto/a.proto generated/a\n",
     );
     write(dir, ".gitignore", "/generated/\n/made/\n");
+    write(dir, ".fastignore", "/yarn.lock\n");
     write(dir, "api/README.md", "# one\n");
     write(dir, "made/note.txt", "# one\n");
     for path in FILES {
@@ -203,7 +243,7 @@ fn project() -> Sample {
 }
 
 /// The document that fastgate prints for `args`.
-fn asked(sample: &Sample, args: &[&str]) -> Value {
+pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
     let mut command = sample.kept_command();
     let (doc, exit) = document(&command.args(args).arg("--json").output().unwrap());
     let idle = doc["targets"].as_array().is_some_and(Vec::is_empty);
@@ -220,17 +260,28 @@ fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The targets of both rungs that the change of `path` selects.
+/// The targets of both rungs that the change of `path` selects, with those that another selected
+/// target covers.
 fn selected(sample: &Sample, path: &str) -> BTreeSet<String> {
+    // A step names its input as the config does, and the config is one file to a reason.
+    let because = |reason: &Value| {
+        let of = reason["path"].as_str().unwrap_or("none");
+        Path::new(path).starts_with(of) || of.ends_with("/fastgate.toml")
+    };
+    picked(sample, &["test", "lint"], &because)
+}
+
+/// The targets of `rungs` that the changes select for a reason that `because` takes.
+pub(super) fn picked(
+    sample: &Sample,
+    rungs: &[&str],
+    because: &dyn Fn(&Value) -> bool,
+) -> BTreeSet<String> {
     let mut selected = BTreeSet::new();
-    for rung in ["test", "lint"] {
+    for rung in rungs {
         let doc = asked(sample, &["plan", "--changed", "HEAD", "--rung", rung]);
-        for target in doc["targets"].as_array().unwrap() {
-            // A step names its input as the config does, and the config is one file to a reason.
-            let because = |reason: &Value| {
-                let of = reason["path"].as_str().unwrap_or("none");
-                Path::new(path).starts_with(of) || of.ends_with("/fastgate.toml")
-            };
+        let rows = |of: &str| doc[of].as_array().cloned().unwrap_or_default();
+        for target in rows("targets").into_iter().chain(rows("covered")) {
             if target["reasons"].as_array().unwrap().iter().any(because) {
                 selected.insert(target["name"].as_str().unwrap().to_owned());
             }
@@ -263,14 +314,17 @@ fn wrong(first: usize) -> Vec<String> {
             fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
         }
         let selected = selected(&sample, path);
-        let picked: Vec<_> = selected.iter().map(String::as_str).collect();
-        let ran = match picked.is_empty() {
-            true => BTreeSet::new(),
-            false => ran(&sample, &picked),
-        };
+        let ran = ran(&sample, &TARGETS);
         let must = link.map_or_else(|| selected.clone(), |(.., reach)| names(reach));
-        if !must.is_subset(&ran) || !must.is_subset(&selected) {
-            wrong.push(format!("{path} selects {selected:?}, and only {ran:?} ran"));
+        let mut may = selected.clone();
+        if selected.contains("inner") {
+            may.insert("outer".into());
+        }
+        if let Some((_, said)) = SAID.iter().find(|(said, _)| *said == path) {
+            may.extend(names(said));
+        }
+        if !must.is_subset(&ran) || !ran.is_subset(&may) {
+            wrong.push(format!("{path} selects {selected:?}, and {ran:?} ran"));
         }
         let leads = LEADS.iter().find(|(lead, _)| *lead == path);
         if let Some((_, leads)) = leads.filter(|(_, leads)| !names(leads).is_subset(&selected)) {
@@ -288,7 +342,7 @@ fn wrong(first: usize) -> Vec<String> {
 }
 
 #[test]
-fn a_change_that_selects_a_target_changes_its_key() {
+fn a_change_selects_the_targets_whose_keys_it_changes() {
     let wrong: Vec<_> = std::thread::scope(|threads| {
         let parts: Vec<_> = (0..4)
             .map(|first| threads.spawn(move || wrong(first)))
@@ -299,6 +353,18 @@ fn a_change_that_selects_a_target_changes_its_key() {
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A pass is for one target, so it holds whichever other targets a run asks for beside it.
+#[test]
+fn a_pass_holds_whatever_is_asked_beside_it() {
+    let sample = project();
+    ran(&sample, &TARGETS);
+    for name in TARGETS {
+        assert_eq!(ran(&sample, &[name]), BTreeSet::new());
+        let others: Vec<_> = TARGETS.into_iter().filter(|other| *other != name).collect();
+        assert_eq!(ran(&sample, &others), BTreeSet::new(), "without {name}");
+    }
 }
 
 /// A full run skips a unit that another target covers, so that target answers for its files.

@@ -22,14 +22,17 @@ pub(crate) mod told;
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
     repo: &'a Repo,
+    /// The links that Git tracks.
+    links: &'a [String],
     ignored: OnceCell<Option<Vec<String>>>,
     members: OnceCell<Option<Vec<String>>>,
 }
 
 impl<'a> Candidates<'a> {
-    pub(crate) fn new(repo: &'a Repo) -> Self {
+    pub(crate) fn new(repo: &'a Repo, links: &'a [String]) -> Self {
         Self {
             repo,
+            links,
             ignored: OnceCell::new(),
             members: OnceCell::new(),
         }
@@ -88,6 +91,7 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         let built = compiled(store, &from_top, &seen);
         seen.found.extend(built);
     }
+    seen = seen.and(unowned(loaded, candidates, changes));
     let Some(store) = store.filter(|_| !records.is_empty()) else {
         return seen;
     };
@@ -155,6 +159,26 @@ fn reason<'a>(
     match moved {
         Some(path) => Some((path, Unseen::Moved)),
         None => listed(counted).map(|(path, by)| (Some(path), by)),
+    }
+}
+
+/// The targets that count a changed path by a link that Git tracks, or because every target does.
+pub(crate) fn unowned(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes) -> Seen {
+    let repo = candidates.repo;
+    let changed = &from_top(repo, changes);
+    let own = |path: &str| path.strip_prefix(repo.prefix.as_str()).map(str::to_owned);
+    let untracked = |path: &str| own(path).is_some_and(|own| changes.untracked.contains(&own));
+    let links = candidates.links;
+    let found = fastgate_cache::declared::unowned(loaded, repo, links, changed, untracked);
+    let found = found.into_iter().map(|(target, (path, by))| Found {
+        target,
+        path: Some(own(path).unwrap_or_else(|| path.to_owned())),
+        by,
+        kept_by: None,
+    });
+    Seen {
+        found: found.collect(),
+        ..Seen::default()
     }
 }
 

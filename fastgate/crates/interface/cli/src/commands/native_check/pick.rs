@@ -155,7 +155,7 @@ fn picks<const N: usize>(
         outside: changed.outside.clone(),
         untracked: changed.untracked.clone(),
     };
-    let candidates = crate::selection::unseen::Candidates::new(repo);
+    let candidates = crate::selection::unseen::Candidates::new(repo, &changed.links);
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,
         Some(&inventory.tracked),

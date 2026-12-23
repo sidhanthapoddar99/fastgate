@@ -218,6 +218,7 @@
             "ignored-moved",
             "ignored-linked",
             "ignored-reach",
+            "every-target",
             "compiled-in",
             "tracked-link-changed",
             "hidden-index-entry",

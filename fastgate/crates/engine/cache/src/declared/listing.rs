@@ -6,7 +6,7 @@
 
 mod git_state;
 mod scoped;
-pub(crate) use scoped::Scopes;
+pub(crate) use scoped::{Scopes, everywhere};
 
 use super::excludes::{Entries, GitIgnored};
 use super::stamps::Stamps;

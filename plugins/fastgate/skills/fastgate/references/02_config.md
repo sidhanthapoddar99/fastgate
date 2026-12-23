@@ -365,7 +365,7 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 | `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
-| `parts` | named opt-in targets in a fixed order, as one target | `parts` |
+| `parts` | named opt-in targets in a fixed order, as one target. A change that leads to a part selects this target too. Name each file at the part that reads it, in its boundary, `reads`, rules or step inputs: then a change reruns only the parts that name it. A file that only this target names reruns every part | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | § Lint, format and typecheck units |
 | `unity` | not yet: this version stops the load on a Unity target, because a target that starts no test must never look green. Its key `mode` (`"edit"`, the default, or `"play"`) is reserved for it | |
 
@@ -494,7 +494,10 @@ Use `fastgate plan --explain <path>` to see what one path selects. Use `fastgate
 
 1. Each matching boundary counts the change unless its filters skip the path. Changes reach its test targets and the boundaries that use it. A target's `reads` also selects that target, even for an ignored path.
 2. If no active boundary matches, the first matching `[[rule]]` can assign `owner = "<target or group>"` or set `ignore = true`. A rule matches its `paths` minus its `except`. Use `selects` in a group to pick targets directly or `reaches` to follow more names. `@default` means every default target. A file that a rule gives away also counts in the pass of every target the owner leads to, opt-in ones included, but a file that Git ignores never does, so name that one in `reads`.
-3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
+3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. Three kinds of path are not ordinary:
+   - Every pass counts a lockfile or toolchain file at the project root or above it, such as `Cargo.lock`, `pnpm-lock.yaml`, `rust-toolchain.toml` or `.mise.toml`, each `.gitignore`, `.gitattributes` and `.gitmodules`, each tracked `.env` or `.env.*` file but `.env.template`, because fastgate never opens one, and `.fastgate/reads.toml`. A change to one selects every automatic target. To select fewer, give it an owner with a rule, or an `ignore` rule when no check reads it.
+   - A file behind a link that Git tracks selects each target that counts the link.
+   - A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
 4. Within the selected targets, native build information can narrow the package list. Name a boundary or target alongside `--changed` to limit the result, as in `fastgate run frontend --changed main`.
 5. If changes select nothing, report that no tests ran. If no path changed at all, `fastgate run --changed` exits 3 (FG6026).
 

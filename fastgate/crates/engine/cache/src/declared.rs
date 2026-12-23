@@ -10,6 +10,7 @@ mod managers;
 mod owned;
 mod programs;
 mod stamps;
+mod unowned;
 mod verdict_tools;
 mod whole;
 
@@ -72,8 +73,9 @@ pub use managers::{Which, manager_reads};
 pub(crate) use owned::Owned;
 pub use programs::{program, search};
 pub use stamps::Stamps;
+pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, only_ignored, read_of};
+pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, makes, only_ignored};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -121,6 +123,9 @@ pub struct Around<'a> {
     /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
     /// input, because what the steps read decides it.
     pub made: &'a [Pattern],
+    /// The files that a command names and Git does not list, relative to the checkout's top. Each
+    /// counts by its content, and new names beside it say nothing.
+    pub scripts: &'a [PathBuf],
     /// The absolute folders that the target's tools write, named before the first build.
     pub outputs: &'a [PathBuf],
     /// Asks a version manager which file it starts.
@@ -131,6 +136,9 @@ pub struct Around<'a> {
     /// Whether the target may read any file that Git lists in its reach, because its language
     /// cannot name which: its boundaries then count each one, whatever their ignore lists say.
     pub reach_all: bool,
+    /// Whether the target counts only what its own boundaries, reads and rules reach, also in a
+    /// look that holds more files for the targets beside it.
+    pub own: bool,
     /// The steps that start in an environment other than the target's, whose programs are found
     /// as they find them.
     pub elsewhere: &'a [Elsewhere<'a>],
@@ -170,57 +178,45 @@ impl<'a> Request<'a> {
     }
 }
 
+/// The `targets` and each unit whose work they do, through every step of `covered-by`.
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
-    let mut units = targets.clone();
-    loop {
-        let covered: Vec<_> = compiled
-            .model()
-            .targets
-            .iter()
-            .filter(|(name, target)| {
-                !units.contains(name.as_str())
-                    && target
-                        .covered_by
-                        .iter()
-                        .any(|by| units.contains(by.name.as_str()))
-            })
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if covered.is_empty() {
-            return units;
-        }
-        units.extend(covered);
-    }
+    let covers = targets.iter().map(|target| compiled.leads().covers(target));
+    covers.flatten().flatten().map(String::as_str).collect()
 }
 
 /// The globs of the files that select `targets` by the config's `reads`: their own, those of each
-/// unit they cover, and what a target that they follow reads or writes again. `opens` is what a
-/// check tool opens, which already says what its unit reads.
+/// unit they cover, and what leads to them through another unit. `opens` is what a check tool
+/// opens, which already says what its unit reads.
 fn config_reads(
     compiled: &Compiled,
     targets: &BTreeSet<&str>,
     opens: Option<&Opens>,
 ) -> Vec<Pattern> {
-    let (model, units) = (compiled.model(), covered_units(compiled, targets));
-    let own = units.iter().filter_map(|unit| model.targets.get(*unit));
-    let followed = units.iter().filter(|_| opens.is_none());
-    let followed = followed.filter_map(|unit| compiled.leads().followed.get(*unit));
-    let followed = followed
-        .flatten()
-        .flat_map(|name| model.targets[name].inputs());
-    own.flat_map(|unit| &unit.reads)
-        .chain(followed)
-        .cloned()
-        .collect()
+    let led = targets
+        .iter()
+        .filter_map(|target| compiled.leads().to(target));
+    let reads = led.flat_map(|led| {
+        let beside = led.beside.iter().filter(|_| opens.is_none());
+        led.reads.iter().chain(beside)
+    });
+    reads.cloned().collect()
+}
+
+/// What the `parts` targets that run `targets` read and none of their parts names. A listed file
+/// among them counts by [`Owned`], which knows whether a part holds it, so these say which
+/// ignored files count.
+fn suite_reads(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
+    let suites = compiled.leads().suites().iter();
+    let suites = suites.filter(|suite| owned::runs(suite, targets));
+    suites.flat_map(|suite| suite.reads.clone()).collect()
 }
 
 /// The globs of the files that `targets`, or a unit that they cover, write again during a run.
 fn config_rewrites(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
-    let (model, units) = (compiled.model(), covered_units(compiled, targets));
-    let units = units.iter().filter_map(|unit| model.targets.get(*unit));
-    units
-        .flat_map(|unit| unit.rewrites.iter().cloned())
-        .collect()
+    let led = targets
+        .iter()
+        .filter_map(|target| compiled.leads().to(target));
+    led.flat_map(|led| led.rewrites.iter().cloned()).collect()
 }
 
 pub struct RunInputs {
@@ -375,7 +371,8 @@ pub fn collect_shared_verdict(
     if root != listing.root() {
         return Err(refusal("the project moved to another checkout"));
     }
-    let whole = Whole::of(request, derived, listing, until)?;
+    let beside = additional_reads(request, listing, until)?;
+    let whole = Whole::of(request, (derived, beside.clone()), listing, until)?;
     let configs = || request.configs.iter().cloned();
     let content = configs().map(|path| (path, InputKind::Content));
     let mut tools = verdict_tools::paths(request, until)?;
@@ -389,7 +386,7 @@ pub fn collect_shared_verdict(
         .into_iter()
         .chain(configs())
         .chain(derived.files.iter().cloned())
-        .chain(additional_reads(request, listing)?)
+        .chain(beside.iter().map(|path| listing.files().root().join(path)))
         .map(|path| (path, InputKind::NativeContent));
     let inputs = content.chain(exact).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
@@ -400,23 +397,31 @@ pub fn collect_shared_verdict(
     })
 }
 
-/// Step and reads-table globs arrive after the shared index chose its paths.
-/// Stamp any matches whose bytes were not in that first look.
+/// The files, relative to the checkout's top, that the globs of a step or the reads table name
+/// beyond what the config says of the target. Each is stamped on its own, because a look for the
+/// target alone leaves out its bytes. A look that has them for a target beside it says the same,
+/// so no key depends on what else a run asks for.
 fn additional_reads(
     request: &Request<'_>,
     listing: &Listing<'_>,
-) -> Result<Vec<PathBuf>, Unkeyable> {
+    until: Instant,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let files = listing.files();
-    if !files.is_scoped() || request.around.reads.is_empty() {
-        return Ok(Vec::new());
+    let around = &request.around;
+    if around.reads.is_empty() || !(files.is_scoped() || around.own) {
+        return Ok(BTreeSet::new());
     }
-    let reads = crate::globs::GlobScope::new(request.around.reads)?;
+    let reads = crate::globs::GlobScope::new(around.reads)?;
+    let targets = (request.targets.iter().copied(), around.reach_all);
+    let alone = listing.alone(request.project, targets, until)?;
     let prefix = &listing.place.repo.prefix;
-    let needed = files.listed_kinds().filter_map(|(name, kind)| {
-        let own = Path::new(name).strip_prefix(prefix).ok()?;
-        (kind.is_none() && reads.includes(own)).then(|| listing.root().join(own))
+    let named = files.listed_kinds().filter(|(name, kind)| {
+        let own = Path::new(name).strip_prefix(prefix);
+        matches!(kind, None | Some(crate::files::Kind::File))
+            && own.is_ok_and(|own| reads.includes(own))
     });
-    Ok(needed.collect())
+    let beside = named.filter(|(name, _)| !alone(name));
+    Ok(beside.map(|(name, _)| name.into()).collect())
 }
 
 /// The files that the target declares, and those its language derives, relative to the project.

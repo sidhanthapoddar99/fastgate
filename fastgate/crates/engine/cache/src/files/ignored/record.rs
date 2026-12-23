@@ -32,7 +32,7 @@ pub struct Counted {
     /// before and after, as at an input.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub opened: BTreeSet<String>,
-    /// Folders in the checkout behind a link, whose listed files the pass counts.
+    /// Folders and files in the checkout behind a link, whose listed files the pass counts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destinations: Vec<String>,
     /// Whether the pass counts every file that Git lists in the target's reach, docs included,

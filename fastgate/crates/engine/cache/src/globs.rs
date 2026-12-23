@@ -42,6 +42,10 @@ impl GlobScope {
         })
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exact.is_empty()
+    }
+
     /// Whether a pattern names `path` or a folder above it.
     pub(crate) fn includes(&self, path: &Path) -> bool {
         path.ancestors().any(|ancestor| self.matches(ancestor))
@@ -64,15 +68,6 @@ impl GlobScope {
 
 /// The characters that make a name in a glob more than a name.
 const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
-
-/// The glob that names the file `path` and no other.
-pub(crate) fn exact(path: &str) -> String {
-    let one = |char: char| match WILD.contains(&char) {
-        true => format!("[{char}]"),
-        false => char.to_string(),
-    };
-    path.chars().map(one).collect()
-}
 
 /// The part of a glob that spells out a path: all of it when it holds no wildcard.
 pub(crate) fn literal(glob: &str) -> &str {

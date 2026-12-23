@@ -357,8 +357,6 @@ impl Reader<'_> {
         if check.is_some() {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
-        } else {
-            beside.follow(loaded, target);
         }
         let same_place = fastgate_base::path::canonical(cwd).ok()
             == fastgate_base::path::canonical(&loaded.root).ok();
@@ -437,10 +435,10 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
-        let own = reach.unlisted.iter().filter(|(at, _)| *at >= steps.len());
-        let scripts = own.map(|(_, path)| path.as_path());
-        beside.count_scripts((listing.files().root(), &loaded.root), &steps, scripts)?;
-        let all = computed || reach.needs_checkout || everything;
+        let roots = (listing.files().root(), &*loaded.root);
+        beside.count_scripts(roots, &steps, &reach.unlisted)?;
+        let checkout = computed || everything;
+        let all = checkout || reach.needs_checkout;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
@@ -451,9 +449,14 @@ impl Reader<'_> {
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
+        let alone = || {
+            let ask = || listing.alone(&loaded.project, ([target], whole_reach), until());
+            (!checkout).then(ask).transpose()
+        };
         if check.is_none()
             && run.kind.suite().is_some()
-            && let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+            && let Some(extra) =
+                super::suites::inputs(run, (listing, alone), environment, python.as_deref())
         {
             files.extend(extra);
         }
@@ -472,10 +475,12 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                scripts: &beside.scripts,
                 outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
                 reach_all: whole_reach,
+                own: check.is_none() && !checkout,
                 elsewhere: &elsewhere,
             },
             over: match ignored {
@@ -528,6 +533,7 @@ impl Reader<'_> {
         // Any other target counts every ignored file already.
         if request.over == Sees::Folders {
             request.over = Sees::Everything;
+            request.around.own = false;
             snapshot.unsaid = unsaid::Unsaid::of(&steps, &request, listing)?;
         }
         snapshot.data_note = data_note;

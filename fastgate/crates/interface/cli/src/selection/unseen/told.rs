@@ -49,7 +49,7 @@ impl Seen {
 
     /// What was found first, and each target that only the `later` look found. A target that shows
     /// no change any more has passed since, and still belongs to the command.
-    fn and(mut self, mut later: Self) -> Self {
+    pub(super) fn and(mut self, mut later: Self) -> Self {
         later.found.retain(|found| !self.finds(&found.target));
         self.found.append(&mut later.found);
         self

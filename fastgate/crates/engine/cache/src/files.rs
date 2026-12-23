@@ -324,6 +324,11 @@ impl Files {
         }))
     }
 
+    /// Where `path` stands in the list.
+    pub(crate) fn place(&self, path: &str) -> Option<usize> {
+        self.table.position(path)
+    }
+
     /// Whether a listed file lies in the folder at `path`.
     pub fn holds_folder(&self, path: &Path) -> bool {
         !self.listed_under(path).is_empty()
@@ -349,7 +354,7 @@ impl Files {
 
     /// The scoped scan omits regular files but always identifies links.
     /// Index the link rows once for all the targets sharing this look.
-    fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
+    pub(crate) fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
         let links = self.links.get_or_init(|| {
             self.table
                 .seen
@@ -446,11 +451,8 @@ impl Files {
             // A look with a scope of its own kept them already.
             let _ = self.owners.set(Arc::clone(owners));
         }
-        let owned = Arc::clone(owned);
-        Ok(move |at| {
-            let owners = owners.as_ref();
-            owners.is_some_and(|owners| owners.lead(at, &owned))
-        })
+        let given = owners.map(|owners| owners.given(owned));
+        Ok(move |at| given.as_ref().is_some_and(|given| given(at)))
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

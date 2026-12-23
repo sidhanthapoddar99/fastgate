@@ -12,6 +12,11 @@ impl crate::git::Repo {
     pub fn index_entries(&self) -> Result<Vec<u8>> {
         Ok(self.listing()?.tracked.clone())
     }
+
+    /// The links that Git tracks, relative to the top level.
+    pub fn tracked_links(&self) -> Result<Vec<String>> {
+        tracked_links(&self.listing()?.tracked)
+    }
 }
 
 pub(super) struct Change {
@@ -162,6 +167,14 @@ pub(super) fn require_complete_index(bytes: &[u8]) -> Result<Option<Hidden>> {
 /// File names in an index which has already passed the complete-index check.
 pub(super) fn tracked_paths(bytes: &[u8]) -> Result<Vec<String>> {
     records(bytes, LISTED)?
+        .map(|record| entry(record).and_then(|(_, path)| path_string(path)))
+        .collect()
+}
+
+/// The links among those files.
+pub(super) fn tracked_links(bytes: &[u8]) -> Result<Vec<String>> {
+    let links = records(bytes, LISTED)?.filter(|record| record.get(2..8) == Some(b"120000"));
+    links
         .map(|record| entry(record).and_then(|(_, path)| path_string(path)))
         .collect()
 }

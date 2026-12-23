@@ -98,9 +98,8 @@ fn the_rules_that_lead_to_a_unit_are_the_ones_that_select_it() {
         let deciding = deciding_rules(&c, path, Tracking::Tracked);
         for rung in [Rung::Lint, Rung::Typecheck] {
             let plan = for_rung(&c, plan(&c, &[path]), rung).expect("rung plan");
-            let leads = c.leads().rules.iter();
-            let led = leads.filter(|(name, rules)| {
-                let target = &c.model().targets[*name];
+            let led = c.model().targets.iter().filter(|(name, target)| {
+                let rules = &c.leads().to(name).unwrap().rules;
                 (target.rung, target.selection) == (rung, SelectionKind::Default)
                     && deciding.iter().any(|rule| rules.contains(rule))
             });
@@ -110,9 +109,6 @@ fn the_rules_that_lead_to_a_unit_are_the_ones_that_select_it() {
         }
     }
     assert!(selected > 0);
-    let followed = &c.leads().followed;
-    assert!(followed["service-clippy"].contains("service"));
-    assert!(!followed.contains_key("service"));
 }
 
 #[test]

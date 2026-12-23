@@ -70,9 +70,11 @@ fn the_rules_that_lead_to_a_target_are_the_ones_that_select_it() {
         "unowned.txt",
     ] {
         let deciding = deciding_rules(&c, path, Tracking::Tracked);
-        let leads = c.leads().rules.iter();
-        let led = leads.filter(|(_, rules)| deciding.iter().any(|rule| rules.contains(rule)));
-        let mut led: Vec<_> = led.map(|(target, _)| target.as_str()).collect();
+        let led = c.model().targets.keys().filter(|target| {
+            let rules = &c.leads().to(target).unwrap().rules;
+            deciding.iter().any(|rule| rules.contains(rule))
+        });
+        let mut led: Vec<_> = led.map(String::as_str).collect();
         // Only a full look at the names tells that a rule leads to an opt-in target.
         assert_eq!(led.contains(&"canvas"), path.contains("database"), "{path}");
         led.retain(|target| *target != "canvas");

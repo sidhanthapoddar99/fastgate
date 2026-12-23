@@ -1,10 +1,12 @@
 //! A watch sees reads at their real names. An ignored alias therefore
 //! needs a key even where its neighbours can be left to the watch.
 
-use super::{Walk, is_link, known};
-use crate::files::Stop;
+use super::kind::Kind;
+use super::{Walk, is_link, known, name};
+use crate::files::ignored::Entries;
 use crate::files::ignored::observed::resolved;
 use crate::files::stamp::{Stamp, refused, sealed};
+use crate::files::{Files, Stop};
 use fastgate_base::fs::{file, link};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -56,6 +58,87 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Finds the links in the ignored folders that [`Through`](super::super::Through) names, and in
+    /// those behind each link found there, to the end. A test that goes through a link of the
+    /// boundary goes on through such a link, and nothing else in its folder counts for that.
+    pub(in crate::files::ignored) fn follow_links(
+        &mut self,
+        files: &Files,
+        entries: &Entries,
+    ) -> Result<(), Stop> {
+        let through = &self.wanted.through;
+        let mut folders = through.folders.clone();
+        for entry in &through.entries {
+            self.links_below(entry, &mut folders)?;
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(folder) = folders.pop() {
+            if !seen.insert(folder.clone()) {
+                continue;
+            }
+            let inside = |path: &str| Path::new(path).starts_with(&folder);
+            let listed = files.listed_links().filter(|(link, _)| inside(link));
+            let ends: Vec<_> = listed
+                .filter_map(|(_, end)| end)
+                .map(Path::to_owned)
+                .collect();
+            for (entry, _) in entries.iter().filter(|(path, _)| inside(path)) {
+                self.links_below(entry, &mut folders)?;
+            }
+            folders.extend(ends);
+        }
+        Ok(())
+    }
+
+    /// Takes each link at or below the ignored `entry`, and adds the folders they lead to.
+    fn links_below(&mut self, entry: &str, folders: &mut Vec<PathBuf>) -> Result<(), Stop> {
+        let link = is_link(&self.look.root.join(entry));
+        let mut next = vec![(entry.to_owned(), link)];
+        while let Some((path, link)) = next.pop() {
+            self.check_time(&path)?;
+            if link {
+                self.alias(&path, folders)?;
+                continue;
+            }
+            let full = self.look.root.join(&path);
+            if known(name(&path)).is_some() || self.output(&path) || !full.is_dir() {
+                continue;
+            }
+            let mut children = Vec::new();
+            self.list(&path, None, Some(&mut children))?;
+            if self.kind(&path, &children)? != Kind::Files {
+                continue;
+            }
+            let children = children.into_iter();
+            let children = children.filter(|child| child.link || child.folder);
+            next.extend(children.map(|child| (format!("{path}/{}", child.name), child.link)));
+            self.check_buffer(&path, next.len())?;
+        }
+        Ok(())
+    }
+
+    /// Takes the ignored link at `path`: one to a folder by its text, and one to a file with what
+    /// lies behind it. One that leads nowhere says nothing.
+    fn alias(&mut self, path: &str, folders: &mut Vec<PathBuf>) -> Result<(), Stop> {
+        let full = self.look.root.join(path);
+        match full.metadata() {
+            Ok(meta) if meta.is_dir() => {
+                self.folder_links.insert(path.to_owned());
+                let real = self.resolve(path);
+                let inside =
+                    real.and_then(|real| Some(real.strip_prefix(&self.look.root).ok()?.to_owned()));
+                folders.extend(inside);
+            }
+            Ok(meta) if meta.is_file() && !self.chains.contains_key(path) => {
+                let chain = self.chain(path, &full, true);
+                let chain = chain.map(|(chain, _)| chain).unwrap_or_default();
+                self.chains.insert(path.to_owned(), chain);
+            }
+            _ => return Ok(()),
+        }
+        self.count(path)
+    }
+
     /// Read descendants under the declared spelling, even when the real
     /// folder is excluded. Only follow a chain we can verify in this checkout.
     pub(super) fn trace_folder(&mut self, path: &str) -> Result<(), Stop> {
@@ -90,7 +173,14 @@ impl Walk<'_> {
         let mut route = read_route(root, &mut self.read_routes);
         let step = |at: &Path, link| !declared || route(at, link);
         let (chain, real) = Chain::trace(root, full, step, local)?;
-        local(real.strip_prefix(root).ok()?).then_some((chain, real))
+        let end = real.strip_prefix(root).ok()?;
+        if !local(end) {
+            return None;
+        }
+        if real != full {
+            self.ends.insert(end.to_owned());
+        }
+        Some((chain, real))
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {

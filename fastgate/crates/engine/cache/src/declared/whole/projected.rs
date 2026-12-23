@@ -3,6 +3,7 @@
 
 use super::{Ignored, Kept, Listing, Request};
 use crate::{Unkeyable, declared::RunInputs, input::InputStamp, outputs::Outputs};
+use fastgate_workspace::select::Leads;
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -17,18 +18,26 @@ pub(super) struct Projections(Mutex<Vec<(Key, Cell)>>);
 struct Key {
     ignored: Arc<Ignored>,
     kept: Arc<Kept>,
-    boundary: Option<String>,
+    /// The boundary and the target, unless the whole checkout counts.
+    boundary: Option<(String, String)>,
     reach_all: bool,
     sources: BTreeSet<PathBuf>,
     stamps: Vec<InputStamp>,
 }
 
 impl Key {
-    fn same(&self, other: &Self) -> bool {
+    fn same(&self, other: &Self, leads: &Leads) -> bool {
+        // Targets of one boundary count the same files there. A rule can lead to one of them only.
+        let boundary = match (&self.boundary, &other.boundary) {
+            (Some((own, target)), Some((others, other))) => {
+                own == others && leads.alike(target, other)
+            }
+            (own, other) => own == other,
+        };
         // The ignored cell already distinguishes every read, rewrite,
         // output root, package folder and tool filter of this listing.
         Arc::ptr_eq(&self.ignored, &other.ignored)
-            && self.boundary == other.boundary
+            && boundary
             && self.reach_all == other.reach_all
             && self.sources == other.sources
             && (Arc::ptr_eq(&self.kept, &other.kept) || self.kept.without() == other.kept.without())
@@ -54,7 +63,7 @@ impl Listing<'_> {
     ) -> Result<Arc<RunInputs>, Unkeyable> {
         let whole = inputs.whole();
         let boundary = sources
-            .map(|_| super::boundary(request, target))
+            .map(|_| super::boundary(request, target).map(|own| (own, target.to_owned())))
             .transpose()?;
         let key = Key {
             ignored: Arc::clone(&whole.ignored),
@@ -71,7 +80,10 @@ impl Listing<'_> {
                 .0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            match cells.iter().find(|(known, _)| known.same(&key)) {
+            match cells
+                .iter()
+                .find(|(known, _)| known.same(&key, request.compiled.leads()))
+            {
                 Some((_, cell)) => Arc::clone(cell),
                 None => {
                     let cell = Cell::default();

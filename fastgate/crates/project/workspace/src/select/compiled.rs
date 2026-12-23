@@ -70,7 +70,10 @@ impl Compiled {
         let databases = database::matchers(&model);
         for (name, target) in &model.targets {
             let what = format!("the `reads` of target `{name}`");
-            let inputs: Vec<_> = target.inputs().cloned().collect();
+            let parts = model.parts.get(name).into_iter().flatten();
+            let parts = parts.filter_map(|part| model.targets.get(part));
+            let inputs = target.inputs().chain(parts.flat_map(|part| part.inputs()));
+            let inputs: Vec<_> = inputs.cloned().collect();
             if let Some(set) = PatternSet::new(&inputs, &what, &mut faults)
                 && !set.is_empty()
             {
@@ -118,8 +121,8 @@ impl Compiled {
         self.data.leads.get_or_init(|| Leads::of(self.model()))
     }
 
-    /// The targets whose `reads` or `rewrites` match the path or name a folder above it, each with
-    /// the glob that covers it.
+    /// The targets whose `reads` or `rewrites`, or those of a part they run, match the path or name
+    /// a folder above it, each with the glob that covers it.
     pub fn readers<'a>(
         &'a self,
         path: &'a str,

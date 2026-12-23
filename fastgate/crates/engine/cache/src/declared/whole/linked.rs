@@ -8,9 +8,11 @@
 //! no listed file: the walk of the ignored folders stands for it, where an output, a cache or an
 //! installed package keeps its own evidence.
 
-use super::Whole;
+use super::{Links, Listing, Request, Whole, reads};
 use crate::Unkeyable;
 use crate::declared::stamps::from_project;
+use crate::declared::{Owned, Scopes, explicit};
+use crate::files::ignored::{Entries, Through};
 use crate::input::{InputKind, InputStamp};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Included, Unbounded};
@@ -35,7 +37,8 @@ impl Whole {
             stamps.extend(self.stamp(&link, prefix)?);
             folders.push(folder);
         }
-        let mut folders = self.behind_all(folders);
+        let links = self.links.iter().chain(&self.ignored.links);
+        let mut folders = behind_all(links, folders);
         // A folder inside another one that counts adds nothing.
         folders.dedup_by(|inner, outer| inner.starts_with(outer));
         let files = Arc::clone(&self.kept.files);
@@ -54,27 +57,6 @@ impl Whole {
         Ok(stamps)
     }
 
-    /// `folders`, and each folder that a link in one of them leads to, and so on, sorted. Each
-    /// counts once, so links that lead in a circle end.
-    fn behind_all(&self, mut folders: Vec<PathBuf>) -> Vec<PathBuf> {
-        if folders.is_empty() {
-            return folders;
-        }
-        let links = self.links.iter().chain(&self.ignored.links);
-        let links: BTreeMap<&Path, &PathBuf> = links.map(|(at, to)| (at.as_path(), to)).collect();
-        let mut found = BTreeSet::new();
-        while let Some(folder) = folders.pop() {
-            if found.contains(&folder) {
-                continue;
-            }
-            let inside = links.range::<Path, _>((Included(folder.as_path()), Unbounded));
-            let inside = inside.take_while(|(link, _)| link.starts_with(&folder));
-            folders.extend(inside.map(|(_, to)| (*to).clone()));
-            found.insert(folder);
-        }
-        found.into_iter().collect()
-    }
-
     /// The stamp of the listed path `inside`, relative to the checkout's top, also of one that a
     /// look over some folders did not read.
     fn stamp(&self, inside: &Path, prefix: &Path) -> Result<Option<InputStamp>, Unkeyable> {
@@ -89,4 +71,67 @@ impl Whole {
     pub fn linked_folders(&self) -> &[PathBuf] {
         &self.behind
     }
+
+    /// The files and folders of Git's list that the counted links which Git never lists lead to,
+    /// relative to the checkout's top. An edit there changes the key.
+    pub fn hidden_ends(&self) -> impl Iterator<Item = &PathBuf> {
+        let files = &self.kept.files;
+        let ends = self.ignored.ends.iter();
+        ends.filter(|end| files.lists(end) || files.holds_folder(end))
+    }
+}
+
+/// Where the links in ignored folders lead on from `target`: behind each link that its tests reach,
+/// and in each entry that a rule leads from.
+pub(super) fn through(
+    listing: &Listing<'_>,
+    request: &Request<'_>,
+    (target, links): (&str, &Links),
+    entries: &Entries,
+) -> Result<Through, Unkeyable> {
+    let targets = BTreeSet::from([target]);
+    let prefix = Path::new(&listing.place.repo.prefix);
+    let owned = Owned::new((request.project, request.compiled), prefix, &targets)?;
+    if links.is_empty() && owned.nothing() {
+        return Ok(Through::default());
+    }
+    let ignored = entries.iter().map(|(path, _)| path);
+    let led = ignored.filter(|path| owned.reaches(Path::new(path)));
+    let entries = led.map(str::to_owned).collect();
+    let reads = explicit::with_folders(listing.root(), &reads(request));
+    let scopes = Scopes::new(
+        (targets, request.around.reach_all),
+        request.project,
+        &reads,
+        owned,
+    )?;
+    let reached = links.iter().filter(|(link, _)| scopes.reaches(link));
+    let reached = reached.map(|(_, folder)| folder.clone()).collect();
+    Ok(Through {
+        folders: behind_all(links.iter(), reached),
+        entries,
+    })
+}
+
+/// `folders`, and each folder that one of `links` in one of them leads to, and so on, sorted. Each
+/// counts once, so links that lead in a circle end.
+fn behind_all<'l>(
+    links: impl Iterator<Item = &'l (PathBuf, PathBuf)>,
+    mut folders: Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    if folders.is_empty() {
+        return folders;
+    }
+    let links: BTreeMap<&Path, &PathBuf> = links.map(|(at, to)| (at.as_path(), to)).collect();
+    let mut found = BTreeSet::new();
+    while let Some(folder) = folders.pop() {
+        if found.contains(&folder) {
+            continue;
+        }
+        let inside = links.range::<Path, _>((Included(folder.as_path()), Unbounded));
+        let inside = inside.take_while(|(link, _)| link.starts_with(&folder));
+        folders.extend(inside.map(|(_, to)| (*to).clone()));
+        found.insert(folder);
+    }
+    found.into_iter().collect()
 }

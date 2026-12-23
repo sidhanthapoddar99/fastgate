@@ -3,7 +3,7 @@
 
 use crate::Unkeyable;
 use crate::declared::listing::Listing;
-use crate::declared::{Request, config_reads, config_rewrites, explicit};
+use crate::declared::{Request, config_reads, config_rewrites, explicit, suite_reads};
 use crate::files::Files;
 use crate::globs::GlobScope;
 use fastgate_workspace::select::{Pattern, RuleAction};
@@ -63,7 +63,8 @@ pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<K
     if all.without.is_empty() {
         return Ok(Arc::clone(all));
     }
-    let reads = reads(request);
+    let mut reads = named(request);
+    reads.extend(rewrites(request));
     let reads = GlobScope::new(&explicit::with_folders(listing.root(), &reads))?;
     let prefix = &listing.place.repo.prefix;
     let read = |path: &PathBuf| {
@@ -82,6 +83,15 @@ pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
     let mut paths = required(request);
     paths.extend(rewrites(request));
     paths
+}
+
+/// What [`required`] says, with what a `parts` target of the target's reads.
+pub(super) fn named(request: &Request<'_>) -> Vec<Pattern> {
+    let mut reads = required(request);
+    if request.around.opens.is_none() {
+        reads.extend(suite_reads(request.compiled, &request.targets));
+    }
+    reads
 }
 
 /// A rewrite may be absent before the run creates it. Only reads must resolve.

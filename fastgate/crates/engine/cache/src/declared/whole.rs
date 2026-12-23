@@ -14,7 +14,7 @@ mod scope;
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
-use crate::files::ignored::{Counted, Entries, Ignored, Wanted, Where};
+use crate::files::ignored::{Counted, Entries, Ignored, Through, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
@@ -23,7 +23,7 @@ pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
-pub use made::read_of;
+pub use made::makes;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,8 @@ pub struct Whole {
     kept: Arc<Kept>,
     preparation: Option<(Arc<Directories>, Arc<Entries>)>,
     parent_scope: Option<Box<super::Scopes>>,
+    /// The listed files that count by a stamp of their own, relative to the checkout's top.
+    stamped: BTreeSet<PathBuf>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -159,7 +161,7 @@ impl super::RunInputs {
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
-        derived: &Derived<'_>,
+        (derived, stamped): (&Derived<'_>, BTreeSet<PathBuf>),
         listing: &Listing<'_>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
@@ -170,7 +172,8 @@ impl Whole {
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let wanted = wanted(request, listing, (folders, &links), until)?;
+        let mut wanted = wanted(request, listing, (folders, &links), until)?;
+        wanted.stamped.clone_from(&stamped);
         let ignored = ignored(listing, request, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
@@ -180,6 +183,7 @@ impl Whole {
             opens,
             reach_all: false,
             parent_scope: None,
+            stamped,
             preparation: Some((
                 Arc::clone(&listing.whole.directories),
                 entries(listing, until)?,
@@ -236,7 +240,7 @@ impl Whole {
     /// which listed files count that the config does not name. Git's changes lead to none of it.
     pub fn unlisted(&self, ignored: &Ignored) -> Counted {
         let mut counted = ignored.record(|path| self.kept.files.lists(path));
-        let folders = self.linked_folders().iter();
+        let folders = self.linked_folders().iter().chain(self.hidden_ends());
         counted.destinations = folders
             .filter_map(|folder| fastgate_base::path::slashes(folder))
             .collect();
@@ -488,8 +492,12 @@ fn wanted(
         project: PathBuf::from(&listing.place.repo.prefix),
         // A file the run writes again counts at the start even where Git would leave it out.
         also: rewrites(request),
-        reads: kept::required(request),
+        reads: kept::named(request),
         whole,
+        stamped: BTreeSet::new(),
+        scripts: request.around.scripts.to_vec(),
+        // Only a walk over some folders leaves any out.
+        through: Through::default(),
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
@@ -541,12 +549,18 @@ fn ignored(
     let files = listing.files();
     let entries = entries(listing, until)?;
     let target = request.targets.first().copied().filter(|_| {
-        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
+        (files.is_scoped() || request.around.own)
+            && request.targets.len() == 1
+            && request.around.opens.is_none()
     });
     // Scope::new uses the owning boundary and its transitive dependencies.
     // A different leaf in that boundary needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
     let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    if let Some(target) = target {
+        let links = linked(listing);
+        wanted.through = linked::through(listing, request, (target, &links), &entries)?;
+    }
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
