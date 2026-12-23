@@ -1,8 +1,18 @@
-use super::upkeep::{KEPT, expire, list, prune, shared};
+use super::upkeep::{self, Shared, list, shared};
 use super::*;
+use fastgate_base::fs::upkeep::{DAY_MS, How, KEPT, Look, Notes, Pruned};
+use fastgate_base::time::now_ms;
+use std::fs::File;
 
 fn take(all: &Path, root: &Path) -> Result<Folder, String> {
     Folder::take(all, "one", root, Instant::now(), &|| {})
+}
+
+/// Cleans after a look on the day before.
+fn clean(all: &Path, how: How) -> (Pruned, Option<Shared>) {
+    let mut first = Look::new(all, How::Preview, Notes::default(), now_ms() - DAY_MS);
+    upkeep::clean(all, &mut first);
+    upkeep::clean(all, &mut Look::new(all, how, first.into_notes(), now_ms()))
 }
 
 #[test]
@@ -38,46 +48,56 @@ fn only_a_folder_nobody_uses_goes() {
     let all = tempfile::tempdir().expect("a folder");
     let checkout = tempfile::tempdir().expect("a checkout");
     let gone = checkout.path().join("gone");
+    fs::create_dir(&gone).expect("a checkout");
     let limit = Instant::now();
     let make = |id: &str, root: &Path| Folder::take(all.path(), id, root, limit, &|| {});
-    drop(make("used", checkout.path()).expect("a folder"));
-    drop(make("gone", &gone).expect("a folder"));
-    let held = make("held", &gone).expect("a folder");
-    drop(make("old", checkout.path()).expect("a folder"));
+    // Such a name is how a cleanup knows a build folder.
+    let id = |digit: &str| digit.repeat(2 * DIGEST);
+    let [used, went, held_id, old] = ["a", "b", "c", "d"].map(id);
+    drop(make(&used, checkout.path()).expect("a folder"));
+    drop(make(&went, &gone).expect("a folder"));
+    let held = make(&held_id, &gone).expect("a folder");
+    drop(make(&old, checkout.path()).expect("a folder"));
+    fs::remove_dir(&gone).expect("a checkout that goes");
     let lock = File::options()
         .append(true)
-        .open(all.path().join("old").join(LOCK))
+        .open(all.path().join(&old).join("lock"))
         .expect("its lock");
-    let long_ago = std::time::SystemTime::now() - KEPT - Duration::from_secs(60);
+    let long_ago = std::time::SystemTime::now() - KEPT - 2 * Duration::from_millis(DAY_MS);
     lock.set_modified(long_ago).expect("an old time");
-    fs::write(all.path().join("old/object"), "12345").expect("a file");
+    fs::write(all.path().join(&old).join("object"), "12345").expect("a file");
+    // Nobody but a person can have made this one.
+    let other = all.path().join("notes");
+    fs::create_dir(&other).expect("a folder");
+    File::open(&other)
+        .and_then(|other| other.set_modified(long_ago))
+        .expect("an old time");
     let left = |id: &str| all.path().join(id).exists();
     let shown = list(all.path());
     let shown: Vec<_> = shown.iter().map(|row| (&*row.id, row.busy)).collect();
     assert_eq!(shown.len(), 4);
     assert_eq!(
         shown[0],
-        ("old", false),
+        (&*old, false),
         "the one used longest ago is first"
     );
-    assert!(shown.contains(&("held", true)), "{shown:?}");
-    let asked = prune(all.path(), false);
+    assert!(shown.contains(&(&*held_id, true)), "{shown:?}");
+    let (asked, _) = clean(all.path(), How::Preview);
     let mut ids: Vec<_> = asked.folders.iter().map(|row| &*row.id).collect();
     ids.sort_unstable();
-    assert_eq!((ids, asked.busy), (vec!["gone", "old"], true));
-    let old = asked.folders.iter().find(|row| row.id == "old");
+    assert_eq!((ids, asked.busy), (vec![&*went, &old], true));
+    let row = asked.folders.iter().find(|row| row.id == old);
     let root = checkout.path().display().to_string();
-    let bytes = u64::try_from(root.len()).expect("a length") + 5;
+    let row = row.map(|row| (&*row.checkout, row.bytes > 5));
+    assert_eq!(row, Some((&*root, true)));
+    assert!(left(&went) && left(&old), "a preview removes nothing");
+    clean(all.path(), How::Whole);
     assert_eq!(
-        old.map(|row| (&*row.checkout, row.bytes)),
-        Some((&*root, bytes))
-    );
-    assert!(left("gone") && left("old"), "a preview removes nothing");
-    expire(all.path());
-    assert_eq!(
-        ["used", "held", "gone", "old"].map(left),
+        [&used, &held_id, &went, &old].map(|id| left(id)),
         [true, true, false, false]
     );
+    let inside = fs::read_dir(&other).expect("the folder").count();
+    assert_eq!(inside, 0, "nothing is made in it");
     drop(held);
 }
 
@@ -91,13 +111,13 @@ fn the_shared_compiled_files_are_no_build_folder_and_go_when_nobody_uses_them() 
     let used = File::create(objects.join(USED)).expect("the time of use");
     assert!(list(all.path()).is_empty());
     assert_eq!(shared(all.path()).map(|shared| shared.bytes), Some(5));
-    expire(all.path());
-    assert!(prune(all.path(), true).shared.is_none() && objects.exists());
-    let long_ago = std::time::SystemTime::now() - KEPT - Duration::from_secs(60);
+    assert!(clean(all.path(), How::Whole).1.is_none() && objects.exists());
+    let long_ago = std::time::SystemTime::now() - KEPT - 2 * Duration::from_millis(DAY_MS);
     used.set_modified(long_ago).expect("an old time");
-    let asked = prune(all.path(), false);
-    assert_eq!(asked.shared.map(|shared| shared.bytes), Some(5));
+    let (_, asked) = clean(all.path(), How::Preview);
+    assert_eq!(asked.map(|shared| shared.bytes), Some(5));
     assert!(objects.exists(), "a preview removes nothing");
-    expire(all.path());
+    let (_, gone) = clean(all.path(), How::Whole);
+    assert_eq!(gone.map(|shared| shared.bytes), Some(5));
     assert!(!objects.exists());
 }

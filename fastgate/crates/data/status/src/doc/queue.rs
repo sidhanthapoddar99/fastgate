@@ -63,6 +63,9 @@ pub struct Running {
     /// Who started the command it belongs to.
     #[serde(default)]
     pub started_by: Starter,
+    /// The version of fastgate it runs with. `None` for a run of an older one, which does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fastgate: Option<String>,
     pub threads: u32,
     pub memory: u64,
     /// What its slice uses now, when it has one that could be read.

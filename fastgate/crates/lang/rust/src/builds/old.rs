@@ -17,6 +17,7 @@ use super::lane::{self, Lanes};
 use super::{cargo_config, native_settings, workspace};
 use crate::clippy;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_base::fs::upkeep::{self, bytes};
 use fastgate_base::ignored::CARGO_LOCKS;
 use fastgate_base::time::now_ms;
 use fastgate_workspace::config::Run;
@@ -136,6 +137,22 @@ pub fn of_lanes(lanes: &Lanes) -> Vec<Folder> {
         lane: Some(lane),
     };
     lanes.dirs().into_iter().map(folder).collect()
+}
+
+/// The build folders of the Clippy units in a project's lint `cache`, each below the folder of its
+/// checkout. Those of an older fastgate beside them are left alone, because a change there would
+/// look like a use, and they go when nobody used them.
+pub fn of_lints(cache: &Path) -> Vec<Folder> {
+    let mut dirs = upkeep::folders(cache);
+    dirs.retain(|dir| !upkeep::is_left(dir) && !starts(dir, b"rust-"));
+    let below = dirs.iter().flat_map(|dir| upkeep::folders(dir));
+    let units = below.filter(|dir| starts(dir, b"rust-"));
+    units.map(|build| Folder { build, lane: None }).collect()
+}
+
+fn starts(dir: &Path, with: &[u8]) -> bool {
+    let name = dir.file_name().unwrap_or_default();
+    name.as_encoded_bytes().starts_with(with)
 }
 
 impl Folder {
@@ -342,10 +359,6 @@ fn removable(build: &Path) -> bool {
         let _ = build;
         false
     }
-}
-
-fn bytes(dir: &Path) -> u64 {
-    lane::search::bytes(dir)
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -71,19 +71,24 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -
     with_id(cx, opened, failed, width)
 }
 
-/// The run's ID with its copy button on the box's edge, where it costs the page no row. What
-/// stands there already gives way where both do not fit.
+/// The run's ID with its copy button on the box's edge, where it costs the page no row, and the
+/// version of fastgate it ran with. What stands there already gives way where it does not fit
+/// beside the ID, and the version gives way before that.
 fn with_id(cx: &Cx<'_>, opened: &Opened, mut boxed: Detail, width: u16) -> Detail {
     let Some(id) = opened.run_id() else {
         return boxed;
     };
     let mut right = Line::from(cx.theme.span(Role::Dim, "Run ID "));
     right.spans.extend(details::run_id(cx.theme, id));
+    let version = opened.fastgate().map(|v| format!("fastgate {v}"));
+    let version = version.map(|v| Line::from(cx.theme.span(Role::Dim, v)));
     let edge = std::mem::take(&mut boxed.right);
-    let both = boxed.title.width() + right.width() + edge.width() + 2 * APART + EDGE_ENDS;
-    if edge.width() > 0 && both < usize::from(width) {
-        right.push_span(Span::raw(" ".repeat(APART)));
-        right.spans.extend(edge.spans);
+    for more in [edge, version.unwrap_or_default()] {
+        let both = boxed.title.width() + right.width() + more.width() + 2 * APART + EDGE_ENDS;
+        if more.width() > 0 && both < usize::from(width) {
+            right.push_span(Span::raw(" ".repeat(APART)));
+            right.spans.extend(more.spans);
+        }
     }
     boxed.right = right;
     boxed

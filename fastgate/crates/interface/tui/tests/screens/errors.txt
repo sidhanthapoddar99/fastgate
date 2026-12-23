@@ -60,10 +60,10 @@
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │ Met       once                                                                              │
  │ fastgate slot-3    │ │                                                                                             │
- │ ○ this project     │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log                    │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
+ │ ○ this project     │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                                     │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range          ? explain  q quit
 === 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -86,16 +86,16 @@
  │                    │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate            Fri │ │                                                          │
  │ Settings           │ │ ✓  10 Dec     failed     case                ● harbor · types      Thu │ │ Met       once                                           │
  │ In force         8 │ │ ✓  10 Dec     failed     case                ● build               Thu │ │                                                          │
- │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                  │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
- │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────────────────── ⧉ c │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps   │
- │                    │ │                                                                        │ │ its width'                                               │
- │ Help             ? │ │                                                                        │ │                                                          │
- │ Integrations     · │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
+ │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │                                                          │
+ │                    │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c │
+ │ Help             ? │ │                                                                        │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps   │
+ │ Integrations     · │ │                                                                        │ │ its width'                                               │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
  │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3                            │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Machine            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                             ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range                                                  ? explain  q quit
 === a broken file, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -145,15 +145,15 @@
  │                    │ │ │ |                                                                                         ▐
  │                    │ │ │ 12 | total.min(limit)                                                                     ▐
  │ Machine            │ │ │ | ^^^^^ not found in this scope                                                           ▐
- │ Processor      72% │ │                                                                                             ▐
+ │ Processor      72% │ │                                                                                             │
  │ Memory         65% │ │ Where     crates/core/src/lib.rs:12:5 · api, web, worker and cli                            │
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:27, and not passed since                │
  │ fastgate slot-3    │ │                                                                                             │
  │ ○ this project     │ │ Met       in at least 5 runs, first 13:12 at 90ad7f1                                        │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range          ? explain  q quit
 === some tests passed since, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -184,7 +184,7 @@
  │ Help             ? │ │                                                                                             ▐
  │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
  │                    │ │ │ assertion `left == right` failed: create returns 201                                      ▐
- │                    │ │ Compared  left   409                                                                        ▐
+ │                    │ │ Compared  left   409                                                                        │
  │ Machine            │ │           right  201                                                                        │
  │ Processor      72% │ │                  ^ first difference                                                         │
  │ Memory         65% │ │                                                                                             │
@@ -192,9 +192,9 @@
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:02, and not passed since                │
  │ ○ this project     │ │           Some tests passed since (14:07), but no full run has.                             │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range          ? explain  q quit
 === nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Errors   What fails, how often, and since when?
@@ -299,7 +299,7 @@
  │                    │ │ Kind      assertion                                                                         ▐
  │ Help             ? │ │                                                                                             ▐
  │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
- │                    │ │ │ assertion `left != right` failed: Output {                                                ▐
+ │                    │ │ │ assertion `left != right` failed: Output {                                                │
  │                    │ │ │   status: ExitStatus(unix_wait_status(0)),                                                │
  │ Machine            │ │ │   stdout:                                                                                 │
  │ Processor      72% │ │ │     {                                                                                     │
@@ -308,7 +308,7 @@
  │                    │ │ │       "ok": true,                                                                         │
  │ fastgate slot-3    │ │ │       "exit_code": 0,                                                                     │
  │ ○ this project     │ │ │       "summary": {                                                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 21 below, J or the wheel ─╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
 === a printed value, 160 by 48 ===
@@ -321,43 +321,43 @@
  │ Resources          │ │ both in harbor     │ │ in harbor and lumen     │ │ not counted before     │ │ came back after a pass     │ │ 1 today                │
  │ Speed            4 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────╯
  │ Disk             5 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────── ✓ passes now ─╮
- │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud │
- │ Remote CI        · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            │
- │                    │ │                                                                        │ │ Kind      assertion                                      │
- │ Analytics          │ │                                                                        │ │                                                          │
- │ Analytics        · │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── │
- │ Improve          7 │ │                                                                        │ │ │ assertion `left != right` failed: Output {             │
- │ Vulnerable    !2 · │ │                                                                        │ │ │   status: ExitStatus(unix_wait_status(0)),             │
- │ AI slop guard    · │ │                                                                        │ │ │   stdout:                                              │
- │ Code quality     · │ │                                                                        │ │ │     {                                                  │
- │                    │ │                                                                        │ │ │       "schema_version": 1,                             │
- │ Settings           │ │                                                                        │ │ │       "command": "check",                              │
- │ In force         8 │ │                                                                        │ │ │       "ok": true,                                      │
- │ Global        !1 9 │ │                                                                        │ │ │       "exit_code": 0,                                  │
- │ Project          · │ │                                                                        │ │ │       "summary": {                                     │
- │ Project local    · │ │                                                                        │ │ │         "file": "/tmp/.fastgate-1000…                  │
- │ Export           · │ │                                                                        │ │ Compared  left   Some(0)                                 │
- │                    │ │                                                                        │ │           right  Some(0)                                 │
- │ Help             ? │ │                                                                        │ │                  the two are equal                       │
- │ Integrations     · │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ Where     …e/cli/tests/verdict_cache/interrupted.rs:28:5 │
- │                    │ │                                                                        │ │           cli-tests                                      │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ slot-1    failed 3 Dec 10:30, passed again 3 Dec 11:00   │
- │ Machine            │ │                                                                        │ │                                                          │
- │ Processor      72% │ │                                                                        │ │ Met       once                                           │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
- │ 18.8/23.1/32       │ │                                                                        │ │ Log       …-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log │
- │                    │ │                                                                        │ │                                                          │
- │ Memory         65% │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ fastgate run --no-fail-fast cli-tests --case             │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves │
- │                    │ │                                                                        │ │ _no_result'                                              │
- │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
- │ fastgate slot-3    │ │                                                                        │ │ Its newest run is not among the runs listed.             │
- │ ○ this project     │ │                                                                        │ │                                                          │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud ▐
+ │ Remote CI        · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            ▐
+ │                    │ │                                                                        │ │ Kind      assertion                                      ▐
+ │ Analytics          │ │                                                                        │ │                                                          ▐
+ │ Analytics        · │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── ▐
+ │ Improve          7 │ │                                                                        │ │ │ assertion `left != right` failed: Output {             ▐
+ │ Vulnerable    !2 · │ │                                                                        │ │ │   status: ExitStatus(unix_wait_status(0)),             ▐
+ │ AI slop guard    · │ │                                                                        │ │ │   stdout:                                              ▐
+ │ Code quality     · │ │                                                                        │ │ │     {                                                  ▐
+ │                    │ │                                                                        │ │ │       "schema_version": 1,                             ▐
+ │ Settings           │ │                                                                        │ │ │       "command": "check",                              ▐
+ │ In force         8 │ │                                                                        │ │ │       "ok": true,                                      ▐
+ │ Global        !1 9 │ │                                                                        │ │ │       "exit_code": 0,                                  ▐
+ │ Project          · │ │                                                                        │ │ │       "summary": {                                     ▐
+ │ Project local    · │ │                                                                        │ │ │         "file": "/tmp/.fastgate-1000…                  ▐
+ │ Export           · │ │                                                                        │ │ Compared  left   Some(0)                                 ▐
+ │                    │ │                                                                        │ │           right  Some(0)                                 ▐
+ │ Help             ? │ │                                                                        │ │                  the two are equal                       ▐
+ │ Integrations     · │ │                                                                        │ │                                                          ▐
+ │                    │ │                                                                        │ │ Where     …e/cli/tests/verdict_cache/interrupted.rs:28:5 ▐
+ │                    │ │                                                                        │ │           cli-tests                                      ▐
+ │                    │ │                                                                        │ │                                                          ▐
+ │                    │ │                                                                        │ │ slot-1    failed 3 Dec 10:30, passed again 3 Dec 11:00   ▐
+ │ Machine            │ │                                                                        │ │                                                          ▐
+ │ Processor      72% │ │                                                                        │ │ Met       once                                           ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          ▐
+ │ 18.8/23.1/32       │ │                                                                        │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                  ▐
+ │                    │ │                                                                        │ │                                                          ▐
+ │ Memory         65% │ │                                                                        │ │ Log       …-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log ▐
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c ▐
+ │                    │ │                                                                        │ │ fastgate run --no-fail-fast cli-tests --case             ▐
+ │ Writes    212 MB/s │ │                                                                        │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves ▐
+ │                    │ │                                                                        │ │ _no_result'                                              ▐
+ │ fastgate slot-3    │ │                                                                        │ │                                                          ▐
+ │ ○ this project     │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────── ↓ 1 below, J or the wheel ─╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
 === a printed value, 220 by 48 ===
@@ -394,16 +394,16 @@
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ Met       once                                                                      │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
- │ Processor      72% │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log    │
+ │ Processor      72% │ │                                                                                                         │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                                             │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
- │ 18.8/23.1/32       │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
- │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast cli-tests --case                                        │
- │ Memory         65% │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'                 │
- │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
- │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
- │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
- │ Writes    212 MB/s │ │                                                                                                         │ │                                                                                     │
+ │ 18.8/23.1/32       │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log    │
  │                    │ │                                                                                                         │ │                                                                                     │
+ │ Memory         65% │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │ fastgate run --no-fail-fast cli-tests --case                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'                 │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Writes    212 MB/s │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
@@ -434,17 +434,17 @@
  │ Global        !1 9 │ │                                                                                                         │ │                                                                                     │
  │ Project          · │ │                                                                                                         │ │ Met       in 2 runs, first 11 Dec                                                   │
  │ Project local    · │ │                                                                                                         │ │                                                                                     │
- │ Export           · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
+ │ Export           · │ │                                                                                                         │ │ First run 24157c8629ac  by 0.1.230                                                  │
+ │                    │ │                                                                                                         │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                                             │
+ │ Help             ? │ │                                                                                                         │ │                                                                                     │
+ │ Integrations     · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
  │                    │ │                                                                                                         │ │                                                                                     │
- │ Help             ? │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
- │ Integrations     · │ │                                                                                                         │ │ fastgate run --no-fail-fast fastgate --case                                         │
+ │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast fastgate --case                                         │
  │                    │ │                                                                                                         │ │ 'unseen::spelled::a_prefix_matches_its_word'                                        │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
- │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
- │ Processor      72% │ │                                                                                                         │ │                                                                                     │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
+ │ Processor      72% │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ 18.8/23.1/32       │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Memory         65% │ │                                                                                                         │ │                                                                                     │
@@ -496,7 +496,7 @@
  │                    │ │ │ }                                                                                         │
  │ fastgate slot-3    │ │                                                                                             │
  │ ○ this project     │ │ Where     crates/vector/tests/contract.rs:99:9 · vector                                     │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 12 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
  find: contract▏   1 of 15 match
  ↑↓ move  Enter keep  Esc clear
 === an error value, 120 by 40 ===
@@ -530,13 +530,13 @@
  │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
  │                    │ │ │ called `Result::unwrap()` on an `Err` value: [                                            ▐
  │                    │ │ │   Diagnostic {                                                                            ▐
- │ Machine            │ │ │     code: Code { id: "FG2060", exit: Usage },                                             ▐
+ │ Machine            │ │ │     code: Code { id: "FG2060", exit: Usage },                                             │
  │ Processor      72% │ │ │     cause: "this config is older than 0.4.0"                                              │
  │ Memory         65% │ │ │   }                                                                                       │
  │ Writes    212 MB/s │ │ │ ]                                                                                         │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ Where     src/config/own_boundaries.rs:77:41 · rust                                         │
  │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
  find: FG2060▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear

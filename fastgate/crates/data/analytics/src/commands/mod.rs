@@ -12,6 +12,7 @@ mod short_id;
 mod sums;
 #[cfg(test)]
 mod tests;
+mod waits;
 mod write;
 
 pub use cause::{Cause, cause_key};
@@ -23,8 +24,10 @@ pub use read::{
     first_of_version, newest_end, project_of, projects, read, started_in, window,
 };
 pub(crate) use short_id::fill_all;
-pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, find, is_short_id};
+pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
+pub(crate) use short_id::{SHOWN_COLUMNS, shown, shown_columns};
 pub use sums::spread;
+pub use waits::for_what;
 pub use write::{Ended, record_ended};
 
 use crate::outcome;

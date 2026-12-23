@@ -3,9 +3,11 @@
 //! out nothing here: `fastgate-analyze` does, over the records alone.
 
 mod args;
+mod change;
+mod findings;
 mod kept;
 mod page;
-mod period;
+pub(super) mod period;
 mod source;
 mod story;
 mod summary;
@@ -55,7 +57,7 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "Exit 2: there is no zip of that name",
                 },
             ],
-            related: &["last", "status", "times", "export"],
+            related: &["analyze compare", "last", "status", "times", "export"],
             exit_codes: &[
                 (0, "the runs were read; none that fits is not an error"),
                 (2, "a wrong filter, or a zip that is no export"),
@@ -92,6 +94,8 @@ pub(crate) const SPEC: Spec = Spec {
             env: Some(&[HOME_VAR]),
             ..Doc::EMPTY
         },
+        change::compare::DOC,
+        change::trend::DOC,
     ],
     env: &[HOME_VAR, CONFIG_VAR],
 };
@@ -104,10 +108,11 @@ fn command() -> Command {
              processor time their targets used (core time), the time from each command to its \
              verdict, and how much of the granted threads was used. Then where the time went, how \
              the runs ended, what they waited for, and the targets and runs that took the most. \
-             `fastgate analyze run <ID>` tells everything about one run. It reads the records \
-             only, never a log, and changes nothing. A number that nobody measured reads unknown, \
-             never 0, and a sum says how many of its parts are unknown. The store keeps the last \
-             92 days with runs.",
+             `fastgate analyze run <ID>` tells everything about one run, `fastgate analyze \
+             compare` whether something got faster, and `fastgate analyze trend <TARGET>` since \
+             when. It reads the records only, never a log, and changes nothing. A number that \
+             nobody measured reads unknown, never 0, and a sum says how many of its parts are \
+             unknown. The store keeps the last 92 days with runs.",
         )
         .args_conflicts_with_subcommands(true)
         .arg(source::from_arg())
@@ -123,11 +128,15 @@ fn command() -> Command {
                 )
                 .arg(source::from_arg()),
         )
+        .subcommand(change::compare::command())
+        .subcommand(change::trend::command())
 }
 
 fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("run", sub)) => one(sub),
+        Some(("compare", sub)) => change::compare::run(sub),
+        Some(("trend", sub)) => change::trend::run(sub),
         _ => many(m),
     }
 }
@@ -138,20 +147,32 @@ fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
     let runs: Vec<&commands::Command> = asked.runs.iter().collect();
     let read = fastgate_analyze::Read::of(&runs);
     let summary = fastgate_analyze::summary(&runs, &asked.filter, asked.top);
+    let findings = findings::Told::of(&source, &asked, &read, m)?;
     Ok(Outcome::new()
-        .text(summary::text(&source.told, &asked, &read, &summary))
+        .text(summary::text(
+            &source.told,
+            &asked,
+            &read,
+            (&summary, &findings),
+        ))
         .field("source", &source.told)
         .field("period", asked.period)
         .field("filter", &asked.filter)
         .field("read", &read)
-        .field("summary", &summary))
+        .field("summary", &summary)
+        .field("findings", &findings))
+}
+
+/// The kept run that `id` names, of any project.
+fn named(source: &Source, id: &str) -> Result<commands::Command, Failure> {
+    let found = source.ask(|reader| named_run::one(reader, None, id))?;
+    Ok(found.ok_or_else(|| named_run::none(id))?)
 }
 
 fn one(m: &ArgMatches) -> Result<Outcome, Failure> {
     let id = m.get_one::<String>("id").expect("the ID is required");
     let source = Source::open(m)?;
-    let named = source.ask(|reader| named_run::one(reader, None, id))?;
-    let named = named.ok_or_else(|| named_run::none(id))?;
+    let named = named(&source, id)?;
     // The run comes from the same read as those it is compared with.
     let history = source.runs(Some(&named.project), (i64::MIN, i64::MAX))?;
     let run = history.iter().find(|run| run.id == named.id);

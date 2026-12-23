@@ -13,7 +13,8 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 | `CaseKeys` | the random key kept in the home, and the keyed digests that history stores in place of a case's name |
 | `version` | `Version`, `read`, `parse`, `check`, `STATE_FORMAT`, `OLDEST_USABLE`: the `VERSION` file, read with care because the home is shared |
 | `first_use` | `scan`, `Scan`, `allowed`, `unknown_state`: whether a home with no `VERSION` is new, or holds state in an unknown format |
-| `logs` | `MAX_AGE`, the 30 days that logs and idle build lanes stay, `destination`, `Activity`, `new_file`, `TextLog`, `wrote`, `wrote_folder`: the managed log area, its retention lock, the stamp beside it that lets a writer skip the prune for an hour while under 16 MiB was written, and a text log bounded in size that still drains its producer |
+| `logs` | `MAX_AGE`, the 30 days that logs stay, `destination`, `Activity`, `new_file`, `TextLog`, `wrote`, `wrote_folder`: the managed log area, its retention lock, the stamp beside it that lets a writer skip the prune for an hour while under 16 MiB was written, and a text log bounded in size that still drains its producer |
+| `logs::started` | `Started`, `newest`, `any_runs`, `reported`: what a run or a gate leaves at its start, which says of a killed run that it began, and of a project that a run is alive |
 | `checkout_lock` | `exclusive`, `share`, `Hold`, `Unlockable`: the lock in a Git folder that a gate holds alone and standalone runs share. On Linux a run inside the lock's holder does not wait for it |
 | `fault` | `wrong_kind`: the diagnostic for a home entry of the wrong kind |
 
@@ -21,7 +22,7 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 
 - `fastgate-base`, for the safe file reads, atomic writes, file identities and file lock, the `FASTGATE_HOME` variable name, and the hex encoder of project IDs.
 - `fastgate-diag`, because a home that cannot be opened, read or written is a `Diagnostic`.
-- `serde`, because the layout, the located home and project IDs serialize into `--json` documents.
+- `serde`, because the layout, the located home and project IDs serialize into `--json` documents, and `serde_json`, for what a run leaves at its start.
 - `sha2`, for the digest in a derived project ID and the keyed case digests.
 - `getrandom`, for the operating system's random source that seeds the case key on every platform.
 - `tempfile`, for the private file a staged log is written to first.

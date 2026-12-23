@@ -1,15 +1,19 @@
 //! `fastgate improve`: the project's suggestions followed over time, each with how often it was
 //! seen and where it stands, and `fastgate improve set`, which saves where one stands.
 
+mod text;
+
 use super::load_args::{CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, config_file_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::{runview, selection};
+use crate::{runview, selection, version};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgMatches, Command};
-use fastgate_analytics::insights::{self, track};
+use fastgate_analytics::insights::{self, Wins, track};
+use fastgate_analytics::{commands, local_time};
+use fastgate_analyze::TargetCosts;
 use fastgate_diag::{Diagnostic, codes::cli::USAGE, codes::home::HOME_IO};
 use fastgate_status::Tracked;
-use std::fmt::Write as _;
+use text::text;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "improve",
@@ -23,7 +27,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate improve",
-                    does: "Each suggestion of the project: its id, status, how often a gate saw it, and what to change",
+                    does: "Each suggestion of the project, the most time to win first: its id, status, that time, how often a gate saw it, the runs that first and last did, and what to change",
                 },
                 Example {
                     run: "fastgate improve --config fastgate.toml",
@@ -34,7 +38,7 @@ pub(crate) const SPEC: Spec = Spec {
                 run: "fastgate improve cli-tests",
                 does: "Exit 2: improve takes no target, because it lists the whole project",
             }],
-            related: &["status --machine", "times"],
+            related: &["analyze", "status --machine", "times"],
             schema: Some(include_str!("../../../../../schemas/commands/improve.json")),
             env: None,
             ..Doc::EMPTY
@@ -66,6 +70,9 @@ pub(crate) const SPEC: Spec = Spec {
     env: &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR],
 };
 
+/// How many days of runs say what a suggestion can win.
+const DAYS: i64 = 7;
+
 const STATUSES: [&str; 4] = ["not-started", "in-progress", "fixed", "dropped"];
 
 fn command() -> Command {
@@ -75,7 +82,16 @@ fn command() -> Command {
             "Show the suggestions each gate of this project stores, followed over time: each \
              one's id, its status, how many refreshes saw it, and what to change. fastgate calls \
              a suggestion fixed once ten refreshes in a row miss it, unless a person set it \
-             dropped or fixed; one a person called fixed that comes back reads not-addressed. \
+             dropped or fixed; one a person called fixed that comes back reads not-addressed. One \
+             reads gone when another version of fastgate than the one that last found it stopped \
+             finding it. Each names its first and its last run, by its version of fastgate and \
+             the ID that `fastgate analyze run` takes. \
+             The suggestions stand in the order of the time they can win: how much earlier the \
+             runs of the last 7 days would have ended at most without the target, or what it cost \
+             that a target got slower, by the same rules as the findings of `fastgate analyze`. \
+             Suggestions about one target share one time, so do not add them up. It reads unknown \
+             where the kept runs do not say, as for a single case, and older for a target that \
+             got slower before those days. A closed one has no time. \
              The live view's Improve page shows the same list.",
         )
         .arg(config_file_arg())
@@ -109,15 +125,17 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         _ => None,
     };
-    let rows = rows(&located.path, &project)?;
+    let period = Period::until_now();
+    let rows = rows(&located.path, &project, period)?;
     let mut body = match &set {
         Some(entry) => format!("{} is {} now\n", entry.id, entry.status),
         None => String::new(),
     };
-    body.push_str(&text(&rows));
+    body.push_str(&text(&rows, version::shown()));
     Ok(Outcome::new()
         .text(body)
         .field("project", project.as_str())
+        .field("period", period)
         .field("tracked", &rows)
         .field("set", set)
         .diagnostics(loaded.warnings.clone()))
@@ -129,11 +147,49 @@ struct Row {
     #[serde(flatten)]
     tracked: Tracked,
     message: Option<String>,
+    /// How much the runs of the period can win by it at most.
+    time_ms: Option<u64>,
+    /// Why there is no such time, when there is none.
+    no_time: Option<NoTime>,
 }
 
-/// The project's followed suggestions from the store, the most recently seen or set first, each
-/// with the message of the last gate's suggestion of the same key.
-fn rows(home: &std::path::Path, project: &fastgate_store::ProjectId) -> Result<Vec<Row>, Failure> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum NoTime {
+    /// Nobody has to follow it any more.
+    Closed,
+    /// Its target got slower before the period, whose runs so do not know the old time.
+    Older,
+    /// The kept runs do not say.
+    Unknown,
+}
+
+/// The runs whose time the suggestions are measured on.
+#[derive(Clone, Copy, serde::Serialize)]
+struct Period {
+    since_ms: i64,
+    until_ms: i64,
+}
+
+impl Period {
+    /// The last seven days, as `fastgate analyze` reads them by itself.
+    fn until_now() -> Self {
+        let now = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(i64::MAX);
+        Self {
+            since_ms: now.saturating_sub(DAYS * 24 * 60 * 60 * 1000),
+            until_ms: now.saturating_add(1),
+        }
+    }
+}
+
+/// The project's followed suggestions from the store, those still open first, and of each the one
+/// that can win the most time first. Each has the message of the last gate's suggestion of the same
+/// key.
+fn rows(
+    home: &std::path::Path,
+    project: &fastgate_store::ProjectId,
+    period: Period,
+) -> Result<Vec<Row>, Failure> {
     let Some(reader) = fastgate_analytics::timings::open_reader_at(home)? else {
         return Ok(Vec::new());
     };
@@ -143,16 +199,47 @@ fn rows(home: &std::path::Path, project: &fastgate_store::ProjectId) -> Result<V
         Diagnostic::error(&HOME_IO, why)
     })?;
     let current = snapshot.map(|s| s.suggestions).unwrap_or_default();
-    Ok(followed
-        .into_iter()
+    let within = (period.since_ms, period.until_ms);
+    let runs = commands::started_in(&reader, Some(project.as_str()), within)?;
+    let days = match (runs.first(), runs.last()) {
+        (Some(first), Some(last)) => local_time::days(first.started_ms, last.started_ms)?,
+        _ => Vec::new(),
+    };
+    let costs = TargetCosts::of(runs.iter().collect(), &days);
+    let mut rows: Vec<Row> = (followed.into_iter())
         .map(|entry| {
             let found = current.iter().find(|s| track::key(s) == entry.key);
+            let tracked = Tracked::from(entry);
+            let time = match text::closed(&tracked.status) {
+                true => Err(NoTime::Closed),
+                false => time(&tracked, &costs, period),
+            };
             Row {
+                time_ms: time.ok(),
+                no_time: time.err(),
                 message: found.map(|s| s.message.clone()),
-                tracked: Tracked::from(entry),
+                tracked,
             }
         })
-        .collect())
+        .collect();
+    rows.sort_by_key(|row| {
+        let closed = text::closed(&row.tracked.status);
+        (closed, std::cmp::Reverse(row.time_ms))
+    });
+    Ok(rows)
+}
+
+/// What the suggestion can win, by the rules of the findings of `fastgate analyze`.
+fn time(entry: &Tracked, costs: &TargetCosts<'_>, period: Period) -> Result<u64, NoTime> {
+    let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
+    let key = track::parts(&entry.key).ok_or(NoTime::Unknown)?;
+    let time = match insights::wins(key.code, key.subject).ok_or(NoTime::Unknown)? {
+        Wins::EarlierEnd => costs.at_the_end(key.kind, key.target),
+        Wins::OldTime if first_ms < period.since_ms => return Err(NoTime::Older),
+        Wins::OldTime => costs.got_slower(key.kind, key.target, first_ms),
+    };
+    let time = time.ok_or(NoTime::Unknown)?;
+    u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
 }
 
 /// Saves the status the command line names, or says why it cannot.
@@ -166,64 +253,18 @@ fn set(
         .get_one::<String>("status")
         .expect("the status is required");
     let status = track::Status::of_word(word).expect("the parser takes only statuses");
-    let Some(entry) = insights::set_status(home, project, track::Named::Id(id), status)? else {
+    let Some(entry) = insights::set_status(
+        home,
+        project,
+        track::Named::Id(id),
+        status,
+        version::shown(),
+    )?
+    else {
         let why = format!("no suggestion of this project has the id `{id}`");
         return Err(Diagnostic::error(&USAGE, why)
             .next("fastgate improve")
             .into());
     };
     Ok(Tracked::from(entry))
-}
-
-/// One line per suggestion: its id, status, how many refreshes saw it, and what to change. One
-/// the last gate no longer found shows its key.
-fn text(rows: &[Row]) -> String {
-    if rows.is_empty() {
-        return "no suggestions yet: each `fastgate gate` stores what it finds\n".into();
-    }
-    let mut body = format!("{:<8}  {:<13}  {:>5}  suggestion\n", "id", "status", "seen");
-    for Row { tracked, message } in rows {
-        let said = message.as_deref().map_or(tracked.key.as_str(), headline);
-        let _ = writeln!(
-            body,
-            "{:<8}  {:<13}  {:>5}  {said}",
-            tracked.id, tracked.status, tracked.seen
-        );
-    }
-    body
-}
-
-/// The first sentence of a suggestion, which says what to change.
-fn headline(message: &str) -> &str {
-    message.split_once(". ").map_or(message, |(first, _)| first)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_suggestion_is_one_line_with_its_id_status_and_count() {
-        let row = |message: Option<&str>| Row {
-            tracked: Tracked {
-                key: "FG6918:test:cli-tests:".into(),
-                id: "1a2b3c4d".into(),
-                status: "in-progress".into(),
-                seen: 12,
-                first_ms: 1,
-                last_seen_ms: Some(2),
-            },
-            message: message.map(str::to_owned),
-        };
-        let said = text(&[row(None), row(Some("Split it. It is long."))]);
-        assert!(
-            said.contains("1a2b3c4d  in-progress       12  FG6918:test:cli-tests:\n"),
-            "{said}"
-        );
-        assert!(
-            said.contains("1a2b3c4d  in-progress       12  Split it\n"),
-            "{said}"
-        );
-        assert!(text(&[]).starts_with("no suggestions yet"));
-    }
 }

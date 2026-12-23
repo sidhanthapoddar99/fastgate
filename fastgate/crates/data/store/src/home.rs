@@ -115,6 +115,29 @@ impl Home {
         Ok((dir, written))
     }
 
+    /// The projects that have a folder in a per-project entry, by the ID that each folder records.
+    /// A folder that records none, or another one than its name says, is no project's.
+    pub fn projects_in(&self, area: Area) -> fastgate_diag::Result<Vec<ProjectId>> {
+        let dir = self.path(area);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_fault(&dir, "listed", &e)),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| io_fault(&dir, "listed", &e))?;
+            let claim = read_claim(&entry.path().join(PROJECT_ID_FILE));
+            let id = claim
+                .ok()
+                .flatten()
+                .and_then(|id| String::from_utf8(id).ok());
+            let id = id.and_then(|id| ProjectId::explicit(id.trim_end()).ok());
+            found.extend(id.filter(|id| *entry.file_name() == *id.folder_name()));
+        }
+        Ok(found)
+    }
+
     /// One owner's subfolder of the project's cache folder, created when missing, with how durable
     /// its creation was. Every worktree of a project shares it.
     pub fn cache_dir(
@@ -293,6 +316,24 @@ mod tests {
             .project_dir(Area::Cache, &id)
             .expect("again, the same project");
         assert!(home.project_dir(Area::Queue, &id).is_err());
+    }
+
+    #[test]
+    fn the_projects_of_an_entry_are_those_whose_folders_record_them() {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::open(&located(dir.path())).expect("open");
+        let id = |id: &str| ProjectId::explicit(id).expect("id");
+        for project in ["p", "Q"] {
+            let _ = home.project_dir(Area::Logs, &id(project)).expect("claimed");
+        }
+        let logs = home.path(Area::Logs);
+        std::fs::create_dir(logs.join("unclaimed")).expect("mkdir");
+        std::fs::create_dir(logs.join("copied")).expect("mkdir");
+        std::fs::write(logs.join("copied").join(PROJECT_ID_FILE), "p\n").expect("write");
+        let mut found = home.projects_in(Area::Logs).expect("listed");
+        found.sort_by_key(ToString::to_string);
+        assert_eq!(found, [id("Q"), id("p")]);
+        assert_eq!(home.projects_in(Area::Removed).expect("no folder"), []);
     }
 
     /// A folder that cannot be written proves the second open only read its claim.

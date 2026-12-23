@@ -5,8 +5,14 @@
 Added
 
 - **`fastgate analyze` says where the time of your runs went:** core time, the time to the verdict, what was waited, built and tested, and the targets and runs that cost the most. `fastgate analyze run <ID>` tells why one run took that long or failed. Both read another machine's export with `--from <zip>`.
+- **`fastgate analyze compare` says whether something got faster:** this week against the week before, one version of fastgate against another (`--fastgate 0.6.2 0.7.0`), or two runs by their IDs. It holds only like against like, keeps core time and threads used apart, and says "no clear difference" for few runs or a difference inside the usual spread.
+- **`fastgate analyze` ends with what is worth doing:** at most five findings, the most hours first. Examples are a target that sets the end of most runs, waiting for threads, the same red cause again and again, and a target that takes longer for each case. Each has its hours, the evidence, how sure it is and the command that shows more, and says when an earlier finding counts the same hours.
+- **`fastgate improve` shows how much time each open suggestion can win** in the runs of the last 7 days, by the same rules, and lists the most first.
+- **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
+- **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
+- **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 - A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
 
 Changed
@@ -14,14 +20,23 @@ Changed
 - **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
 - **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
 - The live view's page Slop guard is called AI slop guard.
+- **What is kept of a project in a temporary folder goes by itself** seven days after its last run. Other projects keep their records as before.
+- **A run's details start with its run ID** and the copy sign, also in a small panel, and show the fastgate version it ran with.
+- **Unchanged Rust and Go runs answer sooner.** To find what doctests read, fastgate parses each Rust source once and several at a time. It asks for Go's list of packages once instead of twice in more projects: also with a `go.work`, with embedded files, and with ignored folders that `.fastignore` names.
+- **After an edit to code that many tests import, Vitest and Jest start the longest test files early again.** The files nearest the change and the longest ones now take turns. Before, all near files came first, and a long file could start last and hold up the run. In a first run, when no times are known, the near files still come first.
 - A disk that falls below its floor no longer stops a run that has started. The run warns once (`FG8036`) and goes on, down to a last 1 % or 512 MiB, where it starts nothing more (`FG8037`). New runs still wait.
 - While cores are idle, a run starts more Rust cases than it has threads, as far as its memory goes (Linux with systemd). `threads` sets the most.
+- On Linux, a run keeps the list of its running Rust cases in memory. It wrote that list to the disk twice for each case, so on a busy disk many short cases waited for each other.
 - A pytest suite with a range of copies starts on the threads that are free, at least half of what it could use.
 - `in_run_queue_reason` can also be `memory` or `copies`.
 - A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.
+- **The build folders that nobody needs go by themselves.** A lint, a typecheck or a CMake build keeps its builds in fastgate's own folder, one for each checkout, and they stayed for ever, up to many gigabytes for each checkout that was gone. Once a day, after an answer, fastgate now removes those of checkouts that are gone, and those that nobody used for 30 days. One line says how many and their size. A run that a full disk would stop does it first.
+  - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
+  - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
+  - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
 - Test cases with their own database copy wait far less for each other while the copies are made and dropped.
 - The end of a run with many database copies is faster, because all secrets are searched for at once.
-- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, beside one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
+- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, run together with one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
 
@@ -34,6 +49,9 @@ Fixed
 - A target that did not run shows `!` in the summary of a run, as in the live view.
 - A question that a program asks without a line break now shows at once under `fastgate queue exec` when its two outputs share one pipe.
 - A run that gives threads back starts no extra test case from an older reading, and an extra case then counts its full memory.
+- **With Vitest 3, a test file that crashes or does not load is red.** Such a run ended with exit 3 and named no file, or left the file out of the failures. Vitest 4 and 5 were right already.
+- **`FG6038` names every file at once.** It named the first file that a run read and changed, so each new line in `rewrites` led to the next file. The one line it prints now holds all of them, and the files the run put back too.
+- **A queue's folder in RAM goes with its last run.** The empty folder stayed in `/tmp/.fastgate-<uid>` before.
 - On a full and busy PostgreSQL server, a case with its own copy is no longer refused with "too many connections" by a connection of fastgate's own.
 
 ## 0.7.0

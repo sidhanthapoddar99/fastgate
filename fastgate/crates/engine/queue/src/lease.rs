@@ -34,6 +34,8 @@ pub struct Lease {
     claim_files: Vec<LeaseFile>,
     /// Claims of this registration already charged to the enclosing run.
     covered_claims: Vec<model::Ask>,
+    /// What this process writes to beside the disks of the enclosing run, by its own claims.
+    claimed_disks: Vec<model::DiskPolicy>,
     waited: Duration,
     /// Whether this process is the lease's command, by its launch receipt.
     pub(crate) own_command: bool,
@@ -114,6 +116,7 @@ impl Lease {
             file: Some(file),
             claim_files: Vec::new(),
             covered_claims: Vec::new(),
+            claimed_disks: Vec::new(),
             waited,
             own_command: false,
             watch: Some(watch),
@@ -282,7 +285,7 @@ impl Lease {
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<S, T> {
-        self.checked(false, self.record.ticket.disk.clone(), stop, tell)
+        self.checked(false, self.disks(), stop, tell)
     }
 
     /// The producer gate can also verify the enclosing scope that direct captures inherit. `tell` hears
@@ -297,7 +300,7 @@ impl Lease {
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<T> {
-        self.checked(direct, self.record.ticket.disk.clone(), || false, tell)
+        self.checked(direct, self.disks(), || false, tell)
     }
 
     /// The check for a command that ends a service. It needs no room on a disk.
@@ -309,13 +312,13 @@ impl Lease {
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<> {
-        self.checked(true, None, || false, |_| {})
+        self.checked(true, Vec::new(), || false, |_| {})
     }
 
     fn checked<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         direct: bool,
-        disk: Option<model::DiskPolicy>,
+        disks: Vec<model::DiskPolicy>,
         stop: S,
         tell: T,
     ) -> impl Fn(
@@ -329,8 +332,13 @@ impl Lease {
         let watch = crate::launch::Watch::for_lease(&self.record);
         let lease = self.record.clone();
         let inherited = self.is_inherited();
+        let looks = crate::disk::Looks::default();
         move |phase, deadline, authorize| {
-            crate::disk::has_room(&disk)?;
+            if phase == WorkPhase::Case {
+                looks.now_and_then(&disks)?;
+                return authorize();
+            }
+            looks.now(&disks)?;
             let mut wait = Wait::new(&tell);
             let waits = phase == WorkPhase::Preflight;
             let admission = crate::launch::check_start_until(
@@ -387,8 +395,16 @@ impl Lease {
         self.covered_claims = claims;
     }
 
-    pub(crate) fn hold_claim(&mut self, file: LeaseFile) {
+    /// Keeps a claim made under this lease, and the disks that it was made for.
+    pub(crate) fn hold_claim(&mut self, file: LeaseFile, disk: Option<model::DiskPolicy>) {
         self.claim_files.push(file);
+        self.claimed_disks.extend(disk);
+    }
+
+    /// Every disk that this process writes to under the lease.
+    fn disks(&self) -> Vec<model::DiskPolicy> {
+        let own = self.record.ticket.disk.iter();
+        own.chain(&self.claimed_disks).cloned().collect()
     }
 
     fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
@@ -505,6 +521,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         file: None,
         claim_files: Vec::new(),
         covered_claims: Vec::new(),
+        claimed_disks: Vec::new(),
         waited: Duration::ZERO,
         own_command: false,
         watch: None,

@@ -13,171 +13,13 @@
           "$ref": "envelope.json#/$defs/analyzed_source"
         },
         "period": {
-          "type": "object",
-          "description": "From the first moment on, and before the second, in milliseconds since the Unix epoch.",
-          "required": [
-            "since_ms",
-            "until_ms"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "since_ms": {
-              "type": "integer"
-            },
-            "until_ms": {
-              "type": "integer"
-            }
-          }
+          "$ref": "envelope.json#/$defs/analyzed_period"
         },
         "filter": {
-          "type": "object",
-          "description": "Each part that is not null leaves out the runs it does not fit.",
-          "required": [
-            "project",
-            "worktree",
-            "target",
-            "command",
-            "result",
-            "starter",
-            "fastgate",
-            "filtered"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "project": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "worktree": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Its path, or the end of it."
-            },
-            "target": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "command": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "result": {
-              "enum": [
-                "passed",
-                "failed",
-                "not_run",
-                "interrupted",
-                null
-              ]
-            },
-            "starter": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "fastgate": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "filtered": {
-              "type": [
-                "boolean",
-                "null"
-              ],
-              "description": "Only the runs that chose some cases, or only those that did not."
-            }
-          }
+          "$ref": "envelope.json#/$defs/analyzed_filter"
         },
         "read": {
-          "type": "object",
-          "description": "The runs the answer was made from.",
-          "required": [
-            "runs",
-            "projects",
-            "first_ms",
-            "last_ms",
-            "lacking"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "runs": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "projects": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": [
-                  "project",
-                  "runs"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "project": {
-                    "type": "string"
-                  },
-                  "runs": {
-                    "type": "integer",
-                    "minimum": 0
-                  }
-                }
-              },
-              "description": "The one with the most runs first."
-            },
-            "first_ms": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "description": "When the first of them started."
-            },
-            "last_ms": {
-              "type": [
-                "integer",
-                "null"
-              ],
-              "description": "When the last of them started."
-            },
-            "lacking": {
-              "type": "object",
-              "description": "How many of the runs lack a number.",
-              "required": [
-                "stages",
-                "core",
-                "threads"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "stages": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Where their time went."
-                },
-                "core": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "The processor time of a target."
-                },
-                "threads": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "The threads they were granted."
-                }
-              }
-            }
-          }
+          "$ref": "envelope.json#/$defs/analyzed_read"
         },
         "summary": {
           "type": "object",
@@ -277,6 +119,63 @@
               "description": "The runs that took the longest, first, as many as --top says."
             }
           }
+        },
+        "findings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first",
+            "more",
+            "temporary"
+          ],
+          "description": "What is worth doing about the time of these runs.",
+          "properties": {
+            "first": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/finding"
+              },
+              "description": "The one with the most time first."
+            },
+            "more": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many more there are, each with less time. One below a hundredth of the time of the runs is none."
+            },
+            "temporary": {
+              "description": "The projects in folders for temporary files, which no finding is about. Null when the answer is about one project, or is made from an export.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "projects",
+                    "runs",
+                    "time_ms"
+                  ],
+                  "properties": {
+                    "projects": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "From command to verdict, added up over their runs."
+                    }
+                  }
+                }
+              ]
+            }
+          }
         }
       },
       "if": {
@@ -365,6 +264,105 @@
           ],
           "minimum": 0,
           "description": "The most memory it took at once in any run."
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "project",
+        "target",
+        "kind",
+        "time_ms",
+        "runs",
+        "counted_before_ms",
+        "message",
+        "evidence",
+        "sure",
+        "why",
+        "next"
+      ],
+      "properties": {
+        "rule": {
+          "enum": [
+            "sets_the_end",
+            "waited_for_threads",
+            "waited_for_memory",
+            "never_reused",
+            "same_cause",
+            "red_and_green",
+            "got_slower",
+            "repeated"
+          ],
+          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. never_reused: a test that ran again in the state in which it was green, and reused no pass in any of the runs. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: a target that was red and green in one state; its red runs count. got_slower: a target that builds and tests longer for each case since a day. repeated: green commands run again in the same state. The same state is the same command, worktree, commit and version of fastgate, and no newer uncommitted file; a file that was reverted or deleted in between is not recorded. never_reused, red_and_green and got_slower count of each run only the time in which nothing else still ran."
+        },
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Null for what is not about one target."
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The kind of the target, such as test or lint. Null without a target, and for a red cause, whose record does not say it."
+        },
+        "time_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "What it cost from command to verdict, added up over its runs."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many runs it counts time of."
+        },
+        "counted_before_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much of the time the findings before this one can count too, at most."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sure": {
+          "enum": [
+            "measured",
+            "at_most",
+            "likely"
+          ],
+          "description": "measured: so much time went there. at_most: no change to what it names wins back more. likely: worked out from records that do not say it themselves."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the time is, and what the records do not say of it."
+        },
+        "next": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "const": "fastgate"
+            }
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The command that shows more, and its arguments."
         }
       }
     }

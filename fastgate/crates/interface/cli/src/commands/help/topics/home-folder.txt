@@ -23,6 +23,12 @@ folder for each checkout and each set of options. The compiled C and C++ files t
 share lie beside them in cmake/compiled. The store starts empty again once it grows past 5 GB, and
 goes after 30 days without a build.
 
+Cleaning up. `fastgate projects` lists what the home keeps of each project.
+`fastgate projects remove --temporary` shows what a removal of the temporary ones would take, and
+takes it with --apply. It never touches a project's own folder. A project whose checkouts all lie in
+folders for temporary files goes by itself seven days after its last run. A removal that was stopped
+leaves removed/<id>/, and the next one finishes it.
+
 Repairs. No repair deletes state, and fastgate never advises it; only an uninstall the person asked
 for removes the home. `fastgate home status` lists what is wrong as warnings and still describes the
 rest. To keep working while you look into a problem, point FASTGATE_HOME at a fresh folder. A lost
@@ -34,5 +40,6 @@ folder need their own general.id.
 Related:
   fastgate home init              create what is missing of it
   fastgate home status            where the home is and what it holds
+  fastgate projects               what it keeps of each project
   fastgate update --check         whether a newer fastgate is out
   fastgate uninstall --dry-run    what removing fastgate would take from this account

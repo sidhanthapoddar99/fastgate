@@ -225,8 +225,8 @@ fn compilers(
     found
 }
 
-/// What settles Go's list of packages and `go mod edit -json` beside the checkout's files: Go's
-/// release and, for `go list`, its settings (which hold the platform, build tags, module mode, and
+/// What settles Go's list of packages and what `go mod edit -json` and `go work edit -json` read of
+/// one file, beside the checkout's files: Go's release and, for `go list`, its settings (which hold the platform, build tags, module mode, and
 /// main module path). Every other question is asked again once the run's commands ran.
 pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
     if asked.program != "go" {
@@ -245,27 +245,31 @@ pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
         };
         return vec![release(), settings];
     }
-    if is_mod_edit_json(asked) {
+    if reads_one_manifest(asked) {
         return vec![release()];
     }
     Vec::new()
 }
 
-fn is_mod_edit_json(asked: &ToolQuery) -> bool {
+/// Whether `asked` has Go print one `go.mod` or `go.work`, which its last word names.
+fn reads_one_manifest(asked: &ToolQuery) -> bool {
     asked.program == "go"
         && asked.args.len() == 4
-        && asked.args[0] == "mod"
+        && matches!(asked.args[0].as_str(), "mod" | "work")
         && asked.args[1] == "edit"
         && asked.args[2] == "-json"
 }
 
-/// The files that name the main module and vendor list, as `go env -json` printed them. Workspace
-/// mode loads every member's manifest and GOPATH / outside-module runs have no single manifest, so
-/// both return `None` to ask Go afresh.
+/// The files that name the main modules and the vendor list, as `go env -json` printed them. A
+/// workspace's own file names its modules, whose manifests [`settled_answer`] adds. Its sums are not
+/// named: Go writes them itself, often where Git ignores them, and the key counts their bytes, so
+/// no pass outlives a change to them. GOPATH and outside-module runs have no manifest, so they
+/// return `None` to ask Go afresh.
 fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
     let settings = Settings::read(printed).ok()?;
-    if !matches!(settings.get("GOWORK"), "" | "off") {
-        return None;
+    if let Some(work) = settings.workspace() {
+        let files = [Some(work.to_owned()), settings.vendor()];
+        return Some(files.into_iter().flatten().collect());
     }
     let gomod = settings.get("GOMOD");
     if matches!(gomod, "" | "off" | "/dev/null" | "NUL") {
@@ -285,14 +289,14 @@ fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
 /// The checkout files and module folders that an earlier `go list` or `go mod edit -json` answer
 /// rests on. For `go list`, includes every own or replaced module's `go.mod` and `go.sum`, every
 /// local directory replacement manifest decoded by Go, every listed own or vendored source/embed
-/// file, and every own module folder.
+/// file, and every own module folder and the vendor folder.
 pub(crate) fn settled_answer(
     asked: &ToolQuery,
     printed: &str,
     settlers: &[(&ToolQuery, &str)],
     ask: &Ask<'_>,
 ) -> Option<SettledAnswer> {
-    if is_mod_edit_json(asked) {
+    if reads_one_manifest(asked) {
         return Some(SettledAnswer {
             files: vec![PathBuf::from(&asked.args[3])],
             ..SettledAnswer::default()
@@ -328,6 +332,12 @@ pub(crate) fn settled_answer(
             files.extend(replaces);
         }
     }
+    if let Some(work) = settings.as_ref().and_then(Settings::workspace) {
+        // A module that no listed package lies in still has a say in the releases of the others.
+        let found = gomod::workspace(work, &asked.cwd, ask, &mut sums).ok()?;
+        files.extend(found.manifests);
+        folders.extend(found.folders);
+    }
     for own in &listed.own {
         folders.insert(own.module.clone());
         if let Some(go_mod) = &own.go_mod {
@@ -340,21 +350,19 @@ pub(crate) fn settled_answer(
         files.insert(go_mod);
     }
     files.extend(vendored_files(&listed, vendor.as_deref()));
-    let outputs = settings
-        .map(|settings| settings.outputs(&asked.cwd))
-        .unwrap_or_default();
-    let skip_ignored: fn(&str, bool) -> bool = if listed.has_embeds {
-        |_, _| false
-    } else if pattern_names_hidden_dir(asked) {
+    // Beside `go.work` it can lie in no module's folder.
+    folders.extend(vendor.as_deref().and_then(Path::parent).map(Path::to_owned));
+    let mut outputs = Vec::new();
+    if let Some(settings) = &settings {
+        outputs = settings.outputs(&asked.cwd);
+        outputs.extend(settings.work_sums());
+    }
+    let skip_ignored: fn(&str, bool) -> bool = if pattern_names_hidden_dir(asked) {
         skip_private_only
     } else {
         skip_private_and_hidden_dirs
     };
-    let omitted_affects: fn(&str) -> bool = if listed.has_embeds {
-        |_| true
-    } else {
-        is_go_build_input
-    };
+    let whole = listed.embeds.iter().cloned().collect();
     OBSERVED.with(|slot| {
         *slot.borrow_mut() = Some(Observed {
             printed: printed.to_owned(),
@@ -367,12 +375,13 @@ pub(crate) fn settled_answer(
         files: files.into_iter().collect(),
         folders: folders.into_iter().collect(),
         outputs,
+        whole,
         skip_ignored,
-        omitted_affects,
+        omitted_affects: is_go_build_input,
     })
 }
 
-/// Whether a checkout path can affect `go list` when no package uses `//go:embed`: Go module /
+/// Whether a checkout path that no `//go:embed` pattern can match affects `go list`: Go module /
 /// workspace / vendor / PGO manifests and the exact source extensions recognized by `go/build`.
 fn is_go_build_input(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);

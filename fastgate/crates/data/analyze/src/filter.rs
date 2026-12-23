@@ -2,10 +2,8 @@
 
 use fastgate_analytics::commands::Command;
 use fastgate_base::starter::Starter;
+use fastgate_store::is_named;
 use serde::Serialize;
-
-/// How many characters the hash at the end of a project's ID has.
-const HASH: usize = 12;
 
 /// Each part that is given leaves out the runs it does not fit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -41,17 +39,6 @@ impl Filter {
             && fits(&self.fastgate, &|version| run.fastgate == version)
             && (self.filtered).is_none_or(|filtered| filtered == run.filter.is_some())
     }
-}
-
-/// Whether the project with this ID is the one `asked` means: by its whole ID, or by its name
-/// without the hash that most IDs end with.
-pub fn is_named(project: &str, asked: &str) -> bool {
-    let hash = project
-        .strip_prefix(asked)
-        .and_then(|rest| rest.strip_prefix('-'));
-    project == asked
-        || hash
-            .is_some_and(|hash| hash.len() == HASH && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn is_in(worktree: &str, asked: &str) -> bool {

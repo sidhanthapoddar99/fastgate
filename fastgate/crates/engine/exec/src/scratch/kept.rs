@@ -228,7 +228,7 @@ fn notes(warning: Diagnostic, retried: bool, inert: &BTreeMap<Inert, Vec<&String
     if inert.contains_key(&Inert::Unconfirmed) {
         warning = warning.note(
             "A slice that was never created is absent, so its record holds no process; it stays \
-             until the machine restarts and needs no action.",
+             until systemd answers a sweep, and needs no action.",
         );
     }
     warning

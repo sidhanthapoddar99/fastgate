@@ -1,6 +1,6 @@
 //! Every command the store keeps: what each cost, what failed, and the totals of each day.
 
-use super::Part;
+use super::{Part, ShownBy};
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 
@@ -209,9 +209,16 @@ pub struct FailureCause {
     /// The commit it was first met at, while that command is kept.
     pub first_commit: Option<String>,
     pub last_ms: i64,
+    /// The run that met it first, and its version of fastgate; `None` when the store no longer
+    /// keeps that run.
+    #[serde(default)]
+    pub first: Option<ShownBy>,
     /// How many commands met it, and the newest of them.
     pub commands: u32,
     pub last_command: String,
+    /// The same of the newest one; `None` in a document of an older fastgate.
+    #[serde(default)]
+    pub last: Option<ShownBy>,
     /// The tests that met it in the newest one: how many, and the first of them.
     pub case_count: u32,
     pub cases: Vec<String>,

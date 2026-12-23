@@ -4,6 +4,7 @@ use super::super::{FileLog, Launcher, NativeCase, clock};
 use crate::machine::{Share, Tell, WorkCheck};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::sync::lock;
+use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned::{self, WorkPhase};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -110,6 +111,57 @@ fn a_start_that_waits_stops_the_targets_clock_only_while_no_command_runs() {
         let tested = one.phases().test.expect("commands ran");
         assert!(tested >= time, "{tested:?}");
         assert!(tested + time <= began.elapsed(), "{tested:?}");
+    });
+}
+
+/// A thread that works for the target is on the target's time whatever it does, also when none of its
+/// commands runs: a hook of its database that hangs still meets the target's limit. While its own
+/// start waits, it runs nothing.
+#[test]
+fn what_a_thread_of_the_target_does_is_time_of_the_target_except_its_waits() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let (asks, asked) = channel::<Sender<()>>();
+    let asks = Mutex::new(asks);
+    let share = Waiting(Arc::new(move |_| {
+        let (go, gone) = channel();
+        lock(&asks).send(go).expect("the test listens");
+        gone.recv().expect("the test lets it go");
+    }));
+    let next = || {
+        let waits = asked.recv_timeout(Duration::from_secs(30));
+        waits.expect("a start waits for room")
+    };
+    let time = Duration::from_millis(100);
+    two_launchers(&share, |_, [one, two]| {
+        std::thread::scope(|scope| {
+            let (ended, ends) = channel::<()>();
+            let (go, gone) = channel::<()>();
+            let hangs = scope.spawn(move || {
+                one.apart(Instant::now() + LIMIT, |own| {
+                    // It waits for room as a command does, and starts none.
+                    let _ = own.authorize_native_cases();
+                    ended.send(()).expect("the test listens");
+                    gone.recv().expect("the test lets it go");
+                    Err(Diagnostic::error(&codes::cli::INTERNAL, "no command").boxed())
+                });
+            });
+            let first = next();
+            let waits = goes_on_for(time);
+            first.send(()).expect("the first start");
+            ends.recv().expect("its wait ended");
+            let second = scope.spawn(|| shell(&two, "true"));
+            let second_start = next();
+            let hung = goes_on_for(time);
+            // Before anything can fail, because a thread that still waits would hold the test.
+            go.send(()).expect("the first ends");
+            hangs.join().expect("the first ran");
+            second_start.send(()).expect("the second start");
+            second.join().expect("the second ran");
+            assert_eq!(waits, Duration::ZERO, "only a start that waits");
+            assert!(hung >= time, "the first hangs: {hung:?}");
+        });
     });
 }
 

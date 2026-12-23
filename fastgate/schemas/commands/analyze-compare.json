@@ -1,0 +1,675 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze compare --json",
+  "description": "Runs against earlier ones: `comparison` for two periods or two versions, `runs` for two single runs.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "before": {
+          "$ref": "#/$defs/side_told"
+        },
+        "after": {
+          "$ref": "#/$defs/side_told"
+        },
+        "comparison": {
+          "type": "object",
+          "required": [
+            "commands",
+            "targets"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "commands": {
+              "type": "object",
+              "description": "Green commands with the same words, the same targets that ran and the same passes reused.",
+              "required": [
+                "before",
+                "after",
+                "time",
+                "core",
+                "threads_used",
+                "clear_time_ms",
+                "clear_core_ms",
+                "pairs",
+                "pairs_in_all",
+                "alone",
+                "alone_in_all"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "before": {
+                  "$ref": "#/$defs/taken"
+                },
+                "after": {
+                  "$ref": "#/$defs/taken"
+                },
+                "time": {
+                  "$ref": "#/$defs/counts"
+                },
+                "core": {
+                  "$ref": "#/$defs/counts"
+                },
+                "threads_used": {
+                  "$ref": "#/$defs/counts"
+                },
+                "clear_time_ms": {
+                  "type": "number",
+                  "description": "What the clear changes of the time come to over the runs after, below zero for less."
+                },
+                "clear_core_ms": {
+                  "type": "number",
+                  "description": "The same for the core time."
+                },
+                "pairs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "what",
+                      "before",
+                      "after",
+                      "time_ms",
+                      "core_ms",
+                      "threads_used"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "what": {
+                        "$ref": "#/$defs/run_key"
+                      },
+                      "before": {
+                        "$ref": "#/$defs/group"
+                      },
+                      "after": {
+                        "$ref": "#/$defs/group"
+                      },
+                      "time_ms": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The time in milliseconds, without the wait in line of a run."
+                      },
+                      "core_ms": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The processor time in milliseconds: how much work there was."
+                      },
+                      "threads_used": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                      }
+                    }
+                  },
+                  "description": "The largest clear change first, as many as --top says."
+                },
+                "pairs_in_all": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many pairs there are, listed or not."
+                },
+                "alone": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "what",
+                      "before",
+                      "after"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "what": {
+                        "$ref": "#/$defs/run_key"
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "after": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "description": "What one side alone has, the most runs first, as many as --top says."
+                },
+                "alone_in_all": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "targets": {
+              "type": "object",
+              "description": "Targets that ran whole and green, whatever ran beside them.",
+              "required": [
+                "before",
+                "after",
+                "time",
+                "core",
+                "threads_used",
+                "clear_time_ms",
+                "clear_core_ms",
+                "pairs",
+                "pairs_in_all",
+                "alone",
+                "alone_in_all"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "before": {
+                  "$ref": "#/$defs/taken"
+                },
+                "after": {
+                  "$ref": "#/$defs/taken"
+                },
+                "time": {
+                  "$ref": "#/$defs/counts"
+                },
+                "core": {
+                  "$ref": "#/$defs/counts"
+                },
+                "threads_used": {
+                  "$ref": "#/$defs/counts"
+                },
+                "clear_time_ms": {
+                  "type": "number",
+                  "description": "What the clear changes of the time come to over the runs after, below zero for less."
+                },
+                "clear_core_ms": {
+                  "type": "number",
+                  "description": "The same for the core time."
+                },
+                "pairs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "what",
+                      "before",
+                      "after",
+                      "time_ms",
+                      "core_ms",
+                      "threads_used"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "what": {
+                        "$ref": "envelope.json#/$defs/analyzed_target_key"
+                      },
+                      "before": {
+                        "$ref": "#/$defs/group"
+                      },
+                      "after": {
+                        "$ref": "#/$defs/group"
+                      },
+                      "time_ms": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The time in milliseconds, without the wait in line of a run."
+                      },
+                      "core_ms": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The processor time in milliseconds: how much work there was."
+                      },
+                      "threads_used": {
+                        "$ref": "envelope.json#/$defs/analyzed_change",
+                        "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                      }
+                    }
+                  },
+                  "description": "The largest clear change first, as many as --top says."
+                },
+                "pairs_in_all": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many pairs there are, listed or not."
+                },
+                "alone": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "what",
+                      "before",
+                      "after"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "what": {
+                        "$ref": "envelope.json#/$defs/analyzed_target_key"
+                      },
+                      "before": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "after": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "description": "What one side alone has, the most runs first, as many as --top says."
+                },
+                "alone_in_all": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "runs": {
+          "type": "object",
+          "description": "One run against another.",
+          "required": [
+            "before",
+            "after",
+            "unlike",
+            "stages",
+            "run",
+            "targets",
+            "only_in"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "before": {
+              "$ref": "#/$defs/one"
+            },
+            "after": {
+              "$ref": "#/$defs/one"
+            },
+            "unlike": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "project",
+                  "words",
+                  "unknown_words",
+                  "result",
+                  "work"
+                ]
+              },
+              "description": "Why the two are not alike: another project, other words, words that are not kept, not both green, or other targets that ran or were reused. Empty when they are alike."
+            },
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "stage",
+                  "before_ms",
+                  "after_ms"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "stage": {
+                    "type": "string",
+                    "description": "As in `fastgate analyze run`."
+                  },
+                  "before_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "after_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "description": "Where the time from command to verdict went. Null for a part that is not known."
+            },
+            "run": {
+              "type": "object",
+              "description": "The whole run.",
+              "required": [
+                "time_ms",
+                "core_ms",
+                "threads_used"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "time_ms": {
+                  "$ref": "#/$defs/judged",
+                  "description": "The time in milliseconds, without the wait in line of a run."
+                },
+                "core_ms": {
+                  "$ref": "#/$defs/judged",
+                  "description": "The processor time in milliseconds: how much work there was."
+                },
+                "threads_used": {
+                  "$ref": "#/$defs/judged",
+                  "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                }
+              }
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "target",
+                  "kind",
+                  "time_ms",
+                  "core_ms",
+                  "threads_used"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "time_ms": {
+                    "$ref": "#/$defs/judged",
+                    "description": "The time in milliseconds, without the wait in line of a run."
+                  },
+                  "core_ms": {
+                    "$ref": "#/$defs/judged",
+                    "description": "The processor time in milliseconds: how much work there was."
+                  },
+                  "threads_used": {
+                    "$ref": "#/$defs/judged",
+                    "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                  }
+                }
+              },
+              "description": "The targets that ran in both, the largest difference in time first."
+            },
+            "only_in": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "target",
+                  "before",
+                  "after"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  },
+                  "before": {
+                    "enum": [
+                      "ran",
+                      "reused",
+                      "absent"
+                    ]
+                  },
+                  "after": {
+                    "enum": [
+                      "ran",
+                      "reused",
+                      "absent"
+                    ]
+                  }
+                }
+              },
+              "description": "The targets that did not do the same in both."
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "comparison": [
+          "source",
+          "filter",
+          "before",
+          "after"
+        ],
+        "runs": [
+          "source"
+        ]
+      },
+      "not": {
+        "required": [
+          "comparison",
+          "runs"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "side_told": {
+      "type": "object",
+      "description": "The runs of one side.",
+      "required": [
+        "period",
+        "fastgate",
+        "read"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "fastgate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The version of the side. Null when the period parts the sides."
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        }
+      }
+    },
+    "taken": {
+      "type": "object",
+      "description": "What became of the runs of one side.",
+      "required": [
+        "runs",
+        "compared",
+        "alone",
+        "not_green",
+        "narrowed",
+        "unknown_words"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All of them: runs in `commands`, and the times that a target ran in `targets`."
+        },
+        "compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "alone": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "They have no partner on the other side."
+        },
+        "not_green": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrowed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "They ran some of the target's cases."
+        },
+        "unknown_words": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Nobody knows which command they were."
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "description": "How many pairs had which verdict, listed or not.",
+      "required": [
+        "less",
+        "more",
+        "no_clear_difference",
+        "too_few_runs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "less": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "more": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no_clear_difference": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "too_few_runs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": [
+        "runs",
+        "cases"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cases": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "How many cases the middle run judged. Null when no run says."
+        }
+      }
+    },
+    "run_key": {
+      "type": "object",
+      "description": "What runs of the same command, with the same work, have in common.",
+      "required": [
+        "project",
+        "command",
+        "args",
+        "ran",
+        "reused"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ran": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The targets that ran."
+        },
+        "reused": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The targets whose earlier pass stood in."
+        }
+      }
+    },
+    "judged": {
+      "type": "object",
+      "description": "One number of both runs.",
+      "required": [
+        "before",
+        "after",
+        "by",
+        "usual",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "after": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "by": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "How much more it is after than before, as a part of it."
+        },
+        "usual": {
+          "$ref": "envelope.json#/$defs/analyzed_side",
+          "description": "The last 20 kept runs like the two. It has no runs when the two are not alike."
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "envelope.json#/$defs/analyzed_verdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Two runs differ clearly when they are further apart than the usual spread is wide. Null when the two are not alike."
+        }
+      }
+    },
+    "one": {
+      "type": "object",
+      "required": [
+        "about",
+        "cost",
+        "grant"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "about": {
+          "$ref": "envelope.json#/$defs/analyzed_about"
+        },
+        "cost": {
+          "$ref": "envelope.json#/$defs/analyzed_cost"
+        },
+        "grant": {
+          "$ref": "envelope.json#/$defs/analyzed_grant"
+        }
+      }
+    }
+  }
+}

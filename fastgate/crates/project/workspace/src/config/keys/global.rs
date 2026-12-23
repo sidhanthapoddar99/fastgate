@@ -171,10 +171,11 @@ pub struct RetentionSection {
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
-    /// After a run that built Rust, at most once a day, remove the old versions that the compiler
-    /// keeps for incremental builds in the checkout's target folder and in the project's build
-    /// lanes: those that no build wrote for this many days. Zero turns the cleanup off. Linux
-    /// only.
+    /// After a run, a gate or a lint, at most once a day, remove the old versions that the compiler
+    /// keeps for incremental builds in the checkout's target folder, in the project's build lanes
+    /// and in its lint builds: those that no build wrote for this many days. Linux only. Zero turns
+    /// off every cleanup of builds, also of the build folders in fastgate's home whose checkout is
+    /// gone or that nobody used for 30 days. Then `fastgate cache prune` shows and removes them.
     #[cfg_attr(feature = "schema", schemars(range(max = 30)))]
     pub old_builds_after_days: u32,
     /// How many versions of each crate the cleanup always keeps, whatever their age.

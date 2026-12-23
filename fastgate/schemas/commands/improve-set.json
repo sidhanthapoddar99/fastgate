@@ -12,12 +12,16 @@
           "type": "string",
           "description": "The project whose suggestions these are."
         },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period",
+          "description": "The runs whose time the suggestions are measured on: the last seven days."
+        },
         "tracked": {
           "type": "array",
           "items": {
             "$ref": "envelope.json#/$defs/tracked_row"
           },
-          "description": "Each suggestion the store follows for the project, the most recently seen or set first, also one that stopped."
+          "description": "Each suggestion the store follows for the project, also one that stopped: those still open first, and of each the one that can win the most time first."
         },
         "set": {
           "$ref": "envelope.json#/$defs/tracked_suggestion",

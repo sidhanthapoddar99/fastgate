@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate projects --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "total_bytes": {
+          "$ref": "envelope.json#/$defs/kept_bytes",
+          "description": "What all of them take in fastgate's home, null when a part could not be measured."
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "envelope.json#/$defs/kept_project"
+          },
+          "description": "Every project that fastgate keeps something of here, the one that ran last first."
+        }
+      }
+    }
+  ]
+}

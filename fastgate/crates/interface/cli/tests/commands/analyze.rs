@@ -1,6 +1,9 @@
 //! `fastgate analyze` as a person runs it: over this machine's store, over an export of it, and
 //! over one run. The rules of the numbers are tested in `fastgate-analyze`.
 
+mod change;
+mod findings;
+
 use crate::common::{Sample, code, conforms, stderr, stdout, write};
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
 use fastgate_analytics::commands::{Reused, TargetCost};
@@ -18,7 +21,7 @@ fn secs(n: u64) -> Duration {
 }
 
 /// A green run of the target `t`, with every number, that began so many minutes ago.
-fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Command {
+pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Command {
     let now = i64::try_from(fastgate_base::time::now_ms()).expect("a time");
     let target = TargetCost {
         kind: "test".into(),
@@ -107,11 +110,13 @@ fn project(sample: &Sample) -> String {
     times["project"].as_str().expect("an ID").to_owned()
 }
 
-/// A home that kept a run of the project `shop`, and `export.zip` with the same rows in the
-/// project's folder.
+/// A home that kept a run of the project `shop` with each of two versions of fastgate, and
+/// `export.zip` with the same rows in the project's folder.
 pub(crate) fn shop_and_its_export() -> Sample {
     let sample = Sample::new();
-    sample.keep(&[run("shop", "/code/shop/main", "4f2a9c01d7be", 5)]);
+    let mut older = run("shop", "/code/shop/main", "5b3c8e1d0a42", 9);
+    older.fastgate = "0.6.2".into();
+    sample.keep(&[older, run("shop", "/code/shop/main", "4f2a9c01d7be", 5)]);
     let mut tables: BTreeMap<String, String> = BTreeMap::new();
     let mut each = |table: &str, row: Value| {
         let rows = tables.entry(table.to_owned()).or_default();
@@ -136,7 +141,7 @@ fn analyze(sample: &Sample, words: &[&str]) -> Value {
     let (doc, out) = sample.json(&[&["analyze"], words].concat());
     assert_eq!(code(&out), 0, "{words:?}: {}", stderr(&out));
     let path: &[&str] = match words.first() {
-        Some(&"run") => &["analyze", "run"],
+        Some(&view) if !view.starts_with('-') => &["analyze", view],
         _ => &["analyze"],
     };
     conforms(sample, path, &doc);

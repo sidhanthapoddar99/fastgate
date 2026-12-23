@@ -191,6 +191,11 @@ impl Session {
         run.resource(&self.scratch)
     }
 
+    /// The session's private folder, when it is in memory.
+    pub fn memory(&self) -> Option<&Path> {
+        self.scratch.memory()
+    }
+
     /// Claim a staging folder that lives until the captured consumers retire.
     pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
         let path = self.scratch.staging();

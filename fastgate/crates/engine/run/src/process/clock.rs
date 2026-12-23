@@ -1,10 +1,17 @@
 //! A target's own clock, which its deadline is read against. It stands still while the target waits
 //! for the builds of others, or for the memory they hold, and runs nothing itself: that time
 //! belongs to the others, which have limits of their own. While anything of the target runs, the
-//! clock goes on, so a build or a case that hangs still meets the deadline. A command that waits
-//! until the machine has room to start it waits for others too.
+//! clock goes on, so a build or a case that hangs still meets the deadline. So does whatever
+//! fastgate itself does for the target, such as a copy of its database with the project's hooks,
+//! or the proof that a command's processes are gone. A command that waits until the machine has
+//! room to start it waits for others too.
+//!
+//! Each thread that works for a target beside its other threads says so with [`running`]. A thread
+//! that waits does not run meanwhile, whatever it said before.
 
 use fastgate_base::sync::lock;
+use std::cell::Cell;
+use std::marker::PhantomData;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -15,6 +22,11 @@ static TARGET: Mutex<Work> = Mutex::new(Work {
     since: None,
     stood: Duration::ZERO,
 });
+
+thread_local! {
+    /// How many [`Running`] this thread holds, those a wait of it set aside left out.
+    static MINE: Cell<usize> = const { Cell::new(0) };
+}
 
 struct Work {
     running: usize,
@@ -51,32 +63,49 @@ pub fn real(deadline: Instant) -> Instant {
     Instant::now() + left
 }
 
-/// Something of the target runs until this is dropped.
+/// Something of the target runs on this thread until this is dropped.
 #[derive(Debug)]
-pub struct Running(());
+pub struct Running(PhantomData<*const ()>);
 
 pub fn running() -> Running {
+    MINE.set(MINE.get() + 1);
     lock(&TARGET).change(|work| work.running += 1);
-    Running(())
+    Running(PhantomData)
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
+        MINE.set(MINE.get() - 1);
         lock(&TARGET).change(|work| work.running -= 1);
     }
 }
 
-/// The target waits for others until this is dropped.
-pub struct Waiting(());
+/// This thread waits for others until this is dropped, and runs nothing of the target meanwhile.
+pub struct Waiting {
+    /// What the thread ran when it began to wait.
+    aside: usize,
+    _thread: PhantomData<*const ()>,
+}
 
 pub fn waiting() -> Waiting {
-    lock(&TARGET).change(|work| work.waiting += 1);
-    Waiting(())
+    let aside = MINE.take();
+    lock(&TARGET).change(|work| {
+        work.running -= aside;
+        work.waiting += 1;
+    });
+    Waiting {
+        aside,
+        _thread: PhantomData,
+    }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        lock(&TARGET).change(|work| work.waiting -= 1);
+        MINE.set(MINE.get() + self.aside);
+        lock(&TARGET).change(|work| {
+            work.waiting -= 1;
+            work.running += self.aside;
+        });
     }
 }
 

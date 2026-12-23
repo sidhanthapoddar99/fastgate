@@ -13,7 +13,8 @@ pub(crate) enum Kind {
     OtherOwner,
     /// The record, systemd or the cgroup tree could not be read, so fastgate cannot tell.
     Unchecked,
-    /// The slice was never confirmed and is absent; a lost reply could still create it this boot.
+    /// The slice was never confirmed and is absent, and systemd did not say that it has none; a lost
+    /// reply could still create it this boot.
     Unconfirmed,
 }
 

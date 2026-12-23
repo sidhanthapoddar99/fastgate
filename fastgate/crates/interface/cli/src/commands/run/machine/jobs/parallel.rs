@@ -294,9 +294,13 @@ impl Driver<'_, '_> {
         let copies = super::super::shared_copies(self.lease, plan, self.work.loaded, selection);
         let allowance = super::super::allowance(self.lease, &batch.builds, copies);
         batch.allowance = Some(allowance);
+        let place = super::super::Place {
+            run: &dir,
+            memory: self.capture.memory(),
+        };
         batch
             .suites
-            .open(&dir, allowance, batch.width)
+            .open(place, allowance, batch.width)
             .map_err(fault)?;
         let targets = batch.graph.nodes().map(JobId::run_name);
         let config = &self.work.loaded.config;

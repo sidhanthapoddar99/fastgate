@@ -187,7 +187,8 @@ exit: Some(0)
     "child_processes": <live>,
     "re_execs": 1
   },
-  "short_id": <live>
+  "short_id": <live>,
+  "fastgate": "<version>"
 }
 --- stderr
 

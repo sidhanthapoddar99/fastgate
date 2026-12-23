@@ -262,7 +262,7 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<pool::slots::Member> {
         let open = |funding: &crate::jobs::Funding| {
             let (allowance, slots) = (funding.allowance?, funding.width);
-            let turns = Turns::open(ctx.invocation_folder, allowance, slots);
+            let turns = Turns::open(shared::turn::place(ctx), allowance, slots);
             Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
         };
         let run = self.funding.as_ref().and_then(open).transpose();

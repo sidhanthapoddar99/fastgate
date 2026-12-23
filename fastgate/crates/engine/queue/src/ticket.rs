@@ -28,6 +28,7 @@ pub(crate) fn from_request(
             boot_id,
             home: None,
             started_by: Starter::of_this_process().clone(),
+            fastgate: fastgate_base::version::running().map(str::to_owned),
         },
         ask: request.ask,
         cap: request.cap,

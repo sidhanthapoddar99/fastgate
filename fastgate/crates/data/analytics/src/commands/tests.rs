@@ -1,5 +1,6 @@
 mod causes;
 mod dispatch;
+mod held;
 mod periods;
 mod reuse;
 mod short_ids;
@@ -788,7 +789,7 @@ fn what_was_written_reads_back_whole() {
         panic!("{:?}", read.causes);
     };
     assert_eq!(
-        (seen.commands, seen.case_count, seen.last_command.as_str()),
+        (seen.commands, seen.case_count, seen.last.command.as_str()),
         (1, 2, "a")
     );
     assert_eq!(seen.cases, ["x", "y"]);

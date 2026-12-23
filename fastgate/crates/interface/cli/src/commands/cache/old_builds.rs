@@ -1,81 +1,58 @@
-//! The old versions of crates in Cargo's folders for incremental builds: the cleanup that follows a
-//! run, and what `fastgate cache` shows and removes of them.
+//! The build folders in fastgate's home, and the old versions of crates in Cargo's folders for
+//! incremental builds: what `fastgate cache` shows and removes of them, and the parts of which the
+//! daily look is made.
 
-use crate::frame::spec::Ctx;
 use fastgate_base::format;
+use fastgate_base::fs::upkeep::{Look, Pruned, Rule as Upkeep};
+use fastgate_lang_cmake::folders::{self as cmake, Shared};
 use fastgate_lang_rust::builds::lane::Lanes;
 use fastgate_lang_rust::builds::old::{self, Cleaned, Folder, Rule, Size};
-use fastgate_store::{Area, CacheShare, Home, ProjectId};
+use fastgate_lint::run::folders as lint;
+use fastgate_store::CacheShare;
 use fastgate_workspace::config::keys::global::RetentionSection;
-use fastgate_workspace::config::{Config, Find, LoadOptions, Loaded, Run, RunKind, load_global};
-use std::io::{self, Write};
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use fastgate_workspace::config::{Config, Find, LoadOptions, Run, RunKind};
+use std::path::{Path, PathBuf};
 
-/// How long a command that gave its answer goes on for a cleanup. The next one does the rest.
-const AFTER_AN_ANSWER: Duration = Duration::from_secs(2);
-
-/// What to clean after a run's answer, once the run gave back its share of the machine.
-#[derive(Debug)]
-pub(crate) struct AfterAnswer {
-    home: Home,
-    project: ProjectId,
-    pass_limit: u64,
-    root: PathBuf,
-    runs: Vec<Run>,
-    lanes: PathBuf,
+/// What went of the builds of one project.
+pub(super) struct Gone {
+    pub(super) lanes: Pruned,
+    pub(super) cmake: Pruned,
+    pub(super) shared: Option<Shared>,
+    pub(super) lint: Pruned,
 }
 
-impl AfterAnswer {
-    /// The starter leaves the project pass limit and any Cargo cleanup with the frame.
-    /// A worker leaves none, because its starter gives the answer.
-    pub(crate) fn leave(
-        ctx: &Ctx<'_>,
-        loaded: &Loaded,
-        targets: &[String],
-        (home, project): (&Home, &ProjectId),
-    ) {
-        let Some(place) = ctx.after_answer else {
-            return;
-        };
-        let runs = cargo_runs(&loaded.config, targets);
-        let lanes = home.path(Area::Cache).join(project.folder_name());
-        let _ = place.set(Self {
-            home: home.clone(),
-            project: project.clone(),
-            pass_limit: loaded.project.retention.max_pass_bytes,
-            root: loaded.root.clone(),
-            runs: runs.into_iter().cloned().collect(),
-            lanes: lanes.join(CacheShare::Lanes.name()),
-        });
+/// Where the builds of one project are in its `cache`.
+pub(super) struct Builds {
+    pub(super) lanes: Lanes,
+    pub(super) cmake: PathBuf,
+    pub(super) lint: PathBuf,
+}
+
+impl Builds {
+    pub(super) fn at(cache: &Path) -> Self {
+        let share = |share: CacheShare| cache.join(share.name());
+        Self {
+            lanes: Lanes::at(share(CacheShare::Lanes)),
+            cmake: share(CacheShare::Cmake),
+            lint: share(CacheShare::Lint),
+        }
     }
 
-    /// Cleans each folder that was not cleaned today, and says on stderr what went, unless `quiet`.
-    /// Whatever goes wrong here is for the next time, because the answer is out.
-    pub(crate) fn clean(self, quiet: bool) {
-        crate::commands::vulnerabilities::start_refresh(&self.home);
-        let _ =
-            fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
-        if self.runs.is_empty() {
-            return;
+    /// Removes those that nobody needs, the lanes by the rule `of_lanes`.
+    pub(super) fn clean(&self, of_lanes: &Upkeep<'_>, look: &mut Look) -> Gone {
+        let lanes = self.lanes.clean(of_lanes, look);
+        let (cmake, shared) = cmake::clean(&self.cmake, look);
+        Gone {
+            lanes,
+            cmake,
+            shared,
+            lint: lint::clean(&self.lint, look),
         }
-        let until = Instant::now() + AFTER_AN_ANSWER;
-        let mut folders = old::of_checkout(&self.root, &self.runs);
-        folders.extend(old::of_lanes(&Lanes::at(self.lanes)));
-        folders.retain(Folder::due);
-        if folders.is_empty() {
-            return;
-        }
-        let set = load_global(self.home.root()).ok();
-        let Some(rule) = set.and_then(|it| automatic(&it.global.retention)) else {
-            return;
-        };
-        for folder in folders {
-            let cleaned = folder.clean(Some(until), rule);
-            if !quiet && cleaned.versions > 0 {
-                let _ = writeln!(io::stderr().lock(), "fastgate: {}", removed(&cleaned));
-            }
-        }
+    }
+
+    /// Cargo's folders among them.
+    pub(super) fn cargo(&self) -> Vec<Folder> {
+        [old::of_lanes(&self.lanes), old::of_lints(&self.lint)].concat()
     }
 }
 
@@ -91,7 +68,7 @@ pub(crate) fn cargo_runs<'a>(config: &'a Config, targets: &[String]) -> Vec<&'a 
 }
 
 /// The automatic cleanup's rule from the global settings, or `None` when it is off.
-fn automatic(retention: &RetentionSection) -> Option<Rule> {
+pub(super) fn automatic(retention: &RetentionSection) -> Option<Rule> {
     (retention.old_builds_after_days > 0).then_some(Rule {
         after_days: retention.old_builds_after_days,
         keep: retention.old_builds_keep,
@@ -126,28 +103,28 @@ fn here() -> Vec<Folder> {
 }
 
 /// `removed 3.1 GiB of old incremental Rust builds in /home/me/project/target`.
-fn removed(cleaned: &Cleaned) -> String {
-    let rest = if cleaned.unfinished {
-        ". The next run removes the rest"
-    } else {
-        ""
-    };
+pub(super) fn removed(cleaned: &Cleaned) -> String {
     format!(
-        "removed {} of old incremental Rust builds in {}{rest}",
+        "removed {} of old incremental Rust builds in {}{}",
         format::bytes(cleaned.bytes),
         cleaned.folder,
+        rest(cleaned.unfinished),
     )
 }
 
-/// Adds to `cache status` what the checkout around the current folder and the projects' `lanes` hold.
-pub(super) fn status(
-    text: &mut String,
-    lanes: impl Iterator<Item = Lanes>,
-    rule: Rule,
-) -> Vec<Size> {
+pub(super) fn rest(unfinished: bool) -> &'static str {
+    match unfinished {
+        true => ". The next run removes the rest",
+        false => "",
+    }
+}
+
+/// Adds to `cache status` what the checkout around the current folder and the projects' `builds`
+/// hold.
+pub(super) fn status(text: &mut String, builds: &[Builds], rule: Rule) -> Vec<Size> {
     let folders = here()
         .into_iter()
-        .chain(lanes.flat_map(|it| old::of_lanes(&it)));
+        .chain(builds.iter().flat_map(Builds::cargo));
     let mut sizes: Vec<Size> = folders.map(|folder| folder.size(rule)).collect();
     sizes.retain(|size| size.bytes + size.old_bytes > 0);
     text.extend(sizes.iter().map(|size| line(size) + "\n"));

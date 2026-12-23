@@ -6,7 +6,7 @@
 //! memory: a target takes its group's record before the turn, and gives the turn back before it
 //! takes the lock of an output folder's retries. If its processes cannot be shown gone the target ends at once, so the run can settle it.
 
-use crate::builds::turn::{Grant, Turns};
+use crate::builds::turn::{Grant, Place, Turns};
 use crate::jobs::Funding;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
@@ -93,10 +93,18 @@ impl Drop for Funded {
     }
 }
 
+/// Where the table of the run lies that `ctx` works for.
+pub(in crate::runner) fn place<'c>(ctx: &'c RunCtx<'_>) -> Place<'c> {
+    Place {
+        run: ctx.invocation_folder,
+        memory: ctx.scratch.memory(),
+    }
+}
+
 /// The target waits for another one's build, so no build of the run gives way to it meanwhile.
 pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
     if let Some(allowance) = funding.allowance
-        && let Ok(turns) = Turns::open(ctx.invocation_folder, allowance, funding.width)
+        && let Ok(turns) = Turns::open(place(ctx), allowance, funding.width)
     {
         turns.quiet(&funding.member);
     }
@@ -116,7 +124,7 @@ pub(in crate::runner) fn fund(
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
     let began = Instant::now();
-    let turns = Turns::open(ctx.invocation_folder, allowance, funding.width).map_err(refused)?;
+    let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
     let line = turns.line(&funding.member, funding.place);
     let mut line = line.alone(funding.alone);
     let grant = loop {
@@ -162,7 +170,11 @@ mod tests {
             memory: 4 * GIB,
             most: None,
         };
-        let turns = Turns::open(&run, allowance, 8).expect("the table");
+        let place = Place {
+            run: &run,
+            memory: None,
+        };
+        let turns = Turns::open(place, allowance, 8).expect("the table");
         drop(Funded::one_job(
             turns.launch(("a", 0), ANY, (GIB, None)).unwrap(),
         ));

@@ -9,8 +9,9 @@ use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use fastgate_analytics::commands::{self, Command};
 use fastgate_analytics::outcome;
-use fastgate_analyze::{Filter, is_named};
+use fastgate_analyze::Filter;
 use fastgate_diag::{Diagnostic, codes::cli::USAGE};
+use fastgate_store::is_named;
 
 /// The results as a person types them, each with the store's own word.
 const RESULTS: [(&str, &str); 4] = [
@@ -63,36 +64,60 @@ pub(super) struct Asked {
 
 impl Asked {
     pub(super) fn read(source: &Source, m: &ArgMatches) -> Result<Self, Failure> {
-        let text = |name: &str| m.get_one::<String>(name).cloned();
-        let typed = text("result");
-        let result = RESULTS
-            .iter()
-            .find(|(word, _)| Some(*word) == typed.as_deref());
-        let filter = Filter {
-            project: project(source, m)?,
-            worktree: text("in-worktree"),
-            target: text("target"),
-            command: text("command"),
-            result: result.map(|(_, word)| (*word).to_owned()),
-            starter: text("starter"),
-            fastgate: text("fastgate"),
-            filtered: match (m.get_flag("full"), m.get_flag("filtered")) {
-                (false, false) => None,
-                (_, filtered) => Some(filtered),
-            },
-        };
-        let since = text("since").unwrap_or_default();
-        let period = Period::of(source, &since, text("until").as_deref())?;
+        let filter = filter(source, m)?;
+        let since = text(m, "since").unwrap_or_default();
+        let period = Period::of(source, &since, text(m, "until").as_deref())?;
         let within = (period.since_ms, period.until_ms);
         let mut runs = source.runs(None, within)?;
         runs.retain(|run| filter.keeps(run));
         Ok(Self {
             filter,
             period,
-            top: usize::from(m.get_one::<u16>("top").copied().unwrap_or(10)),
+            top: top(m),
             runs,
         })
     }
+}
+
+/// The filters of the command line, whichever of them the view takes.
+pub(super) fn filter(source: &Source, m: &ArgMatches) -> Result<Filter, Failure> {
+    let typed = text(m, "result");
+    let result = RESULTS
+        .iter()
+        .find(|(word, _)| Some(*word) == typed.as_deref());
+    Ok(Filter {
+        project: project(source, m)?,
+        worktree: text(m, "in-worktree"),
+        target: text(m, "target"),
+        command: text(m, "command"),
+        result: result.map(|(_, word)| (*word).to_owned()),
+        starter: text(m, "starter"),
+        fastgate: text(m, "fastgate"),
+        filtered: match (is_set(m, "full"), is_set(m, "filtered")) {
+            (false, false) => None,
+            (_, filtered) => Some(filtered),
+        },
+    })
+}
+
+/// The filters without some that a view has no use for, or takes in its own way.
+pub(super) fn filters_but(left_out: &[&str]) -> Vec<Arg> {
+    let mut filters = filters();
+    filters.retain(|filter| !left_out.contains(&filter.get_id().as_str()));
+    filters
+}
+
+pub(super) fn top(m: &ArgMatches) -> usize {
+    usize::from(m.get_one::<u16>("top").copied().unwrap_or(10))
+}
+
+/// What was typed for `name`. `None` also for a filter that the view does not take.
+pub(super) fn text(m: &ArgMatches, name: &str) -> Option<String> {
+    m.try_get_one::<String>(name).ok().flatten().cloned()
+}
+
+fn is_set(m: &ArgMatches, flag: &str) -> bool {
+    m.try_get_one::<bool>(flag).ok().flatten() == Some(&true)
 }
 
 /// The project to read: the one that is named, or this folder's. `None` for all of them.

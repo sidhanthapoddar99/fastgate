@@ -34,6 +34,11 @@ fn the_way_to_the_end_goes_through_the_targets_that_let_the_next_one_start() {
     let end = of("a", &[chained]).end.expect("its spans are known");
     assert_eq!(end.way.len(), 1);
     assert_eq!(of("a", &[unmeasured(run("a", 0))]).end, None);
+    // One that does not say when it ran can be the one that ended last.
+    let mut partly = run("a", 0);
+    partly.targets.push(target("web", 5, 30));
+    partly.targets[1].span = None;
+    assert_eq!(of("a", &[partly]).end, None);
 }
 
 #[test]

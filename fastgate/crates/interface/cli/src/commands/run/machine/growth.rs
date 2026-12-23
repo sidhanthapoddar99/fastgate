@@ -6,7 +6,7 @@
 //! starts. On a machine that lends its reserve the run borrows threads in the same way, and gives
 //! them back when another run comes.
 
-use super::{Failure, Folder, Reserved, Work, fault, is_gate, is_rust};
+use super::{Failure, Place, Reserved, Work, fault, is_gate, is_rust};
 use fastgate_lang_rust::builds::turn::Turns;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
@@ -40,14 +40,14 @@ impl Drop for Ends<'_> {
 }
 
 impl Reserved {
-    /// Runs `targets`, the run's own work in the folder `run`, and tells it the most threads the run
+    /// Runs `targets`, the run's own work at `place`, and tells it the most threads the run
     /// may get while it runs. A run that holds fewer threads than its one target could use takes
     /// more meanwhile, each time others free some. One that holds all it could use starts no thread
     /// and watches nothing.
     pub(in crate::commands::run) fn growing<T>(
         &self,
         work: &Work<'_>,
-        run: &Folder,
+        place: Place<'_>,
         targets: impl FnOnce(u32) -> T,
     ) -> T {
         let Some((allowance, wanted)) = self.may_grow(work) else {
@@ -60,7 +60,8 @@ impl Reserved {
         });
         // The table opens with the threads the run has now. Without it the target makes its own and
         // says why that fails.
-        let Some((events, turns)) = events.zip(Turns::open(run, allowance, self.width).ok()) else {
+        let Some((events, turns)) = events.zip(Turns::open(place, allowance, self.width).ok())
+        else {
             return targets(self.width);
         };
         // What was free before the watch began wakes nobody, so the first look needs no event.

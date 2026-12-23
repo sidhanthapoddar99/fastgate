@@ -5,7 +5,7 @@ use super::{
     plan::{Inputs, Mode, Selection},
     report::{Kept, Report},
 };
-use crate::commands::cache::old_builds::AfterAnswer;
+use crate::commands::cache::daily::{AfterAnswer, make_room};
 use crate::commands::{open_ends, queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
@@ -221,7 +221,7 @@ fn supervise(
         &project,
         &inputs.loaded,
     ));
-    runview::started::Started::now("gate").keep(&home, &project, &worktree);
+    fastgate_store::logs::started::Started::now("gate").keep(&home, &project, &worktree);
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
@@ -332,6 +332,7 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(());
         }
+        make_room(self.ctx, (queue, &request.worktree), warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let admitting = fastgate_base::trace::span("queue_admission");
         let admitted = queue.admit_observed(

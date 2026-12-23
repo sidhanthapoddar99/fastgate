@@ -433,6 +433,8 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - Leave the reporter, the worker count and the snapshot mode out of `args`. fastgate sets them and refuses those flags.
 - Update snapshots with the tool itself. A missing snapshot fails, as on CI, and so does a Vitest file with an obsolete one.
 - Vitest needs version 3 or newer, and Jest 29 or newer. Run an older one as a `command`.
+- fastgate is tried against Vitest 3.2.7, 4.1.12 and 5.1.2, Jest 29.7.0 and 30.5.2, and Bun 1.5.0. Another release can word a crash or a broken file differently, so compare one red run with the tool's own output after you move to a new major version.
+- When a test process crashes, Vitest 3 stops and names no file. fastgate then fails each file that had not ended and says that the crash was in it or in another one. Later versions name the file and run the rest.
 - A skipped test does not fail the target. The verdict line counts it, as in `2 skipped`. A forgotten `.only` fails in Vitest and Bun. In Jest only the skipped count shows it.
 - When the package's own script must pick the test files or load its own config, end `launcher` with `{args}`, as in `launcher = ["bun", "run", "test:unit", "{args}"]`. fastgate then runs that command and hands it the paths, the reporter and the flags it would give the tool. The script must pass them on and end with the tool's exit status. For Bun it also schedules the files. Such a target takes no `executable`, always runs fresh, and says why, so leave out `cache-inputs`; `"declared"` is refused.
 
@@ -670,7 +672,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `target-dir` on a target | what Cargo picks | a test or a tool needs the build at a fixed path. It turns off the shared build folders and builds in memory for that target, it never joins another target's build, and a folder outside the checkout makes every run over a change look the target up. Checkouts that build into one such folder replace each other's programs, so `fastgate check` names it, also when `CARGO_TARGET_DIR` or Cargo's config sets it |
 | `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml`. Use it when your tests call `cargo build` or `cargo run` on this workspace |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
-| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/` and the shared build folders (Linux) | `0` keeps every build that Cargo ever made there; up to `30` |
+| `[retention] old-builds-after-days`, in the global config only | `2`: once a day a run removes old incremental builds that no build wrote for this many days from `target/`, the shared build folders and those of lints (Linux) | `0` turns that off, and also the daily removal of build folders whose checkout is gone or that nobody used for 30 days; up to `30` |
 | `[retention] old-builds-keep`, in the global config only | `8`: the newest copies of each crate always stay, whatever their age | `1` to `32` |
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
 

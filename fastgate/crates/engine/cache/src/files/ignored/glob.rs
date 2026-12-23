@@ -10,7 +10,7 @@ use fastgate_workspace::select::Pattern;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub(super) struct Globs {
+pub(crate) struct Globs {
     project: PathBuf,
     scope: Option<Scope>,
     also: GlobScope,
@@ -23,7 +23,7 @@ pub(super) struct Globs {
 }
 
 impl Globs {
-    pub(super) fn of(wanted: &Wanted, scope: Option<Scope>) -> Result<Self, Unkeyable> {
+    pub(crate) fn of(wanted: &Wanted, scope: Option<Scope>) -> Result<Self, Unkeyable> {
         let globs = wanted.also.iter().chain(&wanted.reads);
         let starts = globs
             .clone()
@@ -165,7 +165,7 @@ impl Globs {
     /// and `**/logs/*.txt` do for a folder `logs`, and `**` never does. Where the line leaves out
     /// all that a folder holds, the folder's own name is enough. A glob that spells it out
     /// justifies entering a folder, never retaining an unrelated file inside it.
-    pub(super) fn lifts(&self, path: &str, dir: bool, rules: &FastIgnore) -> bool {
+    pub(crate) fn lifts(&self, path: &str, dir: bool, rules: &FastIgnore) -> bool {
         let at = Path::new(path);
         let parts = at.ancestors().filter(|part| !part.as_os_str().is_empty());
         let left_out = parts

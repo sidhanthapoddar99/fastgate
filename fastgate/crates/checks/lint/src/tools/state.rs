@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 /// The state one run holds until its result is judged.
 pub(crate) enum State {
-    Mypy(mypy_cache::Cache),
+    Mypy(mypy_cache::Held),
     Bun(bun_state::State),
 }
 
@@ -61,7 +61,7 @@ impl State {
         read: &BTreeSet<String>,
     ) {
         match self {
-            Self::Mypy(cache) if status != Status::NotRun => cache.keep(read),
+            Self::Mypy((cache, _own)) if status != Status::NotRun => cache.keep(read),
             Self::Mypy(_) => {}
             Self::Bun(state) => state.settle(unit, ctx, status, read),
         }

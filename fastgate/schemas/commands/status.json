@@ -235,6 +235,8 @@
         "last_ms",
         "commands",
         "last_command",
+        "first",
+        "last",
         "case_count",
         "cases",
         "rerun",
@@ -253,6 +255,8 @@
         "last_ms": {"type": "integer"},
         "commands": {"type": "integer", "minimum": 0},
         "last_command": {"type": "string"},
+        "first": {"oneOf": [{"$ref": "envelope.json#/$defs/shown_by"}, {"type": "null"}], "description": "The run that met it first. null when the store no longer keeps that run."},
+        "last": {"oneOf": [{"$ref": "envelope.json#/$defs/shown_by"}, {"type": "null"}], "description": "The run of last_command."},
         "case_count": {"type": "integer", "minimum": 0},
         "cases": {"type": "array", "items": {"type": "string"}},
         "rerun": {"oneOf": [{"type": "string"}, {"type": "null"}]},
@@ -940,6 +944,10 @@
           "type": "string"
         },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
+        "fastgate": {
+          "type": "string",
+          "description": "The version of fastgate it runs with. A run of an older fastgate does not say it."
+        },
         "threads": {
           "type": "integer",
           "minimum": 0

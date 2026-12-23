@@ -166,18 +166,6 @@ pub(super) fn remove_unit(unit: &Path) -> Result<(), String> {
 
 /// Removes the file or folder at `path`, closed folders too. It follows no link.
 pub(in crate::builds) fn remove(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    let removed = fastgate_base::fs::tree::remove(path);
-    #[cfg(not(target_os = "linux"))]
-    let removed: std::io::Result<()> = Err(std::io::ErrorKind::Unsupported.into());
+    let removed = fastgate_base::fs::erase::whole(path);
     removed.map_err(|why| format!("{} could not be removed: {why}", path.display()))
-}
-
-/// The bytes of the files under `dir`.
-pub(in crate::builds) fn bytes(dir: &Path) -> u64 {
-    let size = |(_, path, meta): Entry| match meta.is_dir() {
-        true => bytes(&path),
-        false => meta.len(),
-    };
-    entries(dir).unwrap_or_default().into_iter().map(size).sum()
 }

@@ -21,17 +21,28 @@ fn vitest(files: &[(&str, &str)], args: &[&str]) -> Ran {
         ("package.json", "{ \"type\": \"module\" }"),
     ];
     let reporter = format!("--reporter={REPORTERS}/vitest.mjs");
-    let args = [
-        &["run", &reporter, "--experimental.recordDependencies"],
-        args,
-    ]
-    .concat();
+    // Vitest 3 refuses the setting, which 5.1 is the first to use.
+    let record: &[&str] = match vitest_is_3() {
+        true => &[],
+        false => &["--experimental.recordDependencies"],
+    };
+    let args = [&["run", &reporter], record, args].concat();
     node(
         "FG_EVENTS_VITEST",
         "vitest/vitest.mjs",
         &[&config, files].concat(),
         &args,
     )
+}
+
+fn vitest_is_3() -> bool {
+    let package = tool("FG_EVENTS_VITEST").join("vitest/package.json");
+    let text = std::fs::read_to_string(package).expect("the installed Vitest");
+    let package: Value = serde_json::from_str(&text).expect("JSON");
+    package["version"]
+        .as_str()
+        .expect("a version")
+        .starts_with("3.")
 }
 
 fn jest(files: &[(&str, &str)], args: &[&str]) -> Ran {
@@ -77,9 +88,10 @@ fn an_error_that_belongs_to_no_vitest_case_is_a_fault() {
     );
     let ran = vitest(&[("a.test.js", &dies)], &["--pool=forks"]);
     assert_eq!(ran.end, Err(Fault::NoEnd));
-    // Vitest 4 can hold back the news of a started case until the next one ends.
-    let four = matches!(&ran.events[0], Event::Start(start) if start.version.starts_with("4."));
-    assert!(ran.running == ["a.test.js a"] || four && ran.running.is_empty());
+    // Vitest 3 and 4 can hold back the news of a started case until the next one ends.
+    let late = |version: &str| ["3.", "4."].iter().any(|old| version.starts_with(old));
+    let held = matches!(&ran.events[0], Event::Start(start) if late(&start.version));
+    assert!(ran.running == ["a.test.js a"] || held && ran.running.is_empty());
 }
 
 /// Vitest tells the starts in batches that can come after the ends they belong to.

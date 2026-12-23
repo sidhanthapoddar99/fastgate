@@ -832,6 +832,7 @@ dependencies = [
  "fastgate-link",
  "fastgate-lint",
  "fastgate-merge",
+ "fastgate-projects",
  "fastgate-queue",
  "fastgate-resources",
  "fastgate-reuse",
@@ -1136,6 +1137,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-projects"
+version = "0.0.0"
+dependencies = [
+ "fastgate-analytics",
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-queue",
+ "fastgate-store",
+ "fastgate-vulnerabilities",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-queue"
 version = "0.0.0"
 dependencies = [
@@ -1264,6 +1279,7 @@ dependencies = [
  "nix",
  "rustix",
  "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "toml",

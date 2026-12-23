@@ -163,6 +163,7 @@ fn listed(
         .flat_map(|binary| [(binary, false), (binary, true)])
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
+        let _runs = super::clock::running();
         let (binary, ignored) = calls[index];
         let result = match member.asker().list(crate::jobs::CASE_BYTES, stop) {
             Ok(Some(launch)) => {

@@ -23,7 +23,7 @@ use crate::key::feed;
 use crate::outputs::Outputs;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::select::Pattern;
-use glob::Globs;
+pub(crate) use glob::Globs;
 use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;

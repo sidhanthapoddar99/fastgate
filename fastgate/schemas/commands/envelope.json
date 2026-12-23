@@ -191,23 +191,52 @@
         "branch": { "type": ["string", "null"], "description": "Null outside Git and at a detached HEAD." }
       }
     },
+    "shown_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fastgate", "short_id"],
+      "description": "The run that showed a suggestion or a failure cause.",
+      "properties": {
+        "fastgate": {"type": "string", "description": "Its version of fastgate."},
+        "short_id": {"oneOf": [{"$ref": "#/$defs/short_id"}, {"type": "null"}], "description": "What `fastgate analyze run` takes; null once the store no longer keeps the run."}
+      }
+    },
     "tracked_suggestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set"],
       "properties": {
         "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"], "description": "not-addressed: a person set fixed and a gate found the suggestion since."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten refreshes in a row missed it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a gate found the suggestion since."},
         "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
         "first_ms": {"type": "integer", "minimum": 0},
-        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "missing": {"type": "integer", "minimum": 0, "description": "How many refreshes in a row missed it since it was last seen."},
+        "first": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that first found it. null when that is not known, as for one from before fastgate kept it."},
+        "last": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that last found it, null in the same way."},
+        "set": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["by", "at_ms", "fastgate"],
+              "properties": {
+                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten refreshes in a row miss it."},
+                "at_ms": {"type": "integer", "minimum": 0},
+                "fastgate": {"type": ["string", "null"], "description": "The version of fastgate that wrote it; null when that is not known."}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "Who set the status it has; null when nobody did."
+        }
       }
     },
     "tracked_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms", "message"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "message", "time_ms", "no_time"],
       "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
       "properties": {
         "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
@@ -216,7 +245,13 @@
         "seen": {"$ref": "#/$defs/tracked_suggestion/properties/seen"},
         "first_ms": {"$ref": "#/$defs/tracked_suggestion/properties/first_ms"},
         "last_seen_ms": {"$ref": "#/$defs/tracked_suggestion/properties/last_seen_ms"},
-        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."}
+        "missing": {"$ref": "#/$defs/tracked_suggestion/properties/missing"},
+        "first": {"$ref": "#/$defs/tracked_suggestion/properties/first"},
+        "last": {"$ref": "#/$defs/tracked_suggestion/properties/last"},
+        "set": {"$ref": "#/$defs/tracked_suggestion/properties/set"},
+        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."},
+        "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "How much time the runs of the period can win by it at most, by the rules of the findings of fastgate analyze. Suggestions about one target share one time. Null when no_time says why there is none."},
+        "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null. closed: it stands under closed. older: its target got slower before the period, whose runs do not know the old time. unknown: the kept runs do not say. Null when there is a time."}
       }
     },
     "packages": {
@@ -773,6 +808,463 @@
         }
       }
     },
+    "analyzed_period": {
+      "type": "object",
+      "description": "From the first moment on, and before the second, in milliseconds since the Unix epoch.",
+      "required": [
+        "since_ms",
+        "until_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "since_ms": {
+          "type": "integer"
+        },
+        "until_ms": {
+          "type": "integer"
+        }
+      }
+    },
+    "analyzed_filter": {
+      "type": "object",
+      "description": "Each part that is not null leaves out the runs it does not fit.",
+      "required": [
+        "project",
+        "worktree",
+        "target",
+        "command",
+        "result",
+        "starter",
+        "fastgate",
+        "filtered"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its path, or the end of it."
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "interrupted",
+            null
+          ]
+        },
+        "starter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fastgate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filtered": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Only the runs that chose some cases, or only those that did not."
+        }
+      }
+    },
+    "analyzed_read": {
+      "type": "object",
+      "description": "The runs the answer was made from.",
+      "required": [
+        "runs",
+        "projects",
+        "first_ms",
+        "last_ms",
+        "lacking"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "project",
+              "runs"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "The one with the most runs first."
+        },
+        "first_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the first of them started."
+        },
+        "last_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the last of them started."
+        },
+        "lacking": {
+          "type": "object",
+          "description": "How many of the runs lack a number.",
+          "required": [
+            "stages",
+            "core",
+            "threads"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "stages": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Where their time went."
+            },
+            "core": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The processor time of a target."
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The threads they were granted."
+            }
+          }
+        }
+      }
+    },
+    "analyzed_side": {
+      "type": "object",
+      "description": "One number over the runs of one side.",
+      "required": [
+        "runs",
+        "unknown",
+        "middle",
+        "low",
+        "high"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many runs know the number."
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many do not."
+        },
+        "middle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The middle run's, by nearest rank. Null when no run knows it."
+        },
+        "low": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The usual spread: the lowest and the highest run without the lowest and the highest tenth."
+        },
+        "high": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "analyzed_verdict": {
+      "enum": [
+        "less",
+        "more",
+        "no_clear_difference",
+        "too_few_runs"
+      ],
+      "description": "`less` or `more` for a clear difference: each side has at least 5 runs, and the middle run of each side lies outside the usual spread of the other. `too_few_runs` is no clear difference either."
+    },
+    "analyzed_change": {
+      "type": "object",
+      "description": "One number on both sides.",
+      "required": [
+        "before",
+        "after",
+        "by",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/analyzed_side"
+        },
+        "after": {
+          "$ref": "#/$defs/analyzed_side"
+        },
+        "by": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "How much more the middle is after than before, as a part of it: -0.25 is a quarter less."
+        },
+        "verdict": {
+          "$ref": "#/$defs/analyzed_verdict"
+        }
+      }
+    },
+    "analyzed_target_key": {
+      "type": "object",
+      "description": "What times of one target have in common.",
+      "required": [
+        "project",
+        "target",
+        "kind",
+        "command"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`test`, or the gate's step."
+        },
+        "command": {
+          "type": "string",
+          "description": "What was asked for, such as `run` or `gate`."
+        }
+      }
+    },
+    "analyzed_about": {
+      "type": "object",
+      "description": "What it was and how it ended.",
+      "required": [
+        "short_id",
+        "run_id",
+        "project",
+        "command",
+        "args",
+        "result",
+        "started_ms",
+        "whole_ms",
+        "waited_ms",
+        "exit",
+        "ended_ms",
+        "worktree",
+        "commit",
+        "fastgate",
+        "started_by",
+        "wait_kind",
+        "wait_reason",
+        "edited"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "short_id": {
+          "$ref": "#/$defs/short_id_or_unknown"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Its internal ID."
+        },
+        "project": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "What was asked for, such as `run` or `gate`."
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its arguments without secrets. Null when they are not kept."
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "interrupted"
+          ]
+        },
+        "started_ms": {
+          "type": "integer",
+          "description": "In milliseconds since the Unix epoch."
+        },
+        "whole_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From the command to its verdict."
+        },
+        "waited_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Of that, in line."
+        },
+        "exit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended_ms": {
+          "type": "integer"
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Null in an export that hides it."
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fastgate": {
+          "type": "string",
+          "description": "The version that ran it."
+        },
+        "started_by": {
+          "$ref": "#/$defs/starter"
+        },
+        "wait_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The queue's word for what held it the longest."
+        },
+        "wait_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The same as a sentence."
+        },
+        "edited": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "That files or the compiler changed while it ran."
+        }
+      }
+    },
+    "analyzed_grant": {
+      "type": "object",
+      "description": "What it was given, and what its targets took of it.",
+      "required": [
+        "threads",
+        "threads_used",
+        "memory_bytes",
+        "peak_bytes",
+        "peak_target"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "threads_used": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many were busy on average from its grant to its end."
+        },
+        "memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The most that one target took at once. What they took together is not measured."
+        },
+        "peak_target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "short_id_or_unknown": {
       "anyOf": [
         {
@@ -783,6 +1275,109 @@
         }
       ],
       "description": "The run's ID that a person sees. Null in an export made before 0.7.1."
+    },
+    "kept_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "kept_project": {
+      "type": "object",
+      "required": [
+        "project",
+        "folder",
+        "checkouts",
+        "runs",
+        "last_run_ms",
+        "active",
+        "temporary",
+        "folder_gone",
+        "removal_began_ms",
+        "bytes"
+      ],
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "The project's ID."
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The checkout of its last run, null when none is known."
+        },
+        "checkouts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many checkouts the kept history names."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its kept runs."
+        },
+        "last_run_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When its last kept run started, in milliseconds since 1970. Null when no run is kept."
+        },
+        "active": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it can not be removed now, such as a run that is alive. Null when it can."
+        },
+        "temporary": {
+          "type": "boolean",
+          "description": "Every checkout lies in a folder for temporary files. False when the place of one is not known."
+        },
+        "folder_gone": {
+          "type": "boolean",
+          "description": "No folder of it is there any more. False when the place of one is not known."
+        },
+        "removal_began_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When a removal of it began that was stopped before its end. The next removal finishes it."
+        },
+        "bytes": {
+          "type": "object",
+          "description": "What it takes in fastgate's home. A part that could not be measured is null.",
+          "required": [
+            "logs",
+            "passes",
+            "builds",
+            "removed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "logs": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Run logs and records, and what its runs measured."
+            },
+            "passes": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Kept passes of tests."
+            },
+            "builds": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Builds, findings and what else its tools keep in the home."
+            },
+            "removed": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "What a removal that was stopped has left to delete."
+            }
+          }
+        }
+      }
     }
   },
   "if": {

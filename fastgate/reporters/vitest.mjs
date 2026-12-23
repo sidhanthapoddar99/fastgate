@@ -15,6 +15,7 @@ export default class FastgateReporter {
   #logs = new Map();
   #ended = new Set();
   #files = new Map();
+  #open = new Map();
 
   onInit(vitest) {
     // Tests run in child processes and threads, which copy the environment later.
@@ -28,12 +29,36 @@ export default class FastgateReporter {
     this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
     this.opened = globalThis[Symbol.for("fastgate.opened")];
     this.opened?.safely(() => this.opened.hook.begin(this.opened, vitest));
+    // Before Vitest's own listener, which ends the process. Without that one Node ends it itself.
+    if (process.listenerCount("unhandledRejection")) process.prependListener("unhandledRejection", this.#stops);
   }
+
+  // A test process of Vitest 3 that dies while Vitest sends it something ends Vitest at once, with no
+  // word to a reporter and none about the file. So each file that a process had is told as failed.
+  #stops = (error) => {
+    if (error?.code !== "ERR_IPC_CHANNEL_CLOSED") return;
+    process.off("unhandledRejection", this.#stops);
+    this.#broken();
+    const others = this.#files.size - this.#open.size;
+    const rest = others ? `, so ${others} more test files did not run` : "";
+    this.#put("fault", { message: `a test process crashed and Vitest stopped${rest}: ${error.message}` });
+    const which = this.#open.size === 1 ? "" : ", in this file or in another one that had not ended";
+    this.#unended([...this.#open.keys()], `a test process crashed${which}`);
+    this.#put("end", { lines: this.#lines, left: others });
+  };
 
   onTestRunStart(files) {
     this.began = Date.now();
     this.#left = files.length;
     for (const file of files) this.#files.set(fileKey(file), this.#place(file));
+  }
+
+  onTestModuleQueued(module) {
+    this.#open.set(fileKey(module), module);
+  }
+
+  onTestModuleCollected(module) {
+    this.onTestModuleQueued(module);
   }
 
   onUserConsoleLog({ taskId, content }) {
@@ -61,6 +86,7 @@ export default class FastgateReporter {
   onTestModuleEnd(module) {
     const { file, project } = this.#place(module);
     this.#files.delete(fileKey(module));
+    this.#open.delete(fileKey(module));
     const tests = [...module.children.allTests()];
     // A cancelled or skipped case can end without an event of its own.
     const left = tests.filter((test) => !this.onTestCaseResult(test)).length;
@@ -72,13 +98,23 @@ export default class FastgateReporter {
     this.#left += left - 1;
   }
 
+  // Vitest 3 tells no end of a file that does not load.
+  #broken() {
+    for (const module of [...this.#open.values()]) if (module.state() === "failed") this.onTestModuleEnd(module);
+  }
+
+  #unended(keys, why) {
+    for (const { file, project } of keys.map((key) => this.#files.get(key)))
+      this.#put("case", { file, project, outcome: "failed", attempts: 1, message: `this file did not end: ${why}` });
+  }
+
   onTestRunEnd(modules, errors, reason) {
+    process.off("unhandledRejection", this.#stops);
+    this.#broken();
     if (!this.vitest.config.dangerouslyIgnoreUnhandledErrors)
       for (const error of errors) this.#put("fault", { message: `${error.type ?? "Unhandled error"}: ${failure([error]).output}` });
     // A worker that crashed takes the results of its file with it, and Vitest names no file.
-    if (errors.length && reason !== "interrupted")
-      for (const { file, project } of this.#files.values())
-        this.#put("case", { file, project, outcome: "failed", attempts: 1, message: `this file did not end: ${failure(errors).message}` });
+    if (errors.length && reason !== "interrupted") this.#unended([...this.#files.keys()], failure(errors).message);
     for (const module of modules) this.#loaded(module);
     this.opened?.finish();
     const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
@@ -142,9 +178,16 @@ function nearFirstFiles(vitest, root) {
       const sorted = await super.sort(files);
       let part = 0;
       const together = (spec, at) => (at && !sameRun(spec, sorted[at - 1]) ? ++part : part);
-      return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together);
+      return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together, (spec) => lastTime(vitest, spec));
     }
   };
+}
+
+// How long a file took last time, as Vitest's own order reads it. Vitest 3 and 4 know it by a key.
+function lastTime({ cache, config }, spec) {
+  if (cache.getTestSpecificationResult) return cache.getTestSpecificationResult(spec)?.duration;
+  const file = relative(config.root, spec.moduleId).replaceAll(sep, "/");
+  return cache.getFileTestResults?.(`${spec.project.name}:${file}`)?.duration;
 }
 
 function sameRun(a, b) {

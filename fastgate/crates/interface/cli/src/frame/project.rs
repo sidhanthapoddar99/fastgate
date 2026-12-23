@@ -100,6 +100,7 @@ mod tests {
                 "help",
                 "home",
                 "init",
+                "projects",
                 "queue",
                 "report",
                 "resources",

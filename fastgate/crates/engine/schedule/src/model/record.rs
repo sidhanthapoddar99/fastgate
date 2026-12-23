@@ -333,6 +333,10 @@ pub struct Who {
     /// Who started the command. Only for a person to read: no limit and no order looks at it.
     #[serde(default)]
     pub started_by: Starter,
+    /// The version of fastgate that asked. Only for a person to read. A record of an older
+    /// fastgate has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fastgate: Option<String>,
 }
 
 /// A waiting run's ticket, `tickets/<run>.json`.

@@ -33,6 +33,9 @@ pub(crate) fn policy(
     Ok(Some(DiskPolicy::new(floor, paths)))
 }
 
+/// The command that a run stopped by a disk below its floor names: it shows which builds can go.
+pub const SHOWS_BUILDS: &str = "fastgate cache prune";
+
 /// Why `policy`'s filesystems keep a run from starting now, from a fresh reading.
 pub fn blocked(policy: &DiskPolicy) -> Option<Reason> {
     ProbeSet::observe(std::iter::once(policy)).blocked(policy)
@@ -214,6 +217,30 @@ pub(crate) fn has_room<'a>(
         }
     }
     Ok(())
+}
+
+/// The looks that one target's starts take at the disks they write to.
+#[derive(Debug, Default)]
+pub(crate) struct Looks(Mutex<Option<Instant>>);
+
+impl Looks {
+    /// For a start of its own.
+    pub(crate) fn now(&self, disks: &[DiskPolicy]) -> fastgate_diag::Result<()> {
+        *lock(&self.0) = Some(Instant::now());
+        has_room(disks)
+    }
+
+    /// For one of many cases, whose start must cost nothing: looks only when the last look is as old
+    /// as the one after which a run looks again.
+    pub(crate) fn now_and_then(&self, disks: &[DiskPolicy]) -> fastgate_diag::Result<()> {
+        let mut last = lock(&self.0);
+        if last.is_some_and(|last| last.elapsed() < Watched::EVERY) {
+            return Ok(());
+        }
+        *last = Some(Instant::now());
+        drop(last);
+        has_room(disks)
+    }
 }
 
 /// Reads the disks of a run that works. The run goes on when one falls below its floor, because
@@ -410,7 +437,7 @@ impl ProbeReader {
 fn refusal(reason: &Reason) -> Box<Diagnostic> {
     unusable(reason).unwrap_or_else(|| {
         let why = fastgate_schedule::reason::reason_text(reason);
-        Box::new(Diagnostic::error(&code::WOULD_WAIT, why))
+        Box::new(Diagnostic::error(&code::WOULD_WAIT, why).next(SHOWS_BUILDS))
     })
 }
 
@@ -459,18 +486,23 @@ impl Space {
     }
 
     /// In a test build, `FG_TEST_DISK_LEFT` names a file. Once it exists, every disk has 100 GiB, and
-    /// as many bytes free as the file says.
+    /// as many bytes free as the file says. A path after the number is the only disk that it says
+    /// so of.
     fn fixture(path: &Path) -> Option<Self> {
         if !cfg!(feature = "test-queue") {
             return None;
         }
-        let left = std::fs::read_to_string(std::env::var_os("FG_TEST_DISK_LEFT")?).ok()?;
+        let said = std::fs::read_to_string(std::env::var_os("FG_TEST_DISK_LEFT")?).ok()?;
+        let (left, disk) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
+        if !path.starts_with(disk) {
+            return None;
+        }
         Some(Self {
             path: path.to_path_buf(),
             filesystem_device: 0,
             total: 100 << 30,
             user_capacity_ceiling: 100 << 30,
-            available: left.trim().parse().ok()?,
+            available: left.parse().ok()?,
             floor: 0,
         })
     }
