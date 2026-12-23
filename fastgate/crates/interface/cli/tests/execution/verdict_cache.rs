@@ -22,6 +22,7 @@ mod holes;
 mod left_behind;
 #[cfg(target_os = "linux")]
 mod lost_ends;
+mod managers;
 mod memory_cap;
 mod moved;
 mod narrowed;

@@ -563,8 +563,10 @@ mod manager_handoff {
         }
     }
 
+    /// The answer of the first look names what a run would have started then, so the second look asks
+    /// no version manager again. The next run sees a switch that came after it.
     #[test]
-    fn r2_warm_confirmation_reasks_version_manager_between_looks() {
+    fn r2_a_version_manager_is_asked_by_the_first_look_of_a_run_and_again_by_the_next_run() {
         let mut fixture = Fixture::new(
             &[("a.txt", "ok\n")],
             "[boundary.b1]\npaths = ['a.txt']\n\
@@ -599,15 +601,21 @@ mod manager_handoff {
             finished.notes["t1"]
         );
 
-        // Run 2: switch rbenv version from ruby-a to ruby-b between first look and confirmation.
+        // Run 2: switch rbenv version from ruby-a to ruby-b between the first look and its confirmation.
         let d2 = fixture.claim("run2");
         let mut run2 = fixture.run(&d2, &langs);
         let decided = run2.decide_all_with(&asked, || {
             fs::write(&global_file, format!("{}\n", ruby_b.display())).unwrap();
         });
+        assert!(decided.reused.contains_key("t1"));
+        drop(run2);
+
+        // Run 3 starts after the switch.
+        let d3 = fixture.claim("run3");
+        let decided = fixture.run(&d3, &langs).decide_all(&asked);
         assert!(
             decided.reused.is_empty(),
-            "warm confirmation must re-ask version manager between looks and refuse reuse: {:?}",
+            "the next look must ask the version manager again: {:?}",
             decided.reused.keys().collect::<Vec<_>>()
         );
     }

@@ -68,7 +68,7 @@ pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
-pub use managers::{Which, manager_reads};
+pub use managers::{Which, in_folders, lists_folders, manager_reads, noting};
 pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, search};
 pub use stamps::Stamps;
@@ -350,13 +350,11 @@ pub fn collect_shared_verdict(
         tools.extend(verdict_tools::paths(&request, until)?);
         programs.extend(programs::tools(&request)?);
     }
-    let exact = tools
-        .into_iter()
-        .chain(configs())
+    let exact = configs()
         .chain(derived.files.iter().cloned())
         .chain(beside.iter().map(|path| listing.files().root().join(path)))
         .map(|path| (path, InputKind::NativeContent));
-    let inputs = content.chain(exact).chain(programs);
+    let inputs = content.chain(exact).chain(tools).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs {
         stamps,

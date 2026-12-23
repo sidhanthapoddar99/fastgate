@@ -20,6 +20,7 @@ pub(crate) mod sample_repo;
 mod scripts;
 mod step_logs;
 pub(crate) mod terminal;
+pub(crate) mod tools;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;

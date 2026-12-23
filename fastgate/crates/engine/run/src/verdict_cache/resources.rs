@@ -11,6 +11,7 @@ pub use inputs::{check_resource_inputs, resource_changes};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -114,6 +115,8 @@ impl Run<'_> {
             .collect();
         let ask = super::around::which(&self.answers, root, (&effective, &lookup.env));
         let which = lookup.which(&*ask);
+        let managers = Mutex::default();
+        let which = declared::noting(&which, &managers);
         let search = declared::search(&effective);
         let words = crate::resource_command::evidence_words(cmd, &vars);
         let mut tools = super::inner_tools(root, &search, &words)?;
@@ -128,6 +131,12 @@ impl Run<'_> {
             .map_err(|e| e.0)?;
             paths.extend(chain);
         }
+        drop(which);
+        paths.extend(
+            managers
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         Ok(())
     }
 

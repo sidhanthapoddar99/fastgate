@@ -2,7 +2,9 @@
 //! environment and nothing else but the variables that keep rustup and mise from installing what
 //! they are asked about, each at most once per phase across concurrent snapshots: once
 //! while the run looks passes up, and once again after its commands, before it stores any, unless
-//! the answer of the phase before still holds. Only [`missing`] lets a tool install itself. Each
+//! the answer of the phase before still holds. What a version manager starts is asked once before the
+//! commands, also when a second look confirms the first, and once after them, as
+//! [`toolset`] says for mise. Only [`missing`] lets a tool install itself. Each
 //! `(query, effective_env)` gets one `OnceLock` cell so two threads asking the same question wait
 //! for a single tool invocation.
 
@@ -10,7 +12,7 @@ mod databases;
 mod kept;
 mod missing;
 mod shared;
-pub mod toolset;
+pub(super) mod toolset;
 mod under;
 
 pub(super) use missing::Told;
@@ -114,6 +116,10 @@ pub(super) struct Answers {
     unanswered: missing::Unanswered,
     /// What each `wrap` changes for the programs under it.
     wraps: under::Wraps,
+    /// What mise's folders gave for each program before the run.
+    foretold: Mutex<BTreeMap<Asked, Result<String, String>>>,
+    /// Whether every command ended and a pass rests on what the tools say now.
+    after_run: bool,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -184,6 +190,8 @@ impl Answers {
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
             wraps: under::Wraps::default(),
+            foretold: Mutex::default(),
+            after_run: false,
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -244,13 +252,22 @@ impl Answers {
     /// Begins confirming matched warm passes without ending the coordinator's recording phase.
     /// Workers using imported metadata reset completely so they ask tools fresh. Local lookups
     /// move all cached answers into `earlier` alongside only sound stamps, so unstamped probes
-    /// (such as version managers and Go settings) are asked again on confirmation, mise only for the
-    /// folders that settle its answers, while sound stamps and settled questions can verify cleanly.
+    /// (such as Go settings) are asked again on confirmation, while sound stamps and settled
+    /// questions can verify cleanly.
+    ///
+    /// What a version manager starts is not asked again. No command ran since the look before, so
+    /// its answer names what a run at that moment would have started, and the second look reads the
+    /// named program once more.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
         self.wraps.forget();
+        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let (managers, local): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(local)
+            .into_iter()
+            .partition(|((query, _), _)| shared::asks_manager(query));
         if self.has_shared() {
             self.reset();
+            self.local = Mutex::new(managers);
             return;
         }
         let moment = std::mem::take(
@@ -258,7 +275,6 @@ impl Answers {
                 .get_mut()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        let local = std::mem::take(self.local.get_mut().unwrap_or_else(PoisonError::into_inner));
         let stamps = self
             .stamps
             .get_mut()
@@ -267,6 +283,7 @@ impl Answers {
         if !matches!(moment, Moment::Unseen) || !local.is_empty() {
             self.earlier = Earlier::of(moment, local, BTreeSet::new(), stamps, None, true);
         }
+        self.local = Mutex::new(managers);
     }
 
     /// Discards confirmation state after a failed confirmation while keeping coordinator records
@@ -311,13 +328,11 @@ impl Answers {
         self.recorded = None;
     }
 
-    /// Begins a new phase after targets ended. Once a command `ran` for one of them, nothing that
-    /// mise said before is used again.
-    pub(super) fn targets_ended(&mut self, ran: bool) {
-        if ran {
-            toolset::forget();
-        }
+    /// Begins the last phase, once every command ended: the passes of the run rest on what the
+    /// tools say now, so mise is asked for each program itself.
+    pub(super) fn run_ended(&mut self) {
         self.next_phase();
+        self.after_run = true;
     }
 
     /// The state of the test database `name` at the look `files`, which `by` tells, asked once for
@@ -574,21 +589,23 @@ impl Answers {
         .clone()
     }
 
-    /// What the tool says now. Mise says which program it starts once while no command runs: later
-    /// looks ask it only for the folders that settle its answers.
+    /// What the tool says now. Before a run, the folders that mise lists say which programs it
+    /// starts. After it, mise says so itself, and an answer that the folders did not give is an
+    /// error, so no pass rests on them.
     fn told(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
     ) -> Result<String, String> {
-        let question = toolset::folders_of(query).and_then(|asked| {
-            let folders = self.ask_within(&asked, effective, env, limit).ok()?;
-            let key = shared::key_digest(&self.keys, &asked, effective);
-            toolset::Question::new(key, folders, Path::new(&query.program), &query.args[1])
-        });
-        if let Some(known) = question.as_ref().and_then(toolset::Question::known) {
-            return known;
+        let foretold = || (self.foretold.lock()).unwrap_or_else(PoisonError::into_inner);
+        let folders = toolset::folders_of(query);
+        if let Some(asked) = folders.as_ref().filter(|_| !self.after_run)
+            && let Ok(folders) = self.ask_within(asked, effective, env, limit)
+            && let Some(answer) = toolset::foretold(query, &folders)
+        {
+            foretold().insert((query.clone(), effective.to_vec()), answer.clone());
+            return answer;
         }
         #[cfg(test)]
         {
@@ -599,8 +616,11 @@ impl Answers {
         }
         let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
             .map_err(|failed| self.unanswered.told(failed, env));
-        if let Some(question) = question {
-            question.keep(&answer);
+        if folders.is_some()
+            && let Some(before) = foretold().get(&(query.clone(), effective.to_vec()))
+            && let Some(why) = toolset::differs(query, before, &answer)
+        {
+            return Err(why);
         }
         answer
     }
