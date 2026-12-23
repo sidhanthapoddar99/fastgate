@@ -244,7 +244,7 @@ impl Store {
                                 remaining_threads = record.remaining_threads;
                                 promised = record.promised_memory;
                                 grown_ms = (record.expanded_threads.is_some() || record.gave_way)
-                                    .then(|| self.unchanged_ms(lease.run()));
+                                    .then(|| self.width_age_ms(lease.run(), &record));
                             }
                             Err(d) => scan.damaged.push(damaged(
                                 &self.lease_path(lease.run()),
@@ -297,9 +297,13 @@ impl Store {
         Ok(scan)
     }
 
-    /// How long ago the launch record of `run` was written, which is when the run last took more
-    /// threads or later. A time that cannot be read is now, so its threads count as in use.
-    fn unchanged_ms(&self, run: &RunId) -> u64 {
+    /// How long `run` has had the width in its launch `record`. A record of an older version does not
+    /// say it, so there it is the time since the file was written, which is that long at most. A time
+    /// that cannot be read is now, so its threads count as in use.
+    fn width_age_ms(&self, run: &RunId, record: &super::LaunchRecord) -> u64 {
+        if let Some(since) = record.width_since_ms {
+            return crate::clock::boot_ms().saturating_sub(since);
+        }
         let written = std::fs::metadata(self.launch_path(run)).and_then(|file| file.modified());
         let since = written.ok().and_then(|at| at.elapsed().ok());
         since.map_or(0, |ago| u64::try_from(ago.as_millis()).unwrap_or(u64::MAX))

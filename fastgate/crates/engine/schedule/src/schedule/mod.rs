@@ -177,6 +177,18 @@ pub struct Bound {
     pub read: Result<CgroupMemory, String>,
 }
 
+/// What keeps the cores busy when other programs take threads that fastgate's runs could have, as the
+/// plan that made a run wait counted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Outside {
+    /// The machine's cores.
+    pub cores: u32,
+    /// Those that programs outside fastgate keep busy.
+    pub others: u32,
+    /// Those that fastgate's runs take, with what the runs that just started may still use.
+    pub runs: u32,
+}
+
 /// Why a run waits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -188,6 +200,9 @@ pub enum Reason {
     Threads {
         need: u32,
         free: u32,
+        /// Set when it could start but for the programs outside fastgate.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outside: Option<Outside>,
     },
     /// It could start on the `free` threads, but keeps that width for as long as it runs. So it
     /// waits a moment for `need` of them, then starts on what is free.
@@ -196,6 +211,8 @@ pub enum Reason {
         free: u32,
         /// The longest it still waits for them.
         within_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outside: Option<Outside>,
     },
     Memory {
         need: u64,

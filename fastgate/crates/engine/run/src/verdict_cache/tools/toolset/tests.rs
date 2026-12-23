@@ -1,7 +1,14 @@
+use super::super::Answers;
 use super::*;
+use fastgate_store::Home;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
+use std::path::PathBuf;
 
-/// A mise and two folders of programs, where mise lists the first before the second.
+const NAME: &str = "node";
+
+/// Two folders of programs, which mise lists in this order.
 struct Installs {
     dir: tempfile::TempDir,
     folders: String,
@@ -16,149 +23,142 @@ impl Installs {
             fs::create_dir(&folder).unwrap();
             folders.push_str(&format!("{}\n", folder.display()));
         }
-        fs::write(dir.path().join("mise"), "a").unwrap();
         Self { dir, folders }
     }
 
-    fn program(&self, folder: &str, text: &str) -> String {
-        let path = self.dir.path().join(folder).join("node");
-        fs::write(&path, text).unwrap();
-        format!("{}\n", path.display())
+    fn program(&self, folder: &str, mode: u32) -> PathBuf {
+        let path = self.dir.path().join(folder).join(NAME);
+        self.file(path, "a program", mode)
     }
 
-    fn ask(&self, folders: &str) -> Question {
-        let mise = self.dir.path().join("mise");
-        Question::new("key".into(), folders.into(), &mise, "node").unwrap()
+    fn file(&self, path: PathBuf, text: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        path
+    }
+
+    /// A mise that lists the folders in the file `folders` and names what the file `says` holds.
+    fn mise(&self) -> String {
+        let at = self.dir.path().display();
+        let text = format!(
+            "#!/bin/sh\ntest \"$1\" = bin-paths && exec cat '{at}/folders'\ncat '{at}/says'\n"
+        );
+        let mise = self.file(self.dir.path().join("mise"), &text, 0o755);
+        mise.display().to_string()
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.dir.path().join(name), text).unwrap();
+    }
+
+    fn given(&self) -> Result<String, String> {
+        given(&which("/opt/bin/mise"), &self.folders).expect("the folders tell")
     }
 }
 
-/// What changed, and how, which gives the folders that mise lists after it.
-type Change = (&'static str, fn(&Installs) -> String);
+fn which(manager: &str) -> ToolQuery {
+    ToolQuery::new(manager, ["which", NAME], Path::new("/work"))
+}
 
 fn no_answer() -> Result<String, String> {
-    Err(format!("`mise which node` {NO_ANSWER}"))
+    Err(format!("`/opt/bin/mise which {NAME}` {NO_ANSWER}"))
 }
 
 #[test]
-fn an_answer_holds_while_the_folders_and_the_program_are_as_they_were() {
+fn the_first_folder_that_holds_the_program_gives_it() {
     let installs = Installs::new();
-    let answer = Ok(installs.program("two", "a"));
-    let mut known = Known::default();
-    let asked = installs.ask(&installs.folders);
-    assert!(asked.agrees(&answer));
-    known.keep(asked, answer.clone());
-    assert_eq!(
-        known.answer(&installs.ask(&installs.folders)),
-        Some(answer.clone())
-    );
-
-    let handed: Known = serde_json::from_slice(&serde_json::to_vec(&known).unwrap()).unwrap();
-    let asked = installs.ask(&installs.folders);
-    assert_eq!(handed.answer(&asked), Some(answer), "a worker takes it");
-
-    let mut other = installs.ask(&installs.folders);
-    other.key = "another place or environment".into();
-    assert_eq!(known.answer(&other), None);
+    assert_eq!(installs.given(), no_answer(), "in no folder");
+    let two = installs.program("two", 0o755).display().to_string();
+    assert_eq!(installs.given(), Ok(two.clone()), "in the second alone");
+    fs::create_dir(installs.dir.path().join("one").join(NAME)).unwrap();
+    assert_eq!(installs.given(), Ok(two.clone()), "a folder of its name");
+    fs::remove_dir(installs.dir.path().join("one").join(NAME)).unwrap();
+    installs.program("one", 0o644);
+    assert_eq!(installs.given(), Ok(two), "a file nobody may start");
+    let one = installs.program("one", 0o755).display().to_string();
+    assert_eq!(installs.given(), Ok(one), "in both");
 }
 
 #[test]
-fn a_change_of_what_an_answer_rests_on_asks_mise_again() {
-    let changes: [Change; 6] = [
-        ("another list", |on| {
-            on.folders.lines().rev().collect::<Vec<_>>().join("\n")
-        }),
-        ("an install more", |on| {
-            format!("{}{}/three\n", on.folders, on.dir.path().display())
-        }),
-        ("the program replaced", |on| {
-            fs::remove_file(on.dir.path().join("two/node")).unwrap();
-            on.program("two", "bb");
-            on.folders.clone()
-        }),
-        ("the program gone", |on| {
-            fs::remove_file(on.dir.path().join("two/node")).unwrap();
-            on.folders.clone()
-        }),
-        ("another mise", |on| {
-            fs::remove_file(on.dir.path().join("mise")).unwrap();
-            fs::write(on.dir.path().join("mise"), "bb").unwrap();
-            on.folders.clone()
-        }),
-        ("the name in an earlier folder", |on| {
-            on.program("one", "b");
-            on.folders.clone()
-        }),
-    ];
-    for (what, change) in changes {
-        let installs = Installs::new();
-        let mut known = Known::default();
-        let answer = Ok(installs.program("two", "a"));
-        known.keep(installs.ask(&installs.folders), answer);
-        let folders = change(&installs);
-        assert_eq!(known.answer(&installs.ask(&folders)), None, "{what}");
+fn folders_that_cannot_tell_leave_the_question_to_mise() {
+    let query = which("/opt/bin/mise");
+    let secret = tempfile::tempdir().unwrap();
+    let secret = secret.path().join(".env/bin").display().to_string();
+    for folders in ["", "bin\n", "/usr/bin/none\nbin\n", &secret] {
+        assert_eq!(given(&query, folders), None, "{folders:?}");
     }
-}
-
-#[test]
-fn no_answer_holds_until_a_folder_gets_the_program() {
-    let installs = Installs::new();
-    let mut known = Known::default();
-    let asked = installs.ask(&installs.folders);
-    assert!(asked.agrees(&no_answer()));
-    known.keep(asked, no_answer());
-    let again = known.answer(&installs.ask(&installs.folders));
-    assert_eq!(again, Some(no_answer()));
-    installs.program("one", "a");
-    assert_eq!(known.answer(&installs.ask(&installs.folders)), None);
-}
-
-/// A program that only bears the name of mise can answer in its own way, so nothing of it is kept.
-#[test]
-fn an_answer_that_the_folders_do_not_give_is_never_kept() {
-    let installs = Installs::new();
-    let second = installs.program("two", "a");
-    let elsewhere = Ok(format!("{}/node\n", installs.dir.path().display()));
-    let asked = installs.ask(&installs.folders);
-    assert!(!asked.agrees(&elsewhere), "a program outside the folders");
-    let sibling = Ok(format!("{}/two/node.exe\n", installs.dir.path().display()));
-    assert!(!asked.agrees(&sibling), "another name in the right folder");
-    let more = second.clone() + "a warning\n";
-    assert!(!asked.agrees(&Ok(more)), "more than the program");
-    assert!(
-        !asked.agrees(&no_answer()),
-        "no answer though a folder has it"
-    );
-    assert!(!asked.agrees(&Err("`mise which node` could not start".into())));
-    installs.program("one", "a");
-    let asked = installs.ask(&installs.folders);
-    assert!(
-        !asked.agrees(&Ok(second)),
-        "not the first folder that has it"
-    );
-    assert!(!installs.ask("").agrees(&no_answer()), "no folders listed");
-    let at = installs.dir.path();
-    let asked = |mise: &str, folders: &str| {
-        Question::new("key".into(), folders.into(), &at.join(mise), "node")
-    };
-    assert!(asked("mise", "bin\n").is_none(), "a relative folder");
-    assert!(asked("no-mise", &installs.folders).is_none(), "no mise");
 }
 
 #[test]
 fn only_mise_is_asked_for_its_folders() {
-    let at = Path::new("/project");
-    let asked = ToolQuery::new("/opt/bin/mise", ["which", "node"], at);
-    let folders = folders_of(&asked).unwrap();
-    assert_eq!(
-        (folders.args, folders.cwd),
-        (vec!["bin-paths".into()], at.into())
-    );
-    for (program, args) in [
-        ("/opt/bin/rbenv", ["which", "node"]),
-        ("/opt/bin/mise.exe", ["which", "node"]),
-        ("/opt/bin/mise", ["where", "node"]),
-        ("mise", ["which", "node"]),
+    let folders = |query: ToolQuery| folders_of(&query);
+    let at = Path::new("/work");
+    let bin_paths = ToolQuery::new("/opt/bin/mise", ["bin-paths"], at);
+    assert_eq!(folders(which("/opt/bin/mise")), Some(bin_paths));
+    for query in [
+        which("/opt/bin/rustup"),
+        which("/opt/bin/mise.exe"),
+        which("mise"),
+        ToolQuery::new("/opt/bin/mise", ["where", NAME], at),
     ] {
-        assert!(folders_of(&ToolQuery::new(program, args, at)).is_none());
+        assert_eq!(folders(query.clone()), None, "{query:?}");
     }
+}
+
+#[test]
+fn an_answer_after_the_run_differs_when_it_names_another_program_or_none() {
+    let query = which("/opt/bin/mise");
+    let of = |before: &Result<String, String>, said: &Result<String, String>| {
+        differs(&query, before, said).unwrap_or_default()
+    };
+    let named = |text: &str| Ok(text.to_owned());
+    let (one, two) = (named("/one/node"), named("/two/node\n"));
+    assert_eq!(of(&one, &named("/one/node\n")), "");
+    assert_eq!(of(&no_answer(), &no_answer()), "");
+    // A failed question refuses the pass with its own reason.
+    assert_eq!(of(&one, &Err("`mise` could not start".into())), "");
+    let why = of(&one, &two);
+    assert!(
+        why.contains("`/two/node`") && why.contains("`/one/node`"),
+        "{why}"
+    );
+    assert!(of(&one, &no_answer()).contains("names no program"));
+    assert!(of(&no_answer(), &two).contains("give no program"));
+    assert!(!of(&one, &named("a secret line")).contains("secret"));
+}
+
+/// A step or another target can empty the list of mise's folders. The look before the next target
+/// then asks mise itself, and what the folders gave before that command says nothing any more.
+#[test]
+fn what_the_folders_gave_before_a_command_judges_no_later_look() {
+    let installs = Installs::new();
+    let program = installs.program("one", 0o755).display().to_string();
+    let other = installs.program("two", 0o755).display().to_string() + "\n";
+    installs.write("folders", &installs.folders);
+    let path = crate::verdict_cache::test_path::host();
+    let env = BTreeMap::from([("PATH".to_owned(), path.clone())]);
+    let effective = vec![(OsString::from("PATH"), OsString::from(path))];
+    let query = ToolQuery::new(installs.mise(), ["which", NAME], installs.dir.path());
+    let home = Home::fixture(installs.dir.path().join("home"));
+    let mut answers = Answers::new(home.case_keys().unwrap());
+    let ask = |answers: &Answers| answers.ask(&query, &effective, &env);
+
+    assert_eq!(ask(&answers), Ok(program.clone()));
+    installs.write("folders", "");
+    installs.write("says", &other);
+    answers.next_phase();
+    assert_eq!(ask(&answers), Ok(other.clone()));
+
+    // After the run each answer counts beside what the folders say then, whoever asked before.
+    installs.write("folders", &installs.folders);
+    answers.run_ended();
+    let why = ask(&answers).unwrap_err();
+    assert!(
+        why.contains(&program) && why.contains(other.trim()),
+        "{why}"
+    );
+    installs.write("says", &format!("{program}\n"));
+    answers.run_ended();
+    assert_eq!(ask(&answers), Ok(format!("{program}\n")));
 }

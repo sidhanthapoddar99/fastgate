@@ -63,6 +63,7 @@ impl Children {
             .max(0) as u64;
         if ticket.ask.threads_min > threads {
             return Err(Reason::Threads {
+                outside: None,
                 need: ticket.ask.threads_min,
                 free: threads,
             });

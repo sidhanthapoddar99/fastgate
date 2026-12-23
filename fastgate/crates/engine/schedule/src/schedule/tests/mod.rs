@@ -160,7 +160,14 @@ fn busy_cpus_outside_fastgate_past_the_reserve_shrink_the_threads() {
         ],
     );
     assert_eq!(granted(&p), vec![("a".into(), 4)]);
-    assert_eq!(reason(&p, "s"), Reason::Threads { need: 4, free: 0 });
+    assert_eq!(
+        reason(&p, "s"),
+        Reason::Threads {
+            need: 4,
+            free: 0,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -169,8 +176,22 @@ fn saturated_outside_cpu_holds_both_edits_and_suites() {
     m.busy_threads = 32.0;
     let p = run(&m, &[], vec![suite("s", "p", 0), edit("e", "p", 0)]);
     assert!(granted(&p).is_empty());
-    assert_eq!(reason(&p, "e"), Reason::Threads { need: 1, free: 0 });
-    assert_eq!(reason(&p, "s"), Reason::Threads { need: 4, free: 0 });
+    assert_eq!(
+        reason(&p, "e"),
+        Reason::Threads {
+            need: 1,
+            free: 0,
+            outside: None
+        }
+    );
+    assert_eq!(
+        reason(&p, "s"),
+        Reason::Threads {
+            need: 4,
+            free: 0,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -260,7 +281,14 @@ fn outside_load_past_half_a_thread_is_charged() {
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
     let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert!(granted(&p).is_empty());
-    assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
+    assert_eq!(
+        reason(&p, "w"),
+        Reason::Threads {
+            need: 8,
+            free: 7,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -268,7 +296,14 @@ fn exactly_half_a_thread_outside_is_charged() {
     let (m, b) = idle_eight(0.5);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
     let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
-    assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
+    assert_eq!(
+        reason(&p, "w"),
+        Reason::Threads {
+            need: 8,
+            free: 7,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -284,7 +319,14 @@ fn a_leases_own_cpu_is_not_charged_as_outside_load() {
     let (m, b) = idle_eight(2.6);
     let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
     let p = plan(&b, &m, &[held], &keeping(&b, vec![next]), 1_000);
-    assert_eq!(reason(&p, "n"), Reason::Threads { need: 6, free: 5 });
+    assert_eq!(
+        reason(&p, "n"),
+        Reason::Threads {
+            need: 6,
+            free: 5,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -298,7 +340,14 @@ fn rounded_outside_load_is_charged_only_past_the_reserve() {
     let (m, b) = eight(1.6, 1);
     let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
     let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
-    assert_eq!(reason(&p, "w"), Reason::Threads { need: 7, free: 6 });
+    assert_eq!(
+        reason(&p, "w"),
+        Reason::Threads {
+            need: 7,
+            free: 6,
+            outside: None
+        }
+    );
 }
 
 #[test]

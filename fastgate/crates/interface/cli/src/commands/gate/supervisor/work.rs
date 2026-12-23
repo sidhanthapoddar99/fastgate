@@ -19,7 +19,7 @@ use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
-use fastgate_run::verdict_cache::{Answered, toolset};
+use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
@@ -173,7 +173,6 @@ impl Work<'_, '_> {
     /// that was read before it is used again.
     fn process_ran(&self) {
         self.moved.set(true);
-        toolset::forget();
     }
 
     /// The row of native rung `index`, lint or typecheck, joined to its command units.

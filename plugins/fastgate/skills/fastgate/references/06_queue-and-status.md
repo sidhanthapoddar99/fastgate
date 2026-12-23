@@ -10,6 +10,8 @@ A command whose stored passes answer everything never joins the queue, so it end
 
 The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
 
+What other programs keep busy beyond the reserve comes off the threads that runs can get. On a full machine even a run that needs 1 thread waits, although no run or only idle ones hold threads. From 0.7.1 the line then says who takes them: `it needs 1 thread and 0 are free; other programs use 30 of 32 cores, fastgate's runs 2`. A build or a test started without fastgate counts as another program. Start it through fastgate, or wait for it. A smaller `threads` on a run that holds idle threads does not help here. `fastgate analyze run <ID>` still shows the line afterwards. It names nobody while fastgate has no measured load yet, or when the runs alone fill the budget.
+
 A long suite that is offered only few threads waits up to 10 s for more (§ Limits for one project or target).
 
 A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.

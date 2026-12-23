@@ -67,12 +67,14 @@ impl CapacityEvents {
         let own = arrived.unwrap_or(held);
         let mut next = *raises;
         let mut now = record.clone();
-        now.expanded_threads = lease.expansion(width);
+        now.set_width(lease.expansion(width), now.remaining_threads);
         if arrived.is_some() {
             next.awaited = None;
             // What the run gets of its own it owes no more.
             next.loan = next.loan.saturating_sub(own.saturating_sub(held));
             now.expanded_memory = arrived;
+            // Only now may the run use the width that it was promised with this memory.
+            now.width_since_ms = Some(crate::clock::boot_ms());
         }
         now.promised_memory = next.promise(own);
         if now != *record {

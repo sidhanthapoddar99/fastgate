@@ -568,8 +568,10 @@ mod manager_handoff {
         }
     }
 
+    /// The answer of the first look names what a run would have started then, so the second look asks
+    /// no version manager again. The next run sees a switch that came after it.
     #[test]
-    fn r2_warm_confirmation_reasks_version_manager_between_looks() {
+    fn r2_a_version_manager_is_asked_by_the_first_look_of_a_run_and_again_by_the_next_run() {
         let mut fixture = Fixture::new(
             &[("a.txt", "ok\n")],
             "[boundary.b1]\npaths = ['a.txt']\n\
@@ -604,15 +606,21 @@ mod manager_handoff {
             finished.notes["t1"]
         );
 
-        // Run 2: switch rbenv version from ruby-a to ruby-b between first look and confirmation.
+        // Run 2: switch rbenv version from ruby-a to ruby-b between the first look and its confirmation.
         let d2 = fixture.claim("run2");
         let mut run2 = fixture.run(&d2, &langs);
         let decided = run2.decide_all_with(&asked, || {
             fs::write(&global_file, format!("{}\n", ruby_b.display())).unwrap();
         });
+        assert!(decided.reused.contains_key("t1"));
+        drop(run2);
+
+        // Run 3 starts after the switch.
+        let d3 = fixture.claim("run3");
+        let decided = fixture.run(&d3, &langs).decide_all(&asked);
         assert!(
             decided.reused.is_empty(),
-            "warm confirmation must re-ask version manager between looks and refuse reuse: {:?}",
+            "the next look must ask the version manager again: {:?}",
             decided.reused.keys().collect::<Vec<_>>()
         );
     }
@@ -715,6 +723,59 @@ mod manager_handoff {
             "returning to A after a B pass must never reuse: {:?}",
             decided.reused.keys().collect::<Vec<_>>()
         );
+    }
+
+    /// Under a `wrap` a program is asked for with the variables that the `wrap` sets. A worker asks
+    /// with the same ones before it takes the coordinator's look, and takes none when the `wrap`
+    /// itself sets another value by then.
+    #[test]
+    fn a_worker_behind_a_wrap_refuses_the_look_when_the_manager_or_the_wrap_changed() {
+        for changes in ["", "winner", "flavour"] {
+            let mut fixture = Fixture::new(
+                &[("a.txt", "ok\n")],
+                "[boundary.b1]\npaths = ['a.txt']\n\
+                 [target.t1]\nboundary = 'b1'\nrunner = 'command'\nwrap = ['inside']\n\
+                 command = ['ruby']\n",
+            );
+            let ruby = ["one", "two"]
+                .map(|name| fixture.program(&format!("installs/{name}/ruby"), "#!/bin/sh\n"));
+            let beside = fixture.dir.path().to_owned();
+            fs::write(beside.join("winner"), format!("{}\n", ruby[0].display())).unwrap();
+            fs::write(beside.join("flavour"), "one\n").unwrap();
+            fixture.program(".rbenv/shims/ruby", "#!/bin/sh\n");
+            // It answers only to a question with the variable that the `wrap` sets.
+            let rbenv = format!(
+                "#!/bin/sh\ntest -n \"$FLAVOUR\" || exit 1\nread -r line < '{}/winner'\necho \"$line\"\n",
+                beside.display()
+            );
+            fixture.program(".rbenv/bin/rbenv", &rbenv);
+            let inside = format!(
+                "#!/bin/sh\nread -r FLAVOUR < '{}/flavour'\nexport FLAVOUR\nexec \"$@\"\n",
+                beside.display()
+            );
+            fixture.program("bin/inside", &inside);
+            fixture.search(&[".rbenv/shims", ".rbenv/bin", "bin"]);
+            let langs = Languages::new();
+            let asked = fixture.asked(&["t1"]);
+
+            let claim = fixture.claim("coordinator");
+            let mut coordinator = fixture.run(&claim, &langs);
+            coordinator.record_shared_metadata();
+            let _ = coordinator.decide_all(&asked);
+            let handoff = coordinator.before_handoff().expect("a look to hand over");
+
+            match changes {
+                "winner" => fs::write(beside.join(changes), format!("{}\n", ruby[1].display())),
+                "flavour" => fs::write(beside.join(changes), "two\n"),
+                _ => Ok(()),
+            }
+            .unwrap();
+            let claim = fixture.claim("worker");
+            let mut worker = fixture.run(&claim, &langs);
+            worker.with_before_handoff(handoff);
+            let took = worker.try_apply_handoff(&asked, &mut Decided::default());
+            assert_eq!(took, changes.is_empty(), "{changes:?} changed");
+        }
     }
 
     #[test]

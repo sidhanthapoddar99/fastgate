@@ -6,9 +6,11 @@ use super::{blocked, refusal};
 use crate::Unkeyable;
 use fastgate_base::executable::{candidates, is_executable, passed_by};
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 /// Asks a version manager, from the target's folder and in its environment, which file it starts
@@ -27,6 +29,61 @@ pub fn manager_reads(name: &str) -> bool {
     };
     ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].contains(&name)
         || WITH_SHIMS.into_iter().chain(["rustup", "volta"]).any(own)
+}
+
+/// Whether `manager` starts, for a name, the first program of that name in the folders it lists.
+/// Mise does, and lists them for `mise bin-paths`. A `mise.exe` finds a program under one of many
+/// endings, so it is none.
+pub fn lists_folders(manager: &Path) -> bool {
+    manager.file_name() == Some(OsStr::new("mise"))
+}
+
+/// The program `name` in the first folder of `folders`, one on each line, that holds one: the rule
+/// of [`lists_folders`]. The outer `None` when the list cannot tell: it is empty, a folder is not
+/// absolute, or fastgate never opens a place.
+pub fn in_folders(folders: &str, name: &str) -> Option<Option<PathBuf>> {
+    if folders.is_empty() {
+        return None;
+    }
+    for folder in folders.lines().map(Path::new) {
+        if !folder.is_absolute() {
+            return None;
+        }
+        let program = folder.join(name);
+        match fs::metadata(fastgate_base::path::resolve_guarded(&program)?) {
+            Ok(meta) if meta.is_file() && may_start(&meta) => return Some(Some(program)),
+            Ok(_) => {}
+            Err(why) if fastgate_base::executable::passed_over(why.kind()) => {}
+            Err(_) => return None,
+        }
+    }
+    Some(None)
+}
+
+/// Whether anybody may start the file, which is what mise asks.
+#[cfg(unix)]
+fn may_start(meta: &fs::Metadata) -> bool {
+    std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0
+}
+
+#[cfg(windows)]
+fn may_start(_: &fs::Metadata) -> bool {
+    false
+}
+
+/// `which`, which notes in `asked` each manager of [`lists_folders`] it is asked for. The program
+/// of such a manager belongs into the key, because another release could follow another rule.
+pub fn noting<'a>(
+    which: &'a Which<'a>,
+    asked: &'a Mutex<BTreeSet<PathBuf>>,
+) -> impl Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a {
+    |manager, name| {
+        if lists_folders(manager) {
+            let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+            asked.insert(manager.to_owned());
+        }
+        which(manager, name)
+    }
 }
 
 /// What the file that the search path finds for a program is.

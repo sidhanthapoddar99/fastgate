@@ -1,0 +1,111 @@
+//! Git, mise and rustup in front of the real tools. Each logs how it was asked, so a test can count
+//! the questions, and each answers from files that a test can change.
+
+use super::write_script;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Where the real tools are.
+const SYSTEM: &str = "/usr/bin:/bin";
+
+/// A program that every command target counts as one it may start.
+pub(crate) const TOOL: &str = "perl";
+
+/// `perl` is mise's stand-in, and mise lists the folders in `folders`, or in `later` once it was
+/// asked for them `switch` times. For a program with a file `says-<name>`, mise names and starts what
+/// that file says, whatever its folders hold.
+pub(crate) struct Tools {
+    dir: tempfile::TempDir,
+    pub(crate) path: String,
+}
+
+impl Tools {
+    pub(crate) fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().display().to_string();
+        for folder in ["bin", "shims", "one", "two"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let git = real("git");
+        let log = format!("printf '%s\\n' \"$*\" >> '{root}/git'");
+        let body = format!("#!/bin/sh\n{log}\nexec '{}' \"$@\"\n", git.display());
+        write_script(&dir.path().join("bin/git"), &body);
+        let mise = format!(
+            "#!/bin/sh\ncd '{root}' || exit 1\nlist() {{\n  switch=$(cat switch 2>/dev/null || echo 99)\n  \
+             if [ \"$(grep -c bin-paths mise)\" -gt \"$switch\" ]; then cat later; else cat folders; fi\n}}\n\
+             find() {{ for d in $(list); do [ -x \"$d/$1\" ] && echo \"$d/$1\" && return; done; return 1; }}\n\
+             which() {{ cat \"says-$1\" 2>/dev/null || find \"$1\"; }}\n\
+             case \"${{0##*/}} $1\" in\n\
+             'mise bin-paths') echo \"$*\" >> mise; list;;\n\
+             'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
+             *) p=$(which \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
+        );
+        write_script(&dir.path().join("bin/mise"), &mise);
+        let path = format!("{root}/shims:{root}/bin:{SYSTEM}");
+        let tools = Self { dir, path };
+        tools.stand_in(TOOL);
+        write_script(&tools.dir().join("two").join(TOOL), "#!/bin/sh\nexit 1\n");
+        tools.write("folders", &format!("{root}/one\n"));
+        tools.write("later", &format!("{root}/two\n"));
+        tools
+    }
+
+    /// Mise stands in for `name` too, and has it in its first folder.
+    pub(crate) fn stand_in(&self, name: &str) {
+        let shim = self.dir().join("shims").join(name);
+        std::os::unix::fs::symlink(self.dir().join("bin/mise"), shim).unwrap();
+        write_script(&self.dir().join("one").join(name), "#!/bin/sh\nexit 0\n");
+    }
+
+    /// Rustup's stand-ins for `cargo` and `rustc` come first on the search path.
+    pub(crate) fn with_rustup(mut self) -> Self {
+        let root = self.dir().display().to_string();
+        for folder in ["rust", "toolchain"] {
+            fs::create_dir(self.dir().join(folder)).unwrap();
+        }
+        let rustup = format!(
+            "#!/bin/sh\necho \"${{0##*/}} $*\" >> '{root}/rustup'\necho \"{root}/toolchain/$2\"\n"
+        );
+        write_script(&self.dir().join("rust/rustup"), &rustup);
+        for name in ["cargo", "rustc"] {
+            let rustup = self.dir().join("rust/rustup");
+            fs::hard_link(rustup, self.dir().join("rust").join(name)).unwrap();
+            let program = self.dir().join("toolchain").join(name);
+            write_script(&program, "#!/bin/sh\nexit 0\n");
+        }
+        self.path = format!("{root}/rust:{}", self.path);
+        self
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        fs::write(self.dir().join(name), text).unwrap();
+    }
+
+    pub(crate) fn start_count(&self) {
+        for tool in ["git", "mise", "rustup"] {
+            self.write(tool, "");
+        }
+    }
+
+    /// How many calls of `tool` since the count began hold `words`.
+    pub(crate) fn count(&self, tool: &str, words: &str) -> usize {
+        let calls = self.read(tool);
+        calls.lines().filter(|call| call.contains(words)).count()
+    }
+
+    pub(crate) fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.dir().join(name)).unwrap()
+    }
+}
+
+fn real(name: &str) -> PathBuf {
+    let at = |dir| Path::new(dir).join(name);
+    let mut found = SYSTEM.split(':').map(at);
+    found.find(|path| path.is_file()).expect("a real tool")
+}

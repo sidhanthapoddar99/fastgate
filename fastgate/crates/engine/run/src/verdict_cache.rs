@@ -60,7 +60,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
-pub use tools::{SharedMetadata, ask_managers, run as ask_tool, toolset};
+pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};
@@ -623,8 +623,7 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
-        let ran = ended_targets.iter().any(|target| target.reused.is_none());
-        self.answers.targets_ended(ran);
+        self.answers.run_ended();
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Withheld> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -1329,7 +1328,7 @@ impl Run<'_> {
     /// A target of a serial run or a step before it ran its commands, which may have changed a tool
     /// that the next look names.
     pub(crate) fn commands_ran(&mut self) {
-        self.answers.targets_ended(true);
+        self.answers.next_phase();
         self.makes_build_folders = false;
     }
 }

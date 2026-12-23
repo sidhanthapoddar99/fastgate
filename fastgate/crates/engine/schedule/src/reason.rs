@@ -1,6 +1,6 @@
 //! Why a run waits, in words: the one line every command and view shows for a reason.
 
-use crate::schedule::Reason;
+use crate::schedule::{Outside, Reason};
 use fastgate_base::format::{bytes, duration};
 
 fn threads(n: u32) -> String {
@@ -9,6 +9,16 @@ fn threads(n: u32) -> String {
 
 fn are(n: u32) -> &'static str {
     if n == 1 { "is" } else { "are" }
+}
+
+/// What takes the threads when programs outside fastgate do, after the reason itself.
+fn taken(outside: Option<&Outside>) -> String {
+    outside.map_or_else(String::new, |o| {
+        format!(
+            "; other programs use {} of {} cores, fastgate's runs {}",
+            o.others, o.cores, o.runs
+        )
+    })
 }
 
 /// The text of a reason that names a run ahead.
@@ -70,18 +80,27 @@ pub fn reason_text(r: &Reason) -> String {
             "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
             crate::schedule::PRESSURE_STOP
         ),
-        Reason::Threads { need, free } => {
-            format!("it needs {} and {free} {} free", threads(*need), are(*free))
-        }
+        Reason::Threads {
+            need,
+            free,
+            outside,
+        } => format!(
+            "it needs {} and {free} {} free{}",
+            threads(*need),
+            are(*free),
+            taken(outside.as_ref())
+        ),
         Reason::Narrow {
             need,
             free,
             within_ms,
+            outside,
         } => format!(
-            "it waits for {}, {free} {} free, and it starts on what is free within {}",
+            "it waits for {}, {free} {} free, and it starts on what is free within {}{}",
             threads(*need),
             are(*free),
-            fastgate_base::format::duration(*within_ms)
+            fastgate_base::format::duration(*within_ms),
+            taken(outside.as_ref())
         ),
         Reason::Slot { name, need, free } => {
             format!("it needs {need} of `{name}` and {free} {} free", are(*free))

@@ -1,7 +1,7 @@
 //! The programs that a target is run with: each is found as the target's own search finds it, and is
 //! read whole.
 
-use super::managers::{self, Program};
+use super::managers::{self, Program, Which};
 use super::{Request, blocked, refusal};
 use crate::Unkeyable;
 use crate::input::InputKind;
@@ -10,6 +10,7 @@ use fastgate_base::forbidden;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// Maximum scoped threads used to resolve version-manager shims concurrently for one snapshot.
 const MAX_RESOLVE_THREADS: usize = 8;
@@ -50,7 +51,6 @@ fn resolve_one(
 type ToolInputs = BTreeSet<(PathBuf, InputKind)>;
 
 fn resolve_parallel(request: &Request<'_>, names: &[&str]) -> Vec<Result<ToolInputs, Unkeyable>> {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let width = std::thread::available_parallelism()
@@ -93,21 +93,24 @@ fn resolve_parallel(request: &Request<'_>, names: &[&str]) -> Vec<Result<ToolInp
 }
 
 /// The program `name` starts for the target: the first one its search path finds, or the one a
-/// version manager starts in its place. Each place looked at joins `inputs`.
+/// version manager starts in its place. Each place looked at joins `inputs`, and so does a manager
+/// whose own program the choice rests on.
 pub(super) fn resolve(
     request: &Request<'_>,
     name: &str,
     inputs: &mut BTreeSet<(PathBuf, InputKind)>,
 ) -> Result<Option<PathBuf>, Unkeyable> {
-    locate(
-        request.cwd,
-        request.search,
-        name,
-        request.around.which,
-        |path| {
-            inputs.insert((path.to_owned(), InputKind::Metadata));
-        },
-    )
+    let asked = Mutex::default();
+    let noted = (request.around.which).map(|which| managers::noting(which, &asked));
+    let which = noted.as_ref().map(|which| which as &Which<'_>);
+    let found = locate(request.cwd, request.search, name, which, |path| {
+        inputs.insert((path.to_owned(), InputKind::Metadata));
+    })?;
+    drop(noted);
+    for manager in asked.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        executable(inputs, manager)?;
+    }
+    Ok(found)
 }
 
 /// Find the executable selected by the target's path and version manager.
@@ -115,7 +118,7 @@ pub fn program(
     cwd: &Path,
     search: &OsStr,
     name: &str,
-    which: &super::Which<'_>,
+    which: &Which<'_>,
 ) -> Result<Option<PathBuf>, Unkeyable> {
     locate(cwd, search, name, Some(which), |_| {})
 }
@@ -124,7 +127,7 @@ fn locate(
     cwd: &Path,
     search: &OsStr,
     name: &str,
-    which: Option<&super::Which<'_>>,
+    which: Option<&Which<'_>>,
     mut seen: impl FnMut(&Path),
 ) -> Result<Option<PathBuf>, Unkeyable> {
     use fastgate_base::path::{GuardedPath, inspect_guarded};

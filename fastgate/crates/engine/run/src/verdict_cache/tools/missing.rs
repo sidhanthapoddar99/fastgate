@@ -7,7 +7,7 @@
 //! under the target's `wrap`. A question that still has no answer is told with what its tool said.
 
 use super::super::inside::Under;
-use super::{Answers, Failed, NO_ANSWER, command, shared, toolset};
+use super::{Answers, Failed, NO_ANSWER, command, shared};
 use crate::language::{ToolQuery, ToolStart};
 use crate::process::redact::Redactor;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
@@ -269,7 +269,6 @@ impl Answers {
         }
         if answered {
             let records = self.recorded.is_some();
-            toolset::forget();
             self.reset();
             // What a version manager said before it installed the tool is not so any more.
             self.manager_checks = Mutex::default();

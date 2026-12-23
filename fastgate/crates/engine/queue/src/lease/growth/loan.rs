@@ -33,10 +33,8 @@ impl Lease {
     pub fn end_loans(&self) -> Result<()> {
         let admission = self.store.admission()?;
         let mut record = self.store.registered_launch(&self.registration())?;
-        let loans = (
-            record.promised_memory.take(),
-            record.expanded_threads.take(),
-        );
+        let loans = (record.promised_memory.take(), record.expanded_threads);
+        record.set_width(None, record.remaining_threads);
         match loans {
             (None, None) => Ok(()),
             _ => self.store.write_launch(&admission, self.run(), &record),

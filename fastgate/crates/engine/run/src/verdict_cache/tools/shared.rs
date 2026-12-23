@@ -5,8 +5,8 @@
 //! with their file identities, and every selector/state file the answer depends on (or its
 //! absence). Version managers (`<manager> which`, and tools delegated through managers such as
 //! `mise`), Go probes, scripts, and negative answers are never shared or stamp-verified across
-//! phases; they are deduplicated only within a single phase and asked again in every new phase.
-//! What settles mise's answers is asked then instead, as [`super::toolset`] says.
+//! phases; they are deduplicated only within a single phase and asked again in every new phase,
+//! but a version manager is not asked again where a second look confirms the first.
 
 mod state;
 
@@ -202,6 +202,15 @@ pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
         && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
 }
 
+/// Whether `query` asks a version manager what it starts: for one program, or for mise's folders.
+pub(super) fn asks_manager(query: &ToolQuery) -> bool {
+    let folders = |query: &ToolQuery| {
+        query.args == ["bin-paths"]
+            && fastgate_cache::declared::lists_folders(Path::new(&query.program))
+    };
+    is_manager_which(query) || folders(query)
+}
+
 /// Keyed HMAC-SHA256 digest of an effective environment for matching [`ManagerCheck`] records.
 pub(in crate::verdict_cache) fn env_digest(
     keys: &CaseKeys,
@@ -339,8 +348,8 @@ pub(super) fn verify_tool_entry(
 }
 
 /// Re-verifies a sound local stamp during warm-hit confirmation (before any commands run), when
-/// the checkout look is unchanged. Managers, Go probes, scripts, and mise-delegated compilers
-/// never produce stamps, so they are asked again on confirmation.
+/// the checkout look is unchanged. Go probes, scripts, and mise-delegated compilers never produce
+/// stamps, so they are asked again on confirmation.
 pub(super) fn verify_confirm_entry(
     entry: &SharedEntry,
     query: &ToolQuery,

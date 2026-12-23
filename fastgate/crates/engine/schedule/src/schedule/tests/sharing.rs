@@ -141,7 +141,7 @@ fn a_suite_waits_for_a_run_that_ends_soon_rather_than_start_on_one_thread() {
     // At 30 s that run is late, and still likely to end.
     for age in [0, 10_000, 30_000] {
         let waits = reason(&offered(age, |_| ()), "a");
-        let Reason::Threads { need, free } = waits else {
+        let Reason::Threads { need, free, .. } = waits else {
             panic!("{waits:?}")
         };
         assert_eq!((need, free), (12, 1), "{age}");

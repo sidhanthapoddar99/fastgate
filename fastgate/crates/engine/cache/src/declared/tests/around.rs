@@ -116,6 +116,31 @@ fn a_stand_in_whose_version_cannot_be_read_gives_no_key() {
     assert!(why.contains("`pyenv` was not found"), "{why}");
 }
 
+/// Which program mise starts is told by a rule of its own, so another mise is another input, also
+/// behind a stand-in that is no link to it. Every other manager was asked, and its answer counts.
+#[cfg(unix)]
+#[test]
+fn another_mise_changes_the_inputs_and_another_pyenv_does_not() {
+    let fixture = Fixture::new("", "default", None);
+    for (manager, counts) in [("mise", true), ("pyenv", false)] {
+        let program = format!("{manager}/bin/{manager}");
+        let programs = Programs::new(&[&format!("{manager}/shims/node"), &program, "v1/node"]);
+        let search = programs.search(&[&format!("{manager}/shims")]);
+        let chosen = programs.path("v1/node").display().to_string();
+        for answer in [Some(chosen), None] {
+            let which = |_: &Path, _: &str| Ok(answer.clone());
+            let collect = || stamps(&fixture, &search, "node", Some(&which)).unwrap();
+            let before = collect();
+            assert!(same(&before, &collect()), "{manager}");
+            programs.write(
+                &program,
+                &format!("{manager} of another release {answer:?}"),
+            );
+            assert_eq!(!same(&before, &collect()), counts, "{manager}");
+        }
+    }
+}
+
 #[test]
 fn the_search_goes_on_behind_a_stand_in_that_starts_nothing_here() {
     let fixture = Fixture::new("", "default", None);
