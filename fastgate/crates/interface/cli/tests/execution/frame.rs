@@ -230,13 +230,13 @@ fn a_hidden_command_is_never_suggested_or_described() {
     let out = s.run(&["crash"]);
     assert_eq!(code(&out), 2);
     assert!(!stderr(&out).contains("__crash"), "{}", stderr(&out));
-    let out = s.run(&["help", "__crash"]);
-    assert_eq!(code(&out), 2);
-    assert!(
-        stderr(&out).starts_with("error[FG1004]: "),
-        "{}",
-        stderr(&out)
-    );
+    // The second one answers before the command line is read, and only as its first word.
+    for hidden in ["__crash", "__fastgate-inside"] {
+        let out = s.run(&["help", hidden]);
+        assert_eq!(code(&out), 2, "{hidden}");
+        let err = stderr(&out);
+        assert!(err.starts_with("error[FG1004]: "), "{hidden}: {err}");
+    }
 }
 
 #[test]

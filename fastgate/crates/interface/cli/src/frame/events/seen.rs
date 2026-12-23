@@ -18,6 +18,10 @@ pub(crate) enum Seen {
         target: String,
         part: Option<String>,
     },
+    /// The run waits, before its first command, for the start of a tool that may install it.
+    Tool {
+        why: String,
+    },
     /// The first failure's neighbourhood started, in a target or one part of it.
     Around {
         target: String,

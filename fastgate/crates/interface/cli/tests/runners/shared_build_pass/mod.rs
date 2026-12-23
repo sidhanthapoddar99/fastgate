@@ -7,6 +7,7 @@ mod cold_build;
 mod edges;
 mod guards;
 mod kept_passes;
+mod new_machine;
 mod no_step_parts;
 mod review_cases;
 

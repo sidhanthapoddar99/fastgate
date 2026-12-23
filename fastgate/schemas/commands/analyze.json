@@ -43,29 +43,7 @@
             "waits": {
               "type": "array",
               "items": {
-                "type": "object",
-                "required": [
-                  "kind",
-                  "runs",
-                  "time"
-                ],
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "description": "The queue's word for what held a run the longest. Null when it was not recorded."
-                  },
-                  "runs": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "time": {
-                    "$ref": "envelope.json#/$defs/analyzed_time"
-                  }
-                }
+                "$ref": "envelope.json#/$defs/analyzed_wait"
               },
               "description": "What the runs waited for, the longest first."
             },
@@ -102,7 +80,7 @@
             "targets": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/target"
+                "$ref": "envelope.json#/$defs/analyzed_target"
               },
               "description": "The targets that ran the longest, first, as many as --top says. Those of one run work side by side, so their times add up to more than the runs took."
             },
@@ -195,78 +173,6 @@
     }
   ],
   "$defs": {
-    "target": {
-      "type": "object",
-      "description": "What one target of one project cost over all the runs.",
-      "required": [
-        "project",
-        "kind",
-        "target",
-        "ran",
-        "reused",
-        "failed",
-        "time",
-        "waited",
-        "built",
-        "tested",
-        "core",
-        "peak_bytes"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "project": {
-          "type": "string"
-        },
-        "kind": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "`test`, or the gate's step. Null for a target that only reused passes."
-        },
-        "target": {
-          "type": "string"
-        },
-        "ran": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "reused": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "How often an earlier pass stood in for a run of it."
-        },
-        "failed": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "time": {
-          "$ref": "envelope.json#/$defs/analyzed_time",
-          "description": "From its start to its end, over the times it ran."
-        },
-        "waited": {
-          "$ref": "envelope.json#/$defs/analyzed_time",
-          "description": "Of that, for the build of another command, and for a build of its run that served it too."
-        },
-        "built": {
-          "$ref": "envelope.json#/$defs/analyzed_time"
-        },
-        "tested": {
-          "$ref": "envelope.json#/$defs/analyzed_time"
-        },
-        "core": {
-          "$ref": "envelope.json#/$defs/analyzed_time"
-        },
-        "peak_bytes": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "description": "The most memory it took at once in any run."
-        }
-      }
-    },
     "finding": {
       "type": "object",
       "additionalProperties": false,

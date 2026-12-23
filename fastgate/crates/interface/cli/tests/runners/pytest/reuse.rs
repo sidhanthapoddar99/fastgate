@@ -1,6 +1,7 @@
 //! A pass that answers for a later run, also in another worktree.
 
 use super::*;
+use crate::common::manager::Manager;
 
 const PASSES: &str = "def test_one():\n    assert open('data.txt').read() == 'one'\n";
 
@@ -241,3 +242,17 @@ fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
 }
 
 mod reads_table;
+
+/// The Python and its packages stay the same, and only the settings of the `wrap` say another value.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn another_value_that_the_wrap_sets_runs_the_suite_again() {
+    let manager = Manager::new("FLAVOUR=one");
+    let test = "import os\n\ndef test_one():\n    assert os.environ['FLAVOUR'] == 'one'\n";
+    let suite = Suite::with(&manager.wrap(), &[("test_a.py", test)]);
+    suite.run(&[]).reused(false, "the first run");
+    suite.run(&[]).reused(true, "nothing changed");
+    manager.sets("FLAVOUR=two");
+    let ran = suite.run(&[]);
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+}

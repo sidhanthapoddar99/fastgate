@@ -1,12 +1,14 @@
-//! The targets of one run: those that ran and why, and those whose earlier pass stood in.
+//! The targets of one run: those that ran and why, those whose earlier pass stood in, and the units
+//! of a gate's other steps.
 
 use super::super::kept::Kept;
 use super::super::page::{Column, Page, maybe};
-use fastgate_analyze::{Ran, Story};
+use fastgate_analyze::{Ran, Story, Unit};
 use fastgate_base::format::{bytes, duration};
 
 pub(super) fn all(page: &mut Page, story: &Story, kept: &Kept) {
     that_ran(page, story);
+    units(page, story);
     ran_again(page, story, kept);
     reused(page, story);
 }
@@ -17,7 +19,9 @@ fn ran_again(page: &mut Page, story: &Story, kept: &Kept) {
     let recorded = story.targets.iter().filter(|t| !told(&t.target));
     let recorded = recorded.filter_map(|t| Some((&t.target, t.why_ran.as_ref()?.in_full())));
     let reported = (kept.again.iter()).map(|again| (&again.target, again.why.clone()));
-    let lines: Vec<_> = reported.chain(recorded).collect();
+    let units = story.units.iter();
+    let units = units.filter_map(|u| Some((&u.unit, u.why_ran.as_ref()?.in_full())));
+    let lines: Vec<_> = reported.chain(recorded).chain(units).collect();
     if lines.is_empty() {
         return;
     }
@@ -76,6 +80,37 @@ fn that_ran(page: &mut Page, story: &Story) {
             ));
         }
     }
+}
+
+fn units(page: &mut Page, story: &Story) {
+    let columns = [
+        Column::Words("unit"),
+        Column::Words("step"),
+        Column::Words("result"),
+        Column::Number("time"),
+        Column::Words(""),
+    ];
+    let row = |u: &Unit| {
+        let time = match (u.time_ms, u.reused) {
+            // One that never started took none.
+            (None, false) => duration(0),
+            (time, _) => maybe(time, duration),
+        };
+        let reused = if u.reused {
+            "reused, the time of its pass"
+        } else {
+            ""
+        };
+        vec![
+            u.unit.clone(),
+            u.step.clone(),
+            u.status.replace('_', " "),
+            time,
+            reused.to_owned(),
+        ]
+    };
+    let rows: Vec<_> = story.units.iter().map(row).collect();
+    page.table("The units of its other steps", &columns, &rows);
 }
 
 fn reused(page: &mut Page, story: &Story) {

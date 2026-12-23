@@ -4,10 +4,23 @@
 use super::{project, run_output};
 use crate::common::{self, LIGHT_JOBS, fixture, stdout};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// In the words of the process that is left. Nothing tells fastgate that it is a secret.
 const SECRET: &str = "fixture-sentinel-417";
 const VARS: [(&str, &str); 1] = [("FG_TEST_SHORT_RETIREMENT", "1")];
+
+/// The folders of cases below `folder` that hold nothing.
+fn empty_folders(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).expect("a folder of the logs");
+    let below: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    let name = folder.file_name().unwrap().to_string_lossy();
+    if below.is_empty() && name.starts_with("rust-") {
+        return vec![folder.to_owned()];
+    }
+    let folders = below.iter().filter(|path| path.is_dir());
+    folders.flat_map(|folder| empty_folders(folder)).collect()
+}
 
 #[test]
 fn a_report_names_what_a_case_left_running_and_the_wait_for_it() {
@@ -60,6 +73,11 @@ fn a_report_names_what_a_case_left_running_and_the_wait_for_it() {
     assert!(!told.contains(SECRET), "{told}");
     let logs = common::files_with(&home.join("logs"), SECRET);
     assert!(logs.is_empty(), "{logs:?}");
+
+    // However a case ended, its own folder went with it, because every clean-up of the logs reads all
+    // folders. The first run cleaned up at its end, and the second one did not.
+    let left = empty_folders(&home.join("logs"));
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// Its own time leaves the wait out, so only the target's report shows where the time went.

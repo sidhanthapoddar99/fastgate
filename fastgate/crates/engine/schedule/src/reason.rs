@@ -131,7 +131,7 @@ fn memory_text(r: &Reason) -> String {
             reserve,
             ..
         } => format!(
-            "waiting for memory: need {}, available {}, reserve {} (job {}, existing charges {}, effective floor {})",
+            "waiting for memory: need {}, available {}, reserve {} (job {}, still promised to others {}, effective floor {})",
             bytes(floor.saturating_add(*need).saturating_add(*charged)),
             bytes(*machine_available),
             bytes(*reserve),

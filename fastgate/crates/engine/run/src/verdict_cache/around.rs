@@ -101,18 +101,21 @@ pub(super) fn inherits<'s>(
 
 /// The programs `run` starts itself by name: its runner's and its `wrap`'s first word.
 pub(crate) fn started(run: &Run) -> Vec<String> {
-    Beside::started(run).required
+    let mut started = Beside::runner(&run.kind).required;
+    started.extend(run.wrap.first().cloned());
+    started
 }
 
 /// What one target's inputs hold beside its declaration.
 #[derive(Debug, Default)]
 pub(super) struct Beside {
-    /// Programs the target starts itself, which must exist.
+    /// Programs the target starts itself, which must exist. The first word of its `wrap` is not
+    /// among them, because the `wrap` starts in another environment than what follows it.
     pub required: Vec<String>,
-    /// The programs each step starts itself, by its place among the steps. Each is found as the
-    /// step finds it: with the target's own programs when the step starts in the target's
+    /// The program each step starts itself, by its place among the steps. Each is found as the
+    /// step finds it, under its `wrap`: with the target's own programs when the step starts in the target's
     /// environment, else in the step's own.
-    pub stepped: Vec<Vec<String>>,
+    pub stepped: Vec<Option<String>>,
     /// Programs it may start.
     pub programs: &'static [&'static str],
     pub reads: Vec<Pattern>,
@@ -131,7 +134,7 @@ impl Beside {
         steps: &[(&str, &Step)],
         declares: bool,
     ) -> Result<Self, Unkeyable> {
-        let mut beside = Self::started(run);
+        let mut beside = Self::runner(&run.kind);
         for (name, step) in steps {
             let refuse = |why: &str| Err(Unkeyable::new(format!("the step `{name}` {why}")));
             if step.env.contains_key("PATH") {
@@ -150,9 +153,10 @@ impl Beside {
             beside.reads.extend(step.inputs.iter().map(placed));
             beside.made.extend(step.outputs.iter().map(placed));
             // A step runs from the project root, whatever folder its target runs in.
-            let programs = step.wrap.first().into_iter().chain(step.argv.first());
-            let programs = programs.map(|name| from_root(loaded, name));
-            beside.stepped.push(programs.collect());
+            let program = step.argv.first();
+            beside
+                .stepped
+                .push(program.map(|name| from_root(loaded, name)));
         }
         Ok(beside)
     }
@@ -160,9 +164,9 @@ impl Beside {
     /// Adds the programs of each step that starts in the target's environment, the steps not
     /// `apart`, to the target's own.
     pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
-        for (index, programs) in self.stepped.iter().enumerate() {
+        for (index, program) in self.stepped.iter().enumerate() {
             if !apart.iter().any(|step| step.index == index) {
-                self.required.extend(programs.iter().cloned());
+                self.required.extend(program.clone());
             }
         }
     }
@@ -216,13 +220,6 @@ impl Beside {
     }
 
     /// What the runner of `kind` starts and reads by itself.
-    /// `run`'s runner, with the program its `wrap` starts first.
-    fn started(run: &Run) -> Self {
-        let mut beside = Self::runner(&run.kind);
-        beside.required.extend(run.wrap.first().cloned());
-        beside
-    }
-
     fn runner(kind: &RunKind) -> Self {
         match kind {
             RunKind::Command { argv, .. } => Self {
@@ -256,7 +253,7 @@ impl Beside {
     }
 }
 
-fn from_root(loaded: &Loaded, program: &str) -> String {
+pub(super) fn from_root(loaded: &Loaded, program: &str) -> String {
     let plain = !program.contains(['/', '\\']) || Path::new(program).is_absolute();
     if plain {
         return program.to_owned();

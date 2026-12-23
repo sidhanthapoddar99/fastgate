@@ -73,7 +73,7 @@ impl CapacityEvents {
             let (own, had) = (lease.runner_memory(), raises.loan);
             // Nothing when the queue cannot be told, or while a run waits that needs the room.
             let offer = self.seen(&lease.store, admission).map_or(0, |seen| {
-                let own = (&seen.own, seen.used);
+                let own = (&seen.own, seen.own.held);
                 schedule::live_loan(&seen.machine, &seen.leases, own, &seen.bounds, wanted)
             });
             let more = wanted > had && offer >= wanted;

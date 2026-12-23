@@ -7,9 +7,9 @@ mod table;
 pub(super) mod trend;
 mod two;
 
-use super::page::maybe;
+use super::page::{maybe, percent};
 use fastgate_analyze::{FEW, Side, Verdict};
-use fastgate_base::format::duration;
+use fastgate_base::format::{bytes, duration};
 
 /// The rule, as both views and their help say it.
 fn rule() -> String {
@@ -19,6 +19,12 @@ fn rule() -> String {
          highest without the lowest and the highest tenth. Everything else is no clear difference."
     )
 }
+
+/// What the numbers of one run beside their usual spread say, for a view that judges no
+/// difference.
+pub(super) const ONE_RUN: &str = "\
+    Each number is that of the middle run. The usual spread goes from the lowest run to the \
+    highest without the lowest and the highest tenth.";
 
 /// The same for two single runs.
 fn rule_of_two() -> String {
@@ -30,27 +36,29 @@ fn rule_of_two() -> String {
 
 /// What a number counts, and so how it is written.
 #[derive(Clone, Copy)]
-enum Unit {
+pub(super) enum Unit {
     Time,
     Threads,
+    Bytes,
+    Share,
 }
 
 impl Unit {
-    fn say(self, value: f64) -> String {
+    pub(super) fn say(self, value: f64) -> String {
         match self {
-            // A time in milliseconds has far fewer digits than these numbers can hold.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Self::Time => duration(value.round().max(0.0) as u64),
+            Self::Time => duration(whole(value)),
             Self::Threads => format!("{value:.1}"),
+            Self::Bytes => bytes(whole(value)),
+            Self::Share => percent(value),
         }
     }
 
-    fn middle(self, side: &Side) -> String {
+    pub(super) fn middle(self, side: &Side) -> String {
         maybe(side.middle, |middle| self.say(middle))
     }
 
     /// `58s to 1m10s`, or nothing for one run or none.
-    fn spread(self, side: &Side) -> String {
+    pub(super) fn spread(self, side: &Side) -> String {
         match side.low.zip(side.high) {
             Some((low, high)) if side.runs > 1 => {
                 format!("{} to {}", self.say(low), self.say(high))
@@ -58,6 +66,12 @@ impl Unit {
             _ => String::new(),
         }
     }
+}
+
+/// A time in milliseconds and a number of bytes have far fewer digits than either can hold.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole(value: f64) -> u64 {
+    value.round().max(0.0) as u64
 }
 
 /// The longest name in a table whose other columns are wide.

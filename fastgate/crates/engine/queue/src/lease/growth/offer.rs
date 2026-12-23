@@ -12,8 +12,6 @@ pub(super) struct Seen {
     /// Every lease, and what those take that start beside the run as soon as a lock comes free.
     pub(super) leases: Vec<Live>,
     pub(super) own: Live,
-    /// What the run's programs hold now, without their file cache.
-    pub(super) used: u64,
     pub(super) bounds: Vec<Bound>,
 }
 
@@ -33,7 +31,7 @@ impl CapacityEvents {
             return None;
         }
         if raises {
-            let own = (own, seen.used);
+            let own = (own, own.held);
             return Some(schedule::live_growth(
                 machine,
                 leases,
@@ -61,9 +59,6 @@ impl CapacityEvents {
         }
         // Discard the last CPU interval of a retired lease before measuring.
         store.reclaim(admission, &scan.dead).ok()?;
-        let slice = scan.registered(&self.registration)?.slice.clone();
-        let taken = || slice.as_deref().and_then(crate::machine::cgroup::taken);
-        let before = taken().unwrap_or(0);
         let machine = self.queue.measured(admission, &mut scan).ok()?;
         let next = self.goes_first(&machine, &mut scan)?;
         let own = scan.registered(&self.registration)?.clone();
@@ -72,8 +67,6 @@ impl CapacityEvents {
             .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
         Some(Seen {
             leases: scan.leases.iter().cloned().chain(aside).collect(),
-            // The run goes on while the machine is read, so what it held both times is its own.
-            used: taken().unwrap_or(0).min(before),
             bounds: crate::admit::bounds_above(&own.lease.ticket),
             machine,
             own,

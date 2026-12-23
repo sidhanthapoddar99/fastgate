@@ -48,6 +48,7 @@ pub(crate) const SHORT_ID_SCHEMA: u32 = 19;
 pub(crate) const HOLDERS_SCHEMA: u32 = 20;
 pub(crate) const WAITS_SCHEMA: u32 = 21;
 pub(crate) const WHY_RAN_SCHEMA: u32 = 22;
+pub(crate) const UNITS_SCHEMA: u32 = 23;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -162,6 +163,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: WHY_RAN,
         oldest_usable: 4,
     },
+    Migration {
+        version: UNITS_SCHEMA,
+        sql: UNITS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 21 keeps what each target waited for others inside its wall time. NULL, as in every row an
@@ -179,6 +185,25 @@ const WHY_RAN: &str = "
 ALTER TABLE command_target ADD COLUMN why_ran TEXT;
 ALTER TABLE command_target ADD COLUMN ran_changed TEXT;
 ALTER TABLE command_target ADD COLUMN ran_name TEXT;
+";
+
+/// Step 23 keeps the units of a gate's lint, typecheck and check, and how many uncommitted files
+/// a command had, zero for a clean checkout. The time of a unit that a pass answered is that of the
+/// last run of it. NULL: nobody recorded it.
+const UNITS: &str = "
+CREATE TABLE command_unit (
+  command_id TEXT NOT NULL REFERENCES command_run (id) ON DELETE CASCADE,
+  step TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reused INTEGER NOT NULL,
+  time_ns INTEGER,
+  why_ran TEXT,
+  ran_changed TEXT,
+  ran_name TEXT,
+  PRIMARY KEY (command_id, step, unit)
+) STRICT, WITHOUT ROWID;
+ALTER TABLE command_run ADD COLUMN uncommitted INTEGER;
 ";
 
 /// Step 2 records the time of each run, target, and test case. Pruning a run removes its

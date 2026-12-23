@@ -1,0 +1,160 @@
+//! The views of many runs as a person runs them: `fastgate analyze time`, `machine` and
+//! `failures`. Their numbers are tested in `fastgate-analyze`.
+
+use super::{analyze, failed, project, run, same_project};
+use crate::common::{Sample, code, stderr, stdout};
+use fastgate_base::starter::Starter;
+use serde_json::json;
+
+/// Runs of two worktrees by an agent and a person, three of them red.
+fn busy(sample: &Sample) {
+    let (project, root) = (project(sample), sample.dir.path().display().to_string());
+    let made = |id: &str, minutes| {
+        let mut run = run(&project, &root, id, minutes);
+        (run.commit, run.saved_ms) = (Some("2".repeat(40)), Some(7));
+        run
+    };
+    let red = |id: &str, minutes| {
+        let mut run = failed(made(id, minutes), "login");
+        run.targets[0].writes = Err("not measured".into());
+        run
+    };
+    let mut agent = made("dddd00000004", 7);
+    agent.started_by = Starter::Agent {
+        name: "Codex".into(),
+        session: Some("5f0c1d2e-0000-4000-8000-000000000001".into()),
+    };
+    let elsewhere = run(&project, "/elsewhere/slot-1", "eeee00000005", 6);
+    sample.keep(&[
+        made("aaaa00000001", 10),
+        red("bbbb00000002", 9),
+        red("cccc00000003", 8),
+        agent,
+        elsewhere,
+        red("ffff00000006", 5),
+    ]);
+}
+
+#[test]
+fn a_store_and_its_export_have_the_same_numbers_in_every_view() {
+    let sample = Sample::new();
+    busy(&sample);
+    let folder = tempfile::tempdir().expect("a folder");
+    let to = folder.path().display().to_string();
+    let (export, out) = sample.json(&["export", "--to", &to]);
+    assert_eq!(code(&out), 0, "{export}");
+    let zip = export["path"].as_str().expect("a path");
+    let same = |words: &[&str], view: &str| {
+        let mut here = analyze(&sample, words)[view].take();
+        let mut there = analyze(&sample, &[words, &["--from", zip]].concat())[view].take();
+        same_project(&mut here);
+        same_project(&mut there);
+        assert_eq!(here, there, "{words:?}");
+        assert!(here.is_object(), "{words:?}");
+    };
+    // The export hides where the other worktree was, and gives a project a name of its own.
+    for by in ["target", "command", "starter", "day", "hour"] {
+        same(&["time", "--by", by], "time");
+    }
+    same(&["machine"], "machine");
+    same(&["failures"], "failures");
+}
+
+#[test]
+fn time_goes_by_day_unless_something_else_is_named() {
+    let sample = Sample::new();
+    busy(&sample);
+    let rows = |by: &str| analyze(&sample, &["time", "--by", by])["time"].take();
+    let day = analyze(&sample, &["time"])["time"].take();
+    assert_eq!(day["by"], "day");
+    assert_eq!(
+        day["cost"]["wall"],
+        json!({"ms": 180_000, "recorded": 6, "unknown": 0})
+    );
+    let worktrees = rows("worktree");
+    assert_eq!(worktrees["in_all"], 2);
+    assert_eq!(worktrees["rows"][0]["runs"], 5);
+    assert_eq!(worktrees["rows"][1]["name"], "/elsewhere/slot-1");
+    let session = rows("session")["rows"][1].take();
+    assert_eq!(session["session"], "5f0c1d2e-0000-4000-8000-000000000001");
+    let targets = rows("target");
+    assert_eq!(targets["rows"], json!([]));
+    assert_eq!(targets["targets"][0]["whole"]["runs"], 3);
+
+    let text = |words: &[&str]| stdout(&sample.run(&[&["analyze", "time"], words].concat()));
+    let said = text(&["--by", "starter"]);
+    for part in [
+        "Where the time went by starter, all 2.",
+        // Three of the person's five targets did not record what they wrote.
+        "unknown (2 of 5 recorded)",
+        "granted threads used",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert!(text(&["--by", "session"]).contains("Codex 5f0c1d2e "));
+    let said = text(&["--by", "target"]);
+    for part in ["3 (50%)", "What one run takes", "usual spread"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+}
+
+#[test]
+fn machine_says_what_follows_for_the_memory_only_of_enough_runs_that_held_little() {
+    let sample = Sample::new();
+    busy(&sample);
+    let follows = "fastgate could charge such a run less";
+    let text = |words: &[&str]| stdout(&sample.run(&[&["analyze", "machine"], words].concat()));
+    // Each was granted 1 GiB, and its target held 200 MiB.
+    let all = text(&[]);
+    assert!(all.contains(follows), "{all}");
+    assert!(all.contains("for threads (threads)"), "{all}");
+    let few = text(&["--result", "failed"]);
+    assert!(!few.contains(follows), "three runs are few: {few}");
+    let doc = analyze(&sample, &["machine"]);
+    assert_eq!(doc["machine"]["memory"]["rows"][0]["targets"], json!(["t"]));
+    assert_eq!(
+        doc["machine"]["longest"][0]["reason"],
+        "it needs 4 threads and 1 is free"
+    );
+}
+
+#[test]
+fn failures_name_each_cause_once_and_what_was_red_and_green() {
+    let sample = Sample::new();
+    busy(&sample);
+    let found = analyze(&sample, &["failures"])["failures"].take();
+    assert_eq!(
+        (&found["failed"], &found["causes_in_all"]),
+        (&json!(3), &json!(1))
+    );
+    assert_eq!(found["causes"][0]["runs"], 3);
+    assert_eq!(found["causes"][0]["first"]["short_id"], "bbbb00000002");
+    assert_eq!(found["both_ways"][0]["red"], 3);
+    let text = stdout(&sample.run(&["analyze", "failures"]));
+    for part in [
+        "3 runs failed",
+        "ffff00000006",
+        "Red and green in one state, 1 of 1",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let green = stdout(&sample.run(&["analyze", "failures", "--result", "passed"]));
+    assert!(green.contains("No run was red in them."), "{green}");
+}
+
+#[test]
+fn a_word_that_is_another_view_names_it() {
+    let sample = Sample::new();
+    for (word, view) in [
+        ("targets", "fastgate analyze time --by target"),
+        ("who", "fastgate analyze time --by starter"),
+        ("disk", "fastgate analyze time --by day"),
+        ("waits", "fastgate analyze machine"),
+        ("cases", "fastgate times"),
+    ] {
+        let out = sample.run(&["analyze", word, "--since", "7d"]);
+        assert_eq!(code(&out), 2, "{word}");
+        let said = stderr(&out);
+        assert!(said.contains(&format!("`{view}` shows it")), "{said}");
+    }
+}

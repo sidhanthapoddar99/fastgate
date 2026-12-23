@@ -8,6 +8,7 @@ use crate::machine::Share;
 use crate::placement::Placement;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// A folder of the project in fastgate's home, made when first asked for.
@@ -66,6 +67,52 @@ impl ToolQuery {
             args: args.into_iter().map(Into::into).collect(),
             cwd: cwd.into(),
         }
+    }
+}
+
+/// The words of a target's process: its `wrap`, then `argv`.
+pub(crate) fn wrapped<'w>(
+    wrap: &'w [String],
+    argv: impl IntoIterator<Item = &'w String>,
+) -> Vec<String> {
+    wrap.iter().chain(argv).cloned().collect()
+}
+
+/// How a runner starts its language's tool, beside the target's own environment. A question about
+/// the tool is asked the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolStart {
+    /// The variables it sets that can decide what starts, such as `CI`, with which mise takes a
+    /// config file that nobody trusted yet.
+    pub env: &'static [(&'static str, &'static str)],
+    /// Whether this start lets a version manager install a tool that is missing.
+    pub installs: bool,
+}
+
+impl Default for ToolStart {
+    fn default() -> Self {
+        Self {
+            env: &[],
+            installs: true,
+        }
+    }
+}
+
+impl ToolStart {
+    /// The environment `launched` of a target, and the part `effective` of it that names a
+    /// question, with the variables of this start.
+    pub(crate) fn around(
+        &self,
+        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> (Vec<(OsString, OsString)>, BTreeMap<String, String>) {
+        let own = |name: &OsString| self.env.iter().any(|(own, _)| name == own);
+        let mut effective = effective.to_vec();
+        effective.retain(|(name, _)| !own(name));
+        let set = self.env.iter();
+        effective.extend(set.clone().map(|(name, value)| (name.into(), value.into())));
+        let mut launched = launched.clone();
+        launched.extend(set.map(|&(name, value)| (name.to_owned(), value.to_owned())));
+        (effective, launched)
     }
 }
 
@@ -250,10 +297,22 @@ pub trait Language: Sync {
         &[]
     }
 
+    /// How the runner of the target starts the tool that `pass_inputs` asks.
+    fn tool_start(&self, _run: &Run) -> ToolStart {
+        ToolStart::default()
+    }
+
+    /// Whether the runner looks its program up itself, before the target's `wrap` starts it by its
+    /// path, so what the `wrap` sets leads it nowhere else.
+    fn finds_outside_wrap(&self) -> bool {
+        false
+    }
+
     /// What a pass of the target depends on beyond its declared inputs, so the pass is reused
     /// only while all of it holds: `None` when the language offers no such proof, an error when
-    /// it cannot be sure. `env` is the environment the target runs with, and `ask` runs one of
-    /// the language's own tools in it and gives what it printed.
+    /// it cannot be sure. `env` is the environment the target's programs get, as its `wrap` leaves
+    /// it, or the one that the `wrap` gets for a language that [`Self::finds_outside_wrap`]. `ask`
+    /// runs one of the language's own tools as its programs run and gives what it printed.
     fn pass_inputs(
         &self,
         _root: &Path,
@@ -396,6 +455,18 @@ impl<'a> Languages<'a> {
         self.languages
             .iter()
             .flat_map(|language| language.inherited_env().iter().copied())
+    }
+
+    /// How the target's runner starts its language's tool.
+    pub(crate) fn tool_start(&self, run: &Run) -> ToolStart {
+        self.of(run)
+            .map_or_else(ToolStart::default, |language| language.tool_start(run))
+    }
+
+    /// Whether the target's runner looks its program up before the target's `wrap`.
+    pub(crate) fn finds_outside_wrap(&self, run: &Run) -> bool {
+        self.of(run)
+            .is_some_and(|language| language.finds_outside_wrap())
     }
 
     /// What the target's language adds to its declared inputs for this snapshot.

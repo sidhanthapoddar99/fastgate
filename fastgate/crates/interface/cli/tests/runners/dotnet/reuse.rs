@@ -1,6 +1,7 @@
 //! When a .NET target reuses its pass, so `dotnet` does not start at all.
 
 use super::*;
+use crate::common::manager::Manager;
 use crate::common::{commit, document, git, target};
 use std::path::Path;
 
@@ -212,4 +213,20 @@ fn a_relative_search_path_keys_the_dotnet_the_target_starts() {
     let text = std::fs::read_to_string(&program).expect("the stand-in");
     std::fs::write(&program, format!("{text}# edited\n")).expect("written");
     assert!(!reused(&project, root), "the dotnet that runs changed");
+}
+
+/// The program and the SDK stay the same, and only the settings of the `wrap` say another value.
+#[test]
+fn another_value_that_the_wrap_sets_runs_the_target_again() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    let manager = Manager::new("FLAVOUR=one");
+    let wrap = format!("runner = 'dotnet'\n{}", manager.wrap());
+    project.configure("runner = 'dotnet'", &wrap);
+    commit(dir, "a wrap");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    manager.sets("FLAVOUR=two");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
 }
