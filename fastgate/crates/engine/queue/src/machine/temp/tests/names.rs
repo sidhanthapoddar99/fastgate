@@ -36,6 +36,38 @@ fn runs_one_after_the_other_share_a_name_and_runs_at_once_do_not() {
     assert_eq!(std::fs::read_dir(root).expect("root").count(), 0);
 }
 
+/// A Unix socket's path may have 107 characters on Linux, and .NET allows 103. The test platform of
+/// .NET puts a pipe with a name of 46 characters into `TMPDIR`.
+#[test]
+fn a_tests_folder_leaves_room_for_the_name_of_a_socket() {
+    let queue = fastgate_base::random::uuid().expect("a queue's identity");
+    let folder = Path::new("/dev/shm")
+        .join(format!(".fastgate-{}", u32::MAX))
+        .join(queue_folder(&queue).expect("name"))
+        .join(format!("{PREFIX}0"))
+        .join(DATA);
+    let taken = folder.as_os_str().len() + "/".len();
+    assert!(taken + 46 <= 103, "{taken}: {}", folder.display());
+}
+
+#[test]
+fn a_queue_also_clears_the_folder_that_its_whole_identity_named() {
+    let fixture = fixture();
+    let queue = fastgate_base::random::uuid().expect("a queue's identity");
+    let now = fixture.path().join(queue_folder(&queue).expect("name"));
+    let before = fixture.path().join(format!("{QUEUE_PREFIX}{queue}"));
+    for folder in [&now, &before] {
+        private_dir(folder).expect("queue folder");
+    }
+    let ended = [&now, &before].map(|root| start(root, gone(root)).path.clone());
+    sweep_queue(&now, &queue).expect("sweep");
+    for folder in ended {
+        assert!(!folder.exists(), "{} is left", folder.display());
+    }
+    std::fs::remove_dir_all(&before).expect("no earlier folder");
+    sweep_queue(&now, &queue).expect("a queue that never had one");
+}
+
 #[test]
 fn runs_that_start_at_the_same_moment_never_share_a_name() {
     let fixture = fixture();

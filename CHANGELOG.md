@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+Fixed
+
+- **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.
+
 ## 0.7.0
 
 fastgate's code is simpler inside, and the clean-up found several ways in which a run could answer green from an old pass. This release closes the ones below.
