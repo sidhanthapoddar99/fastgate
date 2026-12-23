@@ -46,10 +46,13 @@ impl Secrets {
         if new.is_empty() {
             return self;
         }
+        let fresh = new.len();
         while let Some(last) = (self.groups).pop_if(|last| last.values.len() < 2 * new.len()) {
             new.extend(last.values.iter().cloned());
         }
-        new.sort_unstable();
+        if new.len() > fresh {
+            new.sort_unstable();
+        }
         self.groups.push(Arc::new(Group {
             values: new,
             search: OnceLock::new(),
@@ -78,6 +81,9 @@ impl Secrets {
         for group in &self.groups {
             let found = group.search().find_overlapping_iter(text);
             spans.extend(found.map(|found| found.range()));
+        }
+        if spans.is_empty() {
+            return text.to_owned();
         }
         spans.sort_unstable_by_key(|span| span.start);
         let mut spans = spans.into_iter().peekable();

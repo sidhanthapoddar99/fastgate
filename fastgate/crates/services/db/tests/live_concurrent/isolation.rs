@@ -224,14 +224,15 @@ pub(super) fn sized_runs_reserve_capacity_until_cleanup(root: &Path) {
             .ask
             .slots[&slot]
     };
-    for (run, count) in [(&a.file.queue_run, 48), (&b.file.queue_run, 8)] {
+    for (run, count) in [(&a.file.queue_run, 50), (&b.file.queue_run, 10)] {
         let granted = granted(run);
         assert_eq!(
             (granted.count, granted.capacity, granted.per_thread),
-            (count, 56, false)
+            (count, 61, false),
+            "its rooms, and the holds of its starter and its command"
         );
     }
-    let full = common::open_with(&db_dir, &db, &width(1, 7)).expect_err("64 exceeds the server");
+    let full = common::open_with(&db_dir, &db, &width(1, 7)).expect_err("70 exceeds the server");
     assert_eq!(full.code.id, fastgate_diag::codes::queue::WOULD_WAIT.id);
     assert!(full.cause.contains(&slot));
     assert_eq!(

@@ -40,8 +40,9 @@ Changed
   - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
   - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
   - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
+- Test cases with their own database copy wait far less for each other while the copies are made and dropped.
 - The end of a run with many database copies is faster, because all secrets are searched for at once.
-- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, beside one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
+- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, run together with one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
 
@@ -57,6 +58,7 @@ Fixed
 - **With Vitest 3, a test file that crashes or does not load is red.** Such a run ended with exit 3 and named no file, or left the file out of the failures. Vitest 4 and 5 were right already.
 - **`FG6038` names every file at once.** It named the first file that a run read and changed, so each new line in `rewrites` led to the next file. The one line it prints now holds all of them, and the files the run put back too.
 - **A queue's folder in RAM goes with its last run.** The empty folder stayed in `/tmp/.fastgate-<uid>` before.
+- On a full and busy PostgreSQL server, a case with its own copy is no longer refused with "too many connections" by a connection of fastgate's own.
 
 ## 0.7.0
 

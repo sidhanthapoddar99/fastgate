@@ -3,8 +3,8 @@
 use super::*;
 use fastgate_db::Target;
 use fastgate_db::test_fixture::{
-    admission_waiters, free_management_places, hold_admissions, management_waiters, server_of,
-    wait_until,
+    admission_waiters, fill_pool, free_management_places, hold_admissions, management_waiters,
+    server_of, server_of_run, wait_until,
 };
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -103,4 +103,195 @@ pub(super) fn a_close_past_the_deadline_waits_for_a_busy_place(root: &Path) {
             "the close waited for its place: {faults:?}"
         );
     });
+}
+
+/// The test's own connection as a project's tool, which stops every statement of one kind on the
+/// server at a table that all of them use, so how many are under way at once is counted and not
+/// timed.
+pub(super) struct Halted(Conn);
+
+/// Every `CREATE DATABASE` and `ALTER DATABASE` writes this list.
+const DATABASES: &str = "pg_database IN SHARE MODE";
+/// Every `DROP DATABASE` looks here for what still uses the database.
+const DROPS: &str = "pg_subscription IN ACCESS EXCLUSIVE MODE";
+/// Every room that goes back is written here, and everybody can still read it.
+pub(super) const RETURNS: &str = "fastgate_runs IN SHARE MODE";
+
+impl Halted {
+    fn signed_in(port: u16, dir: &Path) -> Self {
+        let password = fastgate_db::server::read_password(dir).expect("the server's password");
+        let target = fastgate_db::server::target(port, &password, ident::MANAGEMENT_DB);
+        Self(Conn::connect_as_project(&target).expect("signs in"))
+    }
+
+    pub(super) fn new((port, dir): (u16, &Path), table: &str) -> Self {
+        let mut halted = Self::signed_in(port, dir);
+        halted.halt(table);
+        halted
+    }
+
+    fn halt(&mut self, table: &str) {
+        let lock = format!("BEGIN; LOCK TABLE {table}");
+        self.0.execute(&lock).expect("holds the table");
+    }
+
+    fn number(&mut self, ask: &str) -> usize {
+        // A transaction sees the activity it read first until it asks for a new reading.
+        let cleared = self.0.execute("SELECT pg_stat_clear_snapshot()");
+        cleared.expect("cleared");
+        let rows = self.0.query(ask).expect("counted");
+        rows[0][0].as_deref().unwrap().parse().unwrap()
+    }
+
+    /// How many statements that start with `words` wait now.
+    pub(super) fn waiting(&mut self, words: &str) -> usize {
+        self.number(&format!(
+            "SELECT count(*) FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE '{words}%'"
+        ))
+    }
+
+    pub(super) fn go_on(mut self) {
+        self.0.execute("COMMIT").expect("lets the table go");
+    }
+}
+
+/// A session of cases with `connections` each and no hooks, on a lease of its own.
+fn plain_cases(root: &Path, connections: u32) -> (fastgate_queue::Lease, Target) {
+    let (_, mut db) = scenario(root);
+    (db.after_copy, db.before_drop) = (None, None);
+    db.connections_per_case = connections;
+    let lease = common::admit(&db_dir(), root);
+    let target = open(&db, &lease).expect("the session opens");
+    (lease, target)
+}
+
+/// Every case whose room is held makes and drops its copy beside the others, however many they
+/// are: its room pays for its connections to the server, so none of them waits for the broker's few
+/// own places.
+pub(super) fn cases_that_hold_their_room_copy_at_once(root: &Path) {
+    const CASES: usize = 6;
+    let (_lease, target) = plain_cases(root, 2);
+    let (port, dir) = server_of(&target);
+    let target = &target;
+    let mut halted = Halted::new((port, &dir), DATABASES);
+    let names: Vec<String> = std::thread::scope(|scope| {
+        let making: Vec<_> = (0..CASES)
+            .map(|_| scope.spawn(|| target.copy(HELPER).expect("a copy").0))
+            .collect();
+        wait_until(
+            || (halted.waiting("CREATE DATABASE") == CASES).then_some(()),
+            || format!("fewer than {CASES} cases made their copies at once"),
+        );
+        halted.go_on();
+        making.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut halted = Halted::new((port, &dir), DROPS);
+    std::thread::scope(|scope| {
+        for name in &names {
+            scope.spawn(move || target.drop(name).expect("dropped"));
+        }
+        wait_until(
+            || (halted.waiting("DROP DATABASE") == CASES).then_some(()),
+            || format!("fewer than {CASES} cases dropped their copies at once"),
+        );
+        halted.go_on();
+    });
+    assert!(target.close().is_empty());
+}
+
+/// A copy's room keeps one connection for the broker that its case can never open, so a drop that
+/// finds every connection of the case still open uses no place of the broker's either.
+pub(super) fn a_copy_that_uses_all_its_room_leaves_one_connection_for_its_drop(root: &Path) {
+    const CASES: usize = 3;
+    let (_lease, target) = plain_cases(root, 1);
+    let (port, dir) = server_of(&target);
+    let copies: Vec<_> = (0..CASES)
+        .map(|_| target.copy(HELPER).expect("a copy"))
+        .collect();
+    let _open: Vec<_> = (copies.iter())
+        .map(|(_, bound)| connect(&bound.set["DATABASE_URL"]))
+        .collect();
+    let mut halted = Halted::new((port, &dir), DROPS);
+    let busy = free_management_places(port);
+    assert_eq!(busy.len(), 2, "no place is left");
+    std::thread::scope(|scope| {
+        for (name, _) in &copies {
+            scope.spawn(|| target.drop(name).expect("dropped"));
+        }
+        wait_until(
+            || (halted.waiting("DROP DATABASE") == CASES).then_some(()),
+            || "a drop waited for a place".into(),
+        );
+        halted.go_on();
+        drop(busy);
+    });
+    assert!(target.close().is_empty());
+}
+
+/// The room of a case can go to the next one as soon as it is returned, so the drop that returns it
+/// holds one of the broker's own places by then.
+pub(super) fn a_room_is_returned_on_a_brokers_place(root: &Path) {
+    const CASES: usize = 3;
+    let (_lease, target) = plain_cases(root, 2);
+    let (port, dir) = server_of(&target);
+    let copies: Vec<_> = (0..CASES)
+        .map(|_| target.copy(HELPER).expect("a copy").0)
+        .collect();
+    let mut halted = Halted::new((port, &dir), DROPS);
+    let mut reader = Halted::signed_in(port, &dir);
+    let mut reserved = || reader.number("SELECT sum(connections) FROM fastgate_runs");
+    std::thread::scope(|scope| {
+        for name in &copies {
+            scope.spawn(|| target.drop(name).expect("dropped"));
+        }
+        wait_until(
+            || (halted.waiting("DROP DATABASE") == CASES).then_some(()),
+            || format!("fewer than {CASES} cases dropped their copies at once"),
+        );
+        let before = reserved();
+        let busy = free_management_places(port);
+        assert_eq!(busy.len(), 2, "every drop left its place");
+        halted.go_on();
+        wait_until(
+            || (management_waiters(port) > 0 || reserved() < before).then_some(()),
+            || "no drop came to return its room".into(),
+        );
+        assert_eq!(reserved(), before, "a room went back with no place held");
+        drop(busy);
+    });
+    assert!(target.close().is_empty());
+}
+
+/// No case pays for a standby copy, so the drop of one that could not be made keeps its place.
+pub(super) fn a_standby_copy_that_fails_is_dropped_on_a_brokers_place(root: &Path) {
+    let (_, mut db) = scenario(root);
+    (db.after_copy, db.before_drop) = (None, None);
+    let options = fastgate_db::SessionOptions {
+        capacity: Some(fastgate_db::Capacity {
+            test_threads: 2,
+            connections_per_case: 2,
+        }),
+        pool_copies: 1,
+        ..Default::default()
+    };
+    let session = common::open_with(&db_dir(), &db, &options).expect("a sized session");
+    let (port, dir) = server_of_run(&session.file);
+    let mut halted = Halted::new((port, &dir), DROPS);
+    let mut broken = session.file.clone();
+    broken.schemas = vec!["test_missing".into()];
+    let close = fill_pool(&broken);
+    wait_until(
+        || (halted.waiting("DROP DATABASE") == 1).then_some(()),
+        || "the copy that could not be made was not dropped".into(),
+    );
+    assert_eq!(
+        free_management_places(port).len(),
+        1,
+        "the drop left its place"
+    );
+    halted.go_on();
+    let failed = close().expect_err("the pool could not make its copy");
+    assert!(failed.cause.contains("rename its schemas"), "{failed:?}");
+    assert!(session.close().failures.is_empty());
 }
