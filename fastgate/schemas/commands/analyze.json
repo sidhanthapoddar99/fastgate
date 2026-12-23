@@ -1,0 +1,372 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze --json",
+  "description": "What the kept runs that fit the filter add up to.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "type": "object",
+          "description": "From the first moment on, and before the second, in milliseconds since the Unix epoch.",
+          "required": [
+            "since_ms",
+            "until_ms"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "since_ms": {
+              "type": "integer"
+            },
+            "until_ms": {
+              "type": "integer"
+            }
+          }
+        },
+        "filter": {
+          "type": "object",
+          "description": "Each part that is not null leaves out the runs it does not fit.",
+          "required": [
+            "project",
+            "worktree",
+            "target",
+            "command",
+            "result",
+            "starter",
+            "fastgate",
+            "filtered"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worktree": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Its path, or the end of it."
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "not_run",
+                "interrupted",
+                null
+              ]
+            },
+            "starter": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "fastgate": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "filtered": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Only the runs that chose some cases, or only those that did not."
+            }
+          }
+        },
+        "read": {
+          "type": "object",
+          "description": "The runs the answer was made from.",
+          "required": [
+            "runs",
+            "projects",
+            "first_ms",
+            "last_ms",
+            "lacking"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "project",
+                  "runs"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "string"
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "description": "The one with the most runs first."
+            },
+            "first_ms": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "When the first of them started."
+            },
+            "last_ms": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "When the last of them started."
+            },
+            "lacking": {
+              "type": "object",
+              "description": "How many of the runs lack a number.",
+              "required": [
+                "stages",
+                "core",
+                "threads"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "stages": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Where their time went."
+                },
+                "core": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The processor time of a target."
+                },
+                "threads": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The threads they were granted."
+                }
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "required": [
+            "cost",
+            "stages",
+            "waits",
+            "results",
+            "targets",
+            "targets_in_all",
+            "longest"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cost": {
+              "$ref": "envelope.json#/$defs/analyzed_cost"
+            },
+            "stages": {
+              "$ref": "envelope.json#/$defs/analyzed_stages"
+            },
+            "waits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "runs",
+                  "time"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The queue's word for what held a run the longest. Null when it was not recorded."
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time"
+                  }
+                }
+              },
+              "description": "What the runs waited for, the longest first."
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "result",
+                  "runs",
+                  "time"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "result": {
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "not_run",
+                      "interrupted"
+                    ]
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time"
+                  }
+                }
+              },
+              "description": "How the runs ended, the most first."
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/target"
+              },
+              "description": "The targets that ran the longest, first, as many as --top says. Those of one run work side by side, so their times add up to more than the runs took."
+            },
+            "targets_in_all": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many targets there are, listed or not."
+            },
+            "longest": {
+              "type": "array",
+              "items": {
+                "$ref": "envelope.json#/$defs/analyzed_run"
+              },
+              "description": "The runs that took the longest, first, as many as --top says."
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "summary"
+        ]
+      },
+      "then": {
+        "required": [
+          "source",
+          "period",
+          "filter",
+          "read",
+          "summary"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "target": {
+      "type": "object",
+      "description": "What one target of one project cost over all the runs.",
+      "required": [
+        "project",
+        "kind",
+        "target",
+        "ran",
+        "reused",
+        "failed",
+        "time",
+        "waited",
+        "built",
+        "tested",
+        "core",
+        "peak_bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`test`, or the gate's step. Null for a target that only reused passes."
+        },
+        "target": {
+          "type": "string"
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reused": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often an earlier pass stood in for a run of it."
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "time": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "From its start to its end, over the times it ran."
+        },
+        "waited": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "Of that, for the build of another command, and for a build of its run that served it too."
+        },
+        "built": {
+          "$ref": "envelope.json#/$defs/analyzed_time"
+        },
+        "tested": {
+          "$ref": "envelope.json#/$defs/analyzed_time"
+        },
+        "core": {
+          "$ref": "envelope.json#/$defs/analyzed_time"
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The most memory it took at once in any run."
+        }
+      }
+    }
+  }
+}

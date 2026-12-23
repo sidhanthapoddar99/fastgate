@@ -1,0 +1,8 @@
+# What both applications read. An edit here runs every boundary that lists this one in `uses`.
+
+paths = [
+    "schema/**",
+    ".mise.toml",
+    "fastgate.toml",
+    ".fastgate/**",
+]

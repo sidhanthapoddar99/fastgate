@@ -42,8 +42,13 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// Set the moment a signal arrives, before anything is killed.
+/// Set by the thread that stops the run, before it kills anything.
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// Set by the signal's own handler. Whoever stops a whole run signals its tests too, and a test can
+/// end before the thread that stops the run gets a processor. Its end is then no red end.
+#[cfg(unix)]
+static ARRIVED: std::sync::LazyLock<std::sync::Arc<AtomicBool>> =
+    std::sync::LazyLock::new(Default::default);
 static RETIREMENT_UNKNOWN: AtomicBool = AtomicBool::new(false);
 
 pub fn launches_blocked() -> bool {
@@ -84,11 +89,14 @@ fn install_watcher() -> Result<(), String> {
 }
 
 #[cfg(unix)]
+const STOP_SIGNALS: [std::ffi::c_int; 3] = [SIGINT, SIGTERM, SIGHUP];
+
+#[cfg(unix)]
 #[doc(hidden)]
 pub fn install_watcher_with(
     spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<std::thread::JoinHandle<()>>,
 ) -> Result<(), String> {
-    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])
+    let mut signals = Signals::new(STOP_SIGNALS)
         .map_err(|e| format!("fastgate could not catch SIGINT, SIGTERM and SIGHUP: {e}"))?;
     spawn(Box::new(move || {
         if signals.forever().next().is_some() {
@@ -96,6 +104,10 @@ pub fn install_watcher_with(
         }
     }))
     .map_err(|e| format!("fastgate could not start the signal watcher: {e}"))?;
+    for signal in STOP_SIGNALS {
+        signal_hook::flag::register(signal, std::sync::Arc::clone(&ARRIVED))
+            .map_err(|e| format!("fastgate could not mark a signal: {e}"))?;
+    }
     Ok(())
 }
 
@@ -163,8 +175,12 @@ fn stop_run() {
     }
 }
 
-/// Whether the watcher has begun to stop this process's workloads.
+/// Whether a signal asked this process to stop, or it stops its workloads already.
 pub fn stopping() -> bool {
+    #[cfg(unix)]
+    if ARRIVED.load(Ordering::SeqCst) {
+        return true;
+    }
     STOPPING.load(Ordering::SeqCst)
 }
 
@@ -172,7 +188,7 @@ pub fn stopping() -> bool {
 /// run's own thread sees its children end and would report them as failures and exit with their
 /// code; it waits here instead, and the signal's thread ends the process with exit 130.
 pub fn hold_if_stopping() {
-    while STOPPING.load(Ordering::SeqCst) {
+    while stopping() {
         std::thread::park();
     }
 }

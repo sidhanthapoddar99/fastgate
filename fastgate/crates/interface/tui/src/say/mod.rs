@@ -131,40 +131,9 @@ pub(crate) fn unread(cx: &Cx<'_>, gap: &Gap) -> Vec<Line<'static>> {
     wrapped(cx.theme, role, &text, 76)
 }
 
-/// What a run waits for, after a time: `18s for memory`. `kind` is the queue's own word. `None`:
-/// the word says nothing to a person, or a newer queue made it.
-pub(crate) fn wait(kind: &str) -> Option<&'static str> {
-    Some(match kind {
-        "memory" | "floor" | "cgroup" | "share-memory" | "pressure" => "for memory",
-        "threads" | "share-threads" => "for threads",
-        "lock" => "for a lock",
-        "slot" => "for a slot",
-        "runs-alone" => "to run alone",
-        "behind-lock" | "behind-starved" | "behind-alone" => "in line",
-        _ if kind.starts_with("disk") => "for disk",
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_wait_is_said_by_the_queues_own_word_for_it() {
-        let said = [
-            ("memory", Some("for memory")),
-            ("share-memory", Some("for memory")),
-            ("share-threads", Some("for threads")),
-            ("runs-alone", Some("to run alone")),
-            ("behind-lock", Some("in line")),
-            ("disk-floor", Some("for disk")),
-            ("stalled", None),
-        ];
-        for (kind, text) in said {
-            assert_eq!(wait(kind), text, "{kind}");
-        }
-    }
 
     #[test]
     fn a_text_gives_way_to_a_shorter_one_and_is_cut_last() {

@@ -322,7 +322,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         doc["stale_build_guard"] = json!(guard);
     }
     if let Some(reused) = &t.reused {
-        doc["reused"] = json!(reused);
+        doc["reused"] = json!({"origin": reused.origin, "passed": reused.passed});
     }
     if let Some(skipped) = super::skip_list::document(t, shown.runs) {
         doc["skip_list"] = skipped;
@@ -428,7 +428,7 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport, shown: &Shown
         "cases": cases,
     });
     if let Some(reused) = part.reused() {
-        doc["reused"] = json!(reused);
+        doc["reused"] = json!({"origin": reused.origin, "passed": reused.passed});
     }
     if let Some(note) = shown.verdict_notes.get(name) {
         doc["cache"] = json!(note);

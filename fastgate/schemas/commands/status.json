@@ -169,6 +169,7 @@
       ],
       "properties": {
         "id": {"type": "string"},
+        "short_id": {"$ref": "envelope.json#/$defs/short_id"},
         "project": {"type": "string"},
         "worktree": {"type": "string"},
         "worktree_gone": {"type": "boolean"},

@@ -19,12 +19,14 @@ pub(super) struct Selected {
     pub(super) commands: Vec<String>,
 }
 
-/// What reaches units besides Git's changed paths: inputs with no trustworthy earlier state, and
-/// each target with the reason a file Git never lists gives it.
+/// What reaches units besides Git's changed paths: inputs with no trustworthy earlier state, each
+/// target with the reason a file Git never lists gives it, and the targets whose records show no
+/// such file changed.
 #[derive(Clone, Copy)]
 pub(super) struct Unlisted<'a> {
     pub(super) unverified: &'a [UnverifiedInput],
     pub(super) unseen: &'a [(String, Reason)],
+    pub(super) settled: &'a BTreeSet<String>,
 }
 
 /// The units of `kind` the changes select. `widen` keeps the Cargo graphs one snapshot of changes
@@ -115,7 +117,8 @@ fn select_rungs(
         };
         // The files Git never lists reach their readers and the units that follow them, as the
         // test plan's do, so a native unit that follows such a reader checks its whole scope.
-        let lane = with_unseen(compiled, lane, (rung, None), unlisted.unseen.to_vec());
+        let unseen = unlisted.unseen.to_vec();
+        let lane = with_unseen(compiled, lane, (rung, None), unseen, unlisted.settled);
         let (units, commands) = runnable(kind, loaded, lane, &configs.global);
         selected.units.extend(units);
         selected.commands.extend(commands);

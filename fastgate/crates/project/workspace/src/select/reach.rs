@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// after the owner, ending with the name itself, built only when a reason needs it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reach {
-    /// Targets, groups and `@default` reached through `reaches`, each followed further, with the
-    /// name each was first reached from; the owner has none.
+    /// Targets, groups and `@default` reached through `reaches`, or from a part to the target that
+    /// runs it, each followed further, with the name each was first reached from; the owner has none.
     pub followed: BTreeMap<String, Option<String>>,
-    /// Targets a `selects` group picked, with that group. They are not followed through their own
-    /// `reaches`.
+    /// Targets a `selects` group picked, or whose part it picked, with that group. They are not
+    /// followed through their own `reaches`.
     pub direct: BTreeMap<String, String>,
     /// Groups and `@default` named by a `selects` list. Check units can follow these names.
     pub named: BTreeSet<String>,
@@ -71,6 +71,7 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
             follow.extend(default_targets(model).map(String::from));
         } else if let Some(target) = model.targets.get(&name) {
             follow.extend(target.reaches.iter().map(|n| n.name.clone()));
+            follow.extend(model.run_as(&name).skip(1).map(String::from));
         } else if let Some(group) = model.groups.get(&name) {
             match &group.edges {
                 GroupEdges::Reaches(names) => follow.extend(names.iter().map(|n| n.name.clone())),
@@ -79,7 +80,8 @@ pub fn reach(model: &Model, owner: &str) -> Reach {
                         .iter()
                         .filter(|n| n.name == DEFAULT_SET || model.groups.contains_key(&n.name));
                     out.named.extend(groups.map(|n| n.name.clone()));
-                    for picked in selected_targets(model, names) {
+                    let picked = selected_targets(model, names).into_iter();
+                    for picked in picked.flat_map(|name| model.run_as(name)) {
                         out.direct
                             .entry(picked.to_string())
                             .or_insert_with(|| name.clone());

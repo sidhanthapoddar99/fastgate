@@ -5,6 +5,9 @@ use crate::testing::{Stage, blank, story};
 use fastgate_status::{Part, Switch};
 use ratatui::crossterm::event::MouseEventKind;
 
+/// A window with room for the machine's bars in the menu, and fastgate's part under each.
+const TALL: (u16, u16) = (120, 50);
+
 #[test]
 fn the_first_document_is_being_read_and_not_unknown() {
     let mut doc = blank();
@@ -33,13 +36,13 @@ fn one_part_that_is_unknown_leaves_the_others() {
     let mut doc = story();
     doc.share = Part::Unknown { why: locked() };
     doc.disks = None;
-    let screen = Stage::new(doc).screen(120, 40);
+    let screen = Stage::new(doc).screen(TALL.0, TALL.1);
     // The machine's part of the menu: fastgate's share of the processor and of the memory.
     assert_eq!(menu(&screen).matches(" ?/").count(), 2, "{screen}");
     assert!(line(&screen, "Writes ").contains("unknown"), "{screen}");
     let mut doc = story();
     doc.queue = Part::Unknown { why: locked() };
-    let screen = Stage::new(doc).screen(120, 40);
+    let screen = Stage::new(doc).screen(TALL.0, TALL.1);
     assert!(screen.contains("What runs now is unknown"), "{screen}");
     assert!(
         line(&screen, "▌?").contains("the store is locked"),
@@ -59,7 +62,7 @@ fn a_part_that_could_not_be_measured_is_a_floor() {
     }
     let mut stage = Stage::new(doc);
     // The machine's part of the menu has room for the short form of a floor.
-    let wide = stage.screen(120, 40);
+    let wide = stage.screen(TALL.0, TALL.1);
     assert!(wide.contains("18.8+/23.1/32"), "{wide}");
     assert!(wide.contains("18.6+/41.3/64.0"), "{wide}");
     // The small menu has no machine part, and nothing there may show the floor as a whole.

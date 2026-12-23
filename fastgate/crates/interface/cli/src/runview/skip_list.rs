@@ -14,7 +14,7 @@ const MOST: usize = 5;
 /// to say it, and left out every case that the list names today, because its key holds them.
 pub(super) fn document(target: &TargetReport, runs: &BTreeMap<String, Run>) -> Option<Value> {
     let mut skipped: Vec<SkipEntry> = target.skip_list.skipped.clone();
-    for (leaf, _) in target.reused_leaves(&[]) {
+    for (leaf, ..) in target.reused_leaves(&[]) {
         let entries = runs.get(leaf).into_iter().flat_map(Run::left_out).cloned();
         skipped.extend(entries.map(|mut entry| {
             if !target.parts.is_empty() {

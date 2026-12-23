@@ -102,7 +102,7 @@ fn command() -> Command {
                 .value_parser(["1", "7", "30", "92"])
                 .requires("machine")
                 .requires("json")
-                .help("Also add up the kept commands of the last DAYS days and as many before, by hour, day, starter and project, as the live view's Analytics page shows them [default: not read]"),
+                .help("Also add up the kept commands of the last DAYS days and as many before, by hour, day, starter and project, as the live view's Activity page shows them [default: not read]"),
         )
         .args(load_args())
 }
@@ -144,7 +144,7 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         runs: Runs::Exactly(runs(m)),
     };
     let mut gatherer = Gatherer::new(setup);
-    // The sums behind the view's Analytics page come only when asked: they can be megabytes on a
+    // The sums behind the view's Activity page come only when asked: they can be megabytes on a
     // busy store, and the read adds up every kept command.
     let days = m
         .get_one::<String>("activity")
@@ -161,7 +161,7 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// Keeps the buckets of the last `days` days and the same number of days before them, and the
-/// habits over `days`, so the document holds what the view's Analytics page shows for that range.
+/// habits over `days`, so the document holds what the view's Activity page shows for that range.
 fn keep_days(activity: &mut fastgate_status::Activity, days: u32) {
     let inside = |b: &fastgate_status::Bucket| b.age < 2 * days;
     activity.hours.retain(inside);

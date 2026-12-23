@@ -99,6 +99,7 @@ impl M {
                 database: None,
                 covered_by: names(&format!("target.{name}.covered-by"), covered_by),
                 follows: Vec::new(),
+                made_from: Vec::new(),
                 description: None,
                 source: Location::file("fastgate.toml"),
             },

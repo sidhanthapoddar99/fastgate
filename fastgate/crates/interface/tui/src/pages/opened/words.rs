@@ -31,7 +31,7 @@ pub(crate) fn tests_of(failure: &CommandFailure) -> Option<String> {
 
 /// What the run waited for, after a time. `None`: nothing to say.
 pub(crate) fn held_by(run: &CommandRun) -> Option<&'static str> {
-    say::wait(run.wait_kind.as_deref()?)
+    fastgate_status::wait::for_what(run.wait_kind.as_deref()?)
 }
 
 /// The time that the reused targets took when they last ran, and whether some of it is missing.

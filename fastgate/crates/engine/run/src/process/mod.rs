@@ -550,7 +550,7 @@ impl Launcher {
         let mut holder = None;
         let mut kill = || {
             let workload_exec = self.home.workload_observed(pid, &args.marker);
-            holder = self.home.first_command();
+            holder = self.home.first_program();
             self.kill_tree();
             workload_exec
         };
@@ -674,7 +674,7 @@ impl Launcher {
             self.note(texts::LEFT_BEHIND);
             self.keep_left(Some(Left {
                 waited_ms: fastgate_base::time::millis(self.grace),
-                command: holder,
+                program: holder,
                 stopped: true,
                 case: None,
             }));
@@ -737,12 +737,12 @@ impl Launcher {
     /// Notes a wait in the log, and keeps the longest one for the report.
     fn keep_left(&self, left: Option<Left>) {
         let Some(left) = left else { return };
-        let left = left.shown(|text| self.redact(text));
         self.note(&left.said("the target"));
         self.keep_longest(left);
     }
 
-    fn keep_longest(&self, left: Left) {
+    /// Keeps the wait for the report, for a process of the target that no row of a case tells of.
+    pub fn keep_longest(&self, left: Left) {
         let mut kept = lock(&self.left);
         if kept
             .as_ref()

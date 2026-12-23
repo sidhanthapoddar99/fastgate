@@ -1,6 +1,6 @@
 //! What a gate cost, for the store: its whole time and each of its steps and targets.
 
-use super::{RUNGS, Report, Row, Status};
+use super::{Kept, RUNGS, Report, Row, Status};
 use crate::runview::costs::{self, Costs, Origin, Rung, Stages};
 use fastgate_analytics::outcome;
 use serde_json::{Value, json};
@@ -29,13 +29,16 @@ impl Report {
             "lease": self.lease,
             "diagnostics": self.diagnostics,
             "admission_waits": waits,
+            "log": {"report": self.kept.as_ref().and_then(Kept::report)},
         });
         let rungs: Vec<Rung<'_>> = RUNGS
             .iter()
             .zip(&self.rungs)
             .filter_map(|(name, row)| settled(name, row))
             .collect();
-        costs::of("gate", origin, &report, &rungs, (&stages, whole, exit))
+        let costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit));
+        self.short_id = costs.as_ref().and_then(|c| c.command.short_id.clone());
+        costs
     }
 }
 

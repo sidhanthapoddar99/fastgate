@@ -9,8 +9,8 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// The longest outcome line either side accepts: a command's every byte may take six in JSON.
-pub(super) const LIMIT: u64 = 3400;
+/// The longest outcome line either side accepts, with the longest file name there is.
+pub(super) const LIMIT: u64 = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Outcome {
@@ -162,12 +162,12 @@ mod tests {
         };
         assert_eq!(outcome.line(), "256 987654 0 1 0 1234000 -\n");
         assert_eq!(Outcome::parse(outcome.line().as_bytes()).unwrap(), outcome);
-        // The longest command there is, of bytes that JSON spells longest.
+        // The longest file name there is, of bytes that are no text.
         let left = Left {
             stopped: true,
             case: None,
             waited_ms: u64::MAX,
-            command: Some("\u{1}".repeat(512)),
+            program: Some("\u{fffd}".repeat(255)),
         };
         let left = Outcome {
             left: Some(left),

@@ -176,8 +176,9 @@ fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
             .count()
     };
     // One decision before the fresh command, one recheck at the end.
-    // Each takes an initial and an independent confirmation inventory.
-    assert_eq!(count("cache_ignored_walk"), 4, "{}", doc["counts"]);
+    // Each takes an initial and an independent confirmation inventory. The step names no `inputs`,
+    // so each initial look walks the whole checkout too, beside what the boundary counts.
+    assert_eq!(count("cache_ignored_walk"), 6, "{}", doc["counts"]);
     assert_eq!(count("cache_checkout_list"), 4);
     assert_eq!(count("cache_decide_all"), 2);
     assert_eq!(
@@ -262,9 +263,10 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
     assert_eq!(count("cache_checkout_list"), 4, "{counts}");
     assert_eq!(count("cache_decide_all"), 2, "{counts}");
     assert_eq!(counts["ignored_inventories"], 4, "{counts}");
-    // Three sets of filters, each walked at every look.
-    assert_eq!(counts["ignored_walks"], 12, "{counts}");
-    // The walks of one look share each folder they list: five a look, not fifteen.
+    // Three sets of filters, each walked within the boundary at every look, and in the whole
+    // checkout at each decision's first one, because the step names no `inputs`.
+    assert_eq!(counts["ignored_walks"], 18, "{counts}");
+    // The walks of one look share each folder they list: five a look, however many filters.
     assert_eq!(counts["ignored_folder_reads"], 20, "{counts}");
     // Each phase of a walk folds into one row whose calls count the walks, with no row per file.
     for phase in WALK_PHASES {
@@ -273,7 +275,7 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
             .filter(|row| row["name"] == phase && row["process"] == "coordinator")
             .collect();
         assert_eq!(rows.len(), 1, "{phase}");
-        assert_eq!(rows[0]["calls"], 12, "{phase}");
+        assert_eq!(rows[0]["calls"], 18, "{phase}");
         assert!(rows[0]["total_ms"].as_f64().is_some(), "{phase}");
     }
     // One row per filter within each look's observation: its calls count the walks it served.
@@ -285,13 +287,17 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
         .iter()
         .map(|row| row["calls"].as_u64().unwrap())
         .sum();
-    assert_eq!(served, 12, "{filters:?}");
+    assert_eq!(served, 18, "{filters:?}");
     let looks: std::collections::BTreeSet<_> = filters
         .iter()
         .map(|row| row["target"].as_str().unwrap().split_once(':').unwrap().0)
         .collect();
     assert_eq!(looks.len(), 4, "{filters:?}");
-    assert_eq!(filters.len(), 12, "three filters a look: {filters:?}");
+    assert_eq!(
+        filters.len(),
+        18,
+        "six and three filters a look: {filters:?}"
+    );
 }
 
 const WALK_PHASES: [&str; 11] = [

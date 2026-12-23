@@ -1,0 +1,180 @@
+use super::{failed, never_started, reused, run, secs, target, unmeasured};
+use crate::{Cost, Filter, Read, Time, middle, stages, summary};
+use fastgate_analytics::commands::Command;
+use serde_json::json;
+use std::time::Duration;
+
+#[test]
+fn a_sum_says_how_many_of_its_parts_are_unknown_and_none_is_no_zero() {
+    let some = Time::of([Some(secs(1)), None, Some(secs(2))]);
+    assert_eq!(some.total(), Some(secs(3)));
+    assert_eq!(some.whole(), None);
+    assert_eq!(serde_json::json!(some), json!({"ms": 3000, "unknown": 1}));
+    let none = Time::of([None]);
+    assert_eq!(none.total(), None);
+    assert_eq!(json!(none), json!({"ms": null, "unknown": 1}));
+    assert_eq!(Time::default().whole(), Some(Duration::ZERO));
+}
+
+#[test]
+fn the_stages_add_up_to_the_whole_time_and_a_run_that_did_not_say_has_its_own() {
+    let told = run("a", 0);
+    let untold = unmeasured(run("b", 1));
+    let found = stages([&told, &untold]);
+    let sum: Duration = found.iter().filter_map(|stage| stage.time.total()).sum();
+    assert_eq!(sum, secs(200));
+    let names: Vec<&str> = found.iter().map(|stage| stage.stage).collect();
+    assert_eq!(
+        names,
+        ["waited", "ready", "built", "tested", "finished", "unknown"]
+    );
+    let shares: f64 = found.iter().filter_map(|stage| stage.share).sum();
+    assert!((shares - 1.0).abs() < 1e-9, "{shares}");
+    assert_eq!(found[0].time.unknown(), 1);
+
+    assert_eq!(stages([&told]).len(), 5, "nothing is unknown");
+    for stage in &stages([&untold])[..5] {
+        assert_eq!((stage.time.total(), stage.share), (None, None), "{stage:?}");
+    }
+}
+
+#[test]
+fn the_threads_used_leave_out_the_wait_and_every_run_that_lacks_a_number() {
+    // Two threads for 80 s, of four for the 90 s after the wait.
+    let cost = Cost::of([&run("a", 0)]);
+    assert_eq!(cost.core.whole(), Some(secs(160)));
+    assert_eq!(cost.held.whole(), Some(secs(360)));
+    let used = cost.utilisation.expect("both are known");
+    assert!((used - 160.0 / 360.0).abs() < 1e-9, "{used}");
+
+    let mut half = run("b", 1);
+    half.grant_threads = None;
+    let mut partly = run("d", 3);
+    partly.targets = vec![target("api", 15, 35), target("web", 15, 95)];
+    partly.targets[1].cpu = Err("not measured".into());
+    let all = Cost::of([&run("a", 0), &half, &unmeasured(run("c", 2)), &partly]);
+    assert_eq!(all.utilisation, cost.utilisation);
+    assert_eq!((all.core.unknown(), all.held.unknown()), (2, 2));
+    assert_eq!(all.wall.whole(), Some(secs(400)));
+    assert_eq!(Cost::of([&unmeasured(run("c", 2))]).utilisation, None);
+}
+
+#[test]
+fn a_target_that_never_started_used_nothing_and_lacks_nothing() {
+    let mut stopped = run("a", 0);
+    stopped.targets.push(never_started("web"));
+    assert_eq!(Cost::of([&stopped]).core.whole(), Some(secs(160)));
+    let read = Read::of(&[&stopped]);
+    assert_eq!(read.lacking.core, 0);
+}
+
+#[test]
+fn what_was_read_counts_the_runs_that_lack_a_number() {
+    let (whole, lacking) = (run("a", 3), unmeasured(run("b", 5)));
+    let mut other = run("c", 4);
+    other.project = "bakery".into();
+    // It ran nothing, so it asked for no threads.
+    other.targets.clear();
+    other.grant_threads = None;
+    let read = Read::of(&[&whole, &lacking, &other]);
+    assert_eq!(
+        (read.runs, read.first_ms, read.last_ms),
+        (3, Some(180_000), Some(300_000))
+    );
+    let projects: Vec<(&str, usize)> = (read.projects.iter())
+        .map(|p| (p.project.as_str(), p.runs))
+        .collect();
+    assert_eq!(projects, [(super::SHOP, 2), ("bakery", 1)]);
+    let lacks = read.lacking;
+    assert_eq!((lacks.stages, lacks.core, lacks.threads), (1, 1, 1));
+}
+
+#[test]
+fn a_targets_row_adds_up_its_runs_and_keeps_each_project_apart() {
+    let mut second = failed(run("b", 1), "login", "boom");
+    second.targets = vec![target("api", 0, 30), target("web", 0, 95)];
+    second.targets[0].status = "failed".into();
+    let mut third = run("c", 2);
+    third.targets.clear();
+    third.reused = vec![reused("api", "a")];
+    let mut other = run("d", 3);
+    other.project = "bakery".into();
+    let runs = [run("a", 0), second, third, other];
+    let runs: Vec<&Command> = runs.iter().collect();
+
+    let all = summary(&runs, &Filter::default(), 10);
+    let rows: Vec<_> = (all.targets.iter())
+        .map(|t| {
+            (
+                t.project.as_str(),
+                t.target.as_str(),
+                t.ran,
+                t.reused,
+                t.failed,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (super::SHOP, "api", 2, 1, 1),
+            (super::SHOP, "web", 1, 0, 0),
+            ("bakery", "api", 1, 0, 0),
+        ]
+    );
+    assert_eq!(all.targets[0].time.whole(), Some(secs(110)));
+    assert_eq!(all.targets[0].core.whole(), Some(secs(220)));
+    assert_eq!(all.targets[0].waited.whole(), Some(Duration::ZERO));
+
+    let asked = Filter {
+        target: Some("web".into()),
+        ..Filter::default()
+    };
+    let web = summary(&runs, &asked, 10);
+    assert_eq!((web.targets.len(), web.targets_in_all), (1, 1));
+    let one = summary(&runs, &Filter::default(), 1);
+    assert_eq!(
+        (one.targets.len(), one.targets_in_all, one.longest.len()),
+        (1, 3, 1)
+    );
+}
+
+#[test]
+fn the_waits_stand_by_their_reason_and_the_results_by_their_number() {
+    let waited = |id: &str, kind: Option<&str>, secs_in_line: u64| {
+        let mut run = run(id, 0);
+        run.wait_kind = kind.map(str::to_owned);
+        run.parts.as_mut().expect("it says").waited = secs(secs_in_line);
+        run
+    };
+    let runs = [
+        waited("a", Some("threads"), 10),
+        waited("b", Some("floor"), 50),
+        waited("c", Some("threads"), 10),
+        waited("d", None, 5),
+        waited("e", None, 0),
+        failed(waited("f", None, 0), "login", "boom"),
+    ];
+    let runs: Vec<&Command> = runs.iter().collect();
+    let found = summary(&runs, &Filter::default(), 10);
+    let waits: Vec<_> = (found.waits.iter())
+        .map(|w| (w.kind.as_deref(), w.runs, w.time.whole()))
+        .collect();
+    assert_eq!(
+        waits,
+        [
+            (Some("floor"), 1, Some(secs(50))),
+            (Some("threads"), 2, Some(secs(20))),
+            (None, 1, Some(secs(5))),
+        ],
+        "a run that did not wait is no row"
+    );
+    let results: Vec<_> = found.results.iter().map(|r| (r.result, r.runs)).collect();
+    assert_eq!(results, [("passed", 5), ("failed", 1)]);
+}
+
+#[test]
+fn the_middle_needs_three_values() {
+    assert_eq!(middle(vec![secs(1), secs(2)]), None);
+    assert_eq!(middle(vec![secs(9), secs(1), secs(2)]), Some(secs(2)));
+}

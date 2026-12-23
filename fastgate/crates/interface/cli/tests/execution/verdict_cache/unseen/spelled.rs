@@ -107,6 +107,34 @@ fn a_boundary_include_that_spells_an_ignored_folder_is_looked_up() {
     assert_eq!(planned(&project), ["o", "t"]);
 }
 
+/// The key counts what a target writes again as it counts a read.
+#[test]
+fn a_rewrite_that_spells_an_ignored_folder_is_looked_up() {
+    let web = Web {
+        boundary: "paths = ['note', 'web/src/**']\n",
+        reads: "[]\nrewrites = ['web/dist/**']",
+    };
+    let project = lanes(web, &[("web/dist", &["app.js"])]);
+    project.write("other/main.js", "two\n");
+    assert_eq!(planned(&project), ["o", "t"]);
+}
+
+/// A line of `.fastignore` keeps an ignored folder that a rule leads from. The boundaries and the
+/// reads of the rule's owner do not reach it.
+#[test]
+fn a_kept_folder_that_a_rule_leads_from_is_looked_up() {
+    let web = Web {
+        boundary: "paths = ['note', 'web/src/**']\n\
+                   [[rule]]\npaths = ['shared/**']\nowner = 't'\n",
+        reads: "[]",
+    };
+    let project = lanes(web, &[("shared/kept", &["a.txt"])]);
+    project.write(".fastignore", "!/shared/kept/\n");
+    commit(project.root(), "a folder that counts though Git ignores it");
+    project.write("other/main.js", "two\n");
+    assert_eq!(planned(&project), ["o", "t"]);
+}
+
 /// A read that names a folder covers every path below it, as the target's key counts them: an
 /// edit to a tracked file there selects the reader, though another lane owns the folder and an
 /// unchanged ignored install lies in it.
@@ -144,4 +172,28 @@ fn a_read_that_matches_a_folder_selects_its_reader_for_an_edit_below_it() {
     assert_eq!(planned(&project), ["s", "t"]);
     std::fs::remove_file(project.root().join("shared/api/schema.json")).unwrap();
     assert_eq!(planned(&project), ["s", "t"], "a deletion below the folder");
+}
+
+/// The record of a pass holds the ignored file by its name, so that file alone tells of an edit.
+/// The tracked one beside it is Git's to tell of.
+#[test]
+fn a_read_of_an_ignored_and_of_a_tracked_file_looks_nothing_up_by_itself() {
+    let project = lanes(
+        Web {
+            boundary: "paths = ['web/**']\n",
+            reads: "['made/table', 'README.md']",
+        },
+        &[("made", &["table"])],
+    );
+    assert_eq!(planned(&project), ["t"], "no pass has counted the file");
+    let run = project
+        .sample
+        .kept_command()
+        .args(["run", "--json", "t"])
+        .output();
+    let (report, exit) = document(&run.expect("the binary runs"));
+    assert_eq!(exit, 0, "{report}");
+    assert!(planned(&project).is_empty(), "nothing changed");
+    project.write("made/table", "two\n");
+    assert_eq!(planned(&project), ["t"]);
 }

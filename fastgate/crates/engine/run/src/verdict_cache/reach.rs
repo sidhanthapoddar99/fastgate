@@ -442,7 +442,7 @@ impl Reader<'_> {
                 && cd == "cd"
             {
                 for folder in &parent.folders {
-                    if let Some(next) = follow::joined(folder, dir)
+                    if let Some(next) = follow::joined(self.files, folder, dir)
                         && !folders.contains(&next)
                     {
                         self.found.data_in(&next, &commands.declared);
@@ -454,7 +454,10 @@ impl Reader<'_> {
             }
             let mut at = folders.clone();
             if let Some(cwd) = cwd {
-                for next in folders.iter().filter_map(|dir| follow::joined(dir, cwd)) {
+                for next in folders
+                    .iter()
+                    .filter_map(|dir| follow::joined(self.files, dir, cwd))
+                {
                     self.found.data_in(&next, &commands.declared);
                     at.push(next);
                 }

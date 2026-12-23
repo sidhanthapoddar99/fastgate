@@ -199,6 +199,18 @@ fn start(unit: &Unit, ctx: &Ctx<'_>, command: &Command) -> Result<Output> {
     process::run(command, ctx.limit, ctx.control).map_err(|f| failed(unit, f))
 }
 
+/// The words of `launcher`, with the switch that keeps its own remarks out of the tool's output,
+/// because every line there is read as the tool's.
+fn launcher_words(launcher: &[String]) -> Vec<String> {
+    let mut words = launcher.to_vec();
+    let program = words.first().map(Path::new).and_then(Path::file_stem);
+    let program = program.and_then(std::ffi::OsStr::to_str);
+    if let Some(quiet) = program.and_then(crate::tools::quiet_switch) {
+        words.insert(1, quiet.to_owned());
+    }
+    words
+}
+
 /// The unit's launcher, its program, from its pinned toolchain when it has one, and `words`.
 pub(super) fn command_line(
     unit: &Unit,
@@ -206,7 +218,7 @@ pub(super) fn command_line(
     program: Option<fastgate_workspace::check::Tool>,
     words: &[String],
 ) -> Vec<String> {
-    let mut argv = unit.launcher.clone();
+    let mut argv = launcher_words(&unit.launcher);
     let pinned = toolchain.map(|toolchain| toolchain.program(program.unwrap_or(unit.tool)));
     argv.push(
         unit.executable
@@ -391,7 +403,7 @@ fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SAID_LIMIT, last_said, runs_tasks, said};
+    use super::{SAID_LIMIT, last_said, launcher_words, runs_tasks, said};
 
     #[test]
     fn only_a_bun_that_runs_package_tasks_takes_the_tool_by_its_file() {
@@ -413,6 +425,19 @@ mod tests {
             &["node"],
         ] {
             assert!(!runs_tasks(&words(launcher)), "{launcher:?}");
+        }
+    }
+
+    #[test]
+    fn uv_keeps_its_own_remarks_out_of_the_tools_output() {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        for (written, called) in [
+            (&["uv", "run"][..], &["uv", "--quiet", "run"][..]),
+            (&["/opt/bin/uv", "run"], &["/opt/bin/uv", "--quiet", "run"]),
+            (&["bun", "run"], &["bun", "run"]),
+            (&[], &[]),
+        ] {
+            assert_eq!(launcher_words(&words(written)), words(called));
         }
     }
 

@@ -28,22 +28,22 @@ impl Shown {
     }
 }
 
-/// The lines in `width` cells, the most important first: a short form in fewer than `TALL` rows.
-pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
+/// The lines in `width` cells, the most important first. The short form has no bars and nothing
+/// under them.
+pub(super) fn lines(cx: &Cx<'_>, width: u16, tall: bool) -> Vec<Shown> {
     let t = cx.theme;
     let head = super::heading(t, "Machine");
     let mut lines = vec![Shown::plain(Line::from(head))];
-    let short = rows < TALL;
     for part in [processor(cx, width), memory(cx, width), writing(cx, width)] {
-        if !short && lines.len() > 1 {
+        if tall && lines.len() > 1 {
             lines.push(Shown::plain(Line::default()));
         }
         let says = Some(part.says);
         let mut of_part = vec![part.head];
-        if let Some(bar) = part.bar.filter(|_| !short) {
+        if let Some(bar) = part.bar.filter(|_| tall) {
             of_part.push(Line::from(bar));
         }
-        if !short {
+        if tall {
             of_part.extend(part.more);
         }
         let shown = of_part.into_iter().map(|line| Shown {
@@ -56,8 +56,11 @@ pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
     lines
 }
 
-/// The rows of the long form.
-pub(super) const TALL: u16 = 10;
+/// The most rows the tall form takes: the heading; the processor and the memory, each with its bar
+/// and the line under it; the disk's writes; and a blank line between two of them.
+pub(super) const TALL: u16 = 1 + 3 + 1 + 3 + 1 + 1;
+/// The rows of the short form: the heading and a line for each number.
+pub(super) const SHORT: u16 = 1 + 3;
 
 /// One number: its name with the value at the right, its bar, the line under the bar, and all of
 /// it in words.

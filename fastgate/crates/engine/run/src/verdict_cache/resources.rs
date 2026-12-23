@@ -3,6 +3,7 @@ mod inputs;
 use super::Run;
 use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::counted::Record;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use inputs::Inputs;
@@ -387,6 +388,7 @@ pub struct DeferredPass {
     failed: super::VerdictKey,
     pass: super::VerdictPass,
     artifacts: Vec<super::InputStamp>,
+    record: Box<Record>,
 }
 
 impl std::fmt::Debug for DeferredPass {
@@ -411,7 +413,7 @@ impl Run<'_> {
         pending: &super::Pending,
         key: &super::VerdictKey,
         pass: super::VerdictPass,
-        artifacts: Vec<super::InputStamp>,
+        (artifacts, record): (Vec<super::InputStamp>, Record),
     ) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
@@ -420,6 +422,7 @@ impl Run<'_> {
             failed: pending.choice.failed.clone(),
             pass,
             artifacts,
+            record: Box::new(record),
         });
     }
 
@@ -438,13 +441,15 @@ impl Run<'_> {
                 && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
                 && self.store.confirm_verdict(&attempt)
             {
-                let _ = self.store.remember_verdict(
-                    &self.loaded.root,
-                    &attempt,
-                    &proof.key,
-                    proof.pass,
-                    proof.artifacts,
-                );
+                let root = &self.loaded.root;
+                let (key, pass, artifacts) = (&proof.key, proof.pass, proof.artifacts);
+                let store = &self.store;
+                let stored = || {
+                    store
+                        .remember_verdict(root, &attempt, key, pass, artifacts)
+                        .ok()
+                };
+                let _ = store.keep_counted((root, &target), &proof.record, stored);
             }
         }
     }

@@ -320,7 +320,10 @@ fn keys_and_each_build(
 ) -> ([Option<Bytes>; 4], EachBuild) {
     let listing = run.moment(asked, false).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
-    let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
+    let before = run
+        .take(&jobs, &listing, true)
+        .remove(0)
+        .expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
     let target = job.target.as_str();
     let keys = run.keys(target, &job.effective, &before).expect("keys");

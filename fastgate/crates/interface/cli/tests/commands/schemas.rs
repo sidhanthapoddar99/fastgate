@@ -186,6 +186,8 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     improve_set: "improve set";
     status: "status";
     last: "last";
+    analyze: "analyze";
+    analyze_run: "analyze run";
     tui: "tui";
     tui_theme: "tui theme";
     why: "why";
@@ -249,6 +251,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         "gate" => crate::analysis::gate::fixture(),
         "merge" => crate::analysis::gate::merge::sample().0,
         "improve set" => insights::tracked_sample().0,
+        "analyze" | "analyze run" => super::analyze::shop_and_its_export(),
         _ => Sample::new(),
     };
     if path == "init" {

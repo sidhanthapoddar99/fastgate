@@ -7,9 +7,10 @@ use crate::fmt;
 use crate::pages::now::live::{self, Left, Starts};
 use crate::pages::now::say;
 use crate::pages::{Detail, Room};
-use crate::say::{fitting, starter, wait};
+use crate::say::{fitting, starter};
 use crate::theme::Role;
 use crate::widgets::{label, told_in};
+use fastgate_status::wait::for_what;
 use fastgate_status::{QueueView, Running, Waiting};
 use ratatui::text::Line;
 use std::cmp::Reverse;
@@ -146,7 +147,7 @@ fn holders_in(
 ) -> Vec<Line<'static>> {
     let two = form == Form::Two;
     let t = cx.theme;
-    let memory = w.kind.as_deref().and_then(wait) == Some("for memory");
+    let memory = w.kind.as_deref().and_then(for_what) == Some("for memory");
     let mut runs: Vec<&Running> = held_by(q, w).collect();
     runs.sort_by_key(|r| Reverse(if memory { r.memory } else { r.threads.into() }));
     let more = runs.len().saturating_sub(most);

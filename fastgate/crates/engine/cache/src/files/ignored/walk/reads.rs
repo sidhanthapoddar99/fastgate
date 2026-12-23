@@ -29,6 +29,12 @@ impl Walk<'_> {
     ) -> Result<Digests, Stop> {
         let mut read_parents = Digests::new();
         let mut roots = BTreeSet::new();
+        for script in &self.wanted.scripts {
+            let path = slashes(script).ok_or_else(|| refused(".", "has an invalid script name"))?;
+            if let Read::Missing(parent) = self.read_path(&path, files, true)? {
+                self.record_parent(&mut read_parents, &parent)?;
+            }
+        }
         for read in &self.wanted.reads {
             let own = self.wanted.project.join(crate::globs::literal(&read.glob));
             let kind = if crate::globs::pattern(&read.glob) {
@@ -111,8 +117,10 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Resolve the exact path first. A regular file already in the checkout
-    /// index has a content stamp. Other files need one under the read name.
+    /// Resolve the exact path first. A regular file that Git lists counts by
+    /// its place in the list. One that only a step or a reads table names, and
+    /// each other file, needs a stamp under the read name. Whether this look
+    /// has the bytes of a listed file says only what else was asked for.
     fn read_path(&mut self, path: &str, files: &Files, literal: bool) -> Result<Read, Stop> {
         self.check_time(path)?;
         let own = Path::new(path);
@@ -156,7 +164,11 @@ impl Walk<'_> {
         if !meta.is_file() {
             return Err(lost());
         }
-        if real != full || files.file(own).is_none_or(|file| file.kind != Kind::File) {
+        let file = match files.file(own) {
+            Some(file) => file.kind == Kind::File,
+            None => files.lists(own),
+        };
+        if real != full || !file || self.wanted.stamped.contains(own) {
             self.chains.insert(path.to_owned(), chain);
         }
         Ok(Read::File)

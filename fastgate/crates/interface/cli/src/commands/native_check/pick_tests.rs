@@ -58,6 +58,7 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
             super::selection::Unlisted {
                 unverified: &[],
                 unseen: &[],
+                settled: &Default::default(),
             },
             &configs,
             &mut None,

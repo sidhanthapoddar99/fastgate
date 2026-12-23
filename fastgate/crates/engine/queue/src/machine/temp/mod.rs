@@ -220,11 +220,14 @@ fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
 
 const QUEUE_PREFIX: &str = "queue-";
 
-/// The name of a queue's folder under the account's RAM folder.
+/// The name of a queue's folder under the account's RAM folder: the first group of its identity,
+/// which is random. Tests put sockets into the folders below, and a socket's path may only have
+/// about a hundred characters, so the whole identity takes too many.
 fn queue_folder(queue: &str) -> io::Result<String> {
     fastgate_base::RunId::new(queue)
         .map_err(|_| io::Error::other("the queue's identity is not a plain name"))?;
-    Ok(format!("{QUEUE_PREFIX}{queue}"))
+    let first = queue.split('-').next().unwrap_or(queue);
+    Ok(format!("{QUEUE_PREFIX}{first}"))
 }
 
 /// The queue's folder `name` in the account's RAM folder `parent`, made when missing, private.
@@ -271,8 +274,22 @@ fn is_tmpfs(fd: &OwnedFd) -> io::Result<bool> {
     Ok(fs::fstatfs(fd)?.f_type == 0x0102_1994)
 }
 
-/// Called before a new run starts, never while the admission lock is held.
-pub(crate) fn sweep(root: &Path) -> io::Result<()> {
+/// Sweeps the folder `root` of the queue whose identity is `queue`, and the one that a fastgate up
+/// to 0.7.0 named with the whole identity. Called before a new run starts, never while the
+/// admission lock is held.
+pub(crate) fn sweep_queue(root: &Path, queue: &str) -> io::Result<()> {
+    sweep(root)?;
+    let earlier = root.with_file_name(format!("{QUEUE_PREFIX}{queue}"));
+    match sweep(&earlier) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => {
+            eprintln!("fastgate: could not sweep {}: {why}", earlier.display());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn sweep(root: &Path) -> io::Result<()> {
     let root = tree::open_dir(root)?;
     check_private(&root)?;
     let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;

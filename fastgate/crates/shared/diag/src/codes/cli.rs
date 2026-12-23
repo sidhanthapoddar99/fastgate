@@ -328,6 +328,19 @@ where the zip goes.",
     next: Some("fastgate export --help"),
 };
 
+pub const RUN_NOT_NAMED: Code = Code {
+    id: "FG1033",
+    exit: ExitClass::Usage,
+    title: "the ID names no one kept run",
+    explain: "A run is named by its ID, which `fastgate tui` shows in the details of a run and \
+`fastgate last --json` holds as `short_id`: all 12 characters, or at least the first 6 when only \
+one run fits. The run's internal ID and the name of its log folder work too. No kept run fits the \
+ID that was given, a run of another project does, or more than one does, and then the notes list \
+them, so give more of its characters. A run is kept for 92 days.\n\n\
+Example: `fastgate analyze run 4f2a9c` when two runs have an ID that starts with 4f2a9c.",
+    next: Some("fastgate last --json"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -358,6 +371,7 @@ pub const ALL: &[&Code] = &[
     &UPDATE_RUN_ACTIVE,
     &UPDATE_NOT_PLACED,
     &EXPORT_FAILED,
+    &RUN_NOT_NAMED,
     &PANIC,
     &INTERNAL,
 ];

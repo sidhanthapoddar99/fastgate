@@ -256,48 +256,56 @@ fn mypy_completion_counts_distinct_roots_and_parsed_imports() {
 }
 
 #[test]
-fn ruff_progress_requires_a_timestamps_shape_and_a_complete_message_shape() {
-    let files = "[2026-11-29][16:20:00][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-11-29][16:20:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
-    let known = "[2026-11-29][16:20:00][ruff::resolve][DEBUG] Using configuration file (via cwd) at: /p/ruff.toml";
-    assert!(
-        read(
-            Tool::Ruff,
-            &out(0, "[]", &format!("{known}\n{files}")),
-            place()
-        )
-        .is_ok()
-    );
-    for note in [
-        known.replace("2026-11-29", "2026-1x-29"),
-        known.replace("(via cwd) at: /p/ruff.toml", "arbitrary text"),
-        known.replace(" (via cwd) at: /p/ruff.toml", ""),
+fn ruff_must_name_each_file_it_checks_and_the_same_count() {
+    let file = "[2026-12-23][15:46:28][ruff::diagnostics][DEBUG] Checking: a.py\n";
+    let summary = "[2026-12-23][15:46:28][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
+    let check = |stderr: &str| read(Tool::Ruff, &out(0, "[]", stderr), place());
+    let report = check(&format!("{file}{summary}")).expect("a file and its count");
+    assert_eq!(report.sources.len(), 1);
+    for stderr in [
+        file.to_owned(),
+        summary.to_owned(),
+        format!("{file}{file}{summary}"),
+        format!("{file}{summary}{file}"),
+        // Other words for a file, or for the count, are no proof.
+        format!("{}{summary}", file.replace("Checking: ", "Linting: ")),
+        format!(
+            "{file}{}",
+            summary.replace("Checked 1 files", "Linted 1 files")
+        ),
+        format!("{file}{}", summary.replace("1ms", "soon")),
+        format!("{}{summary}", file.replace("2026-12-23", "2026-1x-23")),
     ] {
-        assert!(
-            read(
-                Tool::Ruff,
-                &out(0, "[]", &format!("{note}\n{files}")),
-                place()
-            )
-            .is_err()
-        );
+        assert!(check(&stderr).is_err(), "{stderr}");
     }
 }
 
-/// The notes that Ruff 0.17.3 writes for its import rules and for a Python version per file.
+/// Each release of Ruff words its debug notes as it likes, and a project's settings decide which it
+/// writes. So a note of any module says nothing about which files were checked.
 #[test]
-fn what_ruffs_rules_note_is_no_evidence_and_no_fault() {
-    let files = "[2026-12-22][07:51:57][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-12-22][07:51:57][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
-    let sorted = "[2026-12-22][07:51:57][ruff_linter::rules::isort::categorize][DEBUG] Categorized 'logging' as Known(StandardLibrary) (KnownStandardLibrary)\n";
-    let version = "[2026-12-22][07:51:57][ruff_linter::settings::types][DEBUG] Setting Python version for \"/p/a.py\" due to absolute match on \"(?-u)^/p/.*\\\\.py$\": PythonVersion { major: 3, minor: 11 }\n";
+fn what_else_ruff_notes_is_no_evidence_and_no_fault() {
+    let files = "[2026-12-23][15:46:28][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-12-23][15:46:28][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
     let check = |notes: &str| {
-        let output = out(0, "[]", &format!("{notes}{files}"));
-        read(Tool::Ruff, &output, place())
+        read(
+            Tool::Ruff,
+            &out(0, "[]", &format!("{notes}{files}")),
+            place(),
+        )
     };
-    let report = check(&format!("{version}{sorted}")).expect("notes of the rules");
-    assert_eq!(report.sources.len(), 1);
-    // A warning of the same module is no note, and an unknown module can say anything.
-    assert!(check(&sorted.replace("[DEBUG]", "[WARN]")).is_err());
-    assert!(check(&sorted.replace("ruff_linter::rules", "ruff_new")).is_err());
+    for note in [
+        "[ruff::resolve][DEBUG] Derived `target-version` from found `requires-python`: PythonVersion { major: 3, minor: 12 }",
+        "[ruff::resolve][DEBUG] Derived `target-version` from found `requires-python`: Py312",
+        "[ruff_linter::rules::isort::categorize][DEBUG] Categorized 'logging' as Known(StandardLibrary) (KnownStandardLibrary)",
+        "[ruff::commands::check][DEBUG] Identified files to lint in: 5.920858ms",
+        "[ignore::gitignore][DEBUG] opened gitignore file: /p/.gitignore",
+        "[ruff_new][DEBUG] a note of a later release",
+    ] {
+        let note = format!("[2026-12-23][15:46:28]{note}\n");
+        let report = check(&note).unwrap_or_else(|error| panic!("{note}: {error}"));
+        assert_eq!(report.sources.len(), 1);
+        assert!(check(&note.replace("[DEBUG]", "[WARN]")).is_err(), "{note}");
+    }
+    assert!(check("warning: a line without a stamp\n").is_err());
 }
 
 #[test]

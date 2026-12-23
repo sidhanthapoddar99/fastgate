@@ -24,15 +24,15 @@ The built-in runners need no reporter. When you run Vitest as a `command` with `
 | FG6011 | 1 | the case passed, but over its limit | make the case faster, or split it. Or set `budget` on the target |
 | FG6023 | 3 | the case ran over its limit while the machine was too full | run it again when the machine is quieter. It is neither a pass nor a failure |
 
-`02_config.md` § Time limits has the defaults. `fastgate times` lists the slowest cases with their newest time, the one before it, the median and the 95th percentile. `fastgate times <target> --slowest 5` narrows it.
+`02_config.md` § Time limits has the defaults. `fastgate times` lists the slowest cases with their newest time, the one before it, the median and the 95th percentile. `fastgate times <target> --slowest 5` narrows it. When you do not know yet which target or run takes the time, start with `fastgate analyze` (`19_analyze.md`).
 
-A preparation step has its own `timeout`. From 0.4.2, FG6025 names the exceeded limit and the step log. Check that log before changing any test budget. A step that timed out does not get the shared preparation retry.
+A preparation step has its own `timeout`. FG6025 names the exceeded limit and the step log. Check that log before changing any test budget. A step that timed out does not get the shared preparation retry.
 
 ## Suggestions for a faster suite
 
 `fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6918, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
 
-- From 0.4.5, FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
+- FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
 - `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.

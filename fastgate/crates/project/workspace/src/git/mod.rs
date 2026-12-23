@@ -71,6 +71,8 @@ pub struct Changed {
     pub outside: Vec<String>,
     /// A changed tracked symlink, relative to the Git top level, when there is one.
     pub tracked_link: Option<String>,
+    /// The links that Git tracks, relative to the Git top level.
+    pub links: Vec<String>,
     /// An index entry whose flag can hide an edit from this list, when there is one.
     pub hidden: Option<Hidden>,
     /// Untracked paths left out because the project ignores them when untracked.
@@ -340,6 +342,7 @@ impl Repo {
                 paths: inside.into_iter().collect(),
                 outside: outside.into_iter().collect(),
                 tracked_link,
+                links: diff::tracked_links(&tracked_records)?,
                 hidden,
                 skipped_untracked,
                 untracked: loose,

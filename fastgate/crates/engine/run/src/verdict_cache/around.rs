@@ -8,7 +8,12 @@ use fastgate_workspace::{
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
     select::Pattern,
 };
-use std::{collections::BTreeMap, ffi::OsString, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Programs a command is likely to start without naming them. A system upgrade can replace one in
 /// its place, and then no other part of a command's key changes.
@@ -43,6 +48,12 @@ pub(super) fn steps<'a>(
         }
     }
     steps
+}
+
+/// Whether a step that runs before `run` does not say what it reads.
+pub(crate) fn unsaid(config: &Config, above: &[String], run: &Run) -> bool {
+    let steps = steps(config, above, run);
+    steps.iter().any(|(_, step)| step.inputs.is_empty())
 }
 
 /// What each step inherits, by step name: the value of each name that the target's own `env` sets
@@ -106,6 +117,8 @@ pub(super) struct Beside {
     pub programs: &'static [&'static str],
     pub reads: Vec<Pattern>,
     pub made: Vec<Pattern>,
+    /// The files that its commands name and Git does not list, from the checkout's top.
+    pub scripts: Vec<PathBuf>,
 }
 
 impl Beside {
@@ -144,20 +157,6 @@ impl Beside {
         Ok(beside)
     }
 
-    /// Adds what the steps of each target that the unit `name` follows read, because an edit there
-    /// selects the unit too.
-    pub(super) fn follow(&mut self, loaded: &Loaded, name: &str) {
-        let config = &loaded.config;
-        let followed = loaded.compiled.leads().followed.get(name);
-        let parts = followed.into_iter().flatten();
-        let parts = parts.flat_map(|followed| config.execution_names(followed));
-        let runs = parts.filter_map(|part| config.runs.get(part));
-        let steps = runs.flat_map(|run| &run.needs);
-        let steps = steps.filter_map(|step| config.steps.get(step));
-        let inputs = steps.flat_map(|step| &step.inputs);
-        self.reads.extend(inputs.map(placed));
-    }
-
     /// Adds the programs of each step that starts in the target's environment, the steps not
     /// `apart`, to the target's own.
     pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
@@ -168,24 +167,28 @@ impl Beside {
         }
     }
 
-    /// Adds the `scripts` that the target's own words name and Git does not list, relative to the
-    /// checkout's `top`. One that a step makes stays out, because what the step reads stands for
-    /// it, and so do all of them behind a step that does not say what it writes.
-    pub(super) fn count_scripts<'s>(
+    /// Counts each file that a command names and Git does not list: `unlisted` has the place of the
+    /// command, first the `steps` and then the target's own, and the file's path from the
+    /// checkout's `top`. One that an earlier step makes stays out, because what the step reads
+    /// stands for it, and so do all of them behind a step that does not say what it writes.
+    pub(super) fn count_scripts(
         &mut self,
         (top, root): (&Path, &Path),
         steps: &[(&str, &Step)],
-        scripts: impl Iterator<Item = &'s Path>,
+        unlisted: &BTreeSet<(usize, PathBuf)>,
     ) -> Result<(), Unkeyable> {
-        if steps.iter().any(|(_, step)| step.outputs.is_empty()) {
-            return Ok(());
-        }
-        for script in scripts {
-            let script = top.join(script);
-            let own = script.strip_prefix(root).ok();
-            if let Some(own) = own.and_then(fastgate_base::path::slashes) {
-                let read = fastgate_cache::declared::read_of(root, &self.made, &own)?;
-                self.reads.extend(read);
+        for (at, script) in unlisted {
+            let before = steps.get(..*at).unwrap_or(steps);
+            if before.iter().any(|(_, step)| step.outputs.is_empty()) {
+                continue;
+            }
+            let written = before.iter().flat_map(|(_, step)| &step.outputs);
+            let written = match *at < steps.len() {
+                true => &written.map(placed).collect(),
+                false => &self.made,
+            };
+            if !fastgate_cache::declared::makes(root, written, &top.join(script))? {
+                self.scripts.push(script.clone());
             }
         }
         Ok(())

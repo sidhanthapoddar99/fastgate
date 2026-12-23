@@ -1,3 +1,4 @@
+pub(crate) mod analyze;
 mod boundaries;
 mod cache;
 mod cargo_graph;

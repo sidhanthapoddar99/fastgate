@@ -34,11 +34,6 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     Ok(built(model, outcome, reasons, traces, reached))
 }
 
-/// A selection to project onto check rungs. Check-only projects need no default test runner.
-pub fn select_checks(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagnostic>> {
-    select(compiled, changes)
-}
-
 /// The plan when Git's list of changes cannot narrow the run, for `reason`, such as a tracked
 /// symlink that can redirect any input: every automatic target on the requested rung, also one
 /// that only changes select.

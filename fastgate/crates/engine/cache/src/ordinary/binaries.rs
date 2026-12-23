@@ -70,7 +70,7 @@ impl Results {
         root: &Path,
         target: &str,
     ) -> Option<BTreeMap<PathBuf, BinaryStamp>> {
-        read(&self.binaries_path(root, target))
+        read(&self.binaries_path(root, target)).hint()
     }
 
     /// Keeps `built` as the last passing build of each of those executables. Executables at other

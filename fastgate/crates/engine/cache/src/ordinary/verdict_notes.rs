@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod changes_tests;
 pub mod compiled;
+pub mod counted;
 pub mod ignored;
-pub mod learned;
 mod preparation;
 
 pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct VerdictNote {
     pub state: VerdictState,
     pub why: String,
@@ -108,15 +108,16 @@ pub struct VerdictDiff {
     pub ignored_pass: Option<ignored::Baseline>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerdictState {
+    #[default]
     Fresh,
     Reused,
     Sampled,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Retained {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ignored_pass: Option<ignored::Baseline>,
@@ -180,13 +181,15 @@ impl Results {
 
     /// Read several targets from one already opened project, as a configuration check does.
     pub fn verdict_note(&self, root: &Path, target: &str) -> Option<VerdictNote> {
-        let note = read::<Retained>(&self.note_path(root, target))?;
+        let note = read::<Retained>(&self.note_path(root, target)).hint()?;
         Some(note.note)
     }
 
     /// Key parts seen in this checkout. These can narrow a lookup, never prove a pass on their own.
     pub fn previous_parts(&self, root: &Path, target: &str) -> Option<BTreeMap<String, String>> {
-        read::<Retained>(&self.note_path(root, target))?.parts
+        read::<Retained>(&self.note_path(root, target))
+            .hint()?
+            .parts
     }
 
     /// What changed since the last decision on `target` in this checkout. `None` when no decision is
@@ -198,7 +201,7 @@ impl Results {
         target: &str,
         keys: &[&VerdictKey],
     ) -> Option<VerdictDiff> {
-        let retained = read::<Retained>(&self.note_path(root, target))?;
+        let retained = read::<Retained>(&self.note_path(root, target)).hint()?;
         Some(retained.changes(keys))
     }
 
@@ -219,7 +222,9 @@ impl Results {
         let mut notes: Vec<_> = roots.enumerate().filter_map(written).collect();
         notes.sort_unstable();
         notes.into_iter().rev().find_map(|(_, place, path)| {
-            let retained = read::<Retained>(&path).filter(|note| note.parts.is_some())?;
+            let retained = read::<Retained>(&path)
+                .hint()
+                .filter(|note| note.parts.is_some())?;
             Some((place, retained.changes(keys)))
         })
     }
@@ -236,14 +241,10 @@ impl Results {
             Some(key) => (Some(key.parts), Some(key.environment)),
             None => (None, None),
         };
-        // A decision with no key skipped lookup altogether. Preserve its last pass.
-        let ignored_pass = if parts.is_none() {
-            read::<Retained>(&path).and_then(|old| old.ignored_pass)
-        } else {
-            note.ignored_pass.clone()
-        };
+        // Another run can have stored a pass since this decision, so the name in the file stays.
+        let _turn = self.turn(root).map_err(super::unavailable)?;
         let data = serde_json::to_vec(&Retained {
-            ignored_pass,
+            ignored_pass: self.named(root, target),
             note,
             parts,
             environment,

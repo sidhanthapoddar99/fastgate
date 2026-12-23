@@ -38,7 +38,8 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
         until,
     );
     let files = files.expect("a look");
-    let env = [("TOOLS".to_owned(), "tools".to_owned())].into();
+    let top = files.root().to_str().expect("a plain path").to_owned();
+    let env = [("TOOLS".into(), "tools".into()), ("TOP".into(), top)].into();
     let argv = argv.iter().map(|&word| word.to_owned()).collect();
     let allowed = Allowed {
         containers: images,

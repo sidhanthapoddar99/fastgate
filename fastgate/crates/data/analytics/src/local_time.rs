@@ -3,7 +3,7 @@
 //! nothing and lives in memory.
 
 use fastgate_diag::{Diagnostic, codes};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const MINUTE_MS: i64 = 60 * 1000;
@@ -35,6 +35,21 @@ pub fn stamp(ms: i64) -> fastgate_diag::Result<String> {
         [ms.div_euclid(1000)],
         |row| row.get(0),
     )
+    .map_err(|e| failed(&e).into())
+}
+
+/// The start of the local day that `date` names as `2026-12-19`, and the start of the next one,
+/// which a change of the clock can bring 23 or 25 hours later. `None`: no day is named so.
+pub fn day(date: &str) -> fastgate_diag::Result<Option<(i64, i64)>> {
+    let conn = Connection::open_in_memory().map_err(|e| failed(&e))?;
+    // SQLite reads the 31st of a short month as a day of the next one, and other forms too.
+    conn.query_row(
+        "SELECT unixepoch(?1, 'utc') * 1000, unixepoch(?1, '+1 day', 'utc') * 1000
+         WHERE date(?1, '+0 days') = ?1",
+        [date],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
     .map_err(|e| failed(&e).into())
 }
 
@@ -143,6 +158,18 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(days.0, days.1);
+        }
+    }
+
+    #[test]
+    fn a_day_starts_at_midnight_and_ends_where_the_next_one_starts() {
+        let (start, end) = day("2026-12-19").expect("asked").expect("a day");
+        let read = |ms| super::stamp(ms).expect("asked");
+        assert_eq!(read(start), "20261219-000000");
+        assert_eq!(read(end), "20261220-000000");
+        assert_eq!(read(end - 1000), "20261219-235959");
+        for none in ["2026-02-31", "2026-13-01", "20261219", "now", "", "12:00"] {
+            assert_eq!(day(none).expect("asked"), None, "{none}");
         }
     }
 

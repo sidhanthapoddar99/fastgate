@@ -143,7 +143,8 @@ impl Run<'_> {
     /// Those of `asked` whose pass no longer matches, because their files changed since the time
     /// `since`, when the run was answered. Each comes with its environment and the steps above it.
     /// Their passes are deleted, so the next run starts them: one that answered again and moved
-    /// again would never let a run end.
+    /// again would never let a run end. What the run was told of the ignored files after its steps
+    /// still holds, because nothing written since can change what a step did.
     pub fn moved(
         mut self,
         asked: Vec<Asked>,
@@ -154,7 +155,9 @@ impl Run<'_> {
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
-        let gone = names.into_iter().filter(|name| !still.contains_key(name));
+        let mut gone = names;
+        gone.retain(|name| !still.contains_key(name));
+        let gone = gone.into_iter();
         let told = gone.map(|name| {
             let inputs = self
                 .pending
@@ -215,7 +218,7 @@ impl Run<'_> {
             return BTreeSet::new();
         };
         let jobs = self.prepare_jobs(jobs);
-        let taken = self.take(&jobs, &listing);
+        let taken = self.take(&jobs, &listing, true);
         let mut known = BTreeSet::new();
         for (job, before) in jobs.into_iter().zip(taken) {
             let Ok(before) = before else { continue };
@@ -254,16 +257,15 @@ impl Run<'_> {
     }
 
     /// What `look` gives of `asked`, each with the steps above it for that look alone.
-    fn of_parts(
+    pub(super) fn of_parts(
         &mut self,
         asked: Vec<Asked>,
         look: impl FnOnce(&mut Self, &[(String, BTreeMap<String, String>)]) -> BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
+        let above = self.above.clone();
         let jobs = self.placed(asked);
         let snapshots = look(self, &jobs);
-        for (name, _) in jobs {
-            self.above.remove(&name);
-        }
+        self.above = above;
         snapshots
     }
 
@@ -343,6 +345,7 @@ mod tests {
             pass: ReusedPass {
                 origin: "run-1".into(),
                 passed: 3,
+                after_steps: None,
             },
             skipped: 1,
             note: VerdictNote {

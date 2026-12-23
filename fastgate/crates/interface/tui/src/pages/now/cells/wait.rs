@@ -5,8 +5,9 @@ use crate::cx::{Cx, Width};
 use crate::fmt;
 use crate::pages::now::live::{self, Starts};
 use crate::pages::now::say;
-use crate::say::{fitting, wait};
+use crate::say::fitting;
 use crate::theme::{Role, Theme};
+use fastgate_status::wait::for_what;
 use fastgate_status::{QueueView, Waiting};
 use ratatui::text::Line;
 
@@ -49,7 +50,7 @@ pub(in crate::pages::now) fn cells(cx: &Cx<'_>, w: &Waiting, widths: &[u16]) -> 
 
 /// `waited 48s for memory`, or the queue's own words for what this view has no words for.
 fn waits_for(cx: &Cx<'_>, q: &QueueView, w: &Waiting, waited: &str, room: usize) -> String {
-    match w.kind.as_deref().and_then(wait) {
+    match w.kind.as_deref().and_then(for_what) {
         Some(what) => {
             let text = format!("{waited} {what}");
             fitting(&[format!("waited {text}"), text], room)
@@ -68,7 +69,12 @@ fn why(cx: &Cx<'_>, q: &QueueView, w: &Waiting) -> String {
 fn short_why(cx: &Cx<'_>, q: &QueueView, w: &Waiting, room: usize) -> String {
     let whole = why(cx, q, w);
     let first = whole.split(" and ").next().unwrap_or(&whole).to_owned();
-    let what = w.kind.as_deref().and_then(wait).unwrap_or("").to_owned();
+    let what = w
+        .kind
+        .as_deref()
+        .and_then(for_what)
+        .unwrap_or("")
+        .to_owned();
     fitting(&[whole, first, what], room)
 }
 

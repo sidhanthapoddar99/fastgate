@@ -82,7 +82,8 @@ fn select<'a>(
     checkout: &Checkout,
 ) -> Result<Selected<'a>, Failure> {
     runview::keep_cargo_answers(loaded, || Ok(checkout.repo()?.common_dir()?));
-    let mut picked = runview::pick(loaded, checkout, args)?;
+    let sight = WorkerPlan::sight(ctx.run_worker.as_ref());
+    let mut picked = runview::pick(loaded, checkout, args, sight)?;
     picked.require_available_resources(loaded)?;
     let tracked = picked.tracked.take();
     let filter = filter_of(args);
@@ -153,7 +154,7 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
         let filter = selected.filter.as_ref();
         live.origin(runview::costs::Origin {
             home: begun.home.clone(),
-            project: Some(begun.project.clone()),
+            project: begun.project.clone(),
             root: loaded.root.clone(),
             commit: begun.commit.clone(),
             filter: filter

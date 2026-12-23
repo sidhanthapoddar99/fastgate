@@ -1,0 +1,206 @@
+//! Sums that know what they lack, and the three numbers that every answer gives: the processor
+//! time the targets used, the time from command to verdict, and how much of the granted threads
+//! was used.
+
+use fastgate_analytics::commands::{Command, Phases, TargetCost};
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
+use std::time::Duration;
+
+/// Fewer values than this say nothing about what is usual.
+pub const ENOUGH: usize = 3;
+
+/// A sum of times, and how many of its parts nobody measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Time {
+    known: Duration,
+    parts: u64,
+    unknown: u64,
+}
+
+impl Time {
+    pub fn add(&mut self, part: Option<Duration>) {
+        match part {
+            Some(part) => {
+                self.known = self.known.saturating_add(part);
+                self.parts += 1;
+            }
+            None => self.unknown += 1,
+        }
+    }
+
+    pub fn of(parts: impl IntoIterator<Item = Option<Duration>>) -> Self {
+        let mut sum = Self::default();
+        parts.into_iter().for_each(|part| sum.add(part));
+        sum
+    }
+
+    /// What the known parts add up to. `None` when there are parts and not one is known.
+    pub fn total(&self) -> Option<Duration> {
+        (self.parts > 0 || self.unknown == 0).then_some(self.known)
+    }
+
+    /// The sum when it lacks nothing.
+    pub fn whole(&self) -> Option<Duration> {
+        (self.unknown == 0).then_some(self.known)
+    }
+
+    /// How many parts are unknown.
+    pub fn unknown(&self) -> u64 {
+        self.unknown
+    }
+}
+
+/// `{"ms": 1200, "unknown": 0}`, with null for the time when no part of it is known.
+impl Serialize for Time {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut object = serializer.serialize_struct("Time", 2)?;
+        object.serialize_field("ms", &self.total().map(millis))?;
+        object.serialize_field("unknown", &self.unknown)?;
+        object.end()
+    }
+}
+
+pub(crate) fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The three numbers of some runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Cost {
+    /// The processor time of their targets.
+    pub core: Time,
+    /// From each command to its verdict. Runs side by side each count.
+    pub wall: Time,
+    /// The threads each run was granted, for as long as it held them.
+    pub held: Time,
+    /// How much of the held threads the targets used, of the runs that know both numbers.
+    pub utilisation: Option<f64>,
+}
+
+impl Cost {
+    pub fn of<'a>(runs: impl IntoIterator<Item = &'a Command>) -> Self {
+        let mut cost = Self::default();
+        let (mut used, mut of) = (Duration::ZERO, Duration::ZERO);
+        for run in runs {
+            let (core, held) = (core_of(run), held(run));
+            cost.wall.add(Some(run.whole));
+            cost.held.add(held);
+            run.targets.iter().for_each(|t| cost.core.add(core_time(t)));
+            if let Some((core, held)) = core.whole().zip(held) {
+                used = used.saturating_add(core);
+                of = of.saturating_add(held);
+            }
+        }
+        cost.utilisation = share(used, of);
+        cost
+    }
+}
+
+/// `part` of `whole`. `None` for a part of nothing.
+pub fn share(part: Duration, whole: Duration) -> Option<f64> {
+    (!whole.is_zero()).then(|| part.as_secs_f64() / whole.as_secs_f64())
+}
+
+/// The processor time a target used. One that never started used none.
+pub(crate) fn core_time(target: &TargetCost) -> Option<Duration> {
+    match &target.cpu {
+        Ok(busy) => Some(busy.cpu),
+        Err(_) => target.wall.is_zero().then_some(Duration::ZERO),
+    }
+}
+
+pub(crate) fn core_of(run: &Command) -> Time {
+    Time::of(run.targets.iter().map(core_time))
+}
+
+/// How long the run was past its wait in line. `None` when it did not say where its time went.
+pub(crate) fn past_wait(run: &Command) -> Option<Duration> {
+    let parts = run.parts.as_ref().ok()?;
+    Some(run.whole.saturating_sub(parts.waited))
+}
+
+/// The granted threads times the time the run held them. A run that ran no target asked for none.
+fn held(run: &Command) -> Option<Duration> {
+    match run.grant_threads {
+        Some(threads) => past_wait(run).map(|time| time.saturating_mul(threads)),
+        None => run.targets.is_empty().then_some(Duration::ZERO),
+    }
+}
+
+/// One part of the time from command to verdict.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Stage {
+    /// `waited`, `ready`, `built`, `tested` or `finished`, as the store names them, or `unknown`
+    /// for the whole time of the runs that did not say.
+    pub stage: &'static str,
+    pub time: Time,
+    /// Of the whole time.
+    pub share: Option<f64>,
+}
+
+/// Where the whole time of these runs went, in the order it went there. The parts add up to it.
+pub fn stages<'a>(runs: impl IntoIterator<Item = &'a Command>) -> Vec<Stage> {
+    let names = ["waited", "ready", "built", "tested", "finished", "unknown"];
+    let mut times = [Time::default(); 6];
+    let mut whole = Duration::ZERO;
+    for run in runs {
+        whole = whole.saturating_add(run.whole);
+        let told = match &run.parts {
+            Ok(p) => [p.waited, p.ready, p.built, p.tested, p.finished].map(Some),
+            Err(_) => {
+                times[5].add(Some(run.whole));
+                [None; 5]
+            }
+        };
+        let stages = times.iter_mut().zip(told);
+        stages.for_each(|(time, part)| time.add(part));
+    }
+    let told = |(stage, time): (&'static str, Time)| Stage {
+        stage,
+        share: time.total().and_then(|time| share(time, whole)),
+        time,
+    };
+    let known = |(stage, time): &(&str, Time)| *stage != "unknown" || time.parts > 0;
+    names
+        .into_iter()
+        .zip(times)
+        .filter(known)
+        .map(told)
+        .collect()
+}
+
+/// The middle value by nearest rank. `None` below [`ENOUGH`] values.
+pub fn middle(mut values: Vec<Duration>) -> Option<Duration> {
+    if values.len() < ENOUGH {
+        return None;
+    }
+    values.sort_unstable();
+    Some(values[(values.len() - 1) / 2])
+}
+
+/// How long a target waited for a build that served several targets of its run: each of them waits
+/// for it, and only the first one says how long it took. `None`: not known.
+pub(crate) fn build_wait(target: &TargetCost) -> Option<Duration> {
+    let Ok(phases) = &target.phases else {
+        return target.wall.is_zero().then_some(Duration::ZERO);
+    };
+    let shared = phases.build.is_none() && phases.test.is_some() && phases.lock_wait.is_some();
+    match target.span {
+        Some((start, end)) if shared => Some(target.wall.saturating_sub(end.saturating_sub(start))),
+        None if shared => None,
+        _ => Some(Duration::ZERO),
+    }
+}
+
+/// The time a target spent in one of its phases: zero for a phase it did not have, or that it never
+/// came to. `None`: not known.
+pub(crate) fn phase(
+    target: &TargetCost,
+    phase: impl Fn(&Phases) -> Option<Duration>,
+) -> Option<Duration> {
+    match &target.phases {
+        Ok(phases) => Some(phase(phases).unwrap_or_default()),
+        Err(_) => target.wall.is_zero().then_some(Duration::ZERO),
+    }
+}

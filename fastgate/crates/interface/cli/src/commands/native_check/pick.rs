@@ -2,6 +2,7 @@
 
 use super::{Kind, coverage};
 use crate::frame::spec::{self, Failure};
+use crate::selection::unseen::{Seen, Sight};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::check::Tool;
@@ -77,45 +78,35 @@ impl UnitPick {
 
 pub(in crate::commands) fn pick(
     kind: Kind,
-    loaded: &Loaded,
-    repo: &Repo,
+    place: (&Loaded, &Repo, Sight<'_>),
     changed: &Changed,
     inventory: &Inventory,
     target: Option<&str>,
-) -> Result<Pick, Failure> {
-    let [pick] = picks([kind], loaded, repo, changed, inventory, target, false)?;
-    Ok(pick)
+) -> Result<(Pick, Option<Seen>), Failure> {
+    let ([pick], seen) = picks([kind], place, changed, inventory, target, false)?;
+    Ok((pick, seen))
 }
 
 /// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
 /// a unit on another rung of the gate lends, is picked with no unit.
 pub(in crate::commands) fn gate_pick(
     kind: Kind,
-    loaded: &Loaded,
-    repo: &Repo,
+    place: (&Loaded, &Repo, Sight<'_>),
     changed: &Changed,
     inventory: &Inventory,
 ) -> Result<Pick, Failure> {
-    let [pick] = picks([kind], loaded, repo, changed, inventory, None, true)?;
+    let ([pick], _) = picks([kind], place, changed, inventory, None, true)?;
     Ok(pick)
 }
 
 /// Form the native rungs from the gate's one Git inventory.
 pub(in crate::commands) fn pair(
-    loaded: &Loaded,
-    repo: &Repo,
+    place: (&Loaded, &Repo, Sight<'_>),
     changed: &Changed,
     inventory: &Inventory,
 ) -> Result<[Pick; 2], Failure> {
-    picks(
-        [Kind::Lint, Kind::Typecheck],
-        loaded,
-        repo,
-        changed,
-        inventory,
-        None,
-        true,
-    )
+    let kinds = [Kind::Lint, Kind::Typecheck];
+    Ok(picks(kinds, place, changed, inventory, None, true)?.0)
 }
 
 /// Each native unit, of any rung, whose own config files `changed` reached, with those files: what
@@ -136,13 +127,12 @@ pub(in crate::commands) fn changed_configs_of(
 
 fn picks<const N: usize>(
     kinds: [Kind; N],
-    loaded: &Loaded,
-    repo: &Repo,
+    (loaded, repo, sight): (&Loaded, &Repo, Sight<'_>),
     changed: &Changed,
     inventory: &Inventory,
     target: Option<&str>,
     borrow: bool,
-) -> Result<[Pick; N], Failure> {
+) -> Result<([Pick; N], Option<Seen>), Failure> {
     let has_paths = !changed.paths.is_empty() || !changed.outside.is_empty();
     let mut files = if has_paths {
         inventory.present(repo)?
@@ -155,7 +145,7 @@ fn picks<const N: usize>(
         outside: changed.outside.clone(),
         untracked: changed.untracked.clone(),
     };
-    let candidates = crate::selection::unseen::Candidates::new(repo);
+    let candidates = crate::selection::unseen::Candidates::new(repo, &changed.links);
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,
         Some(&inventory.tracked),
@@ -163,15 +153,14 @@ fn picks<const N: usize>(
         &candidates,
         None,
     );
-    let unseen = if target.is_none() {
-        let save = crate::selection::unseen::Settle::Save;
-        crate::selection::unseen::unseen(loaded, &candidates, &changes, save)
-    } else {
-        Vec::new()
-    };
+    let look = || crate::selection::unseen::unseen(loaded, &candidates, &changes, sight);
+    let seen = target.is_none().then(look);
+    let none = Seen::default();
+    let found = seen.as_ref().unwrap_or(&none);
     let unlisted = selection::Unlisted {
         unverified: &unverified,
-        unseen: &unseen,
+        unseen: &found.reasons(),
+        settled: &found.settled,
     };
     let mut widen = None;
     let unsure = changed.unsure();
@@ -220,7 +209,7 @@ fn picks<const N: usize>(
         files = inventory.present(repo)?;
     }
     let mut picked = picked.into_iter();
-    Ok(std::array::from_fn(|_| {
+    let picks = std::array::from_fn(|_| {
         let (kind, configs, selected) = picked.next().expect("one pick per requested rung");
         let Selected { units, commands } = selected;
         let include_files = has_paths
@@ -252,7 +241,8 @@ fn picks<const N: usize>(
             whole: false,
         }
         .project_inventory(loaded)
-    }))
+    });
+    Ok((picks, seen))
 }
 
 /// Every automatic unit of the rung, each on its whole scope. [`require_automatic`] says first

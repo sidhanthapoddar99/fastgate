@@ -2,13 +2,14 @@
 //! readings, all in one transaction, so two commands that end together never lose a total.
 
 use super::cause::cause_key;
-use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk};
+use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk, short_id};
 use crate::Store;
-use crate::store::SUMMARIES_SCHEMA;
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::types::ToSql;
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter};
 use std::time::Duration;
 
 /// Everything one command leaves in the store.
@@ -31,13 +32,13 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             return Err(crate::timings::no_start_time(id));
         }
     }
-    let sums = store.knows(SUMMARIES_SCHEMA);
+    let known = store.known();
     store.batch(|tx| {
         for (run, targets, cases) in ended.runs {
             insert_rows(tx, run, targets, cases, KEEP_RUNS)?;
         }
         if let Some(command) = ended.command {
-            insert_command(tx, command, sums)?;
+            insert_command(tx, command, known)?;
         }
         for reading in ended.disks {
             disk::add(tx, reading)?;
@@ -51,37 +52,46 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
     Ok(())
 }
 
-/// The project the newest command in `worktree` belonged to, for one that failed before it could
-/// read its own.
-pub fn project_of(store: &mut Store, worktree: &str) -> fastgate_diag::Result<Option<String>> {
-    store.batch(|tx| {
-        tx.query_row(
-            "SELECT project FROM command_run WHERE worktree = ?1 ORDER BY started_ms DESC LIMIT 1",
-            [worktree],
-            |row| row.get(0),
-        )
-        .optional()
-    })
-}
-
-/// Keeps `c`, and adds it with every other queued command to the summaries when `sums`.
+/// Keeps `c` in a store whose last step is `known` and adds it with every other queued command to
+/// the summaries.
 pub(crate) fn insert_command(
     tx: &Transaction<'_>,
     c: &Command,
-    sums: bool,
+    known: u32,
 ) -> rusqlite::Result<()> {
+    insert_row(tx, c, known)?;
+    if known >= SHORT_ID_SCHEMA {
+        short_id::fill(tx, short_id::AT_ONCE)?;
+    }
+    let ended_ms = c
+        .started_ms
+        .saturating_add(i64::try_from(c.whole.as_millis()).unwrap_or(i64::MAX));
+    let day = disk::day_of(tx, ended_ms)?;
+    for t in &c.targets {
+        insert_target(tx, &c.id, t)?;
+        // One that never started cost nothing, and is no run to count.
+        if !t.wall.is_zero() {
+            add_target(tx, &day, c, t)?;
+        }
+    }
+    insert_reused(tx, &day, c)?;
+    insert_failures(tx, c, ended_ms)?;
+    if known >= SUMMARIES_SCHEMA {
+        super::sums::add_queued(tx)?;
+    }
+    prune(tx, &day)
+}
+
+fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
     let (starter, agent, session) = c.started_by.parts();
-    tx.prepare_cached(
-        "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id, fastgate,
-           exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           filter, wait_reason, args, wait_kind, edited, grant_bytes, saved_ms, started_by, agent,
-           agent_session, grant_threads)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
-    )?
-    .execute(params![
+    let short_id = c.short_id.clone().unwrap_or_else(|| c.made_short_id());
+    let (newest, new_cells): (&str, &[&dyn ToSql]) = match known >= SHORT_ID_SCHEMA {
+        true => (", short_id, report", &[&short_id, &c.report]),
+        false => ("", &[]),
+    };
+    let cells = params![
         c.id,
         c.project,
         c.started_ms,
@@ -99,9 +109,7 @@ pub(crate) fn insert_command(
         reason(&c.parts),
         c.filter,
         c.wait_reason,
-        c.args
-            .as_ref()
-            .map(|args| serde_json::json!(args).to_string()),
+        c.args_text(),
         c.wait_kind,
         c.edited,
         c.grant_bytes.map(clamp),
@@ -110,24 +118,18 @@ pub(crate) fn insert_command(
         agent,
         session,
         c.grant_threads,
-    ])?;
-    let ended_ms = c
-        .started_ms
-        .saturating_add(i64::try_from(c.whole.as_millis()).unwrap_or(i64::MAX));
-    let day = disk::day_of(tx, ended_ms)?;
-    for t in &c.targets {
-        insert_target(tx, &c.id, t)?;
-        // One that never started cost nothing, and is no run to count.
-        if !t.wall.is_zero() {
-            add_target(tx, &day, c, t)?;
-        }
-    }
-    insert_reused(tx, &day, c)?;
-    insert_failures(tx, c, ended_ms)?;
-    if sums {
-        super::sums::add_queued(tx)?;
-    }
-    prune(tx, &day)
+    ];
+    let marks = vec!["?"; cells.len() + new_cells.len()].join(", ");
+    let sql = format!(
+        "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id, fastgate,
+           exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
+           filter, wait_reason, args, wait_kind, edited, grant_bytes, saved_ms, started_by, agent,
+           agent_session, grant_threads{newest})
+         VALUES ({marks})"
+    );
+    tx.prepare_cached(&sql)?
+        .execute(params_from_iter(cells.iter().chain(new_cells)))?;
+    Ok(())
 }
 
 fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Result<()> {

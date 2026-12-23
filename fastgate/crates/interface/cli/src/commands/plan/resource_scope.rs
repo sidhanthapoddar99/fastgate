@@ -21,7 +21,7 @@ fn resource_membership_widens_only_the_bound_rust_part() {
     )))
     .unwrap();
     let repo = fastgate_workspace::git::Repo::open(root).unwrap();
-    let candidates = selection::unseen::Candidates::new(&repo);
+    let candidates = selection::unseen::Candidates::new(&repo, &[]);
     let changes = Changes {
         paths: vec!["alpha/src/lib.rs".into(), "alpha/seed.sql".into()],
         ..Default::default()
@@ -33,7 +33,7 @@ fn resource_membership_widens_only_the_bound_rust_part() {
         &loaded,
         &candidates,
         &changes,
-        (Rung::Test, None, super::Settle::ReadOnly),
+        (Rung::Test, None, Sight::ReadOnly),
         plan,
         &mut scopes,
     );

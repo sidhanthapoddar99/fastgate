@@ -306,9 +306,8 @@ fn report(
     };
     let show = |text: &str| req.redactor.apply(text);
     let verdict = mask::shown(verdict, &show, &key);
-    let left = samples.left.map(|left| left.shown(show));
     TargetReport {
-        left_running: target::longest_wait(left, &verdict.cases),
+        left_running: target::longest_wait(samples.left, &verdict.cases),
         cases: verdict.cases,
         skipped: verdict.skipped,
         skip_list: list.map(&show),

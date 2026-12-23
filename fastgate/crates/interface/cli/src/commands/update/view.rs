@@ -163,13 +163,14 @@ impl Watch {
     }
 
     /// Starts the fastgate at this program's place in this process's stead, with the same
-    /// arguments, folder and environment. `back` tells it where the person was. Returns only when
-    /// it could not, with why.
+    /// arguments, folder and environment. `back` tells it where the person was, so it needs no
+    /// `--last-page`, which an older version would refuse. Returns only when it could not, with
+    /// why.
     pub(crate) fn restart(&self, back: &str) -> String {
         let Some(place) = &self.place else {
             return "the running program could not be found".to_owned();
         };
-        let mut again = own_program::again(place);
+        let mut again = own_program::again(place, crate::commands::tui::LAST_PAGE_FLAG);
         again.env(fastgate_base::env::VIEW_ENV, back);
         let error = own_program::restart(&mut again);
         format!("{} could not start: {error}", place.display())

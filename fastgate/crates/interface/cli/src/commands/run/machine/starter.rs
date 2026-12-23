@@ -248,6 +248,7 @@ impl Starter<'_> {
                     .map_err(Clone::clone)
             }),
             answered,
+            seen: work.picked.seen.clone(),
         };
         let output =
             crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)

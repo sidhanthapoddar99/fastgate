@@ -12,6 +12,7 @@ mod observed;
 mod output;
 mod packages;
 mod python;
+mod record;
 mod walk;
 
 use super::scan::look;
@@ -27,13 +28,18 @@ use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
+pub use record::{Counted, Recheck};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 pub use walk::runs as is_program;
 use walk::{Phase, Walk};
+
+/// What stands for a folder that this user may not open.
+const SHUT: [u8; 32] = [1; 32];
 
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];
@@ -57,6 +63,13 @@ pub struct Wanted {
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
     /// reaches into no folder of a known kind, and into nothing that `.fastignore` names.
     pub reads: Vec<Pattern>,
+    /// The listed files among them that the config does not name for the target itself, relative to
+    /// the checkout's top.
+    pub stamped: BTreeSet<PathBuf>,
+    /// The files that a command names, relative to the checkout's top.
+    pub scripts: Vec<PathBuf>,
+    /// Where a link in an ignored folder leads the target on, though nothing else there counts.
+    pub through: Through,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
@@ -66,6 +79,16 @@ pub struct Wanted {
     pub outputs: Vec<PathBuf>,
     /// The only files that count by content, for a tool that opens no others.
     pub opens: Option<Opens>,
+}
+
+/// The ignored folders in which only the links count for a target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Through {
+    /// The folders that a link the target reaches leads to, relative to the checkout's top. Each
+    /// ignored folder in one of them counts so.
+    pub folders: Vec<PathBuf>,
+    /// The ignored entries that a rule leads from to the target.
+    pub entries: Vec<String>,
 }
 
 /// A checkout-relative name is displayable only after both the credential
@@ -107,6 +130,8 @@ pub struct Ignored {
     folders: Vec<String>,
     /// Those that count by what was installed there.
     packages: Vec<String>,
+    /// Whether a new folder of Node packages would count so, and one of Python packages.
+    homes: (bool, bool),
     /// Ignored folders and files that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
     /// Unrecorded files and folder roots to observe during a test.
@@ -116,8 +141,8 @@ pub struct Ignored {
     /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
     /// it leads to, both relative to the checkout's top.
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
-    /// The counted files that the config names, relative to the checkout's top, sorted.
-    named: Vec<String>,
+    /// What each counted link whose own chain was followed leads to, relative to the checkout's top.
+    pub(crate) ends: Vec<PathBuf>,
 }
 
 /// Serializable ignored-state inventory for coordinator-to-worker handoff inside one run.
@@ -130,11 +155,12 @@ pub(crate) struct IgnoredHandoff {
     read_parents: Digests,
     folders: Vec<String>,
     packages: Vec<String>,
+    homes: (bool, bool),
     unwatched: Vec<PathBuf>,
     uncovered: Vec<PathBuf>,
     unopened: Vec<PathBuf>,
     links: Vec<(PathBuf, PathBuf)>,
-    named: Vec<String>,
+    ends: Vec<PathBuf>,
 }
 
 impl Ignored {
@@ -146,11 +172,12 @@ impl Ignored {
             read_parents: self.read_parents.clone(),
             folders: self.folders.clone(),
             packages: self.packages.clone(),
+            homes: self.homes,
             unwatched: self.unwatched.clone(),
             uncovered: self.uncovered.clone(),
             unopened: self.unopened.clone(),
             links: self.links.clone(),
-            named: self.named.clone(),
+            ends: self.ends.clone(),
         }
     }
 
@@ -164,11 +191,12 @@ impl Ignored {
             reads: None,
             folders: handoff.folders,
             packages: handoff.packages,
+            homes: handoff.homes,
             unwatched: handoff.unwatched,
             uncovered: handoff.uncovered,
             unopened: handoff.unopened,
             links: handoff.links,
-            named: handoff.named,
+            ends: handoff.ends,
         }
     }
 }
@@ -289,15 +317,27 @@ impl Ignored {
         &self.files
     }
 
+    /// The digest of what only one of this look and `known` counts, or both count with another
+    /// content.
+    pub fn beyond(&self, known: &Self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for (one, other) in [
+            (&self.installed, &known.installed),
+            (&known.installed, &self.installed),
+            (&self.files, &known.files),
+            (&known.files, &self.files),
+        ] {
+            let own = one
+                .iter()
+                .filter(|(path, held)| other.get(*path) != Some(held));
+            hash.update(digest(own));
+        }
+        hash.finalize().into()
+    }
+
     /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)
-    }
-
-    /// The counted files that `reads`, a boundary's `include` or `rewrites`
-    /// names, relative to the checkout's top, sorted.
-    pub fn named(&self) -> &[String] {
-        &self.named
     }
 
     /// The digest of every counted file's revision. It never holds in another checkout. The
@@ -327,7 +367,7 @@ impl Ignored {
     }
 }
 
-fn digest(digests: &Digests) -> [u8; 32] {
+fn digest<'d>(digests: impl IntoIterator<Item = (&'d String, &'d [u8; 32])>) -> [u8; 32] {
     let mut hash = Sha256::new();
     for (path, digest) in digests {
         feed(&mut hash, path.as_bytes(), digest);
@@ -387,6 +427,9 @@ fn collect(
     fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let loose = named(&mut walk, entries)?;
+    walk.timed(Phase::LinkedFolders, |walk| {
+        walk.follow_links(files, entries)
+    })?;
     if wanted.node
         && !look
             .exclude
@@ -397,7 +440,8 @@ fn collect(
     let reads = |walk: &mut Walk<'_>| walk.explicit_reads(files, entries, &loose);
     let read_parents = walk.timed(Phase::ExplicitReads, reads)?;
     let guard_programs = !change_time && walk.over_listing_limit();
-    let links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    let mut links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    links.extend(python::named(look, files, &walk.packages)?);
     walk.phases
         .record((started, fastgate_base::trace::now_us()));
     let Walk {
@@ -407,8 +451,10 @@ fn collect(
         mut unwatched,
         mut uncovered,
         counted,
+        shut,
         folder_links,
         chains,
+        ends,
         cover,
         ..
     } = walk;
@@ -431,33 +477,30 @@ fn collect(
         chain.bind(&name, &mut read)?;
     }
     // The slash keeps a folder apart from a file of the same name.
-    let counted = counted.into_iter().map(|path| (path + "/", [0; 32]));
+    let content = |path: &String| if shut.contains(path) { SHUT } else { [0; 32] };
+    let counted = counted.into_iter().map(|path| {
+        let content = content(&path);
+        (path + "/", content)
+    });
     read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
-    // Only a config that names something can name a counted file. A folder's entry ends with a
-    // slash and names no file.
-    let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
-    let named = (names || globs.scoped()).then(|| {
-        let named = read.files.keys();
-        let named = named.filter(|path| !path.ends_with('/') && globs.named(path));
-        named.cloned().collect()
-    });
-    let named = named.unwrap_or_default();
+    revisions.extend(shut.iter().map(|path| (format!("{path}/"), SHUT)));
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),
-        named,
         installed: packages.content,
         visited: cover.listed,
         files: read.files,
         revisions,
         folders: looked,
         packages: installed,
+        homes: (wanted.node, wanted.python),
         unwatched,
         uncovered,
         unopened: read.unopened,
         links,
+        ends: ends.into_iter().collect(),
     })
 }
 

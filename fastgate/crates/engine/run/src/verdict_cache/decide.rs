@@ -12,13 +12,16 @@
 
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
+use super::snapshot::unsaid::Unsaid;
 use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
+use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
+    VerdictState, ignored,
 };
 use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
@@ -204,6 +207,16 @@ impl<'a> Run<'a> {
         &mut self,
         asked: &[(String, BTreeMap<String, String>)],
     ) -> BTreeMap<String, String> {
+        self.digests(asked, false)
+    }
+
+    /// The digests that [`Self::snapshots`] gives. With `after_steps` the look comes right after
+    /// the steps of each target, and what they may have read counts from here on as it finds it.
+    pub(super) fn digests(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        after_steps: bool,
+    ) -> BTreeMap<String, String> {
         let mut digests = BTreeMap::new();
         if !self.config_matches() {
             return digests;
@@ -212,11 +225,12 @@ impl<'a> Run<'a> {
             return digests;
         };
         let jobs = self.prepare_jobs(asked);
-        let taken = self.take(&jobs, &listing);
+        let taken = self.take(&jobs, &listing, after_steps);
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            if let Ok(before) = outcome {
-                self.note_start(&job.target, &before, &mut digests);
-            }
+            let Ok(before) = outcome else { continue };
+            self.note_start(&job.target, &before, &mut digests);
+            let found = before.unsaid.map(|unsaid| (job.target, unsaid.found));
+            self.after_steps.extend(found);
         }
         digests
     }
@@ -264,14 +278,17 @@ impl<'a> Run<'a> {
         Ok(listing)
     }
 
-    /// The snapshot of each of `jobs`, side by side, at the moment of `listing`.
+    /// The snapshot of each of `jobs`, side by side, at the moment of `listing`. A pass is keyed by
+    /// it only when it was taken `with_steps`, with the ignored files that a step may read.
     pub(super) fn take(
         &mut self,
         jobs: &[LookupJob],
         listing: &Listing<'_>,
+        with_steps: bool,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
         self.observe_resources(jobs.iter().map(|j| j.target.as_str()));
-        let reader = self.reader();
+        let mut reader = self.reader();
+        reader.after_steps = with_steps.then_some(&self.after_steps);
         let preparing = self.revisions.is_some();
         let taken = run_parallel(jobs, self.snapshot_width(), |job| {
             let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
@@ -323,7 +340,7 @@ impl<'a> Run<'a> {
         multiple: &BTreeSet<String>,
     ) -> Vec<Matched> {
         let jobs = self.prepare_jobs(asked);
-        let taken = self.take(&jobs, lookups);
+        let taken = self.take(&jobs, lookups, true);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
             // A shared part needed its file proof above. Never look up
@@ -343,6 +360,7 @@ impl<'a> Run<'a> {
     /// The second look at every match, side by side through a fresh listing made after every first
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
+        let since = fastgate_base::fs::file::stamped_now();
         self.answers.begin_confirmation();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
@@ -392,7 +410,7 @@ impl<'a> Run<'a> {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
-            store
+            let artifacts = store
                 .confirm_verdict_at(
                     root,
                     &pending.choice.key,
@@ -406,17 +424,20 @@ impl<'a> Run<'a> {
                     "a failure ended the pass during lookup".into(),
                 ));
             }
-            Ok(())
+            Ok(artifacts)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
-            if let Err(why) = outcome {
-                changed = true;
-                self.refuse(&found.looked.target, why.0);
-                continue;
-            }
+            let artifacts = match outcome {
+                Ok(artifacts) => artifacts,
+                Err(why) => {
+                    changed = true;
+                    self.refuse(&found.looked.target, why.0);
+                    continue;
+                }
+            };
             let target = found.looked.target.clone();
             let cases = found.pass.cases.clone();
-            match self.settle(found) {
+            match self.settle(found, (&artifacts, since)) {
                 Some(reused) => {
                     decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
@@ -483,7 +504,7 @@ impl<'a> Run<'a> {
     }
 
     /// The keys of `target` as `before` finds it. `None` for a target whose parts each keep their
-    /// own.
+    /// own, and where nobody could read the ignored files that a step may read.
     pub(super) fn keys(
         &self,
         target: &str,
@@ -495,12 +516,19 @@ impl<'a> Run<'a> {
         let steps = around::steps(&self.loaded.config, above, run);
         let inherits = self.inherits(run, &steps)?;
         let environment = written_environment(self.loaded, target, environment);
+        let mut facts = before.facts().to_vec();
+        if let Some(unsaid) = &before.unsaid {
+            facts.push((
+                ignored::STEPS.to_owned(),
+                unsaid.found.content.clone().ok()?,
+            ));
+        }
         let shared = SharedParts {
             environment: &environment,
             configs: &self.configs,
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
-            facts: before.facts(),
+            facts: &facts,
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
         let hashed = self.store.keyed_inputs_with_global(
@@ -553,6 +581,9 @@ impl<'a> Run<'a> {
             Err(why) => return Err((target, why.0)),
         };
         self.warn_computed(&target, &before.computed);
+        if let Some(why) = before.unsaid.as_ref().and_then(Unsaid::refusal) {
+            return Err((target, why));
+        }
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -705,8 +736,13 @@ impl<'a> Run<'a> {
         self.pending.insert(target, pending);
     }
 
-    /// A confirmed match: reused, or in shadow mode run fresh to compare with it.
-    fn settle(&mut self, found: Matched) -> Option<Reused> {
+    /// A confirmed match: reused, or in shadow mode run fresh to compare with it. The checkout that
+    /// reuses a pass of another one, or of an earlier state, records what that pass counts here.
+    fn settle(
+        &mut self,
+        found: Matched,
+        (artifacts, since): (&[InputStamp], (i64, i64)),
+    ) -> Option<Reused> {
         let Matched { mut looked, pass } = found;
         looked.note.origin = Some(pass.origin.clone());
         if let Some(ledger) = self.shadow.as_mut() {
@@ -735,17 +771,26 @@ impl<'a> Run<'a> {
             });
         }
         note.why.push_str(&pending.before.data_note);
-        self.store.bind_ignored(
-            &mut note,
-            &pending.choice.key,
-            pending.before.inputs().whole(),
-            &pass.origin,
-        );
+        if let Some(ignored) = pending.before.ignored() {
+            self.store
+                .bind_ignored(&mut note, &pending.choice.key, ignored, &pass.origin);
+        }
+        let place = (self.loaded.root.as_path(), target.as_str());
+        let known = || self.store.counted(place.0, place.1);
+        let named = note.ignored_pass.as_ref();
+        if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
+            let (of, opened) = ((place.1, &pending.before), BTreeSet::new());
+            let record = self.record(of, (artifacts, opened), since, named.cloned());
+            // Where nothing can be written, the pass still answers for this run, and the record of
+            // another pass speaks for none.
+            let _ = self.store.keep_counted(place, &record, || Some(()));
+        }
         self.decisions
             .insert(target, (Some(pending.choice.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
             passed: pass.counts.passed.get(),
+            after_steps: (pending.before.unsaid).and_then(|unsaid| unsaid.found.content.ok()),
         };
         Some((reused, pass.counts.skipped))
     }

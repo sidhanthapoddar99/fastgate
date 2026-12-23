@@ -181,6 +181,21 @@ impl Machine {
         }
         peer
     }
+
+    /// Waits until the run has seen the one that waits and gave way to it. From then on no case of
+    /// its own takes a thread that comes free; before, it cannot know that somebody waits.
+    fn gives_way(&self) {
+        let gave_way = |entry: std::fs::DirEntry| {
+            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            let record = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+            record["gave_way"] == true
+        };
+        let limit = Instant::now() + PATIENCE;
+        while !self.sample.queue_entries("leases").any(gave_way) {
+            assert!(Instant::now() < limit, "the run never gave way");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn names(first: char) -> Vec<String> {
@@ -417,6 +432,7 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     let on = |name: &&String| machine.sign(&format!("{name}.on")).exists();
     let running: Vec<String> = long.iter().filter(on).cloned().collect();
     let mut peer = machine.peer("true");
+    machine.gives_way();
     machine.end(short);
     machine.end(&running[..running.len().saturating_sub(8)]);
     assert_eq!(

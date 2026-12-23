@@ -54,10 +54,30 @@ pub struct DatabasePaths {
 }
 
 /// One glob and where it was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pattern {
     pub glob: String,
     pub source: Location,
+}
+
+impl DatabasePaths {
+    /// All of them as globs from the project root.
+    pub(super) fn patterns(&self) -> impl Iterator<Item = Pattern> {
+        let files = self.files.iter().map(|file| Pattern {
+            glob: exact(&file.glob),
+            source: file.source.clone(),
+        });
+        self.globs.iter().cloned().chain(files)
+    }
+}
+
+/// The glob that names the file `path` and no other.
+pub fn exact(path: &str) -> String {
+    let one = |char: char| match matches!(char, '*' | '?' | '[' | '{' | '\\') {
+        true => format!("[{char}]"),
+        false => char.to_string(),
+    };
+    path.chars().map(one).collect()
 }
 
 impl Pattern {
@@ -192,6 +212,9 @@ pub struct Target {
     /// such as the test target of the folder it lints. A check unit of another rung follows what
     /// the changes select, so the test plan stays as it is. Empty for a test target.
     pub follows: Vec<Name>,
+    /// What the steps it needs and the resources it uses are made from, inside the checkout. A
+    /// changed one selects it.
+    pub made_from: Vec<Pattern>,
     pub description: Option<String>,
     /// Where the target's table was written.
     pub source: Location,

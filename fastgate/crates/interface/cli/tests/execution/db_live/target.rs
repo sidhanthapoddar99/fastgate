@@ -628,7 +628,7 @@ fn a_process_that_a_template_build_left_is_named_beside_the_passed_cases() {
     let row = target(&report, "db");
     assert_eq!(row["cases"]["passed"], 2, "{report}");
     let left = &row["left_running"];
-    assert_eq!(left["command"], "sleep 303", "{report}");
+    assert_eq!(left["program"], crate::common::program("sleep"), "{report}");
     assert_eq!(left["stopped"], true, "{report}");
     let said = report["diagnostics"].as_array().expect("diagnostics");
     let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();

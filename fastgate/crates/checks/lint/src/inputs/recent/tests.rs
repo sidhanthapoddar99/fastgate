@@ -113,7 +113,7 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     let directory = File::open(&closed).unwrap();
     let original = directory.metadata().unwrap().permissions();
     directory
-        .set_permissions(Permissions::from_mode(0o000))
+        .set_permissions(Permissions::from_mode(0o100))
         .unwrap();
     if open_directory(CWD, &closed).is_ok() {
         // This user has permission to read through the closed mode.
@@ -175,6 +175,25 @@ fn a_folder_or_link_with_a_private_name_is_seen_and_not_entered() {
     let account = root.join("app/.cswap");
     fs::create_dir(&account).unwrap();
     assert!(scan((i64::MAX, 0)).is_err());
+}
+
+/// No tool of this user reads in a folder that the user can neither list nor enter, such as a
+/// container's data. A file in one that can be entered opens for a tool that knows its name.
+#[test]
+fn a_folder_shut_to_this_user_stops_no_check() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let kept = root.join("data/kept");
+    fs::create_dir_all(&kept).unwrap();
+    let mut roots = Roots::default();
+    roots.tree(root.clone());
+    let scan = |mode| {
+        fs::set_permissions(&kept, Permissions::from_mode(mode)).unwrap();
+        window((i64::MAX, 0), LeftOut::default()).verify(&roots, &[], &[])
+    };
+    assert!(scan(0o0).is_ok());
+    assert!(scan(0o100).is_err());
+    assert!(scan(0o700).is_ok());
 }
 
 #[test]

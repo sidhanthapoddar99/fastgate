@@ -4,7 +4,7 @@
 
 use crate::select::model::{Model, Pattern};
 use globset::{GlobSet, GlobSetBuilder};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
 pub(super) struct Matcher {
@@ -56,12 +56,14 @@ impl Matcher {
     }
 }
 
-/// A matcher for each database that a target names, with those targets in name order.
+/// A matcher for each database that a target or a part of it names, with those targets in name
+/// order.
 pub(super) fn matchers(model: &Model) -> BTreeMap<String, (Matcher, Vec<String>)> {
     let mut named: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (target, def) in &model.targets {
         if let Some(database) = &def.database {
-            named.entry(database).or_default().push(target.clone());
+            let named = named.entry(database).or_default();
+            named.extend(model.run_as(target).map(str::to_owned));
         }
     }
     named
@@ -69,6 +71,8 @@ pub(super) fn matchers(model: &Model) -> BTreeMap<String, (Matcher, Vec<String>)
         .filter_map(|(name, targets)| {
             let paths = model.databases.get(name)?;
             let matcher = Matcher::new(&paths.globs, &paths.files);
+            let targets: BTreeSet<_> = targets.into_iter().collect();
+            let targets = targets.into_iter().collect();
             Some((name.to_owned(), (matcher, targets)))
         })
         .collect()
@@ -104,6 +108,7 @@ mod tests {
             rewrites: Vec::new(),
             database: database.map(str::to_owned),
             covered_by: Vec::new(),
+            made_from: Vec::new(),
             follows: Vec::new(),
             description: None,
             source: Location::file("fastgate.toml"),

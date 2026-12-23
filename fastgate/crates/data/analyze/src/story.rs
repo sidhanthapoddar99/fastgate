@@ -1,0 +1,226 @@
+//! Everything about one run: what it was, where its time went, what set its end, how it compares
+//! with its usual, what failed, and what came next. `history` is every kept command of its project,
+//! so all of it comes from the records and none of it from a log.
+
+mod end;
+mod failure;
+mod usual;
+
+pub use end::{Before, End, Step};
+pub use failure::Failure;
+pub use usual::{Difference, Usual};
+
+use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
+use crate::summary::RunRow;
+use fastgate_analytics::commands::{Cases, Command, TargetCost};
+use fastgate_analytics::outcome;
+use fastgate_base::starter::Starter;
+use serde::Serialize;
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Story {
+    pub about: About,
+    pub cost: Cost,
+    pub stages: Vec<Stage>,
+    pub grant: Grant,
+    /// `None` when no target ran, or when nobody knows when they started and ended.
+    pub end: Option<End>,
+    /// Those that ran, in the order they started.
+    pub targets: Vec<Ran>,
+    pub reused: Vec<Pass>,
+    /// `None` below three earlier green runs of the same command.
+    pub usual: Option<Usual>,
+    /// Each cause once.
+    pub failures: Vec<Failure>,
+    /// `None` when nobody knows its worktree.
+    pub later: Option<Later>,
+}
+
+/// What it was and how it ended.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct About {
+    #[serde(flatten)]
+    pub run: RunRow,
+    pub exit: u8,
+    pub ended_ms: i64,
+    /// `None` in an export that hides it.
+    pub worktree: Option<String>,
+    pub commit: Option<String>,
+    pub fastgate: String,
+    pub started_by: Starter,
+    /// What it waited for the longest: the queue's word and its sentence.
+    pub wait_kind: Option<String>,
+    pub wait_reason: Option<String>,
+    /// That files or the compiler changed while it ran.
+    pub edited: Option<String>,
+}
+
+/// What it was given, and what its targets took of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Grant {
+    pub threads: Option<u32>,
+    /// How many threads were busy on average from its grant to its end.
+    pub threads_used: Option<f64>,
+    pub memory_bytes: Option<u64>,
+    /// The most that one target took at once. What they took together is not measured.
+    pub peak_bytes: Option<u64>,
+    pub peak_target: Option<String>,
+}
+
+/// A target that ran.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ran {
+    pub target: String,
+    pub kind: String,
+    pub status: String,
+    /// From the command's start to its first own build or test.
+    pub start_ms: Option<u64>,
+    /// All its time, with what it waited before that.
+    pub time_ms: u64,
+    pub built_ms: Option<u64>,
+    pub tested_ms: Option<u64>,
+    /// For the build of another command.
+    pub lock_wait_ms: Option<u64>,
+    /// For a build that served it too, in the time of another target of the run.
+    pub build_wait_ms: Option<u64>,
+    pub core_ms: Option<u64>,
+    /// How many threads were busy on average while it ran.
+    pub threads_used: Option<f64>,
+    pub peak_bytes: Option<u64>,
+    pub passed: Option<u32>,
+    pub failed: Option<u32>,
+    pub skipped: Option<u32>,
+    pub not_run: Option<u32>,
+}
+
+/// A target whose earlier pass stood in for a run of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pass {
+    pub target: String,
+    /// The run that earned the pass, by its internal ID, and by its short ID while it is kept.
+    pub origin: String,
+    pub origin_short_id: Option<String>,
+    /// How long the target ran there.
+    pub saved_ms: Option<u64>,
+}
+
+/// What came after it in its worktree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Later {
+    /// The next run of the same command.
+    pub next: Option<RunRow>,
+    /// The first one of them that was green, when the next was not.
+    pub green: Option<RunRow>,
+}
+
+/// The story of `run`, with `history`, the commands of its project, oldest first.
+pub fn story(run: &Command, history: &[Command]) -> Story {
+    let earlier: Vec<&Command> = (history.iter())
+        .filter(|other| (other.started_ms, &other.id) < (run.started_ms, &run.id))
+        .collect();
+    Story {
+        about: about(run),
+        cost: Cost::of([run]),
+        stages: stages([run]),
+        grant: grant(run),
+        end: end::of(run),
+        targets: run.targets.iter().map(ran).collect(),
+        reused: reused(run, &earlier),
+        usual: usual::of(run, &earlier),
+        failures: failure::all(run, &earlier),
+        later: (!run.worktree.is_empty()).then(|| later(run, history)),
+    }
+}
+
+fn about(run: &Command) -> About {
+    let whole = i64::try_from(run.whole.as_millis()).unwrap_or(i64::MAX);
+    About {
+        run: RunRow::of(run),
+        exit: run.exit,
+        ended_ms: run.started_ms.saturating_add(whole),
+        worktree: Some(run.worktree.clone()).filter(|path| !path.is_empty()),
+        commit: run.commit.clone(),
+        fastgate: run.fastgate.clone(),
+        started_by: run.started_by.clone(),
+        wait_kind: run.wait_kind.clone(),
+        wait_reason: run.wait_reason.clone(),
+        edited: run.edited.clone(),
+    }
+}
+
+fn grant(run: &Command) -> Grant {
+    let peak = run
+        .targets
+        .iter()
+        .filter_map(|t| Some((t.peak_bytes?, &t.target)));
+    let peak = peak.max();
+    let core = core_of(run).whole().filter(|_| run.grant_threads.is_some());
+    Grant {
+        threads: run.grant_threads,
+        threads_used: (core.zip(past_wait(run))).and_then(|(core, of)| numbers::share(core, of)),
+        memory_bytes: run.grant_bytes,
+        peak_bytes: peak.map(|(bytes, _)| bytes),
+        peak_target: peak.map(|(_, target)| target.clone()),
+    }
+}
+
+fn ran(t: &TargetCost) -> Ran {
+    let ms = |time: Option<Duration>| time.map(millis);
+    let core = core_time(t);
+    let count = |of: fn(&Cases) -> u32| t.cases.as_ref().map(of);
+    Ran {
+        target: t.target.clone(),
+        kind: t.kind.clone(),
+        status: t.status.clone(),
+        start_ms: t.span.map(|(start, _)| millis(start)),
+        time_ms: millis(t.wall),
+        built_ms: ms(numbers::phase(t, |p| p.build)),
+        tested_ms: ms(numbers::phase(t, |p| p.test)),
+        lock_wait_ms: ms(numbers::phase(t, |p| p.lock_wait)),
+        build_wait_ms: ms(numbers::build_wait(t)),
+        core_ms: ms(core),
+        threads_used: core.and_then(|core| numbers::share(core, t.wall)),
+        peak_bytes: t.peak_bytes,
+        passed: count(|c| c.passed),
+        failed: count(|c| c.failed),
+        skipped: count(|c| c.skipped),
+        not_run: count(|c| c.not_run),
+    }
+}
+
+fn reused(run: &Command, earlier: &[&Command]) -> Vec<Pass> {
+    let short = |origin: &str| {
+        let found = earlier.iter().rev().find(|other| other.id == origin)?;
+        found.short_id.clone()
+    };
+    let pass = |pass: &fastgate_analytics::commands::Reused| Pass {
+        target: pass.target.clone(),
+        origin: pass.origin.clone(),
+        origin_short_id: short(&pass.origin),
+        saved_ms: pass.saved.map(millis),
+    };
+    run.reused.iter().map(pass).collect()
+}
+
+/// Whether both were asked for in the same words. A run whose words are not kept is like no other.
+fn same_command(a: &Command, b: &Command) -> bool {
+    a.args.is_some() && (&a.project, &a.command, &a.args) == (&b.project, &b.command, &b.args)
+}
+
+fn later(run: &Command, history: &[Command]) -> Later {
+    let mut after = history
+        .iter()
+        .filter(|other| (other.started_ms, &other.id) > (run.started_ms, &run.id))
+        .filter(|other| other.worktree == run.worktree && same_command(run, other));
+    let next = after.next();
+    let green = |other: &&Command| other.result() == outcome::PASSED;
+    let first_green = match next {
+        Some(next) if !green(&next) => after.find(green),
+        _ => None,
+    };
+    Later {
+        next: next.map(RunRow::of),
+        green: first_green.map(RunRow::of),
+    }
+}

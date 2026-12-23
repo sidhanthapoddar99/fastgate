@@ -116,9 +116,7 @@ fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_di
         .as_ref()
         .map(|costs| disks([home.root(), &costs.origin.root]))
         .unwrap_or_default();
-    let command = costs
-        .map(|costs| costs.settled(&mut store, exit))
-        .transpose()?;
+    let command = costs.map(|costs| costs.settled(exit));
     commands::record_ended(
         &mut store,
         Ended {

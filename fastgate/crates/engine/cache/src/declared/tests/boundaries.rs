@@ -60,7 +60,7 @@ fn project(root: &Path) -> fastgate_workspace::config::Loaded {
 fn scoped(root: &Path) -> Result<RunInputs, Unkeyable> {
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     let at = boundary_look(&request)?;
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &at, deadline())?;
     inputs.scope_to_boundary(&request, "t", &at.outputs(&request)?)?;
@@ -82,7 +82,7 @@ fn the_key_uses_only_lane_dependencies_settings_and_reads() {
     let repo = fixture();
     let root = repo.path();
     let inputs = scoped(root).unwrap();
-    let digest = || scoped(root).unwrap().whole().unwrap().parts();
+    let digest = || scoped(root).unwrap().whole().parts();
     let first = digest();
     // Listed files outside the lane, its uses and its reads, and docs the boundary leaves out.
     for path in [
@@ -124,7 +124,7 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     fs::write(&hidden, "one").unwrap();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     let compiled = root.join("server/api.go");
     let derived = Derived {
         files: std::slice::from_ref(&compiled),
@@ -155,19 +155,13 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     let mut shared = verdict(&request, &derived).unwrap();
     shared.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert_eq!(inputs.stamps(), shared.stamps());
-    assert_eq!(
-        inputs.whole().unwrap().parts(),
-        shared.whole().unwrap().parts()
-    );
+    assert_eq!(inputs.whole().parts(), shared.whole().parts());
     inputs.verify_verdict_unchanged(&shared, None).unwrap();
-    assert!(inputs.whole().unwrap().answers_for(&hidden));
+    assert!(inputs.whole().answers_for(&hidden));
     fs::write(hidden, "two").unwrap();
     let mut after = take();
     after.scope_to_boundary(&request, "t", &outputs).unwrap();
-    assert_ne!(
-        inputs.whole().unwrap().parts(),
-        after.whole().unwrap().parts()
-    );
+    assert_ne!(inputs.whole().parts(), after.whole().parts());
 }
 
 #[test]
@@ -177,7 +171,7 @@ fn output_roots_skip_generated_files_but_keep_tracked_and_explicit_inputs() {
     fs::write(root.join("server/made"), "generated").unwrap();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     let roots = [project.root.join("server"), project.root.join("data")];
     request.around.outputs = &roots;
     let at = boundary_look(&request).unwrap();
@@ -201,7 +195,7 @@ fn edits_undone_during_a_run_still_veto_a_lane_pass() {
     let root = repo.path();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     let take = |at: &Listing<'_>| {
         let mut inputs =
             collect_shared_verdict(&request, &Derived::default(), at, deadline()).unwrap();
@@ -345,7 +339,7 @@ fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
         fs::write(path, "first").unwrap();
     }
     let inputs = scoped(root).unwrap();
-    let whole = inputs.whole().unwrap();
+    let whole = inputs.whole();
     assert_eq!(
         whole.uncovered(),
         [
@@ -353,7 +347,7 @@ fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
             PathBuf::from("front/generated")
         ]
     );
-    let parts = || scoped(root).unwrap().whole().unwrap().parts();
+    let parts = || scoped(root).unwrap().whole().parts();
     fs::write(root.join("front/dist/omit.js"), "second").unwrap();
     fs::write(root.join("front/generated/more"), "second").unwrap();
     assert_eq!(parts(), whole.parts());
@@ -371,9 +365,9 @@ fn a_package_manager_record_still_counts_without_watching_installed_files() {
     fs::write(store.join("lib/index.js"), "first").unwrap();
     fs::write(store.join(".package-lock.json"), "{}").unwrap();
     let inputs = scoped(root).unwrap();
-    let whole = inputs.whole().unwrap();
+    let whole = inputs.whole();
     assert!(whole.uncovered().is_empty());
-    let parts = || scoped(root).unwrap().whole().unwrap().parts();
+    let parts = || scoped(root).unwrap().whole().parts();
     fs::write(store.join("lib/index.js"), "second").unwrap();
     assert_eq!(parts(), whole.parts());
     fs::write(store.join(".package-lock.json"), "{ \"version\": 2 }").unwrap();
@@ -392,10 +386,7 @@ fn a_folder_link_across_boundaries_counts_what_it_leads_to() {
     let stamps = || scoped(root).unwrap().stamps().to_vec();
     let first = stamps();
     let inputs = scoped(root).unwrap();
-    assert_eq!(
-        inputs.whole().unwrap().linked_folders(),
-        [Path::new("server")]
-    );
+    assert_eq!(inputs.whole().linked_folders(), [Path::new("server")]);
     assert_eq!(stamps(), first, "an unchanged checkout keeps its key");
     fs::write(root.join("server/api.go"), "edited").unwrap();
     let edited = stamps();
@@ -418,7 +409,7 @@ fn links_inside_the_lane_count_the_link_and_its_destination() {
     link("../shared", "front/alias");
     link("../base/util.rs", "front/one");
     link("front/main.rs", "README.link.md");
-    let digest = || scoped(root).unwrap().whole().unwrap().parts();
+    let digest = || scoped(root).unwrap().whole().parts();
     let first = digest();
     fs::write(root.join("shared/types.ts"), "updated").unwrap();
     let second = digest();
@@ -440,14 +431,11 @@ fn the_inventory_identifies_the_exact_environment_already_keyed() {
     let record = package.join("RECORD");
     fs::write(&record, "tool.py,sha256=abc,42").unwrap();
     let inputs = scoped(root).unwrap();
-    let first = inputs.whole().unwrap();
+    let first = inputs.whole();
     assert!(first.records_installation(&env.join("pyvenv.cfg")));
     assert!(!first.records_installation(&root.join("other/pyvenv.cfg")));
     fs::write(record, "tool.py,sha256=def,42").unwrap();
-    assert_ne!(
-        first.parts(),
-        scoped(root).unwrap().whole().unwrap().parts()
-    );
+    assert_ne!(first.parts(), scoped(root).unwrap().whole().parts());
 }
 
 #[cfg(unix)]

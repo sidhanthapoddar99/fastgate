@@ -81,8 +81,8 @@ pub(crate) fn existing_root(_queue: &str) -> io::Result<PathBuf> {
     Err(absent())
 }
 
-pub(crate) fn sweep(root: &Path) -> io::Result<()> {
-    let _ = root;
+pub(crate) fn sweep_queue(root: &Path, queue: &str) -> io::Result<()> {
+    let _ = (root, queue);
     Err(absent())
 }
 

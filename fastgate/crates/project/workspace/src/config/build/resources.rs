@@ -4,8 +4,11 @@ use super::{names, values};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
 use crate::config::keys::resource::{Bindings, Copies, ResourceCommand, ResourceDef, Share};
+use crate::select::{Pattern, model::exact};
+use fastgate_base::path::project_path;
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let mut seen = BTreeMap::new();
@@ -22,6 +25,14 @@ pub(super) fn check(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
         }
         recipe(&def.value, faults);
     }
+}
+
+/// The files of the checkout that a resource names as its inputs, with the file that defines it.
+pub(super) fn inputs(def: &Sourced<ResourceDef>, root: &Path) -> impl Iterator<Item = Pattern> {
+    let file = def.source.file().and_then(Path::to_str);
+    let file = file.and_then(|file| project_path(root, file));
+    let file = file.map(|file| Pattern::in_file(exact(&file), root));
+    def.value.input_patterns(root).into_iter().chain(file)
 }
 
 /// Validate an inherited list once on its boundary.

@@ -20,6 +20,9 @@ use std::time::SystemTime;
 /// A leaf and the steps that its parent needs.
 pub(crate) type Leaf = (String, Vec<String>);
 
+/// A leaf that reused a pass, and what that pass rests on of its steps.
+type Reused = (Leaf, Option<String>);
+
 /// The leaf of the job `id`.
 pub(super) fn leaf(config: &Config, id: &JobId) -> Leaf {
     let above = match id {
@@ -34,19 +37,22 @@ type Lease<'a> = (&'a [(String, String)], Stands);
 
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
-    leaves: Vec<Leaf>,
+    leaves: Vec<Reused>,
     lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),
-    (verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
+    (mut verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
 ) -> BTreeMap<String, Moved> {
     let _span = fastgate_base::trace::span("coordinator_reuse");
     let mut missing = BTreeMap::new();
     let mut asked = Vec::new();
-    for leaf in leaves {
+    for (leaf, after_steps) in leaves {
         let name = leaf.0.clone();
-        if verdicts.is_some()
+        if let Some(verdicts) = &mut verdicts
             && let Some(job) = keyed_leaf(leaf, (lease, Stands::Inside), (root, config, languages))
         {
+            if after_steps.is_some() {
+                verdicts.tell_after_steps(&name, after_steps.map(Ok));
+            }
             asked.push(job);
         } else {
             missing.insert(name, Moved::default());
@@ -128,7 +134,7 @@ impl Work<'_> {
         &self,
         home: &Home,
         dir: &Folder,
-        leaves: Vec<Leaf>,
+        leaves: Vec<Reused>,
         held: Option<&fastgate_queue::Lease>,
     ) -> BTreeMap<String, Moved> {
         let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
@@ -146,13 +152,15 @@ impl Work<'_> {
 impl Work<'_> {
     /// Those of the run's targets, each answered whole, whose pass no longer matches.
     pub(in crate::commands::run) fn answers_moved(&self, home: &Home) -> BTreeMap<String, Moved> {
+        let rests_on = |name| self.answered?.passes.get(name)?.pass.after_steps.clone();
         let leaves = self.picked.targets.iter();
-        let leaves: Vec<Leaf> = leaves.map(|name| (name.clone(), Vec::new())).collect();
+        let leaves = leaves.map(|name| ((name.clone(), Vec::new()), rests_on(name)));
+        let leaves: Vec<Reused> = leaves.collect();
         match self.looking_from(home) {
             Some(dir) => self.moved(home, &dir, leaves, None),
             None => leaves
                 .into_iter()
-                .map(|(name, ..)| (name, Moved::default()))
+                .map(|((name, _), _)| (name, Moved::default()))
                 .collect(),
         }
     }
@@ -162,34 +170,28 @@ impl Work<'_> {
 pub(in crate::commands::run) fn check(
     config: &Config,
     (report, notes): (&mut Report, &mut Notes),
-    look: impl FnOnce(Vec<Leaf>) -> BTreeMap<String, Moved>,
+    look: impl FnOnce(Vec<Reused>) -> BTreeMap<String, Moved>,
 ) {
     let ran = |target: &session::TargetReport| target.reused.is_none();
     if report.steps.is_empty() && !report.targets.iter().any(ran) {
         return;
     }
-    let needs: BTreeMap<String, Vec<String>> = (report.targets.iter())
-        .filter_map(|target| {
-            Some((
-                target.name.clone(),
-                config.runs.get(&target.name)?.needs.clone(),
-            ))
-        })
-        .collect();
-    let leaves = |target: &session::TargetReport| -> Vec<Leaf> {
-        let needs = needs.get(&target.name).map_or(&[][..], Vec::as_slice);
+    let leaves = |target: &session::TargetReport| -> Vec<Reused> {
+        let run = config.runs.get(&target.name);
+        let needs = run.map_or(&[][..], |run| &run.needs[..]);
         let found = target.reused_leaves(needs);
+        let leaf = |name: &str, above: &[String]| (name.to_owned(), above.to_vec());
         found
-            .map(|(name, above)| (name.to_owned(), above.to_vec()))
+            .map(|(name, above, pass)| (leaf(name, above), pass.after_steps.clone()))
             .collect()
     };
-    let reused: Vec<Leaf> = report.targets.iter().flat_map(leaves).collect();
+    let reused: Vec<Reused> = report.targets.iter().flat_map(leaves).collect();
     if reused.is_empty() {
         return;
     }
     let moved = look(reused);
     for target in &mut report.targets {
-        for (leaf, ..) in leaves(target) {
+        for ((leaf, _), _) in leaves(target) {
             if let Some(moved) = moved.get(&leaf) {
                 target.take_back(&leaf, refusal(&leaf, moved));
                 if let Some(note) = notes.get_mut(&leaf) {

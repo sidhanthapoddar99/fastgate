@@ -98,6 +98,28 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
 }
 
 #[test]
+fn a_page_chosen_just_before_the_end_is_kept_and_a_slow_disk_gets_only_the_newest() {
+    let mut done = false;
+    let turns = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("dev-desktop") && !done {
+                done = true;
+                "2345".chars().chain(['q']).for_each(|c| hands.press(c));
+            }
+        })
+    };
+    let played = play(NEVER, turns, real);
+    assert!(played.ended.is_ok());
+    let kept = lock(&played.actions.kept).clone();
+    assert!(
+        kept.len() <= 2,
+        "one that was under way and the last: {kept:?}"
+    );
+    let last = kept.last().expect("a place was kept");
+    assert!(last.contains("page=Disk\n"), "{last}");
+}
+
+#[test]
 fn an_install_under_way_ends_before_the_view_closes() {
     let mut done = false;
     let installs = move |hands: Hands| -> Box<dyn FnMut(&str)> {

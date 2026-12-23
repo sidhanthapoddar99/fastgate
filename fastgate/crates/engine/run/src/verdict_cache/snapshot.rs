@@ -1,6 +1,7 @@
 //! The inputs of a target at one moment, as its key holds them.
 
 mod to_worker;
+pub(super) mod unsaid;
 pub(super) use to_worker::SnapshotHandoff;
 
 use super::apart::Apart;
@@ -64,6 +65,9 @@ pub(super) struct Snapshot {
     pub(super) unbuilt: Vec<PathBuf>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
+    /// What counts because a step names no `inputs`. The pass rests on it, and [`Self::key`], the
+    /// proof of the steps, does not.
+    pub(super) unsaid: Option<unsaid::Unsaid>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
     inputs: Arc<RunInputs>,
     facts: Facts,
@@ -92,6 +96,7 @@ impl Snapshot {
             test_files: None,
             unbuilt: Vec::new(),
             files,
+            unsaid: None,
             inputs: inputs.into(),
             facts,
             outputs: Arc::new(outputs),
@@ -102,6 +107,15 @@ impl Snapshot {
 
     pub(super) fn inputs(&self) -> &RunInputs {
         &self.inputs
+    }
+
+    /// The ignored files that the target's pass rests on. `None` when this process did not see them
+    /// all as the pass holds them.
+    pub(super) fn ignored(&self) -> Option<&fastgate_cache::files::ignored::Ignored> {
+        match &self.unsaid {
+            Some(unsaid) => unsaid.found.ignored.as_deref(),
+            None => Some(self.inputs.whole().ignored()),
+        }
     }
 
     pub(super) fn facts(&self) -> &[(String, String)] {
@@ -258,6 +272,9 @@ pub(super) struct Reader<'a> {
     reads: Option<&'a Table>,
     /// The environment each step starts with, read once per run.
     pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
+    /// What the run found after its steps, by target, for a look that a pass is keyed by. No other
+    /// look reads the ignored files that only a step may read.
+    pub(super) after_steps: Option<&'a BTreeMap<String, super::after_steps::IgnoredLook>>,
 }
 
 impl<'a> Run<'a> {
@@ -276,6 +293,7 @@ impl<'a> Run<'a> {
             repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
             step_environments: &self.step_environments,
+            after_steps: None,
         }
     }
 }
@@ -344,8 +362,6 @@ impl Reader<'_> {
         if check.is_some() {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
-        } else {
-            beside.follow(loaded, target);
         }
         let same_place = fastgate_base::path::canonical(cwd).ok()
             == fastgate_base::path::canonical(&loaded.root).ok();
@@ -424,10 +440,10 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
-        let own = reach.unlisted.iter().filter(|(at, _)| *at >= steps.len());
-        let scripts = own.map(|(_, path)| path.as_path());
-        beside.count_scripts((listing.files().root(), &loaded.root), &steps, scripts)?;
-        let all = computed || reach.needs_checkout || everything;
+        let roots = (listing.files().root(), &*loaded.root);
+        beside.count_scripts(roots, &steps, &reach.unlisted)?;
+        let checkout = computed || everything;
+        let all = checkout || reach.needs_checkout;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
@@ -438,15 +454,20 @@ impl Reader<'_> {
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
+        let alone = || {
+            let ask = || listing.alone(&loaded.project, ([target], whole_reach), until());
+            (!checkout).then(ask).transpose()
+        };
         if check.is_none()
             && run.kind.suite().is_some()
-            && let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+            && let Some(extra) =
+                super::suites::inputs(run, (listing, alone), environment, python.as_deref())
         {
             files.extend(extra);
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let which = around::which(self.answers, asked, (environment, launched));
-        let request = declared::Request {
+        let mut request = declared::Request {
             root: &loaded.root,
             cwd,
             compiled: &loaded.compiled,
@@ -459,10 +480,12 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                scripts: &beside.scripts,
                 outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
                 reach_all: whole_reach,
+                own: check.is_none() && !checkout,
                 elsewhere: &elsewhere,
             },
             over: match ignored {
@@ -478,7 +501,7 @@ impl Reader<'_> {
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
             let place = python::Place {
-                inventory: Some(inputs.whole()),
+                inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
                 asked,
@@ -512,6 +535,12 @@ impl Reader<'_> {
             Arc::new(inputs)
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
+        if let Some(after) = self.after_steps {
+            request.over = Sees::Everything;
+            let known = snapshot.inputs.whole().ignored();
+            let after = after.get(target);
+            snapshot.unsaid = unsaid::Unsaid::of(&steps, (&request, known), listing, after);
+        }
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;

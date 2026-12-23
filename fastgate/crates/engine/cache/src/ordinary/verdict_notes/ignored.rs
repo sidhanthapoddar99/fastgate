@@ -5,16 +5,19 @@ mod tests;
 mod trace;
 
 use super::{Results, VerdictKey, VerdictNote};
-use crate::declared::Whole;
-use crate::files::ignored::visible_ignored;
+use crate::files::ignored::{Ignored, visible_ignored};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
 type Entries = BTreeMap<String, [u8; 32]>;
+/// The part of a key that holds the ignored files.
 const PART: &str = "ignored files";
+/// The part that holds those that count only because a step does not say what it reads.
+pub const STEPS: &str = "ignored files that a step may read";
 const MAX_SHOWN: usize = 8;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,7 +69,7 @@ impl Results {
         root: &Path,
         target: &str,
         note: &VerdictNote,
-        whole: &Whole,
+        ignored: &Ignored,
         sensitive: impl Fn(&str) -> bool,
     ) {
         let Some(baseline) = &note.ignored_pass else {
@@ -78,7 +81,7 @@ impl Results {
         let _ = trace::write(
             &self.ignored_slot(root, target),
             &baseline.part,
-            whole.ignored_files(),
+            ignored.counted(),
             sensitive,
         );
     }
@@ -88,14 +91,14 @@ impl Results {
         root: &Path,
         target: &str,
         key: &VerdictKey,
-        whole: &Whole,
+        ignored: &Ignored,
         baseline: Option<&Baseline>,
     ) -> Option<Changes> {
         let old = baseline?;
-        if key.parts.get(PART)? == &old.part {
+        if part(key)? == old.part {
             return None;
         }
-        let now = whole.ignored_files();
+        let now = ignored.counted();
         let mut changes = Changes {
             origin: old.origin.clone(),
             ..Default::default()
@@ -113,22 +116,35 @@ impl Results {
         &self,
         note: &mut VerdictNote,
         key: &VerdictKey,
-        whole: &Whole,
+        ignored: &Ignored,
         origin: &str,
     ) -> bool {
         let previous = note.ignored_pass.take();
-        let Some(part) = key.parts.get(PART) else {
-            return false;
-        };
-        let count = whole.ignored_files().len();
-        let changed = previous.as_ref().is_none_or(|old| old.part != *part);
-        note.ignored_pass = Some(Baseline {
-            origin: origin.to_owned(),
-            part: part.clone(),
-            count,
-        });
-        changed
+        note.ignored_pass = Baseline::of(key, ignored, origin);
+        let part = |pass: &Option<Baseline>| pass.as_ref().map(|pass| pass.part.clone());
+        part(&note.ignored_pass) != part(&previous)
     }
+}
+
+impl Baseline {
+    /// How a note names the pass that the run `origin` stored under `key`.
+    pub fn of(key: &VerdictKey, ignored: &Ignored, origin: &str) -> Option<Self> {
+        Some(Self {
+            origin: origin.to_owned(),
+            part: part(key)?,
+            count: ignored.counted().len(),
+        })
+    }
+}
+
+/// What `key` says of every ignored file that counts.
+fn part(key: &VerdictKey) -> Option<String> {
+    let own = key.parts.get(PART)?;
+    let Some(steps) = key.parts.get(STEPS) else {
+        return Some(own.clone());
+    };
+    let both = Sha256::new_with_prefix(own).chain_update(steps);
+    Some(fastgate_base::hex::encode(both.finalize()))
 }
 
 fn protected(name: &str) -> bool {

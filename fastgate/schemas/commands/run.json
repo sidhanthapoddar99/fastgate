@@ -24,6 +24,7 @@
         "run_dir": {
           "type": "string"
         },
+        "short_id": { "$ref": "envelope.json#/$defs/short_id" },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "base": {
           "type": [
@@ -766,9 +767,9 @@
               "minimum": 0,
               "description": "How long the run waited after the command's own process had ended. A case's duration_ms does not hold it, a target's wall_ms does."
             },
-            "command": {
+            "program": {
               "type": "string",
-              "description": "The first of the processes, shortened and with secrets masked: its command line on Linux, its name on macOS. Absent where the system does not name it, as on Windows."
+              "description": "The file name of the program that the first of the processes runs, such as node. Its arguments are never told, because a secret can stand in them. Absent where the system does not name it, as on Windows."
             },
             "stopped": {
               "type": "boolean",
@@ -1015,9 +1016,9 @@
               "minimum": 0,
               "description": "How long the run waited after the command's own process had ended. A case's duration_ms does not hold it, a target's wall_ms does."
             },
-            "command": {
+            "program": {
               "type": "string",
-              "description": "The first of the processes, shortened and with secrets masked: its command line on Linux, its name on macOS. Absent where the system does not name it, as on Windows."
+              "description": "The file name of the program that the first of the processes runs, such as node. Its arguments are never told, because a secret can stand in them. Absent where the system does not name it, as on Windows."
             },
             "stopped": {
               "type": "boolean",

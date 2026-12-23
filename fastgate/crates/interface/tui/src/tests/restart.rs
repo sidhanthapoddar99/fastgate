@@ -289,12 +289,12 @@ fn the_next_view_opens_on_the_page_the_rows_and_the_filters_of_the_one_before() 
 #[test]
 fn the_next_view_opens_the_project_the_tab_and_the_run_of_the_one_before() {
     let mut s = at("6 v v");
-    let project = "harbor";
+    let project = "harbor-3c1d2e4f5a6b";
     s.app().scope.project = Some(project.into());
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
     s.press("R");
     let mut s = next(&handed(&s)[0]);
-    assert_eq!(s.app().page, Page::Analytics);
+    assert_eq!(s.app().page, Page::Activity);
     assert_eq!(s.app().scope.look.tab, Tab::Machine);
     assert_eq!(s.app().scope.project.as_deref(), Some(project));
 
@@ -329,6 +329,53 @@ fn the_next_view_shows_the_log_from_the_line_that_was_in_view() {
     s.press("R");
     let mut s = next(&handed(&s)[0]);
     assert_eq!(top(&mut s), Some(read));
+}
+
+#[test]
+fn a_place_left_in_an_older_version_opens_the_page_that_was_meant() {
+    // What 0.7.0 calls its pages, some of which have another title today.
+    let left = [
+        ("Now", Page::Now),
+        ("Runs", Page::Runs),
+        ("Errors", Page::Errors),
+        ("Speed", Page::Speed),
+        ("Disk", Page::Disk),
+        ("Analytics", Page::Activity),
+        ("Improve", Page::Improve),
+        ("Vulnerabilities", Page::Vulnerabilities),
+        ("Remote CI", Page::RemoteCi),
+        ("Slop guard", Page::SlopGuard),
+        ("In force", Page::InForce),
+        ("Global", Page::Global),
+        ("Project", Page::Project),
+        ("Project local", Page::Local),
+        ("Export", Page::Export),
+        ("Integrations", Page::Integrations),
+    ];
+    for (name, page) in left {
+        let mut s = next(&format!("page={name}\ntab=Activity\nin=page"));
+        assert_eq!(s.app().page, page, "{name}");
+        assert_eq!(s.app().scope.look.tab, Tab::Calendar);
+        // The other way round, so an older version opens the same page for this one's place.
+        assert_eq!(page.handed_name(), name);
+    }
+}
+
+#[test]
+fn every_page_and_every_tab_is_opened_again_as_itself() {
+    for page in Page::ALL {
+        let mut s = at("2");
+        s.app().page = page;
+        s.press("R");
+        assert_eq!(next(&handed(&s)[0]).app().page, page);
+    }
+    for turns in 0..Tab::ALL.len() {
+        let mut s = at("6");
+        s.press(&"v ".repeat(turns));
+        let tab = s.app().scope.look.tab;
+        s.press("R");
+        assert_eq!(next(&handed(&s)[0]).app().scope.look.tab, tab);
+    }
 }
 
 #[test]

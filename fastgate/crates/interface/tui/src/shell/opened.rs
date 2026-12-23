@@ -155,8 +155,14 @@ fn shares(free: u16, fault: u16, timeline: u16) -> (u16, u16) {
     (fault_least + fault_more, least + timeline_more)
 }
 
-/// `over`: the mouse is over the command, so all of it shows that a click takes it.
-pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame, over: bool) {
+/// `over`: the button under the mouse, whose whole text shows that a click takes it.
+pub(super) fn draw(
+    cx: &Cx<'_>,
+    opened: &Opened,
+    buf: &mut Buffer,
+    frame: &Frame,
+    over: Option<Button>,
+) {
     let t = cx.theme;
     let title = frame.title;
     let inner = Rect::new(title.x + 1, title.y, title.width.saturating_sub(2), 1);
@@ -172,10 +178,12 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
         bars::tiles(cx, opened::tiles(cx, opened), buf, plan.tiles);
     }
     if plan.fault.height > 0 {
-        let inside = panel::draw(t, buf, plan.fault, &head_of(&plan.failed));
+        let head = head_of(&plan.failed);
+        let inside = panel::draw(t, buf, plan.fault, &head);
         panel::fill(buf, inside, plan.failed.lines.iter().cloned());
-        if over {
-            details::highlight(t, buf, inside, (&plan.failed.lines, 0));
+        details::highlight(t, buf, inside, (&plan.failed.lines, 0), over);
+        if let Some(edge) = panel::note(plan.fault, &head) {
+            details::highlight(t, buf, edge, (&[head.note], 0), over);
         }
     }
     timeline(cx, opened, buf, plan.timeline);

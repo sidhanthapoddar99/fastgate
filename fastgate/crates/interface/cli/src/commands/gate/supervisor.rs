@@ -43,10 +43,11 @@ pub(super) fn run(
     }
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open_kept(&loaded.root)?;
+    let sight = crate::frame::WorkerPlan::sight(ctx.run_worker.as_ref());
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its worker, so this check is under it.
         super::exact::check(args, &repo, &loaded)?;
-        let selection = Selection::make(loaded, repo, mode)?;
+        let selection = Selection::make(loaded, repo, mode, sight)?;
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
@@ -56,7 +57,7 @@ pub(super) fn run(
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     super::exact::check(args, &repo, &loaded)?;
     let local = super::exact::local_changes(args, &loaded);
-    let selection = Selection::make(loaded, repo, mode)?;
+    let selection = Selection::make(loaded, repo, mode, sight)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
@@ -196,7 +197,7 @@ fn supervise(
     } = Machine::open(inputs)?;
     report.origin = Some(runview::costs::Origin {
         home: home.clone(),
-        project: Some(project.clone()),
+        project: project.clone(),
         root: inputs.loaded.root.clone(),
         commit: inputs.head().ok().flatten().map(str::to_owned),
         filter: None,
@@ -362,6 +363,7 @@ impl Coordinator<'_, '_> {
             answered,
             drawn,
             databases,
+            seen: self.inputs.seen.clone(),
         };
         let learns = history.map(|history| Learns {
             history,

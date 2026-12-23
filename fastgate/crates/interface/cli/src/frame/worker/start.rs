@@ -20,6 +20,9 @@ pub(crate) struct Start {
     /// When the look began, as Unix `(secs, nanos)`, so a worker names the files that changed
     /// later.
     began: Option<(i64, i64)>,
+    /// The content of the ignored files, for a leaf that a step without `inputs` runs before.
+    /// `None` when the look came before the steps.
+    ignored: Option<verdict_cache::Content>,
 }
 
 /// The start of each leaf that a look gave one, by the leaf's name.
@@ -43,11 +46,11 @@ impl Look {
         let mut folders = verdicts.take_start_folders();
         let start = |(leaf, snapshot): (String, String)| {
             let folders = folders.remove(&leaf);
-            let began = self.0;
             let start = Start {
                 snapshot,
                 folders,
-                began,
+                began: self.0,
+                ignored: verdicts.told_after_steps(&leaf),
             };
             (leaf, start)
         };
@@ -57,11 +60,18 @@ impl Look {
 
 impl Start {
     /// Tells `verdicts`, the decisions of a worker, from what its coordinator says `leaf` started,
-    /// if it says anything.
-    pub(crate) fn tell(start: Option<&Self>, leaf: &str, verdicts: &mut verdict_cache::Run<'_>) {
+    /// if it says anything. `prepared` when the coordinator has run its steps.
+    pub(crate) fn tell(
+        start: Option<&Self>,
+        (leaf, prepared): (&str, bool),
+        verdicts: &mut verdict_cache::Run<'_>,
+    ) {
         let snapshot = start.map(|start| start.snapshot.clone());
         let began = start.and_then(|start| start.began);
         verdicts.set_coordinator_snapshot(leaf, snapshot, began);
+        if prepared {
+            verdicts.tell_after_steps(leaf, start.and_then(|start| start.ignored.clone()));
+        }
         if let Some(folders) = start.and_then(|start| start.folders.clone()) {
             verdicts.set_coordinator_folders(leaf, folders);
         }

@@ -141,7 +141,7 @@ fn a_changed_ignored_path_is_picked_among_those_kept() {
     let since = (now.as_secs().cast_signed(), i64::from(now.subsec_nanos()));
     let c = venv();
     let inputs = c.inputs(Sees::Everything, &[]).unwrap();
-    let whole = inputs.whole().unwrap();
+    let whole = inputs.whole();
     assert_eq!(
         whole.ignored_since(since, |_| true),
         Some(PathBuf::from(PACKAGE))

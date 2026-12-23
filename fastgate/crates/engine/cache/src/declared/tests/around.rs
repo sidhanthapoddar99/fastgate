@@ -172,6 +172,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
             around: Around {
                 reads: &reads,
                 made,
+                own: true,
                 ..Around::default()
             },
             ..fixture.request(&fixture.project.root, &[])
