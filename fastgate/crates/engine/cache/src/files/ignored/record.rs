@@ -3,11 +3,12 @@
 
 use super::output::{Read, one};
 use super::packages::{self, Packages};
+use super::python;
 use super::walk::Chain;
 use super::{Digests, Ignored};
 use crate::files::scan::look;
 use crate::files::seen::{Look, Seen};
-use crate::files::stamp::Stamp;
+use crate::files::stamp::{Stamp, sealed};
 use fastgate_base::hex;
 use fastgate_workspace::config::FastIgnore;
 use serde::{Deserialize, Serialize};
@@ -137,17 +138,36 @@ impl Recheck {
     /// As [`Self::file`], for what an installer wrote down. Some of it counts by a part of its text
     /// alone, which a new revision never shows to be the same.
     fn mark(&self, path: &str, was: &Row) -> Option<Row> {
-        let (_, stamp) = Stamp::behind(&self.look.root.join(path)).ok()??;
-        if hex::encode(packages::revision(&stamp)) == was.revision() {
+        if hex::encode(packages::revision(&self.behind(path)?)) == was.revision() {
             return Some(was.clone());
         }
-        if !self.reads {
+        if !self.reads && !path.ends_with('/') {
             return None;
         }
-        let mut found = Packages::default();
-        found.bytes(&self.look, path.to_owned()).ok()?;
-        let now = Row::new(found.content.get(path)?, found.revisions.get(path));
+        let now = self.installed(path)?;
         (now.content() == was.content()).then_some(now)
+    }
+
+    fn behind(&self, path: &str) -> Option<Stamp> {
+        let found = Stamp::behind(&self.look.root.join(path)).ok()?;
+        found.map(|(_, stamp)| stamp)
+    }
+
+    /// The row of a file that an installer wrote, by its bytes, or of a folder of packages, by the
+    /// names in it. What tools hide there for themselves is no package.
+    fn installed(&self, path: &str) -> Option<Row> {
+        if !path.ends_with('/') {
+            let mut found = Packages::default();
+            found.bytes(&self.look, path.to_owned()).ok()?;
+            let content = found.content.get(path)?;
+            return Some(Row::new(content, found.revisions.get(path)));
+        }
+        let stamp = self.behind(path)?;
+        let names = packages::names(&self.look, path).ok()?;
+        let names = names.iter().map(|entry| entry.name.as_bytes());
+        let shown = names.filter(|name| !name.starts_with(b".") && name != b"__pycache__");
+        let names: Vec<&[u8]> = shown.collect();
+        Some(Row::new(&sealed(&names), Some(&packages::revision(&stamp))))
     }
 
     fn now(&self, path: &str, was: &Row, installed: bool, through: &BTreeSet<String>) -> Now {
@@ -252,12 +272,31 @@ impl Counted {
         self
     }
 
-    /// Notes which folders above the recorded paths are links now.
-    pub fn trace(&mut self, look: &Recheck) {
+    /// This list with what only the disk says now: the names in each folder of packages, and which
+    /// folders above the recorded paths are links. `None` when a package came or went at or after
+    /// `since`, the time before the look that the pass counts by.
+    pub fn trace(mut self, look: &Recheck, since: (i64, i64)) -> Option<Self> {
+        // An environment that holds no package yet has no row that says so.
+        let homes = self.installed.keys();
+        let homes = homes.filter_map(|path| path.strip_suffix(python::CONFIG)?.strip_suffix('/'));
+        let sites = homes.map(|home| python::environment_sites(&look.look, home));
+        for site in sites.collect::<Result<Vec<_>, _>>().ok()?.concat() {
+            let site = site + "/";
+            if look.behind(&site).is_some() {
+                self.installed.entry(site).or_default();
+            }
+        }
+        for (path, row) in &mut self.installed {
+            if path.ends_with('/') && row.0.is_empty() {
+                let still = look.behind(path)?.newest() < since;
+                *row = look.installed(path).filter(|_| still)?;
+            }
+        }
         let paths = self.files.keys().chain(self.installed.keys());
         let folders: BTreeSet<&str> = paths.flat_map(|path| above(path)).collect();
         let links = folders.into_iter().filter(|folder| look.link(folder));
         self.through = links.map(str::to_owned).collect();
+        Some(self)
     }
 
     /// The first change of `changed`, relative to the checkout's top, that lies in a folder the
@@ -290,6 +329,17 @@ impl Ignored {
         let files = rows(&self.files);
         let mut installed = rows(&self.installed);
         installed.retain(|path, _| !files.contains_key(path));
+        // A package that is new shows only in the folder that holds it, which has no row in the
+        // key. The folder of a file that an installer wrote is the package itself.
+        let homes = installed.iter().flat_map(|(path, row)| {
+            let homes = above(path).skip(usize::from(!row.revision().is_empty()));
+            homes.filter(|home| {
+                let mut packages = self.packages.iter();
+                packages.any(|folder| Path::new(home).starts_with(folder))
+            })
+        });
+        let homes: BTreeSet<String> = homes.map(|home| format!("{home}/")).collect();
+        installed.extend(homes.into_iter().map(|home| (home, Row::default())));
         Counted {
             files,
             installed,

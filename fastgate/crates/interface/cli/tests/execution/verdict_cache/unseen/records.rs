@@ -226,6 +226,55 @@ fn an_install_selects_its_targets_only_when_it_changed_something() {
     assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
 }
 
+/// uv, pip and Bun leave no one file that speaks for all their packages. A package that is new,
+/// gone or updated selects who can load it.
+#[test]
+fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
+    let python = |name: &str, version: &str| {
+        let site = ".venv/lib/python3.13/site-packages";
+        let list = format!("{site}/{name}-{version}.dist-info/RECORD");
+        (list, format!("{name}/__init__.py,,\n"))
+    };
+    let bun = |name: &str, version: &str| {
+        let own = format!("node_modules/{name}/package.json");
+        (own, format!(r#"{{"version":"{version}"}}"#))
+    };
+    type Package = fn(&str, &str) -> (String, String);
+    let installers: [(&str, Package); 2] = [(".venv", python), ("node_modules", bun)];
+    for (home, package) in installers {
+        let project = lane();
+        project.write(".gitignore", "/data/dist/\n/.venv/\n/node_modules/\n");
+        commit(project.root(), "ignore the packages");
+        project.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+        let install = |name, version| {
+            let (path, text) = package(name, version);
+            project.write(&path, &text);
+        };
+        let remove = |name, version| {
+            let path = project.root().join(package(name, version).0);
+            fs::remove_dir_all(path.parent().expect("a folder")).expect("removed");
+        };
+        let finds = |what: &str| {
+            let before = project.ran();
+            let (report, exit) = changed(&project);
+            assert_eq!(
+                (exit, project.ran()),
+                (0, before + 1),
+                "{home}: {what}: {report}"
+            );
+        };
+        install("one", "1.0");
+        project.fresh_once("the first run");
+        install("two", "1.0");
+        finds("a new package");
+        remove("one", "1.0");
+        install("one", "2.0");
+        finds("an updated one");
+        remove("two", "1.0");
+        finds("one is gone");
+    }
+}
+
 /// `cache prune` may drop what a checkout noted, but not silently what its passes count.
 #[cfg(target_os = "linux")]
 #[test]

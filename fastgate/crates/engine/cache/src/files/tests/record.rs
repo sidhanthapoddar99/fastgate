@@ -11,10 +11,18 @@ fn recheck(fixture: &Fixture) -> Recheck {
     Recheck::new(&fixture.root, &fixture.exclude, true)
 }
 
+/// The time now as the looks of this test tell it, a tick after what the test wrote.
+fn moment() -> (i64, i64) {
+    sleep(Duration::from_millis(10));
+    let (seconds, rest) = fastgate_base::fs::file::stamped_now();
+    let ahead = AHEAD.get().as_secs();
+    (seconds.saturating_add_unsigned(ahead), rest)
+}
+
 fn record(fixture: &Fixture, wanted: &Wanted) -> Counted {
-    let mut counted = ignored(fixture, wanted).record(|_| false);
-    counted.trace(&recheck(fixture));
-    counted
+    let since = moment();
+    let counted = ignored(fixture, wanted).record(|_| false);
+    counted.trace(&recheck(fixture), since).expect("a record")
 }
 
 /// The first path that is not as recorded, with an empty name for one that is gone.
@@ -123,6 +131,97 @@ fn a_manifest_written_again_is_looked_up() {
     assert_eq!(moved(&fixture, &counted).as_deref(), Some(manifest));
 }
 
+/// The files of one package at one version, with their texts.
+type Package = fn(&str, &str) -> Vec<(String, String)>;
+
+/// What uv, pip and Bun leave of the package `name` at `version`, below their folder.
+const INSTALLS: [(&str, &str, Package); 2] = [
+    (".venv", ".venv/pyvenv.cfg", |name, version| {
+        let site = ".venv/lib/python3.13/site-packages";
+        let list = format!("{site}/{name}-{version}.dist-info/RECORD");
+        let code = format!("{site}/{name}/__init__.py");
+        vec![
+            (list, format!("{name}/__init__.py,,\n")),
+            (code, version.into()),
+        ]
+    }),
+    (
+        "node_modules",
+        "node_modules/.bun/.keep",
+        |name, version| {
+            let manifest = format!(r#"{{"version":"{version}"}}"#);
+            let own = format!("node_modules/{name}/package.json");
+            let kept = format!("node_modules/.bun/{name}@{version}/package.json");
+            vec![(own, manifest.clone()), (kept, manifest)]
+        },
+    ),
+];
+
+/// No file of an installer speaks for these folders. A package that is new, gone or updated shows
+/// by the names in them, and what a tool hides there does not.
+#[test]
+fn a_package_that_is_new_gone_or_updated_is_told() {
+    super::later();
+    for (home, first, package) in INSTALLS {
+        let install = |fixture: &Fixture, name: &str, version: &str| {
+            for (path, text) in package(name, version) {
+                fixture.write(&path, &text);
+            }
+        };
+        let remove = |fixture: &Fixture, name: &str, version: &str| {
+            for (path, _) in package(name, version) {
+                let folder = fixture.root.join(path);
+                fs::remove_dir_all(folder.parent().expect("a folder")).expect("removed");
+            }
+        };
+        let fixture = ignoring(&format!("{home}\n"));
+        fixture.write(first, "home = /usr/bin\n");
+        install(&fixture, "one", "1.0");
+        install(&fixture, "two", "1.0");
+        let counted = record(&fixture, &all());
+        assert_eq!(moved(&fixture, &counted), None, "{home}");
+        fixture.write(&format!("{home}/.cache/one"), "a tool's own");
+        let plan = Recheck::new(&fixture.root, &fixture.exclude, false);
+        let (same, fresh) = counted.moved(&plan);
+        assert_eq!(same, None, "{home}: a cache");
+        assert!(fresh.is_some(), "{home}: the revision of now");
+        let told = |what: &str| {
+            let moved = moved(&fixture, &counted).unwrap_or_default();
+            assert!(
+                moved.starts_with(home) && moved.ends_with('/'),
+                "{home}: {what}: {moved}"
+            );
+        };
+        install(&fixture, "three", "1.0");
+        told("a new one");
+        remove(&fixture, "three", "1.0");
+        assert_eq!(moved(&fixture, &counted), None, "{home}: as it was");
+        remove(&fixture, "two", "1.0");
+        told("one is gone");
+        install(&fixture, "two", "1.0");
+        remove(&fixture, "one", "1.0");
+        install(&fixture, "one", "2.0");
+        assert!(moved(&fixture, &counted).is_some(), "{home}: updated");
+    }
+}
+
+/// `uv venv` leaves an environment with no package in it.
+#[test]
+fn the_first_package_of_an_environment_is_told() {
+    super::later();
+    let (_, config, package) = INSTALLS[0];
+    let site = ".venv/lib/python3.13/site-packages";
+    let fixture = ignoring(".venv\n");
+    fixture.write(config, "home = /usr/bin\n");
+    fs::create_dir_all(fixture.root.join(site)).expect("a folder");
+    let counted = record(&fixture, &all());
+    assert_eq!(moved(&fixture, &counted), None);
+    for (path, text) in package("one", "1.0") {
+        fixture.write(&path, &text);
+    }
+    assert_eq!(moved(&fixture, &counted), Some(format!("{site}/")));
+}
+
 /// The files of a folder that became a link are other files, whatever they hold. A link that the
 /// pass itself read through stays what it was.
 #[cfg(unix)]
@@ -141,7 +240,7 @@ fn a_link_above_a_file_counts_only_where_the_pass_read_through_it() {
     let look = recheck(&fixture);
     assert!(through.add(&look, "dist/data/a".into(), later()));
     assert_eq!(moved(&fixture, &through).as_deref(), Some("dist/data/a"));
-    through.trace(&look);
+    let through = through.trace(&look, moment()).expect("a record");
     assert_eq!(moved(&fixture, &through), None);
 }
 

@@ -43,7 +43,7 @@ pub(super) fn environment(look: &Look, home: &Path, found: &mut Packages) -> Res
     Ok(())
 }
 
-fn environment_sites(look: &Look, shown: &str) -> Result<Vec<String>, Stop> {
+pub(super) fn environment_sites(look: &Look, shown: &str) -> Result<Vec<String>, Stop> {
     let mut sites = vec![format!("{shown}/Lib/site-packages")];
     for python in names(look, &format!("{shown}/lib"))? {
         if python.name.starts_with("python") || python.name.starts_with("pypy") {

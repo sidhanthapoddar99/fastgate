@@ -157,7 +157,7 @@ impl Run<'_> {
             }
         }
         counted.opened = opened;
-        counted.trace(&look);
+        let counted = counted.trace(&look, since)?;
         if !self.scoped.contains_key(target) {
             return Some(counted);
         }
