@@ -155,12 +155,13 @@ mod tests {
         let wakes = press.clone();
         let wake = move || wakes.send('w').map_err(|e| e.to_string());
         let held = keys.hold_with(wake, STILL).expect("it stands still");
-        assert_eq!(heard.recv(), Ok('w'), "the wake itself");
         press.send('b').expect("a reader");
-        let none = heard.recv_timeout(Duration::from_millis(50));
-        assert!(none.is_err(), "`b` is the command's: {none:?}");
+        // The thread can stand still before it reads the wake, which it then reads after the hold.
+        let read = std::iter::from_fn(|| heard.recv_timeout(Duration::from_millis(50)).ok());
+        let read: Vec<char> = read.collect();
+        assert!(!read.contains(&'b'), "`b` is the command's: {read:?}");
         drop(held);
-        assert_eq!(heard.recv(), Ok('b'), "the view reads again");
+        assert!(heard.iter().any(|key| key == 'b'), "the view reads again");
         drop(press);
         thread.join().expect("it ends");
     }
