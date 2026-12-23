@@ -470,6 +470,7 @@ fn a_script_named_by_its_whole_path_is_followed_like_one_named_from_the_top() {
         &["sh", "-c", "sh \"$TOP/app/entry\""],
         &["env", "sh", &format!("{top}/./app/../app/entry")],
         &["node", &format!("{top}/call.js")],
+        &["node", &format!("{top}/call")],
     ] {
         for cwd in ["", "app"] {
             let found = from(dir.path(), cwd, argv);

@@ -76,7 +76,7 @@ impl Run<'_> {
         };
         let jobs = self.prepare_jobs(asked);
         let first = self.take_preparation();
-        let taken = self.take(&jobs, &listing);
+        let taken = self.take(&jobs, &listing, false);
         self.unbuilt.clear();
         self.keep_moved(first);
         for (job, now) in jobs.iter().zip(taken) {
@@ -118,9 +118,9 @@ impl Run<'_> {
     }
 
     /// Replaces the look that `target` starts from with `now`. The key of a target that runs comes
-    /// from its first look. When an input moved since, that look stays, and the look after the
-    /// commands refuses the pass. The watch is planned again, because an ignored file that the key
-    /// leaves out may be new in `now`.
+    /// from its first look, and so does what a step may read. When an input moved since, that look
+    /// stays, and the look after the commands refuses the pass. The watch is planned again, because
+    /// an ignored file that the key leaves out may be new in `now`.
     fn start_from(
         &mut self,
         target: &str,
@@ -134,7 +134,9 @@ impl Run<'_> {
         self.start_folders.remove(target);
         self.note_start(target, &now, snapshots);
         if let Some(mut pending) = self.pending.remove(target) {
+            let unsaid = pending.before.unsaid.take();
             pending.before = now;
+            pending.before.unsaid = unsaid;
             pending.watch = Watch::Idle;
             self.plan_watch(target, &mut pending);
             self.pending.insert(target.to_owned(), pending);

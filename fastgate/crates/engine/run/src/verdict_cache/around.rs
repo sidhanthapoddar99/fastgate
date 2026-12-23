@@ -45,6 +45,12 @@ pub(super) fn steps<'a>(
     steps
 }
 
+/// Whether a step that runs before `run` does not say what it reads.
+pub(crate) fn unsaid(config: &Config, above: &[String], run: &Run) -> bool {
+    let steps = steps(config, above, run);
+    steps.iter().any(|(_, step)| step.inputs.is_empty())
+}
+
 /// What each step inherits, by step name: the value of each name that the target's own `env` sets
 /// and the step's own does not, as the step sees it. The target's own value hides these from the
 /// target's environment, so only the step's part of the key holds them.

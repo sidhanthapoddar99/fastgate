@@ -870,7 +870,7 @@ impl Driver<'_, '_> {
                 "during preparation",
             );
         }
-        crate::frame::worker::after_steps(&mut batch.starts, after.starts);
+        batch.starts.extend(after.starts);
         batch.baseline = after.revisions;
         batch.steps.extend(reports);
         batch.steps_said = said;

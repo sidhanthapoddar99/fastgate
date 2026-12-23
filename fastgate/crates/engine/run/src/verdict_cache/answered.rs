@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::VerdictNote;
+use fastgate_cache::ordinary::{VerdictNote, ignored};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -154,7 +154,14 @@ impl Run<'_> {
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
-        let gone = names.into_iter().filter(|name| !still.contains_key(name));
+        // The step that may read such a file ran before the pass was stored, and the next run looks.
+        let after_step = |name: &String| {
+            let note = self.decisions.get(name).map(|(_, note)| note);
+            note.is_some_and(|note| note.changed == [ignored::STEPS])
+        };
+        let mut gone = names;
+        gone.retain(|name| !still.contains_key(name) && !after_step(name));
+        let gone = gone.into_iter();
         let told = gone.map(|name| {
             let inputs = self
                 .pending
@@ -215,7 +222,7 @@ impl Run<'_> {
             return BTreeSet::new();
         };
         let jobs = self.prepare_jobs(jobs);
-        let taken = self.take(&jobs, &listing);
+        let taken = self.take(&jobs, &listing, true);
         let mut known = BTreeSet::new();
         for (job, before) in jobs.into_iter().zip(taken) {
             let Ok(before) = before else { continue };
@@ -254,16 +261,15 @@ impl Run<'_> {
     }
 
     /// What `look` gives of `asked`, each with the steps above it for that look alone.
-    fn of_parts(
+    pub(super) fn of_parts(
         &mut self,
         asked: Vec<Asked>,
         look: impl FnOnce(&mut Self, &[(String, BTreeMap<String, String>)]) -> BTreeMap<String, String>,
     ) -> BTreeMap<String, String> {
+        let above = self.above.clone();
         let jobs = self.placed(asked);
         let snapshots = look(self, &jobs);
-        for (name, _) in jobs {
-            self.above.remove(&name);
-        }
+        self.above = above;
         snapshots
     }
 

@@ -702,12 +702,30 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
-    if let Some((step, why)) =
-        steps::run_needed(req, t.run, cache.as_deref(), stage.done, t.slice, t.share)
-    {
+    let ran = steps::run_needed(
+        req,
+        t.run,
+        cache.as_deref_mut(),
+        stage.done,
+        t.slice,
+        t.share,
+    );
+    if let Some((step, why)) = ran {
         return steps::blocked(req, t.name, &step, why.as_deref());
     }
+    if let Some(reused) = reused_after_steps(t, cache.as_deref_mut()) {
+        return reused;
+    }
     launch(req, t, stage, cache).report
+}
+
+/// The report of `t` when a pass matches now that its steps have run.
+fn reused_after_steps(
+    t: &target::In<'_>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
+) -> Option<TargetReport> {
+    let pass = cache.as_deref_mut()?.look_up_after_steps(t.name);
+    reused_by(t, pass, cache)
 }
 
 /// The report of `t` when it reuses `pass` and its log can name the run that made it.
@@ -869,34 +887,15 @@ fn serial_snapshot_asked(
     slice: Option<&RunUnit>,
     cache: &verdict_cache::Run<'_>,
 ) -> Vec<(String, BTreeMap<String, String>)> {
-    req.targets
-        .iter()
-        .enumerate()
-        .filter_map(|(index, name)| {
-            let run = req.config.runs.get(name)?;
-            if !matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-                // Only Rust targets share a build, and only a shared build reads the snapshot.
-                return None;
-            }
-            let t = target::In {
-                name,
-                run,
-                index,
-                share,
-                slice,
-                dir: req.dir,
-                filter: req.filter,
-                part: None,
-                compiler: BuilderCompiler::Skip,
-            };
-            if !reuse::eligible(req, &t, cache) {
-                return None;
-            }
-            let configured = t.environment(req);
-            let env =
-                keyed_environment(req.config, req.languages, req.root, (name, run), configured)?;
-            Some((name.clone(), env))
-        })
+    // Only Rust targets share a build, and only a shared build reads the snapshot.
+    let rust = |name: &String| {
+        let run = req.config.runs.get(name);
+        run.is_some_and(|run| matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)))
+    };
+    let targets = req.targets.iter().enumerate();
+    targets
+        .filter(|(_, name)| rust(name))
+        .filter_map(|(index, name)| reuse::keyed(req, (index, name), (share, slice), cache))
         .collect()
 }
 

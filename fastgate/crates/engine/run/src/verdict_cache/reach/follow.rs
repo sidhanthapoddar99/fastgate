@@ -149,7 +149,7 @@ impl Reader<'_> {
         };
         if self.lists(&path) && self.is_script(&path) {
             self.read(&path, line, Mode::Script);
-        } else if word.starts_with('.')
+        } else if (word.starts_with('.') || Path::new(word).is_absolute())
             && path.extension().is_none()
             && matches!(base(&line.words[0]), "node" | "bun" | "deno")
         {

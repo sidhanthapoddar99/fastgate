@@ -171,7 +171,13 @@ impl Whole {
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
         let wanted = wanted(request, listing, (folders, &links), until)?;
-        let ignored = ignored(listing, request, wanted, until)?;
+        let one = request.targets.first().filter(|_| {
+            listing.files().is_scoped()
+                && request.targets.len() == 1
+                && request.around.opens.is_none()
+        });
+        let own = one.map(|name| (request, *name));
+        let ignored = ignored(listing, own, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
@@ -376,6 +382,21 @@ impl Whole {
         });
     }
 
+    /// Whether no listed file that counts moved until the later look `now`, and HEAD neither.
+    pub(super) fn same_listed(&self, now: &Self) -> bool {
+        let moved = now.kept.files.moved_since(&self.kept.files);
+        let counts = |path: &PathBuf| self.opens(path) || now.opens(path);
+        !moved
+            .iter()
+            .any(|path| path == Path::new(HEAD_LOG) || counts(path))
+    }
+
+    /// Whether the entry at `path`, an absolute path, lies in the checkout and Git does not list it.
+    pub(super) fn ignores(&self, path: &Path) -> bool {
+        let own = path.strip_prefix(self.kept.files.root());
+        own.is_ok_and(|path| self.kept.files.file(path).is_none())
+    }
+
     /// One difference supplies the changed path and the first change of an entry that was there
     /// at the start, to explain to the user, and every file put back joins `out`. Only a producer
     /// can add outputs.
@@ -522,32 +543,32 @@ fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
         .ok_or_else(|| refusal("no boundary for the requested target"))
 }
 
-/// The ignored files that `request` counts, without the rest of its inputs.
+/// The ignored files that `request` counts in the whole checkout, whatever its boundary leaves out,
+/// without the rest of its inputs.
 pub fn only_ignored(
     request: &Request<'_>,
     listing: &Listing<'_>,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let wanted = wanted(request, listing, (Vec::new(), &linked(listing)), until)?;
-    ignored(listing, request, wanted, until)
+    ignored(listing, None, wanted, until)
 }
 
-/// The ignored state as `wanted` asks for it, read once for every target that asks the same.
+/// The ignored state as `wanted` asks for it, within the boundary of the target `own` or in the
+/// whole checkout, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
-    request: &Request<'_>,
+    own: Option<(&Request<'_>, &str)>,
     mut wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
-    let target = request.targets.first().copied().filter(|_| {
-        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
-    });
     // Scope::new uses the owning boundary and its transitive dependencies.
     // A different leaf in that boundary needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
-    let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    let boundary = own.map(|(request, name)| boundary(request, name));
+    let boundary = boundary.transpose()?;
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
@@ -575,8 +596,8 @@ fn ignored(
         }
     };
     let read = || {
-        let scope =
-            target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
+        let scope = own
+            .map(|(request, name)| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
             .ignored_for(&entries, &key.0, until, (scope, &listing.observed))

@@ -7,6 +7,7 @@ mod trace;
 use super::{Results, VerdictKey, VerdictNote};
 use crate::files::ignored::{Ignored, visible_ignored};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -14,7 +15,9 @@ use std::{
 
 type Entries = BTreeMap<String, [u8; 32]>;
 /// The part of a key that holds the ignored files.
-pub const PART: &str = "ignored files";
+const PART: &str = "ignored files";
+/// The part that holds those that count only because a step does not say what it reads.
+pub const STEPS: &str = "ignored files that a step may read";
 const MAX_SHOWN: usize = 8;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -92,7 +95,7 @@ impl Results {
         baseline: Option<&Baseline>,
     ) -> Option<Changes> {
         let old = baseline?;
-        if key.parts.get(PART)? == &old.part {
+        if part(key)? == old.part {
             return None;
         }
         let now = ignored.counted();
@@ -117,18 +120,28 @@ impl Results {
         origin: &str,
     ) -> bool {
         let previous = note.ignored_pass.take();
-        let Some(part) = key.parts.get(PART) else {
+        let Some(part) = part(key) else {
             return false;
         };
         let count = ignored.counted().len();
-        let changed = previous.as_ref().is_none_or(|old| old.part != *part);
+        let changed = previous.as_ref().is_none_or(|old| old.part != part);
         note.ignored_pass = Some(Baseline {
             origin: origin.to_owned(),
-            part: part.clone(),
+            part,
             count,
         });
         changed
     }
+}
+
+/// What `key` says of every ignored file that counts.
+fn part(key: &VerdictKey) -> Option<String> {
+    let own = key.parts.get(PART)?;
+    let Some(steps) = key.parts.get(STEPS) else {
+        return Some(own.clone());
+    };
+    let both = Sha256::new_with_prefix(own).chain_update(steps);
+    Some(fastgate_base::hex::encode(both.finalize()))
 }
 
 fn protected(name: &str) -> bool {

@@ -289,6 +289,24 @@ impl Ignored {
         &self.files
     }
 
+    /// The digest of what only one of this look and `known` counts, or both count with another
+    /// content.
+    pub fn beyond(&self, known: &Self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for (one, other) in [
+            (&self.installed, &known.installed),
+            (&known.installed, &self.installed),
+            (&self.files, &known.files),
+            (&known.files, &self.files),
+        ] {
+            let own = one
+                .iter()
+                .filter(|(path, held)| other.get(*path) != Some(held));
+            hash.update(digest(own));
+        }
+        hash.finalize().into()
+    }
+
     /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)
@@ -327,7 +345,7 @@ impl Ignored {
     }
 }
 
-fn digest(digests: &Digests) -> [u8; 32] {
+fn digest<'d>(digests: impl IntoIterator<Item = (&'d String, &'d [u8; 32])>) -> [u8; 32] {
     let mut hash = Sha256::new();
     for (path, digest) in digests {
         feed(&mut hash, path.as_bytes(), digest);

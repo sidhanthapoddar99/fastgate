@@ -178,6 +178,14 @@ impl Leaf {
             retired: true,
         }
     }
+
+    pub(super) fn reused(report: TargetReport) -> Self {
+        Self {
+            report,
+            outcome: Outcome::Passed,
+            retired: true,
+        }
+    }
 }
 
 /// A part's observations name its parent target and the part, so whoever reads them by target,

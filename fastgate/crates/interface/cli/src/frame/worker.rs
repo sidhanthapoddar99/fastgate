@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::io;
 
 mod start;
-pub(crate) use start::{Look, Start, Starts, after_steps};
+pub(crate) use start::{Look, Start, Starts};
 
 /// What a command hands each worker it starts.
 #[derive(Serialize, Deserialize)]

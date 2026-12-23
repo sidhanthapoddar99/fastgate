@@ -1,7 +1,7 @@
 //! The inputs of a target at one moment, as its key holds them.
 
 mod to_worker;
-mod unsaid;
+pub(super) mod unsaid;
 pub(super) use to_worker::SnapshotHandoff;
 
 use super::apart::Apart;
@@ -109,10 +109,13 @@ impl Snapshot {
         &self.inputs
     }
 
-    /// The ignored files that the target's pass rests on.
-    pub(super) fn ignored(&self) -> &fastgate_cache::files::ignored::Ignored {
-        let unsaid = self.unsaid.as_ref();
-        unsaid.map_or_else(|| self.inputs.whole().ignored(), |unsaid| &unsaid.ignored)
+    /// The ignored files that the target's pass rests on. `None` when this process did not see them
+    /// all as the pass holds them.
+    pub(super) fn ignored(&self) -> Option<&fastgate_cache::files::ignored::Ignored> {
+        match &self.unsaid {
+            Some(unsaid) => unsaid.found.ignored.as_deref(),
+            None => Some(self.inputs.whole().ignored()),
+        }
     }
 
     pub(super) fn facts(&self) -> &[(String, String)] {
@@ -168,9 +171,7 @@ impl Snapshot {
                 "the packages or their test targets changed during the command".into(),
             ));
         }
-        self.unsaid.as_ref().map_or(Ok(()), |unsaid| {
-            unsaid.verify(after.unsaid.as_ref(), redactor, self.files.exclusions())
-        })
+        Ok(())
     }
 
     /// The look one process hands another: three SHA-256 hex digests joined by `:`. The first
@@ -271,6 +272,9 @@ pub(super) struct Reader<'a> {
     reads: Option<&'a Table>,
     /// The environment each step starts with, read once per run.
     pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
+    /// What the run found after its steps, by target, for a look that a pass is keyed by. No other
+    /// look reads the ignored files that only a step may read.
+    pub(super) after_steps: Option<&'a BTreeMap<String, super::after_steps::IgnoredLook>>,
 }
 
 impl<'a> Run<'a> {
@@ -289,6 +293,7 @@ impl<'a> Run<'a> {
             repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
             step_environments: &self.step_environments,
+            after_steps: None,
         }
     }
 }
@@ -525,10 +530,11 @@ impl Reader<'_> {
             Arc::new(inputs)
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
-        // Any other target counts every ignored file already.
-        if request.over == Sees::Folders {
+        if let Some(after) = self.after_steps {
             request.over = Sees::Everything;
-            snapshot.unsaid = unsaid::Unsaid::of(&steps, &request, listing)?;
+            let known = snapshot.inputs.whole().ignored();
+            let after = after.get(target);
+            snapshot.unsaid = unsaid::Unsaid::of(&steps, (&request, known), listing, after);
         }
         snapshot.data_note = data_note;
         snapshot.draft = draft;
