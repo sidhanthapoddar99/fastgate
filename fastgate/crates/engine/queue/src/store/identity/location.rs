@@ -1,6 +1,10 @@
 use super::super::{check_dir, io};
 use crate::machine::prove_local;
+#[cfg(feature = "test-queue")]
+use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+#[cfg(feature = "test-queue")]
+use fastgate_schedule::Limits;
 use std::path::{Path, PathBuf};
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
@@ -22,6 +26,17 @@ fn known_switch(enabled: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>)
 
 pub(crate) fn private_runtime() -> Option<std::ffi::OsString> {
     fixture_runtime(cfg!(feature = "test-queue"), |name| std::env::var_os(name))
+}
+
+/// The free disk space that a private queue leaves: what its config names, and one byte for the
+/// default, so the disks are still read. How full the disk of the machine is says nothing about
+/// what a test proves, and a test that waits for space fails on some days only.
+#[cfg(feature = "test-queue")]
+pub(crate) fn private_disk_floor(named: Amount) -> Amount {
+    if named == Limits::test_defaults().disk_floor {
+        return Amount::Count(1);
+    }
+    named
 }
 
 fn fixture_runtime(
