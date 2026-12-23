@@ -3,8 +3,9 @@
 
 use super::super::whole::Project;
 use super::{changed, planned};
-use crate::common::{commit, document};
+use crate::common::{commit, document, git, target};
 use crate::execution::run::after_a_wait;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -67,6 +68,96 @@ fn a_damaged_record_selects_its_target() {
         let (report, exit) = changed(&project);
         assert_eq!(exit, 3, "the new record is whole: {report}");
     }
+}
+
+/// The look that a damaged record costs finds the pass, and leaves a whole record.
+#[test]
+fn a_damaged_record_costs_one_look_and_no_run() {
+    let project = lane();
+    project.fresh_once("the first run");
+    for record in records_of(&project, OPENED) {
+        fs::write(record, b"").expect("damaged");
+    }
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
+    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "the look left a whole record: {report}");
+    finds_the_edit(&project, "B");
+}
+
+/// A second worktree of the project, at its commit, with the ignored `files`.
+fn worktree(project: &Project, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("tree");
+    let path = tree.to_str().expect("a UTF-8 path");
+    git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    fs::create_dir_all(tree.join("data/dist")).expect("a folder");
+    for (file, text) in files {
+        fs::write(tree.join(file), text).expect("an ignored file");
+    }
+    (beside, tree)
+}
+
+fn changed_in(project: &Project, tree: &Path) -> (Value, i32) {
+    let mut command = project.sample.kept_command();
+    let command = command.current_dir(tree);
+    let out = command
+        .args(["run", "--json", "--changed", "HEAD"])
+        .output();
+    document(&out.expect("the binary runs"))
+}
+
+/// An edit to [`OPENED`] in `tree` that `run --changed` finds there.
+#[track_caller]
+fn finds_the_edit_in(project: &Project, tree: &Path) {
+    let run = || changed_in(project, tree);
+    let before = project.ran();
+    let (report, exit) = run();
+    assert_eq!(
+        (exit, project.ran()),
+        (3, before),
+        "nothing changed: {report}"
+    );
+    fs::write(tree.join(OPENED), "B").expect("the edit");
+    let (report, _) = run();
+    assert_eq!(project.ran(), before + 1, "{report}");
+}
+
+/// A pass that another checkout made answers here too, and counts this checkout's ignored file.
+#[test]
+fn a_reused_pass_leaves_a_record_in_the_checkout_that_reuses_it() {
+    let project = lane();
+    project.fresh_once("the first run");
+    let (_beside, tree) = worktree(&project, &[(OPENED, "A")]);
+    let (report, exit) = changed_in(&project, &tree);
+    assert_eq!(
+        exit, 3,
+        "nothing passed here yet, and nothing changed: {report}"
+    );
+    let before = project.ran();
+    let report = project.run_in(&tree);
+    assert_eq!(project.ran(), before, "the pass answers here: {report}");
+    finds_the_edit_in(&project, &tree);
+}
+
+/// The last pass that a checkout made can count other files than the one it reuses next.
+#[test]
+fn a_reused_pass_replaces_the_record_of_another_pass() {
+    let project = lane();
+    project.fresh_once("the pass that opens the file");
+    let other = "data/dist/other.json";
+    let (_beside, tree) = worktree(&project, &[(OPENED, "A"), (other, "A")]);
+    let note = fs::read_to_string(tree.join("note")).expect("the note");
+    fs::write(tree.join("note"), note.replace(OPENED, other)).expect("the edit");
+    let before = project.ran();
+    project.run_in(&tree);
+    assert_eq!(project.ran(), before + 1, "a pass that opens another file");
+    fs::write(tree.join("note"), note).expect("the edit undone");
+    project.run_in(&tree);
+    assert_eq!(project.ran(), before + 1, "the pass of the other checkout");
+    finds_the_edit_in(&project, &tree);
 }
 
 /// The key counts each ignored file in the folders of the target, whether or not the config or the
@@ -196,6 +287,21 @@ fn a_run_keeps_its_selection_while_its_targets_pass() {
     assert_eq!((exit, project.ran()), (0, before + 3), "{report}");
     let (report, exit) = changed(&project);
     assert_eq!(exit, 3, "every record is of the new pass: {report}");
+}
+
+/// The starter answers `a` from its pass and leaves a whole record, before a worker runs `b`.
+#[test]
+fn a_run_keeps_its_selection_when_a_look_repairs_a_record() {
+    let project = sharing(IN_TURN);
+    for record in records_of(&project, OPENED) {
+        fs::write(record, b"").expect("damaged");
+    }
+    let edited = format!("echo b >> 'GIT/ran'\ntrue\ncat {OPENED}\n");
+    project.write("b.sh", &edited);
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
+    assert!(!target(&report, "a")["reused"].is_null(), "{report}");
 }
 
 /// An edit that lands while the run waits for the machine changes what the run was asked to check.
