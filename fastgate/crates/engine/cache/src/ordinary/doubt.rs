@@ -77,32 +77,31 @@ impl Results {
         (failed, root): (&VerdictKey, &Path),
         id: &str,
     ) {
-        self.renew(keys, (STARTED, &self.start(failed, root)), id);
+        let id = unique(id);
+        self.mark(&self.start(failed, root), &id);
+        renew(keys, STARTED, &id);
     }
 
     /// Does the same for a target whose passes every checkout with the same files shares: no
-    /// earlier pass that `failed` can end answers in any of them.
+    /// earlier pass that `failed` can end answers in any of them. A failure of the same run stands:
+    /// the start leaves its mark, so [`Self::failed_in`] still tells of it.
     pub fn remember_shared_start<'k>(
         &self,
         keys: impl IntoIterator<Item = &'k mut VerdictKey>,
         failed: &VerdictKey,
         id: &str,
     ) {
-        self.renew(keys, (SINCE, &self.failure(failed)), id);
-    }
-
-    /// Writes a fresh mark at `path`, and makes `keys` those of a pass made after it. `word` is what
-    /// stands before such a mark in a key.
-    fn renew<'k>(
-        &self,
-        keys: impl IntoIterator<Item = &'k mut VerdictKey>,
-        (word, path): (&str, &Path),
-        id: &str,
-    ) {
-        let id = unique(id);
-        self.mark(path, &id);
-        for key in keys {
-            key.selector = renewed(&key.selector, word, &id);
+        let start = unique(id);
+        // No failure comes between the look at the last mark and this one.
+        let was_red = with_ordinary(&self.failure(failed), LockMode::Exclusive, |path| {
+            let was_red = self.failed_in(failed, id);
+            if !was_red {
+                let _ = write_mark(path, &start);
+            }
+            was_red
+        });
+        if !was_red.unwrap_or(false) {
+            renew(keys, SINCE, &start);
         }
     }
 
@@ -266,6 +265,14 @@ fn write_mark(path: &Path, id: &str) -> io::Result<()> {
 fn renewed(selector: &str, word: &str, id: &str) -> String {
     let known = selector.find(word).unwrap_or(selector.len());
     format!("{}{word}{id}", &selector[..known])
+}
+
+/// Makes `keys` those of a pass made after the mark `id`. `word` is what stands before such a mark in
+/// a key.
+fn renew<'k>(keys: impl IntoIterator<Item = &'k mut VerdictKey>, word: &str, id: &str) {
+    for key in keys {
+        key.selector = renewed(&key.selector, word, id);
+    }
 }
 
 /// The marks in `key`, each with its word. What stands before them holds no space.

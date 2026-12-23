@@ -482,6 +482,26 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     assert!(store.same_failure(&later, &failed, &v.root));
 }
 
+/// Two targets of a run have one part, each in a worker of its own, and an older pass matched for
+/// both. The second worker starts the part after it was red in the first.
+#[test]
+fn a_start_keeps_the_failure_of_its_own_run() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let mut second = failed.clone();
+    store.since_failure([&mut second], &failed, &v.root);
+    store.remember_shared_start([], &failed, "run");
+    store.remember_failure(&failed, "run");
+    store.remember_shared_start([&mut second], &failed, "run");
+    assert!(store.failed_in(&failed, "run"));
+    assert!(!store.same_failure(&second, &failed, &v.root));
+    // The next run starts it anew, and its pass counts.
+    store.remember_shared_start([&mut second], &failed, "next");
+    assert!(!store.failed_in(&failed, "next"));
+    assert!(store.same_failure(&second, &failed, &v.root));
+}
+
 /// The pass that was there at the look rests on a file beside the key that moved. One whose file is
 /// back when the failure ends, or that came after the look, is over the files that the failure was
 /// over, and one that another failure or start ended meanwhile does not come back.
