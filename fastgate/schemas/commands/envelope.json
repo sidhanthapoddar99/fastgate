@@ -792,6 +792,463 @@
         }
       }
     },
+    "analyzed_period": {
+      "type": "object",
+      "description": "From the first moment on, and before the second, in milliseconds since the Unix epoch.",
+      "required": [
+        "since_ms",
+        "until_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "since_ms": {
+          "type": "integer"
+        },
+        "until_ms": {
+          "type": "integer"
+        }
+      }
+    },
+    "analyzed_filter": {
+      "type": "object",
+      "description": "Each part that is not null leaves out the runs it does not fit.",
+      "required": [
+        "project",
+        "worktree",
+        "target",
+        "command",
+        "result",
+        "starter",
+        "fastgate",
+        "filtered"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its path, or the end of it."
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "interrupted",
+            null
+          ]
+        },
+        "starter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fastgate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filtered": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Only the runs that chose some cases, or only those that did not."
+        }
+      }
+    },
+    "analyzed_read": {
+      "type": "object",
+      "description": "The runs the answer was made from.",
+      "required": [
+        "runs",
+        "projects",
+        "first_ms",
+        "last_ms",
+        "lacking"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "project",
+              "runs"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "The one with the most runs first."
+        },
+        "first_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the first of them started."
+        },
+        "last_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the last of them started."
+        },
+        "lacking": {
+          "type": "object",
+          "description": "How many of the runs lack a number.",
+          "required": [
+            "stages",
+            "core",
+            "threads"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "stages": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Where their time went."
+            },
+            "core": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The processor time of a target."
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The threads they were granted."
+            }
+          }
+        }
+      }
+    },
+    "analyzed_side": {
+      "type": "object",
+      "description": "One number over the runs of one side.",
+      "required": [
+        "runs",
+        "unknown",
+        "middle",
+        "low",
+        "high"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many runs know the number."
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many do not."
+        },
+        "middle": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The middle run's, by nearest rank. Null when no run knows it."
+        },
+        "low": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The usual spread: the lowest and the highest run without the lowest and the highest tenth."
+        },
+        "high": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "analyzed_verdict": {
+      "enum": [
+        "less",
+        "more",
+        "no_clear_difference",
+        "too_few_runs"
+      ],
+      "description": "`less` or `more` for a clear difference: each side has at least 5 runs, and the middle run of each side lies outside the usual spread of the other. `too_few_runs` is no clear difference either."
+    },
+    "analyzed_change": {
+      "type": "object",
+      "description": "One number on both sides.",
+      "required": [
+        "before",
+        "after",
+        "by",
+        "verdict"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/analyzed_side"
+        },
+        "after": {
+          "$ref": "#/$defs/analyzed_side"
+        },
+        "by": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "How much more the middle is after than before, as a part of it: -0.25 is a quarter less."
+        },
+        "verdict": {
+          "$ref": "#/$defs/analyzed_verdict"
+        }
+      }
+    },
+    "analyzed_target_key": {
+      "type": "object",
+      "description": "What times of one target have in common.",
+      "required": [
+        "project",
+        "target",
+        "kind",
+        "command"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`test`, or the gate's step."
+        },
+        "command": {
+          "type": "string",
+          "description": "What was asked for, such as `run` or `gate`."
+        }
+      }
+    },
+    "analyzed_about": {
+      "type": "object",
+      "description": "What it was and how it ended.",
+      "required": [
+        "short_id",
+        "run_id",
+        "project",
+        "command",
+        "args",
+        "result",
+        "started_ms",
+        "whole_ms",
+        "waited_ms",
+        "exit",
+        "ended_ms",
+        "worktree",
+        "commit",
+        "fastgate",
+        "started_by",
+        "wait_kind",
+        "wait_reason",
+        "edited"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "short_id": {
+          "$ref": "#/$defs/short_id_or_unknown"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Its internal ID."
+        },
+        "project": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "What was asked for, such as `run` or `gate`."
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its arguments without secrets. Null when they are not kept."
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "interrupted"
+          ]
+        },
+        "started_ms": {
+          "type": "integer",
+          "description": "In milliseconds since the Unix epoch."
+        },
+        "whole_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From the command to its verdict."
+        },
+        "waited_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Of that, in line."
+        },
+        "exit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended_ms": {
+          "type": "integer"
+        },
+        "worktree": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Null in an export that hides it."
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fastgate": {
+          "type": "string",
+          "description": "The version that ran it."
+        },
+        "started_by": {
+          "$ref": "#/$defs/starter"
+        },
+        "wait_kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The queue's word for what held it the longest."
+        },
+        "wait_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The same as a sentence."
+        },
+        "edited": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "That files or the compiler changed while it ran."
+        }
+      }
+    },
+    "analyzed_grant": {
+      "type": "object",
+      "description": "What it was given, and what its targets took of it.",
+      "required": [
+        "threads",
+        "threads_used",
+        "memory_bytes",
+        "peak_bytes",
+        "peak_target"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "threads_used": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many were busy on average from its grant to its end."
+        },
+        "memory_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The most that one target took at once. What they took together is not measured."
+        },
+        "peak_target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "short_id_or_unknown": {
       "anyOf": [
         {
