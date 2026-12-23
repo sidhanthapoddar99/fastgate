@@ -168,6 +168,10 @@ impl Run<'_> {
         let look = self.recheck(true);
         let whole = at.inputs().whole();
         let mut counted = whole.unlisted(at.ignored()?);
+        if at.unsaid.is_some() {
+            // The target itself may have made a file after its steps.
+            counted = whole.unlisted(whole.ignored()).beside(counted)?;
+        }
         for path in self.stamped(at.inputs().stamps().iter().chain(artifacts))? {
             let own = Path::new(&path);
             let known = at.files.lists(own) || whole.answers_for(&at.files.root().join(own));

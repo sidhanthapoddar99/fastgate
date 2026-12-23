@@ -158,6 +158,9 @@ pub struct TargetReport {
 pub struct ReusedPass {
     pub origin: String,
     pub passed: usize,
+    /// The content of the ignored files that its steps left, where the pass rests on it. No report
+    /// shows it.
+    pub after_steps: Option<String>,
 }
 
 impl TargetReport {
@@ -224,11 +227,11 @@ impl TargetReport {
     pub fn reused_leaves<'a>(
         &'a self,
         needs: &'a [String],
-    ) -> impl Iterator<Item = (&'a str, &'a [String])> {
+    ) -> impl Iterator<Item = (&'a str, &'a [String], &'a ReusedPass)> {
         let own = self.reused.iter().filter(|_| self.parts.is_empty());
-        let own = own.map(|_| (self.name.as_str(), &[][..]));
-        let parts = self.parts.iter().filter(|part| part.reused().is_some());
-        own.chain(parts.map(move |part| (part.name(), needs)))
+        let own = own.map(|pass| (self.name.as_str(), &[][..], pass));
+        let parts = self.parts.iter();
+        own.chain(parts.filter_map(move |part| Some((part.name(), needs, part.reused()?))))
     }
 
     /// How many packages rested, because the change that the run is over cannot reach them.

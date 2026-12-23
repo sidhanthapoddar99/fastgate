@@ -10,7 +10,6 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
-use super::after_steps::IgnoredLook;
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::unsaid::Unsaid;
@@ -228,15 +227,10 @@ impl<'a> Run<'a> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, &listing, after_steps);
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            let found = match outcome {
-                Ok(before) => {
-                    self.note_start(&job.target, &before, &mut digests);
-                    before.unsaid.map(|unsaid| unsaid.found)
-                }
-                Err(why) => after_steps.then(|| IgnoredLook::told(Err(why.0))),
-            };
-            self.after_steps
-                .extend(found.map(|found| (job.target, found)));
+            let Ok(before) = outcome else { continue };
+            self.note_start(&job.target, &before, &mut digests);
+            let found = before.unsaid.map(|unsaid| (job.target, unsaid.found));
+            self.after_steps.extend(found);
         }
         digests
     }
@@ -796,6 +790,7 @@ impl<'a> Run<'a> {
         let reused = ReusedPass {
             origin: pass.origin,
             passed: pass.counts.passed.get(),
+            after_steps: (pending.before.unsaid).and_then(|unsaid| unsaid.found.content.ok()),
         };
         Some((reused, pass.counts.skipped))
     }

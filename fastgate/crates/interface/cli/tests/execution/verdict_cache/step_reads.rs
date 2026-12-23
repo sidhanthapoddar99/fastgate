@@ -94,6 +94,10 @@ impl Stepped {
     }
 
     fn run_in(&self, dir: &Path, targets: &[&str]) -> (Value, i32) {
+        self.fastgate(dir, &[&["run", "--json"], targets].concat())
+    }
+
+    fn fastgate(&self, dir: &Path, words: &[&str]) -> (Value, i32) {
         let mut command = self.sample.kept_command();
         command.current_dir(dir);
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
@@ -101,7 +105,7 @@ impl Stepped {
         }
         let path = std::env::var("PATH").expect("a search path");
         command.env("PATH", format!("{}:{path}", self.programs.path().display()));
-        command.args(["run", "--json"]).args(targets);
+        command.args(words);
         document(&command.output().expect("the binary runs"))
     }
 
@@ -121,6 +125,12 @@ impl Stepped {
     #[track_caller]
     fn reused(&self) -> bool {
         self.green().0
+    }
+
+    /// How many targets a run of what changed since the commit finds.
+    fn selected(&self) -> Value {
+        let (report, _) = self.run(&["--changed", "HEAD"]);
+        report["verdict"]["targets"]["selected"].clone()
     }
 }
 
@@ -176,6 +186,12 @@ fn what_a_step_writes_inside_the_boundary_ends_no_reuse() {
             assert!(!project.reused(), "the first run");
             let (reused, notes) = project.green();
             assert!(reused, "{kind}{bytes}: {notes}");
+            if bytes != "echo same" {
+                write(project.sample.dir.path(), "app/note", "one\n");
+                assert!(!project.reused(), "a new note");
+                let (reused, notes) = project.green();
+                assert!(reused, "over what the step wrote again: {kind}{notes}");
+            }
         }
     }
 }
@@ -212,6 +228,9 @@ fn what_a_target_says_it_writes_ends_no_reuse() {
         &format!("needs = ['s']\n{kind}"),
     );
     assert!(!project.reused(), "the first run");
+    assert_eq!(project.selected(), 0);
+    write(dir, "app/gen/out.txt", "two\n");
+    assert_eq!(project.selected(), 1, "the pass counts the file it made");
     let (reused, notes) = project.green();
     assert!(reused, "{notes}");
 }
@@ -370,14 +389,9 @@ fn a_step_above_the_parts_of_a_target_counts_too() {
 fn a_changed_run_finds_an_edit_to_a_file_that_only_the_step_reads() {
     each(SCRIPT, "grep -q one data/local.in\n", |project| {
         assert!(!project.reused());
-        let changed = ["--changed", "HEAD"];
-        let selected = || {
-            let (report, _) = project.run(&changed);
-            report["verdict"]["targets"]["selected"].clone()
-        };
-        assert_eq!(selected(), 0);
+        assert_eq!(project.selected(), 0);
         write(project.sample.dir.path(), "data/local.in", "two\n");
-        assert_eq!(selected(), project.targets.len());
+        assert_eq!(project.selected(), project.targets.len());
     });
 }
 
@@ -477,34 +491,125 @@ fn a_listed_file_that_changes_while_the_steps_run_costs_the_pass() {
         let dir = project.sample.dir.path();
         write(dir, "app/note", "one\n");
         commit(dir, "a note");
-        assert!(!project.reused(), "the first run");
+        let (reused, notes) = project.green();
+        assert!(!reused, "the first run");
+        assert!(notes.to_string().contains("`app/note` changed"), "{notes}");
         let (reused, notes) = project.green();
         assert!(!reused, "{kind}{notes}");
         assert!(project.reused(), "the same files");
     }
 }
 
+/// The step writes the listed file again with what it held, which is no change. The pass still
+/// rests on the ignored file as the step left it, so what it held before starts the step again.
+#[test]
+fn a_listed_file_that_the_step_puts_back_leaves_the_pass_with_the_later_look() {
+    let step = "command = ['sh', 'app/prepare.sh']\noutputs = ['app/kept.txt']\n";
+    let body = "echo kept > app/kept.txt\necho new > data/seen.txt\n";
+    each(step, body, |project| {
+        let dir = project.sample.dir.path();
+        write(dir, "app/kept.txt", "kept\n");
+        commit(dir, "what the step writes again");
+        write(dir, "data/seen.txt", "old\n");
+        assert!(!project.reused(), "the first run");
+        write(dir, "data/seen.txt", "old\n");
+        let (_, notes) = project.green();
+        let seen = std::fs::read_to_string(dir.join("data/seen.txt")).expect("the file");
+        assert_eq!(seen, "new\n", "no pass rests on the old file: {notes}");
+        assert!(project.reused(), "as the step left them");
+    });
+}
+
 /// A target whose pass was reused stands behind a step that may read what the test of `beside`
 /// writes. That costs its next run the reuse, and this run nothing.
 #[test]
 fn a_file_that_another_target_writes_takes_back_no_reused_pass() {
+    let writes = "mkdir -p data\ndate +%s%N > data/report.txt\n";
     for step in [SCRIPT, LISTED] {
-        each(step, "true\n", |project| beside_a_writer(project, step));
+        each(step, "true\n", |project| {
+            beside_a_writer(project, step, (writes, &["two\n", "three\n"]));
+        });
     }
 }
 
-fn beside_a_writer(project: &Stepped, step: &str) {
+/// Nobody can read the ignored files with such a link among them. A command target counts the
+/// installed packages itself.
+#[test]
+fn a_link_that_another_target_leaves_takes_back_no_reused_pass() {
+    let writes = "[ $(cat beside/note) = one ] || {\nmkdir -p node_modules\n\
+                  : > node_modules/.package-lock.json\nln -sfn /usr node_modules/linked\n}\n";
+    each_of(&[RUST, GO], SCRIPT, "true\n", |project| {
+        beside_a_writer(project, SCRIPT, (writes, &["two\n"]));
+    });
+}
+
+/// The first look misses what the step makes, so the pass answers in the middle of the run, for a
+/// target with a step of its own in its worker. What `beside` writes later does not end the run.
+#[test]
+fn a_pass_found_after_the_steps_outlives_what_another_target_writes() {
+    let writes = "for _ in $(seq 200); do [ -e data/gen/out.txt ] || sleep 0.05; done\nsleep 0.5\n\
+                  echo late > data/report.txt\n";
+    each(SCRIPT, SAME, |project| {
+        let dir = project.sample.dir.path();
+        write_beside(project, writes);
+        let own = format!("needs = ['s']\n{}", project.kind);
+        let step = format!("{SCRIPT}{}", aside());
+        configure(dir, &step, project.targets, &own);
+        assert!(!project.reused(), "the first run");
+        std::fs::remove_dir_all(dir.join("data/gen")).expect("removed");
+        let (report, exit) = project.run(&[project.targets, &["beside"]].concat());
+        assert_eq!(exit, 0, "{report}");
+        assert!(dir.join("data/report.txt").exists(), "{report}");
+    });
+}
+
+/// A gate finds the passes of its tests first, and hands them to the process that runs its checks.
+/// One of those writes what the step may read.
+#[test]
+fn a_check_of_a_gate_takes_back_no_reused_pass() {
+    each(SCRIPT, "true\n", |project| {
+        let dir = project.sample.dir.path();
+        write_beside(project, "date +%s%N > data/report.txt\n");
+        let own = format!("needs = ['s']\n{}", project.kind);
+        let without = "[gate]\nwithout = ['typecheck']\n";
+        let step = format!("{SCRIPT}{without}{}rung = 'lint'\n", aside());
+        configure(dir, &step, project.targets, &own);
+        assert!(!project.reused(), "the first run");
+        let (report, exit) = project.fastgate(dir, &["gate", "--all", "--json"]);
+        assert_eq!(exit, 0, "{report}");
+        assert!(dir.join("data/report.txt").exists(), "{report}");
+        let rungs = report["rungs"].as_array().expect("the rungs");
+        let tests = rungs.iter().find(|rung| rung["name"] == "test");
+        let tests = &tests.expect("the tests")["details"];
+        for name in project.targets {
+            assert!(!target(tests, name)["reused"].is_null(), "{report}");
+        }
+    });
+}
+
+/// The lines of a target `beside` in a boundary of its own.
+fn aside() -> String {
+    let beside = COMMAND.replace("app/reporter", "beside/reporter");
+    format!(
+        "[boundary.aside]\npaths = ['beside/**']\n\
+         [target.beside]\nboundary = 'aside'\n{beside}"
+    )
+}
+
+/// The test of `beside`, which runs `writes`, and a file that its boundary counts.
+fn write_beside(project: &Stepped, writes: &str) {
     let dir = project.sample.dir.path();
-    let writes = "#!/bin/sh\nmkdir -p data\ndate +%s%N > data/report.txt\n";
     std::fs::create_dir(dir.join("beside")).expect("a folder");
-    let reporter = REPORTER.replacen("#!/bin/sh\n", writes, 1);
+    let reporter = REPORTER.replacen("#!/bin/sh\n", &format!("#!/bin/sh\n{writes}"), 1);
     write_script(&dir.join("beside/reporter"), &reporter);
     write(dir, "beside/note", "one\n");
-    let beside = COMMAND.replace("app/reporter", "beside/reporter");
-    let step = format!(
-        "{step}[boundary.aside]\npaths = ['beside/**']\n\
-         [target.beside]\nboundary = 'aside'\n{beside}"
-    );
+}
+
+/// The test of `beside` runs `writes`, once more for each of `edits`, beside reused targets.
+fn beside_a_writer(project: &Stepped, step: &str, (writes, edits): (&str, &[&str])) {
+    let dir = project.sample.dir.path();
+    write_beside(project, writes);
+    let step = format!("{step}{}", aside());
     let own = format!("needs = ['s']\n{}", project.kind);
     configure(dir, &step, project.targets, &own);
     let all = [project.targets, &["beside"]].concat();
@@ -520,7 +625,7 @@ fn beside_a_writer(project: &Stepped, step: &str) {
     // The first report may come before or after the step. The second run writes none.
     run(None);
     run(None);
-    for bytes in ["two\n", "three\n"] {
+    for bytes in edits {
         write(dir, "beside/note", bytes);
         run(Some(true));
         // The step has not run with the new report.

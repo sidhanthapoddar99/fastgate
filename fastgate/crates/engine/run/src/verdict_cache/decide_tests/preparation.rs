@@ -347,6 +347,36 @@ fn a_worker_without_a_look_after_the_steps_can_store_no_pass() {
     }
 }
 
+/// The look before the steps says nothing of what they may have read, so it does not stand in for
+/// one that failed after them.
+#[test]
+fn a_failed_look_after_the_steps_leaves_no_older_one() {
+    let mut c = consumers();
+    c.write("fastgate.toml", "[step.build]\ncommand=['sh','prepare']\n");
+    let root = c.loaded.root.clone();
+    committed_checkout(&root);
+    let file = root.join("fastgate.toml");
+    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    let languages = Languages::new();
+    let web = c.asked(&["web".to_owned()]);
+    let config = fs::read_to_string(&file).unwrap();
+    for fails in [false, true] {
+        let dir = c.claim(&format!("fails-{fails}"));
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.decide_all(&web);
+        assert!(run.inspected("web"));
+        if fails {
+            fs::write(&file, "another config").unwrap();
+        }
+        let asked = web.iter().cloned();
+        let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
+        run.look_after_steps(asked.collect());
+        fs::write(&file, &config).unwrap();
+        run.look_up_after_steps("web");
+        assert_eq!(run.inspected("web"), !fails);
+    }
+}
+
 /// What a change does to `web` at the handoff.
 #[derive(Default)]
 struct Expect<'a> {

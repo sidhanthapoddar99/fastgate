@@ -2,14 +2,16 @@
 //! target behind a step that does not say what it reads.
 
 use super::{Asked, Reused, Run};
+use fastgate_cache::declared::Outputs;
 use fastgate_cache::files::ignored::Ignored;
 use std::sync::Arc;
 
 /// The content of the ignored files that a target does not count anyway, or why nobody knows it.
 pub type Content = Result<String, String>;
 
-/// Why a target has no look after its steps, unless that look itself says why.
-const NO_LOOK: &str = "The run did not look at the ignored files right after the steps";
+fn unseen() -> Content {
+    Err("The run did not look at the ignored files right after the steps".to_owned())
+}
 
 /// What one look found of the ignored files that a target counts for its steps alone.
 #[derive(Clone)]
@@ -27,6 +29,20 @@ impl IgnoredLook {
             ignored: None,
         }
     }
+
+    /// This look, for a target that counts the ignored files `known` anyway.
+    pub(super) fn beyond(&self, known: &Ignored) -> Self {
+        let all = self.ignored.as_ref();
+        all.map_or_else(|| self.clone(), |all| Self::of(all, known))
+    }
+
+    /// The look that found `all`, for a target that counts the ignored files `known` anyway.
+    pub(super) fn of(all: &Arc<Ignored>, known: &Ignored) -> Self {
+        Self {
+            content: Ok(fastgate_base::hex::encode(all.beyond(known))),
+            ignored: Some(Arc::clone(all)),
+        }
+    }
 }
 
 impl Run<'_> {
@@ -38,15 +54,15 @@ impl Run<'_> {
         if asked.is_empty() {
             return;
         }
-        let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
-        for name in &names {
-            self.after_steps.remove(name);
-        }
+        let mut found = std::mem::take(&mut self.after_steps);
+        let config = &self.loaded.config;
+        let unsaid = asked
+            .iter()
+            .filter(|(name, _, above)| super::unsaid(config, above, &config.runs[name]));
+        found.extend(unsaid.map(|(name, ..)| (name.clone(), IgnoredLook::told(unseen()))));
         self.of_parts(asked, |run, jobs| run.digests(jobs, true));
-        for name in names {
-            let unseen = || IgnoredLook::told(Err(NO_LOOK.to_owned()));
-            self.after_steps.entry(name).or_insert_with(unseen);
-        }
+        found.append(&mut self.after_steps);
+        self.after_steps = found;
     }
 
     /// The content that [`Self::look_after_steps`] found for `target`, for another process.
@@ -56,33 +72,38 @@ impl Run<'_> {
 
     /// Takes what [`Self::told_after_steps`] gave in the process that ran the steps, if anything.
     pub fn tell_after_steps(&mut self, target: &str, content: Option<Content>) {
-        let content = content.unwrap_or_else(|| Err(NO_LOOK.to_owned()));
+        let content = content.unwrap_or_else(unseen);
         self.after_steps
             .insert(target.to_owned(), IgnoredLook::told(content));
     }
 
     /// The pass of `target` that matches once its steps have run, as in a new checkout, where they
-    /// make what the pass rests on. When none does, the target runs from this later look, or from
-    /// its first one when a listed file changed in between: a step may have read what it held, and
-    /// the look after the run then refuses the pass.
+    /// make what the pass rests on. When none does, the target runs from this later look. It stores
+    /// no pass when more than ignored files changed since the first one, because a step may have
+    /// read what was there.
     pub(crate) fn look_up_after_steps(&mut self, target: &str) -> Option<Reused> {
         let after = self.after_steps.get(target)?;
         let before = &self.pending.get(target)?.before;
-        let known = before.inputs().whole().ignored();
-        if before.unsaid.as_ref()?.rests_on(after, known) {
+        let after = after.beyond(before.inputs().whole().ignored());
+        if before.unsaid.as_ref()?.found.content == after.content {
             return None;
         }
         let first = self.pending.remove(target)?;
-        let noted = self.decisions.remove(target);
-        let asked = [(target.to_owned(), first.launched.clone())];
+        // The later look then tells what moved since the first one, not since one in between.
+        self.files = Some(Arc::clone(&first.before.files));
+        let asked = [(target.to_owned(), first.launched)];
         let reused = self.decide_all(&asked).reused.remove(target);
-        if let Some(now) = self.pending.get(target) {
-            let (was, now) = (first.before.inputs(), now.before.inputs());
-            if !was.same_but_ignored(now, &self.loaded.root) {
-                self.pending.insert(target.to_owned(), first);
-                self.decisions
-                    .extend(noted.map(|noted| (target.to_owned(), noted)));
-            }
+        let mut steps = Outputs {
+            by_steps: true,
+            ..Outputs::default()
+        };
+        let same = self.pending.get(target).map(|now| {
+            let (first, redactor) = (&first.before, self.redactor());
+            first.verify_unchanged(&now.before, Some(&mut steps), redactor, &|_| None)
+        });
+        if let Some(Err(why)) = same {
+            self.pending.remove(target);
+            self.refuse(target, why.0);
         }
         reused
     }

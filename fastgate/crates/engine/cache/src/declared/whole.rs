@@ -107,6 +107,8 @@ pub struct Outputs {
     /// What every counted ignored path that appeared during the run comes to, over all of them,
     /// not only those the two lists above name.
     pub created: Created,
+    /// Whether only steps ran in between, which make ignored files for what runs after them.
+    pub by_steps: bool,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -289,7 +291,10 @@ impl Whole {
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
+        let ignored = match out.by_steps {
+            true => Ok(()),
+            false => self.compare_ignored(after, out, publishing, visible, advice),
+        };
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -383,21 +388,6 @@ impl Whole {
                 self.kept.files.revisions(&keep)
             }
         });
-    }
-
-    /// Whether no listed file that counts moved until the later look `now`, and HEAD neither.
-    pub(super) fn same_listed(&self, now: &Self) -> bool {
-        let moved = now.kept.files.moved_since(&self.kept.files);
-        let counts = |path: &PathBuf| self.opens(path) || now.opens(path);
-        !moved
-            .iter()
-            .any(|path| path == Path::new(HEAD_LOG) || counts(path))
-    }
-
-    /// Whether the entry at `path`, an absolute path, lies in the checkout and Git does not list it.
-    pub(super) fn ignores(&self, path: &Path) -> bool {
-        let own = path.strip_prefix(self.kept.files.root());
-        own.is_ok_and(|path| self.kept.files.file(path).is_none())
     }
 
     /// One difference supplies the changed path and the first change of an entry that was there

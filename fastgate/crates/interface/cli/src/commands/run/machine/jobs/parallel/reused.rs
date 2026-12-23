@@ -345,12 +345,17 @@ impl Driver<'_, '_> {
         if batch.spans.is_empty() || batch.interrupted {
             return;
         }
-        let ids: Vec<JobId> = (batch.results.iter())
-            .filter(|(_, result)| result.reused())
-            .map(|(id, _)| id.clone())
-            .collect();
         let config = &self.work.loaded.config;
-        let leaves = ids.iter().map(|id| again::leaf(config, id)).collect();
+        let reused = batch.results.iter().filter_map(|(id, result)| {
+            let Settled::Judged(packet) = result else {
+                return None;
+            };
+            let told = packet.worker.leaf();
+            let after_steps = told.and_then(|leaf| leaf.after_steps.clone());
+            let leaf = (again::leaf(config, id), after_steps);
+            result.reused().then(|| (id.clone(), leaf))
+        });
+        let (ids, leaves): (Vec<JobId>, _) = reused.unzip();
         let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
