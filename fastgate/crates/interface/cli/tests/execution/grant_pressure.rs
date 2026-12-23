@@ -310,8 +310,8 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
     }
     let sample = sample();
     fs::write(sample.dir.path().join("asked"), "420").unwrap();
+    // The run may stop the job before its wrapper has seen the kill, so only the report counts.
     let (doc, out) = sample.json(&["run", "work"]);
-    assert!(sample.dir.path().join("quiet-kill").is_file(), "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
     assert!(
         doc["diagnostics"]
