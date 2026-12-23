@@ -3,6 +3,7 @@ mod inputs;
 use super::Run;
 use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
+use fastgate_cache::ordinary::counted::Record;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use inputs::Inputs;
@@ -387,7 +388,7 @@ pub struct DeferredPass {
     failed: super::VerdictKey,
     pass: super::VerdictPass,
     artifacts: Vec<super::InputStamp>,
-    counted: Option<fastgate_cache::files::ignored::Counted>,
+    record: Box<Record>,
 }
 
 impl std::fmt::Debug for DeferredPass {
@@ -412,10 +413,7 @@ impl Run<'_> {
         pending: &super::Pending,
         key: &super::VerdictKey,
         pass: super::VerdictPass,
-        (artifacts, counted): (
-            Vec<super::InputStamp>,
-            Option<fastgate_cache::files::ignored::Counted>,
-        ),
+        (artifacts, record): (Vec<super::InputStamp>, Record),
     ) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
@@ -424,7 +422,7 @@ impl Run<'_> {
             failed: pending.choice.failed.clone(),
             pass,
             artifacts,
-            counted,
+            record: Box::new(record),
         });
     }
 
@@ -444,17 +442,14 @@ impl Run<'_> {
                 && self.store.confirm_verdict(&attempt)
             {
                 let root = &self.loaded.root;
-                let name = proof.key.pass(&proof.pass.origin);
-                let store = || {
-                    (self.store).remember_verdict(
-                        root,
-                        &attempt,
-                        &proof.key,
-                        proof.pass,
-                        proof.artifacts,
-                    )
+                let (key, pass, artifacts) = (&proof.key, proof.pass, proof.artifacts);
+                let store = &self.store;
+                let stored = || {
+                    store
+                        .remember_verdict(root, &attempt, key, pass, artifacts)
+                        .ok()
                 };
-                let _ = (self.store).keep_counted((root, &target), (&name, proof.counted), store);
+                let _ = store.keep_counted((root, &target), &proof.record, stored);
             }
         }
     }

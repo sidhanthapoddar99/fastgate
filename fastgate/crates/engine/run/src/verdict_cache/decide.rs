@@ -751,13 +751,15 @@ impl<'a> Run<'a> {
             pending.before.inputs().whole(),
             &pass.origin,
         );
-        let name = pending.choice.key.pass(&pass.origin);
         let place = (self.loaded.root.as_path(), target.as_str());
-        if !self.selecting && !self.store.counts_for(place.0, place.1, &name) {
-            let of = (target.as_str(), &pending.before);
-            let counted = self.counts(of, (artifacts, BTreeSet::new()), since);
-            // Where nothing can be written, the pass still answers for this run.
-            let _ = self.store.keep_counted(place, (&name, counted), || ());
+        let known = || self.store.counted(place.0, place.1);
+        let named = note.ignored_pass.as_ref();
+        if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
+            let (of, opened) = ((place.1, &pending.before), BTreeSet::new());
+            let record = self.record(of, (artifacts, opened), since, named.cloned());
+            // Where nothing can be written, the pass still answers for this run, and the record of
+            // another pass speaks for none.
+            let _ = self.store.keep_counted(place, &record, || Some(()));
         }
         self.decisions
             .insert(target, (Some(pending.choice.key), note));

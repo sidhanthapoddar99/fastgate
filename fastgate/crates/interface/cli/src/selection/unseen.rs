@@ -5,8 +5,8 @@
 //! looked up because a new one may count. One whose record cannot be read is looked up too.
 
 use fastgate_cache::files::ignored::{Counted, Recheck};
+use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
-use fastgate_cache::ordinary::{Results, Stored};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
@@ -99,18 +99,25 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         if seen.finds(target) {
             continue;
         }
-        let refresh = |was: Option<&Record>, counted| {
-            if save {
-                store.refresh_counted((&loaded.root, target), was, counted);
-            }
-        };
         let listed = |counted: &Counted| {
             let linked = counted.behind_link(&from_top);
             linked
                 .map(|path| (path, Unseen::Linked))
                 .or_else(|| in_reach(loaded, target, counted, &changes.paths))
         };
-        let reason = reason(record.as_ref(), &recheck, refresh, listed);
+        let reason = match &record.counted {
+            // With no list, any file may have changed.
+            None => Some((None, Unseen::Moved)),
+            Some(counted) => {
+                let (moved, fresh) = counted.moved(&recheck);
+                if save {
+                    let found = (moved.is_some(), fresh);
+                    store.refresh_counted((&loaded.root, target), record, found);
+                }
+                let moved = moved.map(|path| (path, Unseen::Moved));
+                moved.or_else(|| listed(counted).map(|(path, by)| (Some(path), by)))
+            }
+        };
         if let Some((path, by)) = reason {
             let shown = path.and_then(|name| {
                 redactor
@@ -128,34 +135,6 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         }
     }
     seen
-}
-
-/// Why a target with this record is looked up, with the path when there is one to show: a file it
-/// counts is not as it was, or `listed` finds one that Git names. With no list, any file may have
-/// changed. `refresh` keeps what the look found out, and marks a record that cannot be read, so
-/// that the pass found by the target's key replaces it.
-fn reason<'a>(
-    record: Option<&'a Record>,
-    look: &Recheck,
-    refresh: impl Fn(Option<&Record>, Option<Counted>),
-    listed: impl Fn(&Counted) -> Option<(&'a str, Unseen)>,
-) -> Option<(Option<&'a str>, Unseen)> {
-    let unknown = Some((None, Unseen::Moved));
-    let Some(record) = record else {
-        refresh(None, None);
-        return unknown;
-    };
-    let Some(counted) = record.counted() else {
-        return unknown;
-    };
-    let (moved, fresh) = counted.moved(look);
-    if fresh.is_some() {
-        refresh(Some(record), fresh);
-    }
-    match moved {
-        Some(path) => Some((path, Unseen::Moved)),
-        None => listed(counted).map(|(path, by)| (Some(path), by)),
-    }
 }
 
 /// The targets a build of which read a changed path that the config does not count for them, as the
@@ -190,9 +169,7 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
         }
         // A literal input already in the pass has its own revision check below.
         // A glob can acquire a new ignored file without Git naming a change.
-        let recorded = records
-            .get(name)
-            .and_then(|record| record.as_ref()?.counted());
+        let recorded = records.get(name).and_then(|record| record.counted.as_ref());
         let known =
             |p: &Pattern| recorded.is_some_and(|r| r.holds(&format!("{}{}", repo.prefix, p.glob)));
         if globs.iter().all(known) {
@@ -278,18 +255,13 @@ fn store(loaded: &Loaded, repo: &Repo) -> Option<Results> {
     Results::open_read_only(&home, &project).ok()
 }
 
-/// What the last pass of each target counts that Git does not list. `None` for a record that
-/// cannot be read, and no entry for a target that has none.
-type Records<'a> = BTreeMap<&'a str, Option<Record>>;
+/// The record of each target that passed in this checkout.
+type Records<'a> = BTreeMap<&'a str, Record>;
 
 fn records<'a>(loaded: &'a Loaded, store: Option<&Results>) -> Records<'a> {
     let targets = loaded.config.model.targets.keys();
-    let read = targets.filter_map(|target| match store?.counted(&loaded.root, target) {
-        Stored::Nothing => None,
-        Stored::Kept(record) => Some((target.as_str(), Some(record))),
-        Stored::Unreadable => Some((target.as_str(), None)),
-    });
-    read.collect()
+    let read = |target: &'a String| Some((target.as_str(), store?.counted(&loaded.root, target)?));
+    targets.filter_map(read).collect()
 }
 
 /// The changed paths relative to the checkout's top, where a record's paths begin.

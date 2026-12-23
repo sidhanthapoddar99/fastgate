@@ -117,17 +117,20 @@ impl Results {
         origin: &str,
     ) -> bool {
         let previous = note.ignored_pass.take();
-        let Some(part) = key.parts.get(PART) else {
-            return false;
-        };
-        let count = whole.ignored_files().len();
-        let changed = previous.as_ref().is_none_or(|old| old.part != *part);
-        note.ignored_pass = Some(Baseline {
+        note.ignored_pass = Baseline::of(key, whole, origin);
+        let part = |pass: &Option<Baseline>| pass.as_ref().map(|pass| pass.part.clone());
+        part(&note.ignored_pass) != part(&previous)
+    }
+}
+
+impl Baseline {
+    /// How a note names the pass that the run `origin` stored under `key`.
+    pub fn of(key: &VerdictKey, whole: &Whole, origin: &str) -> Option<Self> {
+        Some(Self {
             origin: origin.to_owned(),
-            part: part.clone(),
-            count,
-        });
-        changed
+            part: key.parts.get(PART)?.clone(),
+            count: whole.ignored_files().len(),
+        })
     }
 }
 

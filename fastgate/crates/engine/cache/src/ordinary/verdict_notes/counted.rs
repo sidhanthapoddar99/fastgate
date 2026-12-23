@@ -3,108 +3,128 @@
 //! counts it. A new compiler or another variable is no file there: a run with no change set sees
 //! those by the key.
 //!
-//! Each target has a file of its own, written with every pass that is stored or reused, also when
-//! the pass counts nothing of the kind. No file says that the target never passed here. A file that
-//! cannot be read, or that holds no list, says that nobody knows what the pass counts. So a
-//! selection looks the target up, and the pass found by its key gives it a whole record again.
+//! Each target has a file of its own, written before every pass that is stored, and for one that is
+//! reused when the file does not speak for it yet. It speaks for the pass that it names, while the
+//! target's note in this checkout names the same one: an older version of fastgate and a run that
+//! was stopped halfway leave two names. Then, and when a file is lost or cannot be read, nobody
+//! knows what the pass counts. So a selection looks the target up, and the pass found by its key
+//! gives it a whole record again.
 
+use super::Retained;
+use super::ignored::Baseline;
 use crate::files::ignored::Counted;
-use crate::ordinary::{MAX_ENTRY, Results, Stored, VerdictKey, checkout_id, read, sealed};
-use fastgate_base::fs::{flock, regular};
+use crate::ordinary::{MAX_ENTRY, Results, Stored, checkout_id, read};
+use fastgate_base::fs::flock;
 use fastgate_base::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::{self, Read};
+use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 
-/// The records of fastgate 0.6, one file for all targets of a checkout.
-const OLDER: &str = "ignored inputs of the passes v2";
-
-/// The pass's name comes first, so that a look for it reads no further.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
-    pass: String,
-    /// `None` when nobody knows what the pass counts, or when the list is too long to keep.
-    counted: Option<Counted>,
+    /// The pass, or `None` when nobody knows what it counts.
+    pass: Option<Baseline>,
+    /// `None` too when the list of its files is too long to keep.
+    pub counted: Option<Counted>,
+    /// The files that a test opened and the key leaves out. A later fresh run looks at each before
+    /// and after, as at an input.
+    pub opened: BTreeSet<String>,
+    /// Whether a look found a file otherwise since, or the list could not be made. The next pass
+    /// makes the record new then, also the same pass, because the key may count that file as
+    /// before.
+    stale: bool,
 }
 
 impl Record {
-    pub fn counted(&self) -> Option<&Counted> {
-        self.counted.as_ref()
+    pub fn new(pass: Option<Baseline>, counted: Option<Counted>, opened: BTreeSet<String>) -> Self {
+        Self {
+            pass,
+            stale: counted.is_none(),
+            counted,
+            opened,
+        }
     }
-}
 
-impl VerdictKey {
-    /// The name of the pass that the run `origin` stored under this key.
-    pub fn pass(&self, origin: &str) -> String {
-        let key = hex::encode(Sha256::digest(self.selector.as_bytes()));
-        format!("{key} {origin}")
+    /// Whether it says all there is to say of `pass`.
+    pub fn speaks_for(&self, pass: Option<&Baseline>) -> bool {
+        pass.is_some() && self.pass.as_ref() == pass && !self.stale
     }
 }
 
 impl Results {
-    /// The record of `target`. Unreadable too when a version of fastgate that keeps no record gave
-    /// the target its last pass here, because that pass can count other files.
-    pub fn counted(&self, root: &Path, target: &str) -> Stored<Record> {
-        let path = self.counted_path(root, target);
-        let found = read(&path);
-        let written = |path: &Path| path.symlink_metadata().and_then(|meta| meta.modified());
-        let older = match &found {
-            Stored::Nothing => self.passed(root, target),
-            // Such a version writes this file for all targets, with a pass that counts other files.
-            Stored::Kept(_) => written(&self.memo_path(root, OLDER))
-                .is_ok_and(|other| written(&path).is_ok_and(|own| own < other)),
-            Stored::Unreadable => false,
-        };
-        if older { Stored::Unreadable } else { found }
+    /// The record of `target`, or `None` when the target never passed here. One that nobody can
+    /// trust holds no list.
+    pub fn counted(&self, root: &Path, target: &str) -> Option<Record> {
+        let record = self.trusted(root, target)?;
+        // A run that stores a pass right now has both names right when its turn ends.
+        let turn = record.pass.is_none().then(|| self.turn(root));
+        match turn {
+            Some(Ok(_turn)) => self.trusted(root, target),
+            _ => Some(record),
+        }
     }
 
-    /// Whether the record of `target` is that of `pass`.
-    pub fn counts_for(&self, root: &Path, target: &str, pass: &str) -> bool {
-        let start = serde_json::to_string(pass).map(|pass| format!("{{\"pass\":{pass},"));
-        let (Ok(start), Ok(Some(file))) = (start, regular::open(&self.counted_path(root, target)))
-        else {
-            return false;
-        };
-        let mut head = Vec::new();
-        let read = file.take((sealed::HEAD + start.len()) as u64);
-        { read }.read_to_end(&mut head).is_ok()
-            && head.get(sealed::HEAD..) == Some(start.as_bytes())
+    fn trusted(&self, root: &Path, target: &str) -> Option<Record> {
+        let note = read::<Retained>(&self.note_path(root, target));
+        // The first run in a checkout writes its notes at its end.
+        let first = matches!(note, Stored::Nothing);
+        let named = note.hint().and_then(|note| note.ignored_pass);
+        match read::<Record>(&self.counted_path(root, target)) {
+            Stored::Nothing if named.is_none() => None,
+            Stored::Kept(record) if record.pass.is_some() && (first || record.pass == named) => {
+                Some(record)
+            }
+            Stored::Kept(Record { opened, .. }) => Some(Record::new(None, None, opened)),
+            Stored::Nothing | Stored::Unreadable => Some(Record::default()),
+        }
     }
 
-    /// Makes `counted` the record of `target`, then has `publish` store `pass`, which counts it. In
-    /// that order, and one run at a time, a run that ends halfway leaves the list of files the
-    /// target passed with, and no pass that counts more than its record says. `None` for a pass of
-    /// which nobody knows what it counts. A record that cannot be written stores no pass.
+    /// Makes `record` the one of `target`, has `publish` store its pass, and once that is done,
+    /// names the pass in the target's note. A record that cannot be written stores none.
     pub fn keep_counted<T>(
         &self,
         (root, target): (&Path, &str),
-        (pass, counted): (&str, Option<Counted>),
-        publish: impl FnOnce() -> T,
-    ) -> io::Result<T> {
+        record: &Record,
+        publish: impl FnOnce() -> Option<T>,
+    ) -> io::Result<Option<T>> {
         let _turn = self.turn(root)?;
-        write(&self.counted_path(root, target), pass, counted)?;
-        Ok(publish())
+        write(&self.counted_path(root, target), record)?;
+        let published = publish();
+        let path = self.note_path(root, target);
+        if published.is_some()
+            && let Some(mut note) = read::<Retained>(&path).hint()
+        {
+            note.ignored_pass.clone_from(&record.pass);
+            // Where this fails, nobody trusts the record, and the next pass makes it new.
+            let _ = super::write_ordinary(&path, &serde_json::to_vec(&note)?);
+        }
+        Ok(published)
     }
 
-    /// Replaces `was`, a record that a selection read, with `counted`: the same files at the
-    /// revisions of now, or `None` when `was` could not be read. A record that a run wrote since
-    /// then stays.
+    /// Keeps what a look at `was`, the record of `target`, found out: that a file `moved`, or the
+    /// `fresh` revisions of files that hold what they held. A record that a run wrote since stays.
     pub fn refresh_counted(
         &self,
         (root, target): (&Path, &str),
-        was: Option<&Record>,
-        counted: Option<Counted>,
+        was: &Record,
+        (moved, fresh): (bool, Option<Counted>),
     ) {
-        let pass = was.map_or("", |was| was.pass.as_str());
-        let stays = || !pass.is_empty() && !self.counts_for(root, target, pass);
-        // The old record is still true: it only has the next look read the same files again.
-        if let Ok(_turn) = self.turn(root)
-            && !stays()
-        {
-            let _ = write(&self.counted_path(root, target), pass, counted);
+        if fresh.is_none() && was.stale >= moved {
+            return;
+        }
+        let Ok(_turn) = self.turn(root) else { return };
+        let now = self.trusted(root, target);
+        if let Some(now) = now.filter(|now| now.pass == was.pass) {
+            let record = Record {
+                counted: fresh.or(now.counted),
+                stale: now.stale || moved,
+                ..now
+            };
+            // The old record is still true: it only has the next look read the same files again.
+            let _ = write(&self.counted_path(root, target), &record);
         }
     }
 
@@ -125,21 +145,16 @@ fn checkout(root: &Path) -> String {
     checkout_id(real.as_deref().unwrap_or(root))
 }
 
-fn write(path: &Path, pass: &str, counted: Option<Counted>) -> io::Result<()> {
-    let record = |pass: &str, counted| {
-        let pass = pass.to_owned();
-        serde_json::to_vec(&Record { pass, counted }).map_err(io::Error::other)
-    };
-    let mut bytes = record(if counted.is_some() { pass } else { "" }, counted)?;
-    if bytes.len() > MAX_ENTRY {
-        bytes = record(pass, None)?;
+fn write(path: &Path, record: &Record) -> io::Result<()> {
+    let bytes = |record: &Record| serde_json::to_vec(record).map_err(io::Error::other);
+    let mut text = bytes(record)?;
+    if text.len() > MAX_ENTRY {
+        text = bytes(&Record {
+            pass: record.pass.clone(),
+            ..Record::default()
+        })?;
     }
-    let written = super::write_ordinary(path, &bytes);
-    if written.is_err() {
-        // The record of an older pass must not stand for this one. A full disk still empties it.
-        let _ = File::options().write(true).truncate(true).open(path);
-    }
-    written
+    super::write_ordinary(path, &text)
 }
 
 #[cfg(test)]

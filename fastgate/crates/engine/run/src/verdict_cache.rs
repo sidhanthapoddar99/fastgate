@@ -65,6 +65,7 @@ use fastgate_cache::{
     input::InputStamp,
     ordinary::{
         Attempt, ChangedEnvironment, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
+        ignored::Baseline,
     },
 };
 use fastgate_diag::Diagnostic;
@@ -862,14 +863,20 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
+            let borrows = self.borrows(&target.name);
+            let created = match borrows {
+                true => None,
+                false => self.created_key((target, &pending), (outputs.created, &after)),
+            };
+            let before = (key, &pending.before);
+            let (named, at) = created.as_ref().map_or(before, |created| (created, &after));
+            let named = Baseline::of(named, at.inputs().whole(), &pass.origin);
             let of = (target.name.as_str(), &after);
-            let counted = self.counts(of, (&artifacts, learned.opened), since);
-            if self.borrows(&target.name) {
-                self.defer(&pending, key, pass, (artifacts, counted));
+            let record = self.record(of, (&artifacts, learned.opened), since, named);
+            if borrows {
+                self.defer(&pending, key, pass, (artifacts, record));
                 return Ok("pass awaits shared resource retirement");
             }
-            let created = self.created_key((target, &pending), (outputs.created, &after));
-            let name = created.as_ref().unwrap_or(key).pass(&pass.origin);
             let store = |key: &VerdictKey, pass, artifacts| {
                 let (root, attempt) = (&self.loaded.root, &pending.attempt);
                 (self.store).remember_verdict(root, attempt, key, pass, artifacts)
@@ -880,29 +887,27 @@ impl<'a> Run<'a> {
                     let own = created.selector == key.selector;
                     own || store(created, pass.clone(), artifacts.clone()).is_ok()
                 });
-                (created, store(key, pass, artifacts))
+                store(key, pass, artifacts).is_ok().then_some(created)
             };
             let place = (self.loaded.root.as_path(), target.name.as_str());
-            let kept = self.store.keep_counted(place, (&name, counted), publish);
-            let Ok((reused, saved)) = kept else {
+            let kept = self.store.keep_counted(place, &record, publish);
+            let Ok(kept) = kept else {
                 return Ok("what the pass counts could not be recorded, so it was not stored");
+            };
+            let Some(reused) = kept else {
+                return Ok("the pass could not be stored");
             };
             if let Some(created) = &reused {
                 self.record_ignored(&target.name, created, &after);
-            } else if saved.is_ok() {
+            } else {
                 self.record_ignored(&target.name, key, &pending.before);
+                self.tell_what_it_left(&target.name, &outputs);
             }
-            if saved.is_ok() {
-                self.stored.insert(target.name.clone());
-                if reused.is_none() {
-                    self.tell_what_it_left(&target.name, &outputs);
-                }
-                return Ok(match self.scoped.contains_key(&target.name) {
-                    true => "a verified pass of that part alone was stored",
-                    false => "a verified pass was stored",
-                });
-            }
-            return Ok("the pass could not be stored");
+            self.stored.insert(target.name.clone());
+            return Ok(match self.scoped.contains_key(&target.name) {
+                true => "a verified pass of that part alone was stored",
+                false => "a verified pass was stored",
+            });
         }
         Ok("the report did not prove a complete zero-retry pass")
     }

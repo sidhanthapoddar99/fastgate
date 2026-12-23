@@ -103,6 +103,7 @@ fn a_link_that_leads_elsewhere_is_told() {
 #[cfg(unix)]
 #[test]
 fn a_file_written_again_with_its_content_is_the_same() {
+    super::later();
     let fixture = kinds(&FILES);
     let counted = record(&fixture, &all());
     sleep(Duration::from_millis(10));
@@ -121,6 +122,7 @@ fn a_file_written_again_with_its_content_is_the_same() {
 /// Without a mark, a package counts by a part of its manifest. A new revision of that asks the key.
 #[test]
 fn a_manifest_written_again_is_looked_up() {
+    super::later();
     let manifest = "node_modules/vite/package.json";
     let fixture = ignoring("node_modules\n");
     fixture.write(manifest, r#"{"version":"8.0.0"}"#);
@@ -129,6 +131,58 @@ fn a_manifest_written_again_is_looked_up() {
     sleep(Duration::from_millis(10));
     fixture.write(manifest, r#"{"version":"8.0.0"}"#);
     assert_eq!(moved(&fixture, &counted).as_deref(), Some(manifest));
+}
+
+/// A file system can give two saves in a row one time. A file that was written so shortly before
+/// the look is read again, also by a plan, and once more time has passed its revision vouches.
+#[test]
+fn a_file_saved_right_before_the_pass_counts_by_its_content() {
+    let fixture = ignoring("data\n");
+    let path = "data/table";
+    fixture.write(path, "one");
+    let mut counted = record(&fixture, &all());
+    // The digest of its revision stands behind that of its content.
+    let vouches = |counted: &Counted| {
+        let row = serde_json::to_value(counted).expect("text")["files"][path].clone();
+        row.as_str().expect("a row").len() == 128
+    };
+    assert!(!vouches(&counted), "saved a moment ago");
+    let plan = Recheck::new(&fixture.root, &fixture.exclude, false);
+    assert_eq!(counted.moved(&plan).0, None);
+    fixture.write(path, "two");
+    assert_eq!(counted.moved(&plan).0, Some(Some(path)));
+    fixture.write(path, "one");
+    super::later();
+    let (moved, fresh) = counted.moved(&recheck(&fixture));
+    assert_eq!(moved, None);
+    counted = fresh.expect("its revision now");
+    assert!(vouches(&counted));
+    assert_eq!(counted.moved(&recheck(&fixture)), (None, None));
+}
+
+/// A pass of one part and the pass of the whole can stand over two contents of one file. Then no
+/// pass counted all of what a joined record would list.
+#[test]
+fn two_passes_over_two_contents_make_no_record() {
+    let fixture = ignoring("data\n.venv\n");
+    let site = ".venv/lib/python3.13/site-packages";
+    fixture.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+    fixture.write(&format!("{site}/one-1.0.dist-info/RECORD"), "");
+    fixture.write("data/shared", "one");
+    let whole = record(&fixture, &all());
+    let part = |files: &[&str]| {
+        let mut part = serde_json::to_value(record(&fixture, &all())).expect("text");
+        let rows = part["files"].as_object_mut().expect("rows");
+        rows.retain(|path, _| files.contains(&path.as_str()));
+        serde_json::from_value::<Counted>(part).expect("a list")
+    };
+    fixture.write("data/own", "own");
+    let joined = part(&["data/own"]).beside(whole.clone()).expect("a record");
+    assert!(joined.holds("data/own") && joined.holds("data/shared"));
+    fixture.write("data/shared", "two");
+    assert_eq!(part(&["data/shared"]).beside(whole.clone()), None);
+    fixture.write(&format!("{site}/two-1.0.dist-info/RECORD"), "");
+    assert_eq!(part(&["data/own"]).beside(whole), None, "other packages");
 }
 
 /// The files of one package at one version, with their texts.

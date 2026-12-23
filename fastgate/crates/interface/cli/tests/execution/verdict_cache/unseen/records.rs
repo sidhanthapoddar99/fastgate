@@ -110,6 +110,25 @@ fn a_pass_with_no_record_is_looked_up_once() {
     finds_the_edit(&project, "B");
 }
 
+/// fastgate 0.6 beside this version stores its pass and leaves the record of the pass before it. A
+/// file that is as that record has it is then not as the last pass counted it.
+#[test]
+fn a_record_beside_a_later_pass_of_an_older_version_hides_no_edit() {
+    let project = lane();
+    project.fresh_once("the first run");
+    let read = |path: PathBuf| (fs::read(&path).expect("a record"), path);
+    let records = records_of(&project, "\"pass\"").into_iter().map(read);
+    let records: Vec<_> = records.collect();
+    assert!(!records.is_empty(), "the pass left a record");
+    finds_the_edit(&project, "B");
+    for (text, record) in &records {
+        fs::write(record, text).expect("the record of before");
+    }
+    finds_the_edit(&project, "A");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "the new record is whole: {report}");
+}
+
 /// A second worktree of the project, at its commit, with the ignored `files`.
 fn worktree(project: &Project, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let beside = tempfile::tempdir().expect("a folder");
@@ -227,7 +246,8 @@ fn an_install_selects_its_targets_only_when_it_changed_something() {
 }
 
 /// uv, pip and Bun leave no one file that speaks for all their packages. A package that is new,
-/// gone or updated selects who can load it.
+/// gone or updated selects who can load it. One that was installed again as it was costs one look,
+/// and no run.
 #[test]
 fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
     let python = |name: &str, version: &str| {
@@ -265,6 +285,14 @@ fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
         };
         install("one", "1.0");
         project.fresh_once("the first run");
+        install("one", "1.0");
+        // From then on the revisions of the files say that they are the same.
+        std::thread::sleep(fastgate_base::fs::file::QUIET * 11 / 10);
+        let before = project.ran();
+        let (report, _) = changed(&project);
+        assert_eq!(project.ran(), before, "{home}: installed again: {report}");
+        let (report, exit) = changed(&project);
+        assert_eq!(exit, 3, "{home}: once more: {report}");
         install("two", "1.0");
         finds("a new package");
         remove("one", "1.0");
