@@ -6,10 +6,11 @@ use std::io::Read;
 use std::path::Path;
 
 /// Planted where a person's files would hold them; none may reach the zip, in any case.
-const PLANTED: [&str; 6] = [
+const PLANTED: [&str; 7] = [
     "planted-config-secret",
     "planted-url-pass",
     "planted-env-file",
+    "planted-handoff",
     "acme-shop",
     "orchid",
     "test_only_",
@@ -40,6 +41,15 @@ pub(super) fn made_up(dir: &Path) -> Source {
         project.display()
     );
     put(&kept.join("1797689188443-1/api.log"), &log);
+    // What one fastgate process hands another, as a run that was killed leaves it.
+    put(&kept.join("1-1/.before-handoff.bin"), "planted-handoff");
+    put(&kept.join("1-2/.before-handoff.bin"), "planted-handoff");
+    put(
+        &kept.join("1-2/.rust-build-turn/table.json"),
+        "planted-handoff",
+    );
+    put(&home.join("queue/v5/launch/1-1+x.plan"), "planted-handoff");
+    put(&home.join("queue/v5/launch/1-1+x.ack"), "started\n");
     put(&kept.join(".env"), "API_TOKEN=planted-env-file\n");
     put(&kept.join(".env.d/keys.txt"), "TEST_ONLY_ENV_FOLDER\n");
     let orchid = home.join("logs/orchidshop-aaaaaaaaaaaa-0e0e0e0e0e0e");
@@ -210,6 +220,7 @@ fn holds_each_part(files: &[(String, String)]) {
         "analytics/meta.jsonl",
         "analytics/command_run.jsonl",
         "fastgate/queue/v5/retired/1-1.json",
+        "fastgate/queue/v5/launch/1-1+x.ack",
         "fastgate/reports/crash.md",
         "fastgate/update.json",
         "run-logs/logs/project-1/1797689188443-1/api.log",
@@ -272,6 +283,20 @@ fn keeps_what_is_plain_beside_masked_json(files: &[(String, String)]) {
     );
     assert_eq!(doc["name"], "kept-public", "{text}");
     assert_eq!(doc["count"], 4, "{text}");
+}
+
+/// Each file for fastgate's own processes stays out, and each kind of it is listed once.
+fn lists_what_fastgate_s_processes_hand_each_other(manifest: &serde_json::Value) {
+    let left = manifest["left_out"].as_array().expect("a list").iter();
+    let own = left.filter(|l| l["why"] == files::OWN);
+    let own: Vec<_> = own.map(|l| l["path"].as_str().expect("a path")).collect();
+    let kinds = [
+        "fastgate/queue/**/*.plan",
+        "run-logs/**/.project-id",
+        "run-logs/**/.before-handoff.bin",
+        "run-logs/**/.rust-build-turn",
+    ];
+    assert_eq!(own, kinds);
 }
 
 fn lists_the_environment_files(manifest: &serde_json::Value) {
@@ -347,6 +372,7 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     keeps_what_is_plain_beside_masked_json(&files);
     let manifest = manifest_of(&files);
     lists_the_environment_files(&manifest);
+    lists_what_fastgate_s_processes_hand_each_other(&manifest);
     assert!(
         manifest["withheld"]["stored binary values"].is_u64(),
         "{manifest}"

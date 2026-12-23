@@ -24,6 +24,15 @@ pub(crate) mod orphan;
 #[cfg(all(test, target_os = "linux"))]
 mod roundtrip;
 
+/// How the name of a file ends that a run's starter hands the processes it starts.
+pub(crate) const HANDED: &str = ".plan";
+
+/// Whether a file of the queue called `name` is what one of fastgate's processes hands another. No
+/// person reads it, and it can hold what a person set.
+pub fn is_handed(name: &str) -> bool {
+    name.ends_with(HANDED)
+}
+
 /// How often old files are pruned.
 const PRUNE_EVERY_MS: u64 = 3_600_000;
 /// How long a retired lease is kept, for `tree`.
@@ -131,12 +140,29 @@ impl Store {
             if let Some(witness) = witness {
                 let _ = std::fs::remove_dir_all(witness);
             }
+            self.drop_handed(&path.with_extension(""));
             let _ = std::fs::File::options()
                 .write(true)
                 .open(&to)
                 .and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
         Ok(())
+    }
+
+    /// Removes what the starter of the run at `lease`, its file's path without the ending, handed
+    /// its processes, because it can hold what a person set. The other files stay as evidence.
+    fn drop_handed(&self, lease: &Path) {
+        let Some(run) = lease.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        let entries = std::fs::read_dir(self.dir("launch")).into_iter().flatten();
+        for file in entries.flatten().map(|entry| entry.path()) {
+            let name = file.file_name().and_then(|name| name.to_str());
+            let of_the_run = |name: &str| name.split('+').next() == Some(run) && is_handed(name);
+            if name.is_some_and(of_the_run) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
     }
 
     /// Schedule unfinished slice cleanup while retaining the active leases.
@@ -960,9 +986,11 @@ mod tests {
     }
 
     /// A run's launcher may leave in its witness folder the proof a later reader needs to see its
-    /// unit gone, so the folder stays until the lease is set aside, and goes with it.
+    /// unit gone, so the folder stays until the lease is set aside, and goes with it. So does what
+    /// a killed starter handed its command, because nobody reads it any more. The acknowledgement
+    /// stays, as evidence.
     #[test]
-    fn a_lease_set_aside_takes_its_launchers_witness_folder_with_it() {
+    fn a_lease_set_aside_takes_its_witness_folder_and_its_handed_files_with_it() {
         const GIB: u64 = 1 << 30;
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
@@ -991,6 +1019,10 @@ mod tests {
             crate::machine::witness::witness_dir(&store.dir("launch").join("done+fixture.ack"));
         std::fs::create_dir_all(&witness).expect("witness");
         std::fs::write(witness.join("members.json"), b"emptied").expect("proof");
+        let file = |name: &str| store.dir("launch").join(name);
+        for name in ["done+x.plan", "done+fixture.ack", "done2+x.plan"] {
+            std::fs::write(file(name), b"handed over").expect("a file");
+        }
         drop(admission);
         lease.release().expect("released");
 
@@ -1001,6 +1033,8 @@ mod tests {
 
         assert!(store.dir("retired").join("done.json").exists());
         assert!(!witness.exists(), "the witness goes with its lease");
+        assert!(!file("done+x.plan").exists(), "so does a handed file");
+        assert!(file("done+fixture.ack").exists() && file("done2+x.plan").exists());
     }
 
     #[test]

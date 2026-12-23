@@ -28,7 +28,7 @@ struct Handed<P> {
 /// it and never holds the plan itself, because a plan grows with the project, such as by a stamp of
 /// each folder a target reads, and every system limits how long a command line may be. The file is
 /// with the queue's own, because a run's temporary folder is one its tests can fill and are
-/// measured by. It is removed when this drops.
+/// measured by, and its log folder is a person's to read. It is removed when this drops.
 pub(super) struct PlanFile(tempfile::TempPath);
 
 impl PlanFile {
@@ -37,12 +37,7 @@ impl PlanFile {
         plan: &WorkerPlan,
         own_output: &[FileId],
     ) -> io::Result<Self> {
-        let (folder, prefix) = lease.handover();
-        let file = tempfile::Builder::new()
-            .prefix(&prefix)
-            .suffix(".plan")
-            .tempfile_in(std::path::absolute(folder)?)?;
-        let mut writer = io::BufWriter::new(file);
+        let mut writer = io::BufWriter::new(lease.hand_over()?);
         let own_output = own_output.to_vec();
         serde_json::to_writer(&mut writer, &Handed { plan, own_output })?;
         let file = writer
@@ -200,12 +195,11 @@ pub(crate) struct LeafWork {
     /// drew it for a verification sample when it decided reuse for the whole run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sample: bool,
-    /// Pre-run `cargo metadata` answers captured by the coordinator in the invocation folder,
-    /// sealed by SHA-256 digest.
+    /// Pre-run `cargo metadata` answers captured by the coordinator, sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
-    /// Pre-run `before`-snapshots and checkout look captured by the coordinator in the invocation
-    /// folder for wave-0 workers, sealed by SHA-256 digest.
+    /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers,
+    /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// What the coordinator knew of this leaf before the work that its worker may use, when it

@@ -42,7 +42,7 @@ pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
-pub use handoff::{BeforeHandoff, SealedFile};
+pub use handoff::{BeforeHandoff, Handed, SealedFile};
 pub use mark::Mark;
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;

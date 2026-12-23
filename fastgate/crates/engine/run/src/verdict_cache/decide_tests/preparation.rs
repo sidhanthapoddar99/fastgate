@@ -279,7 +279,7 @@ fn borrowed(between: fn(&Checkout)) -> bool {
     between(&c);
     let prior = before["web"].as_ref().expect("coordinator proof");
     let mut seal = Seal::default();
-    Evidence::new(&dir).attach(&mut seal, &prior.paths);
+    Evidence::new(&handing(&dir)).attach(&mut seal, &prior.paths);
     let worker_dir = c.claim("web");
     let mut worker = c.run(&c.home, &worker_dir, &languages);
     worker.set_coordinator_snapshot("web", Some(prior.snapshot.clone()), None);
@@ -393,7 +393,8 @@ fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web: Expect<'_>) {
         .map(|name| (name, ordinary(&c, "before", name, &languages)))
         .collect();
     change(&c);
-    let mut evidence = Evidence::new(&dir);
+    let hand_over = handing(&dir);
+    let mut evidence = Evidence::new(&hand_over);
     for name in c.names.iter().rev() {
         let prior = before[name].as_ref().expect("coordinator proof");
         let mut seal = Seal::default();
@@ -434,6 +435,25 @@ fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web: Expect<'_>) {
             assert_eq!(admission.is_ok(), same_key, "{name}: the ordinary key");
         }
     }
+}
+
+/// Makes the files that a coordinator hands its workers in `dir`, as the queue makes them in its
+/// own folder.
+fn handing(dir: &Folder) -> impl Fn() -> std::io::Result<tempfile::NamedTempFile> {
+    let dir = dir.path().to_owned();
+    move || {
+        let mut name = tempfile::Builder::new();
+        name.suffix(".plan").tempfile_in(&dir)
+    }
+}
+
+/// The index that the coordinator wrote in `dir`.
+fn index(dir: &Folder) -> std::path::PathBuf {
+    let files = fs::read_dir(dir.path()).unwrap().flatten();
+    let mut files = files.map(|entry| entry.path());
+    files
+        .find(|file| file.extension().is_some_and(|ending| ending == "plan"))
+        .unwrap()
 }
 
 /// How the coordinator and the worker of `web` meet in [`stopped`].
@@ -485,7 +505,8 @@ fn stopped(meeting: Meeting) -> String {
         );
     }
     let prior = before["web"].as_ref().expect("coordinator proof");
-    let mut evidence = Evidence::with_budget(&dir, meeting.budget);
+    let hand_over = handing(&dir);
+    let mut evidence = Evidence::with_budget(&hand_over, meeting.budget);
     let mut seal = Seal::default();
     (meeting.before)(&dir);
     evidence.attach(&mut seal, &prior.paths);
@@ -500,7 +521,7 @@ fn stopped(meeting: Meeting) -> String {
     let seen = worker.look_up(c.asked(&["web".to_owned()]), &[]);
     let admission = worker.verify_preparation("web", seen.snapshots.get("web"), &seal);
     assert!(admission.is_err(), "the consumer must be stopped");
-    worker.blocked_preparation("web", "build", &seal, &dir)
+    worker.blocked_preparation("web", "build", &seal)
 }
 
 fn writable(dir: &Folder, yes: bool) {
@@ -536,7 +557,7 @@ fn a_stopped_consumer_that_names_no_path_says_why() {
         "{said}"
     );
 
-    let gone = |dir: &Folder| fs::remove_file(dir.path().join(".prepared-0.bin")).unwrap();
+    let gone = |dir: &Folder| fs::remove_file(index(dir)).unwrap();
     let said = stopped(Meeting {
         between: gone,
         ..Meeting::default()
@@ -546,7 +567,7 @@ fn a_stopped_consumer_that_names_no_path_says_why() {
         "the coordinator's index of the proof cannot be used: it could not be opened",
     );
 
-    let other = |dir: &Folder| fs::write(dir.path().join(".prepared-0.bin"), b"other").unwrap();
+    let other = |dir: &Folder| fs::write(index(dir), b"other").unwrap();
     let said = stopped(Meeting {
         between: other,
         ..Meeting::default()

@@ -22,6 +22,10 @@ runner = "command"
 command = ["sh", "-c", "trap '' TERM; printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
 budget = "30s"
 timeout = "600s"
+
+[target.quick]
+runner = "command"
+command = ["true"]
 "#;
 
 /// Cleans up any leftover sleeper process and private-queue slice if a test fails red or panics.
@@ -165,6 +169,19 @@ fn sigkilling_starter_stops_sleeping_test_child() {
         "launcher .ack receipt must record `retired owner gone`, got:\n{text}"
     );
     guard.sleeper_pid = None;
+    // What the starter handed its worker goes with the next run, and the receipt stays.
+    let handed = || {
+        let files = fs::read_dir(&launch_dir)
+            .expect("read launch dir")
+            .flatten();
+        let mut names = files.map(|file| file.path());
+        names.any(|name| name.extension().is_some_and(|ext| ext == "plan"))
+    };
+    assert!(handed(), "a killed starter leaves the file");
+    let next = sample.command().args(["run", "quick"]).output();
+    let next = next.expect("run the next one");
+    assert!(next.status.success(), "{next:?}");
+    assert!(!handed() && ack.exists(), "the next run takes it away");
 }
 
 #[test]

@@ -120,12 +120,12 @@ impl Settings {
     }
 
     /// The settings that count, one a line, so a path of the checkout in one reads alike in every
-    /// worktree.
+    /// worktree. No name starts with a space, so a line that does goes on with the value above it.
     pub(crate) fn counted(&self) -> String {
         let kept = self.0.iter();
         let kept = kept.filter(|(name, _)| !WITHOUT.contains(&name.as_str()));
         let lines: Vec<_> = kept
-            .map(|(name, value)| format!("{name}={value}"))
+            .map(|(name, value)| format!("{name}={}", value.replace('\n', "\n ")))
             .collect();
         lines.join("\n")
     }

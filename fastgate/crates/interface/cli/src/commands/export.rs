@@ -67,9 +67,10 @@ fn command() -> Command {
              file first goes through the scrubber `fastgate report draft` uses: secrets become \
              [redacted], the checkout's paths become relative, the home becomes ~, other absolute \
              paths become <path>, and the projects', the host's and the account's names become \
-             <project>, <host> and <user>. An environment file never goes in. The zip goes in the \
-             Downloads folder, else in the home folder with a note, and nothing is sent. Read it \
-             before you send it: the run logs hold whatever the tests printed.",
+             <project>, <host> and <user>. An environment file never goes in, nor does a file that \
+             one of fastgate's processes keeps for another. The zip goes in the Downloads folder, \
+             else in the home folder with a note, and nothing is sent. Read it before you send it: \
+             the run logs hold whatever the tests printed.",
         )
         .arg(
             Arg::new("to")
@@ -116,7 +117,9 @@ fn summary(exported: &Exported) -> String {
     text.push_str(&format!("  took out {taken} secrets, paths and names\n"));
     if !exported.left_out.is_empty() {
         let n = exported.left_out.len();
-        text.push_str(&format!("  left out {n} files; manifest.json says why\n"));
+        text.push_str(&format!(
+            "  left out {n} files or kinds of file; manifest.json says why\n"
+        ));
     }
     if let Some(note) = &exported.note {
         text.push_str(&format!("  {note}\n"));

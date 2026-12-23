@@ -31,12 +31,13 @@ pub(super) fn value(hash: &mut Sha256, field: &[u8], value: &OsStr, root: &Path)
     feed(hash, field, &bytes[start..]);
 }
 
-// Covers absolute operands, PATH entries, option values and quoted paths in command settings.
+// Covers absolute operands, PATH entries, option values and quoted paths in command settings, and
+// each of several words that a zero byte joins.
 // A sibling path that merely starts with the same string retains its literal spelling.
 fn path_boundary(bytes: &[u8], start: usize, length: usize) -> bool {
     let separator = |byte: u8| {
         byte.is_ascii_whitespace()
-            || matches!(byte, b':' | b'=' | b'\'' | b'"' | b',')
+            || matches!(byte, b'\0' | b':' | b'=' | b'\'' | b'"' | b',')
             || (cfg!(windows) && byte == b';')
     };
     (start == 0 || separator(bytes[start - 1]))

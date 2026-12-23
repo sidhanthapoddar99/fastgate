@@ -2,6 +2,7 @@
 //! found and later read from the home's own folder held open, never through a link, because a
 //! link can lead anywhere on the machine; a link, a socket or a pipe is listed instead. An
 //! environment file or folder never goes in, wherever it lies, because it can hold credentials.
+//! Nor does what one of fastgate's processes keeps for another.
 
 use super::Part;
 use crate::commands::report::redact;
@@ -16,6 +17,8 @@ use std::path::{Path, PathBuf};
 pub(super) const LINK: &str = "a link, which can lead out of fastgate's home";
 /// Why an environment file or folder never goes in.
 pub(super) const ENV: &str = "an environment file, which can hold credentials";
+/// Why the files that one of fastgate's processes keeps for another stay out.
+pub(super) const OWN: &str = "for fastgate's own processes, not for a person to read";
 /// The longest `.project-id` file read.
 const ID_LONGEST: u64 = 512;
 
@@ -251,11 +254,36 @@ impl Found {
             .push((format!("{}/{name}", part.folder()), why));
     }
 
+    /// Whether what is at `inside` in the home, which the export names `name`, stays out by its name
+    /// alone. An environment file is listed itself. What is for fastgate's own processes is listed
+    /// once for each kind, because every run can leave some.
+    fn keeps_out(&mut self, part: Part, name: &str, inside: &Path) -> bool {
+        if is_env_name(name) || is_env_name(&inside.to_string_lossy()) {
+            self.leave_out(part, name, ENV);
+            return true;
+        }
+        let last = name.rsplit('/').next().unwrap_or(name);
+        let kind = match part {
+            // A name in a run's folder starts with a dot only when no person reads what it holds.
+            Part::RunLogs if last.starts_with('.') => format!("**/{last}"),
+            Part::Fastgate if fastgate_queue::store::is_handed(last) => {
+                let ending = last.rsplit('.').next().unwrap_or(last);
+                format!("queue/**/*.{ending}")
+            }
+            _ => return false,
+        };
+        let listed = (format!("{}/{kind}", part.folder()), OWN);
+        if !self.left_out.contains(&listed) {
+            self.left_out.push(listed);
+        }
+        true
+    }
+
     /// What is at `inside` in the home, which the export names `name`: a plain file is added,
     /// a folder walked, and anything else listed with why.
     fn one(&mut self, home: &Held, part: Part, name: String, inside: &Path) {
-        if is_env_name(&name) || is_env_name(&inside.to_string_lossy()) {
-            return self.leave_out(part, &name, ENV);
+        if self.keeps_out(part, &name, inside) {
+            return;
         }
         let Ok(meta) = std::fs::symlink_metadata(home.path(inside)) else {
             return;
@@ -281,8 +309,8 @@ impl Found {
         let Ok(meta) = std::fs::symlink_metadata(home.path(inside)) else {
             return;
         };
-        if is_env_name(name) || is_env_name(&inside.to_string_lossy()) {
-            return self.leave_out(part, name, ENV);
+        if self.keeps_out(part, name, inside) {
+            return;
         }
         if !meta.is_dir() {
             return self.one(home, part, name.to_owned(), inside);

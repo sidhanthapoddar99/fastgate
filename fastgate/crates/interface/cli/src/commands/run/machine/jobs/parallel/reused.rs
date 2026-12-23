@@ -17,7 +17,6 @@ use fastgate_run::session::{self, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes, preparation::NO_LOOK};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 /// Parts and workers that prepare their inputs take a fresh look.
 pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
@@ -167,7 +166,7 @@ impl Driver<'_, '_> {
         for (id, _) in &reports {
             recipients.remove(id.run_name());
         }
-        batch.handoff = Handoff::export(dir, &verdicts, &recipients);
+        batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
         let notes = verdicts.keep_reused();
         for (id, report) in reports {
             self.settle(batch, dir, id, report, &notes)?;
@@ -403,71 +402,53 @@ fn only(notes: &Notes, name: &str) -> Notes {
         .collect()
 }
 
-/// The files that the coordinator's look leaves in the run's own folder for its workers. They go
-/// when this drops, whatever ends the run, because they hold keyed hashes of environments.
+/// The files that the coordinator's look hands its workers. They go when this drops, whatever ends
+/// the run.
 pub(super) struct Handoff {
-    dir: PathBuf,
     /// What `cargo metadata` answered.
-    pub(super) metadata: Option<verdict_cache::SealedFile>,
+    pub(super) metadata: Option<verdict_cache::Handed>,
     /// The looks at the targets and at the checkout. They serve the first workers alone, because
     /// those may change a file.
-    pub(super) looks: Option<verdict_cache::SealedFile>,
+    pub(super) looks: Option<verdict_cache::Handed>,
 }
 
 impl Handoff {
-    /// What `verdicts` leaves in `dir` for the workers of `recipients`.
+    /// What `verdicts` hands the workers of `recipients` under `lease`. On any failure a worker
+    /// asks and looks for itself.
     fn export(
-        dir: &Folder,
+        lease: &fastgate_queue::Lease,
         verdicts: &verdict_cache::Run<'_>,
         recipients: &BTreeSet<String>,
     ) -> Option<Self> {
         if recipients.is_empty() {
             return None;
         }
-        let mut files = Self {
-            dir: dir.path().to_owned(),
-            metadata: None,
-            looks: None,
-        };
         let shared = verdicts.shared_metadata();
-        if !shared.is_empty() {
-            files.metadata = write_shared_metadata(dir, &shared);
-        }
         let looks = verdicts.before_handoff_for(|name| recipients.contains(name));
-        files.looks = looks.and_then(|looks| write_before_handoff(dir, &looks));
-        Some(files)
+        Some(Self {
+            metadata: (!shared.is_empty())
+                .then(|| write_shared_metadata(lease, &shared))
+                .flatten(),
+            looks: looks.and_then(|looks| write_before_handoff(lease, &looks)),
+        })
     }
 }
 
-impl Drop for Handoff {
-    fn drop(&mut self) {
-        for file in [&self.metadata, &self.looks].into_iter().flatten() {
-            let _ = std::fs::remove_file(self.dir.join(&file.file));
-        }
-    }
-}
-
-/// Writes the coordinator's pre-run `cargo metadata` answers into the run's own invocation folder
-/// and returns the sealed reference for `TargetJob`. Returns `None` on any I/O or serialization
-/// failure so workers fall back to asking Cargo themselves.
 fn write_shared_metadata(
-    dir: &Folder,
+    lease: &fastgate_queue::Lease,
     shared: &verdict_cache::SharedMetadata,
-) -> Option<verdict_cache::SealedFile> {
+) -> Option<verdict_cache::Handed> {
     let _span = fastgate_base::trace::span("cache_export_metadata");
-    const FILE: &str = ".shared-metadata.json";
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
-    verdict_cache::SealedFile::write(dir, FILE, &writer.buf).ok()
+    verdict_cache::Handed::write(lease.hand_over().ok()?, &writer.buf).ok()
 }
 
 fn write_before_handoff(
-    dir: &Folder,
+    lease: &fastgate_queue::Lease,
     handoff: &verdict_cache::BeforeHandoff,
-) -> Option<verdict_cache::SealedFile> {
+) -> Option<verdict_cache::Handed> {
     let _span = fastgate_base::trace::span("cache_export_before");
-    const FILE: &str = ".before-handoff.bin";
-    let bytes = handoff.to_bytes()?;
-    verdict_cache::SealedFile::write(dir, FILE, &bytes).ok()
+    verdict_cache::Handed::write(lease.hand_over().ok()?, &handoff.to_bytes()?).ok()
 }
