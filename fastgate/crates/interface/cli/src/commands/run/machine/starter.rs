@@ -6,10 +6,12 @@ use super::{
     interrupted_outcome, jobs, keep_timings, launch_graph, launch_role, look, output_fault,
     queue_fault, request, serial_width, supervised, with_handoff_waits,
 };
+use crate::commands::cache::old_builds::make_room;
 use crate::commands::run::{Stands, disks};
 use fastgate_lang_rust::builds::lane::Held;
 use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
 use fastgate_schedule::Wait;
+use fastgate_schedule::reason::reason_text;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::time::Instant;
 
@@ -39,7 +41,7 @@ pub(super) fn run(
     mut warnings: Vec<Diagnostic>,
 ) -> Result<Outcome, Failure> {
     let graph = launch_graph(work, &mut warnings)?;
-    let queue = scoped_queue(ctx, queue, work, graph.is_some())?;
+    let queue = scoped_queue(ctx, queue, work, graph.is_some(), &mut warnings)?;
     let mut starter = Starter {
         runner: 0,
         ctx,
@@ -60,24 +62,28 @@ fn scoped_queue(
     queue: &Queue,
     work: &Work<'_>,
     parallel: bool,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<Queue, Failure> {
     let mut scoped = queue.clone();
-    let outputs = || disks::selection(work.loaded, &work.picked.targets);
+    if parallel {
+        scoped.disk_paths.push(work.loaded.root.clone());
+    }
+    let mut selected = scoped.clone();
+    let outputs = disks::selection(work.loaded, &work.picked.targets)?;
+    selected.disk_paths.extend(outputs);
+    let checkout = work.checkout.folder(work.loaded)?;
+    make_room(ctx, (&selected, &checkout), warnings)?;
     if !parallel {
         if let Some(live) = ctx.live {
             live.serial();
         }
-        scoped.disk_paths.extend(outputs()?);
-        return Ok(scoped);
+        return Ok(selected);
     }
-    scoped.disk_paths.push(work.loaded.root.clone());
-    let mut selected = scoped.clone();
-    selected.disk_paths.extend(outputs()?);
-    let checkout = work.checkout.folder(work.loaded)?;
     if let Some(policy) = selected.disk_policy(&checkout)?
         && let Some(reason) = fastgate_queue::disk::blocked(&policy)
     {
-        return Err(fault(fastgate_schedule::reason::reason_text(&reason)));
+        let low = Diagnostic::error(&code::COMMAND_NOT_RUN, reason_text(&reason));
+        return Err(low.next(fastgate_queue::disk::SHOWS_BUILDS).into());
     }
     Ok(scoped)
 }
@@ -125,12 +131,6 @@ impl Starter<'_> {
     ) -> Result<ControlFlow<Outcome, Grant>, Failure> {
         let (ctx, queue, work) = (self.ctx, self.queue, self.work);
         let _admit = fastgate_base::trace::span("queue_admission");
-        if queue
-            .disk_policy(&request.worktree)?
-            .is_some_and(|p| fastgate_queue::disk::needs_reclamation(&p))
-        {
-            fastgate_exec::scratch::Scratch::sweep_only(warnings);
-        }
         let asked = request.clone();
         let target = self.target();
         let (interrupt, limit, lane) = self.take_lane(&request, target)?;
@@ -368,7 +368,6 @@ impl Starter<'_> {
         if !work.audit {
             keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
         }
-        builds::expire_lanes(home);
         Ok(outcome)
     }
 }

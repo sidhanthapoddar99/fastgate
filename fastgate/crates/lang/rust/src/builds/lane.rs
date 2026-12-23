@@ -26,7 +26,8 @@ mod key;
 mod reasons;
 pub(super) mod search;
 
-use fastgate_base::fs::{atomic, file, flock, regular};
+use fastgate_base::fs::upkeep::{self, How, Pruned, Rule};
+use fastgate_base::fs::{atomic, file, regular};
 use fastgate_base::time::{millis, now_ms, unix_ms};
 use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
@@ -54,7 +55,6 @@ const LOCK: &str = "lock";
 const STATE: &str = "state.json";
 const KEY: &str = "key.json";
 const COLD: &str = "cold.json";
-const REMOVED: &str = ".removed-";
 const MAX_RECORD: usize = 64 << 20;
 
 /// What a lane keeps about its users. Only the run that holds the lane writes it.
@@ -127,14 +127,16 @@ pub struct Info {
     pub busy: Option<bool>,
 }
 
-/// What a prune removed, or would remove.
-#[derive(Default)]
-pub struct Pruned {
-    pub lanes: Vec<Info>,
-    /// Whether a lane stayed because a run holds it.
-    pub busy: bool,
-    /// What could not be removed, and why.
-    pub failed: Vec<String>,
+impl Info {
+    /// The lane in `folder`, or `None` when that is what is left of a removed one.
+    pub fn of(folder: &upkeep::Info) -> Option<Self> {
+        Some(Self {
+            lane: folder.id.parse().ok()?,
+            bytes: folder.bytes,
+            last_used_unix_ms: folder.last_used_unix_ms,
+            busy: Some(folder.busy),
+        })
+    }
 }
 
 /// Asked before each pause of a run that waits, with the lane that has been busy longest, the run
@@ -173,12 +175,14 @@ impl Lanes {
 
     /// What is left of lanes whose removal did not end.
     fn left(&self) -> Vec<PathBuf> {
-        self.names(|name| name.starts_with(REMOVED).then(|| self.0.join(name)))
+        let mut left = upkeep::folders(&self.0);
+        left.retain(|dir| upkeep::is_left(dir));
+        left
     }
 
     /// The bytes of what is left of removed lanes.
     pub fn left_bytes(&self) -> u64 {
-        self.left().iter().map(|path| search::bytes(path)).sum()
+        self.left().iter().map(|path| upkeep::bytes(path)).sum()
     }
 
     fn dir(&self, number: u32) -> PathBuf {
@@ -342,82 +346,26 @@ impl Lanes {
 
     /// Every lane with its size, the one unused longest first.
     pub fn list(&self) -> Vec<Info> {
-        let info = |lane| Info {
-            lane,
-            bytes: search::bytes(&self.dir(lane)),
-            last_used_unix_ms: self.used_at(lane),
-            busy: Some(flock::held(&self.dir(lane).join(LOCK)) != Some(false)),
-        };
-        let mut lanes: Vec<Info> = self.numbers().into_iter().map(info).collect();
-        lanes.sort_by_key(|lane| lane.last_used_unix_ms);
-        lanes
+        let lanes = upkeep::list(self.dirs());
+        lanes.iter().filter_map(Info::of).collect()
     }
 
-    /// Removes what is left of removed lanes, and every lane that no run holds, each under its
-    /// lock. It goes on after a failure. Without `apply` it only says which lanes it would remove.
-    pub fn prune(&self, apply: bool) -> Pruned {
-        let mut pruned = Pruned::default();
-        if apply {
-            let left = self.left();
-            let removed = left.iter().map(|path| search::remove(path));
-            pruned.failed.extend(removed.filter_map(Result::err));
+    /// Cleans the lanes as `rule` says, and removes what is left of removed ones, which a preview
+    /// does not list.
+    pub fn clean(&self, rule: &Rule<'_>, how: How) -> Pruned {
+        let mut dirs = self.dirs();
+        if !matches!(how, How::Preview) {
+            dirs.extend(self.left());
         }
-        for lane in self.list() {
-            let Some(_lock) = locked(&self.dir(lane.lane)) else {
-                pruned.busy = true;
-                continue;
-            };
-            let removed = if apply {
-                self.remove(lane.lane)
-            } else {
-                Ok(())
-            };
-            match removed {
-                Ok(()) => pruned.lanes.push(Info { busy: None, ..lane }),
-                Err(why) => pruned.failed.push(why),
-            }
-        }
-        pruned
-    }
-
-    /// Removes lane `number`, whose lock the caller holds to the end. Nobody finds the lane under
-    /// its new name.
-    fn remove(&self, number: u32) -> Result<(), String> {
-        let dir = self.dir(number);
-        let aside = self.0.join(format!("{REMOVED}{number}-{}", now_ms()));
-        let moved = fs::rename(&dir, &aside);
-        moved.map_err(|why| format!("{}: {why}", dir.display()))?;
-        search::remove(&aside)
-    }
-
-    /// Removes each lane that no run has and none took for `age`, and what is left of removed
-    /// lanes. What cannot be removed stays for the next time.
-    pub fn expire(&self, age: Duration) {
-        for path in self.left() {
-            let _ = search::remove(&path);
-        }
-        let idle = |number: &u32| {
-            let used = self.used_at(*number);
-            used.is_some_and(|used| now_ms().saturating_sub(used) > millis(age))
-        };
-        for number in self.numbers().into_iter().filter(idle) {
-            // A run may have taken the lane and ended since the look at its time.
-            if let Some(_lock) = locked(&self.dir(number))
-                && idle(&number)
-            {
-                let _ = self.remove(number);
-            }
-        }
+        upkeep::clean(dirs, rule, how)
     }
 }
 
 /// The lock of the lane at `dir` with the lock file's identity, or `None` when a run has it.
 pub(super) fn locked(dir: &Path) -> Option<(File, (u64, u64))> {
-    let lock = flock::open_lock_file(&dir.join(LOCK)).ok()?;
-    lock.try_lock().ok()?;
+    let lock = upkeep::locked(dir).ok()??;
     let id = file::id_from_file(&lock).ok()?;
-    let id = (id.device, id.inode);
-    is_at(dir, id).then_some((lock, id))
+    Some((lock, (id.device, id.inode)))
 }
 
 /// Whether the lane at `dir` is still the one whose lock file is `id`. A lane that was removed has

@@ -197,14 +197,20 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
     };
     // Any run that starts a test does it, also one that builds nothing.
     let quick = || assert_eq!(lab.report(&b, &["run", "--no-cache", "quick"]).exit, 0);
+    let a_day_later = || drop(write(&lab.home(), "cache/.builds-cleaned", "0"));
+    a_day_later();
     last_used(1, 31);
     last_used(2, 29);
     quick();
     assert_eq!(names(), ["1", "2"]);
     last_used(2, 31);
     quick();
+    assert_eq!(names(), ["1", "2"], "they were cleaned today");
+    a_day_later();
+    quick();
     assert_eq!(names(), ["1"]);
     release(a, holder);
+    a_day_later();
     quick();
     assert!(names().is_empty());
     lab.run(&b).built_in(1, 0);

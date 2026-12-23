@@ -14,6 +14,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `fs::inspect` | `metadata`, `absolute`, `split_absolute`, `regular`, `identity`, `Identity`, `directories`, `DirectoryIdentity`: inspect a path without following a link in any component (`absolute` follows on Unix an ancestor link only root can change, through `fs::reach`), and record a file's or folder's revision |
 | `fs::reach` | `reach`, `Reached`: on Unix, reach an absolute path one folder at a time through open handles with `O_NOFOLLOW`, following a link only when every folder from `/` down to it belongs to root and no one else may write it, such as `/bin` or macOS `/var`; read, inspect or watch for the absence of the last part from the folder reached |
 | `fs::tree` (Linux) | `clear`, `open_to_clear`, `unlink`, `descriptor_reference`, `DIRECTORY`, `WITHIN`: empty a private folder tree from an open folder, with no link followed and no mount crossed; it goes on after an entry it cannot remove and gives the first error |
+| `fs::upkeep` | `share`, `locked`, `used_by`, `Rule`, `clean`, `list`, `KEPT`: the build folders in fastgate's home, and the one rule by which each goes: its checkout is gone, on a file system that is there now, or nobody used it for 30 days. A folder that a run holds stays |
 | `sync` | `lock`: take a mutex, also after a thread panicked while it held it |
 | `launch` | `spawn`, `output`, `status`, `wait_until` (a child's exit or a deadline, woken by the exit, not by polling), `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper`. `locked` runs a spawn under the process-wide spawn lock on macOS, where a pipe is made before it is marked close-on-exec and a parallel spawn could inherit it; Linux and Windows take no lock |
 | `reaper` (Linux) | the process-wide register of direct children: `spawn`, `spawn_with`, `output`, `reap_unregistered`, `retired`, `WAIT_EXIT`, `OBSERVE_EXIT`. The background reaper that uses it lives in `fastgate-exec` |
@@ -43,7 +44,7 @@ The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job
 - `serde`, because `Amount` and `RunId` keep their serialize and deserialize forms, and file identities serialize into receipts.
 - `tempfile`, for the temporary file an atomic write renames into place.
 - `libc` (Unix), for the no-follow and non-blocking open flags.
-- `rustix` (Linux), for the pidfd and `waitid` calls, and the folder calls of `fs::tree`.
+- `rustix` (Unix), for what tells one file system from another in `fs::upkeep`, and on Linux for the pidfd and `waitid` calls and the folder calls of `fs::tree`.
 - `winapi-util` (Windows), for a handle's volume serial number and file index.
 
 ## Used by

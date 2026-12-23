@@ -1,10 +1,13 @@
 //! Inspect results, build lanes, CMake builds and run artifacts, and retain all but the last.
 
-use super::{fault, old_builds, policy};
+use super::old_builds::{self, Builds};
+use super::{fault, policy};
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_base::fs::upkeep::{self, How, Rule};
 use fastgate_cache::maintenance;
 use fastgate_lang_cmake::folders;
-use fastgate_lang_rust::builds::lane::{Info, Lanes, Pruned};
+use fastgate_lang_rust::builds::lane::Info;
+use fastgate_lint::run::folders as lint;
 use fastgate_store::{Area, CacheShare, Home, ProjectId};
 use serde_json::{Value, json};
 use std::{
@@ -20,7 +23,11 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         .map_err(|error| fault("status", error))?
         .unwrap_or_default();
     let (mut text, mut rows) = (String::new(), Vec::new());
-    for result in &projects {
+    let of_projects = projects
+        .iter()
+        .filter_map(|it| Some(builds(home?, &it.project)));
+    let builds: Vec<Builds> = of_projects.collect();
+    for (result, builds) in projects.iter().zip(&builds) {
         let _ = writeln!(
             text,
             "{} — {} bytes in results/, {} bytes of run artifacts",
@@ -29,9 +36,7 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         if result.trace_bytes > 0 {
             let _ = writeln!(text, "  {} bytes of cache traces", result.trace_bytes);
         }
-        let lanes = home.map(|home| lanes(home, &result.project));
-        let (lanes, left) =
-            lanes.map_or_else(Default::default, |lanes| (lanes.list(), lanes.left_bytes()));
+        let (lanes, left) = (builds.lanes.list(), builds.lanes.left_bytes());
         for lane in &lanes {
             let _ = writeln!(text, "  {}", line(lane));
         }
@@ -41,42 +46,36 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         let mut row = json!(result);
         row["lanes"] = json!(lanes);
         row["removed_lane_bytes"] = json!(left);
-        let builds = home.map(|home| cmake(home, &result.project));
-        let cmake = builds.as_deref().map(folders::list).unwrap_or_default();
-        for folder in &cmake {
-            let _ = writeln!(text, "  {}", cmake_line(folder));
+        let (cmake, lint) = (folders::list(&builds.cmake), lint::list(&builds.lint));
+        for (what, all) in [("CMake", &cmake), ("lint", &lint)] {
+            for folder in all {
+                let _ = writeln!(text, "  {}", folder_line(what, folder));
+            }
         }
-        let shared = builds.as_deref().and_then(folders::shared);
+        let shared = folders::shared(&builds.cmake);
         if let Some(shared) = &shared {
             let _ = writeln!(text, "  {}", shared_line(shared));
         }
         row["cmake_builds"] = json!(cmake);
         row["cmake_shared_compiles"] = json!(shared);
+        row["lint_builds"] = json!(lint);
         rows.push(row);
     }
-    let of_projects = projects
-        .iter()
-        .filter_map(|it| Some(lanes(home?, &it.project)));
     let set = home.and_then(|home| fastgate_workspace::config::load_global(home.root()).ok());
     let retention = set.map(|it| it.global.retention).unwrap_or_default();
-    let builds = old_builds::status(&mut text, of_projects, old_builds::by_hand(&retention));
+    let builds = old_builds::status(&mut text, &builds, old_builds::by_hand(&retention));
     Ok(Outcome::new()
         .text(with_empty_status(text))
         .field("projects", rows)
         .field("incremental_builds", builds))
 }
 
-fn lanes(home: &Home, project: &ProjectId) -> Lanes {
-    Lanes::at(share(home, project, CacheShare::Lanes))
+fn cache(home: &Home, project: &ProjectId) -> PathBuf {
+    home.path(Area::Cache).join(project.folder_name())
 }
 
-fn cmake(home: &Home, project: &ProjectId) -> PathBuf {
-    share(home, project, CacheShare::Cmake)
-}
-
-fn share(home: &Home, project: &ProjectId, share: CacheShare) -> PathBuf {
-    let cache = home.path(Area::Cache).join(project.folder_name());
-    cache.join(share.name())
+fn builds(home: &Home, project: &ProjectId) -> Builds {
+    Builds::at(&cache(home, project))
 }
 
 /// `build lane 1 — 2147483648 bytes, last used 3h ago, in use`.
@@ -88,7 +87,7 @@ fn line(lane: &Info) -> String {
 
 /// Prunes the notes of the Cargo build folders that were cleaned or are gone, and names them.
 fn build_notes(home: &Home, project: &ProjectId, apply: bool, text: &mut String) -> Vec<PathBuf> {
-    let share = share(home, project, CacheShare::Builds);
+    let share = cache(home, project).join(CacheShare::Builds.name());
     let stale = fastgate_lang_rust::builds::notes::prune(&share, apply);
     let action = if apply { "Removed" } else { "Would remove" };
     for folder in &stale {
@@ -102,12 +101,16 @@ fn build_notes(home: &Home, project: &ProjectId, apply: bool, text: &mut String)
 }
 
 /// `CMake build of /home/me/project — 2147483648 bytes, last used 3h ago`.
-fn cmake_line(folder: &folders::Info) -> String {
+fn folder_line(what: &str, folder: &upkeep::Info) -> String {
     let last = last_use(folder.last_used_unix_ms, folder.busy);
-    let folders::Info {
-        checkout, bytes, ..
-    } = folder;
-    format!("CMake build of {checkout} — {bytes} bytes, {last}")
+    let (bytes, of) = (
+        folder.bytes,
+        match &*folder.checkout {
+            "" => ", checkout not known".to_owned(),
+            checkout => format!(" of {checkout}"),
+        },
+    );
+    format!("{what} build{of} — {bytes} bytes, {last}")
 }
 
 /// `shared C and C++ compiles — 2147483648 bytes, last used 3h ago`.
@@ -139,7 +142,11 @@ pub(super) fn prune(
         .transpose()
         .map_err(|error| fault("prune", error))?
         .unwrap_or_default();
-    let action = if apply { "Removed" } else { "Would remove" };
+    let (action, how) = match apply {
+        true => ("Removed", How::Whole),
+        false => ("Would remove", How::Preview),
+    };
+    let rule = old_builds::by_hand(&global.global.retention);
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
     let mut stayed = Vec::new();
     for (id, old) in &projects {
@@ -153,32 +160,41 @@ pub(super) fn prune(
             old.passes, old.bytes
         );
         let project = ProjectId::explicit(id)?;
-        let pruned = home.map(|home| lanes(home, &project).prune(apply));
-        let Pruned {
-            lanes,
-            busy,
-            failed,
-        } = pruned.unwrap_or_default();
-        for lane in &lanes {
+        let builds = home
+            .map(|home| builds(home, &project))
+            .expect("a project's home");
+        let lanes = builds.lanes.clean(&ANY, how);
+        let (cmake, shared) = folders::clean(&builds.cmake, how);
+        let lint = lint::clean(&builds.lint, rule.after_days, how);
+        let own = |folder| {
+            Some(Info {
+                busy: None,
+                ..Info::of(folder)?
+            })
+        };
+        let numbers: Vec<Info> = lanes.folders.iter().filter_map(own).collect();
+        for lane in &numbers {
             let _ = writeln!(text, "  {action} {}", line(lane));
         }
-        let cmake = home.map(|home| folders::prune(&cmake(home, &project), apply));
-        let cmake = cmake.unwrap_or_default();
-        for folder in &cmake.folders {
-            let _ = writeln!(text, "  {action} {}", cmake_line(folder));
+        for (what, pruned) in [("CMake", &cmake), ("lint", &lint)] {
+            for folder in &pruned.folders {
+                let _ = writeln!(text, "  {action} {}", folder_line(what, folder));
+            }
         }
-        if let Some(shared) = &cmake.shared {
+        if let Some(shared) = &shared {
             let _ = writeln!(text, "  {action} {}", shared_line(shared));
         }
         let notes = home.map(|home| build_notes(home, &project, apply, &mut text));
-        let faults = failed.into_iter().chain(cmake.failed).map(io::Error::other);
+        let busy = old.busy || lanes.busy || cmake.busy || lint.busy;
+        let faults = [lanes.failed, cmake.failed, lint.failed].concat();
+        let faults = faults.into_iter().map(io::Error::other);
         stayed.extend(faults.map(|why| fault("prune", why)));
         let mut row = json!(old);
-        row["lanes"] = json!(lanes);
+        row["lanes"] = json!(numbers);
         row["cmake_builds"] = json!(cmake.folders);
-        row["cmake_shared_compiles"] = json!(cmake.shared);
+        row["cmake_shared_compiles"] = json!(shared);
+        row["lint_builds"] = json!(lint.folders);
         row["build_notes"] = json!(notes.unwrap_or_default());
-        let busy = old.busy || busy || cmake.busy;
         row["busy"] = Value::Bool(busy);
         rows.insert(id.clone(), row);
         if busy {
@@ -187,11 +203,7 @@ pub(super) fn prune(
     }
     // The checkout around the current folder may be another project's than the one that was named.
     let mut builds = match project {
-        None => old_builds::prune(
-            &mut text,
-            apply,
-            old_builds::by_hand(&global.global.retention),
-        ),
+        None => old_builds::prune(&mut text, apply, rule),
         Some(_) => Vec::new(),
     };
     let faults = builds
@@ -206,6 +218,12 @@ pub(super) fn prune(
         .diagnostics(global.warnings)
         .diagnostics(stayed))
 }
+
+/// Every build lane that no run has goes when a person asks for it.
+const ANY: Rule<'static> = Rule {
+    goes: &|_| true,
+    ..Rule::OWNED
+};
 
 fn with_empty_status(mut text: String) -> String {
     if text.is_empty() {

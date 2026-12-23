@@ -23,6 +23,7 @@ pub mod regular;
 pub mod size;
 #[cfg(target_os = "linux")]
 pub mod tree;
+pub mod upkeep;
 pub mod windows_rules;
 
 pub use beneath::Beneath;

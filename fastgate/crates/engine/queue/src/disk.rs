@@ -32,6 +32,9 @@ pub(crate) fn policy(
     Ok(Some(DiskPolicy::new(floor, paths)))
 }
 
+/// The command that a run stopped by a disk below its floor names: it shows which builds can go.
+pub const SHOWS_BUILDS: &str = "fastgate cache prune";
+
 /// Why `policy`'s filesystems keep a run from starting now, from a fresh reading.
 pub fn blocked(policy: &DiskPolicy) -> Option<Reason> {
     ProbeSet::observe(std::iter::once(policy)).blocked(policy)
@@ -128,10 +131,8 @@ impl ProbeSet {
             return Ok(());
         };
         Err(unusable(&reason).unwrap_or_else(|| {
-            Box::new(Diagnostic::error(
-                &code::WOULD_WAIT,
-                fastgate_schedule::reason::reason_text(&reason),
-            ))
+            let low = fastgate_schedule::reason::reason_text(&reason);
+            Box::new(Diagnostic::error(&code::WOULD_WAIT, low).next(SHOWS_BUILDS))
         }))
     }
 

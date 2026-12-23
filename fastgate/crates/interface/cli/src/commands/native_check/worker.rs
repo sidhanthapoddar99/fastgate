@@ -10,6 +10,7 @@ pub(super) mod schedule;
 use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, header, history, pick::Pick};
+use crate::commands::cache::old_builds::{AfterAnswer, make_room};
 use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -46,7 +47,7 @@ pub(super) fn run(
     let mut warnings = home.warnings().to_vec();
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
-        crate::commands::cache::old_builds::AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
+        AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
         records.extend(crate::commands::cache::record_limit(
             &home, &project, loaded,
         ));
@@ -152,6 +153,7 @@ pub(super) fn run(
                 .map(|job| job.limit)
                 .min()
                 .unwrap_or(fastgate_workspace::config::DEFAULT_TIMEOUT);
+            make_room(ctx, (&queue, &repo.top), &mut records)?;
             let forecast = history::Forecast::load(&queue, &mut request, loaded, pick)?;
             let resources = Resources {
                 request,

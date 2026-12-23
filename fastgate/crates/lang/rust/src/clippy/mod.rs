@@ -11,13 +11,12 @@ use crate::toolchain::Launch;
 use fastgate_diag::StaleBuildGuard;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
-use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named, invoke};
+use fastgate_lint::run::{BuildDirFault, CheckoutDir, Ctx, Watch, invoke, keyed};
 use fastgate_workspace::check::{Tool, Unit};
 pub(crate) use folder::is_own;
 pub use folder::{builds_in, of_tests};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Runs this process as the Cargo that Clippy's front end starts, when it is one.
@@ -75,8 +74,9 @@ pub fn run(
         asked: &asked,
         configs: &configs,
     };
-    let linked = linked(unit, ctx, &launch, &kind)?;
-    let target_dir = build_dir(unit, ctx, &workspace.workspace_root)?;
+    let own = CheckoutDir::open(ctx).map_err(|fault| no_folder(unit, fault))?;
+    let linked = linked(unit, ctx, (&launch, &own), &kind)?;
+    let target_dir = build_dir(unit, ctx, &own, &workspace.workspace_root)?;
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
@@ -294,21 +294,28 @@ fn configs(
 fn linked<'a>(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    launch: &'a Launch,
+    (launch, own): (&'a Launch, &CheckoutDir),
     kind: &driver::Kind<'_>,
 ) -> invoke::Result<driver::Linked<'a>> {
     let failed = |why: String| invoke::unreadable(unit, &why);
     let none = |why| failed(format!("could not place Clippy's driver: {why}"));
     let real = driver::real(launch).map_err(none)?;
-    let folder = home_dir(unit, ctx, &kind.name(&real).map_err(failed)?)?;
+    let folder = own.folder(&kind.name(&real).map_err(failed)?);
+    let folder = folder.map_err(|fault| no_folder(unit, fault))?;
     let get = |name: &str| std::env::var_os(name);
     let wrapped = crate::inputs::cargo::names_build(&unit.cwd(ctx.root), get, "rustc-wrapper");
     driver::Linked::new(launch, &real, &folder, wrapped).map_err(none)
 }
 
 /// The folder that the Clippy units of a workspace build in: the one of the workspace's tests, or
-/// else one in fastgate's home. A unit for another system has its own below it.
-fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<String> {
+/// else one in fastgate's home, in the checkout's `own`. A unit for another system has its own below
+/// it.
+fn build_dir(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    own: &CheckoutDir,
+    workspace: &Path,
+) -> invoke::Result<String> {
     let shares = folder::marked(&unit.cwd(ctx.root));
     let folders = ctx.control.build_folders.filter(|_| shares);
     let of_tests = folders.and_then(|folders| {
@@ -317,11 +324,7 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<Str
     });
     let dir = match of_tests {
         Some(dir) => dir.clone(),
-        None => {
-            let key = Sha256::digest(workspace.as_os_str().as_encoded_bytes());
-            let key = fastgate_base::hex::encode(&key[..16]);
-            home_dir(unit, ctx, &format!("rust-checkout-{key}"))?
-        }
+        None => (own.folder(&keyed("rust", workspace))).map_err(|why| no_folder(unit, why))?,
     };
     folder::own(&unit.args, dir)
         .to_str()
@@ -329,9 +332,9 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>, workspace: &Path) -> invoke::Result<Str
         .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
 }
 
-/// The folder `name` in the project's lint cache, outside the checkout.
-fn home_dir(unit: &Unit, ctx: &Ctx<'_>, name: &str) -> invoke::Result<PathBuf> {
-    build_dir_named(ctx, name).map_err(|fault| match fault {
+/// Why the unit has no folder in the project's lint cache, outside the checkout.
+fn no_folder(unit: &Unit, fault: BuildDirFault) -> Box<fastgate_diag::Diagnostic> {
+    match fault {
         BuildDirFault::NoProject => {
             invoke::unreadable(unit, "has no project ID for its build directory")
         }
@@ -342,7 +345,7 @@ fn home_dir(unit: &Unit, ctx: &Ctx<'_>, name: &str) -> invoke::Result<PathBuf> {
         BuildDirFault::InsideCheckout => {
             invoke::unreadable(unit, "needs a Cargo build directory outside the checkout")
         }
-    })
+    }
 }
 
 impl Workspace {

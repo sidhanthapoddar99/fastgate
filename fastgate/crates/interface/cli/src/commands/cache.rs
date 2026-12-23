@@ -38,7 +38,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate cache status",
-                    does: "Show retained results, build lanes, CMake builds, run artifacts and old Rust builds",
+                    does: "Show retained results, build lanes, CMake and lint builds, run artifacts and old Rust builds",
                 },
                 Example {
                     run: "fastgate cache status --project example --json",

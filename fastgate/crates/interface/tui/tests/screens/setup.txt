@@ -330,11 +330,11 @@
  │ Settings           │      ╭ Setup · Clean old Rust builds: after how many days ──────────────────────────────────────────────────────────────────────╮
  │ In force         8 │      │                                                                                                                          │
  │▌Global        !1 9 │      │   For incremental builds, the Rust compiler keeps old copies of each crate, and target/ grows by gigabytes. Once a       │
- │ Project          · │      │   day, fastgate removes the copies no build wrote for this many days. Stored passes and your finished builds are never   │
- │ Project local    · │      │   touched; a crate whose copy went builds a little longer once.                                                          │
+ │ Project          · │      │   day, fastgate removes the copies no build wrote for this many days, and its own build folders of checkouts that are    │
+ │ Project local    · │      │   gone. Stored passes and your finished builds are never touched; a crate whose copy went builds a little longer once.   │
  │ Export           · │      │                                                                                                                          │
- │                    │      │     ○ off                  ⚠ Old copies stay until you remove them, for example with cargo clean, and target/ keeps      │
- │ Help             ? │      │                            growing.                                                                                      │
+ │                    │      │     ○ off                  ⚠ Old copies, and the builds of checkouts that are gone, stay until you run fastgate cache    │
+ │ Help             ? │      │                            prune --apply, and the disk fills up.                                                         │
  │ Integrations     · │      │                                                                                                                          │
  │                    │      │     ○ 1 day                Frees the most disk. A crate you come back to after a day builds longer once.                 │
  │                    │      │                                                                                                                          │

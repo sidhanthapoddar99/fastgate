@@ -4,7 +4,7 @@
 
 use crate::Builds;
 use crate::build::{Builder, Built, Stop};
-use crate::folder::{Folder, upkeep};
+use crate::folder::Folder;
 use crate::listing::Tests;
 use crate::project::{COMPILERS, Project, compiler, environment, read_env, start};
 use crate::sharing::{self, Sharing};
@@ -69,7 +69,6 @@ impl CmakeRunner<'_> {
     /// Builds the target, with shared compiles when they are on.
     fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
         let all = (self.builds)()?;
-        upkeep::expire(&all);
         let env = environment(ctx.launcher);
         let get = |name: &str| env.get(name).cloned();
         let cwd = start(ctx.run, ctx.root);
