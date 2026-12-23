@@ -3,7 +3,7 @@
 //! of each run since then is how much more its cases took, as far as nothing else still ran.
 
 use super::{About, Claim, Found, Next, Part, Rule, Sure, count, said};
-use crate::compare::{Change, Sample, Side, TargetKey, Verdict, is_whole_and_green};
+use crate::compare::{Number, Sample, Side, TargetKey, Verdict, is_whole_and_green};
 use crate::story::alone_at_the_end;
 use crate::trend::case_turns;
 use fastgate_analytics::commands::{Command, TargetCost};
@@ -63,15 +63,15 @@ pub(super) fn growths<'a>(runs: &[&'a Command], about: About<'a>, days: &[Day]) 
         });
         let (before, since): (Vec<Ran<'a>>, Vec<Ran<'a>>) =
             ran.partition(|(run, _, _)| run.started_ms < day.from_ms);
-        // One whose cases are fewer can take longer for each and no longer for all of them.
-        let more = |number: fn(&Sample) -> Option<f64>| {
-            let side = |ran: &[Ran<'_>]| Side::of(ran.iter().map(|(_, _, sample)| number(sample)));
-            let change = Change::between(side(&before), side(&since));
+        // One whose cases are fewer can take longer for each and no longer for all of them. A wait
+        // for others is no work, and a run that does not say what it waited proves nothing.
+        let more = |number: Number| {
+            let change = number.change(&samples(&before), &samples(&since));
             let middles = change.before.middle.zip(change.after.middle)?;
-            (change.verdict == Verdict::More).then_some(middles)
+            (change.verdict == Verdict::More && !change.can_be_waiting).then_some(middles)
         };
-        let (was, is) = more(Sample::work_ms_per_case)?;
-        more(Sample::work_ms)?;
+        let (was, is) = more(Number::WORK_PER_CASE)?;
+        more(Number::WORK)?;
         let claims = since.iter().filter_map(|(run, target, sample)| {
             let (last, alone) = alone_at_the_end(run)?;
             let longer = Duration::from_secs_f64((is - was) * sample.cases()? / 1000.0);
@@ -91,14 +91,17 @@ pub(super) fn growths<'a>(runs: &[&'a Command], about: About<'a>, days: &[Day]) 
     turned.filter_map(growth).collect()
 }
 
+fn samples(ran: &[Ran<'_>]) -> Vec<Sample> {
+    ran.iter().map(|(_, _, sample)| *sample).collect()
+}
+
 impl Usual {
     fn of(ran: &[Ran<'_>]) -> Option<Self> {
-        let middle = |number: fn(&Sample) -> Option<f64>| {
-            Side::of(ran.iter().map(|(_, _, sample)| number(sample))).middle
-        };
+        let work = Number::WORK.side(ran.iter().map(|(_, _, sample)| sample));
+        let cases = Side::of(ran.iter().map(|(_, _, sample)| sample.cases()));
         Some(Self {
-            work: Duration::from_secs_f64(middle(Sample::work_ms)? / 1000.0),
-            cases: middle(Sample::cases)?,
+            work: Duration::from_secs_f64(work.middle? / 1000.0),
+            cases: cases.middle?,
         })
     }
 

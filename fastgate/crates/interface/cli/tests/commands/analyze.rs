@@ -6,7 +6,7 @@ mod findings;
 
 use crate::common::{Sample, code, conforms, stderr, stdout, write};
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost};
+use fastgate_analytics::commands::{Reused, TargetCost, Waits};
 use fastgate_base::starter::Starter;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -45,6 +45,10 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         }),
         placement: None,
         peak_bytes: Some(200 << 20),
+        waits: Waits {
+            others: Some(secs(0)),
+            broker: Some(secs(0)),
+        },
         average_bytes: None,
         log: None,
     };
@@ -139,7 +143,7 @@ pub(crate) fn shop_and_its_export() -> Sample {
 /// The document of `fastgate analyze` with these words, which must be green and fit its schema.
 fn analyze(sample: &Sample, words: &[&str]) -> Value {
     let (doc, out) = sample.json(&[&["analyze"], words].concat());
-    assert_eq!(code(&out), 0, "{words:?}: {}", stderr(&out));
+    assert_eq!(code(&out), 0, "{words:?}: {doc} {}", stderr(&out));
     let path: &[&str] = match words.first() {
         Some(&view) if !view.starts_with('-') => &["analyze", view],
         _ => &["analyze"],

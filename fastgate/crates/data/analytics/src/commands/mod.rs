@@ -18,6 +18,7 @@ mod write;
 pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
+pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
     Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
@@ -117,6 +118,8 @@ pub struct TargetCost {
     pub writes: Measured<(u64, String)>,
     pub cpu: Measured<Busy>,
     pub phases: Measured<Phases>,
+    /// What it waited for others inside its wall time.
+    pub waits: Waits,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,
@@ -150,6 +153,19 @@ pub struct Phases {
     pub build: Option<Duration>,
     pub test: Option<Duration>,
     pub lock_wait: Option<Duration>,
+}
+
+/// What a target waited for others while it ran. `None`: nobody recorded it, as in every row that
+/// fastgate wrote before 0.7.1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waits {
+    /// How long it waited and ran nothing itself: for a build of the run that serves it too, for a
+    /// test slot or memory that other targets of the run held, or until the machine had room to
+    /// start its command.
+    pub others: Option<Duration>,
+    /// How long at least one of its cases waited for a connection of the test database broker that
+    /// other runs held. Other cases of the target can have run meanwhile.
+    pub broker: Option<Duration>,
 }
 
 /// A target whose verified pass was reused.

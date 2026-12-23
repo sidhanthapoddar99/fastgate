@@ -3,7 +3,7 @@
 
 use super::{analyze, failed, project, run, same_project, secs};
 use crate::common::{Sample, code, stderr, stdout};
-use fastgate_analytics::commands::Command;
+use fastgate_analytics::commands::{Command, Waits};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -26,9 +26,13 @@ fn five(project: &str, worktree: &str, days: i64, time: u64) -> Vec<Command> {
 }
 
 /// A store in which `t` took 40 s with 0.7.0, ten days ago, and 20 s with 0.7.1 since two days ago.
+/// Only 0.7.1 says what it waited for others.
 fn got_faster(sample: &Sample) -> String {
     let (project, root) = (project(sample), sample.dir.path().display().to_string());
     let mut runs = five(&project, &root, 10, 40);
+    for run in &mut runs {
+        run.targets[0].waits = Waits::default();
+    }
     let mut later = five(&project, &root, 2, 20);
     later.push(failed(run(&project, &root, "eeee00000009", DAY), "login"));
     for run in &mut later {
@@ -87,7 +91,8 @@ fn two_periods_and_two_versions_give_one_answer_from_a_store_and_from_its_export
         "after: 6 runs of fastgate 0.7.1",
         "50% less",
         "at least 5 runs",
-        "  time          1 less, 0 more, 0 no clear difference",
+        "  time          1 less, 0 more, 0 no clear difference; 1 of the clear ones can be a wait",
+        "50% less, can be a wait",
         "not compared of 6 after: 1 not green",
     ] {
         assert!(text.contains(said), "{said}: {text}");
@@ -170,7 +175,19 @@ fn the_trend_names_the_day_and_the_version_of_a_change() {
     );
     assert_eq!(trend["threads_turns"], json!([]));
     let text = stdout(&sample.run(&["analyze", "trend", "t"]));
-    assert!(text.contains("on 50% less: 40s"), "{text}");
+    for said in [
+        "on 50% less, can be a wait: 40s",
+        "5 of the 10 runs do not say what the target waited for others",
+        "fastgate records that since 0.7.1",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    let waited = |version: usize| &trend["versions"][version]["waited_ms"];
+    assert_eq!(waited(0)["unknown"], 5, "0.7.0 did not record it");
+    assert_eq!(
+        (&waited(1)["runs"], &waited(1)["middle"]),
+        (&json!(5), &json!(0.0))
+    );
     let none = analyze(&sample, &["trend", "no-such-target"]);
     assert_eq!(
         (&none["trends"], &none["read"]["runs"]),

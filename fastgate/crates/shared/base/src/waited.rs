@@ -1,25 +1,57 @@
 //! Time this process spent waiting for a shared resource another process held, counted where the
 //! wait happens and read where a target's report is made, which may be crates apart.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use crate::sync::lock;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-/// Milliseconds waited, summed over the process's life.
-pub struct Waited(AtomicU64);
+/// The time in which at least one thread waited, over the process's life. Threads that wait at the
+/// same time count once, so a span's wait is never longer than the span.
+pub struct Waited(Mutex<Waits>);
+
+struct Waits {
+    waiting: usize,
+    /// When the first of those that wait now began.
+    since: Option<Instant>,
+    /// The time before that.
+    over: Duration,
+}
+
+/// This thread waits until this is dropped.
+pub struct Waiting<'a>(&'a Waited);
 
 impl Waited {
     const fn new() -> Self {
-        Self(AtomicU64::new(0))
+        Self(Mutex::new(Waits {
+            waiting: 0,
+            since: None,
+            over: Duration::ZERO,
+        }))
     }
 
-    pub fn add(&self, waited: Duration) {
-        let ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
-        self.0.fetch_add(ms, Ordering::Relaxed);
+    pub fn waiting(&self) -> Waiting<'_> {
+        let mut waits = lock(&self.0);
+        waits.waiting += 1;
+        waits.since.get_or_insert_with(Instant::now);
+        Waiting(self)
     }
 
-    /// The milliseconds waited so far. The wait of one span is the difference of two readings.
-    pub fn ms(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+    /// The time waited so far. The wait of one span is the difference of two readings.
+    pub fn so_far(&self) -> Duration {
+        let waits = lock(&self.0);
+        waits.over + waits.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut waits = lock(&self.0.0);
+        waits.waiting -= 1;
+        if waits.waiting == 0
+            && let Some(since) = waits.since.take()
+        {
+            waits.over += since.elapsed();
+        }
     }
 }
 
@@ -32,10 +64,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn waits_add_up() {
+    fn waits_add_up_and_those_at_the_same_time_count_once() {
         let waited = Waited::new();
-        waited.add(Duration::from_millis(300));
-        waited.add(Duration::from_micros(2_500));
-        assert_eq!(waited.ms(), 302);
+        assert_eq!(waited.so_far(), Duration::ZERO);
+        let began = Instant::now();
+        let both = [waited.waiting(), waited.waiting()];
+        std::thread::sleep(Duration::from_millis(20));
+        drop(both);
+        let once = waited.so_far();
+        assert!(once >= Duration::from_millis(20) && once <= began.elapsed());
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(waited.so_far(), once, "nobody waits");
+        let again = waited.waiting();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(waited.so_far() >= once + Duration::from_millis(5), "still");
+        drop(again);
     }
 }

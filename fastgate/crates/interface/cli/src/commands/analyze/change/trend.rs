@@ -4,7 +4,7 @@ use super::super::args::{Asked, filters_but};
 use super::super::page::{Column, Page, count};
 use super::super::source::{self, Source, Told};
 use super::super::summary::what_was_read;
-use super::{Unit, rule, runs, said};
+use super::{Unit, WAITS, rule, runs, said};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::{commands, local_time};
@@ -57,7 +57,8 @@ pub(in super::super) fn command() -> Command {
         .long_about(format!(
             "Show the middle of one target's times on each day and with each version of fastgate, \
              and the days from which it was clearly another one than before. Only the times count \
-             in which it ran whole and green, for each command and project on its own. The time, \
+             in which it ran whole and green, for each command and project on its own. The time is \
+             without what the target waited for others, where the run recorded it. The time, \
              the core time and the threads used each have their own days, because less core time is \
              less work and more threads used is better scheduling. {} Of the days that part the \
              runs so, the one that parts them best is named, and each part is looked at again. It reads the records only and \
@@ -107,6 +108,9 @@ fn page(told: &Told, asked: &Asked, read: &Read, trends: &[Trend]) -> String {
         true => "The target did not run in them. `fastgate analyze` lists the targets that did, --since reads further back, and --all-projects reads more.".to_owned(),
         false => rule(),
     });
+    if !trends.is_empty() {
+        page.line(WAITS);
+    }
     page.into_text()
 }
 
@@ -139,6 +143,14 @@ fn one(page: &mut Page, trend: &Trend, top: usize) {
         for turn in turns {
             page.line(format!("  {name:<12}  {}", turned(unit, turn)));
         }
+    }
+    let unknown = trend.versions.iter().map(|v| v.sides.waited_ms.unknown);
+    match unknown.sum::<usize>() {
+        0 => {}
+        unknown => page.line(format!(
+            "  {unknown} of the {} do not say what the target waited for others, so their time may include waiting",
+            count(trend.runs, "run")
+        )),
     }
     let rows: Vec<_> = (trend.days.iter())
         .map(|day| row(&day.day, day.runs, &day.sides))
@@ -177,18 +189,19 @@ fn turned(unit: Unit, turn: &Turn) -> String {
     format!(
         "from {} on {}: {} before, {} since{version}",
         turn.day,
-        said(change.verdict, change.by),
+        said(change.verdict, change.by, change.can_be_waiting),
         side(&change.before),
         side(&change.after)
     )
 }
 
-fn columns(first: &'static str) -> [Column; 8] {
+fn columns(first: &'static str) -> [Column; 9] {
     [
         Column::Words(first),
         Column::Number("runs"),
         Column::Number("time"),
         Column::Number("usual spread"),
+        Column::Number("waited"),
         Column::Number("core time"),
         Column::Number("usual spread"),
         Column::Number("threads used"),
@@ -197,9 +210,15 @@ fn columns(first: &'static str) -> [Column; 8] {
 }
 
 fn row(name: &str, runs: usize, sides: &Sides) -> Vec<String> {
-    let mut row = vec![name.to_owned(), runs.to_string()];
+    let time = &sides.time_ms;
+    let mut row = vec![
+        name.to_owned(),
+        runs.to_string(),
+        Unit::Time.middle(time),
+        Unit::Time.spread(time),
+        Unit::Time.middle(&sides.waited_ms),
+    ];
     let numbers = [
-        (Unit::Time, &sides.time_ms),
         (Unit::Time, &sides.core_ms),
         (Unit::Threads, &sides.threads_used),
     ];

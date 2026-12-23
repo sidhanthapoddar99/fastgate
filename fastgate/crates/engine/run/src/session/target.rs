@@ -12,7 +12,7 @@ use crate::judge::mask;
 use crate::judge::said::{self, Folders, Reached};
 use crate::language::{CaseMemory, Languages};
 use crate::machine::LoadWatch;
-use crate::process::Launcher;
+use crate::process::{Launcher, clock};
 use crate::skips::SkipList;
 use crate::verdict;
 use crate::verdict::{CaseStatus, TargetStatus};
@@ -21,7 +21,9 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::{Retire, left::Left};
 use fastgate_workspace::config::{Run, RunKind};
-use std::{collections::BTreeMap, path::Path, time::Instant};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
@@ -317,7 +319,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
-    let broker = BrokerWait::start(t.run);
+    let waits = WaitsFrom::start(t.run);
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -384,7 +386,7 @@ pub(super) fn run(
         binaries: pass.built.binaries,
         stale_guard: pass.built.stale_guard,
         in_run_queue_ms: None,
-        broker_wait_ms: broker.since(),
+        waits: waits.so_far(),
         left_running,
         start_wait: launcher.start_wait(),
         compiled_inputs: pass.built.compiled_inputs,
@@ -406,20 +408,29 @@ pub(super) fn run(
     }
 }
 
-/// The broker's waits from a target's start: one process runs one target at a time, so the waits
-/// the process counts meanwhile are the target's. Only a target with a database meets the broker.
-pub(super) struct BrokerWait(Option<u64>);
+/// The waits since a target's start: one process runs one target at a time, so the waits the
+/// process counts meanwhile are the target's.
+pub(super) struct WaitsFrom {
+    stood: Duration,
+    /// Only a target with a database meets the broker.
+    broker: Option<Duration>,
+}
 
-impl BrokerWait {
+impl WaitsFrom {
     pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
-        let counted = &fastgate_base::waited::DATABASE_BROKER;
-        Self(run.database.as_ref().map(|_| counted.ms()))
+        let broker = &fastgate_base::waited::DATABASE_BROKER;
+        Self {
+            stood: clock::stood(),
+            broker: run.database.as_ref().map(|_| broker.so_far()),
+        }
     }
 
-    /// The milliseconds waited since the start.
-    pub(super) fn since(&self) -> Option<u64> {
-        let now = fastgate_base::waited::DATABASE_BROKER.ms();
-        self.0.map(|then| now.saturating_sub(then))
+    pub(super) fn so_far(&self) -> super::Waits {
+        let broker = fastgate_base::waited::DATABASE_BROKER.so_far();
+        super::Waits {
+            others: Some(clock::stood().saturating_sub(self.stood)),
+            broker: self.broker.map(|then| broker.saturating_sub(then)),
+        }
     }
 }
 
