@@ -404,6 +404,27 @@ fn a_run_keeps_its_selection_when_a_look_repairs_a_record() {
     assert!(!target(&report, "a")["reused"].is_null(), "{report}");
 }
 
+/// The gate answers every target from its pass, which leaves whole records, and then selects again
+/// to see that nothing moved during its look.
+#[test]
+fn a_gate_keeps_its_selection_when_its_look_repairs_a_record() {
+    let project = sharing("[gate]\nwithout = ['lint', 'typecheck']\n");
+    for record in records_of(&project, OPENED) {
+        fs::write(record, b"").expect("damaged");
+    }
+    let gate = || {
+        let out = project
+            .sample
+            .kept_command()
+            .args(["gate", "--json"])
+            .output();
+        document(&out.expect("the binary runs"))
+    };
+    let before = project.ran();
+    let (report, exit) = gate();
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
+}
+
 /// An edit that lands while the run waits for the machine changes what the run was asked to check.
 #[test]
 fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {

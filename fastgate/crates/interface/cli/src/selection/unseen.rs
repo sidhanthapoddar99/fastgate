@@ -15,9 +15,9 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use told::Found;
-pub(crate) use told::Seen;
+pub(crate) use told::{Seen, Sight};
 
-pub(crate) mod told;
+mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
@@ -54,28 +54,24 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Whether a selection may save what it settles in the checkout's records: a command that runs
-/// targets may, and `fastgate plan`, which only reads, may not.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Settle {
-    Save,
-    ReadOnly,
-}
-
 /// The targets that a file Git never lists gives a reason to look up, and those whose records show
-/// no change, together with what this process was told when it started. With [`Settle::Save`], a
-/// recorded file that moved but holds the recorded content selects nothing, and the record keeps
-/// its revision now, so later looks read it no more.
+/// no change.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
-    settle: Settle,
+    sight: Sight<'_>,
 ) -> Seen {
-    told::with(|| look(loaded, candidates, changes, settle))
+    let look = |save| look(loaded, candidates, changes, save);
+    match sight {
+        Sight::ReadOnly => look(false),
+        Sight::Save(None) => look(true),
+        Sight::Save(Some(first)) => first.clone().and(look(true)),
+        Sight::Told(seen) => seen.clone(),
+    }
 }
 
-fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle: Settle) -> Seen {
+fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
     let repo = candidates.repo;
     let store = store(loaded, repo);
     let records = records(loaded, store.as_ref());
@@ -92,8 +88,6 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         return seen;
     };
     let redactor = OnceCell::new();
-    // A plan reads no file, because it could not keep what it found out.
-    let save = settle == Settle::Save;
     let recheck = Recheck::new(&repo.top, &loaded.project.fastignore, save);
     for (target, record) in &records {
         if seen.finds(target) {

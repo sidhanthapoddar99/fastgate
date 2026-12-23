@@ -1,4 +1,4 @@
-use super::{Inputs, Mode, Scope, Selection};
+use super::{Inputs, Mode, Scope, Selection, Sight};
 use clap::ArgMatches;
 use fastgate_workspace::git::Repo;
 use std::fs;
@@ -154,7 +154,7 @@ fn opening_then_selecting_binds_the_same_as_loading_at_once() {
             let root = dir.path();
             fs::write(root.join("project/inside"), "dirty").unwrap();
             let (loaded, repo) = opened(root);
-            let selection = Selection::make(loaded, repo, &mode).unwrap();
+            let selection = Selection::make(loaded, repo, &mode, Sight::Save(None)).unwrap();
             let tests = selection.tests.as_ref().ok();
             assert!(tests.is_some(), "the test plan is kept with its inputs");
             let at_once = Inputs::load(&args(root), &mode).unwrap();
@@ -175,7 +175,7 @@ fn the_scope_step_selects_the_tree_as_it_is_when_the_step_runs() {
         let (loaded, repo) = opened(root);
         let before = binding(root, &Mode::Changed);
         fs::write(root.join("project/inside"), "edited after opening").unwrap();
-        let selection = Selection::make(loaded, repo, &Mode::Changed).unwrap();
+        let selection = Selection::make(loaded, repo, &Mode::Changed, Sight::Save(None)).unwrap();
         let Scope::Changed(changed, _) = &selection.inputs.scope else {
             panic!("a changed gate compares against its base");
         };
@@ -192,7 +192,7 @@ fn an_all_gate_selects_every_tracked_file_and_no_base() {
         let dir = fixture();
         let root = dir.path();
         let (loaded, repo) = opened(root);
-        let selection = Selection::make(loaded, repo, &Mode::All).unwrap();
+        let selection = Selection::make(loaded, repo, &Mode::All, Sight::Save(None)).unwrap();
         let Scope::All { tracked } = &selection.inputs.scope else {
             panic!("an all gate lists the tracked files");
         };
