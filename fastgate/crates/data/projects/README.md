@@ -15,7 +15,7 @@ Says what fastgate keeps of each project on this machine, and removes it. The li
 
 - A removal moves the project's folders into `removed/<id>/` in the home, takes its rows out of the store in short writes, and deletes the moved folders last. As long as `removed/<id>/` is there, the removal has not ended, and the next one finishes it.
 - A removal takes what was there when it began, which is when `removed/<id>/.project-id` was changed last. One that is finished later deletes what it had moved and the rows up to that moment, and moves nothing. Rows that say no time stay when a newer run was kept (`fastgate_analytics::projects::Age`).
-- `removed/<id>/` must be a folder. A link there is an error, and nothing is deleted. An area of the home may be a link, such as a cache on a larger disk: there the folders are deleted in place.
+- `removed/<id>/` must be a folder. A link there is an error, and nothing is deleted. An area of the home can lie on another disk. There a folder is renamed to `.removed-<name>-<n>` beside itself first, because a deletion that is stopped halfway could keep a pass and lose the failure that cancels it. `removed/<id>/` stands for it as well.
 - A project is in use while the queue has a run or a kept service of it, or a run that left its start in the logs is alive.
 - A project is temporary, or gone, only when the place of every checkout and of its repository is known. The folders for temporary files are fixed on Unix, and a checkout that is still there must lie in one by its real path too.
 - `holds.rs` says for every entry of the home how it belongs to projects, and `fastgate_analytics::projects::TABLES` says it for every table. A new entry does not compile, and a new table fails a test, until it is said there.

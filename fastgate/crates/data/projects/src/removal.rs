@@ -114,9 +114,7 @@ impl<'a> Removal<'a> {
     /// Says whether all of it is gone.
     pub(crate) fn take(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         for area in holds::areas() {
-            if !self.move_out(area, project, until)? {
-                return Ok(false);
-            }
+            self.move_out(area, project)?;
         }
         self.end(project, until)
     }
@@ -144,25 +142,34 @@ impl<'a> Removal<'a> {
         holds::folder(self.home, Area::Removed, project)
     }
 
-    fn move_out(&self, area: Area, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
+    fn move_out(&self, area: Area, project: &ProjectId) -> Result<()> {
         let from = holds::folder(self.home, area, project);
         let dir = self.moved(project);
         // An earlier removal that was stopped can have left one.
-        let mut names = (0..).map(|n| dir.join(format!("{}-{n}", area.name())));
-        let free = names.find(|to| to.symlink_metadata().is_err());
-        let moved = free.map_or(Ok(()), |to| fs::rename(&from, to));
+        let names = (0..).map(|n| dir.join(format!("{}-{n}", area.name())));
+        let moved = move_to(&from, names).or_else(|e| match e.kind() {
+            // The entry lies on another disk, so it is moved aside there. Deleted where it is and
+            // stopped halfway, it could keep a pass and lose the failure that cancels it.
+            io::ErrorKind::CrossesDevices => {
+                move_to(&from, (0..).map_while(|n| holds::aside(&from, n)))
+            }
+            _ => Err(e),
+        });
         match moved {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
-            // The entry is a disk of its own, so there it is deleted in place.
-            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => delete(&from, until),
-            Ok(()) => Ok(true),
-            Err(e) => Err(io_fault(&from, "moved", &e)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other.map_err(|e| io_fault(&from, "moved", &e)),
         }
     }
 
     /// Deletes what was moved, and last the folder that says a removal began.
     fn delete_moved(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         let dir = self.moved(project);
+        let aside = holds::left_aside(self.home, project);
+        for entry in aside.map_err(|e| io_fault(&dir, "finished", &e))? {
+            if !delete(&entry, until)? {
+                return Ok(false);
+            }
+        }
         for entry in entries(&dir)? {
             let is_claim = entry
                 .file_name()
@@ -198,6 +205,14 @@ pub(crate) fn began(home: &Home, project: &ProjectId) -> Option<i64> {
         .ok()?;
     let since = at.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
+}
+
+/// Moves a folder in one step to the first of these places that is free.
+fn move_to(from: &Path, mut places: impl Iterator<Item = PathBuf>) -> io::Result<()> {
+    match places.find(|to| to.symlink_metadata().is_err()) {
+        Some(to) => fs::rename(from, to),
+        None => Err(io::ErrorKind::AlreadyExists.into()),
+    }
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
