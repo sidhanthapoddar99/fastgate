@@ -271,6 +271,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
+    let pool_copies = workers.as_deref().and_then(|w| w.pool);
     let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
@@ -287,10 +288,7 @@ pub(super) fn run(
         scratch: req.scratch,
         left_out: &left_out,
         width,
-        pool_copies: req
-            .languages
-            .resources
-            .and_then(|(_, grant)| grant.pool_copies(t.name)),
+        pool_copies,
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,

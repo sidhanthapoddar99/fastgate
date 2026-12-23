@@ -29,7 +29,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
-use fastgate_workspace::config::JobId;
+use fastgate_workspace::config::{JobId, Run};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -785,6 +785,14 @@ impl Driver<'_, '_> {
         self.ctx.run_worker.as_ref().and_then(|p| p.databases())
     }
 
+    /// The fewest threads a suite with a range of copies starts on, when the run's plan funds
+    /// `workers` of them beside the controller. It keeps the number of workers it starts with, so
+    /// it takes at least half of them, and never fewer than its range allows.
+    fn range_start(&self, run: &Run, workers: u32) -> u32 {
+        let range = self.work.loaded.copy_range(run);
+        range.map_or(workers, |(min, _)| workers.div_ceil(2).max(min - 1))
+    }
+
     /// The copies of the pool `name`, its controller's included, when the run planned them.
     fn copies(&self, name: &str) -> Option<u32> {
         self.databases()?.copies.get(name).copied()
@@ -797,9 +805,10 @@ impl Driver<'_, '_> {
         let served = || {
             kind.suite().filter(|suite| suite.runs_controller())?;
             let most = self.databases()?.served;
-            (most > 0).then(|| threads.min(most) + 1)
+            (most > 0).then_some(most + 1)
         };
-        self.copies(name).or_else(served)
+        let most = self.copies(name).or_else(served)?;
+        Some(fastgate_run::session::copies_on(most, threads))
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
@@ -856,7 +865,7 @@ impl Driver<'_, '_> {
                 order::service_share(self.work.loaded, &batch.times, id),
                 self.copies(name).map_or_else(
                     || self.work.loaded.copy_width(&config.runs[name]),
-                    |count| count - 1,
+                    |count| self.range_start(&config.runs[name], count - 1),
                 ),
             )
         });

@@ -244,7 +244,7 @@ threads = 8
 
 Both `min` and `max` include the controller. Set `min` to at least 2 and `max` to the same number or higher. Here `threads` caps the workers alone. Omit `-n` and `--numprocesses` everywhere, including pytest addopts. Use one private resource with a `ready` step. It cannot set `release` or `max-copies`. Other resources on this target must use `share: run`.
 
-Before startup, fastgate chooses the count once from the granted threads and memory. Each copy needs the file's `memory`, else the global `container-memory`, plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
+Before startup, fastgate chooses the count once from the threads the target gets and the granted memory. Beside other targets the suite starts on at least half the workers it could have, and never on fewer than `min` allows. It keeps that number to its end. A fixed number, `copies: 3`, waits until all its threads are free. Each copy needs the file's `memory`, else the global `container-memory`, plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
 
 A change to either bound runs the suite again. A different grant alone can reuse a pass without starting copies.
 

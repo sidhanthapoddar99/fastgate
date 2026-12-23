@@ -334,6 +334,7 @@ mod tests {
         let workers = super::super::Workers {
             deferred: Default::default(),
             retirement: Default::default(),
+            pool: None,
             uncertain: Default::default(),
             loss: Vec::new(),
             held: Vec::new(),

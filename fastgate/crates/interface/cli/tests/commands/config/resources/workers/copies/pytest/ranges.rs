@@ -98,6 +98,38 @@ fn killed_ranged_batch_recovers_recorded_count() {
     });
 }
 
+/// The target `holder` needs one of the run's four threads and ends once the pool's first copy has
+/// started. So three workers run beside it, with a copy each and one for their controller.
+#[test]
+fn a_range_starts_on_the_threads_that_are_free_with_a_copy_for_each() {
+    fixture(4, |p, root, log, env| {
+        ranged(p, log, "/bin/false");
+        let events = root.join("events");
+        let until = format!("until [ -s {} ]; do sleep 0.05; done", events.display());
+        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nthreads=1\n";
+        let holder = format!("{holder}timeout='20s'\ncommand=['sh','-c','{until}']\n");
+        common::write(p.dir.path(), ".fastgate/boundaries/beside.toml", &holder);
+        common::write(p.dir.path(), "beside.txt", "");
+        common::write(
+            p.dir.path(),
+            "fastgate.toml",
+            "[share]\ncpu='4'\n[cache]\nenv-mode='strict'\n",
+        );
+        common::commit(p.dir.path(), "a target beside the pool");
+        let grant = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "8192")]].concat();
+        let (doc, _) = p.json(&["run", "a", "holder", "--no-fail-fast", "--json"], &grant);
+        let holder = doc["targets"]
+            .as_array()
+            .and_then(|all| all.iter().find(|t| t["name"] == "holder"))
+            .unwrap_or_else(|| panic!("{doc}"));
+        assert_eq!(holder["status"], "passed", "{doc}");
+        assert_eq!(holder["in_run_queue_reason"], "setup", "{doc}");
+        let events = fs::read_to_string(events).unwrap();
+        assert_eq!(events.matches("start").count(), 4, "{events}");
+        assert_eq!(events.matches("stop").count(), 4, "{events}");
+    });
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn one_worker_runs_with_a_controller_and_late_loss_earns_no_pass() {

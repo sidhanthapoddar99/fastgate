@@ -17,7 +17,7 @@ pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
-    recover_resource, resource_order,
+    copies_on, recover_resource, resource_order,
 };
 mod steps;
 mod target;
