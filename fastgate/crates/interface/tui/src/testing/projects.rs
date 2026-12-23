@@ -76,7 +76,7 @@ impl Machine {
         Ok(all)
     }
 
-    pub(crate) fn remove(&mut self, ids: &[String], apply: bool) -> Result<Removal, String> {
+    pub(crate) fn preview(&self, ids: &[String]) -> Result<Removal, String> {
         self.list(true)?;
         let mut removal = Removal::default();
         for id in ids {
@@ -93,15 +93,38 @@ impl Machine {
                 removal.stay.push(stays(why));
                 continue;
             }
-            let refused = self.refuses.iter().find(|(it, _)| it == id && apply);
             removal.go.push(Going {
                 project: id.clone(),
                 runs: one.runs,
+                last_run_ms: one.last_run_ms,
                 rows: one.runs * 14,
                 bytes: one.bytes,
-                removed: apply && refused.is_none(),
+                removed: false,
             });
-            removal.stay.extend(refused.map(|(_, why)| stays(why)));
+        }
+        Ok(removal)
+    }
+
+    pub(crate) fn remove(&mut self, shown: &[Going]) -> Result<Removal, String> {
+        let ids: Vec<String> = shown.iter().map(|one| one.project.clone()).collect();
+        let mut removal = self.preview(&ids)?;
+        let ran = |now: &Going| {
+            let shown = shown.iter().find(|one| one.project == now.project);
+            shown.is_some_and(|one| one.last_run_ms != now.last_run_ms)
+        };
+        for one in removal.go.extract_if(.., |one| ran(one)) {
+            removal.stay.push(Stays {
+                project: one.project,
+                why: "it ran again after the preview".to_owned(),
+            });
+        }
+        for one in &mut removal.go {
+            let refused = self.refuses.iter().find(|(it, _)| *it == one.project);
+            one.removed = refused.is_none();
+            removal.stay.extend(refused.map(|(_, why)| Stays {
+                project: one.project.clone(),
+                why: why.clone(),
+            }));
         }
         self.all
             .retain(|one| !removal.went().any(|went| went.project == one.project));

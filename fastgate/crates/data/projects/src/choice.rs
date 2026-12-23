@@ -4,7 +4,7 @@ use crate::list::Project;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_store::is_named;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How the projects are named.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,9 @@ pub enum Choice {
     /// By whole IDs, chosen from a list a moment ago. One that is active by now, or gone, stays
     /// and does not hold up the others.
     Listed(Vec<String>),
+    /// As a preview showed them, each with the start of its newest run then. One that ran since
+    /// stays too, because nobody saw what that run left.
+    Shown(BTreeMap<String, Option<i64>>),
     Filter(Filter),
 }
 
@@ -46,7 +49,11 @@ impl Choice {
     pub fn of(&self, all: Vec<Project>) -> fastgate_diag::Result<Chosen> {
         match self {
             Self::Named(names) => named(names, all),
-            Self::Listed(ids) => Ok(listed(ids, all)),
+            Self::Listed(ids) => Ok(listed(ids, all, |_| true)),
+            Self::Shown(shown) => {
+                let as_shown = |one: &Project| shown.get(&one.project) == Some(&one.last_run_ms);
+                Ok(listed(shown.keys(), all, as_shown))
+            }
             Self::Filter(filter) => Ok(filter.of(all)),
         }
     }
@@ -70,8 +77,12 @@ fn named(names: &[String], all: Vec<Project>) -> fastgate_diag::Result<Chosen> {
     })
 }
 
-fn listed(ids: &[String], all: Vec<Project>) -> Chosen {
-    let ids: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+fn listed<'a>(
+    ids: impl IntoIterator<Item = &'a String>,
+    all: Vec<Project>,
+    as_shown: impl Fn(&Project) -> bool,
+) -> Chosen {
+    let ids: BTreeSet<&str> = ids.into_iter().map(String::as_str).collect();
     let known: BTreeSet<String> = all.iter().map(|one| one.project.clone()).collect();
     let kept = |project: &str, why: String| Kept {
         project: project.to_owned(),
@@ -82,7 +93,11 @@ fn listed(ids: &[String], all: Vec<Project>) -> Chosen {
         match &one.active {
             _ if !ids.contains(one.project.as_str()) => {}
             Some(why) => chosen.stay.push(kept(&one.project, why.clone())),
-            None => chosen.go.push(one),
+            None if as_shown(&one) => chosen.go.push(one),
+            None => {
+                let why = "it ran again after the preview".to_owned();
+                chosen.stay.push(kept(&one.project, why));
+            }
         }
     }
     let missing = ids.into_iter().filter(|id| !known.contains(*id));

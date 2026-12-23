@@ -147,13 +147,17 @@ impl Actions for Nothing {
         fastgate_base::sync::lock(&self.projects).list(measured)
     }
 
+    fn preview_removal(&self, ids: &[String]) -> Result<crate::projects::Removal, String> {
+        std::thread::sleep(Duration::from_secs(1));
+        fastgate_base::sync::lock(&self.projects).preview(ids)
+    }
+
     fn remove_projects(
         &self,
-        ids: &[String],
-        apply: bool,
+        shown: &[crate::projects::Going],
     ) -> Result<crate::projects::Removal, String> {
         std::thread::sleep(Duration::from_secs(1));
-        fastgate_base::sync::lock(&self.projects).remove(ids, apply)
+        fastgate_base::sync::lock(&self.projects).remove(shown)
     }
 
     fn stop_asked(&self) -> bool {

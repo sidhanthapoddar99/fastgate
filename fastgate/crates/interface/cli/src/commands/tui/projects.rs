@@ -3,6 +3,7 @@
 
 use super::local::said;
 use crate::commands::projects;
+use fastgate_projects::Choice;
 use fastgate_store::Located;
 use fastgate_tui::projects::{Going, Project, Removal, Stays};
 
@@ -22,12 +23,24 @@ pub(super) fn read(located: &Located, measured: bool) -> Result<Vec<Project>, St
     Ok(told.collect())
 }
 
-pub(super) fn remove(located: &Located, ids: &[String], apply: bool) -> Result<Removal, String> {
-    let done = projects::remove_listed(located, ids, apply).map_err(said)?;
+pub(super) fn preview(located: &Located, ids: &[String]) -> Result<Removal, String> {
+    done(located, &Choice::Listed(ids.to_vec()), false)
+}
+
+pub(super) fn remove(located: &Located, shown: &[Going]) -> Result<Removal, String> {
+    let shown = shown
+        .iter()
+        .map(|one| (one.project.clone(), one.last_run_ms));
+    done(located, &Choice::Shown(shown.collect()), true)
+}
+
+fn done(located: &Located, choice: &Choice, apply: bool) -> Result<Removal, String> {
+    let done = projects::remove_chosen(located, choice, apply).map_err(said)?;
     let go = done.remove.into_iter().map(|row| Going {
         bytes: row.project.bytes.as_ref().and_then(|bytes| bytes.total()),
         project: row.project.project,
         runs: row.project.runs,
+        last_run_ms: row.project.last_run_ms,
         rows: row.rows,
         removed: row.removed,
     });

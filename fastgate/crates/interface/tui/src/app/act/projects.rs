@@ -153,17 +153,17 @@ impl App {
         let Mode::Setting(SettingPage::Removal(asks)) = &self.mode else {
             return Vec::new();
         };
-        let ids = asks.goes().iter().filter(|_| asks.remove);
-        let ids: Vec<String> = ids.map(|one| one.project.clone()).collect();
+        let shown = if asks.remove { asks.goes() } else { &[] };
+        let shown = shown.to_vec();
         self.step(Step::Close);
-        if ids.is_empty() {
+        if shown.is_empty() {
             self.say("Nothing was removed.");
             return Vec::new();
         }
-        self.projects.removing = Some(ids.len());
-        self.say(&format!("Removing {}…", count(ids.len())));
+        self.projects.removing = Some(shown.len());
+        self.say(&format!("Removing {}…", count(shown.len())));
         self.need = Need::Document;
-        vec![Effect::Projects(Errand::Remove(ids))]
+        vec![Effect::Projects(Errand::Remove(shown))]
     }
 
     pub(crate) fn projects_came(&mut self, answer: Answer) -> Vec<Effect> {

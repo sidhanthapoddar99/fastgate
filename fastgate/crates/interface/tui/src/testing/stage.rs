@@ -268,10 +268,10 @@ impl Stage {
                     .collect()
             }
             Errand::Preview(asked) => {
-                let read = self.projects.remove(&asked, false);
+                let read = self.projects.preview(&asked);
                 vec![Answer::Preview { asked, read }]
             }
-            Errand::Remove(ids) => vec![Answer::Removed(self.projects.remove(&ids, true))],
+            Errand::Remove(shown) => vec![Answer::Removed(self.projects.remove(&shown))],
         };
         for answer in answers {
             self.send(Msg::Projects(answer));

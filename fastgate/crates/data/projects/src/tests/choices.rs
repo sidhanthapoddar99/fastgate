@@ -111,6 +111,25 @@ fn a_project_has_to_fit_every_filter() {
     );
 }
 
+/// A run that began and ended between the preview and the yes left things that nobody saw.
+#[test]
+fn one_that_ran_again_after_its_preview_stays() {
+    let mut again = project("again");
+    let mut first = project("first");
+    first.last_run_ms = None;
+    let shown =
+        [&again, &project("idle"), &first].map(|one| (one.project.clone(), one.last_run_ms));
+    again.last_run_ms = Some(101);
+    first.last_run_ms = Some(101);
+    let choice = Choice::Shown(shown.into_iter().collect());
+    let all = vec![again, project("idle"), first, project("other")];
+    let chosen = choice.of(all).expect("a choice");
+    assert_eq!(names(&chosen), ["idle"]);
+    let why = "it ran again after the preview";
+    let stay = chosen.stay.iter().map(|kept| (&*kept.project, &*kept.why));
+    assert_eq!(stay.collect::<Vec<_>>(), [("again", why), ("first", why)]);
+}
+
 /// Between a list on a screen and the yes of a person, a run can begin and a project can go. The
 /// others still go.
 #[test]

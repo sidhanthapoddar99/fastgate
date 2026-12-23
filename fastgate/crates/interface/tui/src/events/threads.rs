@@ -169,10 +169,10 @@ impl Links {
                     }
                 }
                 Errand::Preview(asked) => {
-                    let read = actions.remove_projects(&asked, false);
+                    let read = actions.preview_removal(&asked);
                     said(Answer::Preview { asked, read });
                 }
-                Errand::Remove(ids) => said(Answer::Removed(actions.remove_projects(&ids, true))),
+                Errand::Remove(shown) => said(Answer::Removed(actions.remove_projects(&shown))),
             }
         })
     }

@@ -181,16 +181,15 @@ pub(crate) fn listed(located: &Located, measured: bool) -> Result<Vec<Project>, 
     Ok(all)
 }
 
-/// The preview or the removal of projects that a person chose from the live view's list.
-pub(crate) fn remove_listed(
+/// The preview of a removal in the live view, or with `apply` the removal itself.
+pub(crate) fn remove_chosen(
     located: &Located,
-    ids: &[String],
+    choice: &Choice,
     apply: bool,
 ) -> Result<Done, Failure> {
     let home = Home::existing(located)?;
     let all = home.as_ref().map(fastgate_projects::read).transpose()?;
-    let choice = Choice::Listed(ids.to_vec());
-    Done::of(home.as_ref(), all.unwrap_or_default(), &choice, apply)
+    Done::of(home.as_ref(), all.unwrap_or_default(), choice, apply)
 }
 
 fn choice(m: &ArgMatches) -> Result<Choice, Failure> {

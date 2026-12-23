@@ -133,9 +133,11 @@ pub trait Actions: Send + Sync + 'static {
     /// Every project that fastgate keeps something of here, the one that ran last first.
     /// `measured`: with what each takes, which walks its folders.
     fn projects(&self, measured: bool) -> Result<Vec<projects::Project>, String>;
-    /// What removing these projects would take, or with `apply` the removal itself. One that is
-    /// active or could not be removed stays, and the others still go.
-    fn remove_projects(&self, ids: &[String], apply: bool) -> Result<projects::Removal, String>;
+    /// What removing these projects would take. One that is active stays.
+    fn preview_removal(&self, ids: &[String]) -> Result<projects::Removal, String>;
+    /// Removes these projects, as a preview showed them. One that is active, ran again since or
+    /// could not be removed stays, and the others still go.
+    fn remove_projects(&self, shown: &[projects::Going]) -> Result<projects::Removal, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

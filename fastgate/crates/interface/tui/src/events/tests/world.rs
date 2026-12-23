@@ -117,7 +117,13 @@ impl Actions for Does {
     fn projects(&self, _: bool) -> Result<Vec<crate::projects::Project>, String> {
         Ok(Vec::new())
     }
-    fn remove_projects(&self, _: &[String], _: bool) -> Result<crate::projects::Removal, String> {
+    fn preview_removal(&self, _: &[String]) -> Result<crate::projects::Removal, String> {
+        Err("the world keeps no projects".into())
+    }
+    fn remove_projects(
+        &self,
+        _: &[crate::projects::Going],
+    ) -> Result<crate::projects::Removal, String> {
         Err("the world keeps no projects".into())
     }
     fn stop_asked(&self) -> bool {

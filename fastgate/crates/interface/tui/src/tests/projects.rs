@@ -22,7 +22,9 @@ fn chosen(s: &mut Stage) -> Vec<String> {
 
 fn removals(s: &Stage) -> Vec<Vec<String>> {
     let did = s.did.iter().filter_map(|effect| match effect {
-        Effect::Projects(Errand::Remove(ids)) => Some(ids.clone()),
+        Effect::Projects(Errand::Remove(shown)) => {
+            Some(shown.iter().map(|one| one.project.clone()).collect())
+        }
         _ => None,
     });
     did.collect()
@@ -281,6 +283,29 @@ fn only_what_the_box_showed_goes_and_nothing_goes_while_that_is_not_known() {
     assert_eq!(notice(&mut s), "Nothing was removed.");
     s.press("X");
     assert!(s.screen(120, 40).contains("the store is locked"));
+}
+
+/// The box can stay open for long, and what a run left in the meantime was in no preview.
+#[test]
+fn one_that_ran_again_while_the_box_was_open_stays() {
+    let mut s = stage();
+    s.screen(120, 40);
+    s.press("9 a X down");
+    let trials = s.projects.all.iter_mut();
+    let one = trials
+        .into_iter()
+        .find(|p| p.project.starts_with("trial-04"));
+    let one = one.expect("a trial");
+    let id = one.project.clone();
+    one.last_run_ms = one.last_run_ms.map(|ms| ms + 1);
+    s.press("enter");
+    let said = notice(&mut s);
+    let why = "Not removed: trial-04: it ran again after the preview";
+    assert!(
+        said.starts_with("Removed 10 projects:") && said.ends_with(why),
+        "{said}"
+    );
+    assert!(s.projects.all.iter().any(|p| p.project == id));
 }
 
 #[test]

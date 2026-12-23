@@ -175,13 +175,17 @@ impl fastgate_tui::Actions for Local {
         super::projects::read(located, measured)
     }
 
+    fn preview_removal(&self, ids: &[String]) -> Result<fastgate_tui::projects::Removal, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::projects::preview(located, ids)
+    }
+
     fn remove_projects(
         &self,
-        ids: &[String],
-        apply: bool,
+        shown: &[fastgate_tui::projects::Going],
     ) -> Result<fastgate_tui::projects::Removal, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
-        super::projects::remove(located, ids, apply)
+        super::projects::remove(located, shown)
     }
 
     fn export(

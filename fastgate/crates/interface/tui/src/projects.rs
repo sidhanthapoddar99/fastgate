@@ -30,6 +30,8 @@ pub struct Project {
 pub struct Going {
     pub project: String,
     pub runs: u64,
+    /// When its newest run started. A removal leaves a project that ran again since a preview.
+    pub last_run_ms: Option<i64>,
     /// The rows of the history that are its own.
     pub rows: u64,
     pub bytes: Option<u64>,
@@ -60,7 +62,8 @@ pub(crate) enum Errand {
     Read,
     /// What a removal of these would take.
     Preview(Vec<String>),
-    Remove(Vec<String>),
+    /// These, as a preview showed them.
+    Remove(Vec<Going>),
 }
 
 pub(crate) enum Answer {
