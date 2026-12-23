@@ -53,7 +53,7 @@ fn changed(s: &Sample) -> String {
 #[test]
 fn a_program_change_during_preparation_names_the_declaration() {
     let s = fixture(true, "");
-    let remedy = blocked(&s, PROGRAM);
+    let remedy = moved(&s, PROGRAM);
     assert!(
         remedy.contains(OWNER) && remedy.contains(PROGRAM),
         "{remedy}"
@@ -93,7 +93,7 @@ fn a_shared_directory_has_no_unique_declaration() {
                 "[target.second]\nboundary='fixture'\nselection='opt-in'\nrunner='rust'\ntarget-dir='{dir}'\n"
             ),
         );
-        let text = blocked(&s, PROGRAM);
+        let text = moved(&s, PROGRAM);
         assert!(!text.contains("declared as target-dir"), "{text}");
     }
 }
@@ -113,7 +113,7 @@ fn the_declaration_masks_a_protected_target_name() {
         &["run", "--cache", "--no-fail-fast"],
         &[common::FIXED_QUEUE, ("ACCESS_TOKEN", "builder")],
     );
-    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(code(&out), 0, "{doc}");
     let note = &common::target(&doc, "a")["cache"]["preparation"];
     let remedy = note["remedy"].as_str().unwrap();
     assert!(
@@ -128,14 +128,14 @@ fn nested_target_dirs_do_not_justify_excluding_the_outer_tree() {
         true,
         "[target.second]\nboundary='fixture'\nselection='opt-in'\nrunner='rust'\ntarget-dir='scratch/rust/release'\n",
     );
-    let text = blocked(&s, PROGRAM);
+    let text = moved(&s, PROGRAM);
     assert!(!text.contains(".fastignore"), "{text}");
 }
 
 #[test]
 fn ignoring_the_unused_build_tree_still_keys_the_published_file() {
     let s = fixture(true, "");
-    let text = blocked(&s, PROGRAM);
+    let text = moved(&s, PROGRAM);
     assert!(
         text.contains("add `/rust/` to `scratch/.fastignore`"),
         "{text}"
@@ -212,7 +212,7 @@ fn an_unselected_native_check_resolves_its_tool_from_the_unit_root() {
         s.write(&format!("{root}/{tool}"), "tool");
         s.write(&format!("{root}/src/main.ts"), "export {{}};");
         common::commit(s.dir.path(), "a check uses a program relative to its root");
-        let remedy = blocked(&s, PROGRAM);
+        let remedy = moved(&s, PROGRAM);
         assert!(remedy.contains(OWNER), "{remedy}");
         assert_eq!(
             remedy.contains("scratch/.fastignore"),

@@ -91,6 +91,37 @@ pub(crate) fn try_acquire(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
     }
 }
 
+/// As [`acquire`], for a file that whoever holds its lock may remove. A lock on a removed file keeps
+/// nobody out, so it is let go and the file that is at `path` now is locked instead.
+pub(crate) fn acquire_removable(path: &Path, mode: Mode) -> io::Result<Held> {
+    loop {
+        let held = acquire(path, mode)?;
+        if is_at(&held, path)? {
+            return Ok(held);
+        }
+    }
+}
+
+/// As [`try_acquire`], for a file as [`acquire_removable`] locks it.
+pub(crate) fn try_acquire_removable(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
+    loop {
+        match try_acquire(path, mode)? {
+            Some(held) if !is_at(&held, path)? => {}
+            taken => return Ok(taken),
+        }
+    }
+}
+
+/// Whether the locked file is the one at `path`.
+fn is_at(held: &Held, path: &Path) -> io::Result<bool> {
+    let own = held.file().metadata()?;
+    match std::fs::symlink_metadata(path) {
+        Ok(there) => Ok((there.dev(), there.ino()) == (own.dev(), own.ino())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

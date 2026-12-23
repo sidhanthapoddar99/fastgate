@@ -56,6 +56,17 @@ fn stores(script: &str) {
     }
 }
 
+/// The step moves an input in both attempts, so the targets run and store no pass. Gives why.
+fn no_pass(s: &Sample) -> String {
+    let doc = run(s, 0);
+    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
+    let again = run(s, 0);
+    assert_eq!(names(&again, "steps"), ["stage", "stage"], "a stored pass");
+    let why = |name: &str| common::target(&doc, name)["cache"]["why"].to_string();
+    assert!(why("b").contains("no pass can say"), "{}", why("b"));
+    why("a")
+}
+
 #[test]
 fn a_temporary_child_of_a_reopened_scratch_folder_is_not_an_input() {
     stores("mkdir logs/temporary; rmdir logs/temporary");
@@ -78,9 +89,7 @@ fn an_explicit_read_under_a_closed_folder_still_guards_temporary_inputs() {
         "echo bad > data/in; cat data/in; rm data/in",
         "'data/*.in'",
     );
-    let doc = run(&s, 3);
-    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
-    assert!(doc["diagnostics"].to_string().contains("FG6025"));
+    no_pass(&s);
 }
 
 #[test]
@@ -90,17 +99,13 @@ fn a_missing_exception_keeps_the_scratch_parent_watched() {
         "echo bad > logs/input; cat logs/input; rm logs/input",
         "",
     );
-    let doc = run(&s, 3);
-    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
-    assert!(doc["diagnostics"].to_string().contains("FG6025"));
+    no_pass(&s);
 }
 
 #[test]
 fn an_edit_to_the_tracked_exception_is_still_an_input() {
     let s = project(RULES, "echo '# still ignored' >> logs/.gitignore", "");
-    let doc = run(&s, 3);
-    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
-    assert!(doc["diagnostics"].to_string().contains("logs/.gitignore"));
+    assert!(no_pass(&s).contains("`logs/.gitignore` changed"));
 }
 
 #[test]
@@ -110,9 +115,7 @@ fn git_ignore_alone_is_not_a_promise_that_tests_ignore_the_data() {
         "echo bad > data/input; cat data/input; rm data/input",
         "",
     );
-    let doc = run(&s, 3);
-    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
-    assert!(doc["diagnostics"].to_string().contains("FG6025"));
+    no_pass(&s);
 }
 
 fn swap_ancestor(include: bool) {
@@ -133,10 +136,7 @@ mv data/saved data/live
         s.write(path, &format!("include=['data/live/sub/input']\n{file}"));
         common::commit(s.dir.path(), "an included input beneath an excluded folder");
     }
-    let doc = run(&s, 3);
-    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
-    assert!(doc["diagnostics"].to_string().contains("FG6025"));
-    assert!(!s.dir.path().join(".git/runs").exists());
+    no_pass(&s);
 }
 
 #[test]

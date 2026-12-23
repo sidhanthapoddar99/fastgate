@@ -67,7 +67,8 @@ use Route::{Covers, Follows, PartOf, Runs};
 const KINDS: [&str; 5] = ["boundary", "rule", "reads", "rewrites", "step"];
 
 /// Every chain that the config allows, for a part runs no parts itself, but for two targets that run
-/// one part: a run that asks for both starts the part each time.
+/// one part: each unit here has a step of its own, so a run that asks for both starts the part each
+/// time.
 fn chains() -> Vec<Vec<Route>> {
     let every = [Covers, Follows, PartOf, Runs];
     let mut chains: Vec<Vec<Route>> = vec![Vec::new()];

@@ -279,21 +279,31 @@ fn shared_preparation_stores_the_stable_engine_and_skips_the_next_recipe() {
     }
 }
 
+/// The consumers of a recipe that moved its own inputs in both attempts run, and store no pass.
+fn starts_without_a_pass(s: &Sample, changed: &str) {
+    let doc = checked(s, 0);
+    assert_preparation(s, &doc, changed, "retried");
+    for name in ["a", "b"] {
+        assert!(s.dir.path().join(format!(".git/ran-{name}")).exists());
+        let why = common::target(&doc, name)["cache"]["why"].to_string();
+        assert!(why.contains("no pass can say"), "{doc}");
+    }
+    let (next, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{next}");
+    assert_eq!(names(&next, "steps"), ["stage", "stage"], "{next}");
+}
+
 #[test]
 fn shared_preparation_names_an_identical_replacement_on_both_attempts() {
     let s = changing("printf good > .git/next; mv .git/next seed");
-    let doc = checked(&s, 3);
-    assert_preparation(&s, &doc, "seed", "blocked");
-    assert!(!s.dir.path().join(".git/ran-a").exists());
+    starts_without_a_pass(&s, "seed");
 }
 
 #[test]
 fn shared_preparation_catches_create_read_delete_on_both_attempts() {
     let s =
         changing("echo temporary > cache/nested/new; cat cache/nested/new; rm cache/nested/new");
-    let doc = checked(&s, 3);
-    assert_preparation(&s, &doc, "cache/nested", "blocked");
-    assert!(!s.dir.path().join(".git/ran-a").exists());
+    starts_without_a_pass(&s, "cache/nested");
 }
 
 #[test]
@@ -321,9 +331,7 @@ fn shared_preparation_cannot_publish_when_the_second_attempt_restores_the_input(
     let s = changing(
         "if test -e .git/repeat; then printf bad > seed; cat seed; fi\nprintf good > seed; touch .git/repeat",
     );
-    let doc = checked(&s, 3);
-    assert_preparation(&s, &doc, "seed", "blocked");
-    assert!(!s.dir.path().join(".git/ran-a").exists());
+    starts_without_a_pass(&s, "seed");
 }
 
 #[test]

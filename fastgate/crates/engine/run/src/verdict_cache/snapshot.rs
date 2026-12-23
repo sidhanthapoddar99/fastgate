@@ -114,6 +114,10 @@ impl Snapshot {
         &self.inputs
     }
 
+    pub(super) fn shared_inputs(&self) -> Arc<RunInputs> {
+        Arc::clone(&self.inputs)
+    }
+
     /// The ignored files that the target's pass rests on. `None` when this process did not see them
     /// all as the pass holds them.
     pub(super) fn ignored(&self) -> Option<&fastgate_cache::files::ignored::Ignored> {
@@ -222,6 +226,16 @@ impl Snapshot {
             let hash = Sha256::new_with_prefix(b"fastgate-snapshot-toolchain-v1\0");
             self.with_facts(hash, true)
         })
+    }
+
+    /// The digest of every fact.
+    pub(super) fn facts_digest(&self) -> String {
+        let hash = Sha256::new_with_prefix(b"fastgate-snapshot-facts-v1\0");
+        format!(
+            "{}:{}",
+            self.with_facts(hash, false),
+            self.toolchain_digest()
+        )
     }
 
     /// The digest of `hash` with the compiler and Cargo facts, or with every other one, added.

@@ -9,6 +9,7 @@ use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
 use super::{Run, Scope, around};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, ToolQuery};
+use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
@@ -197,6 +198,32 @@ fn a_part_that_ran_without_a_key_cannot_look_complete() {
     let audit = &finished.audits[0];
     assert_eq!(audit.target, "part");
     assert_eq!(audit.unwatched.as_deref(), Some("the part had no key"));
+}
+
+/// A unit can end as a part and as a target of its own in one run. A red end wins in both orders.
+#[test]
+fn a_unit_that_is_red_as_a_part_or_as_a_target_stores_no_pass() {
+    let red = || {
+        let mut report = passing_report(&["unit"]);
+        report.targets[0].status = TargetStatus::Failed;
+        report.targets[0].cases[0].status = CaseStatus::Failed;
+        report
+    };
+    let green = || passing_report(&["unit"]);
+    for (part, target) in [(green(), red()), (red(), green())] {
+        let checkout = Checkout::new(vec!["unit".into()], |_| "input");
+        let lang = StubRust::default();
+        let languages = Languages::new().with(&lang);
+        let dir = checkout.claim("run");
+        let mut run = checkout.run(&checkout.home, &dir, &languages);
+        run.decide_all(&checkout.asked(&checkout.names));
+        run.part_ended(&part.targets[0]);
+        assert!(run.finish(&target, Ok(())).stored.is_empty());
+        let dir = checkout.claim("next");
+        let mut next = checkout.run(&checkout.home, &dir, &languages);
+        let decided = next.decide_all(&checkout.asked(&checkout.names));
+        assert!(decided.reused.is_empty(), "red once in a run is red");
+    }
 }
 
 /// Test language returning each target's package folder (`root/<pkg>`) as its derived folder,

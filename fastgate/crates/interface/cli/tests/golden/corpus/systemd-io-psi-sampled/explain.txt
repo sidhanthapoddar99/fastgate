@@ -263,6 +263,7 @@ Every error code, its exit code and its title:
   FG6043  2  the project driver selects its own test inputs
   FG6044  2  extra Bun arguments can change the selected test files
   FG6045  2  The shell chooses another Rust than the project pins
+  FG6046  1  a file changed between a run's steps and its targets
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time
@@ -331,6 +332,7 @@ Every error code, its exit code and its title:
   FG9018  3  the TypeScript checker of a tsc target
   FG9019  3  a lint run's report is full
   FG9020  3  a gate.without-paths glob matches no tracked file
+  FG9021  2  a check unit did not run for a file of its own boundary
 next: fastgate explain FG1001
 --- stderr
 

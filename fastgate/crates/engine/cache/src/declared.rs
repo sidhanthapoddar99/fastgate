@@ -74,7 +74,9 @@ pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, makes, only_ignored};
+pub use whole::{
+    Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Unlike, Whole, makes, only_ignored,
+};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -250,12 +252,10 @@ impl RunInputs {
         if self.stamps != after.stamps {
             return Err(refusal("the declared inputs changed during the command"));
         }
-        if self
-            .stamps
-            .iter()
-            .zip(&after.stamps)
-            .any(|(left, right)| !left.same_observation(right))
-        {
+        let again = |(was, now): (&InputStamp, &InputStamp)| {
+            !was.same_observation(now) && !self.whole.step_writes(was)
+        };
+        if self.stamps.iter().zip(&after.stamps).any(again) {
             return Err(refusal(
                 "a declared input was replaced or edited during the command",
             ));
