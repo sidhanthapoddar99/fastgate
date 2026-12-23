@@ -4,8 +4,8 @@
 //! read one outside the target's boundary, but such a step may read any, and no watch sees what a
 //! step opens. So the pass rests on every ignored file of the checkout as it is right after the
 //! target's steps ran. While nobody touches one, the next run finds them so before its steps, and
-//! starts none of them. What the run writes later cannot change what a step did, so it costs the
-//! next run its reuse and never this one its pass.
+//! starts none of them. What another target of the run writes later cannot change what a step did,
+//! so it costs the next run its reuse, and this one neither its pass nor an answer.
 //!
 //! Two things are given up for that, because every step that builds an ignored file would else end
 //! the reuse. One is a step that does something else when it finds its own output, such as one that
@@ -15,20 +15,12 @@ use crate::verdict_cache::after_steps::IgnoredLook;
 use fastgate_cache::declared::{Listing, Request, only_ignored};
 use fastgate_cache::files::ignored::Ignored;
 use fastgate_workspace::config::Step;
-use std::sync::Arc;
 
 #[derive(Clone)]
 pub(in crate::verdict_cache) struct Unsaid {
     /// The step, and the line that settles it.
     advice: String,
     pub(in crate::verdict_cache) found: IgnoredLook,
-}
-
-fn found(all: Arc<Ignored>, known: &Ignored) -> IgnoredLook {
-    IgnoredLook {
-        content: Ok(fastgate_base::hex::encode(all.beyond(known))),
-        ignored: Some(all),
-    }
 }
 
 impl Unsaid {
@@ -42,12 +34,11 @@ impl Unsaid {
         after: Option<&IgnoredLook>,
     ) -> Option<Self> {
         let (step, _) = steps.iter().find(|(_, step)| step.inputs.is_empty())?;
-        let look = || only_ignored(request, listing, super::until()).map(|all| found(all, known));
+        let look = || only_ignored(request, listing, super::until());
+        let look = || look().map(|all| IgnoredLook::of(&all, known));
         let found = match after {
             None => look().unwrap_or_else(|why| IgnoredLook::told(Err(why.0))),
-            Some(IgnoredLook {
-                ignored: Some(all), ..
-            }) => found(Arc::clone(all), known),
+            Some(after) if after.ignored.is_some() => after.beyond(known),
             Some(told) => {
                 // Another target may have written one of them since, so this look only names them.
                 let now = look().ok().filter(|now| now.content == told.content);
@@ -67,15 +58,5 @@ impl Unsaid {
     pub(in crate::verdict_cache) fn refusal(&self) -> Option<String> {
         let why = self.found.content.as_ref().err()?;
         Some(format!("{}. {why}", self.advice))
-    }
-
-    /// Whether a look that counts `known` anyway already rests on what the run found `after` the
-    /// steps.
-    pub(in crate::verdict_cache) fn rests_on(&self, after: &IgnoredLook, known: &Ignored) -> bool {
-        self.found.content
-            == match &after.ignored {
-                Some(all) => found(Arc::clone(all), known).content,
-                None => after.content.clone(),
-            }
     }
 }

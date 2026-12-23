@@ -341,6 +341,7 @@ fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
     Some(ReusedPass {
         origin: passes.first()?.origin.clone(),
         passed: passes.iter().map(|pass| pass.passed).sum(),
+        after_steps: None,
     })
 }
 

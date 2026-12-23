@@ -175,6 +175,10 @@ impl Run<'_> {
         let look = self.recheck(true);
         let whole = at.inputs().whole();
         let mut counted = whole.unlisted(at.ignored()?);
+        if at.unsaid.is_some() {
+            // The target itself may have made a file after its steps.
+            counted = whole.unlisted(whole.ignored()).beside(counted)?;
+        }
         let stamps = at.inputs().stamps().iter().chain(artifacts);
         let stamps = stamps.map(|stamp| (stamp.key().0.to_owned(), stamp.key().1));
         let rest = rest.map(|path| self.place.repo.top.join(path));

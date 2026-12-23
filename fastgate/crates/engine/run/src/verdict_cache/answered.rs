@@ -10,7 +10,7 @@ use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
-use fastgate_cache::ordinary::{VerdictNote, ignored};
+use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, SystemTime};
@@ -143,7 +143,8 @@ impl Run<'_> {
     /// Those of `asked` whose pass no longer matches, because their files changed since the time
     /// `since`, when the run was answered. Each comes with its environment and the steps above it.
     /// Their passes are deleted, so the next run starts them: one that answered again and moved
-    /// again would never let a run end.
+    /// again would never let a run end. What the run was told of the ignored files after its steps
+    /// still holds, because nothing written since can change what a step did.
     pub fn moved(
         mut self,
         asked: Vec<Asked>,
@@ -154,13 +155,8 @@ impl Run<'_> {
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
         let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
-        // The step that may read such a file ran before the pass was stored, and the next run looks.
-        let after_step = |name: &String| {
-            let note = self.decisions.get(name).map(|(_, note)| note);
-            note.is_some_and(|note| note.changed == [ignored::STEPS])
-        };
         let mut gone = names;
-        gone.retain(|name| !still.contains_key(name) && !after_step(name));
+        gone.retain(|name| !still.contains_key(name));
         let gone = gone.into_iter();
         let told = gone.map(|name| {
             let inputs = self
@@ -349,6 +345,7 @@ mod tests {
             pass: ReusedPass {
                 origin: "run-1".into(),
                 passed: 3,
+                after_steps: None,
             },
             skipped: 1,
             note: VerdictNote {

@@ -393,6 +393,8 @@ pub(crate) enum JobEvidence {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LeafEvidence {
+    /// What the pass that the leaf reused rests on of its steps.
+    pub after_steps: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     pub reason: Option<fastgate_run::session::StopReason>,

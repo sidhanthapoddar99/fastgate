@@ -83,6 +83,7 @@ fn a_failed_empty_or_reused_target_is_never_proved() {
     reused.reused = Some(ReusedPass {
         origin: "earlier".into(),
         passed: 1,
+        after_steps: None,
     });
     assert!(judged_pass(&reused).is_none());
 }
