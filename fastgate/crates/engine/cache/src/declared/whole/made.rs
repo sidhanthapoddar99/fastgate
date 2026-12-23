@@ -5,16 +5,14 @@ use super::kept::rewrites;
 use crate::Unkeyable;
 use crate::declared::listing::Listing;
 use crate::declared::{Request, explicit};
-use crate::globs::{GlobScope, exact};
+use crate::globs::GlobScope;
 use fastgate_workspace::select::Pattern;
 use std::path::{Path, PathBuf};
 
-/// The read of the file `own`, relative to the project at `root`. `None` for a file that the steps
-/// write as `made`, because what they read stands for it.
-pub fn read_of(root: &Path, made: &[Pattern], own: &str) -> Result<Option<Pattern>, Unkeyable> {
+/// Whether the steps that write `made` in the project at `root` make the file at `path`.
+pub fn makes(root: &Path, made: &[Pattern], path: &Path) -> Result<bool, Unkeyable> {
     let made = GlobScope::new(&explicit::with_folders(root, made))?;
-    let read = || Pattern::in_file(exact(own), root);
-    Ok((!made.includes(Path::new(own))).then(read))
+    Ok(path.strip_prefix(root).is_ok_and(|own| made.includes(own)))
 }
 
 /// What the run writes, as its config declares it. Equal ends cannot show that no other program

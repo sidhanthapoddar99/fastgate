@@ -73,7 +73,7 @@ pub(crate) use owned::Owned;
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, read_of};
+pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, makes};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -121,6 +121,9 @@ pub struct Around<'a> {
     /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
     /// input, because what the steps read decides it.
     pub made: &'a [Pattern],
+    /// The files that a command names and Git does not list, relative to the checkout's top. Each
+    /// counts by its content, and new names beside it say nothing.
+    pub scripts: &'a [PathBuf],
     /// The absolute folders that the target's tools write, named before the first build.
     pub outputs: &'a [PathBuf],
     /// Asks a version manager which file it starts.

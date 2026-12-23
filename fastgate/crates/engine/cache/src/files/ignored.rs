@@ -61,6 +61,8 @@ pub struct Wanted {
     /// The listed files among them that the config does not name for the target itself, relative to
     /// the checkout's top.
     pub stamped: BTreeSet<PathBuf>,
+    /// The files that a command names, relative to the checkout's top.
+    pub scripts: Vec<PathBuf>,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
@@ -442,12 +444,18 @@ fn collect(
     // Only a config that names something can name a counted file. A folder's entry ends with a
     // slash and names no file. Git shows an edit of a listed one.
     let listed = |path: &str| wanted.stamped.contains(Path::new(path));
-    let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
+    let script = |path: &str| {
+        wanted
+            .scripts
+            .iter()
+            .any(|script| Path::new(path) == script)
+    };
+    let globbed = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
+    let names = globbed || !wanted.scripts.is_empty();
     let named = (names || globs.scoped()).then(|| {
-        let named = read
-            .files
-            .keys()
-            .filter(|path| !path.ends_with('/') && !listed(path) && globs.named(path));
+        let named = read.files.keys().filter(|path| {
+            !path.ends_with('/') && !listed(path) && (globs.named(path) || script(path))
+        });
         named.cloned().collect()
     });
     let named = named.unwrap_or_default();

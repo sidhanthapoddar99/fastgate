@@ -421,9 +421,8 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
-        let own = reach.unlisted.iter().filter(|(at, _)| *at >= steps.len());
-        let scripts = own.map(|(_, path)| path.as_path());
-        beside.count_scripts((listing.files().root(), &loaded.root), &steps, scripts)?;
+        let roots = (listing.files().root(), &*loaded.root);
+        beside.count_scripts(roots, &steps, &reach.unlisted)?;
         let checkout = computed || everything;
         let all = checkout || reach.needs_checkout;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
@@ -465,6 +464,7 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                scripts: &beside.scripts,
                 outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),

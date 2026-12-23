@@ -29,6 +29,12 @@ impl Walk<'_> {
     ) -> Result<Digests, Stop> {
         let mut read_parents = Digests::new();
         let mut roots = BTreeSet::new();
+        for script in &self.wanted.scripts {
+            let path = slashes(script).ok_or_else(|| refused(".", "has an invalid script name"))?;
+            if let Read::Missing(parent) = self.read_path(&path, files, true)? {
+                self.record_parent(&mut read_parents, &parent)?;
+            }
+        }
         for read in &self.wanted.reads {
             let own = self.wanted.project.join(crate::globs::literal(&read.glob));
             let kind = if crate::globs::pattern(&read.glob) {

@@ -23,7 +23,7 @@ pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
-pub use made::read_of;
+pub use made::makes;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -495,6 +495,7 @@ fn wanted(
         reads: kept::named(request),
         whole,
         stamped: BTreeSet::new(),
+        scripts: request.around.scripts.to_vec(),
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
