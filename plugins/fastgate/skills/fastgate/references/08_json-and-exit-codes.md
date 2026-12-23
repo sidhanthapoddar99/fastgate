@@ -45,6 +45,8 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 | `status --machine` | the live runs and the queue; `commands.listed` says whose runs the list holds (`project`) and how many (`limit`) |
 | `analyze` | `read`, the runs it was made from and how many lack a number, and `summary` with `cost`, `stages`, `waits`, `results`, `targets` and `longest`. Each time is `{"ms", "unknown"}`: `ms` is null when no part was measured, and with `unknown` above 0 it is at least that |
 | `analyze run` | `run` with `about`, `cost`, `stages`, `end`, `targets`, `reused`, `usual`, `failures` and `later`, and `kept` with the paths of the report and log |
+| `analyze compare` | `comparison` with `targets` and `commands` for two periods or versions, each with `pairs[]`: `time_ms`, `core_ms` and `threads_used`, each with `before`, `after`, `by` and `verdict` (`less`, `more`, `no_clear_difference`, `too_few_runs`). `runs` instead for two run IDs, where `verdict` is null when the two are not alike |
+| `analyze trend` | `trends[]`, one for each project and command that ran the target, with `days`, `versions`, and `time_turns`, `core_turns` and `threads_turns`, the days on which it changed |
 | `resources status`, `resources gc` | `resources`, what this home holds, and `elsewhere`, services that another fastgate home of the account left |
 | `uninstall` | `uninstall`, with `result`, `items` and `left`. `active_runs` and `kept_services` name what stops the removal: end the runs, and run `fastgate resources gc` for the services |
 | `export` | `path` of the zip, `bytes`, `parts`, `redactions`, `left_out`, `note` and `read_before_sending` |

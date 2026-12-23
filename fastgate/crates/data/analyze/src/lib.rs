@@ -7,16 +7,24 @@
 //! A number that nobody measured is unknown and never zero, and a sum says how many of its parts
 //! are unknown.
 
+mod compare;
 mod filter;
 mod numbers;
 mod story;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod trend;
 
+pub use compare::{
+    Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
+    Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
+    Verdict, compare, two_runs,
+};
 pub use filter::{Filter, is_named};
 pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
 pub use story::{
     About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
 };
 pub use summary::{Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, summary};
+pub use trend::{OfDay, OfVersion, Trend, Turn, trend};
