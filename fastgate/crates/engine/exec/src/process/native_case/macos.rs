@@ -1,10 +1,10 @@
 //! A separate Darwin process group for each case, pinned until retirement: the darwin backend's
 //! case group, whose tracker, footprint samples and census the case supervisor shares.
 
-use super::{Finished, Left, Outcome, Request, left, pipes};
+use super::{Finished, Outcome, Request, Waiting, pipes};
 use crate::isolation::darwin::group::Group;
 use crate::isolation::stop::StopStep;
-use crate::process::owned;
+use crate::process::{Retire, owned};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -117,14 +117,16 @@ pub(super) fn supervise(
     let mut group = Group::spawn(command, None)?;
     let ended = wait(&mut group, deadline, &interrupted);
     let wall = started.elapsed();
-    let needs_stop = match &ended {
-        Ok(false) => !drain(&mut group, Instant::now() + grace, &interrupted)?,
-        Ok(true) | Err(_) => true,
+    let (needs_stop, left) = match &ended {
+        Ok(false) => {
+            let mut waiting = Waiting::new(grace);
+            let until = Instant::now() + grace;
+            let gone = drain(&mut group, until, &interrupted, &mut waiting)?;
+            let retired = if gone { Retire::Clean } else { Retire::Killed };
+            (!gone, waiting.over(retired))
+        }
+        Ok(true) | Err(_) => (true, None),
     };
-    let left = (needs_stop && matches!(ended, Ok(false))).then(|| Left {
-        waited_ms: fastgate_base::time::millis(started.elapsed().saturating_sub(wall)),
-        command: group.others().into_iter().min().and_then(left::command),
-    });
     let survivors = if needs_stop {
         group.stop(StopStep::Hard).map_err(io::Error::other)?;
         group.retire(Instant::now() + super::CLEANUP)?.is_err()
@@ -167,7 +169,12 @@ fn wait(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<bo
     }
 }
 
-fn drain(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
+fn drain(
+    tree: &mut Group,
+    deadline: Instant,
+    flag: &AtomicBool,
+    waiting: &mut Waiting,
+) -> io::Result<bool> {
     let poll = Duration::from_millis(25);
     loop {
         if interrupted(flag)? {
@@ -176,6 +183,7 @@ fn drain(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<b
         if tree.retire((Instant::now() + poll).min(deadline))?.is_ok() {
             return Ok(true);
         }
+        waiting.look(|| tree.others());
         if Instant::now() >= deadline {
             return Ok(false);
         }

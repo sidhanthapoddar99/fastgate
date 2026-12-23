@@ -320,6 +320,7 @@ impl FakeHome {
             retire: if reaped { retire } else { Retire::Unknown },
             faults,
             reaped,
+            left: None,
         }
     }
 

@@ -14,6 +14,7 @@ pub(crate) mod explain;
 pub(crate) mod failure_output;
 pub(crate) mod failures;
 pub(crate) mod faults;
+pub(crate) mod left;
 pub(crate) mod model;
 pub(crate) mod order;
 pub(crate) mod output;

@@ -13,11 +13,9 @@ pub(crate) use together::Watch;
 use crate::env::Python;
 use child::Ready;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::Retire;
 use fastgate_run::CaseResult;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::events::EVENTS_ENV;
-use fastgate_run::process::finish_case_group;
 use fastgate_workspace::config::Suite;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -134,14 +132,8 @@ impl<'a> Bench<'a> {
         let bench = self;
         let left = Start { bench, beside }.all(ready, live, watch);
         // Every process has ended and been reaped here, so nothing of it may be left.
-        let retired = if beside {
-            finish_case_group()
-        } else {
-            (Retire::Clean, None)
-        };
-        if retired != (Retire::Clean, None) {
-            let why = format!("the pytest processes did not end cleanly: {retired:?}");
-            return Err(Diagnostic::error(&code::INTERRUPTED, why).boxed());
+        if beside {
+            self.ctx.launcher.finish_cases();
         }
         let mut all = Vec::new();
         for (ran, printed) in left {

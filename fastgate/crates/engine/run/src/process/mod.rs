@@ -10,7 +10,8 @@ pub mod busy;
 mod charges;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
-pub use file_launch::{NativeCase, NativeRan, finish_case_group};
+pub(crate) use file_launch::finish_case_group;
+pub use file_launch::{NativeCase, NativeRan};
 mod launch;
 mod on;
 use fastgate_base::sync::lock;
@@ -26,7 +27,7 @@ pub(crate) mod scope {
     pub(crate) use fastgate_exec::producer::Slice;
 }
 use fastgate_exec::isolation::{HoldEvidence, Unit};
-use fastgate_exec::process::{Retire, owned};
+use fastgate_exec::process::{Retire, left::Left, owned};
 use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
 use fastgate_exec::producer::{Home, Producer, Sharing};
 
@@ -83,6 +84,8 @@ pub struct Launcher {
     /// What went wrong while the target's children ran that their ends do not show, such as a
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
+    /// The longest wait for what a command or a case left running.
+    left: Mutex<Option<Left>>,
     work_check: Option<crate::machine::WorkCheck>,
     lease_slice: Option<PathBuf>,
     hold_unit: Option<HoldEvidence>,
@@ -117,6 +120,8 @@ pub struct Finished {
     pub retire: Retire,
     /// Every fault the launcher met, in order.
     pub faults: Vec<Diagnostic>,
+    /// The longest wait for what one of its commands or cases left running.
+    pub left: Option<Left>,
 }
 
 /// How one child ended.
@@ -241,6 +246,7 @@ impl Launcher {
             starts: AtomicU32::new(0),
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
+            left: Mutex::new(None),
             work_check: None,
             lease_slice: None,
             hold_unit: None,
@@ -525,8 +531,10 @@ impl Launcher {
         self.launched.store(true, Ordering::Relaxed);
         let (args, producer) = self.start_producer(argv, binding, deadline)?;
         let pid = producer.id();
+        let mut holder = None;
         let mut kill = || {
             let workload_exec = self.home.workload_observed(pid, &args.marker);
+            holder = self.home.first_command();
             self.kill_tree();
             workload_exec
         };
@@ -593,7 +601,7 @@ impl Launcher {
             lock(&self.charges).retired(None, false);
         }
         let capture_fault = if bounded { drained.unread.take() } else { None };
-        let ended = self.ended(&drained, started);
+        let ended = self.ended(&drained, started, holder);
         self.started(&args.marker, exec)?;
         if let Some(why) = capture_fault {
             return Err(Diagnostic::error(&code::CANNOT_START, why).boxed());
@@ -633,10 +641,16 @@ impl Launcher {
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
     /// as forced, so it is never taken as retired by itself.
-    fn ended(&self, drained: &drain::Drained, started: Instant) -> Ended {
+    fn ended(&self, drained: &drain::Drained, started: Instant, holder: Option<String>) -> Ended {
         if drained.termination == drain::Termination::PipeGrace || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
             self.note(texts::LEFT_BEHIND);
+            self.keep_left(Some(Left {
+                waited_ms: fastgate_base::time::millis(self.grace),
+                command: holder,
+                stopped: true,
+                case: None,
+            }));
         }
         for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
@@ -670,12 +684,44 @@ impl Launcher {
             return Ok(retire);
         }
         self.forced.store(true, Ordering::Relaxed);
-        let fault = Diagnostic::error(&code::INTERRUPTED, texts::not_retired(retire));
         if retire == Retire::Unknown {
-            Err(Box::new(fault))
-        } else {
-            self.fault(fault);
-            Ok(retire)
+            let why = texts::not_retired(retire);
+            return Err(Box::new(Diagnostic::error(&code::INTERRUPTED, why)));
+        }
+        Ok(retire)
+    }
+
+    /// Ends what the target's cases left beside their own trees, such as a process of a database
+    /// hook, once every case has joined. [`Launcher::finish`] then tells it as it tells what a
+    /// command left.
+    pub fn finish_cases(&self) {
+        let settled = finish_case_group();
+        self.keep_left(settled.left);
+        for why in settled.faults {
+            self.fault(Diagnostic::error(&code::INTERRUPTED, why));
+        }
+        match settled.retire {
+            Retire::Clean => {}
+            Retire::Killed => self.forced.store(true, Ordering::Relaxed),
+            Retire::Unknown => self.unproven.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// Notes a wait in the log, and keeps the longest one for the report.
+    fn keep_left(&self, left: Option<Left>) {
+        let Some(left) = left else { return };
+        let left = left.shown(|text| self.redact(text));
+        self.note(&left.said("the target"));
+        self.keep_longest(left);
+    }
+
+    fn keep_longest(&self, left: Left) {
+        let mut kept = lock(&self.left);
+        if kept
+            .as_ref()
+            .is_none_or(|kept| kept.waited_ms < left.waited_ms)
+        {
+            *kept = Some(left);
         }
     }
 
@@ -697,6 +743,7 @@ impl Launcher {
         if let Some(note) = self.home.take_retirement_note() {
             self.note(&note);
         }
+        self.keep_left(settled.left);
         for why in settled.faults {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
@@ -746,6 +793,7 @@ impl Launcher {
             peak_bytes,
             retire,
             faults,
+            left: lock(&self.left).take(),
         }
     }
 

@@ -1,6 +1,5 @@
 //! One native case inside an already verified workload allocation.
 
-mod left;
 #[cfg(target_os = "macos")]
 mod pipes;
 #[cfg(target_os = "linux")]
@@ -23,9 +22,10 @@ mod wire;
 use super::{capture::ByteBudget, drain};
 #[cfg(unix)]
 mod transport;
+use super::left::{Left, Waiting};
+use crate::producer::Settled;
 #[cfg(target_os = "linux")]
 use fastgate_base::reaper;
-pub use left::Left;
 use std::io;
 use std::path::Path;
 #[cfg(unix)]
@@ -61,7 +61,7 @@ pub struct Finished {
     /// Something else than its time cap killed it, such as the system when its memory ran out.
     pub killed: bool,
     pub leaked: bool,
-    /// What it left running, when the run waited for that and then killed it.
+    /// What it left running, when the run waited for that long enough to say so.
     pub left: Option<Left>,
     pub survivors: bool,
     pub stdout: Vec<u8>,
@@ -489,52 +489,60 @@ pub fn retire_idle() -> Result<(), String> {
 
 /// Proves the tree every case of a group shared retired, once every case joined and reaped its
 /// own child. Unknown blocks later launches.
-pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
+pub fn finish_group(grace: Duration) -> Settled {
     finish(grace, false)
 }
 
 /// Allow explicitly retained services until their serial owner closes.
-pub fn finish_borrowers(grace: Duration) -> (super::Retire, Option<String>) {
+pub fn finish_borrowers(grace: Duration) -> Settled {
     finish(grace, true)
 }
 
-fn finish(grace: Duration, borrowing: bool) -> (super::Retire, Option<String>) {
+fn finish(grace: Duration, borrowing: bool) -> Settled {
     use super::{Retire, owned};
+    let settled = |retire, fault: Option<String>| Settled {
+        retire,
+        faults: fault.into_iter().collect(),
+        reaped: retire != Retire::Unknown,
+        left: None,
+    };
     #[cfg(target_os = "linux")]
     {
-        use crate::isolation::group::{retire, tree};
+        use crate::isolation::group::{retire, tree, tree::pids};
         if let Err(why) = retire_idle() {
-            return (Retire::Unknown, Some(why));
+            return settled(Retire::Unknown, Some(why));
         }
         if borrowing && let Some(clean) = super::capture::only_servers() {
             return if clean {
-                (Retire::Clean, None)
+                settled(Retire::Clean, None)
             } else {
                 owned::block_launches();
-                (
-                    Retire::Unknown,
-                    Some("cannot verify children alongside retained servers".into()),
-                )
+                let why = "cannot verify children alongside retained servers";
+                settled(Retire::Unknown, Some(why.into()))
             };
         }
         if owned::children().is_empty() && tree::no_children() == Ok(true) {
-            return (Retire::Clean, None);
+            return settled(Retire::Clean, None);
         }
-        let (retired, why) = retire::tree(grace, || {});
+        let mut waiting = Waiting::new(grace);
+        let (mut retired, why) = retire::tree(grace, || {}, |live| waiting.look(|| pids(live)));
         if retired == Retire::Unknown || !owned::children().is_empty() {
             owned::block_launches();
-            return (Retire::Unknown, why);
+            retired = Retire::Unknown;
         }
-        (retired, why)
+        Settled {
+            left: waiting.over(retired),
+            ..settled(retired, why)
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (grace, borrowing);
         if owned::launches_blocked() {
             let why = "a native case did not prove its tree retired".to_owned();
-            (Retire::Unknown, Some(why))
+            settled(Retire::Unknown, Some(why))
         } else {
-            (Retire::Clean, None)
+            settled(Retire::Clean, None)
         }
     }
 }

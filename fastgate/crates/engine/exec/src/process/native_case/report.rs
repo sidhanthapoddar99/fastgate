@@ -164,6 +164,8 @@ mod tests {
         assert_eq!(Outcome::parse(outcome.line().as_bytes()).unwrap(), outcome);
         // The longest command there is, of bytes that JSON spells longest.
         let left = Left {
+            stopped: true,
+            case: None,
             waited_ms: u64::MAX,
             command: Some("\u{1}".repeat(512)),
         };

@@ -1,13 +1,13 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{Launcher, Retire, owned, redact::Redactor, scope};
+use super::{Launcher, owned, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
-use fastgate_exec::process::RETIREMENT_GRACE as GRACE;
+use fastgate_exec::producer::Settled;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -155,6 +155,9 @@ impl Launcher {
             |why: String| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into();
         let shown = |mut done: native_case::Finished| {
             done.left = done.left.map(|left| left.shown(|text| self.redact(text)));
+            if let Some(left) = done.left.clone() {
+                self.keep_longest(left);
+            }
             done
         };
         NativeRan {
@@ -299,8 +302,8 @@ fn retires_case_trees(kill: Reach, retirement: Proof) -> bool {
 }
 
 /// Called only after every file launcher has joined and reaped its own child.
-pub fn finish_case_group() -> (Retire, Option<String>) {
-    fastgate_exec::process::native_case::finish_borrowers(GRACE)
+pub(crate) fn finish_case_group() -> Settled {
+    fastgate_exec::process::native_case::finish_borrowers(super::launcher_grace())
 }
 
 /// A lookup answers what the child processes get: the configured value, else fastgate's own, but

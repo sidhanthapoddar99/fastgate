@@ -8,23 +8,27 @@ use std::io;
 use std::time::{Duration, Instant};
 
 const KILL_WAIT: Duration = Duration::from_secs(5);
+const LOOK: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(20);
 
 pub fn slice(slice: &Slice, grace: Duration) -> (Retire, Option<String>) {
-    slice_reaping(slice, grace, || Ok(()))
+    slice_reaping(slice, grace, || Ok(()), || ())
 }
 
 /// Drain adopted children before polling a guarded subtree. An unreaped process can keep a
-/// scope populated even after its own program has exited.
+/// scope populated even after its own program has exited. `stopping` runs before the slice is
+/// stopped, because the manager removes a stopped slice with its counts.
 pub fn slice_reaping(
     slice: &Slice,
     grace: Duration,
     sweep: impl FnMut() -> Result<(), String>,
+    stopping: impl FnOnce(),
 ) -> (Retire, Option<String>) {
     slice_with(
         grace,
         KILL_WAIT,
         sweep,
+        stopping,
         |end| slice.retired_until(end),
         |end| slice.kill_until(end),
     )
@@ -34,6 +38,7 @@ fn slice_with(
     grace: Duration,
     kill_wait: Duration,
     mut sweep: impl FnMut() -> Result<(), String>,
+    stopping: impl FnOnce(),
     retired: impl Fn(Instant) -> io::Result<bool>,
     kill: impl Fn(Instant) -> io::Result<bool>,
 ) -> (Retire, Option<String>) {
@@ -49,13 +54,16 @@ fn slice_with(
     let clean = if grace.is_zero() {
         probe(end, &mut fault)
     } else {
+        // A look that starts just before the grace ends still gets the time of a look.
         poll::wait_until(graceful, POLL, || {
-            Instant::now() < graceful && probe(graceful, &mut fault)
+            let now = Instant::now();
+            now < graceful && probe(graceful.max(now + LOOK), &mut fault)
         })
     };
     if clean {
         return (Retire::Clean, fault);
     }
+    stopping();
     let gone = poll::wait_until(end, POLL, || {
         if Instant::now() >= end {
             return false;
@@ -85,6 +93,24 @@ pub(crate) fn kill_capture(pid: i32, slice: &Slice) {
 mod tests {
     use super::*;
 
+    /// Such a look is one of the wait, and its fault would stand beside the leftover's own.
+    #[test]
+    fn a_look_that_the_end_of_the_grace_meets_is_no_fault() {
+        let killed = std::cell::Cell::new(false);
+        let slow_look = |end| {
+            std::thread::sleep(Duration::from_millis(60));
+            fastgate_base::io_pool::check_time(end)?;
+            Ok(killed.get())
+        };
+        let (grace, kill_wait) = (Duration::from_millis(30), Duration::from_secs(5));
+        let kill = |_| {
+            killed.set(true);
+            Ok(true)
+        };
+        let ended = slice_with(grace, kill_wait, || Ok(()), || (), slow_look, kill);
+        assert_eq!(ended, (Retire::Killed, None));
+    }
+
     #[test]
     fn blocked_cgroup_reads_and_writes_leave_retirement_unknown_at_the_deadline() {
         for block_read in [true, false] {
@@ -104,6 +130,7 @@ mod tests {
                 Duration::ZERO,
                 Duration::from_millis(200),
                 || Ok(()),
+                || (),
                 |end| {
                     fastgate_base::io_pool::check_time(end)?;
                     if block_read { blocked(end) } else { Ok(false) }

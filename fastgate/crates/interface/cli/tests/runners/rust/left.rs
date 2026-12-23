@@ -57,3 +57,37 @@ fn a_report_names_what_a_case_left_running_and_the_wait_for_it() {
     assert_eq!(told.matches(line).count(), 2, "{told}");
     assert!(told.contains(&format!("for `{command}`")), "{told}");
 }
+
+/// Its own time leaves the wait out, so only the target's report shows where the time went.
+#[test]
+fn a_passing_case_whose_process_ends_late_is_named_with_the_wait() {
+    let sample = project(
+        r#"
+        #[test] fn ends_well() {}
+        #[test] fn leaves() {
+            let quiet = std::process::Stdio::null;
+            std::process::Command::new("sleep").arg("1.7")
+                .stdin(quiet()).stdout(quiet()).stderr(quiet())
+                .spawn().unwrap();
+        }
+        "#,
+    );
+    let words = ["run", "--no-cache", "rust"];
+    let out = run_output(&sample, &[]);
+    let doc: Value = serde_json::from_str(&stdout(&out)).expect("a report");
+    assert_eq!(doc["exit_code"], 0, "{doc}");
+    let left = &doc["targets"][0]["left_running"];
+    assert_eq!(left["command"], "sleep 1.7", "{doc}");
+    assert_eq!(left["stopped"], false, "{doc}");
+    let case = left["case"].as_str().expect("the case");
+    assert!(case.ends_with(" leaves"), "{doc}");
+    let home = sample.home.path().join("fastgate");
+    let told = stdout(&fixture::run(
+        sample.dir.path(),
+        &home,
+        &words,
+        &[LIGHT_JOBS],
+    ));
+    let line = format!("for `sleep 1.7`, which its case `{case}` left running\n");
+    assert_eq!(told.matches(&line).count(), 1, "{told}");
+}

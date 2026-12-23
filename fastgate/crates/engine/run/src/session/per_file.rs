@@ -14,8 +14,8 @@ use crate::process::busy;
 use crate::skips::SkipList;
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::Retire;
 use fastgate_exec::process::writes::Usage;
+use fastgate_exec::process::{Retire, left::Left};
 use fastgate_workspace::config::PerFile;
 use launch::Group;
 use std::collections::BTreeSet;
@@ -86,6 +86,7 @@ pub(super) fn execute(
         used,
         wall: started.elapsed(),
         broker_wait_ms: broker.since(),
+        left: batch.left.take(),
     };
     let retired = !batch.unretired;
     let report = report(req, target, (verdict, list), batch, samples, log);
@@ -139,6 +140,7 @@ struct Batch {
     writes: Option<Result<Usage, &'static str>>,
     first_failure: Option<CaseId>,
     deferred: Vec<CaseId>,
+    left: Option<Left>,
 }
 
 impl Batch {
@@ -158,8 +160,9 @@ impl Batch {
     }
 
     fn retire(&mut self) {
-        let (retired, why) = crate::process::finish_case_group();
-        self.record_retirement(retired, why);
+        let settled = crate::process::finish_case_group();
+        self.left = settled.left;
+        self.record_retirement(settled.retire, settled.faults.into_iter().next());
     }
 
     fn record_retirement(&mut self, retired: Retire, why: Option<String>) {
@@ -284,6 +287,7 @@ struct Samples {
     used: busy::Used,
     wall: Duration,
     broker_wait_ms: Option<u64>,
+    left: Option<Left>,
 }
 
 fn report(
@@ -300,7 +304,9 @@ fn report(
     };
     let show = |text: &str| req.redactor.apply(text);
     let verdict = mask::shown(verdict, &show, &key);
+    let left = samples.left.map(|left| left.shown(show));
     TargetReport {
+        left_running: target::longest_wait(left, &verdict.cases),
         cases: verdict.cases,
         skipped: verdict.skipped,
         skip_list: list.map(&show),

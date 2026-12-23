@@ -19,7 +19,7 @@ use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::Retire;
+use fastgate_exec::process::{Retire, left::Left};
 use fastgate_workspace::config::{Run, RunKind};
 use std::{collections::BTreeMap, path::Path, time::Instant};
 
@@ -360,6 +360,7 @@ pub(super) fn run(
     }
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
+    let left_running = longest_wait(pass.left, &verdict.cases);
     let report = TargetReport {
         name: t.name.to_owned(),
         status: verdict.status,
@@ -378,6 +379,7 @@ pub(super) fn run(
         stale_guard: pass.built.stale_guard,
         in_run_queue_ms: None,
         broker_wait_ms: broker.since(),
+        left_running,
         compiled_inputs: pass.built.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -457,6 +459,7 @@ pub(super) struct Pass {
     /// The CPU and the memory its processes used.
     pub used: crate::process::busy::Used,
     build: Build,
+    left: Option<Left>,
 }
 
 /// Judges one pass after its producers drained, while the target still owns its guard.
@@ -521,6 +524,7 @@ pub(super) fn judged(
         built: driven.built,
         skip_list: driven.skip_list,
         peak_bytes: finished.peak_bytes,
+        left: finished.left,
         used,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
@@ -653,6 +657,19 @@ fn drive(
             skip_list: SkipList::default(),
         }
     }
+}
+
+/// The longest wait for a leftover: one of a case, by its name, or else `own`, the longest that
+/// the target's launcher saw.
+pub(super) fn longest_wait(own: Option<Left>, cases: &[verdict::Judged]) -> Option<Left> {
+    let of_cases = cases.iter().filter_map(|case| {
+        let left = case.result.left.clone()?;
+        let case = Some(case.result.id.to_string());
+        Some(Left { case, ..left })
+    });
+    own.into_iter()
+        .chain(of_cases)
+        .max_by_key(|left| left.waited_ms)
 }
 
 /// The fault of a tree that did not end by itself.
