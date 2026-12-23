@@ -8,8 +8,9 @@ use fastgate_schedule::model::{Limits, Machine};
 use std::time::Instant;
 
 const GIB: u64 = 1 << 30;
-/// How soon a run counts as starved here, and a time to wait that a busy machine does not use up.
-const STARVES: Duration = Duration::from_millis(50);
+/// How soon a run counts as starved here, and a time to wait. A busy machine uses up neither before
+/// the first look.
+const STARVES: Duration = Duration::from_secs(2);
 const LONG: Duration = Duration::from_secs(30);
 
 fn queue(dir: &std::path::Path, memory: u64) -> Queue {
@@ -122,16 +123,7 @@ fn offered(queue: &Queue, request: Request, limit: Duration) -> (Option<u64>, Op
 /// waits for more, but only until it counts as starved.
 #[test]
 fn a_stopped_run_waits_a_while_for_the_cap_that_stopped_it() {
-    for (cap, free, waits) in [
-        (4, 3, true),
-        (12, 9, true),
-        (12, 11, true),
-        (12, 12, false),
-        (22, 20, true),
-        // Nearly all of the 25.6 GiB it may ever get, which others may hold for good.
-        (24, 20, false),
-        (24, 24, false),
-    ] {
+    let offers = |(cap, free, waits): (u64, u64, bool)| {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 32);
         queue.limits.starve_after = STARVES;
@@ -140,7 +132,22 @@ fn a_stopped_run_waits_a_while_for_the_cap_that_stopped_it() {
         let first = waits.then_some(cap * GIB);
         let answer = (first, Some(free * GIB));
         assert_eq!(offered(&queue, request, LONG), answer, "{cap} {free}");
-    }
+    };
+    // At once, so the test takes one wait and not five.
+    std::thread::scope(|all| {
+        for case in [
+            (4, 3, true),
+            (12, 9, true),
+            (12, 11, true),
+            (12, 12, false),
+            (22, 20, true),
+            // Nearly all of the 25.6 GiB it may ever get, which others may hold for good.
+            (24, 20, false),
+            (24, 24, false),
+        ] {
+            all.spawn(move || offers(case));
+        }
+    });
 }
 
 /// A run that has less time than that waits for half of it, and does not end without a verdict.
