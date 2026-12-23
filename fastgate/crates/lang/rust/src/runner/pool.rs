@@ -13,10 +13,8 @@ use super::docs::beside::Doctests;
 use super::harness::{Case, Completed};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::Retire;
 use fastgate_run::case::{CaseId, CaseResult};
 use fastgate_run::contract::{ResultSink, RunCtx};
-use fastgate_run::process::finish_case_group;
 use queue::Queue;
 use slots::Member;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -156,16 +154,7 @@ fn start_dispatcher<'s, 'e: 's>(
 /// Notes the pool's run and retires every case tree the target started.
 fn retire(pool: &Pool<'_, '_>, run: &mut Run, counts: &Counts, began: Instant) {
     note(pool, run, counts, began);
-    let (retired, why) = finish_case_group();
-    if retired != Retire::Clean {
-        run.faults.push(Diagnostic::error(
-            &code::INTERRUPTED,
-            format!("the Rust case group did not retire cleanly ({retired:?})"),
-        ));
-    }
-    if let Some(why) = why {
-        run.faults.push(Diagnostic::error(&code::INTERRUPTED, why));
-    }
+    pool.ctx.launcher.finish_cases();
 }
 
 /// Keeps one ended case: its faults, and its row within the target's output allowance.

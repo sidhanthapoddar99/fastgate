@@ -166,7 +166,11 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     };
     let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
     lines.extend(more_cause(f).map(|l| format!("  {}", single_line(l.trim()))));
-    lines.extend(f.left_running.as_ref().map(|left| format!("  {left}")));
+    lines.extend(
+        f.left_running
+            .as_ref()
+            .map(|left| format!("  {}", left.said("the case"))),
+    );
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more",
@@ -251,6 +255,7 @@ pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
+    lines.extend(crate::runview::left::lines(doc));
     lines.extend(not_run_line(doc));
     let packages = doc["vulnerabilities"]["line"].as_str();
     lines.extend(packages.map(str::to_owned));

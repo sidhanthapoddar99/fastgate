@@ -5,6 +5,7 @@ use std::time::Duration;
 pub mod capture;
 pub mod drain;
 pub mod guard;
+pub mod left;
 pub mod native_case;
 pub mod owned;
 pub mod writes;

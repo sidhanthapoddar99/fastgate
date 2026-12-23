@@ -119,6 +119,18 @@ impl Home {
         }
     }
 
+    /// The command line of the first process that still runs here.
+    pub fn first_command(&self) -> Option<String> {
+        match &self.os {
+            HomeOs::Linux(home) => home
+                .live()
+                .into_iter()
+                .find_map(crate::process::left::command),
+            #[cfg(any(test, feature = "test-isolation"))]
+            HomeOs::Fake(_) => None,
+        }
+    }
+
     /// Reads each producer's units' kill evidence, and blocks later launches when retirement is
     /// unknown. Called once the caller has charged what the retired tree wrote.
     pub fn conclude(&self, retire: Retire) -> Vec<String> {

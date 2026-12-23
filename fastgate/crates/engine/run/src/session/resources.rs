@@ -221,13 +221,9 @@ impl Workers {
         let mut kills = Vec::new();
         // A server can exit early and still prove its tree gone.
         let server_faults = self.stop_servers();
-        let (retired, why) = if case {
-            crate::process::finish_case_group()
-        } else {
-            (fastgate_exec::process::Retire::Clean, None)
-        };
-        if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
-            let why = why.unwrap_or_else(|| "resource worker left a process running".into());
+        let settled = case.then(crate::process::finish_case_group);
+        let unknown = settled.as_ref().is_some_and(|settled| !settled.reaped);
+        if let Some(why) = settled.and_then(|settled| settled.fault("a resource worker")) {
             faults.push(why.into());
         } else if borrower_gone
             && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
@@ -243,9 +239,8 @@ impl Workers {
         } else if !self.held.is_empty() {
             faults.push("cleanup awaits verified borrower retirement".into());
         }
-        let unproved = !borrower_gone
-            || retired == fastgate_exec::process::Retire::Unknown
-            || self.uncertain.load(std::sync::atomic::Ordering::Acquire);
+        let unproved =
+            !borrower_gone || unknown || self.uncertain.load(std::sync::atomic::Ordering::Acquire);
         if unproved {
             // A shared service keeps its data and its exports in the capture's own folder.
             self.capture.retain_for_recovery();

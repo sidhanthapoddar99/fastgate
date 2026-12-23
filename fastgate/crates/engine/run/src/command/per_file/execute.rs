@@ -104,6 +104,9 @@ impl Launch<'_> {
         result.retired = finished.retire != Retire::Unknown;
         result.peak = finished.peak_bytes;
         result.faults.extend(finished.faults);
+        if let Some(row) = &mut result.row {
+            row.left = finished.left;
+        }
         if finished.retire != Retire::Clean {
             result.faults.push(Diagnostic::error(
                 &code::INTERRUPTED,

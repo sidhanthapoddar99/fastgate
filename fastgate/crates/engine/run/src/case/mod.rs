@@ -4,7 +4,7 @@ pub mod junit;
 pub mod output;
 pub mod trx;
 
-use fastgate_exec::process::native_case::Left;
+use fastgate_exec::process::left::Left;
 use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
@@ -144,7 +144,7 @@ impl CaseResult {
     /// first lines.
     pub fn log_block(&self) -> String {
         let mut text = format!("---- {} ({:?}) ----", self.id, self.reported);
-        let left = self.left.as_ref().map(Left::to_string);
+        let left = self.left.as_ref().map(|left| left.said("the case"));
         for part in [&self.message, &left, &Some(self.output.clone())] {
             if let Some(part) = part.as_ref().filter(|part| !part.is_empty()) {
                 text.push('\n');

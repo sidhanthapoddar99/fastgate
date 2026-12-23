@@ -412,6 +412,14 @@ fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     if let Some(ms) = broker {
         target["broker_wait_ms"] = json!(ms);
     }
+    let waits = merged.packets.iter();
+    let longest = waits
+        .map(|p| &p.worker.document["targets"][0]["left_running"])
+        .filter(|left| left.is_object())
+        .max_by_key(|left| left["waited_ms"].as_u64());
+    if let Some(left) = longest {
+        target["left_running"] = left.clone();
+    }
     // A split target starts when its first fresh part starts.
     if !merged.incomplete
         && let Some((delay, part)) = merged

@@ -612,3 +612,26 @@ pub(super) fn assert_no_password(project: &Project, out: &std::process::Output) 
         "the report shows it: {printed}"
     );
 }
+
+/// Such a process is of no case and of no command of the target, so the look that every case has
+/// joined finds it. The cases keep their results, and the run is not green, because the process
+/// could still have changed what the next copy is made from.
+#[test]
+fn a_process_that_a_template_build_left_is_named_beside_the_passed_cases() {
+    let project = Project::new();
+    let quiet = "</dev/null >/dev/null 2>&1";
+    project.write("build.sh", &format!("sleep 303 {quiet} &\n"));
+    crate::common::commit(dir_of(&project), "a build that leaves a process");
+    let mut command = project.command(&["run", "db", "--json"]);
+    let out = command.env("FG_TEST_SHORT_RETIREMENT", "1").output();
+    let report = assert_json_exit(&out.unwrap(), 3);
+    let row = target(&report, "db");
+    assert_eq!(row["cases"]["passed"], 2, "{report}");
+    let left = &row["left_running"];
+    assert_eq!(left["command"], "sleep 303", "{report}");
+    assert_eq!(left["stopped"], true, "{report}");
+    let said = report["diagnostics"].as_array().expect("diagnostics");
+    let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();
+    let why = "target `db`: processes it left running after its command ended were killed, so its work may be unfinished";
+    assert_eq!(causes, [why], "{report}");
+}

@@ -104,14 +104,11 @@ impl Serial {
             self.faults.push(why.error(&CANNOT_START, str::to_owned));
         }
         if self.sweep {
-            let (retired, why) = fastgate_exec::process::native_case::finish_group(
+            let settled = fastgate_exec::process::native_case::finish_group(
                 fastgate_exec::process::RETIREMENT_GRACE,
             );
-            if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
-                self.faults.push(Diagnostic::error(
-                    &CANNOT_START,
-                    why.unwrap_or_else(|| "a shared resource left a live child".into()),
-                ));
+            if let Some(why) = settled.fault("a shared resource") {
+                self.faults.push(Diagnostic::error(&CANNOT_START, why));
             }
         }
         if !self.faults.is_empty() && !self.borrowers.is_empty() {

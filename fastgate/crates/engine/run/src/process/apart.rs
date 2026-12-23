@@ -80,6 +80,7 @@ impl Launcher {
             starts: AtomicU32::new(0),
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
+            left: Mutex::new(None),
             work_check: self.work_check.clone(),
             lease_slice: self.lease_slice.clone(),
             hold_unit: self.hold_unit,
@@ -111,6 +112,9 @@ impl Launcher {
             self.log_failed.store(true, Ordering::SeqCst);
         }
         lock(&self.faults).append(&mut lock(&own.faults));
+        if let Some(left) = lock(&own.left).take() {
+            self.keep_longest(left);
+        }
         // A child whose end was never read is this launcher's to reap, or it stays unproven.
         lock(&self.exited).append(&mut lock(&own.exited));
     }

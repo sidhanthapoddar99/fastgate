@@ -48,6 +48,41 @@ budget = "1m"
     }
 }
 
+/// The template's build runs beside pytest, so what it leaves is no fault of a test. A failed case
+/// is told only once every pytest process has ended, and must still be told then.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON with pytest and pytest-xdist and Docker"]
+fn a_failed_case_is_told_beside_a_process_that_a_template_build_left() {
+    let (sample, _fixture) = database_sample();
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    let database = &DATABASE[DATABASE.find("[database.d]").unwrap()..];
+    let leaves = "\"sleep 304 </dev/null >/dev/null 2>&1 &\"";
+    let config = format!(
+        "[target.py]\nrunner = \"pytest\"\nexecutable = \"{python}\"\ndatabase = \"d\"\n\
+         worker-urls-env = \"WORKER_URLS\"\nthreads = 2\nsplit = false\ncache-inputs = \"never\"\n\
+         budget = \"1m\"\n{}",
+        database.replace("\"true\"", leaves)
+    );
+    sample.write("fastgate.toml", &bounded(config));
+    sample.write("test_db.py", &format!("{CHECK}\n    assert False\n"));
+    sample.write("test_second.py", CHECK);
+    commit(sample.dir.path(), "a build that leaves a process");
+    let mut command = sample.kept_command();
+    let out = command
+        .env("FG_TEST_COLD_MEMORY_MIB", "4096")
+        .env("FG_TEST_SHORT_RETIREMENT", "1")
+        .env("DOCKER_HOST", docker_host())
+        .args(["run", "py", "--json"])
+        .output();
+    let report = assert_json_exit(&out.unwrap(), 3);
+    let row = &report["targets"][0];
+    assert_eq!(row["cases"]["passed"], 1, "{report}");
+    assert_eq!(row["cases"]["failed"], 1, "{report}");
+    assert_eq!(report["failures"][0]["case"], "test_db.py test_binding");
+    assert_eq!(row["left_running"]["command"], "sleep 304", "{report}");
+    assert_no_workers(&sample);
+}
+
 fn check(sample: &Sample, exit: i32) {
     let mut command = sample.kept_command();
     command.env("FG_TEST_COLD_MEMORY_MIB", "4096");

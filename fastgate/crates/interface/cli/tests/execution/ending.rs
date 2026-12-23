@@ -90,6 +90,30 @@ fn a_process_left_running_after_the_command_is_killed_and_never_green() {
     }
 }
 
+/// systemd removes a stopped slice in its own time, so what the slice says of kills for memory
+/// must be read before the stop. One target rarely loses that race, and several at once do.
+#[test]
+fn a_stopped_leftover_never_reads_as_a_possible_kill_for_memory() {
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let target = |i: usize| {
+        let script = "sleep 300 </dev/null >/dev/null 2>&1 & echo done";
+        format!(
+            "[target.t{i}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"1m\"\n"
+        )
+    };
+    let config: String = (0..8).map(target).collect();
+    s.write("fastgate.toml", &common::bounded(config));
+    let (doc, _) = s.json_env(&["run", "--no-fail-fast"], &[SHORT_RETIREMENT]);
+    let said = doc["diagnostics"].as_array().expect("diagnostics");
+    let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();
+    assert_eq!(causes.len(), 8, "{causes:#?}");
+    let left = |cause: &&str| cause.contains("processes it left running");
+    assert!(causes.iter().all(left), "{causes:#?}");
+}
+
 #[test]
 fn a_process_holding_the_output_open_is_killed_after_the_grace() {
     let s = Sample::new();
@@ -488,4 +512,58 @@ exec {} "$@"
             real.trim()
         ),
     );
+}
+
+/// The log says only when the command itself ended, so the wait after it needs a name.
+#[test]
+fn a_report_names_what_a_target_left_running_and_the_wait_for_it() {
+    let s = Sample::new();
+    let script = |name: &str, script: &str| {
+        let script = serde_json::to_string(script).expect("quote the script");
+        format!(
+            "[target.{name}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {script}]\nbudget = \"1m\"\n"
+        )
+    };
+    let quiet = "</dev/null >/dev/null 2>&1";
+    let config = [
+        script("holds", "sleep 301 </dev/null & :"),
+        script("quiet", &format!("sleep 302 {quiet} & :")),
+    ];
+    s.write("fastgate.toml", &common::bounded(config.concat()));
+    for guard in guards() {
+        let env = [SHORT_RETIREMENT, ("FASTGATE_GUARD", guard)];
+        let (doc, out) = s.json_env(&["run", "--no-fail-fast"], &env);
+        assert_eq!(code(&out), 3, "{doc}");
+        common::conforms(&s, &["run"], &doc);
+        for (name, command) in [("holds", "sleep 301"), ("quiet", "sleep 302")] {
+            let target = common::target(&doc, name);
+            let left = &target["left_running"];
+            assert_eq!(left["command"], command, "{guard}: {target}");
+            assert_eq!(left["stopped"], true, "{guard}: {target}");
+            let waited = left["waited_ms"].as_u64().expect("a wait");
+            assert!((500..10_000).contains(&waited), "{guard}: {target}");
+            let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
+            let line = format!("for `{command}`, which the target left running, then stopped it");
+            assert_eq!(log.matches(&line).count(), 1, "{guard}: {log}");
+        }
+        let told = common::stdout(&s.run_env(&["run", "--no-fail-fast"], &env));
+        let line = "for `sleep 302`, which it left running, then stopped it";
+        assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
+    }
+}
+
+/// Nothing had to be stopped, so the run stays green and only the time is told.
+#[test]
+fn a_leftover_that_ends_by_itself_is_named_and_stays_green() {
+    let s = Sample::new();
+    for guard in guards() {
+        let script = "sleep 1.7 </dev/null >/dev/null 2>&1 & :";
+        let (doc, exit, _) = run(&s, script, guard, &[]);
+        assert_eq!(exit, 0, "guard {guard}: {doc}");
+        let left = &doc["targets"][0]["left_running"];
+        assert_eq!(left["command"], "sleep 1.7", "guard {guard}: {doc}");
+        assert_eq!(left["stopped"], false, "guard {guard}: {doc}");
+        let waited = left["waited_ms"].as_u64().expect("a wait");
+        assert!((1_000..9_000).contains(&waited), "guard {guard}: {doc}");
+    }
 }

@@ -755,6 +755,31 @@
           "minimum": 0,
           "description": "How long the target waited, while it ran, for a place among the test database broker's own connections to its server, which other fastgate commands held. Absent for a target without a database."
         },
+        "left_running": {
+          "type": "object",
+          "required": ["waited_ms", "stopped"],
+          "additionalProperties": false,
+          "properties": {
+            "waited_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How long the run waited after the command's own process had ended. A case's duration_ms does not hold it, a target's wall_ms does."
+            },
+            "command": {
+              "type": "string",
+              "description": "The first of the processes, shortened and with secrets masked: its command line on Linux, its name on macOS. Absent where the system does not name it, as on Windows."
+            },
+            "stopped": {
+              "type": "boolean",
+              "description": "fastgate stopped the process after a grace, so its work may be unfinished. false: it ended by itself."
+            },
+            "case": {
+              "type": "string",
+              "description": "The case that left it. Absent when the target's own command, a build or a database hook did, or nothing says which."
+            }
+          },
+          "description": "The longest wait for a process that the target or one of its cases left running. Absent when each ended by itself within a second."
+        },
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,
@@ -980,20 +1005,24 @@
         },
         "left_running": {
           "type": "object",
-          "required": ["waited_ms"],
+          "required": ["waited_ms", "stopped"],
           "additionalProperties": false,
           "properties": {
             "waited_ms": {
               "type": "integer",
               "minimum": 0,
-              "description": "How long the run waited after the case's own process had ended. duration_ms does not hold it."
+              "description": "How long the run waited after the command's own process had ended. A case's duration_ms does not hold it, a target's wall_ms does."
             },
             "command": {
               "type": "string",
               "description": "The first of the processes, shortened and with secrets masked: its command line on Linux, its name on macOS. Absent where the system does not name it, as on Windows."
+            },
+            "stopped": {
+              "type": "boolean",
+              "description": "fastgate stopped the process after a grace, so its work may be unfinished. false: it ended by itself."
             }
           },
-          "description": "Present when the case left processes running, which fastgate waited for and then killed."
+          "description": "Present when the case left processes running, which fastgate waited for: until it stopped them, or for a second or more until they ended."
         },
         "same_cause": {
           "type": "array",

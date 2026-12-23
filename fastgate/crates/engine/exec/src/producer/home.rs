@@ -7,7 +7,7 @@
 use super::{Exited, Retired, Sharing};
 use super::{Gate, Placement, Producer, Sample, Spec};
 use crate::isolation::Unit;
-use crate::process::Retire;
+use crate::process::{Retire, left::Left};
 use std::time::{Duration, Instant};
 
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
@@ -47,12 +47,24 @@ pub struct Composed {
 }
 
 /// How a home's producers retired, before their units' kill evidence is read: every fault
-/// in the order it was met, and whether every leader was reaped.
+/// in the order it was met, whether every leader was reaped, and what outlived them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settled {
     pub retire: Retire,
     pub faults: Vec<String>,
     pub reaped: bool,
+    pub left: Option<Left>,
+}
+
+impl Settled {
+    /// What went wrong when `whose` processes were retired: the first fault, or that some had to
+    /// be stopped. It does not name them, because their words can hold a secret.
+    pub fn fault(mut self, whose: &str) -> Option<String> {
+        if !self.faults.is_empty() {
+            return Some(self.faults.swap_remove(0));
+        }
+        (self.retire != Retire::Clean).then(|| format!("{whose} left a process running"))
+    }
 }
 
 /// Where producers run, made from the run's unit.

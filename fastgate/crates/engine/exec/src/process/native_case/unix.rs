@@ -1,4 +1,5 @@
-use super::{Left, Outcome, left};
+use super::{Left, Outcome, Waiting};
+use crate::process::Retire;
 use nix::errno::Errno;
 use nix::sys::{
     signal::{self, Signal},
@@ -186,16 +187,16 @@ pub(super) fn run_case(
         Ok(ended) => ended,
         Err(error) => return Err(ended_after(pid, error)),
     };
-    let left = if timed_out || interrupted {
-        None
+    let (escaped, left) = if timed_out || interrupted {
+        (false, None)
     } else {
         match retire(pid, control, &mut watch.cancelled, grace) {
-            Ok(left) => left,
+            Ok(retired) => (retired.0 == Retire::Killed, retired.1),
             Err(error) => return Err(ended_after(pid, error)),
         }
     };
     let (raw_status, remaining) =
-        finish(pid, timed_out || interrupted || left.is_some()).map_err(|error| Failed {
+        finish(pid, timed_out || interrupted || escaped).map_err(|error| Failed {
             error,
             retired: false,
         })?;
@@ -215,7 +216,7 @@ pub(super) fn run_case(
         raw_status,
         wall,
         timed_out,
-        leaked: left.is_some() || remaining,
+        leaked: escaped || remaining,
         left,
         survivors: false,
     })
@@ -285,27 +286,30 @@ fn wait(
     }
 }
 
-/// Waits up to `grace` for what the case left to end by itself, and gives what must be killed.
+/// Waits up to `grace` for what the case left to end by itself, and says whether the rest must be
+/// killed.
 fn retire(
     pid: Pid,
     control: BorrowedFd<'_>,
     cancelled: &mut UnixStream,
     grace: Duration,
-) -> io::Result<Option<Left>> {
+) -> io::Result<(Retire, Option<Left>)> {
     let started = Instant::now();
+    let mut waiting = Waiting::new(grace);
     cancelled.set_nonblocking(true)?;
     loop {
         let others = children(pid)?;
         if others.is_empty() {
-            return Ok(None);
+            return Ok((Retire::Clean, waiting.over(Retire::Clean)));
         }
-        let waited = started.elapsed();
-        if waited >= grace {
-            let first = others.iter().map(|pid| pid.as_raw().unsigned_abs()).min();
-            return Ok(Some(Left {
-                waited_ms: fastgate_base::time::millis(waited),
-                command: first.and_then(left::command),
-            }));
+        waiting.look(|| {
+            others
+                .iter()
+                .map(|pid| pid.as_raw().unsigned_abs())
+                .collect()
+        });
+        if started.elapsed() >= grace {
+            return Ok((Retire::Killed, waiting.over(Retire::Killed)));
         }
         if cancelled.read(&mut [0]).is_ok() || !super::parent_present_on(control)? {
             return Err(io::Error::new(

@@ -235,7 +235,11 @@ fn ignored_file_that_adds_a_build_target_invalidates_declared_pass() {
     .unwrap();
     let (code, after) = run_leaf(&project);
     assert_eq!(code, 1, "the new build script must run: {after:#}");
-    assert!(!matched_pass(&after));
+    // The new target is a fact of the build and the script an ignored file of a package. Either
+    // alone starts the run, so each is asked for by its name.
+    for part in ["toolchain", "ignored files"] {
+        common::assert_moved(&after, "leaf", part);
+    }
 }
 
 /// A file that some script or another Cargo call put in the output folder has no unit that answers

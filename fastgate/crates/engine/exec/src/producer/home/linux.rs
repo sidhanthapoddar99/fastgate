@@ -8,10 +8,12 @@ use super::super::texts::{
 };
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{Composed, HomeOs, Settled};
-use crate::isolation::group::{retire, tree};
+use crate::isolation::group::{retire, tree, tree::pids};
+use crate::isolation::systemd::members::members;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
+use crate::process::left::Waiting;
 use crate::process::owned::{self, WorkPhase};
 use crate::process::{Retire, guard, writes::Window};
 use fastgate_base::sync::lock;
@@ -222,10 +224,8 @@ impl LinuxHome {
 
     pub(super) fn kill(&self) -> Result<(), String> {
         if let Some(slice) = &self.slice {
-            // The manager removes a stopped slice with its counts, so they are read before. A
-            // kill for memory that made the tree hang until its cap is counted by then.
-            let said = self.unread_checks();
-            lock(&self.stopped).extend(said);
+            // A kill for memory that made the tree hang until its cap is counted by then.
+            self.hold_answers();
             return if slice.kill() {
                 Ok(())
             } else {
@@ -243,6 +243,13 @@ impl LinuxHome {
         let mut said = std::mem::take(&mut *lock(&self.stopped));
         said.extend(self.unread_checks());
         said
+    }
+
+    /// Reads the checks before this home stops its slice, because the manager removes a stopped
+    /// slice with its counts.
+    fn hold_answers(&self) {
+        let said = self.unread_checks();
+        lock(&self.stopped).extend(said);
     }
 
     fn unread_checks(&self) -> Vec<String> {
@@ -268,25 +275,27 @@ impl LinuxHome {
             }
         };
         let began = Instant::now();
+        let mut waiting = Waiting::new(self.grace);
         let separate_case = sharing == Sharing::SeparateCase && self.slice.is_some();
         let (mut retired, fault) = if let Some(slice) = self.slice.as_deref() {
             reap(&mut faults);
-            if separate_case {
-                slice_retire::slice(slice, self.grace)
-            } else {
-                window
-                    .if_exclusive(|| {
-                        slice_retire::slice_reaping(slice, self.grace, || {
-                            tree::no_children().map(|_| ())
-                        })
-                    })
-                    .unwrap_or_else(|| slice_retire::slice(slice, self.grace))
-            }
+            let mut retire = |sweep: fn() -> Result<(), String>| {
+                let sweep = || {
+                    waiting.look(|| self.live());
+                    sweep()
+                };
+                slice_retire::slice_reaping(slice, self.grace, sweep, || self.hold_answers())
+            };
+            let alone = (!separate_case)
+                .then(|| window.if_exclusive(|| retire(|| tree::no_children().map(|_| ()))))
+                .flatten();
+            alone.unwrap_or_else(|| retire(|| Ok(())))
         } else {
             let mut reap = Some(reap);
             let mut early = Vec::new();
             let retirement = window.if_exclusive(|| {
-                retire::tree(self.grace, || (reap.take().expect("reap once"))(&mut early))
+                let release = || (reap.take().expect("reap once"))(&mut early);
+                retire::tree(self.grace, release, |live| waiting.look(|| pids(live)))
             });
             faults.append(&mut early);
             if let Some(reap) = reap {
@@ -302,11 +311,8 @@ impl LinuxHome {
             if self.slice.is_some() && retired != Retire::Unknown {
                 retired = window
                     .if_exclusive(|| {
-                        self.retire_adopted(
-                            retired,
-                            self.grace.saturating_sub(began.elapsed()),
-                            &mut faults,
-                        )
+                        let grace = self.grace.saturating_sub(began.elapsed());
+                        self.retire_adopted((retired, grace), &mut faults, &mut waiting)
                     })
                     .unwrap_or(retired);
             }
@@ -321,21 +327,31 @@ impl LinuxHome {
             retire: retired,
             faults,
             reaped,
+            left: waiting.over(retired),
+        }
+    }
+
+    /// The processes that still run in the home.
+    pub(super) fn live(&self) -> Vec<u32> {
+        match &self.slice {
+            Some(slice) => members(slice.dir()).into_iter().flatten().collect(),
+            None => pids(&tree::leftovers().0),
         }
     }
 
     fn retire_adopted(
         &self,
-        retired: Retire,
-        remaining_grace: Duration,
+        (retired, remaining_grace): (Retire, Duration),
         faults: &mut Vec<String>,
+        waiting: &mut Waiting,
     ) -> Retire {
         if tree::no_children() == Ok(true) {
             return retired;
         }
         // A scoped launcher can leave a helper briefly outside its scope. Give it the
         // remaining retirement grace before treating it as a live leftover.
-        let (remaining, fault) = retire::tree(remaining_grace, || {});
+        let (remaining, fault) =
+            retire::tree(remaining_grace, || {}, |live| waiting.look(|| pids(live)));
         faults.extend(fault);
         if remaining == Retire::Clean {
             retired
