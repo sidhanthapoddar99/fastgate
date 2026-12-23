@@ -103,9 +103,7 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         }
         (Unseen::Reach, _) if path.is_empty() => "a file changed in the reach of the pass".into(),
         (Unseen::Linked, _) => format!("{path}: behind a link the pass counts"),
-        (Unseen::Everywhere, _) => {
-            format!("{path}: every target counts it, and no boundary or rule names it")
-        }
+        (Unseen::Everywhere, _) => format!("{path}: every target counts it"),
         (Unseen::Compiled, _) if path.is_empty() => {
             "a file changed that the target's build reads".into()
         }

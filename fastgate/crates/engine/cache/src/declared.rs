@@ -4,7 +4,6 @@ mod boundary;
 mod excludes;
 mod explicit;
 mod handoff;
-mod links;
 mod listing;
 mod managers;
 mod owned;
@@ -70,7 +69,7 @@ pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::{Which, manager_reads};
-pub(crate) use owned::Owned;
+pub(crate) use owned::{Owned, deciding};
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
@@ -80,7 +79,7 @@ pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, makes, only_
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
 use fastgate_base::forbidden;
-use fastgate_workspace::select::{Compiled, Pattern};
+use fastgate_workspace::select::{Compiled, Led, Pattern};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -178,45 +177,11 @@ impl<'a> Request<'a> {
     }
 }
 
-/// The `targets` and each unit whose work they do, through every step of `covered-by`.
-pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
-    let covers = targets.iter().map(|target| compiled.leads().covers(target));
-    covers.flatten().flatten().map(String::as_str).collect()
-}
-
-/// The globs of the files that select `targets` by the config's `reads`: their own, those of each
-/// unit they cover, and what leads to them through another unit. `opens` is what a check tool
-/// opens, which already says what its unit reads.
-fn config_reads(
-    compiled: &Compiled,
-    targets: &BTreeSet<&str>,
-    opens: Option<&Opens>,
-) -> Vec<Pattern> {
-    let led = targets
-        .iter()
-        .filter_map(|target| compiled.leads().to(target));
-    let reads = led.flat_map(|led| {
-        let beside = led.beside.iter().filter(|_| opens.is_none());
-        led.reads.iter().chain(beside)
-    });
-    reads.cloned().collect()
-}
-
-/// What the `parts` targets that run `targets` read and none of their parts names. A listed file
-/// among them counts by [`Owned`], which knows whether a part holds it, so these say which
-/// ignored files count.
-fn suite_reads(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
-    let suites = compiled.leads().suites().iter();
-    let suites = suites.filter(|suite| owned::runs(suite, targets));
-    suites.flat_map(|suite| suite.reads.clone()).collect()
-}
-
-/// The globs of the files that `targets`, or a unit that they cover, write again during a run.
-fn config_rewrites(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
-    let led = targets
-        .iter()
-        .filter_map(|target| compiled.leads().to(target));
-    led.flat_map(|led| led.rewrites.iter().cloned()).collect()
+/// What the config says that `targets` read or write again, themselves or through another unit.
+fn config_named(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
+    let leads = compiled.leads();
+    let led = targets.iter().filter_map(|target| leads.to(target));
+    led.flat_map(Led::named).cloned().collect()
 }
 
 pub struct RunInputs {
@@ -420,7 +385,7 @@ fn additional_reads(
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let files = listing.files();
     let around = &request.around;
-    if around.reads.is_empty() || !(files.is_scoped() || around.own) {
+    if around.reads.is_empty() || !around.own {
         return Ok(BTreeSet::new());
     }
     let reads = crate::globs::GlobScope::new(around.reads)?;
@@ -434,27 +399,6 @@ fn additional_reads(
     });
     let beside = named.filter(|(name, _)| !alone(name));
     Ok(beside.map(|(name, _)| name.into()).collect())
-}
-
-/// The files that the target declares, and those its language derives, relative to the project.
-/// No key counts its inputs this way: only the tests of this older way still ask for it.
-#[cfg_attr(not(test), expect(dead_code, reason = "only tests still ask for it"))]
-fn declared(
-    request: &Request<'_>,
-    derived: &Derived<'_>,
-    listing: &Listing<'_>,
-    until: Instant,
-) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let root = listing.root();
-    let folders = inside(root, derived.folders)?;
-    let folders = links::linked_folders(root, folders, listing)?;
-    boundary::verify_derived_folders(root, &folders, listing)?;
-    let mut paths = explicit::paths(request, until, listing)?;
-    let listed = listing.inventory().iter().map(Path::new);
-    let derived = listed
-        .filter(|path| settings(path) || folders.iter().any(|folder| path.starts_with(folder)));
-    paths.extend(derived.map(PathBuf::from));
-    Ok(paths)
 }
 
 /// Each folder as a path relative to the checkout's resolved root; the root itself is empty.

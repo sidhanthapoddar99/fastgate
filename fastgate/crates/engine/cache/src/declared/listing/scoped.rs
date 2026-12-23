@@ -3,7 +3,7 @@
 
 use super::{Listing, Place};
 use crate::Unkeyable;
-use crate::declared::{Owned, config_reads, config_rewrites, settings};
+use crate::declared::{Owned, config_named, settings};
 use crate::files::Files;
 use crate::files::ignored::Observation;
 use crate::globs::GlobScope;
@@ -101,8 +101,7 @@ impl Scopes {
         let targets: BTreeSet<_> = targets.into_iter().collect();
         let prefix = Path::new(&place.repo.prefix);
         let owned = Owned::new((project, place.compiled), prefix, &targets)?;
-        let mut reads = config_reads(place.compiled, &targets, None);
-        reads.extend(config_rewrites(place.compiled, &targets));
+        let reads = config_named(place.compiled, &targets);
         Self::new((targets, whole), project, &reads, owned)
     }
 
@@ -171,7 +170,7 @@ impl Scopes {
         let rules = || self.owned.deciding(path, Tracking::Tracked);
         match folder {
             true => self.reaches(path),
-            false => self.needs(path, Tracking::Tracked) || self.owned.takes(path, &rules()),
+            false => self.needs(path, Tracking::Tracked) || self.owned.counts(path, &rules()),
         }
     }
 
@@ -197,18 +196,21 @@ impl Scopes {
                 .is_none_or(|name| self.targets.values().any(|scope| scope.forces_below(&name)))
     }
 
-    /// Explicit reads override output exclusions even for a file Git would add.
-    pub(crate) fn reads(&self, path: &Path) -> bool {
-        path.strip_prefix(&self.prefix)
-            .is_ok_and(|own| self.reads.includes(own))
+    /// Whether the targets name the listed file at `path` by a glob. Then it counts though a rule
+    /// says that nobody reads it, and though a tool makes it and Git would add it.
+    pub(crate) fn names(&self, path: &Path) -> bool {
+        let own = path.strip_prefix(&self.prefix);
+        own.is_ok_and(|own| self.reads.includes(own)) || self.owned.counts(path, &[])
     }
 
-    /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`,
+    /// Whether a target's key can count the listed file at `path`, which Git treats as `tracking`,
     /// whatever [`Self::owned`] says of it.
     pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
-        if everywhere(&self.prefix, path) {
-            return true;
-        }
+        everywhere(&self.prefix, path) || self.holds(path, tracking)
+    }
+
+    /// As [`Self::needs`], but for a file that counts for every target.
+    pub(crate) fn holds(&self, path: &Path, tracking: Tracking) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
         };

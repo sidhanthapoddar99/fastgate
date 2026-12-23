@@ -11,16 +11,16 @@ use std::{
     sync::Arc,
 };
 
-pub(in crate::declared) type Entries = Arc<BTreeMap<PathBuf, bool>>;
+pub(super) type Entries = Arc<BTreeMap<PathBuf, bool>>;
 
 #[derive(Clone)]
-pub(in crate::declared) struct GitIgnored<'a> {
+pub(super) struct GitIgnored<'a> {
     pub(super) entries: Entries,
     pub(super) rules: &'a FastIgnore,
 }
 
 impl<'a> GitIgnored<'a> {
-    pub(in crate::declared) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
+    pub(super) fn entries(repo: &Repo) -> Result<Entries, Unkeyable> {
         let mut entries: BTreeMap<_, _> = repo
             .ignored_candidates()
             .map_err(|_| refusal("Git could not enumerate ignored inputs"))?
@@ -72,7 +72,7 @@ impl<'a> GitIgnored<'a> {
     }
 }
 
-pub(in crate::declared) fn enabled_for(project: &ProjectFile, unit: &str) -> bool {
+pub(super) fn enabled_for(project: &ProjectFile, unit: &str) -> bool {
     project
         .target
         .get(unit)

@@ -5,7 +5,6 @@ mod evidence;
 pub mod files;
 mod globs;
 pub mod input;
-mod inventory;
 mod key;
 pub mod maintenance;
 pub mod ordinary;

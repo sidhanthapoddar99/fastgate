@@ -5,7 +5,7 @@
 use super::*;
 
 /// A project of its files, each with its path as its text, with Git's index over them.
-fn repo(config: &str, files: &[&str]) -> tempfile::TempDir {
+pub(super) fn repo(config: &str, files: &[&str]) -> tempfile::TempDir {
     let repo = crate::test_temp::tempdir();
     let root = repo.path();
     git(root, &["init", "-q"]);
@@ -20,7 +20,7 @@ fn repo(config: &str, files: &[&str]) -> tempfile::TempDir {
     repo
 }
 
-fn loaded(repo: &tempfile::TempDir) -> fastgate_workspace::config::Loaded {
+pub(super) fn loaded(repo: &tempfile::TempDir) -> fastgate_workspace::config::Loaded {
     load(&LoadOptions::files_only(Find::Upward(repo.path().into()))).unwrap()
 }
 
@@ -243,8 +243,7 @@ owner = 'u'
 }
 
 /// The targets that `unowned` finds for a change of the file at `changed`.
-#[cfg(unix)]
-fn selected(repo: &tempfile::TempDir, changed: &str) -> Vec<String> {
+pub(super) fn selected(repo: &tempfile::TempDir, changed: &str) -> Vec<String> {
     let project = loaded(repo);
     let git = fastgate_workspace::git::Repo::open(repo.path()).unwrap();
     let links = git.tracked_links().unwrap();

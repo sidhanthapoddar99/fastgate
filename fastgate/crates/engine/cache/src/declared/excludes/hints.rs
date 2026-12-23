@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     Unkeyable,
-    declared::{covered_units, explicit, refusal},
+    declared::{explicit, refusal},
     globs::GlobScope,
 };
 use fastgate_workspace::config::{FastIgnore, Loaded, keys::target::CacheInputs};
@@ -29,8 +29,8 @@ pub fn ignored_hints(
         .target
         .iter()
         .filter(|(_, target)| target.value.cache_inputs == CacheInputs::Declared)
-        .flat_map(|(name, _)| covered_units(&loaded.compiled, &BTreeSet::from([name.as_str()])))
-        .filter(|unit| enabled_for(&loaded.project, unit))
+        .map(|(name, _)| name.as_str())
+        .filter(|name| enabled_for(&loaded.project, name))
         .collect::<BTreeSet<_>>();
     if declared.is_empty() {
         return Ok(Vec::new());
@@ -45,11 +45,10 @@ pub fn ignored_hints(
     let mut workspace = Hints::new();
     let mut incomplete = false;
     let until = Instant::now() + LINK_DISCOVERY_BUDGET;
-    for unit in declared {
-        list(loaded, &ignored, unit, &mut shown)?;
-        let exclusions =
-            Exclusions::for_hints(&loaded.project, &root, &repo, until, ignored.clone());
-        match explicit::linked_roots(&loaded.compiled, unit, &root, until, exclusions) {
+    for target in declared {
+        list(loaded, &ignored, target, &mut shown)?;
+        let exclusions = Exclusions::new(&root, ignored.clone(), until);
+        match explicit::linked_roots(&loaded.compiled, target, &root, until, exclusions) {
             Ok(roots) => list_workspace(&ignored, &roots, &mut workspace),
             Err(_) => incomplete = true,
         }
@@ -98,13 +97,17 @@ fn list_workspace(ignored: &GitIgnored<'_>, roots: &BTreeSet<PathBuf>, shown: &m
 fn list(
     loaded: &Loaded,
     ignored: &GitIgnored<'_>,
-    unit: &str,
+    target: &str,
     shown: &mut Hints,
 ) -> Result<(), Unkeyable> {
-    let model = loaded.compiled.model();
-    let reads = GlobScope::new(&model.targets[unit].inputs().cloned().collect::<Vec<_>>())?;
-    let rules = explicit::owner_rules(model, unit)
-        .map(|(_, rule)| OwnerScope::new(rule))
+    let compiled = &loaded.compiled;
+    let Some(led) = compiled.leads().to(target) else {
+        return Ok(());
+    };
+    let reads = GlobScope::new(&led.named().cloned().collect::<Vec<_>>())?;
+    let rules = led.rules.iter();
+    let rules = rules
+        .map(|rule| OwnerScope::new(&compiled.model().rules[*rule]))
         .collect::<Result<Vec<_>, _>>()?;
     for (path, &directory) in ignored.entries.iter() {
         if !showable(ignored, path, directory) {

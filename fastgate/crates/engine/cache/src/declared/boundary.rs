@@ -1,4 +1,3 @@
-use super::listing::{Listing, Unusual};
 use super::refusal;
 use crate::Unkeyable;
 use std::{fs, io, path::Path};
@@ -42,7 +41,7 @@ pub(super) fn verify_repo_prefix(root: &Path, relative: &Path) -> Result<(), Unk
     Ok(())
 }
 
-pub(super) fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
+fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
     match dir.join(".git").symlink_metadata() {
         Ok(_) => Err(refusal(
             "an input glob crosses into a nested Git repository",
@@ -52,27 +51,4 @@ pub(super) fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
             "an input glob's Git boundary could not be verified",
         )),
     }
-}
-
-/// A derived folder's inputs come from this checkout's Git inventory, which lists a submodule or
-/// a nested repository as one entry and none of its files. So a folder that is, lies inside or
-/// holds a nested repository is refused, because an edit there would leave the key unchanged.
-pub(super) fn verify_derived_folders(
-    root: &Path,
-    folders: &[std::path::PathBuf],
-    listing: &Listing<'_>,
-) -> Result<(), Unkeyable> {
-    for folder in folders {
-        verify_repo_prefix(root, folder)?;
-        let unusual = listing.unusual(folder)?;
-        if unusual
-            .iter()
-            .any(|(_, entry)| matches!(entry, Unusual::Folder))
-        {
-            return Err(refusal(
-                "a derived input folder holds a nested Git repository",
-            ));
-        }
-    }
-    Ok(())
 }

@@ -133,8 +133,14 @@ pub(super) fn scan(
     let refused = std::mem::take(&mut list.refused);
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
     let untracked = Arc::clone(&list.trees[0].untracked);
-    let owners = match &scopes {
-        Some(scopes) => Owners::of(scopes.owned(), (&paths, &untracked), earlier, until)?,
+    let owned = scopes.as_ref().map(|scopes| scopes.owned());
+    let owners = match owned.filter(|owned| !owned.nothing()) {
+        Some(owned) => Some(Owners::of(
+            (owned.compiled(), owned.prefix()),
+            (&paths, &untracked),
+            earlier,
+            until,
+        )?),
         None => None,
     };
     let given = scopes.as_ref().zip(owners.as_ref());

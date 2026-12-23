@@ -48,7 +48,7 @@ impl GlobScope {
 
     /// Whether a pattern names `path` or a folder above it.
     pub(crate) fn includes(&self, path: &Path) -> bool {
-        path.ancestors().any(|ancestor| self.matches(ancestor))
+        !self.is_empty() && path.ancestors().any(|ancestor| self.matches(ancestor))
     }
 
     pub(crate) fn matches(&self, path: &Path) -> bool {

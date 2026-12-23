@@ -32,7 +32,8 @@ fn consumers(checkout: &Checkout, shared: bool) -> (Vec<Parts>, Vec<(OnDisk, Pat
     let outputs = [project.root.join("gen/out")];
     let request = |private: bool| {
         let mut request = request_for_project(&project, &project.root, &[]);
-        request.over = Over::Whole(Sees::Everything);
+        request.around.own = false;
+        request.over = Sees::Everything;
         if private {
             request.around.reads = &reads;
             request.around.outputs = &outputs;
@@ -53,7 +54,7 @@ fn consumers(checkout: &Checkout, shared: bool) -> (Vec<Parts>, Vec<(OnDisk, Pat
             }
         };
         let inputs = collect_shared_verdict(request, &Derived::default(), listing, deadline());
-        parts.push(inputs.unwrap().whole().unwrap().parts());
+        parts.push(inputs.unwrap().whole().parts());
     }
     (parts, taken_on_disk())
 }
@@ -96,12 +97,13 @@ fn a_first_look_shares_what_the_look_before_it_read_and_the_confirming_one_does_
     let root = checkout.dir.path().join("app");
     let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.around.own = false;
+    request.over = Sees::Everything;
     let place = Arc::new(place(&request));
     let first = || Listing::look(Arc::clone(&place), deadline(), true).unwrap();
     let key = |listing: &Listing<'_>| {
         let inputs = collect_shared_verdict(&request, &Derived::default(), listing, deadline());
-        inputs.unwrap().whole().unwrap().parts()
+        inputs.unwrap().whole().parts()
     };
     let manifest = "app/node_modules/left/package.json";
     let counts = |read: &[(OnDisk, PathBuf)]| {

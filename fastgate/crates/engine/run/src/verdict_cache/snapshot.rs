@@ -501,7 +501,7 @@ impl Reader<'_> {
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
             let place = python::Place {
-                inventory: Some(inputs.whole()),
+                inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
                 asked,

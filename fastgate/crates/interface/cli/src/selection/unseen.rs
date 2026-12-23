@@ -231,7 +231,8 @@ impl<'a> Kept<'a> {
     }
 
     /// The first line that keeps an ignored file where `target` may read it: below a folder its
-    /// boundaries reach or its reads can match. `Some(None)` names no line: Git's listing failed.
+    /// boundaries reach, or where a glob that leads to it can match. `Some(None)` names no line:
+    /// Git's listing failed.
     fn line(&self, target: &str) -> Option<Option<Pattern>> {
         let Some(lines) = &self.lines else {
             return Some(None);
@@ -240,13 +241,18 @@ impl<'a> Kept<'a> {
             return None;
         }
         let scope = scope(self.loaded, target);
-        let reads = &self.loaded.config.model.targets[target].reads;
+        let (model, leads) = (self.loaded.compiled.model(), self.loaded.compiled.leads());
+        let led = leads.to(target);
+        let rules = led.iter().flat_map(|led| &led.rules);
+        let rules = rules.flat_map(|rule| &model.rules[*rule].paths);
+        let globs = led.iter().flat_map(|led| led.named()).chain(rules);
+        let globs: Vec<_> = globs.cloned().collect();
         let holds = |base: &Path| {
             let Some(base) = fastgate_base::path::slashes(base).filter(|b| !b.is_empty()) else {
                 return true;
             };
             scope.as_ref().is_none_or(|scope| scope.reaches(&base))
-                || fastgate_cache::declared::may_read_ignored(reads, &[format!("{base}/")])
+                || fastgate_cache::declared::may_read_ignored(&globs, &[format!("{base}/")])
         };
         let line = lines.iter().find(|line| holds(line.base))?;
         let at = fastgate_diag::Location::file(line.file).at(line.line, 1);
@@ -294,10 +300,12 @@ fn in_reach<'a>(
         .map(|path| (path.as_str(), Unseen::Reach))
 }
 
-/// The globs that can spell a path into ignored files for `target`: its reads, and the `include`
-/// entries of its boundaries, which a pass counts wherever Git ignores the path.
+/// The globs that can spell a path into ignored files for `target`: what it reads or writes again
+/// itself, because the selection finds the rest by another target, and the `include` entries of its
+/// boundaries, which a pass counts wherever Git ignores the path.
 fn spelled_inputs(loaded: &Loaded, target: &str) -> Vec<Pattern> {
-    let mut globs = loaded.config.model.targets[target].reads.clone();
+    let own = loaded.config.model.targets[target].inputs();
+    let mut globs: Vec<_> = own.cloned().collect();
     if let Some(scope) = scope(loaded, target) {
         let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
         let includes = scope.include_globs();

@@ -2,8 +2,7 @@
 //! to them: a file behind a link that Git tracks, and a file that every key holds. A change of one
 //! moves their keys, so it selects them too.
 
-use super::explicit::with_folders;
-use super::{Owned, Scopes, config_reads, config_rewrites};
+use super::{Owned, Scopes, config_named, deciding, whole::unread};
 use crate::Unkeyable;
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::config::{Loaded, PROJECT_FILE};
@@ -30,10 +29,19 @@ pub fn unowned<'a>(
     untracked: impl Fn(&str) -> bool,
 ) -> BTreeMap<String, (&'a str, Unseen)> {
     let prefix = Path::new(&repo.prefix);
-    let tracking = |path: &str| Tracking::of(untracked(path));
-    let everywhere = changed.iter().find(|path| {
-        let path = Path::new(path);
-        super::listing::everywhere(prefix, path) && nobodys(loaded, prefix, path, &tracking)
+    let exclude = loaded.project.fastignore.prefixed(prefix);
+    let config = (&loaded.compiled, &exclude);
+    // The config answers for itself.
+    let itself = prefix.join(PROJECT_FILE);
+    let rules = |name: &str| {
+        let tracking = Tracking::of(untracked(name));
+        deciding((&loaded.compiled, prefix), Path::new(name), tracking)
+    };
+    let everywhere = changed.iter().find(|name| {
+        let path = Path::new(name);
+        super::listing::everywhere(prefix, path)
+            && path != itself
+            && !unread(config, path, &rules(name))
     });
     let leading = leading(&repo.top, links, changed);
     let mut found = BTreeMap::new();
@@ -62,36 +70,10 @@ pub fn unowned<'a>(
     found
 }
 
-/// Whether no boundary or rule says whose `path` is, and no rule that nobody reads it. The config
-/// answers for a file that it names, and for itself.
-fn nobodys(
-    loaded: &Loaded,
-    prefix: &Path,
-    path: &Path,
-    tracking: &impl Fn(&str) -> Tracking,
-) -> bool {
-    let Some(own) = path.strip_prefix(prefix).ok() else {
-        return true;
-    };
-    let Some(name) = fastgate_base::path::slashes(own) else {
-        return true;
-    };
-    name != PROJECT_FILE
-        && !loaded.project.fastignore.skips(own, false)
-        && fastgate_workspace::select::deciding_rules(
-            &loaded.compiled,
-            &name,
-            tracking(&path.to_string_lossy()),
-        )
-        .is_empty()
-}
-
 fn scopes(loaded: &Loaded, prefix: &Path, target: &str) -> Result<Scopes, Unkeyable> {
     let targets = BTreeSet::from([target]);
     let owned = Owned::new((&loaded.project, &loaded.compiled), prefix, &targets)?;
-    let mut reads = config_reads(&loaded.compiled, &targets, None);
-    reads.extend(config_rewrites(&loaded.compiled, &targets));
-    let reads = with_folders(&loaded.root, &reads);
+    let reads = config_named(&loaded.compiled, &targets);
     Scopes::new((targets, false), &loaded.project, &reads, owned)
 }
 

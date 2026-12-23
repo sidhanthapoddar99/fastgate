@@ -32,7 +32,7 @@ fn omitted_bin_link_counts_both_its_text_and_the_installed_program() {
     let store = root.join("front/node_modules");
     let link = store.join(".bin/oxlint");
     symlink("../oxlint/bin/tool", &link).unwrap();
-    let key = || scoped(root).unwrap().whole().unwrap().parts();
+    let key = || scoped(root).unwrap().whole().parts();
     let before = key();
     assert_eq!(key(), before);
     fs::write(store.join("oxlint/bin/tool"), "two").unwrap();
@@ -67,17 +67,16 @@ fn omitted_loose_link_may_reach_a_dependency_in_scope() {
     let repo = installed();
     let root = repo.path();
     symlink("../base/util.rs", root.join("front/alias")).unwrap();
-    let key = || scoped(root).unwrap().whole().unwrap().parts();
+    let key = || scoped(root).unwrap().whole().parts();
     let first = scoped(root).unwrap();
     assert!(
         first
             .whole()
-            .unwrap()
             .ignored()
             .counted()
             .contains_key("front/alias")
     );
-    let before = first.whole().unwrap().parts();
+    let before = first.whole().parts();
     fs::write(root.join("base/util.rs"), "changed").unwrap();
     assert_ne!(key(), before);
 }
@@ -105,7 +104,7 @@ fn an_unlisted_hop_between_identical_launchers_changes_the_key_and_revision() {
             fs::remove_file(&hop).unwrap();
             symlink(to, &hop).unwrap();
         };
-        let key = |inputs: &RunInputs| inputs.whole().unwrap().parts();
+        let key = |inputs: &RunInputs| inputs.whole().parts();
         let before = scoped(root).unwrap();
         let unchanged = scoped(root).unwrap();
         assert_eq!(key(&before), key(&unchanged));

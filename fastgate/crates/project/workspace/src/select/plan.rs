@@ -141,7 +141,7 @@ pub enum Unseen {
     Moved,
     /// The changed path lies behind a link that the pass counts.
     Linked,
-    /// The pass of every target counts the changed path, and the config names nobody for it.
+    /// The pass of every target counts the changed path.
     Everywhere,
     /// The pass counts every listed file in the target's reach, and the changed path is there.
     Reach,

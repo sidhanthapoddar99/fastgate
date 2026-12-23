@@ -7,7 +7,7 @@ use super::*;
 fn reaching(root: &Path) -> Result<[(&'static str, [u8; 32]); 3], Unkeyable> {
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request)?;
     let wide = at.reaching_all(request.project, "t", deadline())?;
@@ -21,9 +21,9 @@ fn reaching(root: &Path) -> Result<[(&'static str, [u8; 32]); 3], Unkeyable> {
     );
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &wide, deadline())?;
     inputs.scope_to_boundary(&request, "t", &wide.outputs(&request)?)?;
-    let whole = inputs.whole().unwrap();
+    let whole = inputs.whole();
     assert!(whole.unlisted(whole.ignored()).reach);
-    Ok(inputs.whole().unwrap().parts())
+    Ok(inputs.whole().parts())
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn a_look_that_was_not_extended_keeps_no_key() {
     let repo = fixture();
     let project = project(repo.path());
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request).unwrap();
     let mut inputs =
@@ -68,7 +68,7 @@ fn the_extended_look_asks_git_nothing_and_names_what_moved() {
     let root = repo.path();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request).unwrap();
     let asked = crate::files::tests::asked();
@@ -134,7 +134,7 @@ fn the_views_of_one_moment_share_one_ignored_inventory() {
     fs::write(root.join("front/old.log"), "old").unwrap();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     request.around.reach_all = true;
     let at = boundary_look(&request).unwrap();
     let wide = at.reaching_all(request.project, "t", deadline()).unwrap();
