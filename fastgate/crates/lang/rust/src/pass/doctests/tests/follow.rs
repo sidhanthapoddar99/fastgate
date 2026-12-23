@@ -162,7 +162,8 @@ fn a_linked_folder_and_the_folder_it_leads_to_are_walked_once() {
     link(&root, "crates/a/src/linked", "inner");
     let mut scanner = crate::pass::doctests::Scanner::new(&root);
     let src = root.join("crates/a/src");
-    scanner.library(&root.join("crates/a"), &src);
+    let sources = scanner.library(&src);
+    scanner.read(vec![(&root.join("crates/a"), sources)]);
     let folders = ["", "inner", "inner/deep"].map(|folder| src.join(folder));
     let folders = BTreeSet::from(folders.map(|it| it.components().collect()));
     assert_eq!(scanner.folders, folders);

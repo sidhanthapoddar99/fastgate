@@ -142,9 +142,16 @@ function nearFirstFiles(vitest, root) {
       const sorted = await super.sort(files);
       let part = 0;
       const together = (spec, at) => (at && !sameRun(spec, sorted[at - 1]) ? ++part : part);
-      return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together);
+      return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together, (spec) => lastTime(vitest, spec));
     }
   };
+}
+
+// How long a file took last time, as Vitest's own order reads it. Vitest 3 and 4 know it by a key.
+function lastTime({ cache, config }, spec) {
+  if (cache.getTestSpecificationResult) return cache.getTestSpecificationResult(spec)?.duration;
+  const file = relative(config.root, spec.moduleId).replaceAll(sep, "/");
+  return cache.getFileTestResults?.(`${spec.project.name}:${file}`)?.duration;
 }
 
 function sameRun(a, b) {

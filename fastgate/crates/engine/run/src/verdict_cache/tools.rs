@@ -19,6 +19,7 @@ use fastgate_cache::declared::Listing;
 use fastgate_cache::files::{Files, ignored::Entries};
 use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
@@ -367,7 +368,7 @@ impl Answers {
                 query,
                 (effective, env),
                 (files, settled_by),
-                || None,
+                (|| None, &|_, _| false),
                 |_, _| Some(SettledAnswer::default()),
             )
         };
@@ -394,12 +395,18 @@ impl Answers {
             }
         }
         let ignored = || listing.ignored_entries(Instant::now() + LIMIT).ok();
+        // Where it cannot be worked out, everything counts, and the tool is asked again.
+        let rules = OnceCell::new();
+        let left_out = |path: &str, folder| {
+            let rules = rules.get_or_init(|| listing.left_out().ok());
+            rules.as_ref().is_some_and(|rules| rules.has(path, folder))
+        };
         let kept = || {
             self.kept(
                 query,
                 (effective, env),
                 (listing.files(), settled_by),
-                ignored,
+                (ignored, &left_out),
                 answer_rests_on,
             )
         };
@@ -412,7 +419,7 @@ impl Answers {
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         (files, settled_by): (&Arc<Files>, &[Settles]),
-        ignored: impl FnOnce() -> Option<Arc<Entries>>,
+        (ignored, left_out): (impl FnOnce() -> Option<Arc<Entries>>, &kept::LeftOut<'_>),
         answer_rests_on: impl FnOnce(&str, &[(&ToolQuery, &str)]) -> Option<SettledAnswer>,
     ) -> Option<String> {
         // A question that settles itself would wait for its own answer.
@@ -446,7 +453,7 @@ impl Answers {
             .map(|(q, answer)| (*q, answer.as_str()))
             .collect();
         let rests = answer_rests_on(answer, &settlers)?;
-        if !kept::holds_answer(files, earlier.ignored(), ignored, &rests) {
+        if !kept::holds_answer(files, earlier.ignored(), ignored, (&rests, left_out)) {
             return None;
         }
         Some(answer.to_owned())
