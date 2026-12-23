@@ -251,7 +251,7 @@ Every run and every gate compares the exact versions in your lockfiles with the 
 
 ## One screen for the person watching over them
 
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Activity, Improve, Vulnerabilities and the settings) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It changes nothing by itself: you can edit settings and remove old projects there, and it asks before it does. Its pages (Now, Runs, Errors, Speed, Disk, Activity, Improve, Vulnerabilities and the settings) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
 
 **Now** shows every run on the machine, how far it is, and why one waits:
 
