@@ -1,12 +1,12 @@
-//! The Activity tab: when testing happens. A calendar of the days in view, a week to a column,
+//! The Calendar tab: when testing happens. A calendar of the days in view, a week to a column,
 //! and the last seven days by weekday and hour. One row per weekday, which both grids mark.
 
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::look::{Days, Measure};
-use crate::pages::analytics::data::Data;
-use crate::pages::analytics::say::{self, amount};
-use crate::pages::analytics::sums::Sums;
+use crate::pages::activity::data::Data;
+use crate::pages::activity::say::{self, amount};
+use crate::pages::activity::sums::Sums;
 use crate::pages::{Column, Detail, Item, Room, RowKey, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::label;
@@ -32,11 +32,11 @@ const NAME: u16 = 13;
 /// The cells between the calendar and the hours.
 const BETWEEN: usize = 4;
 
-pub(in crate::pages::analytics) fn rows() -> u16 {
+pub(in crate::pages::activity) fn rows() -> u16 {
     2 + 1 + 7
 }
 
-pub(in crate::pages::analytics) fn items() -> Vec<Item> {
+pub(in crate::pages::activity) fn items() -> Vec<Item> {
     (0..WEEKDAYS.len())
         .map(|at| Item {
             key: RowKey(format!("weekday:{at}")),
@@ -72,7 +72,7 @@ fn scale(t: &Theme, style: Style) -> Vec<Span<'static>> {
     }
 }
 
-pub(in crate::pages::analytics) fn graph(
+pub(in crate::pages::activity) fn graph(
     cx: &Cx<'_>,
     data: &Data,
     room: Room,
@@ -190,7 +190,7 @@ fn head(t: &Theme, weeks: usize, with_calendar: bool, cell: usize) -> Line<'stat
     Line::from(t.span(Role::Dim, text))
 }
 
-pub(in crate::pages::analytics) fn sections(_cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::activity) fn sections(_cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(
         Some("Each weekday".into()),
         true,
@@ -228,7 +228,7 @@ fn busiest(data: &Data, day: usize, measure: Measure) -> Option<(u8, u64)> {
     (best.1 > 0).then_some(best)
 }
 
-pub(in crate::pages::analytics) fn cells(
+pub(in crate::pages::activity) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     day: usize,
@@ -249,7 +249,7 @@ pub(in crate::pages::analytics) fn cells(
     ]
 }
 
-pub(in crate::pages::analytics) fn detail(
+pub(in crate::pages::activity) fn detail(
     cx: &Cx<'_>,
     data: &Data,
     day: usize,

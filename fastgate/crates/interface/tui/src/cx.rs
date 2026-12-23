@@ -235,7 +235,7 @@ impl<'a> Cx<'a> {
         part(&self.doc.share)
     }
 
-    /// The sums behind Analytics, read only while it shows.
+    /// The sums behind Activity, read only while it shows.
     pub(crate) fn activity(&self) -> Result<&'a fastgate_status::Activity, Gap> {
         part(&self.doc.activity)
     }

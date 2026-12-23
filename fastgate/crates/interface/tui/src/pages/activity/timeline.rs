@@ -48,7 +48,7 @@ pub(super) fn chart_cells(cx: &Cx<'_>) -> u16 {
         Tab::Summary => cx.list,
         Tab::Agents => cx.wide.saturating_sub(agents::NAMES),
         Tab::Machine => cx.wide.saturating_sub(machine::NAMES),
-        Tab::Runs | Tab::Activity => cx.wide,
+        Tab::Runs | Tab::Calendar => cx.wide,
     };
     width.saturating_sub(GUTTER)
 }

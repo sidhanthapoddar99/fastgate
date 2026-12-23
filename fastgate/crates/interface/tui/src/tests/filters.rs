@@ -294,7 +294,7 @@ fn one_empty_row_stands_under_the_title_on_every_page() {
 }
 
 #[test]
-fn the_tabs_of_analytics_start_where_the_days_do() {
+fn the_tabs_of_activity_start_where_the_days_do() {
     use crate::shell::layout::Frame;
     let frame = Frame::of((120, 40));
     let mut s = Stage::new(story());
@@ -430,7 +430,7 @@ fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
 }
 
 #[test]
-fn analytics_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_after_n() {
+fn activity_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_after_n() {
     let mut doc = story();
     if let Part::Read(a) = &mut doc.activity {
         for s in a

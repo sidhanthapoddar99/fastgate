@@ -1,7 +1,7 @@
 //! The filter line under the title, the same on every page: the days the page counts, the
 //! project it shows and whether it shows narrowed runs, each choice a chip that a click or its
-//! key picks. On Analytics the title's
-//! tabs are chips too. Drawing and the mouse both ask [`chips`], so they never disagree.
+//! key picks. On Activity the title's tabs are chips too. Drawing and the mouse both ask
+//! [`chips`], so they never disagree.
 
 use crate::app::App;
 use crate::fmt::cells as fmt_cells;
@@ -35,7 +35,7 @@ struct Piece {
 /// The days each page can count, in the order `t` goes through them. Empty: the page has none.
 pub(crate) fn days_of(page: Page) -> &'static [Days] {
     match page {
-        Page::Analytics => &[Days::Today, Days::Week, Days::Month, Days::Kept],
+        Page::Activity => &[Days::Today, Days::Week, Days::Month, Days::Kept],
         page if page.has_range() => &[Days::Today, Days::Week, Days::Month],
         _ => &[],
     }
@@ -44,12 +44,12 @@ pub(crate) fn days_of(page: Page) -> &'static [Days] {
 /// The days the page counts now.
 pub(crate) fn days_now(app: &App) -> Days {
     match app.page {
-        Page::Analytics => app.scope.look.days,
+        Page::Activity => app.scope.look.days,
         _ => Days::of(app.scope.range),
     }
 }
 
-/// How a chip looks: a tab of Analytics, or a choice of the filter line.
+/// How a chip looks: a tab of Activity, or a choice of the filter line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
     Tab,
@@ -116,7 +116,7 @@ fn words(t: &Theme, role: Role, text: &str) -> Piece {
 
 /// Whether the page has a filter line. A page without one starts in its row.
 pub(crate) fn has_line(page: Page) -> bool {
-    !page.is_setup() && !matches!(page, Page::RemoteCi | Page::SlopGuard)
+    !page.is_setup() && !page.is_soon()
 }
 
 /// Whether the page counts runs, so hiding the narrowed ones changes it.
@@ -144,7 +144,7 @@ pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
              time counts full runs only either way."
         }
         Page::Disk => "n hides what the runs given --filter or --case wrote from the day sums.",
-        Page::Analytics => {
+        Page::Activity => {
             "n hides the runs given --filter or --case from every chart and sum. Shown, each \
              starter's numbers count every run, else full runs only."
         }
@@ -232,7 +232,7 @@ fn narrowed(app: &App) -> Piece {
     }
 }
 
-/// The tabs of Analytics as chips, for the title line. They stand as far in as the key letter
+/// The tabs of Activity as chips, for the title line. They stand as far in as the key letter
 /// sets the days in, so the first tab starts over the first day.
 pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
     let t = &app.theme;
@@ -286,9 +286,9 @@ pub(crate) fn chip_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
     found(chips(app, row), at)
 }
 
-/// Each tab of Analytics' title in `row` with the cells it takes. None on another page.
+/// Each tab of Activity's title in `row` with the cells it takes. None on another page.
 pub(crate) fn tab_chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
-    if app.page != Page::Analytics {
+    if app.page != Page::Activity {
         return Vec::new();
     }
     let pieces = tab_pieces(app)
@@ -301,7 +301,7 @@ pub(crate) fn tab_chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
         .collect()
 }
 
-/// The tab of Analytics' title at `at`.
+/// The tab of Activity's title at `at`.
 pub(crate) fn tab_at(app: &App, row: Rect, at: Position) -> Option<Chip> {
     found(tab_chips(app, row), at)
 }

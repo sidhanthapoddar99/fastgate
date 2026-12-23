@@ -58,10 +58,10 @@ impl App {
     pub(super) fn leave_word(&self) -> String {
         let (scope, look) = (&self.scope, self.scope.look);
         let mut said = vec![
-            ("page", self.page.title().to_owned()),
+            ("page", self.page.handed_name().to_owned()),
             ("days", range(scope.range).to_owned()),
             ("graph-days", look.days.short().to_owned()),
-            ("tab", look.tab.name().to_owned()),
+            ("tab", look.tab.handed_name().to_owned()),
             ("measure", look.measure.name().to_owned()),
             ("colour", look.colour.name().to_owned()),
             ("find", self.state().find.clone()),
@@ -108,7 +108,7 @@ impl App {
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
         let look = &mut scope.look;
         look.days = known(&DAYS, Days::short, said("graph-days")).unwrap_or(look.days);
-        look.tab = known(&Tab::ALL, Tab::name, said("tab")).unwrap_or(look.tab);
+        look.tab = known(&Tab::ALL, Tab::handed_name, said("tab")).unwrap_or(look.tab);
         look.measure = known(&MEASURES, Measure::name, said("measure")).unwrap_or(look.measure);
         look.colour = known(&COLOURS, Colour::name, said("colour")).unwrap_or(look.colour);
         let mut back = Back {
@@ -116,7 +116,7 @@ impl App {
             ..Back::default()
         };
         // The rows, the text and the run are of the page.
-        if let Some(page) = known(&Page::ALL, Page::title, said("page")) {
+        if let Some(page) = known(&Page::ALL, Page::handed_name, said("page")) {
             self.page = page;
             self.state_mut().find = owned("find").unwrap_or_default();
             if said("in") == Some("page") {

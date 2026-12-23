@@ -1,4 +1,4 @@
-//! How a person looks at Analytics: its tab, the days, what the graphs count and what colours
+//! How a person looks at Activity: its tab, the days, what the graphs count and what colours
 //! their bars. It stays when they leave the page, so coming back shows the same.
 
 /// The tabs of the page, in the order `v` turns them.
@@ -8,7 +8,8 @@ pub(crate) enum Tab {
     Runs,
     Machine,
     Agents,
-    Activity,
+    /// The days in view by week and weekday, and the last seven by hour.
+    Calendar,
 }
 
 impl Tab {
@@ -17,7 +18,7 @@ impl Tab {
         Tab::Runs,
         Tab::Machine,
         Tab::Agents,
-        Tab::Activity,
+        Tab::Calendar,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -26,7 +27,18 @@ impl Tab {
             Self::Runs => "Runs",
             Self::Machine => "Machine",
             Self::Agents => "Agents",
-            Self::Activity => "Activity",
+            Self::Calendar => "Calendar",
+        }
+    }
+
+    /// Its name in the text that one fastgate hands to the next, as [`Page::handed_name`]: the
+    /// calendar was called Activity before the page was.
+    ///
+    /// [`Page::handed_name`]: crate::pages::Page::handed_name
+    pub(crate) fn handed_name(self) -> &'static str {
+        match self {
+            Self::Calendar => "Activity",
+            _ => self.name(),
         }
     }
 
@@ -37,7 +49,7 @@ impl Tab {
             Self::Runs => "How many runs each day, and who started them?",
             Self::Machine => "How much of the machine did testing take?",
             Self::Agents => "How does each agent test?",
-            Self::Activity => "When does testing happen?",
+            Self::Calendar => "When does testing happen?",
         }
     }
 

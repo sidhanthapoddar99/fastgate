@@ -11,13 +11,13 @@ use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
-/// Every page with a list beside or under its detail, and each tab of Analytics, as the keys that
+/// Every page with a list beside or under its detail, and each tab of Activity, as the keys that
 /// open it.
 fn every_page() -> Vec<String> {
     let mut keys = Vec::new();
     for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
         let Some(digit) = page.key() else { continue };
-        if page == Page::Analytics {
+        if page == Page::Activity {
             for n in 0..Tab::ALL.len() {
                 keys.push(format!("{digit}{}", " tab".repeat(n)));
             }

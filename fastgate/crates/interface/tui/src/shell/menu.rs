@@ -1,7 +1,9 @@
-//! The side menu: the pages in groups with their keys, the settings under a heading, a count beside a page where something needs a look, and the machine at its foot.
+//! The side menu: the pages in groups with their keys, most under a heading, a count beside a page
+//! where something needs a look, and the machine at its foot.
 
 mod here;
 mod machine;
+mod room;
 #[cfg(test)]
 mod tests;
 use crate::app::App;
@@ -15,6 +17,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
+use room::{Foot, room};
 
 /// An entry of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,8 +26,8 @@ pub(crate) enum Entry {
     Help,
 }
 
-/// What goes on now; the numbers over time and what to do about them; what comes next; the
-/// settings, under a heading; and the help.
+/// What goes on now; the machine and who uses it; what the records and the code say; the
+/// settings; and the help. A heading names a group whose pages belong together.
 const GROUPS: [(Option<&str>, &[Entry]); 5] = [
     (
         None,
@@ -35,18 +38,23 @@ const GROUPS: [(Option<&str>, &[Entry]); 5] = [
         ],
     ),
     (
-        None,
+        Some("Resources"),
         &[
             Entry::Page(Page::Speed),
             Entry::Page(Page::Disk),
-            Entry::Page(Page::Analytics),
-            Entry::Page(Page::Improve),
-            Entry::Page(Page::Vulnerabilities),
+            Entry::Page(Page::Activity),
+            Entry::Page(Page::RemoteCi),
         ],
     ),
     (
-        None,
-        &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
+        Some("Analytics"),
+        &[
+            Entry::Page(Page::Analytics),
+            Entry::Page(Page::Improve),
+            Entry::Page(Page::Vulnerabilities),
+            Entry::Page(Page::SlopGuard),
+            Entry::Page(Page::CodeQuality),
+        ],
     ),
     (
         Some("Settings"),
@@ -95,39 +103,14 @@ enum Spot {
     Heading(&'static str),
 }
 
-/// Which groups have a blank line above them, and whether the headings fit. A short menu drops
-/// gaps first, those around a group with a heading last, because the gap under it is what ends
-/// it, then the headings, so every entry and the machine still fit.
-fn room(inner: Rect) -> ([bool; GROUPS.len()], bool) {
-    let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
-    let entries = count(GROUPS.iter().map(|(_, g)| g.len()).sum());
-    let heads = count(GROUPS.iter().filter(|(h, _)| h.is_some()).count());
-    // Under the entries: a blank line, the machine at its full height, and the folder's lines.
-    let foot = 1 + machine::TALL + here::ROWS;
-    let spare = inner.height.saturating_sub(entries + foot);
-    let headed = spare >= heads;
-    let mut left = usize::from(spare.saturating_sub(if headed { heads } else { 0 }));
-    let mut gaps = [false; GROUPS.len()];
-    let by_head = |n: &usize| GROUPS[*n].0.is_some() || GROUPS[*n - 1].0.is_some();
-    let (first, then): (Vec<usize>, Vec<usize>) = (1..GROUPS.len()).partition(by_head);
-    for n in first.into_iter().chain(then) {
-        if left == 0 {
-            break;
-        }
-        gaps[n] = true;
-        left -= 1;
-    }
-    (gaps, headed)
-}
-
 /// Each line with what stands on it, those that fit inside the menu's edges.
 fn spots(inner: Rect) -> Vec<(Spot, u16)> {
-    let (gaps, heads) = room(inner);
+    let room = room(inner);
     let mut y = inner.y;
     let mut spots = Vec::new();
     for (n, (head, group)) in GROUPS.iter().enumerate() {
-        y += u16::from(gaps[n]);
-        let head = head.filter(|_| heads).map(Spot::Heading);
+        y += u16::from(room.gaps[n]);
+        let head = head.filter(|_| room.headed).map(Spot::Heading);
         let lines = head
             .into_iter()
             .chain(group.iter().map(|e| Spot::Entry(*e)));
@@ -196,22 +179,21 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
     }
 }
 
-/// The machine at the foot of the menu in `area`, where there is room under the entries.
+/// The foot of the menu in `area`, which has the room that [`room`] kept for it. A menu of keys
+/// alone has none, because it is too narrow.
 fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>)> {
     let inner = panel::inner(area);
-    let y = spots(inner).last().map_or(inner.y, |(_, y)| y + 1);
-    let cx = app.cx().filter(|_| named && y < inner.bottom())?;
-    let left = inner.bottom().saturating_sub(y + 1);
-    let mut lines = machine::lines(&cx, inner.width, left.saturating_sub(here::ROWS));
+    let cx = app.cx().filter(|_| named)?;
+    let mut lines = match room(inner).foot {
+        Foot::Tall => machine::lines(&cx, inner.width, true),
+        Foot::Short => machine::lines(&cx, inner.width, false),
+        Foot::Here => Vec::new(),
+        Foot::Nothing => return None,
+    };
     lines.extend(here::lines(app, &cx, inner.width));
     let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-    let foot = Rect::new(
-        inner.x,
-        inner.bottom().checked_sub(height)?,
-        inner.width,
-        height,
-    );
-    (height <= left).then_some((foot, lines))
+    let top = inner.bottom().checked_sub(height)?;
+    Some((Rect::new(inner.x, top, inner.width, height), lines))
 }
 
 /// The foot's line under `at`.

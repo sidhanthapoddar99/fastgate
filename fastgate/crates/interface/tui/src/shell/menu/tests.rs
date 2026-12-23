@@ -1,14 +1,15 @@
-//! The menu's lines: its groups, the heading over the settings, and what a short
-//! terminal gives up first.
+//! The menu's lines: its groups with their headings, and what a short terminal gives up first.
 
-use super::{Entry, Spot, entry_at, places, spots};
+use super::room::{Foot, room};
+use super::{Entry, GROUPS, Spot, entry_at, here, machine, places, spots};
 use crate::pages::Page;
-use crate::shell::layout::Frame;
-use crate::testing::{Stage, story};
+use crate::shell::layout::{Frame, LEAST};
+use crate::testing::{Stage, blank, fresh, story};
 use crate::widgets::panel;
+use ratatui::layout::Rect;
 
 /// The menu's inside at this size.
-fn inner(width: u16, height: u16) -> ratatui::layout::Rect {
+fn inner(width: u16, height: u16) -> Rect {
     panel::inner(Frame::of((width, height)).menu)
 }
 
@@ -23,73 +24,139 @@ fn heads(width: u16, height: u16) -> Vec<(&'static str, u16)> {
         .collect()
 }
 
+/// Every entry of the groups, top to bottom.
+fn entries() -> Vec<Entry> {
+    let groups = GROUPS.iter().flat_map(|(_, group)| group.iter());
+    groups.copied().collect()
+}
+
 #[test]
-fn a_tall_menu_puts_the_settings_under_a_heading_and_the_help_after_a_gap() {
+fn each_heading_stands_right_over_its_pages_and_a_gap_ends_the_last_group() {
     let lines = spots(inner(120, 40));
     let at = |spot: Spot| lines.iter().find(|(s, _)| *s == spot).map(|(_, y)| *y);
-    let settings = at(Spot::Heading("Settings")).expect("the settings' heading");
+    for (head, first) in [
+        ("Resources", Page::Speed),
+        ("Analytics", Page::Analytics),
+        ("Settings", Page::InForce),
+    ] {
+        let head = at(Spot::Heading(head)).expect("the heading");
+        assert_eq!(at(Spot::Entry(Entry::Page(first))), Some(head + 1));
+    }
     let help = at(Spot::Entry(Entry::Help)).expect("the help");
-    assert_eq!(
-        at(Spot::Entry(Entry::Page(Page::InForce))),
-        Some(settings + 1)
-    );
-    assert_eq!(
-        at(Spot::Entry(Entry::Page(Page::Integrations))),
-        Some(help + 1)
-    );
     // Only a gap stands between the last of the settings and the help.
     let last = at(Spot::Entry(Entry::Page(Page::Export))).expect("export");
     assert_eq!(help, last + 2);
     let screen = Stage::new(story()).screen(120, 40);
+    let menu = screen.lines().filter_map(|line| line.split('│').nth(1));
+    let lines: Vec<String> = menu
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
     for said in [
+        "Resources",
+        "Activity 6",
+        "Remote CI ·",
+        "Analytics",
+        "Analytics ·",
+        "Improve 7",
+        "AI slop guard ·",
+        "Code quality ·",
         "Settings",
-        "Help",
-        "In force",
-        "Project local",
-        "Export",
-        "Integrations",
-        "this project",
+        "Machine",
+        "○ this project",
     ] {
-        assert!(screen.contains(said), "{said}\n{screen}");
+        assert!(lines.iter().any(|line| line == said), "{said}\n{screen}");
     }
 }
 
 #[test]
 fn a_heading_is_no_entry_and_a_click_on_it_opens_nothing() {
     let area = Frame::of((120, 40)).menu;
+    assert_eq!(heads(120, 40).len(), 3);
     for (_, y) in heads(120, 40) {
         assert_eq!(entry_at(area, y), None);
     }
 }
 
 #[test]
-fn a_short_menu_drops_the_gaps_then_the_headings_and_keeps_every_entry() {
-    let all = places(inner(120, 40)).len();
-    assert_eq!(heads(120, 40).len(), 1);
-    for (width, height) in [(120, 30), (80, 24)] {
-        let kept = places(inner(width, height));
-        let lines = spots(inner(width, height));
-        let last = lines.last().map(|(_, y)| *y);
-        assert!(kept.len() == all || last == Some(inner(width, height).bottom() - 1));
+fn a_shorter_menu_gives_up_the_bars_then_the_gaps_then_the_foot_and_the_headings_last() {
+    let all = entries().len();
+    let heads = GROUPS.iter().filter(|(head, _)| head.is_some()).count();
+    for height in (LEAST.1..=60).rev() {
+        let inside = inner(120, height);
+        let has = room(inside);
+        let gaps = has.gaps.iter().filter(|gap| **gap).count();
+        let free = usize::from(inside.height).checked_sub(all);
+        assert_eq!(has.headed, free >= Some(heads), "{height} rows: headings");
+        if has.foot == Foot::Tall {
+            assert_eq!(gaps, GROUPS.len() - 1, "{height} rows: bars without a gap");
+        }
+        if has.foot != Foot::Nothing {
+            assert!(has.headed, "{height} rows: a foot in place of the headings");
+        }
+        if free.is_some() {
+            assert_eq!(places(inside).len(), all, "{height} rows: every entry");
+            let last = spots(inside).last().map_or(0, |(_, y)| *y);
+            let under = usize::from(inside.bottom() - 1 - last);
+            assert!(under >= usize::from(has.foot.rows()), "{height} rows: foot");
+        }
     }
-    // At 24 rows the headings give way before any entry does.
-    let short = inner(80, 24);
-    if places(short).len() < all {
-        assert!(heads(80, 24).is_empty());
-    }
-    let screen = Stage::new(story()).screen(80, 24);
-    assert_eq!(screen.lines().count(), 24, "{screen}");
+    // The sizes most terminals have.
+    let tall = room(inner(120, 50));
+    assert!(tall.headed && tall.foot == Foot::Tall);
+    let usual = room(inner(120, 40));
+    assert!(usual.headed && usual.foot == Foot::Short);
+    assert!(usual.gaps[1..].iter().all(|gap| *gap));
+    let short = room(inner(120, 30));
+    assert!(short.headed && short.foot == Foot::Here);
+    assert_eq!(places(inner(80, 24)).len(), all, "all of them at 80 by 24");
 }
 
 #[test]
-fn the_arrows_in_the_menu_go_past_the_headings() {
-    let mut stage = Stage::new(story());
-    stage.press("9 esc up");
-    assert_eq!(stage.app().page, Page::InForce);
-    stage.press("up");
-    assert_eq!(stage.app().page, Page::SlopGuard);
-    stage.press("down down down down down");
-    assert_eq!(stage.app().page, Page::Export);
-    stage.press("down");
-    assert_eq!(stage.app().page, Page::Integrations);
+fn the_machine_takes_no_more_rows_than_the_menu_keeps_for_it() {
+    for doc in [story(), blank(), fresh()] {
+        let mut stage = Stage::new(doc);
+        let app = stage.app();
+        let cx = app.cx().expect("a document");
+        for (tall, rows) in [(true, machine::TALL), (false, machine::SHORT)] {
+            let lines = machine::lines(&cx, inner(120, 40).width, tall);
+            assert!(lines.len() <= usize::from(rows), "{}", lines.len());
+        }
+        let here = here::lines(app, &cx, inner(120, 40).width);
+        assert_eq!(here.len(), usize::from(here::ROWS));
+    }
+}
+
+#[test]
+fn the_arrows_and_tab_follow_the_menu_from_the_first_page_to_the_last_and_round() {
+    let page = |entry| match entry {
+        Entry::Page(page) => Some(page),
+        Entry::Help => None,
+    };
+    let pages: Vec<Page> = entries().into_iter().filter_map(page).collect();
+    assert_eq!(pages, Page::ALL, "the arrows' order is the menu's");
+    for (key, back) in [("down", "up"), ("tab", "backtab")] {
+        let mut stage = Stage::new(story());
+        stage.press("1 esc");
+        for page in pages.iter().skip(1).chain([&Page::Now]) {
+            stage.press(key);
+            assert_eq!(stage.app().page, *page, "{key}");
+        }
+        stage.press(back);
+        assert_eq!(stage.app().page, Page::Integrations, "{back}");
+    }
+}
+
+#[test]
+fn a_click_opens_the_page_that_stands_there() {
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+    for size in [(120, 40), (120, 30), (80, 24)] {
+        let mut stage = Stage::new(story());
+        stage.screen(size.0, size.1);
+        for (entry, y) in places(inner(size.0, size.1)) {
+            let Entry::Page(page) = entry else { continue };
+            let x = inner(size.0, size.1).x;
+            stage.mouse(MouseEventKind::Down(MouseButton::Left), (x, y));
+            assert_eq!(stage.app().page, page, "{size:?}");
+        }
+    }
 }

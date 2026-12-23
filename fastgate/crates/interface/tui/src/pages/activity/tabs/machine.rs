@@ -4,10 +4,10 @@
 
 use crate::cx::Cx;
 use crate::fmt;
-use crate::pages::analytics::data::Data;
-use crate::pages::analytics::say::{self, hours};
-use crate::pages::analytics::sums::{Slot, Sums};
-use crate::pages::analytics::timeline::{self, slot};
+use crate::pages::activity::data::Data;
+use crate::pages::activity::say::{self, hours};
+use crate::pages::activity::sums::{Slot, Sums};
+use crate::pages::activity::timeline::{self, slot};
 use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, Layers, Stack, area, scaled};
@@ -16,9 +16,9 @@ use ratatui::text::{Line, Span};
 
 const NAME: u16 = 14;
 /// The column of the names at the left of each area.
-pub(in crate::pages::analytics) const NAMES: u16 = 12;
+pub(in crate::pages::activity) const NAMES: u16 = 12;
 
-pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
+pub(in crate::pages::activity) fn rows(cx: &Cx<'_>) -> u16 {
     match cx.page {
         crate::cx::Width::Wide => 2 + 2 * 5 + 1 + 2,
         _ => 2 + 2 * 4 + 1 + 2,
@@ -54,7 +54,7 @@ fn memory(s: &Slot) -> Option<Stack> {
     })
 }
 
-pub(in crate::pages::analytics) fn graph(
+pub(in crate::pages::activity) fn graph(
     cx: &Cx<'_>,
     data: &Data,
     room: Room,
@@ -193,13 +193,13 @@ fn marks(
     line
 }
 
-pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::activity) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     let mut columns = vec![
         Column::rest("When"),
         Column::right("Threads", 8),
         Column::right("Used at most", 13),
     ];
-    if !crate::pages::analytics::few(cx) {
+    if !crate::pages::activity::few(cx) {
         columns.insert(2, Column::right("In runs", 8));
         columns.push(Column::right("Reserved", 10));
     }
@@ -218,7 +218,7 @@ fn threads_text(v: Option<f64>) -> String {
     v.map_or_else(|| fmt::UNKNOWN.to_owned(), |v| format!("{v:.1}"))
 }
 
-pub(in crate::pages::analytics) fn cells(
+pub(in crate::pages::activity) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,
@@ -230,7 +230,7 @@ pub(in crate::pages::analytics) fn cells(
     };
     let when = Line::raw(say::slot(cx, s.span));
     if !s.held {
-        return vec![when, crate::pages::analytics::say::missing(t)];
+        return vec![when, crate::pages::activity::say::missing(t)];
     }
     let a = &s.all;
     drawn.row(|name, _| match name {
@@ -247,7 +247,7 @@ pub(in crate::pages::analytics) fn cells(
 }
 
 /// Whether memory is short, reserved and not used, or fine.
-pub(in crate::pages::analytics) fn verdict(a: &Sums) -> Option<(Role, String)> {
+pub(in crate::pages::activity) fn verdict(a: &Sums) -> Option<(Role, String)> {
     if a.waited_memory > 0 {
         let runs = fmt::count(a.waited_memory, "run", "runs");
         return Some((Role::Warn, format!("Short: {runs} waited for memory.")));
@@ -269,7 +269,7 @@ pub(in crate::pages::analytics) fn verdict(a: &Sums) -> Option<(Role, String)> {
     })
 }
 
-pub(in crate::pages::analytics) fn detail(
+pub(in crate::pages::activity) fn detail(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,

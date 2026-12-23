@@ -101,8 +101,8 @@ impl App {
         if cases != (before == Page::Speed) {
             effects.push(Effect::Ask(Ask::Cases(cases)));
         }
-        let activity = self.page == Page::Analytics;
-        if activity != (before == Page::Analytics) {
+        let activity = self.page == Page::Activity;
+        if activity != (before == Page::Activity) {
             effects.push(Effect::Ask(Ask::Activity(activity)));
         }
         if self.runs_of != self.scope.project {
