@@ -14,7 +14,7 @@ pub mod toolset;
 
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
-pub(super) use shared::{ManagerCheck, env_digest, is_checked_again, manager_answer_digest};
+pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
 use fastgate_cache::declared::Listing;
@@ -528,7 +528,7 @@ impl Answers {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(asked, entry);
-            } else if self.recorded.is_some() && shared::is_checked_again(query) {
+            } else if self.recorded.is_some() && shared::is_manager_which(query) {
                 if let Some(answer_digest) = shared::manager_answer_digest(&self.keys, &result) {
                     let env_digest = shared::env_digest(&self.keys, effective);
                     let mut checks = self
@@ -536,8 +536,7 @@ impl Answers {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner);
                     if let Some(existing) = checks.iter().find(|c| {
-                        c.wrap == query.wrap
-                            && c.program == query.program
+                        c.program == query.program
                             && c.args == query.args
                             && c.cwd == query.cwd
                             && c.env_digest == env_digest
@@ -547,7 +546,6 @@ impl Answers {
                         }
                     } else {
                         checks.push(ManagerCheck {
-                            wrap: query.wrap.clone(),
                             program: query.program.clone(),
                             args: query.args.clone(),
                             cwd: query.cwd.clone(),

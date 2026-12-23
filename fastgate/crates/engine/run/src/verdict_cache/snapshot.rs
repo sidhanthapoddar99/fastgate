@@ -258,6 +258,8 @@ fn is_toolchain_fact(key: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
     audit: bool,
+    /// Whether the look is for a plan, which starts nothing of the project's own.
+    selecting: bool,
     pub(super) loaded: &'a Loaded,
     pub(super) languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
@@ -281,6 +283,7 @@ impl<'a> Run<'a> {
     pub(super) fn reader(&self) -> Reader<'_> {
         Reader {
             audit: self.audit,
+            selecting: self.selecting,
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
@@ -732,6 +735,11 @@ impl Reader<'_> {
         let start = self.languages.tool_start(run);
         let (environment, launched) = start.around((environment, launched));
         let launch = (&environment[..], &launched);
+        if self.selecting && !run.wrap.is_empty() {
+            return Err(Unkeyable::new(
+                "its key asks a tool under its `wrap`, which only a run starts".into(),
+            ));
+        }
         let ask = |query: &ToolQuery| {
             let query = &moved(query, from).into_owned().under(&run.wrap);
             let settled_by = self.languages.settled_by(run, query);

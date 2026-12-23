@@ -46,14 +46,12 @@ pub struct SharedMetadata {
     pub(super) started: Vec<String>,
 }
 
-/// Keyed verification record for a version-manager `which` probe, or a question under a target's
-/// `wrap`, captured by a coordinator.
+/// Keyed verification record for a version-manager `which` probe captured by a coordinator.
 /// Workers importing a before-snapshot re-run each matching query fresh and reject the handoff
 /// unless the manager still selects the same answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::verdict_cache) struct ManagerCheck {
-    pub(in crate::verdict_cache) wrap: Vec<String>,
     pub(in crate::verdict_cache) program: String,
     pub(in crate::verdict_cache) args: Vec<String>,
     pub(in crate::verdict_cache) cwd: PathBuf,
@@ -67,7 +65,7 @@ impl ManagerCheck {
             program: self.program.clone(),
             args: self.args.clone(),
             cwd: self.cwd.clone(),
-            wrap: self.wrap.clone(),
+            wrap: Vec::new(),
         }
     }
 }
@@ -189,14 +187,8 @@ impl SharedMetadata {
     }
 }
 
-/// Whether each worker asks `query` again before it takes the coordinator's look: a version manager
-/// chooses its answer, or the `wrap` of a target, and neither can be stamped.
-pub(in crate::verdict_cache) fn is_checked_again(query: &ToolQuery) -> bool {
-    !query.wrap.is_empty() || is_manager_which(query)
-}
-
 /// Whether `query` is a `<manager> which <tool>` probe for a known version manager.
-pub(super) fn is_manager_which(query: &ToolQuery) -> bool {
+pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
     let Some(stem) = Path::new(&query.program)
         .file_stem()
         .and_then(OsStr::to_str)
@@ -246,12 +238,16 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
     Some(fastgate_base::hex::encode(keys.for_result(&raw)))
 }
 
-/// Whether failing to stamp `query` (other than one that [`is_checked_again`], handled via a keyed
+/// Whether failing to stamp `query` (other than a `<manager> which` probe handled via a keyed
 /// [`ManagerCheck`] on `BeforeHandoff`) means a coordinator's before-snapshot cannot safely be
 /// handed to workers: a script or mise-delegated `rustc`, a container daemon, or Go. Go's answers
 /// rest on files outside the checkout that nothing stamps, such as a `go.work` in a folder above
 /// and Go's own settings file. One that changed and was put back between the coordinator's look
 /// and the worker's next one would go unseen.
+///
+/// A question under a target's `wrap` starts the whole `wrap`, so a worker takes the coordinator's
+/// answer, which was given just before the first workers start. The worker asks again only after
+/// its commands ran, and stores no pass when the answer is another one then.
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;

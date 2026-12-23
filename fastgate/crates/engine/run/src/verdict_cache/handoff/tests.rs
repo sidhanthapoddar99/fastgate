@@ -818,17 +818,29 @@ mod manager_handoff {
         }
     }
 
-    /// A worker takes the look only while the tool under its target's `wrap`, started as the runner
-    /// starts it, still says what it said to the coordinator.
+    /// A worker takes the coordinator's answer of the tool under its target's `wrap` and does not
+    /// start the `wrap` for its key before its commands. It asks once after them, and stores no pass
+    /// when the tool is another one then.
     #[test]
-    fn a_worker_asks_the_tool_under_the_wrap_before_it_takes_the_look() {
+    fn a_worker_asks_the_tool_under_the_wrap_only_after_its_commands() {
         let mut fixture = Fixture::new(
             &[("a.txt", "a\n")],
             "[boundary.b]\npaths = ['a.txt']\n\
              [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
         );
-        fixture.program("bin/tool", "#!/bin/sh\necho \"tool $CI $INSIDE\"\n");
-        fixture.program("bin/inside", "#!/bin/sh\nINSIDE=1 exec \"$@\"\n");
+        let (log, chosen) = (
+            fixture.dir.path().join("starts"),
+            fixture.dir.path().join("chosen"),
+        );
+        fs::write(&chosen, "1\n").unwrap();
+        // It chooses the tool by a file that no key holds, as a version manager can.
+        let inside = format!(
+            "#!/bin/sh\nread -r INSIDE < '{}'\nexport INSIDE\necho $INSIDE$CI >> '{}'\nexec \"$@\"\n",
+            chosen.display(),
+            log.display()
+        );
+        fixture.program("bin/tool", "#!/bin/sh\necho \"tool $INSIDE\"\n");
+        fixture.program("bin/inside", &inside);
         fixture.search(&["bin"]);
         let langs = Languages::new().with(&Asks);
         let asked = fixture.asked(&["t"]);
@@ -836,22 +848,47 @@ mod manager_handoff {
         let mut coord = fixture.run(&d1, &langs);
         coord.record_shared_metadata();
         let _ = coord.decide_all(&asked);
-        let handoff = coord.before_handoff().expect("the look, with its check");
+        let handoff = coord.before_handoff().expect("the look");
         let bytes = handoff.to_bytes().expect("encode");
-        let checks = &handoff.bundle.manager_checks;
-        assert_eq!(checks.len(), 1);
-        let keys = coord.answers.keys();
-        let said = manager_answer_digest(keys, &Ok("tool true 1\n".into()));
-        assert_eq!(Some(&checks[0].answer_digest), said.as_ref());
+        let starts = || fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(starts(), "1true\n");
 
-        let takes = |name: &str| {
+        for (name, release, stored) in [("another", "2", false), ("same", "1", true)] {
+            fs::remove_file(&log).unwrap();
             let folder = fixture.claim(name);
             let mut worker = fixture.run(&folder, &langs);
             worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
-            worker.try_apply_handoff(&asked, &mut Decided::default())
-        };
-        assert!(takes("same"));
-        fixture.program("bin/inside", "#!/bin/sh\nINSIDE=2 exec \"$@\"\n");
-        assert!(!takes("another"));
+            assert!(worker.try_apply_handoff(&asked, &mut Decided::default()));
+            assert!(!log.exists(), "{name}: {}", starts());
+            fs::write(&chosen, format!("{release}\n")).unwrap();
+            let finished = worker.finish(&passing_report(&["t"]), Ok(()));
+            let why = &finished.notes["t"].why;
+            assert_eq!(why.contains("a verified pass was stored"), stored, "{why}");
+            assert_eq!(starts(), format!("{release}true\n"), "{name}");
+        }
+    }
+
+    /// A plan starts nothing of the project's own, and a `wrap` can start a container.
+    #[test]
+    fn a_look_for_a_plan_does_not_start_the_wrap() {
+        let mut fixture = Fixture::new(
+            &[("a.txt", "a\n")],
+            "[boundary.b]\npaths = ['a.txt']\n\
+             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
+        );
+        let started = fixture.dir.path().join("started");
+        fixture.program("bin/tool", "#!/bin/sh\necho tool\n");
+        let inside = format!("#!/bin/sh\ntouch '{}'\nexec \"$@\"\n", started.display());
+        fixture.program("bin/inside", &inside);
+        fixture.search(&["bin"]);
+        let langs = Languages::new().with(&Asks);
+        let asked = fixture.asked(&["t"]);
+        for selecting in [true, false] {
+            let folder = fixture.claim(if selecting { "plan" } else { "run" });
+            let mut run = fixture.run(&folder, &langs);
+            run.selecting = selecting;
+            assert!(run.decide_all(&asked).reused.is_empty());
+            assert_eq!(started.exists(), !selecting);
+        }
     }
 }
