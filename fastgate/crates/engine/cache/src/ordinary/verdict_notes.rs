@@ -258,6 +258,12 @@ impl Results {
         write_ordinary(&path, &data).map_err(super::unavailable)
     }
 
+    /// Whether `target` ever passed in the checkout at `root`, as far as its note there says.
+    fn passed(&self, root: &Path, target: &str) -> bool {
+        let note = read::<Retained>(&self.note_path(root, target)).hint();
+        note.is_some_and(|note| note.ignored_pass.is_some())
+    }
+
     fn note_path(&self, root: &Path, target: &str) -> PathBuf {
         let mut hash = Sha256::new();
         feed(&mut hash, b"verdict note v1", target.as_bytes());

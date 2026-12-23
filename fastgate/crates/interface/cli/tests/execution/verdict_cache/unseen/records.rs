@@ -87,6 +87,29 @@ fn a_damaged_record_costs_one_look_and_no_run() {
     finds_the_edit(&project, "B");
 }
 
+/// fastgate 0.6 keeps its own file and no record. Its pass answers one look, which leaves a record.
+#[test]
+fn a_pass_with_no_record_is_looked_up_once() {
+    let project = lane();
+    project.fresh_once("the first run");
+    let older = || {
+        let records = records_of(&project, "\"pass\"");
+        assert!(!records.is_empty(), "the pass left a record");
+        records
+            .iter()
+            .for_each(|record| fs::remove_file(record).expect("removed"));
+    };
+    older();
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
+    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "the look left a record: {report}");
+    older();
+    finds_the_edit(&project, "B");
+}
+
 /// A second worktree of the project, at its commit, with the ignored `files`.
 fn worktree(project: &Project, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let beside = tempfile::tempdir().expect("a folder");

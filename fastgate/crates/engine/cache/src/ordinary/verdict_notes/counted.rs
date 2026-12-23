@@ -18,6 +18,9 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+/// The records of fastgate 0.6, one file for all targets of a checkout.
+const OLDER: &str = "ignored inputs of the passes v2";
+
 /// The pass's name comes first, so that a look for it reads no further.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +45,20 @@ impl VerdictKey {
 }
 
 impl Results {
-    /// The record of `target`.
+    /// The record of `target`. Unreadable too when a version of fastgate that keeps no record gave
+    /// the target its last pass here, because that pass can count other files.
     pub fn counted(&self, root: &Path, target: &str) -> Stored<Record> {
-        read(&self.counted_path(root, target))
+        let path = self.counted_path(root, target);
+        let found = read(&path);
+        let written = |path: &Path| path.symlink_metadata().and_then(|meta| meta.modified());
+        let older = match &found {
+            Stored::Nothing => self.passed(root, target),
+            // Such a version writes this file for all targets, with a pass that counts other files.
+            Stored::Kept(_) => written(&self.memo_path(root, OLDER))
+                .is_ok_and(|other| written(&path).is_ok_and(|own| own < other)),
+            Stored::Unreadable => false,
+        };
+        if older { Stored::Unreadable } else { found }
     }
 
     /// Whether the record of `target` is that of `pass`.

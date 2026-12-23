@@ -37,6 +37,35 @@ fn each_target_keeps_its_own_record() {
     assert!(!store.counts_for(root, "t", "thre"), "the whole name");
 }
 
+/// A version that keeps no record leaves a note of its pass, or its own file for all targets.
+#[test]
+fn a_pass_of_an_older_version_has_no_record() {
+    let Fixture { root, store, .. } = &Fixture::new();
+    let root = root.path();
+    let note = store.note_path(root, "t");
+    let write = |path: &Path, text: &str| super::super::write_ordinary(path, text.as_bytes());
+    let of = |pass: &str| format!(r#"{{"note":{{"state":"fresh","why":""}},"parts":null{pass}}}"#);
+    write(&note, &of("")).unwrap();
+    assert_eq!(
+        kept(store, root, "t"),
+        Err("nothing"),
+        "it never passed here"
+    );
+    let pass = r#","ignored_pass":{"origin":"one","part":"","count":0}"#;
+    write(&note, &of(pass)).unwrap();
+    assert_eq!(kept(store, root, "t"), Err("unreadable"));
+    assert_eq!(kept(store, root, "u"), Err("nothing"));
+    let keep = || store.keep_counted((root, "t"), ("two", Some(list("a"))), || ());
+    keep().expect("kept");
+    assert_eq!(kept(store, root, "t"), Ok(list("a")));
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    write(&store.memo_path(root, OLDER), "{}").unwrap();
+    assert_eq!(kept(store, root, "t"), Err("unreadable"));
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    keep().expect("kept");
+    assert_eq!(kept(store, root, "t"), Ok(list("a")), "looked up once");
+}
+
 /// A run can end between the two writes, so the record speaks for the pass before it is stored.
 #[test]
 fn the_record_is_there_before_its_pass() {
