@@ -74,7 +74,7 @@ pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, makes, only_ignored};
+pub use whole::{Created, FoundFiles, IgnoredChange, LeftOut, Outputs, Whole, makes, only_ignored};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

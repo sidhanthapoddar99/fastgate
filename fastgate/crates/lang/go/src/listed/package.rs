@@ -73,14 +73,6 @@ impl Package {
     pub(crate) fn calls_c(&self) -> bool {
         self.has("CgoFiles") || self.has("SwigFiles") || self.has("SwigCXXFiles")
     }
-
-    /// Whether this package or its same-package / external tests declare or match `//go:embed`.
-    pub(crate) fn has_embeds(&self) -> bool {
-        !self.embed_patterns.is_empty()
-            || !self.test_embed_patterns.is_empty()
-            || !self.x_test_embed_patterns.is_empty()
-            || self.has("EmbedFiles")
-    }
 }
 
 #[derive(Deserialize, Default)]

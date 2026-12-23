@@ -6,13 +6,16 @@
 //! or changed since, and each question that settles it answers the same now. Anything unsure asks
 //! the tool again.
 
+mod held;
+
+pub(super) use held::{LeftOut, holds, holds_answer};
+
 use super::shared::{self, SharedEntry, SharedMetadata};
 use super::{AnswerCell, Asked};
-use crate::language::{SettledAnswer, ToolQuery};
-use fastgate_cache::files::{Files, Kind, ignored::Entries};
+use crate::language::ToolQuery;
+use fastgate_cache::files::{Files, ignored::Entries};
 use fastgate_store::CaseKeys;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 
 /// The look at the checkout that the snapshots of one phase took, with the Git-ignored inventory
@@ -172,127 +175,6 @@ impl Earlier {
     pub(super) fn ignored(&self) -> Option<&Entries> {
         self.ignored.as_deref()
     }
-}
-
-/// Whether the look `files` holds the plain file at `path`: neither `path` nor its resolved target
-/// is a private credential path, no ancestor inside the checkout is a symlink or reparse point,
-/// and the look lists and hashed it (so Git does not ignore it and any edit advances the look).
-pub(super) fn holds(files: &Files, path: &Path) -> bool {
-    if fastgate_base::forbidden(path) {
-        return false;
-    }
-    let raw_inside = path.strip_prefix(files.root()).ok();
-    if let Some(inside) = raw_inside
-        && !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false)
-    {
-        return false;
-    }
-    let Ok(real) = fastgate_base::path::canonical(path) else {
-        return false;
-    };
-    if fastgate_base::forbidden(&real) {
-        return false;
-    }
-    let Ok(inside) = real.strip_prefix(files.root()) else {
-        return false;
-    };
-    if raw_inside != Some(inside)
-        && !fastgate_base::fs::inspect::regular(files.root(), inside).unwrap_or(false)
-    {
-        return false;
-    }
-    files
-        .file(inside)
-        .is_some_and(|state| state.kind == Kind::File)
-}
-
-/// Whether every file and module folder named by a settled answer still holds under `files` and
-/// both the earlier and current Git-ignored inventories.
-pub(super) fn holds_answer(
-    files: &Files,
-    before_ignored: Option<&Entries>,
-    after_ignored: impl FnOnce() -> Option<Arc<Entries>>,
-    answer: &SettledAnswer,
-) -> bool {
-    if !answer.files.iter().all(|path| holds(files, path)) {
-        return false;
-    }
-    if answer.folders.is_empty() {
-        return true;
-    }
-    let Some(dirs) = resolve_folders(files.root(), &answer.folders) else {
-        return false;
-    };
-    if dirs
-        .iter()
-        .any(|dir| files.has_omitted_under(dir, answer.omitted_affects))
-    {
-        return false;
-    }
-    let (Some(before), Some(after)) = (before_ignored, after_ignored()) else {
-        return false;
-    };
-    !has_unexpected_ignored(files.root(), &dirs, before, answer)
-        && !has_unexpected_ignored(files.root(), &dirs, &after, answer)
-}
-
-fn resolve_folders(root: &Path, folders: &[std::path::PathBuf]) -> Option<Vec<String>> {
-    folders
-        .iter()
-        .map(|folder| {
-            let real = fastgate_base::path::canonical(folder).ok()?;
-            let rel = real.strip_prefix(root).ok()?;
-            fastgate_base::path::slashes(rel)
-        })
-        .collect()
-}
-
-fn has_unexpected_ignored(
-    root: &Path,
-    dirs: &[String],
-    entries: &Entries,
-    answer: &SettledAnswer,
-) -> bool {
-    let out_prefixes: Vec<String> = answer
-        .outputs
-        .iter()
-        .filter_map(|out| {
-            let resolved = fastgate_base::path::canonical(out).unwrap_or_else(|_| out.clone());
-            let rel = resolved.strip_prefix(root).ok()?;
-            let text = fastgate_base::path::slashes(rel)?;
-            (!text.is_empty()).then_some(text)
-        })
-        .collect();
-    dirs.iter().any(|dir| {
-        entries.iter().any(|(path, is_folder)| {
-            let under_dir = dir.is_empty()
-                || path == dir
-                || path_within(path, dir)
-                || (is_folder && path_within(dir, path));
-            if !under_dir {
-                return false;
-            }
-            if out_prefixes
-                .iter()
-                .any(|out| path == out || path_within(path, out))
-            {
-                return false;
-            }
-            let rel_to_dir = if dir.is_empty() {
-                path
-            } else {
-                path.strip_prefix(dir.as_str())
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .unwrap_or(path)
-            };
-            !(answer.skip_ignored)(rel_to_dir, is_folder)
-        })
-    })
-}
-
-fn path_within(path: &str, prefix: &str) -> bool {
-    path.strip_prefix(prefix)
-        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// A checkout with package `a` in `crates/a`, whose `src/lib.rs` is `lib`, and `docs/x.txt`.
-fn checkout(lib: &str) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn checkout(lib: &str) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("folder");
     let root = fastgate_base::path::canonical(dir.path()).expect("canonical");
     let folder = root.join("crates/a");
@@ -37,7 +37,7 @@ fn package(root: &Path, source: &str) -> Package {
     }
 }
 
-fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+pub(super) fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     reach_within(root, root)
 }
 
