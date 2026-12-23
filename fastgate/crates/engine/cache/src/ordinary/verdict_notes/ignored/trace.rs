@@ -12,11 +12,13 @@ const PAYLOAD: usize = LIMIT - sealed::HEAD;
 
 /// The project has one staging file. Pruning takes the ordinary lock
 /// exclusively, and pass lookups can share it throughout a trace write.
+/// A write waits for whoever holds that lock alone, but never for another
+/// trace: that one loses only the names of what changed.
 pub(super) fn with_writer<T>(
     path: &Path,
     write: impl FnOnce(&Path) -> io::Result<T>,
 ) -> io::Result<T> {
-    maintenance::with_ordinary(path, LockMode::TryShared, |path| {
+    maintenance::with_ordinary(path, LockMode::Shared, |path| {
         let file = flock::open_lock_file_nonblocking(&path.with_file_name(".ignored.lock"))?;
         let _writer = flock::FileLock::try_exclusive(file).map_err(io::Error::from)?;
         write(path)

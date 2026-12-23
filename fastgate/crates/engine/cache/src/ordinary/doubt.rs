@@ -3,7 +3,7 @@
 //! two say that something decides the result that no key holds.
 
 use super::lookup::verify_artifacts;
-use super::verdict::purge;
+use super::verdict::{Owned, owned, purge};
 use super::{Attempt, Receipt, Results, Stored, VerdictKey, publish, read, unavailable};
 use crate::Unkeyable;
 use crate::declared::Stamps;
@@ -44,9 +44,10 @@ impl Results {
     }
 
     fn purge(&self, target: &str, also: impl Fn(&Path) -> io::Result<()>) -> Result<(), Unkeyable> {
+        let known = owned(&self.folder, target, &Owned::new()).map_err(unavailable)?;
         let end = |marker: &Path| {
             let folder = marker.parent().ok_or(io::ErrorKind::InvalidInput)?;
-            purge(folder, target)?;
+            purge(folder, target, &known)?;
             also(marker)
         };
         with_ordinary(&self.disabled(target), LockMode::Exclusive, end)
@@ -219,9 +220,10 @@ impl Results {
     /// the same files throughout, gave another result.
     pub fn distrust_verdict(&self, attempt: &Attempt, reason: &str) -> Result<Distrust, Unkeyable> {
         attempt.check_store(self)?;
+        let known = owned(&self.folder, &attempt.target, &Owned::new()).map_err(unavailable)?;
         let distrust = |marker: &Path| {
             let folder = marker.parent().ok_or(io::ErrorKind::InvalidInput)?;
-            purge(folder, &attempt.target)?;
+            purge(folder, &attempt.target, &known)?;
             let doubt = beside(marker, "doubted-")?;
             if !remembered(&doubt) {
                 atomic::write_unflushed(&doubt, reason.as_bytes()).map_err(io::Error::other)?;

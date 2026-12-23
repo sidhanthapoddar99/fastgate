@@ -1,12 +1,13 @@
 //! Apply just the pass limit once the starter has written the result.
-//! Writers share the ordinary lock with lookups and serialize on the counter.
-//! Removal and repair take the exclusive ordinary lock.
+//! Writers and repair share the ordinary lock with lookups and serialize on the counter.
+//! Removal takes the exclusive ordinary lock, for one pass at a time.
 
 use super::{LockMode, with_ordinary};
 use crate::ordinary::Results;
 use fastgate_base::fs::{atomic, file, inspect::Identity, size};
 use fastgate_store::{Home, ProjectId};
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::Path;
 use std::{fs, io};
 
 const COUNT: &str = ".passes";
@@ -54,35 +55,63 @@ pub fn trim_passes(home: &Home, project: &ProjectId, limit: u64) -> io::Result<(
     let Ok(folder) = Results::existing_folder(home, project) else {
         return Ok(());
     };
-    with_ordinary(&folder.join(COUNT), LockMode::TryExclusive, |counter| {
-        trim(counter, limit)
-    })?
+    let counter = folder.join(COUNT);
+    // Lookups go on during the walk, which is long over thousands of passes.
+    match with_ordinary(&counter, LockMode::Shared, |counter| over(counter, limit))?? {
+        Some(passes) => evict(&counter, passes, limit),
+        None => Ok(()),
+    }
 }
 
-fn trim(counter: &Path, limit: u64) -> io::Result<()> {
+/// The stored passes, when they hold more than `limit` bytes. The caller shares the ordinary lock,
+/// so nobody removes a pass, and the counter's lock keeps every writer of one out.
+fn over(counter: &Path, limit: u64) -> io::Result<Option<Vec<(OsString, Identity)>>> {
+    let _counting = size::lock(counter)?;
     if size::fold(counter)?.is_some_and(|bytes| bytes <= limit) {
-        return Ok(());
+        return Ok(None);
     }
-    let dir = counter.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut entries = inventory(dir)?;
-    let mut bytes: u64 = entries.iter().map(|(_, id)| id.size()).sum();
-    if bytes > limit {
-        entries.sort_unstable_by(|(a, x), (b, y)| x.modified().cmp(&y.modified()).then(a.cmp(b)));
-        let keep = limit - limit.div_ceil(10);
-        for (path, id) in entries {
-            if bytes <= keep {
-                break;
+    let passes = inventory(counter.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let bytes = held(&passes);
+    size::set(counter, bytes)?;
+    Ok((bytes > limit).then_some(passes))
+}
+
+fn held(passes: &[(OsString, Identity)]) -> u64 {
+    passes.iter().map(|(_, id)| id.size()).sum()
+}
+
+/// Removes the oldest of `passes` until a tenth of `limit` is free. Each removal takes the lock for
+/// itself, so a lookup waits for one file at most.
+fn evict(counter: &Path, mut passes: Vec<(OsString, Identity)>, limit: u64) -> io::Result<()> {
+    let mut bytes = held(&passes);
+    passes.sort_unstable_by(|(a, x), (b, y)| x.modified().cmp(&y.modified()).then(a.cmp(b)));
+    let keep = limit - limit.div_ceil(10);
+    for (name, id) in passes {
+        if bytes <= keep {
+            break;
+        }
+        let path = counter.with_file_name(name);
+        let gone = with_ordinary(&path, LockMode::TryExclusive, |path| {
+            match Identity::of_plain_file(path) {
+                Some(now) if now == id => {
+                    fs::remove_file(path)?;
+                    removed(path.parent().ok_or(io::ErrorKind::InvalidInput)?, id.size());
+                    Ok::<_, io::Error>(true)
+                }
+                // Another run made it anew.
+                Some(_) => Ok(false),
+                // Another clean-up was faster.
+                None => Ok(true),
             }
-            if Identity::of_plain_file(&path).as_ref() == Some(&id) {
-                fs::remove_file(path)?;
-                bytes -= id.size();
-            }
+        })??;
+        if gone {
+            bytes -= id.size();
         }
     }
-    size::set(counter, bytes)
+    Ok(())
 }
 
-fn inventory(dir: &Path) -> io::Result<Vec<(PathBuf, Identity)>> {
+fn inventory(dir: &Path) -> io::Result<Vec<(OsString, Identity)>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -93,7 +122,7 @@ fn inventory(dir: &Path) -> io::Result<Vec<(PathBuf, Identity)>> {
         if meta.is_file() && !file::is_link(&meta) {
             let path = entry.path();
             let id = Identity::from_path(&path, &meta)?;
-            entries.push((path, id));
+            entries.push((entry.file_name(), id));
         }
     }
     Ok(entries)
@@ -121,11 +150,42 @@ mod tests {
         with_ordinary(&path, LockMode::Shared, |_| {
             assert!(trim_passes(&home, &project, 20).is_err());
             assert!(path.exists());
+            // The walk shares the store, so only the removal waits.
+            assert_eq!(size::read(&counter), Some(30));
         })
         .unwrap();
         trim_passes(&home, &project, 20).unwrap();
+        trim_passes(&home, &project, 20).unwrap();
         assert_eq!(size::read(&counter), Some(0));
         assert!(!path.exists());
+    }
+
+    /// Two runs can end at once, and each cleans by a look of its own.
+    #[test]
+    fn a_second_clean_up_counts_what_the_first_removed_and_keeps_what_came_anew() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let counter = dir.join(COUNT);
+        let name = |of: &str| dir.join(format!("pass-{}.json", of.repeat(64)));
+        for (age, of) in ["d", "c", "b", "a"].into_iter().enumerate() {
+            fs::write(name(of), [0; 30]).unwrap();
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(age as u64);
+            let file = fs::File::options().write(true).open(name(of)).unwrap();
+            file.set_modified(then).unwrap();
+        }
+        // The oldest is `a`. A hundred bytes keep ninety, so one pass goes.
+        let look = || over(&counter, 100).unwrap().unwrap();
+        let (first, second) = (look(), look());
+        evict(&counter, first, 100).unwrap();
+        evict(&counter, second, 100).unwrap();
+        let there = || ["a", "b", "c", "d"].map(|of| name(of).exists());
+        assert_eq!(there(), [false, true, true, true]);
+        assert_eq!(size::fold(&counter).unwrap(), Some(90));
+
+        let old = over(&counter, 80).unwrap().unwrap();
+        fs::write(name("b"), [0; 31]).unwrap();
+        evict(&counter, old, 80).unwrap();
+        assert_eq!(there(), [false, true, false, true]);
     }
 
     #[test]

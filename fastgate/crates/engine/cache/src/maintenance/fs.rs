@@ -62,7 +62,6 @@ impl Folder {
         let result = match mode {
             LockMode::Shared => self.0.lock_shared().map_err(TryLockError::Error),
             LockMode::Exclusive => self.0.lock().map_err(TryLockError::Error),
-            LockMode::TryShared => self.0.try_lock_shared(),
             LockMode::TryExclusive => self.0.try_lock(),
         };
         match result {

@@ -257,3 +257,22 @@ fn a_name_from_the_omitted_middle_is_never_shown_on_removal() {
     assert_eq!(removed.removed, 1);
     assert!(!serde_json::to_string(&removed).unwrap().contains(secret));
 }
+
+/// A target ends while another one of its run starts, which holds the store for a moment.
+#[test]
+fn a_note_waits_for_a_hold_of_the_store() {
+    use crate::maintenance::{LockMode, with_ordinary};
+    let f = Fixture::new();
+    let slot = f.store.ignored_slot(f.root.path(), "t");
+    std::thread::scope(|scope| {
+        let written = with_ordinary(&slot, LockMode::Exclusive, |_| {
+            let written =
+                scope.spawn(|| trace::write(&slot, &"a".repeat(64), &files(2), |_| false));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!written.is_finished());
+            written
+        });
+        written.unwrap().join().unwrap().unwrap();
+    });
+    assert!(slot.exists());
+}
