@@ -4,7 +4,6 @@ use super::nested::{granted, private_queue, scoped, written};
 use super::*;
 use crate::launch::tests::startup_ack::wait_for;
 use crate::launch::{Ended, Launch};
-use crate::lease::growth::limit::Limit;
 use fastgate_base::sync::lock;
 
 /// The run gave up on 8 GiB after its two seconds, and systemd raised the limit since then, or never
@@ -31,7 +30,7 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     let events = lease.subscribe(scoped(&lease.store), 2, || {}).unwrap();
     for (gib, arrives) in [(8, true), (12, false)] {
         let promised = written(&lease, |record| record.promised_memory = Some(gib * GIB));
-        *lock(&events.limit) = Limit::Awaited;
+        lock(&lease.raises).awaited = Some(gib * GIB);
         if arrives {
             let raised = promised.raise(gib * GIB, Duration::from_secs(10));
             assert_eq!(raised, Ok(true));
@@ -44,7 +43,7 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
         assert_eq!(lease.runner_memory(), gib * GIB);
         assert_eq!(record.expanded_memory, Some(gib * GIB));
         assert_eq!(record.promised_memory, None);
-        assert_eq!(*lock(&events.limit), Limit::Known);
+        assert_eq!(*lock(&lease.raises), Raises::default());
     }
     // A run that borrowed looks for no usual part, and hears of such a limit all the same.
     let mut lending = scoped(&lease.store);
@@ -52,7 +51,7 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     let events = lease.subscribe(lending, 2, || {}).unwrap();
     let promised = written(&lease, |record| record.promised_memory = Some(16 * GIB));
     assert_eq!(promised.raise(16 * GIB, Duration::from_secs(10)), Ok(true));
-    *lock(&events.limit) = Limit::Awaited;
+    lock(&lease.raises).awaited = Some(16 * GIB);
     events.borrowed.store(true, Ordering::Release);
     let now = Use {
         width: 1,

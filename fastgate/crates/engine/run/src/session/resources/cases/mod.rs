@@ -79,7 +79,7 @@ impl<'a> Cases<'a> {
             retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
-            batch: Batch::new(req, t, loaded, grant),
+            batch: Batch::new(req, t, (loaded, grant), None),
             target: t.name,
             run: t.run,
             width: loaded.case_limit(t.run),

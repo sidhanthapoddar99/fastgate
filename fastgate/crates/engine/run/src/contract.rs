@@ -157,13 +157,13 @@ impl RunCtx<'_> {
 
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
-    pub fn case_cap(&self) -> Option<Duration> {
-        Some(case_cap(self.run.budget, self.run.timeout))
+    pub fn case_cap(&self) -> Duration {
+        case_cap(self.run.budget, self.run.timeout)
     }
 
     /// The outer limit of any one process the target starts, whatever runs inside it.
-    pub fn target_cap(&self) -> Option<Duration> {
-        Some(self.run.timeout)
+    pub fn target_cap(&self) -> Duration {
+        self.run.timeout
     }
 }
 

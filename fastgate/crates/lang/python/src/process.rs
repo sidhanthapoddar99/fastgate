@@ -16,6 +16,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::CaseResult;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::events::EVENTS_ENV;
+use fastgate_run::process::clock;
 use fastgate_workspace::config::Suite;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -48,6 +49,7 @@ pub(crate) struct Bench<'a> {
     /// The tests' temporary folders, on a short path.
     temp: TempDir,
     started: Cell<usize>,
+    /// When the target's time is up, on its [`clock`].
     until: Instant,
 }
 
@@ -80,7 +82,7 @@ impl<'a> Bench<'a> {
             files,
             temp,
             started: Cell::new(0),
-            until: Instant::now() + ctx.run.timeout,
+            until: clock::now() + ctx.run.timeout,
         })
     }
 
@@ -124,7 +126,7 @@ impl<'a> Bench<'a> {
         // verifies retirement before the session can close.
         let beside = beside || self.workers.is_some();
         if beside {
-            self.ctx.launcher.authorize_native_cases(self.until)?;
+            self.ctx.launcher.authorize_native_cases()?;
         }
         let _run = fastgate_base::trace::target_span("pytest", self.ctx.target);
         let ready = jobs.iter().map(|job| self.ready(job));
@@ -157,7 +159,7 @@ impl<'a> Bench<'a> {
         let word = |path: PathBuf| path.display().to_string();
         let ctx = self.ctx;
         // Without a budget the target's own limit is the only one.
-        let cap = ctx.run.budget.and(ctx.case_cap());
+        let cap = ctx.run.budget.map(|_| ctx.case_cap());
         let ends = job.stops.then(|| file("ends"));
         let text = job.text(
             ctx.root,

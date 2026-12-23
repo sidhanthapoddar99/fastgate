@@ -121,7 +121,7 @@ pub type Check<'a> = dyn Fn(
     + Sync
     + 'a;
 
-/// What a start waits on before the producer's workload may run.
+/// What the start of a producer that has room waits on before the workload may run.
 pub struct Gate<'a> {
     pub deadline: Option<Instant>,
     pub check: Option<&'a Check<'a>>,

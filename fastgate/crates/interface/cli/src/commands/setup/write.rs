@@ -13,18 +13,21 @@ use fastgate_store::{Home, Located};
 use fastgate_workspace::config::edit::{self, Edit, Key, Setting};
 use fastgate_workspace::config::global::GLOBAL_FILE;
 use fastgate_workspace::config::load_global;
+use fastgate_workspace::config::tree::Node;
 use std::path::{Path, PathBuf};
 
 /// The longest global settings file read; one that a person writes is far shorter.
 const MAX_BYTES: usize = 1 << 20;
 
 /// What the home's two settings files hold now.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(super) struct Now {
     /// `theme` in `tui.toml`, as written.
     pub(super) theme: Option<String>,
     /// The text of the global `fastgate.toml`, empty when there is none.
     pub(super) global: String,
+    /// What a load reads in that text, each key by its name of today.
+    held: Node,
 }
 
 impl Now {
@@ -32,7 +35,7 @@ impl Now {
     /// never made over a file that fastgate would refuse.
     pub(super) fn read(root: &Path) -> Result<Self, Failure> {
         let theme = settings::saved_theme(root)?;
-        load_global(root).map_err(Failure)?;
+        let held = load_global(root).map_err(Failure)?.tree;
         let path = root.join(GLOBAL_FILE);
         let global = match regular::read(&path, MAX_BYTES) {
             Ok(bytes) => String::from_utf8(bytes.unwrap_or_default())
@@ -43,7 +46,11 @@ impl Now {
             }
             Err(Refused::Failed(e)) => return Err(unusable(&path, &e.to_string()).into()),
         };
-        Ok(Self { theme, global })
+        Ok(Self {
+            theme,
+            global,
+            held,
+        })
     }
 
     /// `reserve.cpu` as the file writes it, which the cores of the choices beside it follow.
@@ -52,50 +59,16 @@ impl Now {
             table: "reserve",
             name: "cpu",
         };
-        Ok(edit::value(&self.global, key)?.as_ref().map(label))
+        Ok(edit::value(&self.held, key)?.as_ref().map(label))
     }
 
-    /// The value the files give `spot`, or `None` when they set none. An older key that the
-    /// file still holds in its place speaks for it, as fastgate reads it.
+    /// The value the files give `spot`, or `None` when they set none.
     pub(super) fn value(&self, spot: Spot) -> Result<Option<Setting>, String> {
-        let key = match spot {
-            Spot::View => return Ok(self.theme.clone().map(Setting::Text)),
-            Spot::Global(key) => key,
-        };
-        if let Some(value) = edit::value(&self.global, key)? {
-            return Ok(Some(value));
+        match spot {
+            Spot::View => Ok(self.theme.clone().map(Setting::Text)),
+            Spot::Global(key) => edit::value(&self.held, key),
         }
-        let Some(older) = OLDER.iter().find(|o| o.new == key) else {
-            return Ok(None);
-        };
-        Ok(edit::value(&self.global, older.old)?.and_then(older.reads))
     }
-}
-
-/// A key setup offers that an older key said another way. Setup reads the older key while the
-/// new one is unset, and removes it when it writes the new one, so a file never says it twice.
-struct Older {
-    new: Key<'static>,
-    old: Key<'static>,
-    /// The older key's value as the new key says it, or `None` when it says the default.
-    reads: fn(Setting) -> Option<Setting>,
-}
-
-const OLDER: &[Older] = &[Older {
-    new: Key {
-        table: "retention",
-        name: "old-builds-after-days",
-    },
-    old: Key {
-        table: "retention",
-        name: "clean-old-builds",
-    },
-    reads: cleanup_switch,
-}];
-
-/// `clean-old-builds = false` is `old-builds-after-days = 0`; `true` is the default.
-fn cleanup_switch(old: Setting) -> Option<Setting> {
-    (old == Setting::Flag(false)).then_some(Setting::Number(0))
 }
 
 /// One setting to write: `to` is `None` to remove it, so fastgate's default holds again.
@@ -179,23 +152,17 @@ pub(super) fn plan(changes: &[Change]) -> Vec<String> {
     changes.iter().map(Change::line).collect()
 }
 
-/// The keys `changes` take out of the global file, dotted, each with the older key that said it
-/// another way.
+/// The keys `changes` take out of the global file, dotted.
 #[cfg(any(feature = "schema", test))]
 pub(super) fn removed(changes: &[Change]) -> Vec<String> {
     let keys = changes.iter().filter_map(|change| match change {
         Change {
             spot: Spot::Global(key),
             to: None,
-        } => Some(*key),
+        } => Some(key.to_string()),
         _ => None,
     });
-    keys.flat_map(|key| {
-        let older = OLDER.iter().filter(move |o| o.new == key).map(|o| o.old);
-        std::iter::once(key).chain(older)
-    })
-    .map(|key| key.to_string())
-    .collect()
+    keys.collect()
 }
 
 /// Writes `changes` into the home, creating it on first use, and returns the files written. The
@@ -211,21 +178,14 @@ pub(super) fn write(
     }
     let home = Home::open(located)?;
     let mut files = Vec::new();
-    let mut edits: Vec<Edit<'_>> = Vec::new();
-    for change in changes {
-        let Spot::Global(key) = change.spot else {
-            continue;
-        };
-        edits.push(Edit {
+    let edits = changes.iter().filter_map(|change| match change.spot {
+        Spot::Global(key) => Some(Edit {
             key,
             to: change.to.clone(),
-        });
-        let older = OLDER.iter().filter(|o| o.new == key);
-        edits.extend(older.map(|o| Edit {
-            key: o.old,
-            to: None,
-        }));
-    }
+        }),
+        Spot::View => None,
+    });
+    let edits: Vec<Edit<'_>> = edits.collect();
     if !edits.is_empty() {
         let path = home.root().join(GLOBAL_FILE);
         let text = edit::edited(&now.global, &edits).map_err(|why| unusable(&path, &why))?;

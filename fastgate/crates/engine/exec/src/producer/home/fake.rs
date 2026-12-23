@@ -207,9 +207,6 @@ impl FakeHome {
             placed,
         } = gate;
         let deadline = *deadline;
-        if let Some(check) = check {
-            check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
-        }
         let fault = |e: &std::io::Error| {
             Diagnostic::error(
                 &code::CANNOT_START,

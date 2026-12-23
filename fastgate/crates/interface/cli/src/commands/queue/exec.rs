@@ -391,7 +391,7 @@ fn warn(lease: &Lease, ended: &Ended, finished: Option<&Finished>) -> Vec<Diagno
         let why = format!("run {}: {why}, so the run was not measured", lease.run());
         out.push(Diagnostic::warning(&code::NOT_MEASURED, why));
     }
-    out.extend(finished.and_then(|f| f.limit_warning(0)));
+    out.extend(finished.into_iter().flat_map(|f| f.warnings(0)));
     let left = finished.map_or(0, |f| f.left);
     if left > 0 {
         let why = format!(

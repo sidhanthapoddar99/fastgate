@@ -3,6 +3,7 @@ mod cpu;
 mod floor;
 mod growth;
 mod lending;
+mod loan;
 mod memory;
 mod ordering;
 mod priority;

@@ -4,8 +4,15 @@ use super::fault::Result;
 use fastgate_base::{fs::claimed::Claimed, process::Identity};
 use std::{collections::BTreeMap, process::Command};
 
+/// The copies of a pool that `planned` funds, for a suite on `threads` threads: one for each worker
+/// and one for their controller, which counts no thread.
+pub fn copies_on(planned: u32, threads: u32) -> u32 {
+    planned.min(threads.saturating_add(1))
+}
+
 /// A fixed batch needs a thread for each process. A funded pytest pool
 /// gives the controller its own memory but counts only worker threads.
+/// It takes a copy for each thread the target got, and never less than its smallest number.
 pub(super) fn launch_count(
     loaded: &fastgate_workspace::config::Loaded,
     grant: &dyn super::ResourceGrant,
@@ -13,11 +20,13 @@ pub(super) fn launch_count(
     req: &super::Request<'_>,
 ) -> Result<u32> {
     use fastgate_workspace::config::RunKind;
+    let threads = crate::width::leaf_width(&t.run.kind).min(t.share.width());
     let (count, needed) = if let Some((min, max)) = loaded.copy_range(t.run) {
         let n = grant
             .pool_copies(t.name)
             .filter(|n| (min..=max).contains(n))
             .ok_or("missing or inconsistent resource pool grant")?;
+        let n = copies_on(n, threads).max(min);
         (n, n - 1)
     } else {
         let count = loaded.copy_width(t.run);
@@ -29,7 +38,6 @@ pub(super) fn launch_count(
     {
         return Err("pytest-xdist requires the full test selection".into());
     }
-    let threads = crate::width::leaf_width(&t.run.kind).min(t.share.width());
     if needed > threads {
         return Err(
             format!("{count} copies require at least {needed} threads, granted {threads}").into(),

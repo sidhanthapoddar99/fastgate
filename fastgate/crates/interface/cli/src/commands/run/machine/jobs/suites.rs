@@ -3,8 +3,7 @@
 //! what the end of each target frees.
 
 use fastgate_base::RunId;
-use fastgate_base::fs::claimed::Claimed;
-use fastgate_lang_rust::builds::turn::{Suite, Turns};
+use fastgate_lang_rust::builds::turn::{Lack, Place, Suite, Turns};
 use fastgate_run::machine::Allowance;
 use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
@@ -16,19 +15,20 @@ pub(super) struct Suites {
     turns: Option<Turns>,
     /// Why nothing of the run may start any more: a target's processes were not shown gone.
     lost: Option<String>,
-    /// The suites that stand in line, each under the run its worker will have.
-    line: BTreeMap<JobId, RunId>,
+    /// The suites that stand in line, each under the run its worker will have, and what it lacked at
+    /// its last ask.
+    line: BTreeMap<JobId, (RunId, Lack)>,
 }
 
 impl Suites {
-    /// The run in folder `dir` shares `allowance` and one slot for each of its `width` threads.
+    /// The run at `place` shares `allowance` and one slot for each of its `width` threads.
     pub(super) fn open(
         &mut self,
-        dir: &Claimed,
+        place: Place<'_>,
         allowance: Allowance,
         width: u32,
     ) -> Result<(), String> {
-        self.turns = Some(Turns::open(dir, allowance, width)?);
+        self.turns = Some(Turns::open(place, allowance, width)?);
         Ok(())
     }
 
@@ -39,30 +39,38 @@ impl Suites {
             .map_or(Ok(()), |turns| turns.raise(allowance))
     }
 
-    /// Takes the room of the suite whose worker's run is `run`. `false` while it is not free.
-    pub(super) fn begin(&mut self, run: &str, suite: Suite) -> Result<bool, String> {
-        if self.turns.is_none() {
-            return Err("a target cannot start before the run's memory is known".into());
-        }
+    /// Takes the room of the suite whose worker's run is `run`, and gives its slots. The inner
+    /// error says what lacks while the room is not free.
+    pub(super) fn begin(&mut self, run: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
+        let closed = self.closed()?;
+        let unknown = "a target cannot start before the run's memory is known";
+        let turns = self.turns.as_ref().ok_or(unknown)?;
         // The run ends once its last worker did, and this suite then counts as not run.
-        if self.closed()? {
-            return Ok(false);
+        if closed {
+            return Ok(Err(Lack::Memory));
         }
-        let Some(turns) = &self.turns else {
-            return Ok(false);
-        };
         turns.suite(run, suite)
     }
 
-    /// Takes the room of the suite of `id`, or puts it in line. The run its worker gets once it has
-    /// the room, which stays the same while it waits.
-    pub(super) fn start(&mut self, id: &JobId, suite: Suite) -> Result<Option<RunId>, String> {
-        let run = self.line.remove(id).unwrap_or_else(RunId::generate);
-        if self.begin(run.as_str(), suite)? {
-            return Ok(Some(run));
-        }
-        self.line.insert(id.clone(), run);
+    /// Takes the room of the suite of `id`, or puts it in line. The slots it got, and the run its
+    /// worker gets once it has the room, which stays the same while it waits.
+    pub(super) fn start(
+        &mut self,
+        id: &JobId,
+        suite: Suite,
+    ) -> Result<Option<(RunId, u32)>, String> {
+        let run = self.line.remove(id).map(|(run, _)| run);
+        let run = run.unwrap_or_else(RunId::generate);
+        match self.begin(run.as_str(), suite)? {
+            Ok(slots) => return Ok(Some((run, slots))),
+            Err(lack) => self.line.insert(id.clone(), (run, lack)),
+        };
         Ok(None)
+    }
+
+    /// What the suite of `id` lacks, when it stands in line.
+    pub(super) fn lacks(&self, id: &JobId) -> Option<Lack> {
+        self.line.get(id).map(|(_, lack)| *lack)
     }
 
     /// Takes every suite out of the line that `stays` does not name, because one that may not start
@@ -73,7 +81,7 @@ impl Suites {
         };
         let gone: Vec<JobId> = self.line.keys().filter(|id| !stays(id)).cloned().collect();
         for id in gone {
-            if let Some(run) = self.line.remove(&id) {
+            if let Some((run, _)) = self.line.remove(&id) {
                 turns.no_suite(run.as_str())?;
             }
         }
@@ -149,6 +157,7 @@ pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool, control
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::fs::claimed::Claimed;
 
     const GIB: u64 = 1 << 30;
 
@@ -156,6 +165,7 @@ mod tests {
         Suite {
             place,
             slots: processes,
+            least: processes,
             processes,
             each,
             passes: false,
@@ -165,10 +175,14 @@ mod tests {
     fn opened(memory: u64) -> (tempfile::TempDir, Suites, Turns) {
         let dir = tempfile::tempdir().expect("a folder");
         let run = Claimed::claim(&dir.path().join("run")).expect("the run's folder");
+        let place = Place {
+            run: &run,
+            memory: None,
+        };
         let allowance = Allowance { memory, most: None };
         let mut suites = Suites::default();
-        suites.open(&run, allowance, 8).expect("the run's table");
-        let worker = Turns::open(&run, allowance, 8).expect("a worker's view of it");
+        suites.open(place, allowance, 8).expect("the run's table");
+        let worker = Turns::open(place, allowance, 8).expect("a worker's view of it");
         (dir, suites, worker)
     }
 
@@ -210,16 +224,31 @@ mod tests {
     #[test]
     fn a_suite_holds_its_memory_until_its_processes_are_gone() {
         let (_dir, mut suites, _) = opened(4 * GIB);
-        assert_eq!(suites.begin("a", suite(1, 3, GIB)), Ok(true));
-        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(false));
+        assert_eq!(suites.begin("a", suite(1, 3, GIB)), Ok(Ok(3)));
+        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(Err(Lack::Memory)));
         assert_eq!(
             suites.begin("unsized", suite(3, 2, 0)),
-            Ok(false),
+            Ok(Err(Lack::Memory)),
             "b first"
         );
         suites.end("a", None).expect("it ended");
-        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(true));
-        assert_eq!(suites.begin("unsized", suite(3, 2, 0)), Ok(true));
+        assert_eq!(suites.begin("b", suite(2, 2, GIB)), Ok(Ok(2)));
+        assert_eq!(suites.begin("unsized", suite(3, 2, 0)), Ok(Ok(2)));
+    }
+
+    #[test]
+    fn a_suite_that_waits_lacks_threads_unless_only_its_memory_is_taken() {
+        let (_dir, mut suites, _) = opened(4 * GIB);
+        assert_eq!(suites.begin("holder", suite(1, 7, 0)), Ok(Ok(7)));
+        let begun = suites.begin("a", suite(2, 2, 4 * GIB));
+        assert_eq!(begun, Ok(Err(Lack::Threads)));
+        assert_eq!(suites.begin("b", suite(3, 1, GIB)), begun, "a first");
+        suites.end("holder", None).expect("it ended");
+        let begun = suites.begin("b", suite(3, 1, GIB));
+        assert_eq!(begun, Ok(Err(Lack::Threads)), "its turn");
+        assert_eq!(suites.begin("a", suite(2, 2, 4 * GIB)), Ok(Ok(2)));
+        let begun = suites.begin("b", suite(3, 1, GIB));
+        assert_eq!(begun, Ok(Err(Lack::Memory)));
     }
 
     /// A suite keeps its name while it waits, and one that may not start now keeps no room.
@@ -227,12 +256,14 @@ mod tests {
     fn a_suite_waits_under_one_name_until_it_leaves() {
         let (_dir, mut suites, _) = opened(4 * GIB);
         let (first, second) = (JobId::Target("a".into()), JobId::Target("b".into()));
-        assert_eq!(suites.begin("holder", suite(1, 3, GIB)), Ok(true));
+        assert_eq!(suites.begin("holder", suite(1, 3, GIB)), Ok(Ok(3)));
         assert_eq!(suites.start(&first, suite(2, 2, GIB)), Ok(None));
         let name = suites.line[&first].clone();
         assert_eq!(suites.start(&first, suite(2, 2, GIB)), Ok(None));
         assert_eq!(suites.line[&first], name);
         assert_eq!(suites.start(&second, suite(3, 1, GIB)), Ok(None), "a first");
+        assert_eq!(suites.lacks(&first), Some(Lack::Memory));
+        assert_eq!(suites.lacks(&second), Some(Lack::Memory), "as the first");
         suites.leave(|id| *id == second).expect("written");
         let started = suites.start(&second, suite(3, 1, GIB)).expect("an answer");
         assert!(started.is_some(), "nobody waits before it");
@@ -243,10 +274,13 @@ mod tests {
     #[test]
     fn after_a_target_that_is_not_shown_gone_nothing_of_the_run_starts() {
         let (_dir, mut suites, worker) = opened(4 * GIB);
-        assert_eq!(suites.begin("a", suite(1, 1, GIB)), Ok(true));
+        assert_eq!(suites.begin("a", suite(1, 1, GIB)), Ok(Ok(1)));
         suites.end("a", Some("no proof")).expect("it is noted");
-        assert_eq!(suites.begin("b", suite(2, 1, GIB)), Ok(false));
-        assert_eq!(suites.begin("unsized", suite(3, 1, 0)), Ok(false));
+        assert_eq!(suites.begin("b", suite(2, 1, GIB)), Ok(Err(Lack::Memory)));
+        assert_eq!(
+            suites.begin("unsized", suite(3, 1, 0)),
+            Ok(Err(Lack::Memory))
+        );
         let why = worker
             .suite("c", suite(4, 1, GIB))
             .expect_err("another worker stops");
@@ -264,6 +298,9 @@ mod tests {
             .expect("written");
         assert_eq!(suites.closed(), Ok(true));
         assert_eq!(suites.refusal(), Some("the memory of `a` stays charged"));
-        assert_eq!(suites.begin("unsized", suite(3, 1, 0)), Ok(false));
+        assert_eq!(
+            suites.begin("unsized", suite(3, 1, 0)),
+            Ok(Err(Lack::Memory))
+        );
     }
 }

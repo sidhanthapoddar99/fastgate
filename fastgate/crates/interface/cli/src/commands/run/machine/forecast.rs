@@ -141,10 +141,12 @@ pub(super) fn record(
     finished: &Finished,
     judged: Option<Judged>,
     (picked, threads): (&[String], Option<u32>),
+    lease: &fastgate_queue::Lease,
 ) {
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
+        let sample = sample.without_loan(lease);
         let _ = if judged.fresh(picked) {
             history.record_whole(sample, threads.filter(|_| !judged.cached))
         } else {

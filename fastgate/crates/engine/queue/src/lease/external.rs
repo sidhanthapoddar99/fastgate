@@ -91,11 +91,27 @@ impl LaunchRecord {
     }
 
     /// What the queue counts for the run: what it has, or what it was promised when that is more. The
-    /// run may use only [`Self::runner_memory`], but its limit in the kernel can be as high as this.
+    /// run may use only [`Self::runner_memory`].
     pub(crate) fn charged_memory(&self, lease: &model::Lease) -> Result<u64> {
         let held = self.runner_memory(lease)?;
         self.promised_memory
             .map_or(Ok(held), |memory| Ok(self.grown(lease, memory)?.max(held)))
+    }
+
+    /// How high the kernel's limit of the run may rightly be, for everyone who reads that limit. It goes
+    /// up before the queue is told, for what the run borrows too, and never comes down again, so what
+    /// the run has or is charged for says nothing about it. Its lease says how far it goes.
+    pub(crate) fn most_allowed(&self, lease: &model::Lease) -> Result<u64> {
+        let charged = self.charged_memory(lease)?;
+        let grow = lease.ticket.ask.grow.filter(|_| self.raises());
+        Ok(charged.max(grow.and_then(|growth| growth.live).unwrap_or(0)))
+    }
+
+    /// Shows that the kernel holds the run's slice to no more than [`Self::most_allowed`], without swap.
+    pub(crate) fn verify_limit(&self, lease: &model::Lease) -> std::result::Result<(), String> {
+        let dir = self.slice_dir.as_deref().ok_or("the run has no slice")?;
+        let most = self.most_allowed(lease).map_err(|d| d.cause)?;
+        crate::scope::verify_memory_cap(dir, most).map(drop)
     }
 
     /// `memory`, when the run may have grown to it: never less than its grant, and never more than

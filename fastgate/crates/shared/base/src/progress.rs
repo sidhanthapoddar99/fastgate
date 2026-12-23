@@ -1,6 +1,7 @@
 //! What each target of a running run does now, as the run writes it for everyone who looks at the
 //! machine's queue: a view draws it, and nothing decides a result by it.
 
+use fastgate_diag::room::ROOM;
 use serde::{Deserialize, Serialize};
 
 /// A target's display state. The final report determines whether the target passed.
@@ -32,6 +33,11 @@ impl State {
     }
 }
 
+/// `web waits for room to start a command: available memory is …`.
+pub fn waits_for_room(who: &str, why: &str) -> String {
+    format!("{who} waits for {ROOM}: {why}")
+}
+
 /// One target of a running run. Moments are Unix milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
@@ -48,4 +54,7 @@ pub struct Target {
     /// The tests its newest full run judged; `None` with no history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<u64>,
+    /// What the machine lacks, while a command of the target waits for room to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
 }

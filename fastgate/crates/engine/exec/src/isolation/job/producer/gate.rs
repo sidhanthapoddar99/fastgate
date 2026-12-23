@@ -95,6 +95,7 @@ mod tests {
             seen.lock().unwrap().push(match phase {
                 WorkPhase::Preflight => "preflight",
                 WorkPhase::Handoff => "handoff",
+                WorkPhase::Case => "case",
             });
             if refuse {
                 return Err(Diagnostic::error(&codes::queue::FLOOR_BROKEN, "refused").boxed());

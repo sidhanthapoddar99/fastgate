@@ -279,6 +279,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
+    let pool_copies = workers.as_deref().and_then(|w| w.pool);
     let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
@@ -295,10 +296,7 @@ pub(super) fn run(
         scratch: req.scratch,
         left_out: &left_out,
         width,
-        pool_copies: req
-            .languages
-            .resources
-            .and_then(|(_, grant)| grant.pool_copies(t.name)),
+        pool_copies,
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,
@@ -388,6 +386,7 @@ pub(super) fn run(
         in_run_queue_ms: None,
         broker_wait_ms: broker.since(),
         left_running,
+        start_wait: launcher.start_wait(),
         compiled_inputs: pass.built.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -586,10 +585,14 @@ fn launcher(
         t.share,
         &redactor,
     )?;
-    let launcher =
-        super::environment::equipped(launcher, (req.config, req.languages), t.share, &t.run.env)?
-            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-            .with_lease_slice(t.share.unit());
+    let launcher = super::environment::equipped(
+        launcher,
+        (req.config, req.languages),
+        t.share,
+        (&t.run.env, t.run.timeout),
+    )?
+    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+    .with_lease_slice(t.share.unit());
     let launcher = if let Some(workers) = workers {
         if workers
             .exports

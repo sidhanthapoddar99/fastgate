@@ -10,6 +10,7 @@ mod reused;
 mod services;
 
 use super::super::builds;
+use super::super::idle::{During, Looks};
 use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
@@ -21,11 +22,12 @@ use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Star
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
-use fastgate_lang_rust::builds::turn::Suite;
+use fastgate_lang_rust::builds::turn::{Lack, Suite};
 use fastgate_run::machine::Allowance;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
+    resource_order::Stop,
 };
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
@@ -123,6 +125,8 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
+    /// What each leaf that could start waited for when leaves last started.
+    waits: BTreeMap<JobId, &'static str>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
@@ -167,6 +171,31 @@ enum WorkerEvent {
     Prepared(Box<retry::Done>),
 }
 
+/// Why a leaf starts only now. One that could have started before says what it `waited` for then,
+/// also when it is the first to start after the run's `setup`.
+fn reason(setup: bool, waited: Option<&'static str>, parallel: bool) -> &'static str {
+    match waited {
+        _ if !parallel && !setup => "serial",
+        Some(why) if parallel => why,
+        _ if setup => "setup",
+        _ => "threads",
+    }
+}
+
+#[test]
+fn a_leaf_says_what_it_waited_for_last() {
+    for (setup, waited, parallel, why) in [
+        (true, None, true, "setup"),
+        (true, Some("memory"), true, "memory"),
+        (false, Some("copies"), true, "copies"),
+        (false, None, true, "threads"),
+        (true, None, false, "setup"),
+        (false, Some("threads"), false, "serial"),
+    ] {
+        assert_eq!(reason(setup, waited, parallel), why, "{setup} {waited:?}");
+    }
+}
+
 /// The threads of a run of `width` that it has until its work ends, when it was `granted` so many. A
 /// run that `borrows` can lose what it got beyond its grant before a worker looks, and the worker
 /// takes no job for more than its run has.
@@ -207,6 +236,12 @@ fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
 }
 
 impl Driver<'_, '_> {
+    /// Whether the run may ask the queue for more, or give some back.
+    fn owns_grant(&self) -> bool {
+        let plan = self.ctx.run_worker.as_ref();
+        super::super::owns_grant(self.lease, plan, self.work.run_id)
+    }
+
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut batch = Batch {
@@ -223,6 +258,7 @@ impl Driver<'_, '_> {
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            waits: BTreeMap::new(),
             suites: Default::default(),
             places: BTreeMap::new(),
             results: BTreeMap::new(),
@@ -258,11 +294,20 @@ impl Driver<'_, '_> {
         let copies = super::super::shared_copies(self.lease, plan, self.work.loaded, selection);
         let allowance = super::super::allowance(self.lease, &batch.builds, copies);
         batch.allowance = Some(allowance);
+        let place = super::super::Place {
+            run: &dir,
+            memory: self.capture.memory(),
+        };
         batch
             .suites
-            .open(&dir, allowance, batch.width)
+            .open(place, allowance, batch.width)
             .map_err(fault)?;
-        let driven = self.drive(&mut batch, &dir, steps);
+        let targets = batch.graph.nodes().map(JobId::run_name);
+        let config = &self.work.loaded.config;
+        let limits = self.owns_grant().then_some(self.limits);
+        let table = || batch.suites.table();
+        let looks = Looks::new((self.lease, limits), config, targets, table);
+        let driven = looks.during(|| self.drive(&mut batch, &dir, steps));
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
             batch
@@ -553,7 +598,7 @@ impl Driver<'_, '_> {
             return Ok(());
         }
         let mut ready = self.widths(batch);
-        let runs = self.fund(batch, &ready)?;
+        let runs = self.fund(batch, &mut ready)?;
         ready.retain(|id, _| runs.contains_key(id));
         // A refusal written while the wave took its memory stops the whole wave, and what it took
         // goes back: no leaf of it starts, a Rust one included.
@@ -570,14 +615,11 @@ impl Driver<'_, '_> {
         let after_steps = std::mem::take(&mut batch.after_steps);
         batch.after_steps = after_steps && !ready.keys().any(|id| prepare::needs_steps(config, id));
         let parallel = self.parallel_for(batch);
-        let reason = |id: &JobId| {
-            if first || after_steps && prepare::needs_steps(config, id) {
-                "setup"
-            } else if parallel {
-                "threads"
-            } else {
-                "serial"
-            }
+        let left = self.waits(batch, &ready);
+        let waited = std::mem::replace(&mut batch.waits, left);
+        let why = |id: &JobId| {
+            let setup = first || after_steps && prepare::needs_steps(config, id);
+            reason(setup, waited.get(id).copied(), parallel)
         };
         let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
         let result = batch.graph.submit_ready_where(
@@ -658,7 +700,7 @@ impl Driver<'_, '_> {
                         probe: Default::default(),
                         start: Instant::now(),
                         end: None,
-                        reason: reason(id),
+                        reason: why(id),
                     },
                 );
                 Ok::<_, Failure>(run)
@@ -676,11 +718,12 @@ impl Driver<'_, '_> {
 
     /// The run of each leaf in `ready` that may start now: every Rust one, whose builds and cases
     /// take their room themselves, and each suite whose slots and memory are free. The others wait
-    /// in the run's line.
+    /// in the run's line. A suite with a range of copies may get fewer slots than it asked for, and
+    /// `ready` then gives it that many threads.
     fn fund(
         &self,
         batch: &mut Batch,
-        ready: &BTreeMap<JobId, u32>,
+        ready: &mut BTreeMap<JobId, u32>,
     ) -> Result<BTreeMap<JobId, RunId>, Failure> {
         let config = &self.work.loaded.config;
         batch
@@ -690,7 +733,7 @@ impl Driver<'_, '_> {
         let window = std::cell::OnceCell::new();
         let mut runs = BTreeMap::new();
         // In the run's order, so of two that fit only one at a time the first gets the room.
-        let mut order: Vec<_> = ready.iter().collect();
+        let mut order: Vec<_> = ready.iter_mut().collect();
         order.sort_by_key(|(id, _)| batch.places[*id]);
         for (id, threads) in order {
             let run = &config.runs[id.run_name()];
@@ -698,18 +741,53 @@ impl Driver<'_, '_> {
                 runs.insert(id.clone(), RunId::generate());
                 continue;
             }
+            let slots = self.slots(id, *threads);
+            let least = self.least_slots(id, slots);
             let suite = Suite {
                 place: batch.places[id],
-                slots: self.slots(id, *threads),
+                slots,
+                least,
                 processes: self.processes(id.run_name(), *threads),
                 each: crate::languages::case_bytes(run),
                 passes: order::passes(batch, id, &window),
             };
-            if let Some(run) = batch.suites.start(id, suite).map_err(fault)? {
+            if let Some((run, got)) = batch.suites.start(id, suite).map_err(fault)? {
+                if got < slots {
+                    *threads = got;
+                }
                 runs.insert(id.clone(), run);
             }
         }
         Ok(runs)
+    }
+
+    /// What each leaf that could start and is not in `started` waits for: the run's memory, what its
+    /// service lacks, or threads.
+    fn waits(
+        &self,
+        batch: &Batch,
+        started: &BTreeMap<JobId, u32>,
+    ) -> BTreeMap<JobId, &'static str> {
+        let allowed = batch.services.ready();
+        let stop = match batch.services.stop() {
+            Some(Stop::Copies) => "copies",
+            _ => "memory",
+        };
+        let graph = &batch.graph;
+        let left = graph.nodes().filter(|id| {
+            graph.state(id) == Some(State::Ready)
+                && !started.contains_key(*id)
+                && !prepare::waits_for_steps(&self.work.loaded.config, batch, id)
+        });
+        left.map(|id| {
+            let why = match batch.suites.lacks(id) {
+                Some(Lack::Memory) => "memory",
+                _ if batch.services.allows(id, &allowed) => "threads",
+                _ => stop,
+            };
+            (id.clone(), why)
+        })
+        .collect()
     }
 
     /// The slots the leaf `id` holds while it runs on `threads` threads: none for a Rust target.
@@ -721,8 +799,25 @@ impl Driver<'_, '_> {
         super::suites::slots(threads, self.planned(name, threads))
     }
 
+    /// The fewest of its `slots` that the suite `id` starts on beside the cases that run now: all of
+    /// them, or fewer with a range of copies.
+    fn least_slots(&self, id: &JobId, slots: u32) -> u32 {
+        self.range_start(id.run_name())
+            .map_or(slots, |least| least.min(slots))
+    }
+
     fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
         self.ctx.run_worker.as_ref().and_then(|p| p.databases())
+    }
+
+    /// The fewest threads the pool `name` starts on, when the run planned its copies. With a range
+    /// of them it keeps the number of workers it starts with, so it takes at least half of those that
+    /// the plan funds beside the controller, and never fewer than its range allows.
+    fn range_start(&self, name: &str) -> Option<u32> {
+        let workers = self.copies(name)? - 1;
+        let loaded = self.work.loaded;
+        let range = loaded.copy_range(&loaded.config.runs[name]);
+        Some(range.map_or(workers, |(min, _)| workers.div_ceil(2).max(min - 1)))
     }
 
     /// The copies of the pool `name`, its controller's included, when the run planned them.
@@ -737,9 +832,10 @@ impl Driver<'_, '_> {
         let served = || {
             kind.suite().filter(|suite| suite.runs_controller())?;
             let most = self.databases()?.served;
-            (most > 0).then(|| threads.min(most) + 1)
+            (most > 0).then_some(most + 1)
         };
-        self.copies(name).or_else(served)
+        let most = self.copies(name).or_else(served)?;
+        Some(fastgate_run::session::copies_on(most, threads))
     }
 
     /// How many processes the suite `name` starts on `threads` threads.
@@ -794,10 +890,8 @@ impl Driver<'_, '_> {
                 id.clone(),
                 kind,
                 order::service_share(self.work.loaded, &batch.times, id),
-                self.copies(name).map_or_else(
-                    || self.work.loaded.copy_width(&config.runs[name]),
-                    |count| count - 1,
-                ),
+                self.range_start(name)
+                    .unwrap_or_else(|| self.work.loaded.copy_width(&config.runs[name])),
             )
         });
         let mut widths =

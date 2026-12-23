@@ -46,8 +46,7 @@ impl RustRunner<'_> {
         let part = funding.map_or(u32::MAX, crate::jobs::Funding::told);
         let part = part.min(planned.width);
         let binaries = configured(binaries, &runtime, part);
-        ctx.launcher
-            .authorize_native_cases(super::clock::real(deadline))?;
+        ctx.launcher.authorize_native_cases()?;
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
             let choice = self.choice(filter, ctx.left_out);
@@ -64,6 +63,7 @@ impl RustRunner<'_> {
             case_wrap: &self.settings.case_wrap,
             database,
             member,
+            width: planned.width,
             doctests: beside.as_ref(),
             edited: &edited,
         };

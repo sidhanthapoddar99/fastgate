@@ -1,22 +1,24 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{Launcher, owned, redact::Redactor, scope};
+use super::{Launcher, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
+use fastgate_exec::process::owned::WorkPhase;
 use fastgate_exec::producer::Settled;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::Ordering};
-use std::time::Instant;
 
 pub(crate) struct FileLog {
     file: Arc<Mutex<TextLog>>,
     path: PathBuf,
+    /// What every launch of the target did.
+    work: Arc<super::work::Work>,
 }
 
 pub(super) fn new_log(
@@ -52,7 +54,13 @@ impl FileLog {
         Ok(Self {
             file: Arc::new(Mutex::new(new_log(folder, name, share)?)),
             path: folder.path().join(name),
+            work: Arc::default(),
         })
+    }
+
+    /// [`Launcher::start_wait`] over all launches.
+    pub(crate) fn start_wait(&self) -> Option<fastgate_diag::room::Room> {
+        self.work.waits.whole()
     }
 
     pub(crate) fn publish(&self) -> std::io::Result<()> {
@@ -78,25 +86,23 @@ impl FileLog {
             redactor,
         );
         launcher.file_markers = Some(folder.path().join("case"));
+        launcher.work = Arc::clone(&self.work);
         launcher
     }
 }
 
 impl Launcher {
     /// Verify the enclosing allocation once, before its native case pool starts.
-    pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+    pub fn authorize_native_cases(&self) -> fastgate_diag::Result<()> {
         let _auth = fastgate_base::trace::span("authorize_cases");
         if self.scoped() && self.lease_slice.is_none() {
             return Err(fastgate_exec::process::guard::unavailable(
                 super::texts::NATIVE_NEEDS_ALLOCATION,
             ));
         }
-        use owned::WorkPhase;
-        if let Some(check) = &self.work_check {
-            // Native cases do not bracket a scope spawn, so one preflight check already verifies
-            // the enclosing lease, disk space and memory floor without a redundant second pass.
-            check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
-        }
+        // Native cases do not bracket a scope spawn, so this one check already verifies the
+        // enclosing lease, disk space and memory floor without a redundant second pass.
+        self.wait_for_room()?;
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;
         let backend = self.home.kind();
@@ -106,6 +112,15 @@ impl Launcher {
             ));
         }
         Ok(())
+    }
+
+    /// Whether the disks still have room for the next of the target's native cases. No case checks
+    /// that itself, so whoever starts many asks this before each.
+    pub fn room_for_case(&self) -> fastgate_diag::Result<()> {
+        let Some(check) = &self.work_check else {
+            return Ok(());
+        };
+        check(WorkPhase::Case, None, &mut || Ok(()))
     }
 
     /// Runs one native case in its own folder.
@@ -132,7 +147,8 @@ impl Launcher {
         if let Some(lease) = self.env.get(LEASE_ENV) {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
-        self.work.case_started(Instant::now());
+        let _runs = super::clock::running();
+        self.work.case_started(super::clock::now());
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             wrap: if own { 0 } else { self.wrap.len() },
@@ -150,7 +166,7 @@ impl Launcher {
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = ran.finished.as_ref().ok().and_then(|done| done.cpu);
-        self.work.case_ended(Instant::now(), cpu);
+        self.work.case_ended(super::clock::now(), cpu);
         let redacted =
             |why: String| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into();
         NativeRan {

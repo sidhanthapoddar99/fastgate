@@ -12,6 +12,7 @@ mod allowance;
 pub(super) mod builds;
 pub(super) mod forecast;
 mod growth;
+mod idle;
 mod jobs;
 pub(super) mod look;
 mod lost;
@@ -21,12 +22,13 @@ mod starter;
 
 use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
-use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::room::Told;
+use fastgate_lang_rust::builds::turn::Place;
 use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
-use fastgate_run::machine::{Allowance, Machine, Share};
+use fastgate_run::machine::{Allowance, Machine, Share, Tell};
 use fastgate_run::session::graph::Graph;
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::{Ask, Class, Request};
@@ -34,6 +36,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 pub(super) fn verify_scope(
     queue: &Queue,
@@ -65,11 +68,26 @@ pub(super) struct Reserved {
     allowance: Option<Allowance>,
     /// What the machine keeps free, for the threads the run takes while it runs.
     limits: fastgate_schedule::Limits,
+    /// Who hears of a start that waits for room, once someone shows the run.
+    tells: OnceLock<Arc<Teller>>,
 }
+
+/// Hears what a start tells of its wait, from the thread that starts the command.
+pub(super) type Teller = dyn Fn(Told<'_>) + Send + Sync;
 
 /// Whether `lease` is a native gate's own grant.
 fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
+}
+
+/// Whether the work of `lease` is its own to size: that of the run `run_id`, or of a rung of a gate
+/// that `plan` lets borrow. Another run inside an enclosing grant leaves that grant alone.
+fn owns_grant(lease: &Lease, plan: Option<&crate::frame::WorkerPlan>, run_id: &str) -> bool {
+    use crate::frame::WorkerPlan;
+    match is_gate(lease) {
+        true => matches!(plan, Some(WorkerPlan::Run { borrows: true, .. })),
+        false => lease.run().as_str() == run_id,
+    }
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -130,6 +148,7 @@ impl Reserved {
             width,
             allowance,
             limits,
+            tells: OnceLock::new(),
         })
     }
 
@@ -293,13 +312,10 @@ fn worker_dirs(lease: &Lease) -> Result<Option<(PathBuf, PathBuf)>, Failure> {
     Ok(Some((root, parent)))
 }
 
-struct ShareOf {
-    granted_at_ms: Option<u64>,
-    width: u32,
-    allowance: Option<Allowance>,
+struct ShareOf<'a> {
+    of: &'a Reserved,
     lease_env: Vec<(String, String)>,
     unit: Option<fastgate_exec::isolation::Unit>,
-    work_check: fastgate_run::machine::WorkCheck,
 }
 
 /// The lease's variables for a share of `width` threads: the variables that say the lease's width,
@@ -319,45 +335,53 @@ fn width_env(lease: &Lease, width: u32) -> Vec<(String, String)> {
         .collect()
 }
 
+impl Reserved {
+    pub(super) fn tells(&self, teller: Arc<Teller>) {
+        let _ = self.tells.set(teller);
+    }
+}
+
 impl Machine for Reserved {
-    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
-        let width = self.width;
-        let env = width_env(&self.lease, width);
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share + '_>> {
         Ok(Box::new(ShareOf {
-            // A containing command may have held its lease long before this run began.
-            granted_at_ms: (!self.lease.is_explicit_share() && !is_gate(&self.lease))
-                .then_some(self.lease.record().grant.at_ms),
-            width,
-            allowance: self.allowance,
-            lease_env: env,
+            of: self,
+            lease_env: width_env(&self.lease, self.width),
             unit: self
                 .slice
                 .clone()
                 .and_then(|(root, dir)| lease_unit(&self.lease, &root, dir)),
-            work_check: std::sync::Arc::new(self.lease.work_check()),
         }))
     }
 }
 
-impl Share for ShareOf {
+impl Share for ShareOf<'_> {
     fn granted_at_ms(&self) -> Option<u64> {
-        self.granted_at_ms
+        let lease = &self.of.lease;
+        // A containing command may have held its lease long before this run began.
+        (!lease.is_explicit_share() && !is_gate(lease)).then_some(lease.record().grant.at_ms)
     }
 
     fn width(&self) -> u32 {
-        self.width
+        self.of.width
     }
 
     fn allowance(&self) -> Option<Allowance> {
-        self.allowance
+        self.of.allowance
     }
 
     fn lease_env(&self) -> &[(String, String)] {
         &self.lease_env
     }
 
-    fn work_check(&self) -> Option<fastgate_run::machine::WorkCheck> {
-        Some(self.work_check.clone())
+    fn work_check(&self, tell: Tell) -> Option<fastgate_run::machine::WorkCheck> {
+        let teller = self.of.tells.get().cloned();
+        let tell = move |told: Told<'_>| {
+            tell(told);
+            if let Some(teller) = &teller {
+                teller(told);
+            }
+        };
+        Some(Arc::new(self.of.lease.work_check_telling(|| false, tell)))
     }
 
     fn unit(&self) -> Option<&fastgate_exec::isolation::Unit> {
@@ -605,6 +629,8 @@ pub(super) fn gate_launch(
             &mut |_| interrupt.requested(),
         )
         .exit;
+    // However the worker ended. A queue that cannot be told now starts no later rung either.
+    let _ = lease.end_loans();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
         work.settle_open_ends(home, lease, interrupt.requested());
@@ -920,6 +946,7 @@ fn settle_report<'a>(
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
     next_ask: Option<String>,
 ) -> Result<Settled, Failure> {
+    warnings.extend(finished.warnings(0));
     let exit = match &finished.ended {
         Ended::Retired(why) => {
             let mut d = Diagnostic::error(fastgate_queue::launch::retirement_code(why), why);
@@ -956,7 +983,6 @@ fn settle_report<'a>(
             .ok_or_else(|| fault(format!("the runner was stopped by {status}")))?,
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
-    warnings.extend(finished.limit_warning(0));
     if exit != 130 && !interrupted {
         return settled_run(ctx, file, exit, (warnings, cleanup), Some(finished));
     }

@@ -115,7 +115,7 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn is_limited_to(&self, _: u64) -> bool {
+            pub(crate) fn allows(&self, _: u64) -> bool {
                 match self.never {}
             }
 
@@ -297,10 +297,6 @@ pub(crate) mod systemd {
 
         pub(crate) fn read(_: &Path) -> io::Result<Option<MemoryReading>> {
             Err(absent())
-        }
-
-        pub(crate) fn read_at(dir: &Pin) -> io::Result<Option<MemoryReading>> {
-            match *dir {}
         }
 
         pub(crate) fn estimate(_: &Path) -> io::Result<Option<(MemoryReading, u64)>> {

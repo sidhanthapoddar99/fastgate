@@ -31,6 +31,29 @@ fn the_newest_reading_a_window_old_is_the_reference() {
     );
 }
 
+/// A look at a run's cores counts only when both counters ran on over about one interval.
+#[test]
+fn a_look_at_the_cores_needs_both_counters_over_a_short_time() {
+    let read = |ms: u64, used: Option<u64>, busy: u64, total: u64| {
+        let used = BTreeMap::from_iter(used.map(|used| ("run".to_owned(), used)));
+        Reading {
+            before: used.clone(),
+            after: used,
+            ..at(ms, busy, total)
+        }
+    };
+    let from = read(1_000, Some(500_000), 100, 1_000);
+    let seen = |to: Reading| cores::between(&from, &to).map(|busy| (busy.run, busy.machine));
+    let quarter = || read(1_250, Some(1_000_000), 300, 1_800);
+    assert_eq!(seen(quarter()), Some((2.0, 8.0)));
+    assert_eq!(seen(read(1_250, None, 300, 1_800)), None, "no slice");
+    assert_eq!(seen(read(1_250, Some(1), 300, 1_800)), None, "it jumped");
+    assert_eq!(seen(read(1_250, Some(1_000_000), 50, 1_800)), None);
+    assert_eq!(seen(read(1_100, Some(1_000_000), 300, 1_800)), None);
+    let late = read(1_600, Some(1_000_000), 300, 1_800);
+    assert_eq!(seen(late), None, "it says nothing of the last interval");
+}
+
 /// A run that has waited for its own window sets the readings aside that another run was not there
 /// for, unless no later one can begin a window. A run in its first second sets none aside.
 #[test]

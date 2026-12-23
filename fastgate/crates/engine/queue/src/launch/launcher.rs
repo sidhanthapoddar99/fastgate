@@ -668,7 +668,15 @@ impl Call {
     ) -> fastgate_diag::Result<Option<Admission>> {
         // Probe outside admission on each attempt. The post-attach check refreshes memory
         // while keeping the same bounded disk evidence under this authorization lock.
-        let disk = store.disk_observation(&self.registration)?;
+        // Only a run that starts is held back by a disk, and a command inside one is not, unless the
+        // disk is full.
+        let disk = match self.tree {
+            Tree::Child => {
+                store.disks_have_room(&self.registration)?;
+                crate::disk::ProbeSet::default()
+            }
+            _ => store.disk_observation(&self.registration)?,
+        };
         let Some(previous) = self.start_registration(store, asked)? else {
             return Ok(None);
         };
@@ -688,7 +696,7 @@ impl Call {
         let inherited_watch = self.inherited_watch(store, &record).map_err(start_fault)?;
         let read = |a: &Admission| {
             if let Some(watch) = &inherited_watch {
-                return store.resources_allow_start(&self.registration, watch, &disk, true);
+                return store.resources_allow_start(&self.registration, watch, true);
             }
             if let Some(watch) = &self.watch {
                 let selection = store.assess_handoff(&self.registration, watch, &disk)?;
