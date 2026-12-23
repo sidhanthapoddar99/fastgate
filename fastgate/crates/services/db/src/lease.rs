@@ -98,6 +98,13 @@ impl Lease {
         !self.parked && self.transition.is_none()
     }
 
+    /// Whether a case holds room on the server for this copy's connections and one of the broker's.
+    /// A pool's copy has none: a standby one has no case yet, and the case of a used one gave its
+    /// room to the next. Nor has a parked copy, whose worker's room pays for its active one.
+    pub(crate) fn has_room(&self) -> bool {
+        self.online() && self.pool.is_none()
+    }
+
     pub fn copy(&self, run: &RunFile) -> Copy {
         Copy {
             name: self.name.clone(),

@@ -11,6 +11,8 @@ use crate::wire::{Conn, Target, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
+#[cfg(test)]
+mod tests;
 pub(crate) use ownership::activate;
 
 /// A copy a case can use.
@@ -142,9 +144,8 @@ pub(crate) fn create_with_options(
     if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
             let inside = copy_target(name);
-            // This is the second connection of the room. A case of one connection has a room of
-            // two, and must leave one of them free as every other case does.
-            let mut conn = match options.in_room && options.limit > Some(1) {
+            // The second connection of the room, whose smallest size is two.
+            let mut conn = match options.in_room {
                 true => Conn::connect_in_room(&inside),
                 false => Conn::connect(&inside),
             }?;
@@ -156,6 +157,9 @@ pub(crate) fn create_with_options(
                     q(name),
                 ))?;
             }
+            // The copy's limit counts this connection too, so a case that opens all of its own at
+            // once would be refused while this one still ends.
+            conn.end();
             Ok(())
         })
         .map_err(|e| failed(name, "rename its schemas", &e))?;
@@ -181,7 +185,17 @@ pub fn all_taken() -> Box<Diagnostic> {
 
 /// Drop the objects with the server's proof for this copy, which no borrower used.
 pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
-    drop_timed(mgmt, copy, (None, &|| false), &mut DropTimings::default())
+    drop_unused(mgmt, copy, None)
+}
+
+/// [`drop_copy`] for a copy whose case may still hold its `room`.
+pub(crate) fn drop_unused(
+    mgmt: &mut Conn,
+    copy: &Copy,
+    room: Option<u32>,
+) -> fastgate_diag::Result<()> {
+    let mut timings = DropTimings::default();
+    drop_timed(mgmt, copy, room, (None, &|| false), &mut timings)
 }
 
 /// Only a confirmed database gets a hook with its credentials.
@@ -193,10 +207,13 @@ pub(crate) fn published(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<b
 
 /// `inside` reaches the copy's own database as the broker, for a copy a borrower used, which may
 /// have left prepared transactions there. `disposable` answers whether the copy's server was made
-/// for its run alone; it is asked only when the copy's role owns another database.
+/// for its run alone; it is asked only when the copy's role owns another database. `room` is how
+/// many connections the copy's case may hold, while the case still holds the room for them and for
+/// one of the broker's.
 pub(crate) fn drop_timed(
     mgmt: &mut Conn,
     copy: &Copy,
+    room: Option<u32>,
     on: (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> fastgate_diag::Result<()> {
@@ -208,7 +225,7 @@ pub(crate) fn drop_timed(
         )
         .boxed());
     }
-    drop_owned(mgmt, copy, on, timings).map_err(|e| {
+    drop_owned(mgmt, copy, room, on, timings).map_err(|e| {
         Diagnostic::error(
             &code::DROP_FAILED,
             format!("could not drop the copy {name} and its role: {e}"),
@@ -282,15 +299,17 @@ fn proved(
 fn drop_owned(
     mgmt: &mut Conn,
     copy: &Copy,
+    room: Option<u32>,
     (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = proved(mgmt, copy, disposable)?;
-    if proof.has_room {
-        mgmt.move_into_room();
-    }
     let keep_role = proof.role_owns_other_databases;
     if proof.published {
+        match room {
+            Some(limit) if ownership::close(mgmt, copy, limit)? => mgmt.leave_place(),
+            _ => mgmt.take_place()?,
+        }
         if let Some(inside) = inside {
             roll_back_prepared(mgmt, copy, inside)?;
         }
@@ -327,6 +346,8 @@ fn roll_back(inside: &Target, gids: &[String]) -> Result<(), crate::wire::PgErro
     for gid in gids {
         conn.execute(&format!("ROLLBACK PREPARED {}", literal(gid)))?;
     }
+    // A hook that comes next may need every connection of the copy.
+    conn.end();
     Ok(())
 }
 

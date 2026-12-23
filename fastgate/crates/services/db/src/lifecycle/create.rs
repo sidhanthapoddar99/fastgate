@@ -51,7 +51,7 @@ fn draw_copy(
             createdb: isolated.is_some(),
             standby: false,
             defer_rename,
-            in_room: true,
+            in_room: lease.has_room(),
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
             return Ok(lease);
@@ -69,9 +69,6 @@ pub(super) fn create_reserved(
 ) -> fastgate_diag::Result<bool> {
     let shard = lease.shard;
     let mut mgmt = reserve_connections(rf, lease, timings)?;
-    if options.in_room {
-        mgmt.move_into_room();
-    }
     let target = |d: &str| rf.target(shard, d);
     match copy::create_with_options(
         &mut mgmt,
@@ -97,9 +94,12 @@ pub(super) fn create_reserved(
 
 /// Drops a copy whose creation failed after its room was charged, and gives the room back. The
 /// creation's own connection may be what failed, so a failed step drops its connection and the
-/// next opens a new one.
+/// next opens a new one. A session that reserved for its whole run hands the room on with the lease,
+/// so there the drop's connection ends first.
 fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy) {
     let shard = lease.shard;
+    let room = lease.has_room().then_some(rf.connection_limit);
+    let gives_back = capacity::per_case(rf);
     let conn = std::cell::RefCell::new(held);
     let with_conn = |work: &dyn Fn(&mut Conn) -> fastgate_diag::Result<()>| {
         let mut slot = conn.borrow_mut();
@@ -109,7 +109,7 @@ fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy
         };
         let open = slot.insert(open);
         let done = work(open);
-        if done.is_err() {
+        if done.is_err() || !gives_back {
             *slot = None;
         }
         done
@@ -117,8 +117,11 @@ fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy
     discard_with(
         rf,
         &lease.name,
-        || with_conn(&|open| copy::drop_copy(open, planned)),
-        || with_conn(&|open| capacity::give_back(rf, open)),
+        || with_conn(&|open| copy::drop_unused(open, planned, room)),
+        || match gives_back {
+            true => with_conn(&|open| capacity::give_back(rf, open)),
+            false => Ok(()),
+        },
     );
 }
 
@@ -152,7 +155,7 @@ fn reserve_connections(
     // The connection is let go between two tries, because the server has few for its broker.
     capacity::when_free(rf.within.as_ref(), || {
         let mut mgmt = registered_management(rf, shard, timings)?;
-        capacity::take(rf, &mut mgmt).map(|()| mgmt)
+        capacity::take(rf, &mut mgmt, lease.has_room()).map(|()| mgmt)
     })
     .or_else(|error| {
         retire_lease(rf, &lease.name)?;

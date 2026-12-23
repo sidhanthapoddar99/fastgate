@@ -12,6 +12,8 @@ pub(crate) mod fake_server;
 mod frame;
 mod quote;
 pub mod scram;
+#[cfg(test)]
+mod tests;
 
 pub use error::PgError;
 pub use quote::{ident, literal};
@@ -67,25 +69,32 @@ enum SignIn {
 /// An open, signed-in connection.
 pub struct Conn {
     stream: Box<dyn Stream>,
-    /// The broker's place it is opened on, until a case's room pays for it.
+    /// The broker's place it holds, except while a case's room pays for it.
     place: Option<crate::lock::Held>,
+    /// Where such a place is taken; `None` for a connection that never needs one.
+    place_at: Option<PlaceAt>,
 }
+
+/// The server's port, the traffic, and the deadline of a wait for the place.
+type PlaceAt = (
+    u16,
+    crate::server::admin::Traffic,
+    Option<std::time::Instant>,
+);
 
 impl Conn {
     /// Signs in to `target`. The broker's own sign-ins take one of its places first.
     pub fn connect(target: &Target) -> Result<Self, PgError> {
-        let mut place = None;
-        if target.user == crate::server::USER {
-            use crate::server::admin::Traffic;
+        use crate::server::admin::Traffic;
+        let place_at = (target.user == crate::server::USER).then(|| {
             let traffic = if target.database == crate::ident::MANAGEMENT_DB {
                 Traffic::Management
             } else {
                 Traffic::Schema
             };
-            let taken = crate::server::admin::take(target.port, traffic, target.until);
-            place = Some(taken.map_err(PgError::of_wait)?);
-        }
-        Self::open(target, place)
+            (target.port, traffic, target.until)
+        });
+        Self::open(target, place_at)
     }
 
     /// Signs in to `target` as a project's own tool does, such as a migration in a template build
@@ -103,11 +112,33 @@ impl Conn {
 
     /// Lets the broker's place go, because the room of a case pays for this connection from now
     /// on: the room is reserved, and the case does not use all of it.
-    pub(crate) fn move_into_room(&mut self) {
+    pub(crate) fn leave_place(&mut self) {
         self.place = None;
     }
 
-    fn open(target: &Target, place: Option<crate::lock::Held>) -> Result<Self, PgError> {
+    /// Holds one of the broker's places again, waiting for one if it must, before the room that
+    /// paid for this connection goes to another case.
+    pub(crate) fn take_place(&mut self) -> Result<(), PgError> {
+        if let (None, Some((port, traffic, until))) = (&self.place, self.place_at) {
+            let taken = crate::server::admin::take(port, traffic, until);
+            self.place = Some(taken.map_err(PgError::of_wait)?);
+        }
+        Ok(())
+    }
+
+    /// Ends the connection and returns once the server no longer counts it, which its end of the
+    /// stream shows. A server that does not answer within the target's timeout is not waited for
+    /// any longer. The drop's own goodbye then meets a closed stream.
+    pub(crate) fn end(mut self) {
+        let _ = self.stream.write_all(&message(b'X', &[]));
+        let _ = io::copy(&mut self.stream, &mut io::sink());
+    }
+
+    fn open(target: &Target, place_at: Option<PlaceAt>) -> Result<Self, PgError> {
+        let place = place_at
+            .map(|(port, traffic, until)| crate::server::admin::take(port, traffic, until))
+            .transpose()
+            .map_err(PgError::of_wait)?;
         let (host, port) = (target.host.as_str(), target.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
@@ -120,6 +151,7 @@ impl Conn {
         let mut conn = Self {
             stream: Box::new(stream),
             place,
+            place_at,
         };
         conn.start(target)?;
         Ok(conn)
@@ -269,6 +301,11 @@ impl Conn {
     }
 }
 
+/// The server is told, and its answer is not waited for: it closes the stream only once its process
+/// has ended, about 2 ms later, and counts the connection until shortly before. On a server with one
+/// slot left, the next connection found that slot free every time on a quiet machine. With two busy
+/// loops a core, 38 to 50 of 400 were refused, for 10 to 13 ms in the median and 24 ms at most. A
+/// connection whose slot is needed at once, such as one inside a copy, ends with [`Conn::end`].
 impl Drop for Conn {
     fn drop(&mut self) {
         let _ = self.stream.write_all(&message(b'X', &[]));
@@ -345,131 +382,4 @@ pub fn random_hex(bytes: usize) -> io::Result<String> {
 
 fn random_nonce() -> Result<String, PgError> {
     Ok(random_hex(18)?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A server that sends `script` and keeps what the client writes.
-    struct Scripted {
-        input: io::Cursor<Vec<u8>>,
-    }
-
-    impl io::Read for Scripted {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            io::Read::read(&mut self.input, buf)
-        }
-    }
-
-    impl io::Write for Scripted {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn auth(code: i32, rest: &[u8]) -> Vec<u8> {
-        let mut body = code.to_be_bytes().to_vec();
-        body.extend_from_slice(rest);
-        message(b'R', &body)
-    }
-
-    fn sign_in_against(script: Vec<u8>) -> Result<(), PgError> {
-        let mut conn = Conn {
-            stream: Box::new(Scripted {
-                input: io::Cursor::new(script),
-            }),
-            place: None,
-        };
-        conn.sign_in(Some("secret"))
-    }
-
-    #[test]
-    fn only_a_scram_server_that_proves_the_password_is_signed_in_to() {
-        let trust = sign_in_against(auth(0, &[]));
-        assert!(
-            matches!(&trust, Err(PgError::Auth(m)) if m.contains("without a password")),
-            "{trust:?}"
-        );
-        let cleartext = sign_in_against(auth(3, &[]));
-        assert!(
-            matches!(&cleartext, Err(PgError::Auth(m)) if m.contains("cleartext")),
-            "{cleartext:?}"
-        );
-        let md5 = sign_in_against(auth(5, &[1, 2, 3, 4]));
-        assert!(
-            matches!(&md5, Err(PgError::Auth(m)) if m.contains("MD5")),
-            "{md5:?}"
-        );
-        // SCRAM started, then Ok with no server-final: the server never proved the password.
-        let mut early = auth(10, b"SCRAM-SHA-256\0\0");
-        early.extend(auth(0, &[]));
-        let early = sign_in_against(early);
-        assert!(
-            matches!(&early, Err(PgError::Auth(m)) if m.contains("before it proved")),
-            "{early:?}"
-        );
-        // A final message before the client's proof is out of order.
-        let mut skipped = auth(10, b"SCRAM-SHA-256\0\0");
-        skipped.extend(auth(12, b"v=AAAA"));
-        assert!(sign_in_against(skipped).is_err());
-    }
-
-    /// A role at its connection limit is refused after sign-in, and the server closes the stream
-    /// with no `ReadyForQuery`: the refusal is the error, not the closed stream.
-    #[test]
-    fn a_fatal_error_before_ready_is_the_servers_refusal() {
-        let mut body = Vec::new();
-        for (k, v) in [
-            (b'S', "FATAL"),
-            (b'C', "53300"),
-            (b'M', "too many connections for role \"fgc_a\""),
-        ] {
-            body.push(k);
-            body.extend_from_slice(&cstr(v));
-        }
-        body.push(0);
-        let mut conn = Conn {
-            stream: Box::new(Scripted {
-                input: io::Cursor::new(message(b'E', &body)),
-            }),
-            place: None,
-        };
-        let refused = conn.until_ready(&mut Vec::new());
-        assert!(
-            matches!(&refused, Err(PgError::Server { code, .. }) if code == "53300"),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn quoting_doubles_the_quote() {
-        assert_eq!(ident(r#"a"b"#), r#""a""b""#);
-        assert_eq!(literal("it's"), "'it''s'");
-    }
-
-    #[test]
-    fn a_server_error_keeps_code_message_and_detail() {
-        let mut body = Vec::new();
-        for (k, v) in [
-            (b'S', "ERROR"),
-            (b'C', "55006"),
-            (b'M', "busy"),
-            (b'D', "1 session"),
-        ] {
-            body.push(k);
-            body.extend_from_slice(&cstr(v));
-        }
-        body.push(0);
-        assert_eq!(
-            server_error(&body),
-            PgError::Server {
-                code: "55006".into(),
-                message: "busy: 1 session".into()
-            }
-        );
-    }
 }

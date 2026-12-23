@@ -194,7 +194,7 @@ pub(crate) fn ensure_in(
     drop((mgmt, turn_held));
     crate::capacity::when_free(file.within.as_ref(), || {
         let mut mgmt = file.management(shard).map_err(|e| reach(&e))?;
-        crate::capacity::take(file, &mut mgmt)
+        crate::capacity::take(file, &mut mgmt, true)
     })?;
     let built = turn(port, name, until).and_then(|_turn| {
         let mut mgmt = locked_build(server, shard, name, until)?;

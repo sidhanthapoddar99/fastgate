@@ -7,8 +7,9 @@
 //! each of them back from the cases, so the broker is never refused, and every connection beyond
 //! them could take one that a case was promised. The room a case reserves counts one connection
 //! for the broker, so a connection that works for one case leaves its place once that room is
-//! reserved ([`crate::wire::Conn::move_into_room`]). As many copies are then made and dropped at
-//! once as cases run, and a place is held only while a case asks for its room.
+//! reserved, and holds a place again before the room is returned ([`crate::capacity::take`] and
+//! [`crate::capacity::give_back`]). As many copies are then made and dropped at once as cases run,
+//! and a place is held only while a case asks for its room or returns it.
 
 use crate::lock::{self, Held, Mode};
 use std::cell::Cell;

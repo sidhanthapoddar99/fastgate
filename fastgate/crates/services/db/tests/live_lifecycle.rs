@@ -97,6 +97,10 @@ fn lifecycle_live() {
     broker::a_close_past_the_deadline_waits_for_a_busy_place(root);
     broker::cases_that_hold_their_room_copy_at_once(root);
     broker::a_copy_that_uses_all_its_room_is_dropped_on_a_brokers_place(root);
+    broker::a_room_is_returned_on_a_brokers_place(root);
+    broker::a_standby_copy_that_fails_is_dropped_on_a_brokers_place(root);
+    broker::a_copy_takes_no_connection_once_its_drop_uses_its_room(root);
+    broker::a_client_still_signing_in_uses_its_copys_room(root);
     broker::a_full_server_refuses_no_case_beside_many_copies(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);

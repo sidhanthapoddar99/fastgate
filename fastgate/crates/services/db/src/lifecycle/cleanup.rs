@@ -139,26 +139,32 @@ fn drop_locked(
     } else {
         drop(width);
     }
-    drop_copy(rf, (&copy, &inside), mgmt, cleaned)
+    let room = lease.has_room().then_some(rf.connection_limit);
+    drop_copy(rf, (&copy, room, &inside), mgmt, cleaned)
 }
 
 fn drop_copy(
     rf: &RunFile,
-    (copy, inside): (&copy::Copy, &crate::wire::Target),
+    (copy, room, inside): (&copy::Copy, Option<u32>, &crate::wire::Target),
     mut mgmt: Conn,
     cleaned: &mut Cleaned,
 ) -> fastgate_diag::Result<()> {
     let timings = &mut cleaned.drop_timings;
     let dropping = Instant::now();
     let disposable = || crate::server::dedicated(&rf.server_dir());
-    let dropped = copy::drop_timed(&mut mgmt, copy, (Some(inside), &disposable), timings);
+    let on: (_, &dyn Fn() -> bool) = (Some(inside), &disposable);
+    let dropped = copy::drop_timed(&mut mgmt, copy, room, on, timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
     dropped?;
+    // A session that reserved for its whole run hands the case's room on with the lease, so the
+    // connection that the room paid for ends first.
+    let mut mgmt = capacity::per_case(rf).then_some(mgmt);
     elapsed(&mut timings.lease_remove_us, || {
         retire_lease(rf, &copy.name)
     })?;
-    capacity::give_back(rf, &mut mgmt)
+    mgmt.as_mut()
+        .map_or(Ok(()), |mgmt| capacity::give_back(rf, mgmt))
 }
 
 pub(super) fn before_drop(
