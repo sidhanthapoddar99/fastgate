@@ -5,9 +5,14 @@
 use crate::process::redact::Redactor;
 use fastgate_cache::declared::FoundFiles;
 use fastgate_workspace::config::FastIgnore;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// How many files the text names before it counts the rest.
 const NAMED: usize = 5;
+/// How many folders with changed files it names before it counts the rest. Each one it leaves out can
+/// cost another run that stores no pass.
+const FOLDERS: usize = 32;
 
 /// The warning for the counted ignored files that appeared while `target` ran: `appeared`, which
 /// no config says it writes and whose first entry may have a hint, and `written`, which its config says it
@@ -54,6 +59,36 @@ pub(super) fn left_behind(
         text.push_str(&hint);
     }
     Some(text)
+}
+
+/// The `folders` in which files changed too, beside the one of `first`, which is told by its own name.
+/// A folder inside another one of them adds nothing, and a protected one is not told.
+pub(super) fn other_folders(
+    first: &str,
+    folders: &BTreeSet<PathBuf>,
+    redactor: &Redactor,
+) -> String {
+    let own = Path::new(first).parent();
+    // A folder comes before what lies in it.
+    let mut outer: Vec<&PathBuf> = Vec::new();
+    for folder in folders {
+        if !outer.iter().any(|known| folder.starts_with(known)) {
+            outer.push(folder);
+        }
+    }
+    let others = outer.iter().filter(|folder| own != Some(folder.as_path()));
+    let shown = others.filter_map(|folder| redactor.visible_ignored(folder));
+    let mut shown: Vec<_> = shown.map(|folder| format!("`{folder}`")).collect();
+    let more = shown.len().saturating_sub(FOLDERS);
+    shown.truncate(FOLDERS);
+    match (more, shown.split_last()) {
+        (0, Some((last, before))) if !before.is_empty() => {
+            format!("{} and {last}", before.join(", "))
+        }
+        (0, _) => shown.concat(),
+        (1, _) => format!("{} and 1 more folder", shown.join(", ")),
+        (n, _) => format!("{} and {n} more folders", shown.join(", ")),
+    }
 }
 
 /// The first files of `found` by name, and how many more there are.

@@ -99,6 +99,9 @@ pub struct Outputs {
     /// An ignored entry that was there at the start and changed during the command, with the
     /// optional advice for its `.fastignore` entry.
     pub warning: Option<IgnoredChange>,
+    /// The folder of each ignored file that was there at the start and changed during the command,
+    /// or the file itself at the checkout's top, relative to it.
+    pub changed_in: BTreeSet<PathBuf>,
     /// The files that were written during the command, hold what they held, and that the config
     /// does not say the run writes, when they are why no pass is stored.
     pub put_back: FoundFiles,
@@ -421,7 +424,14 @@ impl Whole {
                 }
                 continue;
             }
-            let warn = publishing && out.warning.is_none() && self.ignored.held(&path);
+            let held = publishing && self.ignored.held(&path);
+            if held && now.held(&path) {
+                let folder = path
+                    .parent()
+                    .filter(|folder| !folder.as_os_str().is_empty());
+                out.changed_in.insert(folder.unwrap_or(&path).to_owned());
+            }
+            let warn = held && out.warning.is_none();
             if change.is_none() || warn {
                 let entry =
                     IgnoredChange::of(now, &path, visible, self.kept.files.exclusions(), advice);

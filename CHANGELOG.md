@@ -29,6 +29,9 @@ Fixed
 - **A warning of uv no longer stops a lint or typecheck unit** with `launcher = ["uv", "run"]`. uv writes one for a project without `requires-python`, for example, and the unit ended with exit 3 and `FG9003`.
 - **The live view no longer crashes on the page Global** when the settings could not be read, or came later than the choices of `fastgate setup`.
 - **An export keeps which failures share a cause,** and the names of its columns.
+- **With Vitest 3, a test file that crashes or does not load is red.** Such a run ended with exit 3 and named no file, or left the file out of the failures. Vitest 4 and 5 were right already.
+- **`FG6038` names every file at once.** It named the first file that a run read and changed, so each new line in `rewrites` led to the next file. The one line it prints now holds all of them, and the files the run put back too.
+- **A queue's folder in RAM goes with its last run.** The empty folder stayed in `/tmp/.fastgate-<uid>` before.
 
 ## 0.7.0
 
