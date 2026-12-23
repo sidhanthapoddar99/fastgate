@@ -433,3 +433,29 @@ fn a_run_in_a_subfolder_reuses_the_pass_made_at_the_root() {
     project.run_in(&below, &CHANGED, (0, &["alpha"]));
     project.reused(&CHANGED, ALPHA);
 }
+
+/// The edit reaches `alpha` alone, and a test of `beta` opens an ignored file that moved too. Git
+/// does not show that file, so the target runs whole, by itself and as a part of another.
+#[test]
+fn an_ignored_file_that_moved_beside_the_edit_ends_the_narrowing() {
+    let part = CONFIG.replace("budget", "selection = 'opt-in'\nbudget")
+        + "[target.whole]\nboundary = 'sources'\nrunner = 'parts'\nparts = ['t']\n";
+    for (config, names) in [(CONFIG.to_owned(), vec!["t"]), (part, vec!["whole", "t"])] {
+        let project = Project::new(&config.replace("'**/*.rs'", "'**/*.rs', 'data/**'"));
+        project.sample.write(".gitignore", "/target\n/data/\n");
+        project.sample.write("data/opened", "A");
+        let opens = "opens\n#[test]\nfn opens() {\n    \
+                     assert!(!std::fs::read(\"../data/opened\").unwrap().is_empty());\n}";
+        project.edit("beta", opens);
+        commit(project.root(), "a test that opens an ignored file");
+        project.run(&names[..1], &["alpha", "beta"]);
+        for (index, name) in [None].into_iter().chain(names.iter().map(Some)).enumerate() {
+            let words: Vec<&str> = name.copied().into_iter().chain(CHANGED).collect();
+            project.edit("alpha", &format!("edit {index}"));
+            project.run(&words, &["alpha"]);
+            project.edit("alpha", &format!("edit {index}, with the file"));
+            project.sample.write("data/opened", &format!("B{index}"));
+            project.run(&words, &["alpha", "beta"]);
+        }
+    }
+}
