@@ -1,5 +1,5 @@
-//! How many bytes a store holds, counted as its files come and go, so a run checks the store's cap
-//! without walking every file in it.
+//! How many bytes a folder holds: [`allocated`] walks it, and a store's count is kept as its files
+//! come and go, so a run checks the store's cap without a walk.
 //!
 //! Beside the store `<dir>`, outside the files the count covers: `<dir>.size` holds the count as the
 //! last fold left it, and each change to the store appends its bytes, more or fewer, to
@@ -59,6 +59,44 @@ pub fn forget(dir: &Path) {
     for name in ["size", "size.add", "size.folding"] {
         let _ = fs::remove_file(beside(dir, name));
     }
+}
+
+/// The bytes the tree at `root` allocates on its own filesystem. A hard link counts once, and a
+/// link is never followed.
+#[cfg(unix)]
+pub fn allocated(root: &Path) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let root_meta = root.symlink_metadata()?;
+    let device = root_meta.dev();
+    let mut bytes = 0u64;
+    let mut pending = vec![(root.to_path_buf(), root_meta)];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some((path, meta)) = pending.pop() {
+        if meta.dev() != device || !seen.insert(meta.ino()) {
+            continue;
+        }
+        bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
+        if meta.is_dir() {
+            for entry in fs::read_dir(&path)? {
+                let entry = entry?;
+                match entry.path().symlink_metadata() {
+                    Ok(meta) => pending.push((entry.path(), meta)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+pub fn allocated(root: &Path) -> io::Result<u64> {
+    root.symlink_metadata()?;
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "allocated blocks are not measured on Windows",
+    ))
 }
 
 /// Serialize a replacement and its byte delta without blocking readers of the store.
@@ -143,6 +181,28 @@ fn decode(record: &[u8; RECORD]) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_counts_hard_links_once_and_never_walks_symlinks() {
+        use std::os::unix::fs::MetadataExt;
+        let temp = tempfile::tempdir().expect("fixture");
+        let root = temp.path().join("target");
+        fs::create_dir(&root).expect("target directory");
+        let artifact = root.join("artifact");
+        fs::write(&artifact, [1; 8192]).expect("allocate artifact");
+        fs::hard_link(&artifact, root.join("same-artifact")).expect("hard link");
+        let elsewhere = temp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).expect("another directory");
+        fs::write(elsewhere.join("other"), [1; 16384]).expect("allocate unrelated output");
+        let link = root.join("outside");
+        std::os::unix::fs::symlink(elsewhere, &link).expect("external link");
+        let blocks = |path: &Path| path.symlink_metadata().expect("allocation").blocks();
+        assert_eq!(
+            allocated(&root).expect("inventory"),
+            (blocks(&root) + blocks(&artifact) + blocks(&link)) * 512
+        );
+    }
 
     #[test]
     fn a_small_count_folds_deltas_without_walking_or_rewriting_a_quiet_counter() {

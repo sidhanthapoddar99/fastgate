@@ -50,7 +50,7 @@ fn newest(dir: &Path) -> (Seen, u64) {
     let at = read::causes::At {
         conn: reader.connection(),
         before_ms: NOW,
-        placed: true,
+        written: u32::MAX,
     };
     let seen = read::causes::seen(&at, 1).expect("causes");
     let seen = seen.into_iter().next().expect("a cause");

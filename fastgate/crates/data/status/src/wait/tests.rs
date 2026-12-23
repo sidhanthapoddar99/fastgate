@@ -33,6 +33,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         class: "suite".into(),
         priority: "normal".into(),
         started_by: Starter::Unknown,
+        fastgate: None,
         threads: 4,
         memory: 2 << 30,
         memory_now: None,

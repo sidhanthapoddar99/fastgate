@@ -574,6 +574,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 ## Cleaning up
 
 - `fastgate cache status` lists what each project stores, with its build folders.
+- To remove a whole project with its history, use `fastgate projects remove` (`03_commands.md` § `fastgate projects`).
 - A run removes the oldest passes by itself when the project holds too many (`02_config.md` § Room for stored passes).
 - `fastgate cache prune` shows what manual cleanup would remove, and `fastgate cache prune --apply` removes it. `--project <id>` limits either one, and `fastgate cache status --project <id>`, to one project.
 - A manual prune also removes every shared Rust build folder that no run holds, so the next run fills a new one.

@@ -23,7 +23,6 @@ pub(crate) mod progress;
 pub(crate) mod record;
 pub(crate) mod reused;
 pub(crate) mod skip_list;
-pub(crate) mod started;
 pub(crate) mod stopped;
 pub(crate) mod verdict;
 pub(crate) mod waited;

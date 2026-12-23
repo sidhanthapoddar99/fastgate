@@ -98,6 +98,7 @@ fn running(
         class: "suite".into(),
         priority: "normal".into(),
         started_by: starter(slot),
+        fastgate: Some("0.1.230".into()),
         threads,
         memory: gib(memory),
         memory_now: Some(gib(held)),

@@ -28,14 +28,56 @@ pub struct Tracked {
     pub key: String,
     /// The key's short form, which `fastgate improve set` takes.
     pub id: String,
-    /// `not-started`, `in-progress`, `fixed`, `dropped`, or `not-addressed`: a person called it
-    /// fixed and a refresh held it since.
+    /// `not-started`, `in-progress`, `fixed`, `dropped`, or one of two that fastgate works out.
+    /// `not-addressed`: a person called it fixed and a refresh held it since.
+    /// `gone`: it stopped after another version of fastgate than the one that last held it looked,
+    /// so that version may not look for it any more.
     pub status: String,
     /// How many refreshes held it.
     pub seen: u64,
+    /// How many refreshes in a row missed it since it was last seen.
+    #[serde(default)]
+    pub missing: u32,
     pub first_ms: u64,
+    /// The run that first held it, and its version of fastgate; `None` when that is not known.
+    #[serde(default)]
+    pub first: Option<ShownBy>,
     /// When a refresh last held it; `None` for a key only a person set.
     pub last_seen_ms: Option<u64>,
+    /// The run that last held it, in the same way.
+    #[serde(default)]
+    pub last: Option<ShownBy>,
+    /// Who set the status it has; `None` when nobody did.
+    #[serde(default)]
+    pub set: Option<StatusSet>,
+}
+
+/// How a suggestion got its status.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct StatusSet {
+    /// `person`, or `fastgate` when it stopped finding the suggestion.
+    pub by: String,
+    pub at_ms: u64,
+    /// The version of fastgate that wrote it; `None` when that is not known.
+    pub fastgate: Option<String>,
+}
+
+/// The run that showed a suggestion or a failure cause.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ShownBy {
+    /// Its version of fastgate.
+    pub fastgate: String,
+    /// What `fastgate analyze run` takes; `None` once the store no longer keeps the run.
+    pub short_id: Option<String>,
+}
+
+impl From<fastgate_analytics::commands::ShownBy> for ShownBy {
+    fn from(by: fastgate_analytics::commands::ShownBy) -> Self {
+        Self {
+            fastgate: by.fastgate,
+            short_id: by.short_id,
+        }
+    }
 }
 
 impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
@@ -45,8 +87,16 @@ impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
             status: entry.shown().to_owned(),
             key: entry.key,
             seen: entry.seen,
+            missing: entry.missing,
             first_ms: entry.first_ms,
+            first: entry.first.map(ShownBy::from),
             last_seen_ms: entry.last_seen_ms,
+            last: entry.last.map(ShownBy::from),
+            set: entry.set.map(|set| StatusSet {
+                by: set.by.word().to_owned(),
+                at_ms: set.at_ms,
+                fastgate: set.fastgate,
+            }),
         }
     }
 }

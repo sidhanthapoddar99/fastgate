@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, Fri 16:48, by A…  ✗ failed in 3m 26s
  │ 1 ●3  │
- │▌2     │ ╭ Failures ───────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
+ │▌2     │ ╭ Failures ─────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
  │ 3 ✗2  │ │ ✗ 3 of 1,395 tests failed, first at                              │
  │ 4     │ │   crates/api/tests/projects.rs:161                               │
  │ 5     │ │   assertion: rename returns 200                                  │
@@ -31,7 +31,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s       │ │ 1,388 passed          │ │ 11.4 GB      │ │ 13.1 GiB     │ │ 12.2 of 32     │
  │                    │ │ usual 2m 44s │ │ ✗ 3 failed, 4 skipped │ │ usual 8.9 GB │ │ by api       │ │ on average     │
  │ Resources          │ ╰──────────────╯ ╰───────────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────────╯
- │ Speed            4 │ ╭ Failures ──────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
+ │ Speed            4 │ ╭ Failures ────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
  │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
  │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                           │
  │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                           │
@@ -72,7 +72,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB          │ │ 12.2 of 32           │
  │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one target: api        │ │ on average           │
  │ Resources          │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰───────────────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ Failures ──────────────────────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
+ │ Speed            4 │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
  │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
  │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
  │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
@@ -146,7 +146,7 @@
  │ 3 ✗2  │ │ 6s           │ │ —           │ │ —             │ │ —             │
  │ 4     │ │ no usual yet │ │ no test ran │ │ no target ran │ │ no target ran │
  │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰───────────────╯ ╰───────────────╯
- │ 6     │ ╭ Failures ───────────────────────────── Run ID a14bc9fd25d0  ⧉ i ─╮
+ │ 6     │ ╭ Failures ─────────── Run ID a14bc9fd25d0  ⧉ i  fastgate 0.1.230 ─╮
  │ ·     │ │ ! gate could not run                                             │
  │ ·     │ │   uv was not found on PATH                                       │
  │ 7     │ │ ── Run it again ──────────────────────────────────────────── ⧉ c │
@@ -237,7 +237,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB          │ │ 12.2 of 32           │
  │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one target: api        │ │ on average           │
  │ Resources          │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰───────────────────────────╯ ╰──────────────────────╯
- │ Speed            4 │ ╭ Failures ──────────────────────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
+ │ Speed            4 │ ╭ Failures ────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i  fastgate 0.1.230 ─╮
  │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
  │ Activity         6 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
  │ Remote CI        · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │

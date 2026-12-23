@@ -164,15 +164,43 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run, by its run ID (below the table). For a lint, format or typecheck unit it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all targets and units that share it: `web-oxlint ran: …` |
 | `fastgate analyze run <ID>` | from 0.7.1, everything about one kept run: where its time went, what set its end, its failures and since when, and what came next (`19_analyze.md`) |
 | `fastgate analyze` | from 0.7.1, the kept runs added up: core time, time to the verdict, threads used, and the targets and runs that took the most (`19_analyze.md`) |
+| `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
+| `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
 | `fastgate times` | the slowest cases and how their time changed |
-| `fastgate improve` | each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, and what to change |
+| `fastgate improve` | each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, from 0.7.1 the version and the run ID that first and last showed it, and what to change |
 | `fastgate improve set <id> <status>` | saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash |
 
 - From 0.7.1 every kept run has a run ID of 12 hexadecimal digits, such as `4f2a9c01d7be`. A person copies it in the live view, in the details of a run (`Run ID`, a click on it or `i`), and gives it to you: `fastgate analyze run 4f2a9c01d7be` tells about the run, and `fastgate why <target> --run 4f2a9c01d7be` about one target's reuse in it. The first 6 characters or more are enough when only one run fits; when more fit, the command lists them and exits 2 (FG1033), so ask for more of it. `analyze run` finds a run of any project; `why --run` exits 2 for another project's run and names that project. The run's internal ID (`run_id`) works too. The first line of `fastgate last` shows both, and `--json` has the ID as `short_id`.
 - Set a suggestion `in-progress` when you start on it, and `fixed` once your change is in, so the next agent and the live view's Improve page see where it stands. fastgate calls one fixed by itself after 10 gate refreshes in a row miss it, but never changes a status a person set to `dropped` or `fixed`. One a person called fixed that a gate still finds reads `not-addressed`: the change did not end it. An unknown id exits 2 (FG1001).
+- From 0.7.1 `fastgate improve` says which fastgate found a suggestion and in which run. Open that run with `fastgate analyze run <ID>` to see what it saw. A suggestion that an older version gave and the installed one no longer finds stands under `closed:` as `gone`, so do nothing about it. `unknown` or `not kept` means that nobody can tell the run any more, never that there was none.
 - `fastgate last` exits 0 also when the run it shows had failed, so read its verdict line.
 - It exits 3 when a newer run still runs or was killed. The first line says so, and the report below it is the older one.
 - Bare `fastgate`, or `fastgate tui`, opens the live view in a terminal. Never open it yourself, because it waits for keys; read `fastgate status --machine --json` instead. Without a terminal, bare `fastgate` prints the help and exits 2 (FG1006), and `fastgate tui` exits 3 (FG1015). Bare `fastgate` stays out of the view when `FASTGATE_NO_TUI=1` or `TERM=dumb` is set. The live view shows runs as they happen, a Details section for the selected run (each target with its state or time, and the threads, memory and disk writes the run used), who runs what and how often, the machine, and the Settings section (`02_config.md` § Where the config lives). From 0.7.1 its side menu holds Now, Runs and Errors, then Resources (Speed, Disk, Activity, Remote CI), Analytics (Analytics, Improve, Vulnerabilities, AI slop guard, Code quality) and Settings. Activity is the page that older versions call Analytics. Remote CI, Analytics, AI slop guard and Code quality are coming soon and show no numbers, so send a person who asks where the time went to `fastgate analyze`. It takes the mouse: a click selects a page or a row, the wheel scrolls, also Details, and resting on a bar or a target says what it shows. Hold Shift to select text in it. Every page shows the selected row in one Details panel, under the list when the terminal is too narrow for both; a command in it has a `[copy]` button, and `c` copies it, as `i` copies the ID of the run from 0.7.1. The Errors page names each cause by its kind and its test, and `o` in its Details opens the cause's newest run on the Runs page. A failed run's row on the Runs page marks how much failed and where, and every page reads a failure the same way: its kind, a short gist with long values folded, and the two sides of a comparison. From 0.7.1 `fastgate tui --last-page` opens the view where it was left, also after its terminal was closed: the page, its tab, the time range, the project, the search and the open run. Without the flag, and with no place kept, it opens on Now. `fastgate tui theme` prints the view's colour theme, and `fastgate tui theme <name>` saves one in `tui.toml` in fastgate's home. When a newer fastgate is installed in its place, `R` restarts the view into it. It hides narrowed runs, those given `--filter` or `--case`, at first: their rows and their part of every page's sums. The chip after the project chip says how many it hides, and `n` or a click on it shows them. A failure a narrowed run met stays on Errors either way, and a usual time counts full runs only either way.
+
+## `fastgate projects`
+
+From 0.7.1, `fastgate projects` lists what fastgate keeps of every project on this machine: its kept runs, its last run, the bytes of its logs, passes and builds in fastgate's home, and a mark. `active` has a run or a kept service that is alive, `temporary` has every checkout in the system's folders for temporary files, such as `/tmp` and `/var/tmp`, whatever `TMPDIR` says, and `gone` has no folder any more.
+
+Use `fastgate projects remove` after you made a project to try something, and when the user asks to clean up:
+
+```text
+$ fastgate projects remove trial
+Would remove 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
+project             runs  last run       logs    passes   builds  mark       folder of the last run
+trial-4f2a9c01d7be     3  1h ago    124.0 KiB  20.0 KiB  8.0 KiB  temporary  /tmp/trial
+Nothing was removed. --apply removes them, and that can not be undone. The sums of a day by who started the runs name no project, so they stay as they are.
+$ fastgate projects remove trial --apply
+Removed 1 project, 3 runs, 152.0 KiB in fastgate's home (41 rows of the history):
+```
+
+- Name one or more projects, or choose them with `--temporary`, `--gone` and `--unused 30d`. Several filters choose the projects that fit all of them.
+- Without `--apply` it only shows what would go. A removal can not be undone, so remove without asking only a project that you made yourself in this session. For any other, show the user the preview and ask.
+- It removes the runs, times, failures, suggestions, logs, passes and builds in fastgate's home. It never touches the project's own folder, and a removed project that runs again starts as a new one.
+- `gone` also fits a project on a disk that is not mounted. Check the folder's path before you apply `--gone`.
+- An active project is refused by name (FG1035). With a filter it stays, and the others go.
+- A temporary project goes by itself seven days after its last run, so leave the ones that are not yours.
+- After an interruption run the same `fastgate projects remove` with `--apply` again: it finishes the removal. One for another project deletes only what the stopped one had already taken away.
+- To try fastgate itself, give it a home of its own: `FASTGATE_HOME=$(mktemp -d) fastgate run`. Then the trial leaves nothing in the user's history.
 
 ## `fastgate drift`
 

@@ -116,12 +116,19 @@ fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_di
         .as_ref()
         .map(|costs| disks([home.root(), &costs.origin.root]))
         .unwrap_or_default();
-    let command = costs.map(|costs| costs.settled(exit));
+    let (command, held) = costs
+        .map(|mut costs| {
+            let held = costs.held.take();
+            (costs.settled(exit), held)
+        })
+        .unzip();
+    let held = held.flatten();
     commands::record_ended(
         &mut store,
         Ended {
             runs: &runs,
             command: command.as_ref(),
+            held: held.as_ref(),
             disks: &disks,
         },
     )

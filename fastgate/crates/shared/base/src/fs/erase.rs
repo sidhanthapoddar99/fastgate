@@ -4,6 +4,7 @@
 
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
 /// Whether a running program's own file may be removed while it runs: Unix lets it go, Windows
 /// holds it until the program ends.
@@ -66,6 +67,41 @@ pub fn whole(path: &Path) -> io::Result<()> {
     std::fs::remove_dir_all(path)
 }
 
+/// As [`whole`], but it stops at `until`, and says whether all of it is gone.
+pub fn whole_until(path: &Path, until: Instant) -> io::Result<bool> {
+    match until_then(path, until) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn until_then(path: &Path, until: Instant) -> io::Result<()> {
+    super::tree::remove_until(path, Some(until))
+}
+
+/// Removes the innermost folders first and looks at the time before each one.
+#[cfg(not(target_os = "linux"))]
+fn until_then(path: &Path, until: Instant) -> io::Result<()> {
+    if Instant::now() >= until {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        // A folder that can not be read here gets that access below.
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                match until_then(&entry.path(), until) {
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(e),
+                    // The folder around it is removed whole, and says what stops it.
+                    _ => {}
+                }
+            }
+        }
+    }
+    whole(path)
+}
+
 /// Gives the owner read, write and enter on every folder of the tree at `dir`, so its entries can
 /// be removed.
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -112,6 +148,21 @@ mod tests {
         assert!(!tree.exists());
         assert_eq!(std::fs::read_to_string(&outside).expect("kept"), "keep");
         whole(&tree).expect("a tree that is gone is no error");
+    }
+
+    #[test]
+    fn a_removal_with_an_end_says_whether_all_of_it_is_gone() {
+        let dir = tempfile::tempdir().expect("temp");
+        let tree = dir.path().join("tree");
+        std::fs::create_dir_all(tree.join("a/b")).expect("tree");
+        std::fs::write(tree.join("a/b/file"), "x").expect("file");
+        let now = Instant::now();
+        assert!(!whole_until(&tree, now).expect("stopped"));
+        assert!(tree.join("a/b/file").exists());
+        let later = now + std::time::Duration::from_secs(60);
+        assert!(whole_until(&tree, later).expect("removed"));
+        assert!(!tree.exists());
+        assert!(whole_until(&tree, later).expect("a tree that is gone is no error"));
     }
 
     #[test]

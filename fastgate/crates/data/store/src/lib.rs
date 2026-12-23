@@ -20,5 +20,5 @@ pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
 pub use locate::{
     DEFAULT_DIR, DEFAULT_TEXT, Located, Source, downloads, locate, locate_from, user_home,
 };
-pub use project::{MAX_LEN as MAX_PROJECT_ID_LEN, ProjectId};
+pub use project::{MAX_LEN as MAX_PROJECT_ID_LEN, ProjectId, is_named};
 pub use version::{OLDEST_USABLE, STATE_FORMAT, Version};

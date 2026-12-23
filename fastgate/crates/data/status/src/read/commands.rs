@@ -2,7 +2,7 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, Spread, TargetCost, TargetDay,
+    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost, TargetDay,
     TargetPhases, Writes,
 };
 use crate::outcome;
@@ -228,7 +228,9 @@ fn cause(seen: &kept::Seen) -> FailureCause {
         first_commit: seen.first_commit.clone(),
         last_ms: seen.last_ms,
         commands: seen.commands,
-        last_command: seen.last_command.clone(),
+        first: seen.first.clone().map(ShownBy::from),
+        last_command: seen.last.command.clone(),
+        last: Some(ShownBy::from(seen.last.clone())),
         case_count: seen.case_count,
         cases: seen.cases.clone(),
         rerun: seen.rerun.clone(),

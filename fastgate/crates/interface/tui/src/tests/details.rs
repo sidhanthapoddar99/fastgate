@@ -151,9 +151,15 @@ fn a_click_on_the_copy_button_copies_as_c_does() {
     assert_eq!(copies(&clicked), copies(&keyed));
 }
 
-/// The run's ID, from its line in a detail: the text between the name and the button.
+/// The run's ID, from its line in a detail: the text between the name and the button. A finding
+/// names the run that saw it last.
 fn id_of(line: &str) -> Option<&str> {
-    line.strip_prefix("Run ID")?.trim().split("  ").next()
+    let named = line.strip_prefix("Run ID");
+    named
+        .or_else(|| line.strip_prefix("Last run"))?
+        .trim()
+        .split("  ")
+        .next()
 }
 
 #[test]
@@ -184,7 +190,8 @@ fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
             }
         }
     }
-    assert_eq!(pages, [Page::Now, Page::Runs]);
+    let all = [Page::Now, Page::Runs, Page::Errors, Page::Improve];
+    assert_eq!(pages, all);
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod usual;
 
 pub use end::{Before, End, Step};
 pub use failure::Failure;
+pub(crate) use usual::LAST;
 pub use usual::{Difference, Usual};
 
 use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
@@ -133,7 +134,7 @@ pub fn story(run: &Command, history: &[Command]) -> Story {
     }
 }
 
-fn about(run: &Command) -> About {
+pub(crate) fn about(run: &Command) -> About {
     let whole = i64::try_from(run.whole.as_millis()).unwrap_or(i64::MAX);
     About {
         run: RunRow::of(run),
@@ -149,7 +150,7 @@ fn about(run: &Command) -> About {
     }
 }
 
-fn grant(run: &Command) -> Grant {
+pub(crate) fn grant(run: &Command) -> Grant {
     let peak = run
         .targets
         .iter()
