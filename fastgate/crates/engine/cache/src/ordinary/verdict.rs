@@ -230,7 +230,7 @@ impl Results {
     }
 
     /// Confirms that the target is still enabled and that each compiled input the pass recorded
-    /// is the same on the second look, whose stamps `stamps` holds.
+    /// is the same on the second look, whose stamps `stamps` holds. Returns those inputs.
     pub fn confirm_verdict_at(
         &self,
         root: &Path,
@@ -238,7 +238,7 @@ impl Results {
         attempt: &Attempt,
         stamps: &Stamps,
         require_local: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<InputStamp>, String> {
         let receipt = self
             .confirm_verdict(attempt)
             .then(|| self.receipt(&key.selector))
@@ -253,7 +253,8 @@ impl Results {
         }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(root, stamps, artifacts).map_err(|refusal| refusal.why)
+        lookup::verify_artifacts(root, stamps, artifacts.clone()).map_err(|refusal| refusal.why)?;
+        Ok(artifacts)
     }
 
     /// The key of a run whose language also named facts no file holds, such as the compiler's
@@ -470,7 +471,9 @@ pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
             .file_name()
             .to_str()
             .is_some_and(crate::maintenance::automatic::pass)
-            && super::read::<Receipt>(&entry.path()).is_some_and(|row| row.verdict.target == target)
+            && super::read::<Receipt>(&entry.path())
+                .hint()
+                .is_some_and(|row| row.verdict.target == target)
         {
             let len = entry.metadata()?.len();
             fs::remove_file(entry.path())?;

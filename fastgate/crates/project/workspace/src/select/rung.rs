@@ -87,7 +87,9 @@ pub fn for_rung_with_inputs_and_configs(
 /// show changed, and each unit of `rung` that follows such a target, directly or through others,
 /// with the same reason, as a unit follows an unverified input: the file is not among the changed
 /// paths, so a follower must check its whole scope. What reaches a part reaches each target that
-/// runs it. A target of another rung, an opt-in one or one the model does not know runs only
+/// runs it. A follower in `settled` is one whose own record holds all that its key counts, and
+/// shows no change, so what the record of another target shows is nothing to it. A target of
+/// another rung, an opt-in one or one the model does not know runs only
 /// through these, as Git's own changes would leave it. With `asked`, the targets a command names,
 /// exactly those can join, an opt-in one too.
 pub fn with_unseen(
@@ -95,6 +97,7 @@ pub fn with_unseen(
     mut plan: Plan,
     (rung, asked): (Rung, Option<&[String]>),
     unseen: Vec<(String, Reason)>,
+    settled: &BTreeSet<String>,
 ) -> Plan {
     let model = compiled.model();
     let takes = |name: &String| {
@@ -115,10 +118,16 @@ pub fn with_unseen(
             }
         }
     }
+    let own: BTreeSet<String> = triggers.keys().cloned().collect();
     propagate(model, &mut triggers);
+    for (name, indexes) in &mut triggers {
+        if settled.contains(name) && !own.contains(name) {
+            indexes.retain(|index| !recorded(&unseen[*index].1.why));
+        }
+    }
     let mut found = triggers
         .into_iter()
-        .filter(|(name, _)| takes(name))
+        .filter(|(name, indexes)| takes(name) && !indexes.is_empty())
         .peekable();
     if found.peek().is_none() {
         return plan;
@@ -129,6 +138,12 @@ pub fn with_unseen(
         picked.entry(name).or_default().extend(reasons);
     }
     with_picks(model, plan, picked)
+}
+
+/// Whether the record of a target's last pass gave this reason.
+fn recorded(why: &Why) -> bool {
+    use crate::select::plan::Unseen::{Linked, Moved, Reach};
+    matches!(why, Why::Unseen { by, .. } if matches!(by, Moved | Linked | Reach))
 }
 
 fn with_picks(

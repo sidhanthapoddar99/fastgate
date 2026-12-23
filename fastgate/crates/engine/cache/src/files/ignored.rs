@@ -12,6 +12,7 @@ mod observed;
 mod output;
 mod packages;
 mod python;
+mod record;
 mod walk;
 
 use super::scan::look;
@@ -27,6 +28,7 @@ use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
+pub use record::{Counted, Recheck};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -116,8 +118,6 @@ pub struct Ignored {
     /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
     /// it leads to, both relative to the checkout's top.
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
-    /// The counted files that the config names, relative to the checkout's top, sorted.
-    named: Vec<String>,
 }
 
 /// Serializable ignored-state inventory for coordinator-to-worker handoff inside one run.
@@ -134,7 +134,6 @@ pub(crate) struct IgnoredHandoff {
     uncovered: Vec<PathBuf>,
     unopened: Vec<PathBuf>,
     links: Vec<(PathBuf, PathBuf)>,
-    named: Vec<String>,
 }
 
 impl Ignored {
@@ -150,7 +149,6 @@ impl Ignored {
             uncovered: self.uncovered.clone(),
             unopened: self.unopened.clone(),
             links: self.links.clone(),
-            named: self.named.clone(),
         }
     }
 
@@ -168,7 +166,6 @@ impl Ignored {
             uncovered: handoff.uncovered,
             unopened: handoff.unopened,
             links: handoff.links,
-            named: handoff.named,
         }
     }
 }
@@ -292,12 +289,6 @@ impl Ignored {
     /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)
-    }
-
-    /// The counted files that `reads`, a boundary's `include` or `rewrites`
-    /// names, relative to the checkout's top, sorted.
-    pub fn named(&self) -> &[String] {
-        &self.named
     }
 
     /// The digest of every counted file's revision. It never holds in another checkout. The
@@ -435,19 +426,9 @@ fn collect(
     read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
-    // Only a config that names something can name a counted file. A folder's entry ends with a
-    // slash and names no file.
-    let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
-    let named = (names || globs.scoped()).then(|| {
-        let named = read.files.keys();
-        let named = named.filter(|path| !path.ends_with('/') && globs.named(path));
-        named.cloned().collect()
-    });
-    let named = named.unwrap_or_default();
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),
-        named,
         installed: packages.content,
         visited: cover.listed,
         files: read.files,

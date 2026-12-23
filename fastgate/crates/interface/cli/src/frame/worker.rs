@@ -1,5 +1,6 @@
 //! The selected work a supervised worker may replay.
 
+use crate::selection::unseen::{Seen, told};
 use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
@@ -22,6 +23,9 @@ struct Handed<P> {
     /// The files that the command a person started writes its own output to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_output: Vec<FileId>,
+    /// What the command found out about the ignored files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<Seen>,
 }
 
 /// The file that hands a worker its plan, which only this account can read. The command line names
@@ -39,7 +43,12 @@ impl PlanFile {
     ) -> io::Result<Self> {
         let mut writer = io::BufWriter::new(lease.hand_over()?);
         let own_output = own_output.to_vec();
-        serde_json::to_writer(&mut writer, &Handed { plan, own_output })?;
+        let handed = Handed {
+            plan,
+            own_output,
+            seen: told::last(),
+        };
+        serde_json::to_writer(&mut writer, &handed)?;
         let file = writer
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?;
@@ -51,9 +60,14 @@ impl PlanFile {
     }
 }
 
-/// In the worker: the plan in the file at `path`, and the files of the command's own output.
+/// In the worker: the plan in the file at `path`, and the files of the command's own output. Keeps
+/// what the command found out about the ignored files. A target's worker does not look at them
+/// itself, because the run it belongs to is already under way.
 pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<FileId>)> {
     let handed: Handed<WorkerPlan> = serde_json::from_slice(&std::fs::read(path)?)?;
+    if let Some(seen) = handed.seen {
+        told::keep(seen, handed.plan.target().is_none());
+    }
     Ok((handed.plan, handed.own_output))
 }
 

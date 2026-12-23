@@ -94,7 +94,9 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
         (Unseen::Declared, None) => {
             "the target counts ignored files its config names, which Git never shows".into()
         }
-        (Unseen::Moved, _) if path.is_empty() => "an ignored file the pass counts changed".into(),
+        (Unseen::Moved, _) if path.is_empty() => {
+            "an ignored file the pass counts changed, or the record of them cannot be read".into()
+        }
         (Unseen::Moved, _) => format!("{path}: an ignored file the pass counts changed"),
         (Unseen::Linked, _) if path.is_empty() => {
             "a file changed in a folder the pass counts through a link".into()

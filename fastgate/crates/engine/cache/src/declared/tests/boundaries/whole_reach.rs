@@ -21,7 +21,8 @@ fn reaching(root: &Path) -> Result<[(&'static str, [u8; 32]); 3], Unkeyable> {
     );
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &wide, deadline())?;
     inputs.scope_to_boundary(&request, "t", &wide.outputs(&request)?)?;
-    assert!(inputs.whole().unwrap().counts_whole_reach());
+    let whole = inputs.whole().unwrap();
+    assert!(whole.unlisted(whole.ignored()).reach);
     Ok(inputs.whole().unwrap().parts())
 }
 

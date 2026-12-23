@@ -59,11 +59,9 @@ pub(crate) fn unproved(
         }
         selected.insert(leaf, movement.unwrap_or_else(|| path(&resources[0])));
     }
-    if !candidates.is_empty()
-        && loaded.config.reuse != Reuse::Nothing
-        && let Some(proved) = confirmed(loaded, repo, &candidates)
-    {
-        for name in proved {
+    if !candidates.is_empty() && loaded.config.reuse != Reuse::Nothing {
+        let look = || confirmed(loaded, repo, &candidates).unwrap_or_default();
+        for name in super::unseen::told::proved(look) {
             selected.remove(name.as_str());
         }
     }

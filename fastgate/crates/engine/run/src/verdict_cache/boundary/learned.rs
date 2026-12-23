@@ -1,29 +1,32 @@
-//! A file a test opened is an input of its target from then on. The pass that learned it keeps a
-//! record of it in the checkout's store, and the next fresh run looks at it before and after,
-//! as at an input: a file that changed in between stores no pass, and one that stayed joins the new
-//! pass. A missing or stale record costs nothing but this protection.
+//! A file a test opened is an input of its target from then on. The record of the pass names it,
+//! and the next fresh run looks at it before and after, as at an input: a file that changed in
+//! between stores no pass, and one that stayed joins the new pass. A run that cannot read the
+//! record learns such a file again from its own watch.
 
-use super::observed::{BOUND, stamp_unchanged};
+use super::observed::stamp_unchanged;
 use crate::contract::ToolReplay;
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use crate::verdict_cache::{Pending, Run, snapshot::Snapshot};
 use fastgate_base::fs::inspect::Identity;
-use fastgate_cache::ordinary::learned::{Learned, revision};
-use std::collections::BTreeMap;
+use fastgate_cache::files::ignored::{Counted, Recheck};
+use fastgate_cache::input::{InputKind, InputStamp, WatchedEntry};
+use fastgate_cache::ordinary::Stored;
+use fastgate_cache::ordinary::counted::Record;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What one fresh run of a target knows of the files its passes learned.
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Recorded {
-    /// The target's record when the run was decided.
-    record: Option<Learned>,
+    /// The target's record when the run was decided. `None` when there was none.
+    record: Option<Stored<Record>>,
     /// Each file the record says a test opened, with its revision at the look before the run.
     before: Vec<(String, Option<Identity>)>,
     /// When that look began.
     looked: (i64, i64),
-    /// The files a test opened that the new pass counts, with the revisions their stamps hold.
-    opened: BTreeMap<String, Identity>,
+    /// The files a test opened that the new pass checks.
+    pub(in crate::verdict_cache) opened: BTreeSet<String>,
 }
 
 impl Recorded {
@@ -37,48 +40,53 @@ impl Recorded {
     }
 
     /// Adds the files the watch stamped in this run, relative to the checkout's top.
-    pub(super) fn learn(&mut self, stamped: Vec<(PathBuf, Identity)>) {
-        for (path, was) in stamped {
-            if let Some(path) = fastgate_base::path::slashes(&path) {
-                self.opened.insert(path, was);
-            }
-        }
+    pub(super) fn learn(&mut self, stamped: &[PathBuf]) {
+        let paths = stamped.iter();
+        self.opened
+            .extend(paths.filter_map(|path| fastgate_base::path::slashes(path)));
     }
 }
 
 impl Run<'_> {
-    /// Looks at the files the last pass of `target` learned, before its fresh run starts. The
-    /// checkout's records are read once per run.
+    /// Looks at the files the last pass of `target` learned, before its fresh run starts.
     pub(in crate::verdict_cache) fn look_learned(&mut self, target: &str, pending: &mut Pending) {
-        let records = (self.records).get_or_insert_with(|| self.store.learned(&self.loaded.root));
-        let Some(record) = records.get(target).cloned() else {
-            return;
-        };
+        let record = self.store.counted(&self.loaded.root, target);
         // The clock a change time is told by, so a later change never shows a time before the look.
         let looked = fastgate_base::fs::file::stamped_now();
         let top = &self.place.repo.top;
-        let before = record
-            .opened
-            .keys()
-            .map(|path| (path.clone(), revision(top, path)));
+        let opened = match &record {
+            Stored::Kept(record) => record.counted().map(|counted| &counted.opened),
+            Stored::Nothing | Stored::Unreadable => None,
+        };
+        let before = opened.into_iter().flatten();
         pending.learned = Recorded {
-            before: before.collect(),
+            before: before
+                .map(|path| (path.clone(), revision(top, path)))
+                .collect(),
             record: Some(record),
             looked,
-            opened: BTreeMap::new(),
+            opened: BTreeSet::new(),
         };
     }
 
     /// Only a completed snapshot can vouch for the commands a target starts.
     pub(in crate::verdict_cache) fn inspected_replay(&self, target: &str) -> Option<ToolReplay> {
-        let record = self.pending.get(target)?.learned.record.as_ref();
-        Some(
-            if record.is_some_and(|record| record.moved(&self.place.repo.top).next().is_some()) {
-                ToolReplay::Forget
-            } else {
-                ToolReplay::Allow
-            },
-        )
+        let same = match &self.pending.get(target)?.learned.record {
+            None | Some(Stored::Nothing) => true,
+            Some(Stored::Unreadable) => false,
+            Some(Stored::Kept(record)) => record
+                .counted()
+                .is_some_and(|counted| counted.moved(&self.recheck(false)).0.is_none()),
+        };
+        Some(match same {
+            true => ToolReplay::Allow,
+            false => ToolReplay::Forget,
+        })
+    }
+
+    fn recheck(&self, reads: bool) -> Recheck {
+        let rules = &self.loaded.project.fastignore;
+        Recheck::new(&self.place.repo.top, rules, reads)
     }
 
     /// Looks again at the learned files of a target that passed, after its run. One that is not as
@@ -124,53 +132,74 @@ impl Run<'_> {
                 return changed(self);
             };
             pending.observed.push(stamp);
-            pending.learned.opened.insert(path.clone(), now);
+            pending.learned.opened.insert(path.clone());
         }
         None
     }
 
-    /// Replaces the record of `target` with what its new pass counts that Git never lists.
-    pub(in crate::verdict_cache) fn keep_learned(
+    /// What a pass of `target` counts that Git does not list: all that its key counts at the look
+    /// `at`, and each file that it checks beside its key, which are its `artifacts`. `None` when
+    /// a file with a stamp of its own changed at or after `since`, or could not be read.
+    pub(in crate::verdict_cache) fn counts(
         &self,
-        target: &str,
-        learned: Recorded,
-        after: &Snapshot,
-    ) {
-        let had = learned.record.unwrap_or_default();
-        let top = &self.place.repo.top;
-        let record = self
-            .record_of(learned.opened, after)
-            .with_contents(top, &had);
-        // The store is written only when the record changes.
-        if record != had {
-            self.store.keep_learned(&self.loaded.root, target, record);
+        (target, at): (&str, &Snapshot),
+        (artifacts, opened): (&[InputStamp], BTreeSet<String>),
+        since: (i64, i64),
+    ) -> Option<Counted> {
+        let look = self.recheck(true);
+        let whole = at.inputs().whole();
+        let mut counted = whole.unlisted(at.ignored());
+        for path in self.stamped(at.inputs().stamps().iter().chain(artifacts))? {
+            let own = Path::new(&path);
+            let known = at.files.lists(own) || whole.answers_for(&at.files.root().join(own));
+            if !known && !counted.add(&look, path, since) {
+                return None;
+            }
+        }
+        counted.opened = opened;
+        counted.trace(&look);
+        if !self.scoped.contains_key(target) {
+            return Some(counted);
+        }
+        // A pass of one part says nothing of what the rest of the target counts.
+        match self.store.counted(&self.loaded.root, target) {
+            Stored::Nothing => Some(counted),
+            Stored::Kept(whole) => Some(counted.beside(whole.counted()?.clone())),
+            Stored::Unreadable => None,
         }
     }
 
-    /// The record of a pass: the files a test opened, and the ignored files the config names with
-    /// their revisions now, up to the bound of files a pass takes from the watch; the folders
-    /// behind a link whose listed files the pass counts; and whether it counts every listed file in
-    /// its reach. All paths are relative to the checkout's top, with forward slashes.
-    fn record_of(&self, opened: BTreeMap<String, Identity>, after: &Snapshot) -> Learned {
-        let top = &self.place.repo.top;
-        let whole = after.inputs().whole();
-        let room = BOUND.files.saturating_sub(opened.len());
-        let named = whole.named_ignored().iter().take(room);
-        let named = named.filter_map(|path| Some((path.clone(), revision(top, path)?)));
-        let mut opened = opened;
-        while opened.len() > BOUND.files {
-            opened.pop_last();
+    /// The files in the checkout that have a stamp in `stamps`, by path from its top, those of a
+    /// watched folder one by one.
+    fn stamped<'a>(
+        &self,
+        stamps: impl Iterator<Item = &'a InputStamp>,
+    ) -> Option<BTreeSet<String>> {
+        let canonical = |path: &Path| fastgate_base::path::canonical(path).ok();
+        let (root, top) = (&self.loaded.root, &self.place.repo.top);
+        let (real_root, real_top) = (canonical(root)?, canonical(top)?);
+        let mut paths = BTreeSet::new();
+        for (path, kind) in stamps.map(InputStamp::key) {
+            let full = real_root.join(path);
+            let own = full.strip_prefix(&real_top).or(full.strip_prefix(top));
+            let Ok(own) = own else { continue };
+            if kind == InputKind::CompiledDir {
+                let (_, held) = InputStamp::compiled_dir(&real_root, full.clone()).ok()?;
+                let files = held.iter().filter(|(_, held)| **held != WatchedEntry::Dir);
+                paths.extend(files.map(|(name, _)| own.join(name)));
+            } else {
+                paths.insert(own.to_owned());
+            }
         }
-        Learned {
-            opened,
-            named: named.collect(),
-            destinations: whole
-                .linked_folders()
-                .iter()
-                .filter_map(|folder| fastgate_base::path::slashes(folder))
-                .collect(),
-            reach: whole.counts_whole_reach(),
-            contents: BTreeMap::new(),
-        }
+        let names = paths.iter().map(|path| fastgate_base::path::slashes(path));
+        names.collect()
     }
+}
+
+/// The revision of the regular file at `path` below `top`, or `None` when it is gone or is no
+/// regular file.
+fn revision(top: &Path, path: &str) -> Option<Identity> {
+    fastgate_base::fs::inspect::identity(top, Path::new(path))
+        .ok()
+        .flatten()
 }

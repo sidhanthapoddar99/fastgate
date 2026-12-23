@@ -3,8 +3,8 @@
 #[cfg(test)]
 mod changes_tests;
 pub mod compiled;
+pub mod counted;
 pub mod ignored;
-pub mod learned;
 mod preparation;
 
 pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
@@ -180,13 +180,15 @@ impl Results {
 
     /// Read several targets from one already opened project, as a configuration check does.
     pub fn verdict_note(&self, root: &Path, target: &str) -> Option<VerdictNote> {
-        let note = read::<Retained>(&self.note_path(root, target))?;
+        let note = read::<Retained>(&self.note_path(root, target)).hint()?;
         Some(note.note)
     }
 
     /// Key parts seen in this checkout. These can narrow a lookup, never prove a pass on their own.
     pub fn previous_parts(&self, root: &Path, target: &str) -> Option<BTreeMap<String, String>> {
-        read::<Retained>(&self.note_path(root, target))?.parts
+        read::<Retained>(&self.note_path(root, target))
+            .hint()?
+            .parts
     }
 
     /// What changed since the last decision on `target` in this checkout. `None` when no decision is
@@ -198,7 +200,7 @@ impl Results {
         target: &str,
         keys: &[&VerdictKey],
     ) -> Option<VerdictDiff> {
-        let retained = read::<Retained>(&self.note_path(root, target))?;
+        let retained = read::<Retained>(&self.note_path(root, target)).hint()?;
         Some(retained.changes(keys))
     }
 
@@ -219,7 +221,9 @@ impl Results {
         let mut notes: Vec<_> = roots.enumerate().filter_map(written).collect();
         notes.sort_unstable();
         notes.into_iter().rev().find_map(|(_, place, path)| {
-            let retained = read::<Retained>(&path).filter(|note| note.parts.is_some())?;
+            let retained = read::<Retained>(&path)
+                .hint()
+                .filter(|note| note.parts.is_some())?;
             Some((place, retained.changes(keys)))
         })
     }
@@ -238,7 +242,9 @@ impl Results {
         };
         // A decision with no key skipped lookup altogether. Preserve its last pass.
         let ignored_pass = if parts.is_none() {
-            read::<Retained>(&path).and_then(|old| old.ignored_pass)
+            read::<Retained>(&path)
+                .hint()
+                .and_then(|old| old.ignored_pass)
         } else {
             note.ignored_pass.clone()
         };
@@ -250,6 +256,12 @@ impl Results {
         })
         .map_err(super::unavailable)?;
         write_ordinary(&path, &data).map_err(super::unavailable)
+    }
+
+    /// Whether `target` ever passed in the checkout at `root`, as far as its note there says.
+    fn passed(&self, root: &Path, target: &str) -> bool {
+        let note = read::<Retained>(&self.note_path(root, target)).hint();
+        note.is_some_and(|note| note.ignored_pass.is_some())
     }
 
     fn note_path(&self, root: &Path, target: &str) -> PathBuf {

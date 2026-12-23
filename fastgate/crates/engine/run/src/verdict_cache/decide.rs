@@ -17,6 +17,7 @@ use super::{Choice, Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
+use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
     VerdictState, ignored,
@@ -348,6 +349,7 @@ impl<'a> Run<'a> {
     /// The second look at every match, side by side through a fresh listing made after every first
     /// look ended, then the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
+        let since = fastgate_base::fs::file::stamped_now();
         self.answers.begin_confirmation();
         let confirmations = match lookups.next(until()) {
             Ok(confirmations) => confirmations,
@@ -397,7 +399,7 @@ impl<'a> Run<'a> {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
-            store
+            let artifacts = store
                 .confirm_verdict_at(
                     root,
                     &pending.choice.key,
@@ -411,17 +413,20 @@ impl<'a> Run<'a> {
                     "a failure ended the pass during lookup".into(),
                 ));
             }
-            Ok(())
+            Ok(artifacts)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
-            if let Err(why) = outcome {
-                changed = true;
-                self.refuse(&found.looked.target, why.0);
-                continue;
-            }
+            let artifacts = match outcome {
+                Ok(artifacts) => artifacts,
+                Err(why) => {
+                    changed = true;
+                    self.refuse(&found.looked.target, why.0);
+                    continue;
+                }
+            };
             let target = found.looked.target.clone();
             let cases = found.pass.cases.clone();
-            match self.settle(found) {
+            match self.settle(found, (&artifacts, since)) {
                 Some(reused) => {
                     decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
@@ -713,8 +718,13 @@ impl<'a> Run<'a> {
         self.pending.insert(target, pending);
     }
 
-    /// A confirmed match: reused, or in shadow mode run fresh to compare with it.
-    fn settle(&mut self, found: Matched) -> Option<Reused> {
+    /// A confirmed match: reused, or in shadow mode run fresh to compare with it. The checkout that
+    /// reuses a pass of another one, or of an earlier state, records what that pass counts here.
+    fn settle(
+        &mut self,
+        found: Matched,
+        (artifacts, since): (&[InputStamp], (i64, i64)),
+    ) -> Option<Reused> {
         let Matched { mut looked, pass } = found;
         looked.note.origin = Some(pass.origin.clone());
         if let Some(ledger) = self.shadow.as_mut() {
@@ -749,6 +759,14 @@ impl<'a> Run<'a> {
             pending.before.ignored(),
             &pass.origin,
         );
+        let name = pending.choice.key.pass(&pass.origin);
+        let place = (self.loaded.root.as_path(), target.as_str());
+        if !self.selecting && !self.store.counts_for(place.0, place.1, &name) {
+            let of = (target.as_str(), &pending.before);
+            let counted = self.counts(of, (artifacts, BTreeSet::new()), since);
+            // Where nothing can be written, the pass still answers for this run.
+            let _ = self.store.keep_counted(place, (&name, counted), || ());
+        }
         self.decisions
             .insert(target, (Some(pending.choice.key), note));
         let reused = ReusedPass {

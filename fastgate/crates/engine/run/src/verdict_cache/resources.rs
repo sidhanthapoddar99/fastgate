@@ -387,6 +387,7 @@ pub struct DeferredPass {
     failed: super::VerdictKey,
     pass: super::VerdictPass,
     artifacts: Vec<super::InputStamp>,
+    counted: Option<fastgate_cache::files::ignored::Counted>,
 }
 
 impl std::fmt::Debug for DeferredPass {
@@ -411,7 +412,10 @@ impl Run<'_> {
         pending: &super::Pending,
         key: &super::VerdictKey,
         pass: super::VerdictPass,
-        artifacts: Vec<super::InputStamp>,
+        (artifacts, counted): (
+            Vec<super::InputStamp>,
+            Option<fastgate_cache::files::ignored::Counted>,
+        ),
     ) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
@@ -420,6 +424,7 @@ impl Run<'_> {
             failed: pending.choice.failed.clone(),
             pass,
             artifacts,
+            counted,
         });
     }
 
@@ -438,13 +443,18 @@ impl Run<'_> {
                 && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
                 && self.store.confirm_verdict(&attempt)
             {
-                let _ = self.store.remember_verdict(
-                    &self.loaded.root,
-                    &attempt,
-                    &proof.key,
-                    proof.pass,
-                    proof.artifacts,
-                );
+                let root = &self.loaded.root;
+                let name = proof.key.pass(&proof.pass.origin);
+                let store = || {
+                    (self.store).remember_verdict(
+                        root,
+                        &attempt,
+                        &proof.key,
+                        proof.pass,
+                        proof.artifacts,
+                    )
+                };
+                let _ = (self.store).keep_counted((root, &target), (&name, proof.counted), store);
             }
         }
     }

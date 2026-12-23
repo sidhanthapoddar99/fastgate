@@ -382,8 +382,9 @@ fn the_report_changes_no_pass() {
     let names: Vec<&String> = before.keys().collect();
     assert!(names.iter().any(|name| name.contains("pass-")), "{names:?}");
     let records = |files: &BTreeMap<String, Vec<u8>>| {
-        let stat = files.iter().filter(|(name, _)| name.contains("stat-"));
-        stat.filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains("web/dist/out"))
+        let counted = files.iter().filter(|(name, _)| name.contains("counted-"));
+        counted
+            .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains("web/dist/out"))
             .count()
     };
     assert!(

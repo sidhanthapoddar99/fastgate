@@ -14,7 +14,7 @@ mod scope;
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
-use crate::files::ignored::{Entries, Ignored, Wanted, Where};
+use crate::files::ignored::{Counted, Entries, Ignored, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
@@ -222,13 +222,6 @@ impl Whole {
             .is_ok_and(|path| self.ignored.recorded(path))
     }
 
-    /// Whether the key counts every file that Git lists in the target's reach, docs included,
-    /// because its language cannot name which of them the target reads. An edit to any such file
-    /// can then change what the target proves.
-    pub fn counts_whole_reach(&self) -> bool {
-        self.reach_all
-    }
-
     /// The ignored files the key counts.
     pub fn ignored(&self) -> &Ignored {
         &self.ignored
@@ -239,10 +232,16 @@ impl Whole {
         &self.ignored.unwatched
     }
 
-    /// The ignored files the key counts because the config names them, relative to the checkout's
-    /// top. Git never shows an edit to one.
-    pub fn named_ignored(&self) -> &[String] {
-        self.ignored.named()
+    /// Everything a pass counts that Git does not list, with `ignored` for its ignored files, and
+    /// which listed files count that the config does not name. Git's changes lead to none of it.
+    pub fn unlisted(&self, ignored: &Ignored) -> Counted {
+        let mut counted = ignored.record(|path| self.kept.files.lists(path));
+        let folders = self.linked_folders().iter();
+        counted.destinations = folders
+            .filter_map(|folder| fastgate_base::path::slashes(folder))
+            .collect();
+        counted.reach = self.reach_all;
+        counted
     }
 
     /// Whether the regular file at `path`, an absolute path without links, is part of the key.

@@ -301,7 +301,7 @@ impl Run<'_> {
             self.warn_stamped(&target.name, stamped);
         }
         pending.observed.extend(done.stamps);
-        pending.learned.learn(done.learned);
+        pending.learned.learn(&done.learned);
         done.withhold
     }
 }

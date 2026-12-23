@@ -4,7 +4,7 @@
 
 use super::lookup::verify_artifacts;
 use super::verdict::purge;
-use super::{Attempt, Receipt, Results, VerdictKey, publish, read, unavailable};
+use super::{Attempt, Receipt, Results, Stored, VerdictKey, publish, read, unavailable};
 use crate::Unkeyable;
 use crate::declared::Stamps;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
@@ -282,10 +282,11 @@ fn unique(id: &str) -> String {
 
 /// The mark at `path`, which is empty when it cannot be read. `None` when there is none.
 fn mark_id(path: &Path) -> Option<String> {
-    if fs::symlink_metadata(path).is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
-        return None;
+    match read(path) {
+        Stored::Nothing => None,
+        Stored::Kept(id) => Some(id),
+        Stored::Unreadable => Some(String::new()),
     }
-    Some(read(path).unwrap_or_default())
 }
 
 /// The file of the same target as `marker` whose name begins with `kind`.

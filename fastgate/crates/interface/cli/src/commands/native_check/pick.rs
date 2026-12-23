@@ -163,15 +163,16 @@ fn picks<const N: usize>(
         &candidates,
         None,
     );
-    let unseen = if target.is_none() {
+    let seen = if target.is_none() {
         let save = crate::selection::unseen::Settle::Save;
         crate::selection::unseen::unseen(loaded, &candidates, &changes, save)
     } else {
-        Vec::new()
+        Default::default()
     };
     let unlisted = selection::Unlisted {
         unverified: &unverified,
-        unseen: &unseen,
+        unseen: &seen.reasons(),
+        settled: &seen.settled,
     };
     let mut widen = None;
     let unsure = changed.unsure();

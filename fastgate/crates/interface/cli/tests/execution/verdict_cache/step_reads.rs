@@ -278,3 +278,19 @@ fn a_step_above_the_parts_of_a_target_counts_too() {
         assert!(!reused(), "the step may read it");
     });
 }
+
+/// Git does not list the file, so only the record of the pass can lead to it.
+#[test]
+fn a_changed_run_finds_an_edit_to_a_file_that_only_the_step_reads() {
+    each("", "grep -q one data/local.in\n", |project| {
+        assert!(!project.reused());
+        let changed = ["--changed", "HEAD"];
+        let selected = || {
+            let (report, _) = project.run(&changed);
+            report["verdict"]["targets"]["selected"].clone()
+        };
+        assert_eq!(selected(), 0);
+        write(project.sample.dir.path(), "data/local.in", "two\n");
+        assert_eq!(selected(), project.targets.len());
+    });
+}

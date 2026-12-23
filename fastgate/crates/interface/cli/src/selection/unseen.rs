@@ -1,17 +1,23 @@
 //! The targets a change reaches through files Git never lists. Git's changes name no ignored file,
 //! so each target whose pass counts one is looked up when that file may have changed. The cost
-//! follows the targets that have a record: one read of the checkout's records, and one look at
-//! each file a record names. A target with no record costs nothing, unless its config names
-//! ignored files, which are always looked up because a new one may count.
+//! follows the targets that have a record: one read of it, and one look at each file it names. A
+//! target with no record costs nothing, unless its config names ignored files, which are always
+//! looked up because a new one may count. One whose record cannot be read is looked up too.
 
-use fastgate_cache::ordinary::Results;
-use fastgate_cache::ordinary::learned::{Learned, Records};
+use fastgate_cache::files::ignored::{Counted, Recheck};
+use fastgate_cache::ordinary::counted::Record;
+use fastgate_cache::ordinary::{Results, Stored};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::select::{Changes, Pattern, Reason, Unseen, Why};
+use fastgate_workspace::select::{Changes, Pattern, Unseen};
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::path::Path;
+use told::Found;
+pub(crate) use told::Seen;
+
+pub(crate) mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
@@ -56,86 +62,114 @@ pub(crate) enum Settle {
     ReadOnly,
 }
 
-/// Each target and the reason a file Git never lists gives to look it up. With [`Settle::Save`],
-/// a recorded file that moved but holds the recorded content selects nothing, and the record
-/// keeps its revision now, so later looks read it no more.
+/// The targets that a file Git never lists gives a reason to look up, and those whose records show
+/// no change, together with what this process was told when it started. With [`Settle::Save`], a
+/// recorded file that moved but holds the recorded content selects nothing, and the record keeps
+/// its revision now, so later looks read it no more.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
     settle: Settle,
-) -> Vec<(String, Reason)> {
+) -> Seen {
+    told::with(|| look(loaded, candidates, changes, settle))
+}
+
+fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle: Settle) -> Seen {
     let repo = candidates.repo;
-    let (store, records) = records(loaded, repo);
-    let mut found = declared(loaded, candidates, &records);
+    let store = store(loaded, repo);
+    let records = records(loaded, store.as_ref());
+    let mut seen = Seen {
+        found: declared(loaded, candidates, &records),
+        ..Seen::default()
+    };
     let from_top = from_top(repo, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
-        found.extend(compiled(store, &from_top, &found));
+        let built = compiled(store, &from_top, &seen);
+        seen.found.extend(built);
     }
-    if records.is_empty() {
-        return found;
-    }
-    let redactor = std::cell::OnceCell::new();
-    let mut settled = Vec::new();
-    for (target, learned) in records.iter() {
-        if found.iter().any(|(name, _)| name == target) {
+    let Some(store) = store.filter(|_| !records.is_empty()) else {
+        return seen;
+    };
+    let redactor = OnceCell::new();
+    // A plan reads no file, because it could not keep what it found out.
+    let save = settle == Settle::Save;
+    let recheck = Recheck::new(&repo.top, &loaded.project.fastignore, save);
+    for (target, record) in &records {
+        if seen.finds(target) {
             continue;
         }
-        let reach = || in_reach(loaded, target, learned, &changes.paths);
-        let moved = match settle {
-            Settle::Save => {
-                let (moved, fresh) = learned.settle(&repo.top);
-                settled.extend(fresh.map(|fresh| (target, fresh)));
-                moved
+        let refresh = |was: Option<&Record>, counted| {
+            if save {
+                store.refresh_counted((&loaded.root, target), was, counted);
             }
-            Settle::ReadOnly => learned.moved(&repo.top).next(),
         };
-        let reason = moved
-            .map(|path| (path, Unseen::Moved))
-            .or_else(|| {
-                learned
-                    .behind_link(&from_top)
-                    .map(|path| (Some(path), Unseen::Linked))
-            })
-            .or_else(|| reach().map(|(path, by)| (Some(path), by)));
+        let listed = |counted: &Counted| {
+            let linked = counted.behind_link(&from_top);
+            linked
+                .map(|path| (path, Unseen::Linked))
+                .or_else(|| in_reach(loaded, target, counted, &changes.paths))
+        };
+        let reason = reason(record.as_ref(), &recheck, refresh, listed);
         if let Some((path, by)) = reason {
-            let why = Why::Unseen { by, kept_by: None };
-            let reason = Reason {
-                path: path.and_then(|name| {
-                    redactor
-                        .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
-                        .visible_ignored(Path::new(name))
-                }),
-                why,
-            };
-            found.push((target.to_owned(), reason));
+            let shown = path.and_then(|name| {
+                redactor
+                    .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
+                    .visible_ignored(Path::new(name))
+            });
+            seen.found.push(Found {
+                target: (*target).to_owned(),
+                path: shown,
+                by,
+                kept_by: None,
+            });
+        } else {
+            seen.settled.insert((*target).to_owned());
         }
     }
-    if let Some(store) = store {
-        for (target, fresh) in settled {
-            store.keep_learned(&loaded.root, target, fresh);
-        }
+    seen
+}
+
+/// Why a target with this record is looked up, with the path when there is one to show: a file it
+/// counts is not as it was, or `listed` finds one that Git names. With no list, any file may have
+/// changed. `refresh` keeps what the look found out, and marks a record that cannot be read, so
+/// that the pass found by the target's key replaces it.
+fn reason<'a>(
+    record: Option<&'a Record>,
+    look: &Recheck,
+    refresh: impl Fn(Option<&Record>, Option<Counted>),
+    listed: impl Fn(&Counted) -> Option<(&'a str, Unseen)>,
+) -> Option<(Option<&'a str>, Unseen)> {
+    let unknown = Some((None, Unseen::Moved));
+    let Some(record) = record else {
+        refresh(None, None);
+        return unknown;
+    };
+    let Some(counted) = record.counted() else {
+        return unknown;
+    };
+    let (moved, fresh) = counted.moved(look);
+    if fresh.is_some() {
+        refresh(Some(record), fresh);
     }
-    found
+    match moved {
+        Some(path) => Some((path, Unseen::Moved)),
+        None => listed(counted).map(|(path, by)| (Some(path), by)),
+    }
 }
 
 /// The targets a build of which read a changed path that the config does not count for them, as the
 /// project's list has it, less those `found` already.
-fn compiled(
-    store: &Results,
-    changed: &[String],
-    found: &[(String, Reason)],
-) -> Vec<(String, Reason)> {
+fn compiled(store: &Results, changed: &[String], seen: &Seen) -> Vec<Found> {
     let list = store.compiled();
-    let new = |target: &str| found.iter().all(|(known, _)| known != target);
-    let targets = list.iter().filter(|(target, _)| new(target));
+    let targets = list.iter().filter(|(target, _)| !seen.finds(target));
     let picked = targets.filter_map(|(target, _)| {
-        let path = Some(list.first(target, changed)?.to_owned());
-        let why = Why::Unseen {
+        Some(Found {
+            target: target.to_owned(),
+            path: Some(list.first(target, changed)?.to_owned()),
             by: Unseen::Compiled,
             kept_by: None,
-        };
-        Some((target.to_owned(), Reason { path, why }))
+        })
     });
     picked.collect()
 }
@@ -146,11 +180,7 @@ fn compiled(
 /// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
 /// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
 /// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
-fn declared(
-    loaded: &Loaded,
-    candidates: &Candidates<'_>,
-    records: &Records,
-) -> Vec<(String, Reason)> {
+fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>) -> Vec<Found> {
     let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
@@ -160,10 +190,11 @@ fn declared(
         }
         // A literal input already in the pass has its own revision check below.
         // A glob can acquire a new ignored file without Git naming a change.
-        let recorded = records.get(name);
-        let known = |p: &Pattern| {
-            recorded.is_some_and(|r| r.named.contains_key(&format!("{}{}", repo.prefix, p.glob)))
-        };
+        let recorded = records
+            .get(name)
+            .and_then(|record| record.as_ref()?.counted());
+        let known =
+            |p: &Pattern| recorded.is_some_and(|r| r.holds(&format!("{}{}", repo.prefix, p.glob)));
         if globs.iter().all(known) {
             return false;
         }
@@ -177,14 +208,15 @@ fn declared(
         None => spells(name).then_some(None),
     };
     let targets = loaded.config.model.targets.keys();
-    let found = targets.filter_map(|name| declares(name).map(|kept_by| (name, kept_by)));
-    found
-        .map(|(name, kept_by)| {
-            let by = Unseen::Declared;
-            let why = Why::Unseen { by, kept_by };
-            (name.clone(), Reason { path: None, why })
+    let found = targets.filter_map(|name| {
+        Some(Found {
+            target: name.clone(),
+            path: None,
+            by: Unseen::Declared,
+            kept_by: declares(name)?,
         })
-        .collect()
+    });
+    found.collect()
 }
 
 /// The `.fastignore` lines that keep a file Git ignores, found once for every target.
@@ -233,22 +265,31 @@ impl<'a> Kept<'a> {
     }
 }
 
-/// The checkout's store and records, or none when there is no home, no store or no record yet.
-/// A home that is not there is not made.
-fn records(loaded: &Loaded, repo: &Repo) -> (Option<Results>, Records) {
-    let read = || {
-        let located = fastgate_store::locate().ok()?;
-        if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
-            return None;
-        }
-        let home = fastgate_store::Home::open(&located).ok()?;
-        let common = || Ok(repo.common_dir()?);
-        let project = crate::runview::project_id_with(loaded, common).ok()?;
-        let store = Results::open_read_only(&home, &project).ok()?;
-        let records = store.learned(&loaded.root);
-        Some((Some(store), records))
-    };
-    read().unwrap_or_default()
+/// The project's store, or none when there is no home or no store yet. A home that is not there is
+/// not made.
+fn store(loaded: &Loaded, repo: &Repo) -> Option<Results> {
+    let located = fastgate_store::locate().ok()?;
+    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
+        return None;
+    }
+    let home = fastgate_store::Home::open(&located).ok()?;
+    let common = || Ok(repo.common_dir()?);
+    let project = crate::runview::project_id_with(loaded, common).ok()?;
+    Results::open_read_only(&home, &project).ok()
+}
+
+/// What the last pass of each target counts that Git does not list. `None` for a record that
+/// cannot be read, and no entry for a target that has none.
+type Records<'a> = BTreeMap<&'a str, Option<Record>>;
+
+fn records<'a>(loaded: &'a Loaded, store: Option<&Results>) -> Records<'a> {
+    let targets = loaded.config.model.targets.keys();
+    let read = targets.filter_map(|target| match store?.counted(&loaded.root, target) {
+        Stored::Nothing => None,
+        Stored::Kept(record) => Some((target.as_str(), Some(record))),
+        Stored::Unreadable => Some((target.as_str(), None)),
+    });
+    read.collect()
 }
 
 /// The changed paths relative to the checkout's top, where a record's paths begin.
@@ -265,10 +306,10 @@ fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
 fn in_reach<'a>(
     loaded: &Loaded,
     target: &str,
-    learned: &Learned,
+    counted: &Counted,
     changed: &'a [String],
 ) -> Option<(&'a str, Unseen)> {
-    if !learned.reach {
+    if !counted.reach {
         return None;
     }
     let scope = scope(loaded, target);

@@ -193,8 +193,6 @@ pub struct Run<'a> {
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
-    /// What the checkout's passes count that Git never lists, read when a fresh run first needs it.
-    records: Option<fastgate_cache::ordinary::learned::Records>,
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
@@ -405,7 +403,6 @@ impl<'a> Run<'a> {
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
-            records: None,
             handoff: None,
             #[cfg(test)]
             snapshot_threads: None,
@@ -568,6 +565,8 @@ impl<'a> Run<'a> {
         if self.audit {
             return self.finish_audit(report);
         }
+        // A file that changes from here on may not hold what a pass counted.
+        let since = fastgate_base::fs::file::stamped_now();
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         let refused: Option<Cow<'static, str>> = if retired {
             cap.err().map(Cow::Owned)
@@ -642,7 +641,7 @@ impl<'a> Run<'a> {
                     after
                         .and_then(|after| {
                             if config {
-                                self.publish(target, pending, after)
+                                self.publish(target, pending, (after, since))
                             } else {
                                 Ok("config changed during the run")
                             }
@@ -741,7 +740,7 @@ impl<'a> Run<'a> {
         &mut self,
         target: &TargetReport,
         mut pending: Pending,
-        after: Snapshot,
+        (after, since): (Snapshot, (i64, i64)),
     ) -> Result<&'static str, Unkeyable> {
         if proof::built_other_than_keyed(
             self.loaded.config.runs.get(&target.name),
@@ -867,19 +866,31 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
+            let of = (target.name.as_str(), &after);
+            let counted = self.counts(of, (&artifacts, learned.opened), since);
             if self.borrows(&target.name) {
-                self.defer(&pending, key, pass, artifacts);
+                self.defer(&pending, key, pass, (artifacts, counted));
                 return Ok("pass awaits shared resource retirement");
             }
-            let created = (outputs.created, &after);
-            let reused = self.remember_created((target, &pending), created, (&pass, &artifacts));
-            let saved = self.store.remember_verdict(
-                &self.loaded.root,
-                &pending.attempt,
-                key,
-                pass,
-                artifacts,
-            );
+            let created = self.created_key((target, &pending), (outputs.created, &after));
+            let name = created.as_ref().unwrap_or(key).pass(&pass.origin);
+            let store = |key: &VerdictKey, pass, artifacts| {
+                let (root, attempt) = (&self.loaded.root, &pending.attempt);
+                (self.store).remember_verdict(root, attempt, key, pass, artifacts)
+            };
+            let publish = || {
+                // A pass lost here costs the next run its reuse and never an answer.
+                let created = created.filter(|created| {
+                    let own = created.selector == key.selector;
+                    own || store(created, pass.clone(), artifacts.clone()).is_ok()
+                });
+                (created, store(key, pass, artifacts))
+            };
+            let place = (self.loaded.root.as_path(), target.name.as_str());
+            let kept = self.store.keep_counted(place, (&name, counted), publish);
+            let Ok((reused, saved)) = kept else {
+                return Ok("what the pass counts could not be recorded, so it was not stored");
+            };
             if let Some(created) = &reused {
                 self.record_ignored(&target.name, created, &after);
             } else if saved.is_ok() {
@@ -887,7 +898,6 @@ impl<'a> Run<'a> {
             }
             if saved.is_ok() {
                 self.stored.insert(target.name.clone());
-                self.keep_learned(&target.name, learned, &after);
                 if reused.is_none() {
                     self.tell_what_it_left(&target.name, &outputs);
                 }

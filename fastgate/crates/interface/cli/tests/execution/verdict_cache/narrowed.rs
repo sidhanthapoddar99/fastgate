@@ -459,3 +459,19 @@ fn an_ignored_file_that_moved_beside_the_edit_ends_the_narrowing() {
         }
     }
 }
+
+/// A pass of `alpha` alone says nothing of what the build of `beta` read, so that stays on record.
+#[test]
+fn a_narrowed_pass_keeps_what_the_rest_of_its_target_counts() {
+    let project = Project::new(CONFIG);
+    project.sample.write(".gitignore", "/target\n/data/\n");
+    project.sample.write("data/made", "A");
+    let reads = "reads\nconst _: &str = include_str!(\"../../data/made\");";
+    project.edit("beta", reads);
+    commit(project.root(), "a package that compiles in an ignored file");
+    project.run(&WHOLE, &["alpha", "beta"]);
+    project.edit("alpha", "edited");
+    project.run(&CHANGED, &["alpha"]);
+    project.sample.write("data/made", "B");
+    project.run(&CHANGED, &["alpha", "beta"]);
+}

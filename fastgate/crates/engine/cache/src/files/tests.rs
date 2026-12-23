@@ -13,6 +13,7 @@ mod key;
 mod list;
 mod packages;
 mod private;
+mod record;
 mod walk;
 
 type Hook = Box<dyn FnOnce()>;

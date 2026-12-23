@@ -78,7 +78,6 @@ impl Walk<'_> {
         declared: bool,
     ) -> Option<(Chain, PathBuf)> {
         let root = &self.look.root;
-        let mut chain = Chain::default();
         let folder = self
             .folders
             .last()
@@ -89,27 +88,8 @@ impl Walk<'_> {
                 || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
         };
         let mut route = read_route(root, &mut self.read_routes);
-        let real = link::trace_within(
-            root,
-            full,
-            |at, link| !declared || route(at, link),
-            |at, meta, text| {
-                if at == full {
-                    return true;
-                }
-                let Ok(id) = file::id_with_metadata(at, meta) else {
-                    return false;
-                };
-                let Ok(hop) = at.strip_prefix(root) else {
-                    return false;
-                };
-                if !local(hop) {
-                    return false;
-                }
-                chain.add(hop, text, Stamp::new(meta, id));
-                true
-            },
-        )?;
+        let step = |at: &Path, link| !declared || route(at, link);
+        let (chain, real) = Chain::trace(root, full, step, local)?;
         local(real.strip_prefix(root).ok()?).then_some((chain, real))
     }
 
@@ -180,6 +160,39 @@ pub(in crate::files::ignored) struct Chain {
 }
 
 impl Chain {
+    /// The hops of the link at `path`, relative to `root`, wherever in the checkout they lie.
+    pub(in crate::files::ignored) fn of(root: &Path, path: &str) -> Option<Self> {
+        let (chain, _) = Self::trace(root, &root.join(path), |_, _| true, |_| true)?;
+        Some(chain)
+    }
+
+    /// The hops between the link at `full` and what it leads to, when `takes` takes each of them.
+    fn trace(
+        root: &Path,
+        full: &Path,
+        step: impl FnMut(&Path, bool) -> bool,
+        takes: impl Fn(&Path) -> bool,
+    ) -> Option<(Self, PathBuf)> {
+        let mut chain = Self::default();
+        let real = link::trace_within(root, full, step, |at, meta, text| {
+            if at == full {
+                return true;
+            }
+            let Ok(id) = file::id_with_metadata(at, meta) else {
+                return false;
+            };
+            let Ok(hop) = at.strip_prefix(root) else {
+                return false;
+            };
+            if !takes(hop) {
+                return false;
+            }
+            chain.add(hop, text, Stamp::new(meta, id));
+            true
+        })?;
+        Some((chain, real))
+    }
+
     fn add(&mut self, hop: &Path, text: &Path, stamp: Stamp) {
         self.texts = sealed(&[
             &self.texts,
