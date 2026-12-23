@@ -32,6 +32,7 @@ fn consumers(checkout: &Checkout, shared: bool) -> (Vec<Parts>, Vec<(OnDisk, Pat
     let outputs = [project.root.join("gen/out")];
     let request = |private: bool| {
         let mut request = request_for_project(&project, &project.root, &[]);
+        request.around.own = false;
         request.over = Over::Whole(Sees::Everything);
         if private {
             request.around.reads = &reads;
@@ -96,6 +97,7 @@ fn a_first_look_shares_what_the_look_before_it_read_and_the_confirming_one_does_
     let root = checkout.dir.path().join("app");
     let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
     let mut request = request_for_project(&project, &project.root, &[]);
+    request.around.own = false;
     request.over = Over::Whole(Sees::Everything);
     let place = Arc::new(place(&request));
     let first = || Listing::look(Arc::clone(&place), deadline(), true).unwrap();

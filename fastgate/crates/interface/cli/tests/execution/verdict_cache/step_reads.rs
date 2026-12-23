@@ -167,6 +167,28 @@ fn an_ignored_file_that_only_the_step_reads_counts() {
     });
 }
 
+/// Such a step can start its program without a script, and one run can ask for one target alone.
+/// Then nothing but the step makes the look go beyond the target's boundary.
+#[test]
+fn a_program_that_the_step_starts_itself_reads_what_git_ignores() {
+    for kind in [RUST, GO] {
+        let project = Stepped::new(kind, &["t"], "", "true\n");
+        let dir = project.sample.dir.path();
+        let config = std::fs::read_to_string(dir.join("fastgate.toml")).expect("a config");
+        let direct = config.replace("'sh', 'prepare.sh'", "'grep', '-q', 'one', 'data/local.in'");
+        assert_ne!(config, direct);
+        write(dir, "fastgate.toml", &direct);
+        commit(dir, "a step without a script");
+        assert!(!project.reused(), "the first run");
+        assert!(project.reused(), "the same files");
+        write(dir, "data/local.in", "one more\n");
+        assert!(!project.reused(), "the step may read it");
+        write(dir, "data/local.in", "two\n");
+        let (report, exit) = project.run(&["t"]);
+        assert_eq!(exit, 3, "the step fails now: {report}");
+    }
+}
+
 /// The step passes on a clean checkout alone, so no pass may answer for what it left behind. With
 /// `outputs` the targets run one after another.
 #[test]

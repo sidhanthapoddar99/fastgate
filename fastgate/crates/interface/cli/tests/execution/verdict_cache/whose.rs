@@ -182,8 +182,8 @@ const FILES: [&str; 27] = [
 /// Paths that must select these targets, so that the test cannot pass by selecting nothing: a
 /// boundary, one that is used, `reaches`, a rule with a target and one with a group, `reads` of
 /// each kind, a step's input, `follows`, files behind one link and behind two, and files that count
-/// for every target.
-const LEADS: [(&str, &[&str]); 21] = [
+/// for every target, one of them in a folder of a boundary.
+const LEADS: [(&str, &[&str]); 22] = [
     ("app/test.sh", &["app", "style"]),
     ("lib/a.txt", &["app", "style"]),
     ("base/a.txt", &["app", "style"]),
@@ -203,18 +203,14 @@ const LEADS: [(&str, &[&str]); 21] = [
     ("else/two.txt", &["late"]),
     ("Cargo.lock", &TARGETS),
     (".gitattributes", &TARGETS),
+    ("lone/.gitignore", &TARGETS),
     (".fastgate/reads.toml", &TARGETS),
     ("fastgate.toml", &["api", "app", "e2e", "late", "lone"]),
 ];
 
-/// Files that the keys of these targets hold though a change of one selects none of them, because
-/// the config says so: a check unit runs for the names in its `follows`, `.fastignore` says that no
-/// check reads the lockfile, and a boundary answers for the rules of its own folder.
-const SAID: [(&str, &[&str]); 3] = [
-    ("style/test.sh", &["style"]),
-    ("yarn.lock", &TARGETS),
-    ("lone/.gitignore", &TARGETS),
-];
+/// The file that the key of a target holds though a change of it does not select the target, because
+/// the config says so: a check unit runs for the names in its `follows`.
+const SAID: (&str, &[&str]) = ("style/test.sh", &["style"]);
 
 fn project() -> Sample {
     let sample = Sample::new();
@@ -320,7 +316,7 @@ fn wrong(first: usize) -> Vec<String> {
         if selected.contains("inner") {
             may.insert("outer".into());
         }
-        if let Some((_, said)) = SAID.iter().find(|(said, _)| *said == path) {
+        if let Some((_, said)) = Some(SAID).filter(|(said, _)| *said == path) {
             may.extend(names(said));
         }
         if !must.is_subset(&ran) || !ran.is_subset(&may) {

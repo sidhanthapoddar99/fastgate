@@ -8,12 +8,12 @@
 //! no listed file: the walk of the ignored folders stands for it, where an output, a cache or an
 //! installed package keeps its own evidence.
 
-use super::{Links, Listing, Request, Whole, reads};
+use super::{Links, Listing, Request, Whole, kept::scopes};
 use crate::Unkeyable;
 use crate::declared::stamps::from_project;
-use crate::declared::{Owned, Scopes, explicit};
-use crate::files::ignored::{Entries, Through};
+use crate::files::ignored::{Entries, Through, Wanted};
 use crate::input::{InputKind, InputStamp};
+use fastgate_workspace::select::{Leads, Pattern};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Included, Unbounded};
 use std::path::{Path, PathBuf};
@@ -81,30 +81,49 @@ impl Whole {
     }
 }
 
+/// Whom the links are followed for. Two targets of one boundary that the same leads to, and that
+/// read the same, follow the same ones.
+pub(super) struct Reader {
+    target: String,
+    boundary: String,
+    globs: [Vec<Pattern>; 2],
+}
+
+impl Reader {
+    pub(super) fn new(target: &str, boundary: String, wanted: &Wanted) -> Self {
+        Self {
+            target: target.to_owned(),
+            boundary,
+            globs: [wanted.reads.clone(), wanted.also.clone()],
+        }
+    }
+
+    pub(super) fn same(&self, other: &Self, leads: &Leads) -> bool {
+        self.boundary == other.boundary
+            && self.globs == other.globs
+            && leads.alike(&self.target, &other.target)
+    }
+}
+
 /// Where the links in ignored folders lead on from `target`: behind each link that its tests reach,
 /// and in each entry that a rule leads from.
 pub(super) fn through(
     listing: &Listing<'_>,
     request: &Request<'_>,
-    (target, links): (&str, &Links),
+    links: &Links,
     entries: &Entries,
 ) -> Result<Through, Unkeyable> {
-    let targets = BTreeSet::from([target]);
-    let prefix = Path::new(&listing.place.repo.prefix);
-    let owned = Owned::new((request.project, request.compiled), prefix, &targets)?;
-    if links.is_empty() && owned.nothing() {
+    let scopes = scopes(
+        request,
+        listing.root(),
+        Path::new(&listing.place.repo.prefix),
+    )?;
+    if links.is_empty() && scopes.owned().nothing() {
         return Ok(Through::default());
     }
     let ignored = entries.iter().map(|(path, _)| path);
-    let led = ignored.filter(|path| owned.reaches(Path::new(path)));
+    let led = ignored.filter(|path| scopes.owned().reaches(Path::new(path)));
     let entries = led.map(str::to_owned).collect();
-    let reads = explicit::with_folders(listing.root(), &reads(request));
-    let scopes = Scopes::new(
-        (targets, request.around.reach_all),
-        request.project,
-        &reads,
-        owned,
-    )?;
     let reached = links.iter().filter(|(link, _)| scopes.reaches(link));
     let reached = reached.map(|(_, folder)| folder.clone()).collect();
     Ok(Through {

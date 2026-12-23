@@ -13,6 +13,7 @@ mod exclusions;
 mod ignored;
 mod leads;
 mod listing;
+mod lists;
 pub(crate) mod whole;
 
 /// How the guards of the key ask for its files and read them. They were written while a key could
@@ -143,7 +144,10 @@ fn request_for_project<'a>(
         // A Unix search path reads as one bad folder name on Windows.
         search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,
-        around: Around::default(),
+        around: Around {
+            own: true,
+            ..Around::default()
+        },
         over: Sees::Everything,
     }
 }

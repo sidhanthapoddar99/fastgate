@@ -1,21 +1,23 @@
-//! The files of the checkout that count: those that Git lists, but for what an `ignore` rule takes
-//! out.
+//! The files of the checkout that count: those that Git lists, but for what the config says that
+//! nobody reads. And what the target names, for each part of the look that asks.
 
 use crate::Unkeyable;
-use crate::declared::listing::Listing;
-use crate::declared::{Request, config_reads, config_rewrites, explicit, suite_reads};
+use crate::declared::listing::{Listing, everywhere};
+use crate::declared::{Owned, Request, Scopes, config_named, explicit};
 use crate::files::Files;
-use crate::globs::GlobScope;
-use fastgate_workspace::select::{Pattern, RuleAction};
+use fastgate_workspace::config::FastIgnore;
+use fastgate_workspace::select::{Compiled, Pattern, Rule, RuleAction};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 /// The listed files but those that are no input.
 pub(super) struct Kept {
     pub(super) files: Arc<Files>,
     /// Relative to the checkout's top.
     without: BTreeSet<PathBuf>,
+    everywhere: OnceLock<BTreeSet<usize>>,
     digest: OnceLock<[u8; 32]>,
     revisions: OnceLock<[u8; 32]>,
 }
@@ -25,6 +27,7 @@ impl Kept {
         Arc::new(Self {
             files: Arc::clone(files),
             without,
+            everywhere: OnceLock::new(),
             digest: OnceLock::new(),
             revisions: OnceLock::new(),
         })
@@ -38,6 +41,17 @@ impl Kept {
         &self.without
     }
 
+    /// The files that the key of every target counts, by their places in the list. The targets of
+    /// a look share the answer.
+    pub(super) fn everywhere(&self) -> &BTreeSet<usize> {
+        let counts = |path: &Path| everywhere(self.files.prefix(), path) && self.holds(path);
+        self.everywhere.get_or_init(|| {
+            let files = self.files.listed_kinds().enumerate();
+            let every = files.filter(|(_, (name, _))| counts(Path::new(name)));
+            every.map(|(at, _)| at).collect()
+        })
+    }
+
     pub(super) fn digest(&self) -> [u8; 32] {
         let keep = |path: &Path| self.holds(path);
         *self.digest.get_or_init(|| self.files.digest(&keep))
@@ -49,81 +63,99 @@ impl Kept {
     }
 }
 
-/// The checkout's files but those an `ignore` rule covers. A rule says that no check reads a file,
-/// so the target's own `reads` bring one back.
-pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<Kept>, Unkeyable> {
+/// The checkout's files but those that nobody reads. The target brings one back by its name.
+pub(super) fn kept(
+    request: &Request<'_>,
+    listing: &Listing<'_>,
+    until: Instant,
+) -> Result<Arc<Kept>, Unkeyable> {
     let files = listing.files();
     if request.around.opens.is_some() {
         return Ok(Kept::new(files, BTreeSet::new()));
     }
-    let all = listing
-        .whole
-        .kept
-        .get_or_init(|| Kept::new(files, covered(listing)));
+    let all = listing.whole.kept.get_or_init(|| {
+        let covered = covered(listing, until)?;
+        Ok(Kept::new(files, covered))
+    });
+    let all = all.as_ref().map_err(Clone::clone)?;
     if all.without.is_empty() {
         return Ok(Arc::clone(all));
     }
-    let mut reads = named(request);
-    reads.extend(rewrites(request));
-    let reads = GlobScope::new(&explicit::with_folders(listing.root(), &reads))?;
-    let prefix = &listing.place.repo.prefix;
-    let read = |path: &PathBuf| {
-        let own = path.strip_prefix(prefix);
-        own.is_ok_and(|path| reads.includes(path))
-    };
-    if !all.without.iter().any(read) {
+    let scopes = scopes(
+        request,
+        listing.root(),
+        Path::new(&listing.place.repo.prefix),
+    )?;
+    if !all.without.iter().any(|path| scopes.names(path)) {
         return Ok(Arc::clone(all));
     }
-    let without = all.without.iter().filter(|path| !read(path));
+    let without = all.without.iter().filter(|path| !scopes.names(path));
     Ok(Kept::new(files, without.cloned().collect()))
 }
 
-/// What the target says it reads, with what its runner and its steps say.
-pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
-    let mut paths = required(request);
-    paths.extend(rewrites(request));
-    paths
-}
-
-/// What [`required`] says, with what a `parts` target of the target's reads.
-pub(super) fn named(request: &Request<'_>) -> Vec<Pattern> {
-    let mut reads = required(request);
-    if request.around.opens.is_none() {
-        reads.extend(suite_reads(request.compiled, &request.targets));
-    }
-    reads
-}
-
-/// A rewrite may be absent before the run creates it. Only reads must resolve.
-pub(super) fn required(request: &Request<'_>) -> Vec<Pattern> {
-    let mut reads = config_reads(request.compiled, &request.targets, request.around.opens);
+/// The scopes of the request's targets in the project at `root`, with what its runner and its steps
+/// read.
+pub(super) fn scopes(
+    request: &Request<'_>,
+    root: &Path,
+    prefix: &Path,
+) -> Result<Scopes, Unkeyable> {
+    let config = (request.project, request.compiled);
+    let owned = Owned::new(config, prefix, &request.targets)?;
+    let mut reads = config_named(request.compiled, &request.targets);
     reads.extend(request.around.reads.iter().cloned());
-    reads
+    let targets = (request.targets.iter().copied(), request.around.reach_all);
+    let reads = explicit::with_folders(root, &reads);
+    Scopes::new(targets, request.project, &reads, owned)
 }
 
-/// The files the target says it alone writes again during its run.
+/// What the target, its runner and its steps read, and what a `parts` target of the target's reads
+/// and none of its parts names. A listed file among the last counts by [`Owned`], which knows
+/// whether a part holds it. A check tool opens only what its unit reads.
+pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
+    let any = request.around.opens.is_none();
+    let leads = request.compiled.leads();
+    let led = request.targets.iter().filter_map(|name| leads.to(name));
+    let own = led.flat_map(|led| led.reads.iter().chain(led.beside.iter().filter(|_| any)));
+    let suites = leads.suites().iter().filter(|_| any);
+    let suites = suites.filter(|suite| request.targets.iter().any(|name| suite.runs(name)));
+    let all = own.chain(request.around.reads);
+    all.chain(suites.flat_map(|suite| &suite.reads))
+        .cloned()
+        .collect()
+}
+
+/// The files the target says it alone writes again during its run. One may be absent before the
+/// run creates it, and a read must resolve.
 pub(super) fn rewrites(request: &Request<'_>) -> Vec<Pattern> {
-    config_rewrites(request.compiled, &request.targets)
+    let leads = request.compiled.leads();
+    let led = request.targets.iter().filter_map(|name| leads.to(name));
+    led.flat_map(|led| &led.rewrites).cloned().collect()
 }
 
-/// The files whose first rule is an `ignore` rule.
-fn covered(listing: &Listing<'_>) -> BTreeSet<PathBuf> {
-    let compiled = listing.place.compiled;
-    let rules = &compiled.model().rules;
-    let ignores = |rule: usize| matches!(rules[rule].action, RuleAction::Ignore);
-    if listing.place.exclude.is_empty() && !(0..rules.len()).any(ignores) {
-        return BTreeSet::new();
+/// The files that nobody reads.
+fn covered(listing: &Listing<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let place = &listing.place;
+    let rules = &place.compiled.model().rules;
+    let ignores = |rule: &Rule| matches!(rule.action, RuleAction::Ignore);
+    if place.exclude.is_empty() && !rules.iter().any(ignores) {
+        return Ok(BTreeSet::new());
     }
-    let prefix = &listing.place.repo.prefix;
-    let covered = listing.files().paths().filter(|path| {
-        if listing.place.exclude.skips(path, false) {
-            return true;
-        }
-        // A rule names paths below the project's own folder.
-        let own = path.strip_prefix(prefix).ok();
-        let own = own.and_then(fastgate_base::path::slashes);
-        let hit = own.and_then(|own| compiled.rules().first(&own).map(|hit| hit.rule));
-        hit.is_some_and(ignores)
-    });
-    covered.map(PathBuf::from).collect()
+    let config = (place.compiled, &place.exclude);
+    let covered = |path: &Path, rules: &[usize]| unread(config, path, rules);
+    listing.files().decided(place.compiled, covered, until)
+}
+
+/// Whether the config says that no check reads the listed file at `path`, relative to the checkout's
+/// top, as the selection decides it: the first of the `rules` that decide whose it is says so, or
+/// `.fastignore` where there is none.
+pub(in crate::declared) fn unread(
+    (compiled, exclude): (&Compiled, &FastIgnore),
+    path: &Path,
+    rules: &[usize],
+) -> bool {
+    match rules {
+        [rule, ..] => matches!(compiled.model().rules[*rule].action, RuleAction::Ignore),
+        [] => exclude.skips(path, false),
+    }
 }

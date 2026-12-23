@@ -31,6 +31,7 @@ use crate::key::feed;
 use fastgate_base::path::canonical;
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::Compiled;
 use git::Tree;
 use list::list;
 use owners::Owners;
@@ -424,6 +425,11 @@ impl Files {
     }
 
     /// Whether Git listed this path only as a candidate to add.
+    /// The project's folder, relative to the checkout's top.
+    pub(crate) fn prefix(&self) -> &Path {
+        Path::new(&self.repo.prefix)
+    }
+
     pub(crate) fn is_untracked(&self, name: &str) -> bool {
         self.trees[0].untracked.contains(name)
     }
@@ -445,14 +451,32 @@ impl Files {
         owned: &Arc<Owned>,
         until: Instant,
     ) -> Result<impl Fn(usize) -> bool + use<>, Unkeyable> {
-        let list = (&self.table.paths, &self.trees[0].untracked);
-        let owners = Owners::of(owned, list, self.owners.get(), until)?;
-        if let Some(owners) = &owners {
-            // A look with a scope of its own kept them already.
-            let _ = self.owners.set(Arc::clone(owners));
-        }
-        let given = owners.map(|owners| owners.given(owned));
+        let given = match owned.nothing() {
+            true => None,
+            false => Some(self.owners(owned.compiled(), until)?.given(owned)),
+        };
         Ok(move |at| given.as_ref().is_some_and(|given| given(at)))
+    }
+
+    /// The listed files that `keep` keeps, which hears the rules that decide whose each is.
+    pub(crate) fn decided(
+        &self,
+        compiled: &Compiled,
+        keep: impl Fn(&Path, &[usize]) -> bool,
+        until: Instant,
+    ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+        let owners = self.owners(compiled, until)?;
+        let files = self.paths().enumerate();
+        let kept = files.filter(|(at, path)| keep(path, owners.deciding(*at)));
+        Ok(kept.map(|(_, path)| path.to_owned()).collect())
+    }
+
+    fn owners(&self, compiled: &Compiled, until: Instant) -> Result<Arc<Owners>, Stop> {
+        let list = (&self.table.paths, &self.trees[0].untracked);
+        let owners = Owners::of((compiled, self.prefix()), list, self.owners.get(), until)?;
+        // A look with a scope of its own kept them already.
+        let _ = self.owners.set(Arc::clone(&owners));
+        Ok(owners)
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

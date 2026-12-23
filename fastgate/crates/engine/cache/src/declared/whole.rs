@@ -8,6 +8,7 @@ mod handoff;
 mod kept;
 mod linked;
 mod made;
+mod once;
 mod projected;
 mod scope;
 
@@ -21,28 +22,29 @@ pub use created::Created;
 use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
+pub(super) use kept::unread;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
 pub use made::makes;
+use once::Once;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
-type IgnoredKey = (Wanted, Option<String>);
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
 
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
 pub(super) struct Shared {
-    kept: OnceLock<Arc<Kept>>,
+    kept: OnceLock<Result<Arc<Kept>, Unkeyable>>,
     directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
-    ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
+    ignored: Once<(Wanted, Option<String>), Result<Arc<Ignored>, Unkeyable>>,
+    through: Once<linked::Reader, Result<Through, Unkeyable>>,
     projections: projected::Projections,
 }
 
@@ -165,7 +167,7 @@ impl Whole {
         listing: &Listing<'_>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
-        let kept = kept(request, listing)?;
+        let kept = kept(request, listing, until)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable::new(why.into()));
@@ -492,7 +494,7 @@ fn wanted(
         project: PathBuf::from(&listing.place.repo.prefix),
         // A file the run writes again counts at the start even where Git would leave it out.
         also: rewrites(request),
-        reads: kept::named(request),
+        reads: reads(request),
         whole,
         stamped: BTreeSet::new(),
         scripts: request.around.scripts.to_vec(),
@@ -549,18 +551,12 @@ fn ignored(
     let files = listing.files();
     let entries = entries(listing, until)?;
     let target = request.targets.first().copied().filter(|_| {
-        (files.is_scoped() || request.around.own)
-            && request.targets.len() == 1
-            && request.around.opens.is_none()
+        request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
     });
     // Scope::new uses the owning boundary and its transitive dependencies.
     // A different leaf in that boundary needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
     let boundary = target.map(|name| boundary(request, name)).transpose()?;
-    if let Some(target) = target {
-        let links = linked(listing);
-        wanted.through = linked::through(listing, request, (target, &links), &entries)?;
-    }
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
@@ -574,26 +570,21 @@ fn ignored(
             Path::new(""),
         );
     }
-    let key = (wanted, boundary);
-    let cell = {
-        let cells = listing.whole.ignored.lock();
-        let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
-        match cells.iter().find(|(known, _)| *known == key) {
-            Some((_, cell)) => Arc::clone(cell),
-            None => {
-                let cell = IgnoredCell::default();
-                cells.push((key.clone(), Arc::clone(&cell)));
-                cell
-            }
-        }
-    };
-    let read = || {
+    if let Some((target, boundary)) = target.zip(boundary.clone()) {
+        let leads = request.compiled.leads();
+        let reader = linked::Reader::new(target, boundary, &wanted);
+        let same = |known: &linked::Reader, reader: &linked::Reader| known.same(reader, leads);
+        let find = |_: &_| linked::through(listing, request, &linked(listing), &entries);
+        wanted.through = listing.whole.through.get(reader, same, find)?;
+    }
+    let read = |(wanted, _): &(Wanted, _)| {
         let scope =
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
-            .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
+            .ignored_for(&entries, wanted, until, (scope, &listing.observed))
             .map(Arc::new)
     };
-    cell.get_or_init(read).clone()
+    let question = (wanted, boundary);
+    listing.whole.ignored.get(question, PartialEq::eq, read)
 }

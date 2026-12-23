@@ -59,7 +59,7 @@ impl Owned {
             listed.extend(led.listed.iter().cloned());
         }
         let suites = leads.suites().iter().enumerate();
-        let suites = suites.filter(|(_, suite)| runs(suite, targets));
+        let suites = suites.filter(|(_, suite)| targets.iter().any(|name| suite.runs(name)));
         let suites = suites.map(|(at, suite)| Ok((at, Shared::new(model, suite)?)));
         Ok(Self {
             compiled: compiled.clone(),
@@ -83,10 +83,7 @@ impl Owned {
 
     /// The rules that decide whose `path` is, relative to the checkout's top.
     pub(crate) fn deciding(&self, path: &Path, tracking: Tracking) -> Vec<usize> {
-        let own = self.within(path).and_then(fastgate_base::path::slashes);
-        own.map_or_else(Vec::new, |own| {
-            deciding_rules(&self.compiled, &own, tracking)
-        })
+        deciding((&self.compiled, &self.prefix), path, tracking)
     }
 
     fn within<'p>(&self, path: &'p Path) -> Option<&'p Path> {
@@ -98,6 +95,12 @@ impl Owned {
     pub(crate) fn takes(&self, path: &Path, rules: &[usize]) -> bool {
         self.within(path)
             .is_some_and(|own| self.own.takes(own, rules))
+    }
+
+    /// Whether the file at `path`, which `rules` decide, leads to the targets or to all the parts
+    /// that they are among. With no rules, whether a glob does so whatever the rules say.
+    pub(crate) fn counts(&self, path: &Path, rules: &[usize]) -> bool {
+        self.takes(path, rules) || self.suites().any(|(_, takes)| takes(path, rules))
     }
 
     /// The `parts` targets that run one of the targets, each with whether the file at `path`,
@@ -113,7 +116,7 @@ impl Owned {
         })
     }
 
-    /// Whether the folder `own` of the project may hold a file that leads to the targets.
+    /// Whether `own` of the project may lead to the targets, or a file in it if it is a folder.
     pub(crate) fn may_hold(&self, own: &Path) -> bool {
         let suites = self.suites.iter().map(|(_, shared)| &shared.suite);
         let mut all = std::iter::once(&self.own).chain(suites);
@@ -121,9 +124,11 @@ impl Owned {
     }
 
     /// Whether the link at `path` leads to the targets, or a glob goes on below it, whatever is
-    /// left out there. One that another boundary counts is that boundary's, with all behind it.
+    /// left out there. One that another boundary counts is that boundary's, with all behind it. A
+    /// link that a part takes is that part's, and one where a part only names a file is not.
     pub(crate) fn reaches(&self, path: &Path) -> bool {
-        let Some(own) = self.within(path).filter(|_| !self.nothing()) else {
+        // Most paths lie where nothing leads to the targets, and the rules cost more to ask.
+        let Some(own) = self.within(path).filter(|own| self.may_hold(own)) else {
             return false;
         };
         let rules = self.deciding(path, Tracking::Tracked);
@@ -132,16 +137,20 @@ impl Owned {
             .any(|rule| of_boundary(self.compiled.model(), *rule));
         let reaches = |leading: &Leading| leading.reaches(own, (&rules, boundary));
         let mut suites = self.suites.iter().map(|(_, shared)| shared);
-        reaches(&self.own) || suites.any(|by| reaches(&by.suite) && !reaches(&by.parts))
+        reaches(&self.own) || suites.any(|by| reaches(&by.suite) && !by.parts.takes(own, &rules))
     }
 }
 
-/// Whether `suite` runs one of `targets`.
-pub(super) fn runs(suite: &Suite, targets: &BTreeSet<&str>) -> bool {
-    suite
-        .parts
-        .iter()
-        .any(|part| targets.contains(part.as_str()))
+/// The rules that decide whose `path` is, relative to the checkout's top, for a project in the
+/// folder `prefix`. A rule names paths below the project's own folder.
+pub(crate) fn deciding(
+    (compiled, prefix): (&Compiled, &Path),
+    path: &Path,
+    tracking: Tracking,
+) -> Vec<usize> {
+    let own = path.strip_prefix(prefix).ok();
+    let own = own.and_then(fastgate_base::path::slashes);
+    own.map_or_else(Vec::new, |own| deciding_rules(compiled, &own, tracking))
 }
 
 fn of_boundary(model: &Model, rule: usize) -> bool {
@@ -185,7 +194,7 @@ impl Leading {
 
     fn may_hold(&self, own: &Path) -> bool {
         let mut all = [&self.boundaries, &self.explicit, &self.globs].into_iter();
-        all.any(|globs| globs.can_contain(own)) || self.globs.includes(own)
+        all.any(|globs| globs.can_contain(own) || globs.includes(own))
     }
 
     /// `rules` decide whose `own` is, and `boundary` says that one of them is a boundary.

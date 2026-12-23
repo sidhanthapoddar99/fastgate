@@ -43,6 +43,7 @@ impl Absent {
             search: &self.search,
             around: Around {
                 programs: &["sh"],
+                own: true,
                 ..Around::default()
             },
             ..self.fixture.request(self.root(), &tools)

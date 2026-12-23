@@ -48,6 +48,7 @@ impl Checkout {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
+        request.around.own = false;
         request.over = Over::Whole(sees);
         request.around.made = &self.made;
         let derived = Derived {
@@ -77,6 +78,7 @@ impl Checkout {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
+        request.around.own = false;
         request.over = Over::Whole(Sees::Everything);
         request.around.made = &self.made;
         let collect = |listing: &Listing<'_>| {

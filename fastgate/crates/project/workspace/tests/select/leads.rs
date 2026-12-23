@@ -4,8 +4,8 @@
 use crate::selection::common::{M, names, pat, plan};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
-    Compiled, DatabasePaths, Model, Pattern, Rung, SelectionKind, UnverifiedInput, deciding_rules,
-    for_rung_with_inputs_and_configs,
+    Compiled, DatabasePaths, Model, Pattern, Rung, SelectionKind, Target, UnverifiedInput,
+    deciding_rules, for_rung_with_inputs_and_configs,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -259,4 +259,37 @@ fn a_suite_whose_parts_name_everything_leaves_them_nothing() {
     model.rules.retain(|rule| rule.paths[0].glob != "free/**");
     let compiled = Compiled::new(model).unwrap();
     assert!(compiled.leads().suites().is_empty());
+}
+
+/// Two targets share what a look found for one of them only where the same leads to both, by the
+/// text of every glob and not by the line it stands on.
+#[test]
+fn targets_are_alike_only_where_everything_that_leads_to_them_is() {
+    let compiled = suite(&["both"]);
+    let alike = |model: &Model, other: &str| {
+        let compiled = Compiled::new(model.clone()).unwrap();
+        compiled.leads().alike("two", other)
+    };
+    let mut model = compiled.model().clone();
+    let glob = |glob: &str| Pattern::in_file(glob.into(), std::path::Path::new("elsewhere.toml"));
+    let set = |model: &mut Model, change: &dyn Fn(&mut Target)| {
+        change(model.targets.get_mut("three").unwrap());
+    };
+    assert!(!alike(&model, "three"), "one reads a file more");
+    set(&mut model, &|three| three.reads = vec![glob("both")]);
+    assert!(alike(&model, "three"), "the same text in another file");
+    let changes: [&dyn Fn(&mut Target); 3] = [
+        &|three| three.rewrites = vec![glob("both")],
+        &|three| three.made_from = vec![glob("both")],
+        &|three| three.reads = vec![glob("both"), glob("both")],
+    ];
+    for change in changes {
+        let mut model = model.clone();
+        set(&mut model, change);
+        assert!(!alike(&model, "three"));
+    }
+    model.parts.get_mut("suite").unwrap().pop();
+    assert!(!alike(&model, "three"), "another suite runs it");
+    let leads = compiled.leads();
+    assert!(!leads.alike("nobody", "no one") && !leads.alike("two", "nobody"));
 }

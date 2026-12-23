@@ -4,7 +4,7 @@
 
 use super::Stop;
 use super::pool::each;
-use crate::declared::Owned;
+use crate::declared::{Owned, deciding};
 use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::Compiled;
 use std::collections::BTreeSet;
@@ -24,17 +24,13 @@ pub(super) struct Owners {
 }
 
 impl Owners {
-    /// `None` where nothing leads to the targets of `owned`, so nobody asks.
+    /// The answers for a project in the folder `prefix`.
     pub(super) fn of(
-        owned: &Arc<Owned>,
+        (compiled, prefix): (&Compiled, &Path),
         (paths, untracked): (&Arc<Vec<String>>, &Arc<BTreeSet<String>>),
         earlier: Option<&Arc<Self>>,
         until: Instant,
-    ) -> Result<Option<Arc<Self>>, Stop> {
-        if owned.nothing() {
-            return Ok(None);
-        }
-        let compiled = owned.compiled();
+    ) -> Result<Arc<Self>, Stop> {
         // A rule is known by its place, which means the same only in the same config.
         let same = |earlier: &&Arc<Self>| {
             std::ptr::eq(earlier.compiled.model(), compiled.model())
@@ -42,21 +38,28 @@ impl Owners {
                 && earlier.untracked == *untracked
         };
         if let Some(earlier) = earlier.filter(same) {
-            return Ok(Some(Arc::clone(earlier)));
+            return Ok(Arc::clone(earlier));
         }
         let _timer = fastgate_base::trace::span("cache_owners");
-        let (by, loose) = (Arc::clone(owned), Arc::clone(untracked));
+        let (config, folder) = (compiled.clone(), prefix.to_owned());
+        let loose = Arc::clone(untracked);
         let rules = each(Arc::clone(paths), until, move |path: &String| {
-            by.deciding(Path::new(path), Tracking::of(loose.contains(path)))
+            let tracking = Tracking::of(loose.contains(path));
+            deciding((&config, &folder), Path::new(path), tracking)
         });
         let suites = compiled.leads().suites().iter();
-        Ok(Some(Arc::new(Self {
+        Ok(Arc::new(Self {
             compiled: compiled.clone(),
             paths: Arc::clone(paths),
             untracked: Arc::clone(untracked),
             rules: rules.into_iter().collect::<Option<_>>().ok_or(Stop::Late)?,
             suites: suites.map(|_| OnceLock::new()).collect(),
-        })))
+        }))
+    }
+
+    /// The rules that decide whose the file at the place `at` of the list is.
+    pub(super) fn deciding(&self, at: usize) -> &[usize] {
+        &self.rules[at]
     }
 
     /// Whether the file at a place of the list leads to the targets of `owned`.

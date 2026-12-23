@@ -32,10 +32,39 @@ pub struct Led {
 }
 
 impl Led {
+    /// What it reads or writes again, itself or through another unit. A file that Git ignores
+    /// counts by one of these too.
+    pub fn named(&self) -> impl Iterator<Item = &Pattern> {
+        self.reads.iter().chain(&self.beside).chain(&self.rewrites)
+    }
+
     /// Every glob whose files the target counts by its own declarations.
     pub fn globs(&self) -> impl Iterator<Item = &Pattern> {
-        let read = self.reads.iter().chain(&self.rewrites).chain(&self.beside);
-        read.chain(&self.listed).chain(&self.held)
+        self.named().chain(&self.held).chain(&self.listed)
+    }
+
+    /// Whether both read alike, wherever their globs stand in the config.
+    fn alike(&self, other: &Self) -> bool {
+        let Self {
+            rules,
+            reads,
+            rewrites,
+            beside,
+            listed,
+            held,
+        } = self;
+        let globs = [
+            (reads, &other.reads),
+            (rewrites, &other.rewrites),
+            (beside, &other.beside),
+            (listed, &other.listed),
+            (held, &other.held),
+        ];
+        let same = |(own, others): &(&Vec<Pattern>, &Vec<Pattern>)| {
+            let mut pairs = own.iter().zip(others.iter());
+            own.len() == others.len() && pairs.all(|(own, other)| own.glob == other.glob)
+        };
+        *rules == other.rules && globs.iter().all(same)
     }
 }
 
@@ -47,7 +76,8 @@ pub struct Suite {
     pub parts: Vec<String>,
     /// The rules that lead to it and to none of its parts.
     pub rules: BTreeSet<usize>,
-    /// What it or a unit it covers reads or writes again, without the globs that stand at a part.
+    /// What it or a unit it covers reads or writes again, without the globs by which a part counts
+    /// ignored files too.
     pub reads: Vec<Pattern>,
     /// The paths of the databases of the units it covers, without those that stand at a part.
     pub listed: Vec<Pattern>,
@@ -55,6 +85,13 @@ pub struct Suite {
     pub held_rules: BTreeSet<usize>,
     /// The globs of the parts.
     pub held: Vec<Pattern>,
+}
+
+impl Suite {
+    /// Whether it runs `target` as a part.
+    pub fn runs(&self, target: &str) -> bool {
+        self.parts.iter().any(|part| part == target)
+    }
 }
 
 /// The table of a config, also for the targets that only run when they are named.
@@ -100,14 +137,20 @@ impl Leads {
         self.led.get(target)
     }
 
-    /// Whether the same rules, databases and `parts` targets lead to both targets.
+    /// Whether the same leads to both targets. A name that is no target is like no other.
     pub fn alike(&self, one: &str, other: &str) -> bool {
-        let led = |target| self.to(target).map(|led| (&led.rules, &led.listed));
-        let runs = |suite: &&Suite, target: &str| suite.parts.iter().any(|part| part == target);
         let mut suites = self.suites.iter();
-        one == other
-            || led(one) == led(other)
-                && suites.all(|suite| runs(&suite, one) == runs(&suite, other))
+        let led = self.to(one).zip(self.to(other));
+        led.is_some_and(|(own, others)| own.alike(others))
+            && suites.all(|suite| suite.runs(one) == suite.runs(other))
+    }
+
+    /// The paths of the databases that lead to `target` through another unit or a `parts` target.
+    pub fn listed<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
+        let own = self.to(target).into_iter().flat_map(|led| &led.listed);
+        let suites = self.suites.iter().filter(move |suite| suite.runs(target));
+        let paths = own.chain(suites.flat_map(|suite| &suite.listed));
+        paths.map(|glob| glob.glob.as_str())
     }
 
     /// The target and each unit it runs the work of, through every step of `covered-by`.
@@ -216,19 +259,25 @@ fn led(
 fn suite(led: &BTreeMap<String, Led>, name: &str, parts: &[String]) -> Suite {
     let held = || parts.iter().filter_map(|part| led.get(part));
     let held_rules: BTreeSet<usize> = held().flat_map(|part| part.rules.clone()).collect();
-    let own: Vec<Pattern> = held().flat_map(Led::globs).cloned().collect();
-    let stands: BTreeSet<&str> = own.iter().map(|glob| glob.glob.as_str()).collect();
-    let beside = |globs: &mut dyn Iterator<Item = &Pattern>| {
-        let globs = globs.filter(|glob| !stands.contains(glob.glob.as_str()));
-        globs.cloned().collect::<Vec<_>>()
-    };
     let of = &led[name];
+    // A part that only lists a file leaves it to all parts where Git ignores it.
+    let counted = held().flat_map(|part| part.named().chain(&part.held));
     Suite {
         parts: parts.to_vec(),
         rules: of.rules.difference(&held_rules).copied().collect(),
-        reads: beside(&mut of.reads.iter().chain(&of.rewrites).chain(&of.beside)),
-        listed: beside(&mut of.listed.iter()),
+        reads: beside(of.named(), counted),
+        listed: beside(of.listed.iter(), held().flat_map(Led::globs)),
         held_rules,
-        held: own,
+        held: held().flat_map(Led::globs).cloned().collect(),
     }
+}
+
+/// Those of `globs` that none of `others` repeats.
+fn beside<'p>(
+    globs: impl Iterator<Item = &'p Pattern>,
+    others: impl Iterator<Item = &'p Pattern>,
+) -> Vec<Pattern> {
+    let others: BTreeSet<&str> = others.map(|glob| glob.glob.as_str()).collect();
+    let beside = globs.filter(|glob| !others.contains(glob.glob.as_str()));
+    beside.cloned().collect()
 }

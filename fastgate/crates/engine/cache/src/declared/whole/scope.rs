@@ -1,11 +1,10 @@
 //! Project a shared checkout index onto one target. The same membership check decides
 //! its digest, which revisions to recheck and which compiled files need extra stamps.
 
-use super::{Kept, Request, Whole, reads, refusal};
+use super::{Kept, Request, Whole, kept::scopes, refusal};
 use crate::Unkeyable;
-use crate::declared::{Owned, RunInputs, Scopes, explicit};
-use crate::files::{Files, Kind, Opens};
-use crate::globs::GlobScope;
+use crate::declared::{RunInputs, Scopes};
+use crate::files::{Kind, Opens};
 use crate::input::InputStamp;
 use crate::outputs::Outputs;
 use sha2::{Digest, Sha256};
@@ -39,16 +38,9 @@ impl RunInputs {
             })
             .peekable();
         if made.peek().is_some() {
-            let named = GlobScope::new(&reads(request))?;
+            let scopes = scopes(request, listing.root(), prefix)?;
             let mut without = whole.kept.without().clone();
-            for path in made {
-                if !path
-                    .strip_prefix(prefix)
-                    .is_ok_and(|own| named.includes(own))
-                {
-                    without.insert(path.to_owned());
-                }
-            }
+            without.extend(made.filter(|path| !scopes.names(path)).map(PathBuf::from));
             if without.len() != whole.kept.without().len() {
                 whole.kept = Kept::new(files, without);
             }
@@ -87,13 +79,13 @@ impl RunInputs {
             ));
         }
         let files = &whole.kept.files;
-        let lane = Lane::new(request, target, files.root(), &self.stamps)?;
+        let lane = Lane::new(request, files.root(), &self.stamps)?;
         // A tracked file is an input wherever it lies, so only one that Git would add is asked
         // about, and a tracked one never costs a look for a tag.
         let made = |name: &str, path: &Path| {
-            files.is_untracked(name) && outputs.untracked(path).is_some() && !lane.scope.reads(path)
+            files.is_untracked(name) && outputs.untracked(path).is_some() && !lane.scope.names(path)
         };
-        let mut kept = lane.partition(files, (&made, &whole.stamped), whole.until)?;
+        let mut kept = lane.partition(&whole.kept, (&made, &whole.stamped), whole.until)?;
         for path in sources {
             let name =
                 fastgate_base::path::slashes(path).ok_or_else(|| refusal("invalid source path"))?;
@@ -124,12 +116,7 @@ struct Lane {
 }
 
 impl Lane {
-    fn new(
-        request: &Request<'_>,
-        target: &str,
-        top: &Path,
-        stamps: &[InputStamp],
-    ) -> Result<Self, Unkeyable> {
+    fn new(request: &Request<'_>, top: &Path, stamps: &[InputStamp]) -> Result<Self, Unkeyable> {
         let root = fastgate_base::path::canonical(request.root)
             .map_err(|why| Unkeyable::new(format!("{}: {why}", request.root.display())))?;
         let prefix = root.strip_prefix(top).map_err(|_| {
@@ -138,20 +125,13 @@ impl Lane {
                 root.display()
             ))
         })?;
-        let config = (request.project, request.compiled);
-        let owned = Owned::new(config, prefix, &BTreeSet::from([target]))?;
         let stamped = stamps.iter().filter_map(|stamp| {
             let file = stamp.path_from(&root);
             file.strip_prefix(top).ok().map(Path::to_owned)
         });
         Ok(Self {
             prefix: prefix.to_owned(),
-            scope: Scopes::new(
-                ([target], request.around.reach_all),
-                request.project,
-                &explicit::with_folders(&root, &reads(request)),
-                owned,
-            )?,
+            scope: scopes(request, &root, prefix)?,
             stamped: stamped.collect(),
         })
     }
@@ -160,10 +140,11 @@ impl Lane {
     /// count by a stamp of their own.
     fn partition(
         &self,
-        files: &Files,
+        listed: &Kept,
         (made, beside): (Made<'_>, &BTreeSet<PathBuf>),
         until: Instant,
     ) -> Result<Vec<PathBuf>, Unkeyable> {
+        let files = &listed.files;
         let mut refused = files.refused();
         let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
         if let Some((path, why)) = refused {
@@ -176,13 +157,15 @@ impl Lane {
             )));
         }
         let given = files.given(self.scope.owned(), until)?;
+        let every = listed.everywhere();
         let mut kept = Vec::new();
         for (at, (name, kind)) in files.listed_kinds().enumerate() {
             let path = Path::new(name);
             if made(name, path) {
                 continue;
             }
-            let needs = || given(at) || self.scope.needs(path, files.tracking(name));
+            let holds = || self.scope.holds(path, files.tracking(name));
+            let needs = || every.contains(&at) || given(at) || holds();
             match kind {
                 Some(Kind::Absent) => {}
                 // A file link already counts both its text and the file behind it. What lies
