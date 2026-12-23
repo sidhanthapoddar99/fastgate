@@ -34,6 +34,15 @@ fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
     stage.screen(size.0, size.1)
 }
 
+/// The same, and under it the screen with the details scrolled to their end.
+fn screens(doc: Status, size: (u16, u16), keys: &str) -> String {
+    let mut stage = Stage::new(doc);
+    stage.styled(size.0, size.1);
+    stage.press("2");
+    stage.press(keys);
+    stage.screens(size.0, size.1)
+}
+
 /// What each line has inside the boxes right of the menu, box by box.
 fn boxes(screen: &str) -> impl Iterator<Item = &str> {
     screen.lines().flat_map(|l| l.split('│').skip(2))
@@ -108,7 +117,7 @@ fn the_screens_are_the_committed_ones() {
 #[test]
 fn a_run_that_broke_says_why_and_where_at_every_size() {
     for size in [SMALL, (100, 30), FULL, WIDE, (200, 60)] {
-        let screen = screen(story(), size, "down ".repeat(11).as_str());
+        let screen = screens(story(), size, "down ".repeat(11).as_str());
         says(
             &screen,
             &["✗ 3 of 1,395 tests failed", "rename returns 200"],

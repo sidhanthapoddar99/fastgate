@@ -1,6 +1,6 @@
 //! What a row and the words under it say of one run, and what the tiles say of all of them.
 
-use super::{FULL, SMALL, WIDE, commands, only, row, says, screen, selected};
+use super::{FULL, SMALL, WIDE, commands, only, row, says, screen, screens, selected};
 use crate::pages::opened::tests::refused::missing_program;
 use crate::pages::opened::tests::stopped::{newer, older, with_three_before};
 use crate::testing::story;
@@ -51,6 +51,7 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
     for size in SIZES {
         for make in [older as fn(&mut CommandRun), newer] {
             let doc = only(|r| r.command == "gate", make);
+            let screens = screens(doc.clone(), size, "t t");
             let screen = screen(doc.clone(), size, "t t");
             let row = selected(&screen).to_owned();
             assert!(row.contains("long"), "{row}");
@@ -72,10 +73,10 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
             assert!(bar.contains("╌╌╌") && !bar.contains('▒'), "{bar}");
             assert!(wrote.contains("unknown"), "what it wrote: {wrote}");
             says(
-                &screen,
+                &screens,
                 &["– stopped after 9m 26s", "It ran 9m 13s, then was stopped"],
             );
-            never(&screen, &["100%", "finished up 9m", "faster", "no usual"]);
+            never(&screens, &["100%", "finished up 9m", "faster", "no usual"]);
         }
     }
 }
@@ -86,7 +87,7 @@ fn a_stopped_run_is_told_its_usual_time_without_a_mark() {
         run.result = "interrupted".into();
         run.whole_ms = 900;
     });
-    let screen = screen(doc, FULL, "");
+    let screen = screens(doc, FULL, "");
     says(&screen, &["– stopped after 900ms", "usual 2m 00s"]);
     never(&screen, &["▼", "less", "more"]);
 }
@@ -94,13 +95,13 @@ fn a_stopped_run_is_told_its_usual_time_without_a_mark() {
 #[test]
 fn a_failed_row_says_what_broke_at_every_size() {
     for size in SIZES {
-        let screen = screen(story(), size, "down ".repeat(11).as_str());
+        let screen = screens(story(), size, "down ".repeat(11).as_str());
         // The detail of the widest window stands beside the list.
         let row: String = row(&screen, "Fri 16:48").chars().take(110).collect();
         // A failed row with a bar marks at its end how much failed; the detail says what.
         match row.contains(['▓', '█']) {
-            // How much failed stands after the mark where the bar's column has room, and on the
-            // detail's edge always.
+            // How much failed stands after the mark where the bar's column has room, and in the
+            // details always.
             true => {
                 assert!(row.contains(" ✗"), "{row}");
                 says(&screen, &["3 of 1,395"]);
@@ -108,7 +109,7 @@ fn a_failed_row_says_what_broke_at_every_size() {
             false => says(&screen, &["3 of 1,395", "rename returns 200"]),
         }
     }
-    let long = screen(story(), (158, 48), "down ".repeat(11).as_str());
+    let long = screens(story(), (158, 48), "down ".repeat(11).as_str());
     says(&long, &["rename returns", "projects.rs:161"]);
 }
 
@@ -116,7 +117,7 @@ fn a_failed_row_says_what_broke_at_every_size() {
 fn a_run_whose_program_is_missing_has_no_place_and_no_path_of_a_log() {
     for size in SIZES {
         let doc = only(|r| r.result == "failed", missing_program);
-        let screen = screen(doc, size, "t t");
+        let screen = screens(doc, size, "t t");
         says(&screen, &["! broken could not run"]);
         never(&screen, &["no file or line", "; see", "✗ broken"]);
     }
@@ -188,7 +189,7 @@ fn a_run_stopped_in_line_has_no_part_that_ran() {
             (parts.waited_ms, parts.ready_ms, parts.finished_ms) = (27_000, 3, 4);
         }
     };
-    let screen = screen(only(|r| r.command == "gate", in_line), FULL, "t t");
+    let screen = screens(only(|r| r.command == "gate", in_line), FULL, "t t");
     says(&screen, &["It was stopped before any target ran"]);
     never(&screen, &["ran until", "It ran", "╌"]);
 }

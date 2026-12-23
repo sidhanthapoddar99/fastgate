@@ -218,7 +218,7 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     runs.press("2");
     let top = runs.screen(low.0, low.1);
     has(&top, &["│ Project      harbor", "below, J or the wheel"]);
-    let at = place(&top, "What it used");
+    let at = place(&top, "Where the time went");
     runs.mouse(MouseEventKind::ScrollDown, at);
     let on = runs.screen(low.0, low.1);
     assert!(!on.contains("│ Project      harbor"), "{on}");
@@ -323,3 +323,5 @@ fn the_mouse_over_a_target_marks_its_row_and_over_a_part_of_a_bar_marks_none() {
     let on = over(&mut stage, "▓▓▓▓▓▓▓▓▓▓▓▓▓▓");
     assert_eq!(marked(&on), 0, "{on}");
 }
+
+mod broke;

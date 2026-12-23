@@ -206,7 +206,8 @@ impl App {
     }
 
     /// The button under `at`, or the text of the command it copies: of the detail, on a page that
-    /// shows its rows, of an opened run's box of failures, or of a pop-up.
+    /// shows its rows, of an opened run's boxes of failures and of the
+    /// command, or of a pop-up.
     pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
         match &self.mode {
             Mode::Opened(opened) => {

@@ -30,6 +30,7 @@ Changed
 - The live view's page Slop guard is called AI slop guard.
 - **What is kept of a project in a temporary folder goes by itself** seven days after its last run. Other projects keep their records as before.
 - **A run's details start with its run ID** and the copy sign, also in a small panel, and show the fastgate version it ran with.
+- **Why a run failed is a part of its own, the last of its details,** on Now and on Runs: how much failed, the whole reason, and the place in the code on its own line. A run that could not run or was stopped has it in yellow. The page of a failed run has `Run it again` in a box of its own, as that of a run that passed.
 - **Unchanged Rust and Go runs answer sooner.** To find what doctests read, fastgate parses each Rust source once and several at a time. It asks for Go's list of packages once instead of twice in more projects: also with a `go.work`, with embedded files, and with ignored folders that `.fastignore` names.
 - **After an edit to code that many tests import, Vitest and Jest start the longest test files early again.** The files nearest the change and the longest ones now take turns. Before, all near files came first, and a long file could start last and hold up the run. In a first run, when no times are known, the near files still come first.
 - A disk that falls below its floor no longer stops a run that has started. The run warns once (`FG8036`) and goes on, down to a last 1 % or 512 MiB, where it starts nothing more (`FG8037`). New runs still wait.

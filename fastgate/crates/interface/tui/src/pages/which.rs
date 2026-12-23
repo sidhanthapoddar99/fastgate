@@ -118,7 +118,7 @@ fn facts(cx: &Cx<'_>, which: &Which<'_>) -> [(&'static str, String, Role); 4] {
 
 /// A path in lines of `cells`, broken after a `/` where one fits, so no folder's name is split
 /// where it need not be.
-fn path_lines(path: &str, cells: usize) -> Vec<String> {
+pub(crate) fn path_lines(path: &str, cells: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for part in path.split_inclusive(['/', '\\']) {
         let line = lines.last_mut().expect("one line at least");

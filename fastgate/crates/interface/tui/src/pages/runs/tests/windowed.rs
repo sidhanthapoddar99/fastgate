@@ -117,7 +117,7 @@ fn a_failure_text_of_the_window_has_no_colour_codes_in_the_list_and_in_the_run()
     c.runs = vec![run];
     let mut s = Stage::new(doc);
     s.press("2");
-    let list = s.screen(160, 48);
+    let list = s.screens(160, 48);
     s.press("enter");
     for screen in [list, s.screen(160, 48)] {
         assert!(screen.contains("expected 1, got 2"), "{screen}");
