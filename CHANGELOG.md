@@ -36,6 +36,7 @@ Changed
 - While cores are idle, a run starts more Rust cases than it has threads, as far as its memory goes (Linux with systemd). `threads` sets the most.
 - On Linux, a run keeps the list of its running Rust cases in memory. It wrote that list to the disk twice for each case, so on a busy disk many short cases waited for each other.
 - A pytest suite with a range of copies starts on the threads that are free, at least half of what it could use.
+- **Memory that a run already uses counts once when the next run asks to start, on Linux with systemd.** The machine's free memory leaves out what running programs hold, and fastgate took their whole grants off it as well. So a run could wait for memory that was free. Now only what the others may still take is kept for them. What fastgate may give out in all stays the same, and so does each run's own limit.
 - `in_run_queue_reason` can also be `memory` or `copies`.
 - The suggestions "Investigate the slowdown" (`FG6914`) and `FG6915` no longer count what a target waited for others. They need three to five runs with 0.7.1 before they speak again.
 - `broker_wait_ms` counts cases that wait for the test database at the same time once.

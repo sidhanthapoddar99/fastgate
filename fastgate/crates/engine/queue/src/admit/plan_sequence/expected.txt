@@ -53,7 +53,7 @@
   waiter wide: Suite Normal, ask 8-16 threads 1073741824 bytes
   verdict wide: {"verdict":"granted","threads":8,"memory":1073741824}
 > admit big suite 1 1 61440
-  refused FG8004: run big would wait, at place 1 in the queue: waiting for memory: need 70.2 GiB, available 64.0 GiB, reserve 4.0 GiB (job 60.0 GiB, existing charges 10.0 GiB, effective floor 256.0 MiB)
+  refused FG8004: run big would wait, at place 1 in the queue: waiting for memory: need 70.2 GiB, available 64.0 GiB, reserve 4.0 GiB (job 60.0 GiB, still promised to others 10.0 GiB, effective floor 256.0 MiB)
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available

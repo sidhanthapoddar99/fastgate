@@ -275,6 +275,7 @@ impl Store {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 grown_ms,
                 memory_now: used.map(|u| u.memory),
+                held: 0,
                 promised,
                 cpu_threads: None,
                 remaining_threads,
