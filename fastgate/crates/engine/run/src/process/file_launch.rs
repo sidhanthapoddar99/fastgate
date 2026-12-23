@@ -7,6 +7,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
+use fastgate_exec::process::owned::WorkPhase;
 use fastgate_exec::producer::Settled;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
@@ -111,6 +112,15 @@ impl Launcher {
             ));
         }
         Ok(())
+    }
+
+    /// Whether the disks still have room for the next of the target's native cases. No case checks
+    /// that itself, so whoever starts many asks this before each.
+    pub fn room_for_case(&self) -> fastgate_diag::Result<()> {
+        let Some(check) = &self.work_check else {
+            return Ok(());
+        };
+        check(WorkPhase::Case, None, &mut || Ok(()))
     }
 
     /// Runs one native case in its own folder.

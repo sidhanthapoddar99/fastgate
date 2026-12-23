@@ -33,6 +33,7 @@ members = [
   "crates/engine/queue",
   "crates/engine/remote",
   "crates/data/status",
+  "crates/data/projects",
   "crates/interface/tui",
   "crates/interface/hooks",
   "crates/interface/ci",
@@ -92,6 +93,7 @@ fastgate-lang-web = { path = "crates/lang/web" }
 fastgate-lang-cmake = { path = "crates/lang/cmake" }
 fastgate-lang-dotnet = { path = "crates/lang/dotnet" }
 fastgate-lang-unity = { path = "crates/lang/unity" }
+fastgate-projects = { path = "crates/data/projects" }
 fastgate-queue = { path = "crates/engine/queue" }
 fastgate-reuse = { path = "crates/engine/reuse" }
 fastgate-run = { path = "crates/engine/run" }

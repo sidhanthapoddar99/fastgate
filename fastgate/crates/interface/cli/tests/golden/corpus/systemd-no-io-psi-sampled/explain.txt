@@ -104,6 +104,9 @@ Every error code, its exit code and its title:
   FG1031  3  the installed program could not be replaced
   FG1032  3  the export could not be written
   FG1033  2  the ID names no one kept run
+  FG1034  2  the name means no one project
+  FG1035  3  a project that is in use can not be removed
+  FG1036  3  a project could not be removed whole
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found

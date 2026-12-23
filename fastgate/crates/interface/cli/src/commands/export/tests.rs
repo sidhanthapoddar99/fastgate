@@ -118,6 +118,8 @@ pub(super) fn made_up(dir: &Path) -> Source {
 /// store's write-ahead log as a brief writer leaves it.
 fn keep_a_command(home: &fastgate_store::Home) {
     use fastgate_analytics::commands::{Command, Ended, record_ended};
+    use fastgate_analytics::insights::{Insight, Snapshot, UnitKind};
+    use std::collections::BTreeMap;
     let mut store =
         fastgate_analytics::store::Store::open_brief(home, std::time::Duration::from_secs(5))
             .expect("store");
@@ -152,8 +154,23 @@ fn keep_a_command(home: &fastgate_store::Home) {
         reused: Vec::new(),
         failures: Vec::new(),
     };
+    let held = Snapshot {
+        read_at_ms: 1_797_076_803_000,
+        suggestions: vec![Insight {
+            code: "FG6910".into(),
+            target: "api-tests".into(),
+            kind: UnitKind::Test,
+            subject: Some("orders --token TEST_ONLY_ARG".into()),
+            evidence: BTreeMap::new(),
+            message: "Split it.".into(),
+            next: Vec::new(),
+            strength: 1,
+        }],
+        new_or_worse: Vec::new(),
+    };
     let ended = Ended {
         command: Some(&command),
+        held: Some(&held),
         ..Ended::default()
     };
     record_ended(&mut store, ended).expect("kept");
@@ -327,6 +344,29 @@ fn lists_the_environment_files(manifest: &serde_json::Value) {
     }
 }
 
+/// A suggestion's key is no secret, although its column has the name of one.
+fn says_what_was_found_and_by_which_run(files: &[(String, String)]) {
+    let rows = files
+        .iter()
+        .find(|(n, _)| n == "analytics/suggestion.jsonl");
+    let (_, followed) = rows.expect("the suggestions");
+    let followed: serde_json::Value = serde_json::from_str(followed).expect("one suggestion");
+    let key = followed["key"].as_str().expect("its key");
+    assert!(
+        key.starts_with("FG6910:test:api-tests:"),
+        "says what: {key}"
+    );
+    for (run, version) in [
+        ("first_run", "first_fastgate"),
+        ("last_run", "last_fastgate"),
+    ] {
+        assert_eq!(
+            (&followed[run], &followed[version]),
+            (&"1-1".into(), &"0".into())
+        );
+    }
+}
+
 #[test]
 fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     let dir = tempfile::tempdir().expect("temp");
@@ -380,6 +420,7 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     let runs = settings("analytics/command_run.jsonl");
     let run: serde_json::Value = serde_json::from_str(runs).expect("one run");
     assert_eq!(run["short_id"], SHORT_ID, "a reader finds the run by it");
+    says_what_was_found_and_by_which_run(&files);
     let manifest = manifest_of(&files);
     lists_the_environment_files(&manifest);
     lists_what_fastgate_s_processes_hand_each_other(&manifest);

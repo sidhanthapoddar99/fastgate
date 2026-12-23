@@ -70,6 +70,9 @@ pub struct Running {
     pub priority: Priority,
     /// Who started the command it belongs to.
     pub started_by: Starter,
+    /// The version of fastgate it runs with. A run of an older fastgate does not say it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fastgate: Option<String>,
     pub threads: u32,
     pub memory: u64,
     /// What its cgroup measures now, when it names one.
@@ -117,6 +120,7 @@ impl Running {
             class: ticket.who.class,
             priority: ticket.who.priority,
             started_by: ticket.who.started_by.clone(),
+            fastgate: ticket.who.fastgate.clone(),
             threads: live.charged_threads(),
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,

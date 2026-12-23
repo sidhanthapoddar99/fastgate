@@ -249,6 +249,8 @@ pub type Allow<'a> = &'a mut dyn FnMut() -> fastgate_diag::Result<()>;
 pub enum WorkPhase {
     Preflight,
     Handoff,
+    /// One of many cases starts in a tree that already got its start.
+    Case,
 }
 
 /// The children started and not yet reaped.

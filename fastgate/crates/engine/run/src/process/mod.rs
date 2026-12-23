@@ -636,12 +636,13 @@ impl Launcher {
     /// Waits until the machine has room for the next start.
     fn wait_for_room(&self) -> fastgate_diag::Result<()> {
         let _waits = clock::waiting();
-        let left = self.room_limit.saturating_sub(self.work.waits.total());
-        let until = Instant::now().checked_add(left);
-        // The target's services end at their own deadline, whatever its command waits for.
-        let until = until.into_iter().chain(self.resource_deadline).min();
         let check = self.work_check.as_deref().map(|check| check as _);
-        (self.work.waits).during(|| room::wait_for_room(check, until))
+        let until = Instant::now().checked_add(self.room_limit);
+        self.work.waits.within(until, |until| {
+            // The target's services end at their own deadline, whatever its command waits for.
+            let until = until.into_iter().chain(self.resource_deadline).min();
+            room::wait_for_room(check, until)
+        })
     }
 
     fn start_producer(

@@ -91,6 +91,11 @@ const LIVE: [&str; 6] = [
 /// The folders of what runs leave for later, in the home.
 const KEPT: [&str; 2] = ["peaks", "output"];
 
+/// A folder of what runs leave for later, in the queue folder of a home at `kept`.
+pub(crate) fn kept_folder(kept: &Path, name: &str) -> PathBuf {
+    kept.join(KEPT_GENERATION).join(name)
+}
+
 /// The machine queue: its live state in one place for the user, and what its runs leave in a home.
 #[derive(Debug, Clone)]
 pub struct Store {

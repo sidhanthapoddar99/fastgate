@@ -195,9 +195,9 @@ impl Plan {
     /// Adds `path` when it is there and no item already holds it. An item it holds goes, since
     /// removing `path` removes it too.
     fn add(&mut self, kind: Kind, path: &Path) {
-        let Ok(meta) = path.symlink_metadata() else {
+        if path.symlink_metadata().is_err() {
             return;
-        };
+        }
         if self.items.iter().any(|i| path.starts_with(&i.path)) {
             return;
         }
@@ -205,7 +205,7 @@ impl Plan {
         self.items.push(Item {
             kind,
             path: path.to_path_buf(),
-            bytes: fastgate_status::builds::allocated(path, &meta).ok(),
+            bytes: fastgate_base::fs::size::allocated(path).ok(),
             removed: false,
         });
     }

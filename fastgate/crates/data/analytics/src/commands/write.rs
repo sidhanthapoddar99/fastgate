@@ -1,9 +1,11 @@
-//! Writing one ended command: its run history, its cost, its causes, its day's totals and the disk
-//! readings, all in one transaction, so two commands that end together never lose a total.
+//! Writing one ended command: its run history, its cost, its causes, its day's totals, the
+//! suggestions it held and the disk readings, all in one transaction, so two commands that end
+//! together never lose a total.
 
 use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk, short_id};
 use crate::Store;
+use crate::insights::{Snapshot, track};
 use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
@@ -17,6 +19,8 @@ use std::time::Duration;
 pub struct Ended<'a> {
     pub runs: &'a [(RunRow, &'a [TargetRow], &'a [CaseRow])],
     pub command: Option<&'a Command>,
+    /// The suggestions `command` found at its end, when it looked for them.
+    pub held: Option<&'a Snapshot>,
     pub disks: &'a [DiskReading],
 }
 
@@ -39,6 +43,7 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
         }
         if let Some(command) = ended.command {
             insert_command(tx, command, known)?;
+            follow(tx, command, ended.held)?;
         }
         for reading in ended.disks {
             disk::add(tx, reading)?;
@@ -50,6 +55,23 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
         store.tidy(pack_older_rows);
     }
     Ok(())
+}
+
+/// Counts what `command` held and missed in the history of the project's suggestions.
+fn follow(
+    tx: &Transaction<'_>,
+    command: &Command,
+    held: Option<&Snapshot>,
+) -> rusqlite::Result<()> {
+    let Some(held) = held else {
+        return Ok(());
+    };
+    let refresh = track::Refresh {
+        at_ms: held.read_at_ms,
+        command: command.id.clone(),
+        fastgate: command.fastgate.clone(),
+    };
+    track::observed(tx, &command.project, &held.suggestions, &refresh)
 }
 
 /// Keeps `c` in a store whose last step is `known` and adds it with every other queued command to

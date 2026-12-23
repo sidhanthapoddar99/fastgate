@@ -94,6 +94,14 @@ impl Opened {
         }
     }
 
+    /// The version of fastgate the run in view ran with.
+    pub(crate) fn fastgate(&self) -> Option<&str> {
+        match &self.what {
+            What::Run(run) => Some(&run.fastgate),
+            What::Cause(_) => None,
+        }
+    }
+
     /// Opens at this target, else at the first one that failed, else at the first. Its log is
     /// not asked for yet.
     pub(crate) fn new(what: What, target: Option<&str>) -> Self {

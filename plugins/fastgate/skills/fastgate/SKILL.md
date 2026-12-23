@@ -25,6 +25,7 @@ Find your task in the table. Open its file before your first command or edit for
 | Change a `.fastignore` file, or resolve FG2059 | `references/02_config.md` § Paths every boundary leaves out |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate: `fastgate merge` and `[merge]` | `references/03_commands.md` § `fastgate merge` |
+| See which projects fastgate keeps something of on this machine, or remove one: `fastgate projects` | `references/03_commands.md` § `fastgate projects` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
 | A test is flaky or slow, or a case ran over its time limit | `references/07_flaky-and-slow.md` |
@@ -115,4 +116,4 @@ Stop and ask the user before:
 ## Hard limits
 
 - Never report exit 3, `could-not-run`, `not-run` or `unknown` as a pass, because fastgate uses them exactly when nothing is known.
-- Never delete, move or edit anything in fastgate's home (`~/.fastgate`, or `$FASTGATE_HOME`) by hand, because it holds every project's passes and timings. `fastgate cache prune` cleans it, and `fastgate help home-folder` names the few repairs, each of which needs the user's word.
+- Never delete, move or edit anything in fastgate's home (`~/.fastgate`, or `$FASTGATE_HOME`) by hand, because it holds every project's passes and timings. `fastgate cache prune` cleans it, `fastgate projects remove` takes a whole project out, and `fastgate help home-folder` names the few repairs, each of which needs the user's word.

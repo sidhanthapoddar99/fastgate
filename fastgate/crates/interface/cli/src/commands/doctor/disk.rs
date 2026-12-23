@@ -3,15 +3,15 @@
 use crate::frame::spec::Failure;
 use fastgate_base::amount::Amount;
 use fastgate_base::format::bytes;
+use fastgate_base::fs::size::allocated;
 use fastgate_queue::Store;
 use fastgate_queue::disk::Space;
-use fastgate_status::builds::{allocated, build_folders, worktrees};
+use fastgate_status::builds::{build_folders, worktrees};
 use fastgate_store::Area;
 use fastgate_workspace::git::Repo;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -93,15 +93,12 @@ impl Report {
     }
 
     fn hold(&mut self, kind: &'static str, path: PathBuf) {
-        match fs::symlink_metadata(&path) {
-            Ok(meta) => match allocated(&path, &meta) {
-                Ok(allocated_bytes) => self.holders.push(Holder {
-                    kind,
-                    path,
-                    allocated_bytes,
-                }),
-                Err(error) => self.unknown.push(format!("{}: {error}", path.display())),
-            },
+        match allocated(&path) {
+            Ok(allocated_bytes) => self.holders.push(Holder {
+                kind,
+                path,
+                allocated_bytes,
+            }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => self.unknown.push(format!("{}: {error}", path.display())),
         }

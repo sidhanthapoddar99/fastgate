@@ -1,5 +1,20 @@
 //! Strict `MAJOR.MINOR.PATCH` version parsing shared across config and CLI.
 
+use std::sync::OnceLock;
+
+static RUNNING: OnceLock<String> = OnceLock::new();
+
+/// Says which version of fastgate this process is. The program sets it once, before it does
+/// anything else, because only it knows the published version.
+pub fn set_running(version: &str) {
+    let _ = RUNNING.set(version.to_owned());
+}
+
+/// The version of fastgate that this process is; `None` where no program has said it.
+pub fn running() -> Option<&'static str> {
+    RUNNING.get().map(String::as_str)
+}
+
 /// Strict `MAJOR.MINOR.PATCH` version string with no leading zeros.
 pub const VERSION_PATTERN: &str = r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$";
 

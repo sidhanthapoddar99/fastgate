@@ -67,6 +67,7 @@ impl Completed {
 
 impl Launch<'_> {
     pub(crate) fn execute(mut self) -> Completed {
+        let _runs = clock::running();
         let mut instance = match self
             .cases
             .map(|c| c.open(self.file, &self.launcher, clock::real(self.deadline)))

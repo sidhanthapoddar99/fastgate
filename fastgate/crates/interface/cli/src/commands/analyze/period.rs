@@ -84,7 +84,7 @@ fn moment(source: &Source, asked: &str) -> Result<(i64, i64), Failure> {
 }
 
 /// `7d` as milliseconds.
-fn length(text: &str) -> Option<i64> {
+pub(in crate::commands) fn length(text: &str) -> Option<i64> {
     let (number, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
     let minutes = match unit {
         "m" => 1,

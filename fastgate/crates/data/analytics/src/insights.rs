@@ -117,6 +117,7 @@ impl MemorySample {
 }
 
 /// Recompute after executed work. Contention and unreadable evidence leave the last snapshot alone.
+/// The caller hands the snapshot to the write that keeps its command, which follows what it held.
 pub fn refresh(home: &Home, project: &ProjectId, observation: Observation<'_>) -> Option<Snapshot> {
     cache::refresh(home, project, observation, Instant::now() + READ_BUDGET)
 }
@@ -145,17 +146,18 @@ pub fn preview(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>>
     }))
 }
 
-/// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it.
-/// `None` when no suggestion has the id given.
+/// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it
+/// with the version `fastgate`. `None` when no suggestion has the id given.
 pub fn set_status(
     home: &Home,
     project: &ProjectId,
     named: track::Named<'_>,
     status: track::Status,
+    fastgate: &str,
 ) -> fastgate_diag::Result<Option<track::Tracked>> {
     let mut store = crate::store::Store::open(home)?;
     let now = fastgate_base::time::now_ms();
-    track::set_in(&mut store, project.as_str(), named, status, now)
+    track::set_in(&mut store, project.as_str(), named, status, (now, fastgate))
 }
 
 /// Read one saved snapshot without opening the timing store or writing anything.

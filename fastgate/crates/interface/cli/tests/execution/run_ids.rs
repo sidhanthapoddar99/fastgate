@@ -38,11 +38,15 @@ fn a_run_has_one_id_in_every_document_and_why_takes_it() {
     let (last, _) = sample.json(&["last"]);
     conforms(&sample, &["last"], &last);
     assert_eq!(last["last"]["report"]["short_id"], second["short_id"]);
+    let version = last["last"]["report"]["fastgate"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(second["fastgate"], version, "the version it ran with");
     let text = stdout(&sample.run(&["last"]));
     assert!(
         text.lines()
             .next()
-            .is_some_and(|l| l.contains(&id_in(&second))),
+            .is_some_and(|l| l.ends_with(&format!("ID {}, fastgate {version}", id_in(&second)))),
         "{text}"
     );
 
@@ -100,6 +104,8 @@ fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
     assert_eq!(run["short_id"], id_in(&gate));
     let (last, _) = sample.json(&["last"]);
     assert_eq!(last["last"]["report"]["short_id"], gate["short_id"]);
+    assert_eq!(last["last"]["report"]["fastgate"], gate["fastgate"]);
+    assert!(gate["fastgate"].is_string(), "{gate}");
     // The report's folder has a name of its own, which finds the same command.
     let report = last["last"]["report_path"].as_str().expect("a path");
     let folder = Path::new(report).parent().and_then(Path::file_name);

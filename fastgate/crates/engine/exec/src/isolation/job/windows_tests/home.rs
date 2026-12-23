@@ -166,7 +166,7 @@ fn a_refused_handoff_ends_the_producer_before_it_runs() {
                  _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
      -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(()),
+            WorkPhase::Preflight | WorkPhase::Case => Ok(()),
             WorkPhase::Handoff => {
                 Err(Diagnostic::error(&codes::queue::FLOOR_BROKEN, "no room").boxed())
             }

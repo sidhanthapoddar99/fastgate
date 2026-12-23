@@ -16,6 +16,7 @@ fastgate-base.workspace = true
 fastgate-diag.workspace = true
 getrandom.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 

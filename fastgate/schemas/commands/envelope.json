@@ -191,23 +191,52 @@
         "branch": { "type": ["string", "null"], "description": "Null outside Git and at a detached HEAD." }
       }
     },
+    "shown_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fastgate", "short_id"],
+      "description": "The run that showed a suggestion or a failure cause.",
+      "properties": {
+        "fastgate": {"type": "string", "description": "Its version of fastgate."},
+        "short_id": {"oneOf": [{"$ref": "#/$defs/short_id"}, {"type": "null"}], "description": "What `fastgate analyze run` takes; null once the store no longer keeps the run."}
+      }
+    },
     "tracked_suggestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set"],
       "properties": {
         "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
         "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
-        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"], "description": "not-addressed: a person set fixed and a gate found the suggestion since."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed", "gone"], "description": "gone: ten refreshes in a row missed it, the last one of another version of fastgate than the one that last found it, so that version may not look for it any more. not-addressed: a person set fixed and a gate found the suggestion since."},
         "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
         "first_ms": {"type": "integer", "minimum": 0},
-        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "missing": {"type": "integer", "minimum": 0, "description": "How many refreshes in a row missed it since it was last seen."},
+        "first": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that first found it. null when that is not known, as for one from before fastgate kept it."},
+        "last": {"oneOf": [{"$ref": "#/$defs/shown_by"}, {"type": "null"}], "description": "The run that last found it, null in the same way."},
+        "set": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["by", "at_ms", "fastgate"],
+              "properties": {
+                "by": {"enum": ["person", "fastgate"], "description": "fastgate sets fixed by itself once ten refreshes in a row miss it."},
+                "at_ms": {"type": "integer", "minimum": 0},
+                "fastgate": {"type": ["string", "null"], "description": "The version of fastgate that wrote it; null when that is not known."}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "Who set the status it has; null when nobody did."
+        }
       }
     },
     "tracked_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms", "message"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "message"],
       "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
       "properties": {
         "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
@@ -216,6 +245,10 @@
         "seen": {"$ref": "#/$defs/tracked_suggestion/properties/seen"},
         "first_ms": {"$ref": "#/$defs/tracked_suggestion/properties/first_ms"},
         "last_seen_ms": {"$ref": "#/$defs/tracked_suggestion/properties/last_seen_ms"},
+        "missing": {"$ref": "#/$defs/tracked_suggestion/properties/missing"},
+        "first": {"$ref": "#/$defs/tracked_suggestion/properties/first"},
+        "last": {"$ref": "#/$defs/tracked_suggestion/properties/last"},
+        "set": {"$ref": "#/$defs/tracked_suggestion/properties/set"},
         "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."}
       }
     },
@@ -1240,6 +1273,109 @@
         }
       ],
       "description": "The run's ID that a person sees. Null in an export made before 0.7.1."
+    },
+    "kept_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "kept_project": {
+      "type": "object",
+      "required": [
+        "project",
+        "folder",
+        "checkouts",
+        "runs",
+        "last_run_ms",
+        "active",
+        "temporary",
+        "folder_gone",
+        "removal_began_ms",
+        "bytes"
+      ],
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "The project's ID."
+        },
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The checkout of its last run, null when none is known."
+        },
+        "checkouts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many checkouts the kept history names."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its kept runs."
+        },
+        "last_run_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When its last kept run started, in milliseconds since 1970. Null when no run is kept."
+        },
+        "active": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it can not be removed now, such as a run that is alive. Null when it can."
+        },
+        "temporary": {
+          "type": "boolean",
+          "description": "Every checkout lies in a folder for temporary files. False when the place of one is not known."
+        },
+        "folder_gone": {
+          "type": "boolean",
+          "description": "No folder of it is there any more. False when the place of one is not known."
+        },
+        "removal_began_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When a removal of it began that was stopped before its end. The next removal finishes it."
+        },
+        "bytes": {
+          "type": "object",
+          "description": "What it takes in fastgate's home. A part that could not be measured is null.",
+          "required": [
+            "logs",
+            "passes",
+            "builds",
+            "removed"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "logs": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Run logs and records, and what its runs measured."
+            },
+            "passes": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Kept passes of tests."
+            },
+            "builds": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "Builds, findings and what else its tools keep in the home."
+            },
+            "removed": {
+              "$ref": "#/$defs/kept_bytes",
+              "description": "What a removal that was stopped has left to delete."
+            }
+          }
+        }
+      }
     }
   },
   "if": {

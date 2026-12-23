@@ -176,7 +176,11 @@ impl Stream {
             );
             (written, timings, advice)
         };
-        let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
+        let (held, advice) = advice;
+        let mut costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
+        if let Some(costs) = &mut costs {
+            costs.held = held;
+        }
         printed.stdout.push_str(&advice);
         if self.live.mode == Mode::Live
             && let Some(line) = packages.and_then(|judged| judged.line)
@@ -240,6 +244,7 @@ impl Stream {
         let costs = self.costs(origin, doc, trace, (elapsed_ms, printed.exit));
         if let Some(costs) = &costs {
             doc["short_id"] = json!(costs.command.short_id);
+            doc["fastgate"] = json!(costs.command.fastgate);
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),

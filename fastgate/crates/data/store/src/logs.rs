@@ -1,6 +1,7 @@
 //! The managed log area and the retention lock shared by its writers.
 
 mod stamp;
+pub mod started;
 
 pub use stamp::{wrote, wrote_folder};
 
@@ -121,8 +122,8 @@ pub struct Activity {
 impl Activity {
     pub fn start(root: &Path) -> io::Result<Self> {
         private_dir(root)?;
-        let refusal = "log retention lock is not a plain file";
-        let lock = flock::open_private_lock(&root.join(LOCK), refusal)?;
+        let lock =
+            flock::open_private_lock(&root.join(LOCK), "log retention lock is not a plain file")?;
         lock.lock_shared()?;
         Ok(Self {
             root: root.to_owned(),

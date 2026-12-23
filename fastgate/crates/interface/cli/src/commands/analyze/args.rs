@@ -9,8 +9,9 @@ use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, value_parser};
 use fastgate_analytics::commands::{self, Command};
 use fastgate_analytics::outcome;
-use fastgate_analyze::{Filter, is_named};
+use fastgate_analyze::Filter;
 use fastgate_diag::{Diagnostic, codes::cli::USAGE};
+use fastgate_store::is_named;
 
 /// The results as a person types them, each with the store's own word.
 const RESULTS: [(&str, &str); 4] = [
