@@ -56,7 +56,7 @@ command = ["pytest", "orders/unit"]
 resources = [] # this one needs none
 ```
 
-- The file's name is the resource's name, so `orders/mail.yaml` gives `mail`. Folders only group files, so a name must be unique across them, also when case is ignored. Use letters, digits, `_` and `-`, and start with a letter or a digit. The ending is `.yaml`. A link, an include and a local override are refused.
+- The file's name is the resource's name, so `orders/mail.yaml` gives `mail`. Folders only group files, so a name must be unique across them, also when case is ignored. Use letters, digits, `_` and `-`, and start with a letter or a digit. The ending is `.yaml`. A link, an include and a local override are refused. So is any other file in `.fastgate/resources/`, which stops every command that reads the config: put helper scripts in `.fastgate/resources/scripts/`.
 - A target's `resources` replaces its boundary's list. `uses` brings no resources along. A `parts` target takes no list, and each of its parts keeps its own.
 - The file is YAML 1.2, so `on` and `no` are text. Quote a glob that starts with `*`, and quote `"3600"` and `"true"` in a command, because each word must be text. Anchors, aliases, doubled keys and unknown keys are errors that name the line.
 - `fastgate config explain api resources` shows where a target's list comes from. `fastgate config schema --resource` prints the schema for an editor.

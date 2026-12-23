@@ -6,20 +6,22 @@ paths = [
 ]
 uses = ["library"]
 
+# Go flags go in GOFLAGS, in the target's `env`. `-race` finds data races; it needs a C compiler.
 [target.api]
 runner = "go"
 cwd = "api"
+env = { GOFLAGS = "-race" }
 
 # api's tests with the integration build tag on, which start PostgreSQL with Testcontainers. They
 # are slow, so they are opt-in:
 #   fastgate run api-integration
-# Go flags go in GOFLAGS, in the target's `env`. Naming the image lets the target keep its pass
-# until the image changes, while each test starts its container fresh.
+# Naming the image lets the target keep its pass until the image changes, while each test starts its
+# container fresh.
 [target.api-integration]
 description = "All of api's tests, with the integration ones"
 runner = "go"
 cwd = "api"
-env = { GOFLAGS = "-tags=integration" }
+env = { GOFLAGS = "-race -tags=integration" }
 container-images = ["postgres:18"]
 tier = "heavy"
 budget = "2m"
