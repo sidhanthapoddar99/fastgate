@@ -14,8 +14,10 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// How the name of each folder of an older fastgate starts, before a hyphen and its 32 digits.
-const OLDER: [&str; 4] = ["rust-checkout", "clippy", "mypy", "bun-check"];
+/// How the name of each folder of an older fastgate starts, before a hyphen and its 32 digits. Its
+/// `clippy` folders are left out: each holds one link to the driver, and a run that uses it leaves
+/// no trace there.
+const OLDER: [&str; 3] = ["rust-checkout", "mypy", "bun-check"];
 /// How deep below such a folder Cargo's locks lie: of a profile for another system in a folder of
 /// its own.
 const DEPTH: u32 = 4;

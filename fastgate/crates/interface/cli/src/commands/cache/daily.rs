@@ -15,7 +15,7 @@ use fastgate_exec::scratch::Scratch;
 use fastgate_lang_rust::builds::old::{self, Folder, Rule};
 use fastgate_queue::{Queue, disk};
 use fastgate_schedule::model::DiskPolicy;
-use fastgate_store::{Area, Home, ProjectId};
+use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use fastgate_workspace::config::{Loaded, Run, load_global};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -73,6 +73,8 @@ impl Turn {
     /// `wait` for that one's end.
     pub(super) fn take(home: &Home, wait: bool) -> Option<Self> {
         let dir = home.path(Area::Cleanup);
+        // A home that an older fastgate made has no such folder.
+        let _made = entry_dir(&dir).ok()?;
         let file = open_lock_file(&dir.join(LOCK)).ok()?;
         let lock = match wait {
             true => FileLock::exclusive(file).ok()?,

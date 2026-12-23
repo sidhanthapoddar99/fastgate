@@ -49,6 +49,18 @@ fn a_note_is_replaced_whole() {
     assert_eq!((day.at, Day::read(&home).at), (1, 2));
 }
 
+#[test]
+fn a_home_of_an_older_fastgate_gets_the_folder_of_the_note() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let home = Home::fixture(dir.path().join("home"));
+    let notes = home.path(Area::Cleanup);
+    if notes.exists() {
+        fs::remove_dir_all(&notes).expect("a home without it");
+    }
+    let turn = Turn::take(&home, true).expect("a turn");
+    assert!(turn.write());
+}
+
 /// As on a full disk. Each run would look again after its answer.
 #[test]
 fn without_a_note_of_it_there_is_no_look() {

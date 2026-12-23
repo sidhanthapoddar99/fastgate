@@ -53,7 +53,9 @@ fn gone(pruned: &Pruned) -> Vec<&str> {
 fn an_older_folder_goes_after_thirty_days_without_use_and_its_locks_stay() {
     let (rust, mypy) = (format!("rust-checkout-{KEY}"), format!("mypy-{KEY}"));
     let hints = format!("ruff-format-skipped-{KEY}");
-    let cache = cache(&[&rust, &mypy, &hints, "clippy-other", "checkout-other"]);
+    // One link to the driver, whose use leaves no trace in the folder.
+    let driver = format!("clippy-{KEY}");
+    let cache = cache(&[&rust, &mypy, &hints, &driver, "checkout-other"]);
     let beside = |mark: &str| cache.path().join(&mypy).with_extension(mark);
     for mark in ["lock", "judged"] {
         fs::write(beside(mark), "").expect("what lies beside it");
@@ -74,7 +76,7 @@ fn an_older_folder_goes_after_thirty_days_without_use_and_its_locks_stay() {
     assert_eq!(gone(&cleaned(cache.path(), How::Whole)), [&*mypy]);
     // Two runs of an older fastgate may wait for each other at the lock.
     assert!(beside("lock").exists());
-    for stays in ["clippy-other", "checkout-other", &hints] {
+    for stays in [&*driver, "checkout-other", &hints] {
         assert!(cache.path().join(stays).exists(), "{stays}");
     }
 }
