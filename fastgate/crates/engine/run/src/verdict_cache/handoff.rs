@@ -14,7 +14,7 @@ use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Snapshot, SnapshotHandoff};
 use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
-use super::{CheckoutIdentity, Choice, Pending, Run, around, boundary};
+use super::{CheckoutIdentity, Choice, Pending, Run, Start, around, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
 use fastgate_cache::{
@@ -216,6 +216,8 @@ impl Run<'_> {
                 environment,
                 // The worker's job holds it.
                 launched: _,
+                // The coordinator runs no step itself.
+                start: _,
                 // The worker plans its own watch and looks at the learned files itself.
                 watch: _,
                 observed: _,
@@ -443,6 +445,7 @@ impl Run<'_> {
                         &self.place,
                         self.loaded,
                     )?,
+                    start: Start::Looked,
                     environment,
                     launched,
                 },

@@ -12,6 +12,7 @@ Holds everything fastgate knows about Rust and Cargo, behind the hooks the run a
 | `runner` | `RustRunner`, which builds and lists libtest harnesses and runs one process per case; `is_doc` and `ids`, the case IDs it gives |
 | `builds` | `placement`, `cargo_command`, `native`, `disk_paths` and `output_env`: Cargo's own output layout, a RAM target directory or a build lane, and the paths a run's outputs reach. `lane` holds the build lanes, the Cargo build folders in fastgate's home that a project's checkouts take turns on: `Checkout::of` says why one cannot share, `Lanes` takes, lists and cleans them. `old` removes the versions in Cargo's incremental folders that no build wrote for two days, under Cargo's own locks. The CLI decides who shares: linked Git worktrees, unless `[rust.test] share-builds` says otherwise |
 | `jobs` | `limit`, the `CARGO_BUILD_JOBS` a lease's memory can fund, and `CASE_BYTES`, the memory one Rust case is planned at |
+| `jobserver` | the words before a Cargo call that open the pipe with its job tokens, so its build gets wider and narrower while it runs; `builds::turn` puts the tokens in |
 | `clippy` | `run`, the Clippy check of a unit's selected packages, and `report`, the reader of Cargo's JSON messages |
 | `rustfmt` | `run`, the rustfmt check with the edition Cargo would give each source, and `report`, the reader of its output |
 | `inputs` | `watch` and `clippy_inputs`: the Cargo, Clippy and rustfmt configs a unit reads |

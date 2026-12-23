@@ -358,10 +358,20 @@ fn a_repository_inside_the_checkout_gives_no_key_until_it_is_excluded() {
     let checkout = Checkout::new("");
     checkout.write("inner/file", "one");
     git(&checkout.dir.path().join("inner"), &["init", "-q"]);
-    let why = checkout.inputs(Sees::Everything, &[]).err().unwrap().0;
+    let root = checkout.dir.path().join("app");
+    let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    let request = request_for_project(&project, &project.root, &[]);
+    let whole = || {
+        let listing = look(&request)?;
+        let mut inputs =
+            collect_shared_verdict(&request, &Derived::default(), &listing, deadline())?;
+        inputs.scope_to_checkout(&request, &listing, &listing.outputs(&request)?)
+    };
+    let why = whole().err().unwrap().0;
     assert!(why.starts_with("`inner` is a Git repository"), "{why}");
+    keyed(&request, &Derived::default()).expect("it lies beside the boundary");
     checkout.write(".gitignore", "/inner/\n");
-    checkout.inputs(Sees::Everything, &[]).unwrap();
+    whole().unwrap();
 }
 
 #[test]

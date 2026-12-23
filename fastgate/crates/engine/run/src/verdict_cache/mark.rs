@@ -9,6 +9,10 @@
 //! could not use, because a file beside the key had moved, is over other files. It stays while that
 //! file still is another one at the end, so it answers again when the file is put back.
 //!
+//! A unit that several targets of a run have as a part ends once for each of them, also in workers
+//! of their own. Red once in a run is red: the mark of a red end names the run, and no green end of
+//! that run stores a pass over the same files.
+//!
 //! If it did not look, as under a filter, the start says nothing: such a run keeps no pass, so a
 //! green end would cost the next run the whole target. Any end but a green one then ends the passes
 //! over the files as they are at that moment, and every pass of the target when one of its files
@@ -79,7 +83,7 @@ impl Run<'_> {
         }
         if self.always_runs(target) {
             self.store
-                .remember_failure(&self.always_failed(target), self.run_id);
+                .remember_failure(&self.always_failed(target), self.invocation);
             return true;
         }
         let Some(pending) = self.pending.get(target) else {
@@ -88,7 +92,7 @@ impl Run<'_> {
         let choice = &pending.choice;
         let at = (self.loaded.root.as_path(), choice.looked);
         self.store
-            .remember_failure_beside(&choice.moved, &choice.failed, at, self.run_id);
+            .remember_failure_beside(&choice.moved, &choice.failed, at, self.invocation);
         true
     }
 
@@ -116,9 +120,9 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => self.store.remember_failure(&now.failed, self.run_id),
+            Some(now) => self.store.remember_failure(&now.failed, self.invocation),
             // A store that cannot be written keeps its passes, as after any other failure.
-            None => drop(self.store.end_verdicts(target, self.run_id)),
+            None => drop(self.store.end_verdicts(target, self.invocation)),
         }
     }
 
@@ -132,17 +136,19 @@ impl Run<'_> {
         let root = self.loaded.root.as_path();
         let Some(pending) = self.pending.get_mut(target) else {
             if let Some(failed) = &always {
-                self.store.remember_start([], (failed, root), self.run_id);
+                self.store
+                    .remember_start([], (failed, root), self.invocation);
             }
             return always.is_some();
         };
         let choice = &mut pending.choice;
         let keys = std::iter::once(&mut choice.key).chain(&mut choice.grouped);
         if let Some(failed) = &always {
-            self.store.remember_start(keys, (failed, root), self.run_id);
+            self.store
+                .remember_start(keys, (failed, root), self.invocation);
         } else if choice.matched {
             self.store
-                .remember_shared_start(keys, &choice.failed, self.run_id);
+                .remember_shared_start(keys, &choice.failed, self.invocation);
         }
         true
     }

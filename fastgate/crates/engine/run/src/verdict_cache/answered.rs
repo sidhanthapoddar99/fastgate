@@ -225,7 +225,7 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.store.remember_failure(&keys.failed, self.run_id);
+            self.store.remember_failure(&keys.failed, self.invocation);
             if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }

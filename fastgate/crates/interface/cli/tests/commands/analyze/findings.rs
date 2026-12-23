@@ -58,8 +58,9 @@ fn a_store_and_its_export_have_the_same_findings_and_each_names_a_command_that_w
 
 #[test]
 fn a_temporary_project_is_left_out_of_an_answer_about_several_and_its_time_is_told() {
-    let sample = Sample::new();
-    // The folder of the sample is a temporary one.
+    // A folder for temporary files that never holds the sample's home, as the first one that lies in
+    // memory can: one that holds the account's home does not count.
+    let sample = Sample::on_disk_at(std::path::Path::new("/var/tmp"));
     let (here, root) = (project(&sample), sample.dir.path().display().to_string());
     let mut long = run(&here, &root, "aaaa00000001", 9);
     long.whole = secs(900);

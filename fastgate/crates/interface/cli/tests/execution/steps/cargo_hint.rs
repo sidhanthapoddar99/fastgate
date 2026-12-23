@@ -34,24 +34,15 @@ fn run(s: &Sample, expected: i32) -> Value {
     doc
 }
 
-fn blocked(s: &Sample, path: &str) -> String {
-    let doc = run(s, 3);
+/// Runs the targets behind a step that moves `path` in both attempts, and gives the advice.
+fn moved(s: &Sample, path: &str) -> String {
+    let doc = run(s, 0);
     let note = &common::target(&doc, "a")["cache"]["preparation"];
     assert_eq!(note["paths"], serde_json::json!([path]), "{note}");
     let (why, out) = s.json(&["why", "a"]);
     assert_eq!(code(&out), 0);
     assert_eq!(why["explanation"]["cache"]["preparation"], *note);
-    let remedy = note["remedy"].as_str().unwrap();
-    assert!(doc["diagnostics"].to_string().contains("FG6025"));
-    assert!(
-        doc["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["cause"].as_str().is_some_and(|c| c.contains(remedy))),
-        "{doc}"
-    );
-    remedy.to_owned()
+    note["remedy"].as_str().unwrap().to_owned()
 }
 
 const REPLACE: &str = "echo deps > .git/next; mv .git/next scratch/rust/debug/app.d";
@@ -62,7 +53,7 @@ fn cargo_hint_for_a_profile_still_guards_published_and_transient_inputs() {
         "",
         "echo temporary > scratch/rust/debug/new; rm scratch/rust/debug/new",
     );
-    let remedy = blocked(&s, "scratch/rust/debug");
+    let remedy = moved(&s, "scratch/rust/debug");
     assert!(
         remedy.contains("`/scratch/rust/`") && remedy.contains(".fastignore"),
         "{remedy}"
@@ -83,7 +74,7 @@ fn cargo_hint_for_a_profile_still_guards_published_and_transient_inputs() {
         "set -e\necho present > watched/debug/new; cat watched/debug/new; rm watched/debug/new\n",
     );
     common::commit(s.dir.path(), "a temporary input in a watched profile");
-    let remedy = blocked(&s, "watched/debug");
+    let remedy = moved(&s, "watched/debug");
     assert!(
         !remedy.contains(".fastignore") && !remedy.contains("dep-info"),
         "{remedy}"
@@ -105,7 +96,7 @@ fn cargo_hint_only_identifies_visible_dep_info_and_respects_reads_and_keeps() {
             s.write(".fastignore", "!/scratch/rust/\n");
             common::commit(s.dir.path(), "count the build tree");
         }
-        let remedy = blocked(&s, "scratch/rust/debug/app.d");
+        let remedy = moved(&s, "scratch/rust/debug/app.d");
         assert!(remedy.contains("probable Cargo dep-info"), "{remedy}");
         assert!(!remedy.contains(".fastignore"), "{remedy}");
     }
@@ -119,7 +110,7 @@ fn cargo_hint_skips_an_unrelated_cache() {
         "scratch/rust/CACHEDIR.TAG",
         "Signature: 8a477f597d28d172789f06886806bc55\n",
     );
-    let remedy = blocked(&s, "scratch/rust/debug/app.d");
+    let remedy = moved(&s, "scratch/rust/debug/app.d");
     assert!(
         !remedy.contains("Cargo") && !remedy.contains(".fastignore"),
         "{remedy}"
@@ -139,7 +130,7 @@ fn cargo_hint_respects_step_inputs() {
         ),
     );
     common::commit(s.dir.path(), "the shared step reads dep-info");
-    let remedy = blocked(&s, "scratch/rust/debug/app.d");
+    let remedy = moved(&s, "scratch/rust/debug/app.d");
     assert!(
         remedy.contains("probable Cargo dep-info") && !remedy.contains(".fastignore"),
         "{remedy}"
@@ -162,7 +153,7 @@ fn cargo_hint_respects_an_unselected_reader_of_a_sibling_program() {
         s.write("scratch/tests/keep", "cwd");
         s.write("fastgate.toml", &format!("{body}\n{reader}"));
         common::commit(s.dir.path(), "another target reads a program in this tree");
-        let remedy = blocked(&s, "scratch/rust/debug/app.d");
+        let remedy = moved(&s, "scratch/rust/debug/app.d");
         assert!(
             remedy.contains("probable Cargo dep-info") && !remedy.contains(".fastignore"),
             "{command}: {remedy}"

@@ -27,6 +27,8 @@ mod memory_cap;
 mod moved;
 mod narrowed;
 mod observed;
+#[cfg(unix)]
+mod outside_link;
 mod own_output;
 #[cfg(unix)]
 mod owned;
@@ -41,6 +43,7 @@ mod runners;
 mod rust;
 mod shadow;
 mod shadow_builds;
+mod shared_part;
 mod stale_guard;
 mod step_context;
 mod step_reads;

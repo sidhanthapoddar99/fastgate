@@ -73,7 +73,8 @@ fn executable(dir: &Path, path: &str, text: &str) {
 #[test]
 fn the_c_compiler_go_finds_counts_and_not_a_file_before_it_that_is_no_program() {
     // Two folders outside the checkout come first on the path: a `gcc` that is no program, then
-    // one that is, which Go starts for its own C code. `-a` builds that code on each run.
+    // one that is, which Go starts for its own C code: at least to link it, when its build cache
+    // has the rest.
     let real = std::process::Command::new("sh")
         .args(["-c", "command -v gcc"])
         .output();
@@ -89,7 +90,7 @@ fn the_c_compiler_go_finds_counts_and_not_a_file_before_it_that_is_no_program() 
     let sample = project(Some(TABLE), |dir| {
         let path = std::env::var("PATH").unwrap();
         let more = format!("PATH = '{}:{}:{path}'\n", first.display(), second.display());
-        write(dir, "fastgate.toml", &config("-a", &more));
+        write(dir, "fastgate.toml", &config("", &more));
         write(dir, "b/b_test.go", USER_TEST);
     });
     write(tools.path(), "first/gcc", "not a program\n");

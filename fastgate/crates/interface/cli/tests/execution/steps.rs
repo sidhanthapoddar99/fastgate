@@ -333,8 +333,10 @@ mod cargo_hint;
 mod ignored_parents;
 mod made_cwd;
 mod made_languages;
+mod one_after_another;
 mod preparation;
 mod provisional;
+mod rewritten;
 mod timeout;
 
 /// The width variables a child of the run left in `file`: its threads, then Cargo's jobs.
@@ -558,4 +560,16 @@ fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
             "fail-fast {fail_fast}: {doc}"
         );
     }
+}
+
+/// Replaces each first text of `changes` in the config of `s` and commits it.
+fn configure(s: &Sample, changes: &[(&str, &str)]) {
+    let path = s.dir.path().join("fastgate.toml");
+    let mut text = common::project_text(&path).unwrap();
+    for (from, to) in changes {
+        assert!(text.contains(from), "{from}: {text}");
+        text = text.replace(from, to);
+    }
+    common::write_project(&path, text).unwrap();
+    common::commit(s.dir.path(), "another config");
 }

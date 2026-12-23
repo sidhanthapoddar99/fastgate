@@ -10,6 +10,16 @@ use fastgate_exec::process::room::Waits;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// The compiler jobs of a target's build calls. A build that starts on few of them can get more
+/// while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompilerJobs {
+    /// The jobs that a call started with, the fewest of them when there were several.
+    pub start: u32,
+    /// The most that one could use at any time.
+    pub most: u32,
+}
+
 /// Where a target's time went, as its launcher saw it, on the target's own [`clock`]. Each part is
 /// `None` when the target did no work of that kind, or no runner timed it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,10 +32,22 @@ pub struct Phases {
     /// How long the build tool said it waited on a file lock, summed over the calls a runner
     /// watched; zero when it watched and the tool never waited.
     pub lock_wait: Option<Duration>,
+    /// The compiler jobs of the build calls, when the run sets them.
+    pub jobs: Option<CompilerJobs>,
+}
+
+impl CompilerJobs {
+    /// Two build calls of one target together.
+    fn and(self, other: Self) -> Self {
+        Self {
+            start: self.start.min(other.start),
+            most: self.most.max(other.most),
+        }
+    }
 }
 
 impl Phases {
-    /// Two passes or parts of one target together: each part summed, and absent only when it
+    /// Two passes or parts of one target together: each time summed, and absent only when it
     /// is absent from both.
     pub fn and(self, other: Self) -> Self {
         let add = |a: Option<Duration>, b: Option<Duration>| match (a, b) {
@@ -36,8 +58,16 @@ impl Phases {
             build: add(self.build, other.build),
             test: add(self.test, other.test),
             lock_wait: add(self.lock_wait, other.lock_wait),
+            jobs: both(self.jobs, other.jobs),
         }
     }
+}
+
+fn both(one: Option<CompilerJobs>, other: Option<CompilerJobs>) -> Option<CompilerJobs> {
+    one.zip(other)
+        .map(|(one, other)| one.and(other))
+        .or(one)
+        .or(other)
 }
 
 impl super::Launcher {
@@ -72,6 +102,17 @@ impl super::Launcher {
         self.work.waited_on_lock(wait);
     }
 
+    /// A build call ended that had these compiler `jobs`, when the run set them. The log says so when
+    /// it got more while it ran.
+    pub fn compiled(&self, jobs: Option<CompilerJobs>) {
+        if let Some(CompilerJobs { start, most }) = jobs.filter(|jobs| jobs.most > jobs.start) {
+            self.note(&format!(
+                "fastgate: the build started with {start} of its compiler jobs and got up to {most}"
+            ));
+        }
+        self.work.compiled(jobs);
+    }
+
     /// Where the target's time went so far, over every pass.
     pub fn phases(&self) -> Phases {
         self.work.phases()
@@ -90,6 +131,7 @@ struct Record {
     activity: Activity,
     build: Option<Duration>,
     lock_wait: Option<Duration>,
+    jobs: Option<CompilerJobs>,
     tests_live: u64,
     /// When the first of the live test processes started.
     testing_since: Option<Instant>,
@@ -111,6 +153,7 @@ impl Work {
             build: r.build,
             test: r.tested,
             lock_wait: r.lock_wait,
+            jobs: r.jobs,
         }
     }
 
@@ -124,6 +167,11 @@ impl Work {
         let mut r = self.record();
         r.activity.builds_live = r.activity.builds_live.saturating_sub(1);
         r.build = Some(r.build.unwrap_or_default() + wall);
+    }
+
+    fn compiled(&self, jobs: Option<CompilerJobs>) {
+        let mut r = self.record();
+        r.jobs = both(r.jobs, jobs);
     }
 
     pub(super) fn waited_on_lock(&self, wait: Duration) {
@@ -234,16 +282,30 @@ mod tests {
     }
 
     #[test]
+    fn a_targets_builds_tell_the_narrowest_start_and_the_widest_moment() {
+        let work = Work::default();
+        work.compiled(None);
+        assert_eq!(work.phases().jobs, None);
+        for (start, most) in [(4, 4), (1, 6)] {
+            work.compiled(Some(CompilerJobs { start, most }));
+        }
+        work.compiled(None);
+        assert_eq!(work.phases().jobs, Some(CompilerJobs { start: 1, most: 6 }));
+    }
+
+    #[test]
     fn parts_add_each_phase_and_keep_an_absent_one_absent() {
         let a = Phases {
             build: Some(ms(5)),
             test: None,
             lock_wait: Some(ms(1)),
+            jobs: Some(CompilerJobs { start: 1, most: 8 }),
         };
         let b = Phases {
             build: Some(ms(7)),
             test: Some(ms(3)),
             lock_wait: None,
+            jobs: Some(CompilerJobs { start: 4, most: 4 }),
         };
         assert_eq!(
             a.and(b),
@@ -251,6 +313,7 @@ mod tests {
                 build: Some(ms(12)),
                 test: Some(ms(3)),
                 lock_wait: Some(ms(1)),
+                jobs: Some(CompilerJobs { start: 1, most: 8 }),
             }
         );
         assert_eq!(Phases::default().and(Phases::default()), Phases::default());

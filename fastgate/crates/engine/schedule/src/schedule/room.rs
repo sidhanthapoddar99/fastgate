@@ -8,7 +8,7 @@
 //!   Independent usage reads cannot credit a grant: the kernel may already have returned
 //!   those bytes to available memory.
 
-use super::{Live, Reason, charges::Charges, child::Children};
+use super::{Live, Outside, Reason, charges::Charges, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,6 +25,7 @@ pub const PRESSURE_STOP: f64 = 10.0;
 #[derive(Debug, Clone)]
 pub(super) struct Room {
     budget: Budget,
+    cores: u32,
     other_threads: i64,
     cpu_window_ms: Option<u64>,
     available: u64,
@@ -85,6 +86,7 @@ impl Room {
         let over_threads = (other_threads - i64::from(budget.reserve_threads)).max(0);
         let mut room = Self {
             budget: *budget,
+            cores: machine.threads,
             other_threads,
             cpu_window_ms: machine.cpu_window_ms,
             available: machine.memory_available,
@@ -114,6 +116,19 @@ impl Room {
     /// Newly planned runs take their full width until the sampler sees them.
     pub(super) fn unleased_threads(&self) -> u32 {
         u32::try_from((self.threads + self.over_threads).max(0)).unwrap_or(u32::MAX)
+    }
+
+    /// What keeps the cores busy, when `need` threads would be free but for the programs outside
+    /// fastgate. `None` without a measured window, because the load is then only a guess.
+    pub(super) fn outside(&self, need: u32) -> Option<Outside> {
+        self.cpu_window_ms?;
+        let need = i64::from(need);
+        let runs = i64::from(self.budget.threads) - self.over_threads - self.threads;
+        (self.threads < need && need <= self.threads + self.over_threads).then(|| Outside {
+            cores: self.cores,
+            others: self.other_threads.max(0) as u32,
+            runs: runs.max(0) as u32,
+        })
     }
 
     /// An idle lease's exit frees no more CPU. Without its own counter there is no
@@ -234,6 +249,7 @@ impl Room {
             return Err(Reason::Threads {
                 need: t.ask.threads_min,
                 free: threads.max(0) as u32,
+                outside: self.outside(t.ask.threads_min),
             });
         }
         if memory < as_i64(need) {

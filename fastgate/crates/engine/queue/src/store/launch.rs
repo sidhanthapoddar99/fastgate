@@ -99,6 +99,10 @@ pub struct LaunchRecord {
     /// The run went below its grant for another run, so its memory says little about its grant.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) gave_way: bool,
+    /// The boot clock when the run last got another width. The file is written for its memory too, so
+    /// the file's own time does not say this. A record of an older version has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) width_since_ms: Option<u64>,
     /// The run had more threads than its grant at some time, on a machine that lends. A run that is
     /// stopped gives them back as its last targets end, so its width at the end does not say this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -140,6 +144,7 @@ impl LaunchRecord {
             promised_memory: None,
             remaining_threads: None,
             gave_way: false,
+            width_since_ms: None,
             borrowed: false,
             external_memory: None,
             external_services: Default::default(),
@@ -176,6 +181,7 @@ impl LaunchRecord {
             promised_memory: _,
             remaining_threads: _,
             gave_way: _,
+            width_since_ms: _,
             borrowed: _,
             external_memory: _,
             external_services: _,
@@ -199,6 +205,7 @@ impl LaunchRecord {
             promised_memory: None,
             remaining_threads: None,
             gave_way: false,
+            width_since_ms: None,
             borrowed: false,
             external_memory: None,
             external_services: Default::default(),

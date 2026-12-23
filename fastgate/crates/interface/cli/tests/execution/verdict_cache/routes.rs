@@ -5,10 +5,49 @@
 //! too, because a full run asks it, and the other target's name stands for it in the plan.
 
 use super::whose::{asked, picked};
-use crate::common::{Sample, commit, write};
+use crate::common::{Sample, commit, document, write};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+
+/// A target that fails once [`stop`] has said so, for a run with one thread. The run decides about
+/// every target first, then starts the one that took the longest, and starts none after a failure.
+/// So it says which targets have to start, and starts next to none of them.
+const STOP: &str = "
+[share]
+cpu = '1'
+memory = '1GiB'
+[boundary.stop-files]
+paths = ['stop/**']
+[target.stop]
+boundary = 'stop-files'
+runner = 'command'
+command = ['sh', 'stop/run.sh']
+";
+
+/// Writes what [`STOP`] runs. It takes long also when it `fails`, or the next run would start
+/// another target first.
+fn stop(sample: &Sample, fails: bool) {
+    let text = if fails {
+        "sleep 0.5; exit 1\n"
+    } else {
+        "sleep 0.5\n"
+    };
+    write(sample.dir.path(), "stop/run.sh", text);
+}
+
+/// The report of a run of `names` that [`STOP`] ended. On a busy machine another target can have the
+/// longest time and start before it. That one has to start as well, so the report says the same.
+fn decided(sample: &Sample, names: &[&str]) -> Value {
+    let run = ["run", "--json", "--set", "test.fail-fast=true", "stop"];
+    let mut command = sample.kept_command();
+    let (doc, exit) = document(&command.args(run).args(names).output().unwrap());
+    let rows = doc["targets"].as_array().unwrap().iter();
+    let failed: Vec<_> = rows.filter(|row| row["status"] == "failed").collect();
+    assert!(exit == 1 && failed.len() == 1, "{doc}");
+    assert_eq!(failed[0]["name"], "stop", "{doc}");
+    doc
+}
 
 /// How the work of one unit hangs on the next.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +67,8 @@ use Route::{Covers, Follows, PartOf, Runs};
 const KINDS: [&str; 5] = ["boundary", "rule", "reads", "rewrites", "step"];
 
 /// Every chain that the config allows, for a part runs no parts itself, but for two targets that run
-/// one part: a run that asks for both starts the part each time.
+/// one part: each unit here has a step of its own, so a run that asks for both starts the part each
+/// time.
 fn chains() -> Vec<Vec<Route>> {
     let every = [Covers, Follows, PartOf, Runs];
     let mut chains: Vec<Vec<Route>> = vec![Vec::new()];
@@ -126,8 +166,7 @@ fn config(units: &[Unit], config: &mut String) {
 
 /// The names of the targets and of the parts that ran, and did not answer with an old pass. A run
 /// of a `parts` target counts when one of its parts ran.
-fn ran(sample: &Sample, names: &[&str]) -> BTreeSet<String> {
-    let doc = asked(sample, &[&["run"], names].concat());
+fn started(doc: &Value) -> BTreeSet<String> {
     let mut ran = BTreeSet::new();
     for row in doc["targets"].as_array().unwrap() {
         let name = |row: &Value| row["name"].as_str().unwrap().to_owned();
@@ -192,28 +231,33 @@ fn wrong(
         .then(|| format!("selects {selected:?}, and {ran:?} ran, not {expected:?}"))
 }
 
-/// How many edits of the units at the place `at` were tried, and those that are wrong.
-fn edits(at: usize) -> (usize, Vec<String>) {
+#[test]
+fn every_kind_on_every_route_selects_what_it_starts_again() {
     let chains: Vec<_> = chains().iter().map(|chain| units(chain)).collect();
     let sample = Sample::new();
     let dir = sample.dir.path();
-    // Three of these projects run side by side, and other tests beside them.
-    let mut text = "[share]\ncpu = '2'\nmemory = '1GiB'\n".to_owned();
+    let mut text = STOP.to_owned();
     for units in &chains {
         config(units, &mut text);
         for (unit, kind) in units.iter().flat_map(|unit| KINDS.map(|kind| (unit, kind))) {
             write(dir, &format!("{}/{kind}/a.txt", unit.name), "one\n");
         }
     }
+    stop(&sample, false);
     crate::common::write_test_project(dir.join("fastgate.toml"), &text).unwrap();
     commit(dir, "every kind on every route");
     let all = chains.iter().flatten().filter(|unit| !unit.part);
     let all: Vec<_> = all.map(|unit| unit.name.as_str()).collect();
-    ran(&sample, &all);
-    assert_eq!(ran(&sample, &all), BTreeSet::new());
+    let run = |names: &[&str]| started(&asked(&sample, &[&["run", "stop"], names].concat()));
+    run(&all);
+    assert_eq!(run(&all), BTreeSet::new());
+    stop(&sample, true);
     let (mut tried, mut found) = (0, Vec::new());
     // The chains share nothing, so one run tells of an edit in each.
-    for kind in KINDS {
+    let edits = [0, 1, 2]
+        .into_iter()
+        .flat_map(|at| KINDS.map(|kind| (at, kind)));
+    for (at, kind) in edits {
         let edited = |units: &&Vec<Unit>| {
             let unit = units.get(at);
             unit.is_some_and(|unit| !(unit.check && ["boundary", "rule"].contains(&kind)))
@@ -228,7 +272,7 @@ fn edits(at: usize) -> (usize, Vec<String>) {
             path.is_some_and(|path| path.ends_with(&format!("/{kind}/a.txt")))
         };
         let selected = picked(&sample, &["test", "lint"], &because);
-        let ran = ran(&sample, &all);
+        let ran = started(&decided(&sample, &all));
         for units in &edited {
             if let Some(why) = wrong(units, at, (&selected, &ran)) {
                 found.push(format!("{} {why}", path(units)));
@@ -237,20 +281,6 @@ fn edits(at: usize) -> (usize, Vec<String>) {
         }
         tried += edited.len();
     }
-    (tried, found)
-}
-
-#[test]
-fn every_kind_on_every_route_selects_what_it_starts_again() {
-    let (mut tried, mut found) = (0, Vec::new());
-    std::thread::scope(|threads| {
-        let places = [0, 1, 2].map(|at| threads.spawn(move || edits(at)));
-        for place in places {
-            let (edits, wrong) = place.join().unwrap();
-            tried += edits;
-            found.extend(wrong);
-        }
-    });
     assert!(tried > 150, "{tried}");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }

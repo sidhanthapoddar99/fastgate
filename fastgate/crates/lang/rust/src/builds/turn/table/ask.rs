@@ -44,6 +44,8 @@ pub(crate) enum Long {
         /// While this is so, a silent target with an earlier place keeps the turn free, because that
         /// one builds first if it asks too.
         yields: bool,
+        /// Whether its jobs can change while it runs. One that takes slots keeps those it starts with.
+        grows: bool,
     },
     /// A suite of another runner, or the run's shared steps: `slots`, and the memory of `processes`
     /// that take at most `each` bytes, or all the run has when that is less. A suite that can start
@@ -95,8 +97,12 @@ pub(crate) enum Ask<'a> {
         /// ends before the room of that one comes free.
         passes: bool,
     },
-    /// The long work of the member's worker and every process of it are gone, or it waits no more.
+    /// The long work of the member's worker and every process of it are gone, or it waits no more. The
+    /// answer's jobs are the most that a build had.
     LongEnded,
+    /// Nothing can tell the member's build of other jobs, so it keeps those it has. They are in the
+    /// answer.
+    Keeps,
     /// The slot and the memory of one launch that takes at most `each` bytes.
     ///
     /// `job` is the memory of a compiler job that would go first and gets the slot when it fits, as a

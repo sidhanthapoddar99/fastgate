@@ -16,6 +16,7 @@ use crate::process::{Launcher, clock};
 use crate::skips::SkipList;
 use crate::verdict;
 use crate::verdict::{CaseStatus, TargetStatus};
+use crate::verdict_cache::LeadsBack;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -239,7 +240,11 @@ pub(super) fn run(
     ),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    (probes, test_files): (Option<crate::verdict_cache::Probes<'_>>, Option<&[String]>),
+    (probes, test_files, leads_back): (
+        Option<crate::verdict_cache::Probes<'_>>,
+        Option<&[String]>,
+        Option<bool>,
+    ),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -282,6 +287,10 @@ pub(super) fn run(
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
     let pool_copies = workers.as_deref().and_then(|w| w.pool);
+    let leads_back = leads_back.map_or_else(
+        || LeadsBack::unknown(&t.run.env, (req.invocation_folder, req.case_key)),
+        LeadsBack::known,
+    );
     let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
@@ -308,6 +317,7 @@ pub(super) fn run(
         builder_compiler: t.compiler,
         probes,
         test_files,
+        leads_back,
         programs,
         replay,
     };

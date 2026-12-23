@@ -7,9 +7,11 @@
 //! passes through it to a file, so they travel hidden under a key made for that one start. The key
 //! goes over stdin, because everybody on the machine can read the arguments of a program.
 
-use super::tools::{Answers, Told};
+use super::tools::{Answers, LIMIT, Told, start_wrap};
 use crate::language::ToolQuery;
-use fastgate_base::env::{ASK_ONLY, LAUNCHER_STRIPPED_NAMES};
+use crate::process::{Launcher, Opening};
+use fastgate_base::env::{ASK_ONLY, LAUNCHER_STRIPPED_NAMES, SLICE_ENV};
+use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::fs::file::id_following;
 use fastgate_store::CaseKeys;
 use serde::{Deserialize, Serialize};
@@ -19,6 +21,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 use who::Who;
 
 mod who;
@@ -248,6 +251,11 @@ impl Inside {
         &self.moved
     }
 
+    /// Whether a program under the `wrap` gets its arguments as they are.
+    pub(super) fn keeps_arguments(&self) -> bool {
+        self.around.arguments.is_none()
+    }
+
     /// How something starts under the `wrap` that starts as `launch` outside it.
     pub(super) fn launch(&self, mut launch: Launch) -> Launch {
         let changed = |name: &OsString| {
@@ -309,23 +317,19 @@ impl Under<'_> {
         question(self.wrap, self.cwd).map(|query| (query, self.named()))
     }
 
-    /// Asks once.
-    fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
-        let refused = |why: String, then: &str| {
-            let then = format!(", so nothing that starts under it keeps a pass. {then}");
-            answers.tell(&why, Told::to_do(then));
-            why
-        };
+    /// What fastgate's own program says under the `wrap`, when it runs there as this run does. An
+    /// error is why it does not, and what a user can do for the passes.
+    fn said(&self, limit: Duration) -> Result<Said, (String, &'static str)> {
         let named = self.named();
         let silent = || {
             let then = "Start `cat` under this `wrap` by hand to see whether it starts and gets its \
                         input.";
             let why = format!("fastgate's own program did not answer under {named}");
-            refused(why, then)
+            (why, then)
         };
         let query = question(self.wrap, self.cwd).ok_or_else(silent)?;
         let key = fastgate_base::random::uuid().map_err(|_| silent())?;
-        let printed = answers.start_wrap(&query, &self.launch.env, &key);
+        let printed = start_wrap(&query, &self.launch.env, (&key, limit));
         let printed = printed.ok_or_else(silent)?;
         let said = read(&key, &printed).ok_or_else(silent)?;
         drop(printed);
@@ -333,7 +337,7 @@ impl Under<'_> {
             let then =
                 "To keep passes, start fastgate itself where the `wrap` leads, without the `wrap`.";
             let why = format!("{named} leads to other files than this run reads");
-            return Err(refused(why, then));
+            return Err((why, then));
         }
         let outside = Who::now();
         if !said.who.may_the_same_as(&outside) {
@@ -342,24 +346,35 @@ impl Under<'_> {
                 "{named} starts its programs as another user or group, or apart from the network, \
                  the users or the processes of this run"
             );
-            return Err(refused(why, then));
+            return Err((why, then));
         }
         let own = fastgate_base::path::canonical(self.cwd).ok();
         if own != fastgate_base::path::canonical(&said.cwd).ok() {
             let then = "To keep passes, name that folder with `cwd` instead.";
             let why = format!("{named} starts its programs in another folder than its own `cwd`");
-            return Err(refused(why, then));
+            return Err((why, then));
         }
+        Ok(said)
+    }
+
+    /// Asks once.
+    fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
+        let refused = |(why, then): (String, &str)| {
+            let then = format!(", so nothing that starts under it keeps a pass. {then}");
+            answers.tell(&why, Told::to_do(then));
+            why
+        };
+        let said = self.said(LIMIT).map_err(refused)?;
         let Some(env) = said.env else {
             let then = "To keep passes, let it set only text.";
-            let why = format!("{named} sets a variable that is not text");
-            return Err(refused(why, then));
+            let why = format!("{} sets a variable that is not text", self.named());
+            return Err(refused((why, then)));
         };
         let mut given = self.launch.env.clone();
         let asks = ASK_ONLY.map(|(name, value)| (name.into(), value.into()));
         given.extend(asks);
         let around = Around {
-            umask: said.who.own_umask(&outside),
+            umask: said.who.own_umask(&Who::now()),
             arguments: (said.arguments != ARGUMENTS).then_some(said.arguments),
         };
         Ok((difference(&given, env), around))
@@ -411,6 +426,102 @@ impl Under<'_> {
             },
             true,
         ))
+    }
+}
+
+/// Whether fastgate's own program starts under a target's `wrap`: on the files of this run, as the
+/// same user and with the arguments it is given.
+pub struct LeadsBack<'a> {
+    known: Option<bool>,
+    asks: Option<Asks<'a>>,
+}
+
+/// The question of [`LeadsBack`] that no look asked.
+struct Asks<'a> {
+    /// The variables that the target sets itself.
+    own: &'a Env,
+    /// The folder that all of the run share. A file there has the answer, so another target of the
+    /// run with the same `wrap`, folder and variables starts nothing.
+    folder: &'a Claimed,
+    digest: Names<'a>,
+}
+
+/// Names a text with a secret, or `None` when there is none.
+type Names<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
+/// How long the `wrap` may take to answer for a build, which waits meanwhile.
+const SOON: Duration = Duration::from_secs(5);
+const YES: &[u8] = b"1";
+const NO: &[u8] = b"0";
+
+impl<'a> LeadsBack<'a> {
+    /// For a target with no `wrap`, or whose look had to tell for its key.
+    pub(crate) fn known(leads: bool) -> Self {
+        Self {
+            known: Some(leads),
+            asks: None,
+        }
+    }
+
+    /// For a target that no look asked, and that sets the variables `own` itself. `digest` names a
+    /// question with the store's secret, because a variable can be a credential.
+    pub(crate) fn unknown(own: &'a Env, (folder, digest): (&'a Claimed, Names<'a>)) -> Self {
+        Self {
+            known: None,
+            asks: Some(Asks {
+                own,
+                folder,
+                digest,
+            }),
+        }
+    }
+
+    /// The answer, when nothing has to start for it.
+    pub fn told(&self) -> Option<bool> {
+        self.known
+    }
+
+    /// The answer for a build of `launcher` with the variables `extra` and with `opening`. The `wrap`
+    /// starts once for it, as it starts for that build, when no other target of the run asked.
+    pub fn ask(&self, launcher: &Launcher, extra: &[(String, String)], opening: &Opening) -> bool {
+        let asks = || {
+            let asks = self.asks.as_ref()?;
+            let env = launcher.whole_build_env(extra, opening)?;
+            Some(asks.answer(launcher.wrap(), env))
+        };
+        // Without an answer the build keeps the jobs that it starts with.
+        self.known.or_else(asks).unwrap_or(false)
+    }
+}
+
+impl Asks<'_> {
+    fn answer(&self, (wrap, cwd): (&[String], &Path), env: Env) -> bool {
+        let effective = super::key::effective_environment(&env, self.own);
+        let mut text = Some(format!("{COMMAND} {wrap:?} {cwd:?}"));
+        // Each target has a slice of its own.
+        for (name, value) in effective.iter().filter(|(name, _)| name != SLICE_ENV) {
+            let set = name.to_str().zip(value.to_str());
+            text = text.zip(set).map(|(text, set)| format!("{text} {set:?}"));
+        }
+        let name = text.and_then(|text| (self.digest)(&text));
+        let name = name.map(|name| format!("wrap-{name}"));
+        let before = name.as_ref().map(|name| self.folder.read_bounded(name, 1));
+        if let Some(Ok(Some(told))) = before {
+            return told == YES;
+        }
+        let under = Under {
+            wrap,
+            cwd,
+            launch: &Launch { effective, env },
+            steady: &|_| true,
+        };
+        let said = under.said(SOON);
+        let leads = said.is_ok_and(|said| said.arguments == ARGUMENTS);
+        if let Some(name) = name {
+            // Without the file, another target asks for itself.
+            let _ = self.folder.write_once(&name, if leads { YES } else { NO });
+        }
+        leads
     }
 }
 

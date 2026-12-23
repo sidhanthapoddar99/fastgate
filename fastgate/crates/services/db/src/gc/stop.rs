@@ -135,6 +135,8 @@ fn remove_server(
         report.removed_containers.push(shard.container.clone());
     }
     let _ = std::fs::remove_file(dir.join("server.json"));
+    // Housekeeping: what stays now goes when the next server stops.
+    let _ = server::admin::remove_gone();
     report.stopped_servers.push(identity.to_owned());
     Ok(())
 }

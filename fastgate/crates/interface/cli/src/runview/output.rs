@@ -323,6 +323,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }
+    if let Some(jobs) = t.phases.jobs {
+        doc["compiler_jobs"] = json!({"start": jobs.start, "most": jobs.most});
+    }
     if let Some(guard) = &t.stale_guard {
         doc["stale_build_guard"] = json!(guard);
     }

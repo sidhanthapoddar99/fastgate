@@ -37,9 +37,11 @@ mod shadow;
 mod snapshot;
 mod suites;
 mod tools;
+pub mod unsettled;
+mod waiting;
 
 pub use after_steps::Content;
-use after_steps::IgnoredLook;
+use after_steps::{IgnoredLook, Start};
 pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
@@ -47,7 +49,7 @@ pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
-pub use inside::answer as answer_inside;
+pub use inside::{LeadsBack, answer as answer_inside};
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;
@@ -77,7 +79,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, Run as TargetRun},
+    config::{JobId, LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
 use serde::{Deserialize, Serialize};
@@ -128,6 +130,9 @@ pub struct Run<'a> {
     step_environments: std::sync::Mutex<around::StepEnvironments>,
     reload: Reload<'a>,
     run_id: &'a str,
+    /// The run that the marks of a start and of a red end name: that of a worker's coordinator, or
+    /// this one.
+    invocation: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
     configs: Vec<PathBuf>,
     store: Results,
@@ -178,6 +183,9 @@ pub struct Run<'a> {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// What the run found of the ignored files right after the steps of each target.
     after_steps: BTreeMap<String, IgnoredLook>,
+    /// The last look at each target that waits for its turn while a step it needs runs for
+    /// another one.
+    seen: BTreeMap<String, waiting::Seen>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
@@ -323,6 +331,8 @@ struct Pending {
     learned: boundary::Recorded,
     attempt: Attempt,
     before: Snapshot,
+    /// Where the target itself starts, when its steps wrote files after `before`.
+    start: Start,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
@@ -375,6 +385,7 @@ impl<'a> Run<'a> {
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
+            invocation: run.run_id,
             dir: run.dir,
             configs: run
                 .loaded
@@ -408,6 +419,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             after_steps: BTreeMap::new(),
+            seen: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
@@ -457,19 +469,30 @@ impl<'a> Run<'a> {
         self.checks = Checks::Every;
     }
 
-    /// Parallel workers each see one parent, but the store has only one key per part.
-    /// Match a serial run's second lookup even when the two parents start together.
+    /// Names the run that this worker does a part of, so that its workers know each other's red ends.
+    pub fn part_of(&mut self, invocation: &'a str) {
+        self.invocation = invocation;
+    }
+
+    /// A parallel worker sees one parent, but the store has only one pass per part. So a part that
+    /// other parents of the `selection` run after other steps is keyed for none of them.
     pub fn check_part_owners(&mut self, part: &str, selection: &[String]) {
-        let mut owners = selection.iter().filter(|parent| {
-            self.loaded
-                .config
-                .graph
-                .leaves(parent)
-                .is_some_and(|leaves| leaves.iter().any(|leaf| leaf.id.run_name() == part))
-        });
-        if owners.nth(1).is_some() {
+        let config = &self.loaded.config;
+        let leaves = |parent| config.graph.leaves(parent).unwrap_or_default();
+        let leaves = selection.iter().flat_map(|parent| leaves(parent));
+        let mut above = leaves
+            .filter(|leaf| leaf.id.run_name() == part)
+            .map(|leaf| match &leaf.id {
+                JobId::Part { parent, .. } => &config.runs[parent].needs[..],
+                JobId::Target(_) => &[],
+            });
+        let first = above.next();
+        if above.any(|other| Some(other) != first) {
             self.looked.insert(part.to_owned());
-            self.refuse(part, "more than one selected target runs this part");
+            self.refuse(
+                part,
+                "the selected targets run this part after different steps",
+            );
         }
     }
 
@@ -593,7 +616,10 @@ impl<'a> Run<'a> {
             Some(Cow::Borrowed("the run did not retire cleanly"))
         };
         let leaves = std::mem::take(&mut self.leaves);
-        let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
+        // A unit ends more than once as a part of two targets. Red once in a run is red, so a red
+        // end takes the unit's look, and no green one beside it stores a pass.
+        let mut ended_targets: Vec<&TargetReport> = leaves.iter().chain(&report.targets).collect();
+        ended_targets.sort_by_key(|end| !ended_red(end));
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store. An answer that the look at the
         // checkout and the answers asked again still settle is kept.
@@ -788,6 +814,13 @@ impl<'a> Run<'a> {
                         false,
                     )
                 });
+        let unchanged = unchanged.and_then(|()| {
+            let visible = |path: &Path| self.visible_ignored(path);
+            let start = pending.start.of(&pending.before);
+            start
+                .inputs()
+                .verify_outputs_kept(after.inputs(), &mut outputs, &visible)
+        });
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -873,11 +906,11 @@ impl<'a> Run<'a> {
         // Another run may have been red over the same files since this target began, or may have
         // started it anew. A pass from before that must not stay behind, because the store can drop
         // the older mark first.
-        if pass.is_some()
-            && !self
-                .store
-                .same_failure(key, &pending.choice.failed, &self.loaded.root)
-        {
+        let failed = &pending.choice.failed;
+        if pass.is_some() && self.store.failed_in(failed, self.invocation) {
+            return Ok("the target was red once in this run, so its pass is not stored");
+        }
+        if pass.is_some() && !self.store.same_failure(key, failed, &self.loaded.root) {
             return Ok(
                 "the target was red elsewhere or started again while it ran, so its pass is not stored",
             );
@@ -1151,9 +1184,9 @@ impl Run<'_> {
         permit::refusal(self.loaded, target, self.always).is_none()
     }
 
-    /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. A
-    /// target asked about twice in one run is keyed by neither, because the two can follow
-    /// different steps and the run stores one pass by name.
+    /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. The
+    /// run stores one pass by name: the one of the last time it asked about a target, or none when
+    /// the steps were others then.
     pub(crate) fn look_up(
         &mut self,
         asked: Vec<(String, BTreeMap<String, String>)>,
@@ -1171,7 +1204,11 @@ impl Run<'_> {
         }
         let mut once = Vec::new();
         for (target, environment) in asked {
-            if self.looked.insert(target.clone()) {
+            let first = self.looked.insert(target.clone());
+            if first || self.above.get(&target).is_some_and(|was| was == above) {
+                // This look is for the end that comes, and a green one before it proves no more.
+                self.leaves
+                    .retain(|leaf| leaf.name != target || ended_red(leaf));
                 self.above.insert(target.clone(), above.to_vec());
                 if let Some(settled) = self.settled_key(&target, &environment) {
                     self.settled.insert(target.clone(), settled);
@@ -1186,6 +1223,9 @@ impl Run<'_> {
             return Decided::default();
         }
         let mut decided = self.decide_all(&once);
+        for (target, _) in &once {
+            self.rest_on_steps(target);
+        }
         self.make_build_folders(&once, &mut decided);
         decided
     }

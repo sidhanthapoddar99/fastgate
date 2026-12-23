@@ -37,6 +37,14 @@ impl Kept {
         !self.without.contains(path)
     }
 
+    /// Refuses the key when nothing stands for a path that counts and that `needed` accepts, such as
+    /// a link to a folder outside the checkout.
+    pub(super) fn refuse(&self, needed: &dyn Fn(&Path) -> bool) -> Result<(), Unkeyable> {
+        let mut refused = self.files.refused();
+        let refused = refused.find(|(path, _)| self.holds(path) && needed(path));
+        refused.map_or(Ok(()), |(_, why)| Err(Unkeyable::new(why.into())))
+    }
+
     pub(in crate::declared) fn without(&self) -> &BTreeSet<PathBuf> {
         &self.without
     }

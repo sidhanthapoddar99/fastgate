@@ -11,6 +11,7 @@ use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use fastgate_run::session;
 use fastgate_run::verdict_cache::preparation::{self, Revisions};
 use fastgate_run::verdict_cache::preparation_note;
+use fastgate_run::verdict_cache::unsettled::Unsettled;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -23,6 +24,8 @@ pub(super) type Done = Result<(prepare::Completed, After), Failure>;
 pub(super) struct After {
     pub(super) revisions: Revisions,
     pub(super) starts: Starts,
+    /// The leaves whose inputs moved while the steps ran.
+    pub(super) unsettled: Unsettled,
 }
 
 pub(super) struct Check {
@@ -75,7 +78,11 @@ impl Driver<'_, '_> {
                     Some((name.clone(), row.snapshot.clone()))
                 });
                 let starts = look.starts(known.collect(), &mut verdicts);
-                After { revisions, starts }
+                After {
+                    unsettled: verdicts.unsettled(&check.parents, (&check.before, &revisions)),
+                    revisions,
+                    starts,
+                }
             },
         )
     }
@@ -148,13 +155,9 @@ impl Driver<'_, '_> {
             ))
         });
         let (paths, removed) = fastgate_cache::declared::Preparation::changes(pairs);
-        let outcome = if missing {
-            Unproven
-        } else if retry {
-            Blocked
-        } else {
-            Retried
-        };
+        let outcome = if missing { Unproven } else { Retried };
+        // A movement that the second attempt shows too needs its advice.
+        let repo = retry.then(|| self.work.checkout.repo().ok()).flatten();
         let mask = session::run_redactor(&self.work.loaded.config, self.work.filter);
         let mut note = preparation_note::change(
             step,
@@ -162,11 +165,7 @@ impl Driver<'_, '_> {
             paths,
             removed,
             &mask,
-            self.work
-                .checkout
-                .repo()
-                .ok()
-                .map(|repo| (self.work.loaded, repo)),
+            repo.map(|repo| (self.work.loaded, repo)),
         );
         if missing {
             preparation_note::unverified(&mut note, lacking, &mask);

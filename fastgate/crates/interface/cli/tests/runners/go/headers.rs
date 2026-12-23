@@ -30,14 +30,17 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     ] {
         fs::write(dir.join(file), text).unwrap();
     }
-    // A `go` that notes each call and then runs the real one.
+    // A `go` that notes each call and then runs the real one. Once `idle` is there, it compiles no
+    // package again, which costs the most here: the call says enough.
     let tools = tempfile::tempdir().unwrap();
     let calls = tools.path().join("calls");
-    let path = fixture::shim(
-        tools.path(),
-        "go",
-        &format!("echo \"$*\" >> '{}'", calls.display()),
+    let idle = tools.path().join("idle");
+    let notes = format!(
+        "echo \"$*\" >> '{}'\ncase \" $* \" in *' -a '*) [ ! -e '{}' ] || exit 1;; esac",
+        calls.display(),
+        idle.display()
     );
+    let path = fixture::shim(tools.path(), "go", &notes);
     go_seed::fill_project(&sample);
     let go = |args: &[&str]| {
         let _ = fs::remove_file(&calls);
@@ -77,8 +80,9 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     let config = crate::common::project_text(dir.join("fastgate.toml")).unwrap();
     let off = format!("[cache]\nreuse = false\n{config}");
     crate::common::write_project(dir.join("fastgate.toml"), off).unwrap();
+    fs::write(&idle, "").unwrap();
     let (exit, asked, doc) = go(&[]);
-    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(exit, 3, "the tests did not start: {doc}");
     assert!(alone(&asked), "{asked:?}");
     crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
     // Without such a package the build cache is right, so nothing is compiled again.

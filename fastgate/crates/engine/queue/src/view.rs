@@ -522,7 +522,12 @@ fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
     let (mut ahead_t, mut ahead_m) = (0u64, 0u64);
     for w in waiting.iter_mut().filter(|w| w.place > 0) {
         let deficit = match &w.reason {
-            Some(Reason::Threads { need, free }) => Some((u64::from(need - free.min(need)), 0)),
+            // The end of a run frees nothing that other programs take.
+            Some(Reason::Threads {
+                need,
+                free,
+                outside: None,
+            }) => Some((u64::from(need - free.min(need)), 0)),
             Some(Reason::Memory { need, free }) => Some((0, need.saturating_sub(*free))),
             Some(Reason::Floor {
                 available,
@@ -562,6 +567,7 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_schedule::schedule::Outside;
 
     fn row(run: &str, reason: Reason) -> Waiting {
         Waiting {
@@ -589,9 +595,29 @@ mod tests {
     #[test]
     fn only_a_wait_for_room_every_run_shares_gets_an_estimate() {
         let ends = [(Some(5_000), 4, 0)];
+        let outside = Some(Outside {
+            cores: 8,
+            others: 8,
+            runs: 0,
+        });
         let mut rows = [
-            row("shared", Reason::Threads { need: 1, free: 0 }),
+            row(
+                "shared",
+                Reason::Threads {
+                    need: 1,
+                    free: 0,
+                    outside: None,
+                },
+            ),
             row("own", Reason::ShareThreads { need: 1, free: 0 }),
+            row(
+                "full",
+                Reason::Threads {
+                    need: 1,
+                    free: 0,
+                    outside,
+                },
+            ),
         ];
         estimate_waits(&mut rows, &ends);
         assert_eq!(rows[0].estimate_ms, Some(5_000));
@@ -599,14 +625,32 @@ mod tests {
             rows[1].estimate_ms, None,
             "another project's end frees no share of this one"
         );
+        assert_eq!(rows[2].estimate_ms, None, "nor what other programs take");
     }
 
     #[test]
     fn an_offered_grant_is_still_ahead_until_its_lease_is_live() {
-        let mut offered = row("offered", Reason::Threads { need: 1, free: 0 });
+        let mut offered = row(
+            "offered",
+            Reason::Threads {
+                need: 1,
+                free: 0,
+                outside: None,
+            },
+        );
         offered.place = 0;
         offered.reason = None;
-        let mut rows = [offered, row("next", Reason::Threads { need: 1, free: 0 })];
+        let mut rows = [
+            offered,
+            row(
+                "next",
+                Reason::Threads {
+                    need: 1,
+                    free: 0,
+                    outside: None,
+                },
+            ),
+        ];
         add_ahead(&mut rows);
         assert_eq!(rows[1].ahead, vec![RunId::new("offered").unwrap()]);
     }

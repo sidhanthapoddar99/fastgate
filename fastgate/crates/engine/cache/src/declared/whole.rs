@@ -12,6 +12,7 @@ mod made;
 mod once;
 mod projected;
 mod scope;
+mod unlike;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
@@ -19,6 +20,7 @@ use crate::Unkeyable;
 use crate::files::ignored::{Counted, Entries, Ignored, Through, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
+use crate::input::InputStamp;
 pub use created::Created;
 use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
@@ -34,6 +36,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use unlike::Unlike;
 
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
@@ -114,8 +117,6 @@ pub struct Outputs {
     /// What every counted ignored path that appeared during the run comes to, over all of them,
     /// not only those the two lists above name.
     pub created: Created,
-    /// Whether only steps ran in between, which make ignored files for what runs after them.
-    pub by_steps: bool,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -175,9 +176,10 @@ impl Whole {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let kept = kept(request, listing, until)?;
-        let mut refused = listing.files().refused();
-        if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
-            return Err(Unkeyable::new(why.into()));
+        // A test target counts what its boundary leads to, so only there it is known whether it
+        // needs a path that nothing stands for.
+        if request.around.opens.is_some() {
+            kept.refuse(&|_| true)?;
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
@@ -220,7 +222,7 @@ impl Whole {
         ]
     }
 
-    fn files(&self) -> [u8; 32] {
+    pub(super) fn files(&self) -> [u8; 32] {
         let opened = self.opens.as_ref().map(|(_, digest)| *digest);
         opened.unwrap_or_else(|| self.kept.digest())
     }
@@ -237,6 +239,11 @@ impl Whole {
         marker
             .strip_prefix(self.kept.files.root())
             .is_ok_and(|path| self.ignored.recorded(path))
+    }
+
+    /// The checkout's top.
+    pub fn root(&self) -> &Path {
+        self.kept.files.root()
     }
 
     /// The ignored files the key counts.
@@ -297,10 +304,7 @@ impl Whole {
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = match out.by_steps {
-            true => Ok(()),
-            false => self.compare_ignored(after, out, publishing, visible, advice),
-        };
+        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -319,16 +323,7 @@ impl Whole {
             out.put_back = FoundFiles::default();
         }
         changed?;
-        let hint = |path: &Path| {
-            if self.ignored.held(path) {
-                self.kept.files.exclusions().hint(path)
-            } else {
-                None
-            }
-        };
-        if let Some(why) = out.put_back.why_put_back(visible, hint) {
-            return Err(refusal(&why));
-        }
+        self.refuse_put_back(out, visible)?;
         let head = Path::new(HEAD_LOG);
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
@@ -339,6 +334,20 @@ impl Whole {
             return Err(refusal("the checkout changed during the command"));
         }
         Ok(())
+    }
+
+    fn refuse_put_back(
+        &self,
+        out: &mut Outputs,
+        visible: &dyn Fn(&Path) -> Option<String>,
+    ) -> Result<(), Unkeyable> {
+        let hint = |path: &Path| {
+            let held = self.ignored.held(path);
+            held.then(|| self.kept.files.exclusions().hint(path))
+                .flatten()
+        };
+        let why = out.put_back.why_put_back(visible, hint);
+        why.map_or(Ok(()), |why| Err(refusal(&why)))
     }
 
     /// The refusal for the file of the key at `path`, which changed or appeared during the command.
@@ -361,6 +370,20 @@ impl Whole {
         moved
             .filter(|path| *path != Path::new(HEAD_LOG))
             .filter(held)
+    }
+
+    /// Whether the config says that a step writes the file of `stamp`.
+    pub(super) fn step_writes(&self, stamp: &InputStamp) -> bool {
+        let path = self.stamped_at(stamp);
+        path.is_ok_and(|path| self.made.may_write(&path, false))
+    }
+
+    /// Where the file of `stamp` lies below the checkout's top, or its absolute path outside it.
+    pub(super) fn stamped_at(&self, stamp: &InputStamp) -> Result<PathBuf, PathBuf> {
+        let root = self.kept.files.root();
+        let path = stamp.path_from(&root.join(&self.made.project));
+        let own = path.strip_prefix(root).map(Path::to_owned);
+        own.map_err(|_| path)
     }
 
     /// The files of the key that something wrote again with the content that they had.

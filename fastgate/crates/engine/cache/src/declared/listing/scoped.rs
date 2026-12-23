@@ -151,15 +151,16 @@ impl Scopes {
         self.whole && self.covers(target)
     }
 
-    /// Whether a target's tests may read `path`, relative to the checkout's top: a read names it, a
-    /// rule leads from it to the target, or a boundary in scope could own it, whatever its filters
-    /// leave out.
+    /// Whether a target's tests may read `path`, relative to the checkout's top, or what lies behind
+    /// or below it: a read names it or a path below it, a rule leads from it to the target, or a
+    /// boundary in scope could own it, whatever its filters leave out.
     pub(crate) fn reaches(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
             return false;
         };
         let reached = |name: &str| self.targets.values().any(|scope| scope.reaches(name));
         self.reads.includes(own)
+            || self.reads.can_contain(own)
             || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
             || self.owned.reaches(path)
     }

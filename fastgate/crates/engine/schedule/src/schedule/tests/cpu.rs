@@ -24,6 +24,57 @@ fn idle_cpu_is_available_even_without_individual_slice_counters() {
     assert!(granted(&p).is_empty());
 }
 
+/// Two of the eight threads are the reserve, so what others keep busy beyond two is taken.
+#[test]
+fn a_wait_names_the_programs_that_take_the_threads() {
+    let mut held = live(wide("old"), 6);
+    held.cpu_threads = Some(1.0);
+    let waits = |busy: f64, held: &Live, ask: Ticket| {
+        reason(
+            &measured(busy, 2, std::slice::from_ref(held), vec![ask]),
+            "new",
+        )
+    };
+    let text = crate::reason::reason_text;
+    let full = waits(8.0, &held, wide("new"));
+    assert_eq!(
+        text(&full),
+        "it needs 1 thread and 0 are free; other programs use 7 of 8 cores, fastgate's runs 1"
+    );
+    let two = ticket("new", "new", Class::Suite, (2, 8), 1, 0);
+    assert_eq!(
+        text(&waits(7.0, &held, two)),
+        "it needs 2 threads and 1 is free; other programs use 6 of 8 cores, fastgate's runs 1"
+    );
+    // The others keep to the reserve here, and a young run may still use all it was granted.
+    held.cpu_threads = Some(6.0);
+    assert_eq!(
+        text(&waits(8.0, &held, wide("new"))),
+        "it needs 1 thread and 0 are free"
+    );
+    (held.cpu_threads, held.age_ms) = (Some(0.0), 10);
+    assert_eq!(
+        text(&waits(4.0, &held, wide("new"))),
+        "it needs 1 thread and 0 are free"
+    );
+}
+
+/// Before the first window the load is a guess, which is no number to show.
+#[test]
+fn a_wait_without_a_measured_window_names_nobody() {
+    let (m, b) = eight(8.0, 2);
+    let p = plan(&b, &m, &[], &keeping(&b, vec![wide("new")]), 100_000);
+    let outside = None;
+    assert_eq!(
+        reason(&p, "new"),
+        Reason::Threads {
+            need: 1,
+            free: 0,
+            outside
+        }
+    );
+}
+
 #[test]
 fn a_sample_does_not_fund_two_grants_with_the_same_spare_cpu() {
     let mut held = live(wide("old"), 6);
@@ -112,6 +163,13 @@ fn a_new_child_is_funded_inside_the_measured_parent() {
     let mut outer = live(parent, 8);
     outer.cpu_threads = Some(2.0);
     let p = measured(2.0, 0, &[outer, inner], vec![sibling, wide("new")]);
-    assert_eq!(reason(&p, "sibling"), Reason::Threads { need: 6, free: 5 });
+    assert_eq!(
+        reason(&p, "sibling"),
+        Reason::Threads {
+            need: 6,
+            free: 5,
+            outside: None
+        }
+    );
     assert_eq!(granted(&p), [("new".into(), 6)]);
 }

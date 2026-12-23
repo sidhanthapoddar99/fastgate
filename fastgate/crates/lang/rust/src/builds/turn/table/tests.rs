@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod grow;
 mod idle;
 mod order;
 
@@ -35,6 +36,7 @@ fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: false,
+        grows: true,
     };
     long(place, build)
 }
@@ -47,6 +49,7 @@ fn yielding(place: u32, width: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: true,
+        grows: true,
     };
     long(place, build)
 }
@@ -160,11 +163,15 @@ struct World {
     at: Vec<At>,
     workers: BTreeMap<&'static str, Worker>,
     lost: bool,
-    /// The threads of the run's lease before it shrinks.
+    /// The most threads that the run's lease has at any time.
     threads: u32,
+    /// The threads and the memory that the lease still gets, before it shrinks.
+    gets: Option<(u32, Allowance)>,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
     looks: Looks,
+    /// Whether a build can keep its jobs from any time on.
+    keeps: bool,
     /// What the queue charges the run for beside its own memory.
     charged: u64,
 }
@@ -193,14 +200,42 @@ impl World {
     fn new(table: Table, actors: &[Actor], looks: Looks) -> Self {
         Self {
             threads: table.slots,
+            gets: None,
             table,
             at: vec![At::Asks; actors.len()],
             workers: actors.iter().map(|(m, _)| (*m, Worker::Lives)).collect(),
             lost: false,
             wide: true,
             looks,
+            keeps: false,
             charged: 0,
         }
+    }
+
+    /// The world of a run that gets wider, up to `threads` and `memory`, at any time.
+    fn growing(self, (threads, allowance): (u32, Allowance)) -> Self {
+        Self {
+            threads,
+            gets: Some((threads, allowance)),
+            keeps: true,
+            ..self
+        }
+    }
+
+    /// The world in which the running build's compilers use every job that the table gives it.
+    fn uses_its_jobs(mut self, actors: &[Actor]) -> Self {
+        let Some(turn) = &self.table.turn else {
+            return self;
+        };
+        for ((member, ask), at) in actors.iter().zip(&mut self.at) {
+            if let At::Runs(room) = at
+                && is_build(ask)
+                && turn.member == *member
+            {
+                *room = turn.room;
+            }
+        }
+        self
     }
 
     /// The world after the work `n` asked, and whether it got an answer other than "not now".
@@ -300,9 +335,52 @@ impl World {
         if self.looks == Looks::Lend {
             worlds.push(self.lent(if self.charged > 0 { 0 } else { CASE }));
         }
+        if let Some((slots, allowance)) = self.gets {
+            let mut next = self.clone();
+            next.gets = None;
+            next.table = next.table.raised(allowance);
+            worlds.push(next.told("coordinator", Ask::Width { slots: Some(slots) }));
+        }
+        worlds.extend(self.after_the_build());
         if self.wide {
             let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
-            next.wide = false;
+            (next.wide, next.gets) = (false, None);
+            worlds.push(next);
+        }
+        // Whoever gave the running build more jobs can die before it told of them.
+        let untold = worlds.iter().filter_map(|world| {
+            let more = world.table.jobs()?.checked_sub(self.table.jobs()?)?;
+            let mut next = world.clone();
+            next.table.tells(more);
+            (more > 0).then_some(next)
+        });
+        worlds.extend(untold.collect::<Vec<_>>());
+        let used = worlds.into_iter();
+        used.map(|world| world.uses_its_jobs(actors)).collect()
+    }
+
+    /// The threads that the running build's jobs keep in the run.
+    fn build_threads(&self) -> u32 {
+        let jobs = |turn: &Turn| turn.room.jobs - turn.unsure;
+        self.table.turn.as_ref().map_or(0, jobs)
+    }
+
+    /// Every world that one event of the running build leads to.
+    fn after_the_build(&self) -> Vec<Self> {
+        let mut worlds = Vec::new();
+        if self.keeps
+            && !self.lost
+            && let Some(turn) = &self.table.turn
+            && turn.grows.is_some()
+            && self.workers[&*turn.member] == Worker::Lives
+        {
+            worlds.push(self.told(&turn.member, Ask::Keeps));
+        }
+        // A compiler ends, and the token it had goes to the run instead of the next one.
+        if self.table.over() > 0 {
+            let mut next = self.clone();
+            let jobs = next.table.jobs().expect("a build that can change");
+            next.table.resize(jobs - 1);
             worlds.push(next);
         }
         worlds
@@ -344,6 +422,40 @@ impl World {
         used
     }
 
+    /// The build that runs holds no more than one that started now would get, and a case for which
+    /// that one would leave room starts beside it. A suite that started later took what was left.
+    fn leaves_what_a_new_build_would(&self, actors: &[Actor]) {
+        let is_turn = |member: &str| {
+            let turn = self.table.turn.as_ref();
+            turn.is_some_and(|turn| turn.member == member && turn.grows.is_some())
+        };
+        let build = |((member, ask), _): &(&Actor, &At)| is_build(ask) && is_turn(member);
+        let Some(((member, ask), _)) = actors.iter().zip(&self.at).find(build) else {
+            return;
+        };
+        if self.lost || self.table.over() > 0 || !self.table.suites.is_empty() {
+            return;
+        }
+        let mut fresh = Table::new(self.table.allowance, self.table.slots);
+        let gets = jobs(&mut fresh, member, *ask).expect("nothing else runs");
+        let holds = self.table.jobs().expect("its jobs can change");
+        assert!(holds <= gets, "{holds} and not {gets} jobs: {self:?}");
+        let asks = |n: &usize| {
+            let (member, ask) = &actors[*n];
+            let lives = self.workers[member] == Worker::Lives && self.at[*n] == At::Asks;
+            lives && matches!(ask, Ask::Case { .. })
+        };
+        let cases: Vec<usize> = (0..actors.len()).filter(asks).collect();
+        let first = cases.first().map(|n| actors[*n]);
+        let room = first.is_some_and(|(member, ask)| starts(&mut fresh, member, ask));
+        // What a dead worker waited for counts until the worker is settled.
+        let settled = self.workers.values().all(|worker| *worker != Worker::Died);
+        if room && settled && self.table.cases.is_empty() && self.table.line.is_empty() {
+            let mut starts = cases.iter().map(|n| self.asked(actors, *n).1);
+            assert!(starts.any(|started| started), "no case starts: {self:?}");
+        }
+    }
+
     fn check(&self, actors: &[Actor]) {
         let Room { bytes, slots, .. } = self.used();
         let most = self.table.allowance.memory + self.charged;
@@ -363,6 +475,7 @@ impl World {
         let builds = builds.filter(|((_, ask), at)| is_build(ask) && matches!(at, At::Runs(_)));
         assert!(builds.count() <= 1, "two builds run: {self:?}");
         assert!(!self.stuck(actors), "nothing can go on: {self:?}");
+        self.leaves_what_a_new_build_would(actors);
         let over = self.at.iter().all(|at| *at == At::Over);
         let died = self.workers.values().any(|worker| *worker == Worker::Died);
         if over && !died && !self.lost {
@@ -375,18 +488,31 @@ impl World {
 
 /// Visits every world that `actors` can reach, and returns them.
 fn walk(table: Table, actors: &[Actor], looks: Looks) -> BTreeSet<World> {
-    let start = World::new(table, actors, looks);
+    walk_from(World::new(table, actors, looks), actors)
+}
+
+/// [`walk`] from the world `start`.
+fn walk_from(start: World, actors: &[Actor]) -> BTreeSet<World> {
     let mut seen = BTreeSet::from([start.clone()]);
     let mut left = vec![start];
     while let Some(world) = left.pop() {
         world.check(actors);
         for next in world.after(actors) {
+            // The run gives away each thread that nothing keeps.
+            let most = world.build_threads().max(next.table.slots);
+            assert!(next.build_threads() <= most, "{world:?} to {next:?}");
             if seen.insert(next.clone()) {
                 left.push(next);
             }
         }
     }
     seen
+}
+
+/// What the work of a run that is no gate shares, on `slots` threads.
+fn plain_run(memory: u64, slots: u64) -> Allowance {
+    let most = Some(memory / slots);
+    Allowance { memory, most }
 }
 
 /// Walks through every order of `actors` on a run that is short of memory, on one that has plenty and
@@ -405,6 +531,8 @@ fn holds(actors: &[Actor]) {
         }
     }
     walk(Table::new(amounts[2], 2), actors, Looks::Idle);
+    let narrow = World::new(Table::new(amounts[1], 1), actors, Looks::Nothing);
+    walk_from(narrow.growing((3, amounts[2])), actors);
 }
 
 fn small(place: u32) -> Ask<'static> {
@@ -553,7 +681,8 @@ fn no_order_of_loans_breaks_a_rule() {
 }
 
 /// A run that became narrower holds the builds of workers it started before to its new width. A
-/// build that runs keeps its jobs, and a wider run lets the next one be wider again.
+/// build that runs keeps its jobs until its compilers end, and a wider run lets the next one be wider
+/// again.
 #[test]
 fn a_build_starts_within_the_width_the_run_has_by_then() {
     let mut table = table(64 * JOB, 16);

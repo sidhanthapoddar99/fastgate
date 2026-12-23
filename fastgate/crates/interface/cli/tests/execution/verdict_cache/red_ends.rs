@@ -291,12 +291,13 @@ fn stopped(project: &Project, way: &str) {
     }
 }
 
-/// The two parents share one part, so the run refuses its pass and starts it, although it looked
-/// for the passes of its other targets.
+/// The two parents run one part after different steps, so the run refuses its pass and starts it,
+/// although it looked for the passes of its other targets.
 #[test]
 fn a_part_of_two_selected_targets_ends_its_pass_when_it_is_red() {
     let parents = "selection = 'opt-in'\n[target.one]\nrunner = 'parts'\nparts = ['t']\n\
-                   [target.two]\nrunner = 'parts'\nparts = ['t']\n";
+                   needs = ['ready']\n[target.two]\nrunner = 'parts'\nparts = ['t']\n\
+                   [step.ready]\ncommand = ['true']\n";
     let mut project = project(&format!("{COMMAND}{parents}"));
     project.capacity = Some(("FG_TEST_SHORT_RETIREMENT", "1"));
     for (marks, exit) in [(&["fail"][..], 1), (&["left"], 3)] {

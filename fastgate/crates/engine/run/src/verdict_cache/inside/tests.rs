@@ -14,6 +14,11 @@ fn says_what_is_inside() {
     }
 }
 
+/// What a build starts with before its own words.
+const OPENING: Opening = Opening {
+    words: Vec::new(),
+    sets: &["CARGO_BUILD_JOBS"],
+};
 const SECRET: &str = "made-up-pa55word";
 
 struct Place {
@@ -50,6 +55,22 @@ impl Place {
         self.answers.inside(&under)
     }
 
+    /// What starts a build under a `wrap` that is a shell with `script`.
+    fn launcher(&self, script: &str) -> Launcher {
+        let folder = self.dir.path();
+        let log = folder.join("log");
+        let file = std::fs::File::create(&log).unwrap();
+        let wrap = ["sh", "-c", script, "sh"].map(str::to_owned);
+        Launcher::with_log(
+            folder,
+            &wrap,
+            &self.launch.env,
+            log,
+            fastgate_store::logs::TextLog::new(file),
+            None,
+        )
+    }
+
     /// The reason that nobody can tell, with the rest of its message.
     fn refused(&self, script: &str) -> String {
         let why = self.sh(script).err().expect("no answer");
@@ -72,6 +93,7 @@ impl Place {
 fn what_a_wrap_sets_and_takes_away_reaches_the_programs_and_the_key() {
     let place = Place::new();
     let same = place.sh("\"$@\"").unwrap();
+    assert!(same.keeps_arguments());
     assert!(same.changed.is_empty(), "{:?}", same.changed.keys());
     assert_eq!(place.digest(&same), None);
     let script = |value: &str| format!("unset GONE; KNOWN={value} \"$@\"");
@@ -85,6 +107,92 @@ fn what_a_wrap_sets_and_takes_away_reaches_the_programs_and_the_key() {
     let two = place.sh(&script("two")).unwrap();
     assert_ne!(place.digest(&one), place.digest(&two));
     assert!(place.digest(&one).is_some());
+}
+
+/// A build asks where its `wrap` leads when no look did. All targets of the run ask once for the same
+/// `wrap`, folder and variables.
+#[test]
+fn a_run_asks_once_where_a_wrap_leads() {
+    let place = Place::new();
+    let shared = Claimed::claim(&place.dir.path().join("run")).unwrap();
+    let keys = place.answers.keys();
+    let digest = |text: &str| Some(keys.for_case(text));
+    let asks = |script: &str, more: Option<&str>| {
+        let launcher = place.launcher(script).with_isolated_environment(true);
+        let more = more.map(|value| ("MORE".to_owned(), value.to_owned()));
+        let own = Env::new();
+        let leads = LeadsBack::unknown(&own, (&shared, &digest));
+        assert_eq!(leads.told(), None);
+        leads.ask(&launcher, more.as_slice(), &OPENING)
+    };
+    let good = "echo >> starts; exec \"$@\"";
+    assert!(asks(good, None) && asks(good, None));
+    assert_eq!(place.starts(), 1);
+    assert!(asks(good, Some(SECRET)));
+    assert_eq!(place.starts(), 2);
+    let names = std::fs::read_dir(shared.path()).unwrap().count();
+    assert_eq!(names, 2);
+    for bad in ["echo >> starts; exit 1", "echo >> starts; \"$@\" more"] {
+        let before = place.starts();
+        assert!(!asks(bad, None) && !asks(bad, None), "{bad}");
+        assert_eq!(place.starts(), before + 1, "{bad}");
+    }
+}
+
+/// The `wrap` is asked in the very environment that it gets when the build starts, whether a target
+/// inherits fastgate's own variables or not.
+#[test]
+fn a_wrap_is_asked_in_the_environment_that_the_build_starts_in() {
+    if crate::test_process::reran() {
+        return;
+    }
+    let _adopting = fastgate_exec::process::owned::adopt_orphans().expect("the reaper");
+    let inherited = std::env::vars().map(|(name, _)| name);
+    let inherited: Vec<_> = inherited
+        .filter(|name| name != "PATH" && name.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .collect();
+    let gone = ["HOME", "USER", "LANG", "TERM"].into_iter();
+    let gone: Vec<_> = gone
+        .filter(|name| inherited.iter().any(|own| own == name))
+        .collect();
+    for isolated in [false, true] {
+        let place = Place::new();
+        fastgate_exec::process::owned::own_scratch(place.dir.path());
+        let script = "env -0 > env.$(ls | grep -c '^env'); exec \"$@\"";
+        let launcher = (place.launcher(script))
+            .with_isolated_environment(isolated)
+            .with_removed_env(gone[..1.min(gone.len())].to_vec());
+        let shared = Claimed::claim(&place.dir.path().join("run")).unwrap();
+        let own = Env::new();
+        let leads = LeadsBack::unknown(&own, (&shared, &|_| None));
+        let extra = [("CARGO_BUILD_JOBS", "3"), ("EXTRA", "1")];
+        let extra = extra.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert!(leads.ask(&launcher, &extra, &OPENING), "{isolated}");
+        let asks = ASK_ONLY.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let extra = [&extra[..], &asks].concat();
+        let quiet = || Arc::new(|_: &[u8]| ());
+        let build = (Some(&OPENING), &["true".to_owned()][..]);
+        let ran = launcher.run_build(build, &extra, LIMIT, 1 << 20, quiet(), quiet());
+        assert_eq!(ran.unwrap().end.exit, Some(0));
+        let [asked, started] = ["env.0", "env.1"].map(|name| {
+            let env = std::fs::read(place.dir.path().join(name)).unwrap();
+            let env = String::from_utf8(env).unwrap();
+            let env = env.split_terminator('\0').map(|set| {
+                let (name, value) = set.split_once('=').unwrap();
+                (name.to_owned(), value.to_owned())
+            });
+            let mut env: Env = env.collect();
+            // The shell writes these for itself.
+            env.retain(|name, _| name != "_" && !LAUNCHER_STRIPPED_NAMES.contains(&&**name));
+            env
+        });
+        let differ = |name: &&String| asked.get(*name) != started.get(*name);
+        let names: BTreeSet<_> = asked.keys().chain(started.keys()).filter(differ).collect();
+        assert!(names.is_empty(), "{isolated}: {names:?}");
+        assert!(started.contains_key("EXTRA") && !started.contains_key("CARGO_BUILD_JOBS"));
+        let kept = inherited.iter().filter(|name| started.contains_key(*name));
+        assert!(isolated || kept.count() > 0, "it inherits something");
+    }
 }
 
 /// The path of the checkout in a value counts alike in every worktree.
@@ -218,7 +326,11 @@ fn a_umask_that_a_wrap_sets_counts() {
 #[test]
 fn an_argument_that_a_wrap_adds_or_changes_counts() {
     let place = Place::new();
-    let of = |script: &str| place.digest(&place.sh(script).unwrap());
+    let of = |script: &str| {
+        let inside = place.sh(script).unwrap();
+        assert!(!inside.keeps_arguments(), "{script}");
+        place.digest(&inside)
+    };
     let (one, two) = (of("\"$@\" extra"), of("\"$@\" extra more"));
     assert!(one.is_some());
     assert_ne!(one, two);

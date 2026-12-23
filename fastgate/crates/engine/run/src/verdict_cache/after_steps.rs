@@ -1,8 +1,8 @@
 //! What the run finds of the ignored files right after the steps of a target, for the pass of a
 //! target behind a step that does not say what it reads.
 
-use super::{Asked, Reused, Run};
-use fastgate_cache::declared::Outputs;
+use super::snapshot::Snapshot;
+use super::{Asked, Reused, Run, around};
 use fastgate_cache::files::ignored::Ignored;
 use std::sync::Arc;
 
@@ -45,7 +45,64 @@ impl IgnoredLook {
     }
 }
 
+/// Where a target itself starts. From there on no step runs, so what the `outputs` of its steps
+/// name moves only when the target or a stranger writes it.
+pub(super) enum Start {
+    /// At the look that keys it.
+    Looked,
+    /// A step wrote after that look, and nobody has looked since.
+    Behind,
+    /// At this later look.
+    Found(Box<Snapshot>),
+}
+
+impl Start {
+    /// The look where the target started, with `keyed` the one that keys it.
+    pub(super) fn of<'s>(&'s self, keyed: &'s Snapshot) -> &'s Snapshot {
+        match self {
+            Self::Found(start) => start,
+            Self::Looked | Self::Behind => keyed,
+        }
+    }
+}
+
 impl Run<'_> {
+    /// Remembers that the step named `ran` ended, for each target that was looked at before it.
+    pub(crate) fn step_ran(&mut self, ran: &str) {
+        let config = &self.loaded.config;
+        for (target, pending) in &mut self.pending {
+            let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+            let steps = around::steps(config, above, &config.runs[target]);
+            let mut wrote = steps.iter().filter(|(_, step)| !step.outputs.is_empty());
+            if wrote.any(|(name, _)| *name == ran) {
+                pending.start = Start::Behind;
+            }
+        }
+    }
+
+    /// Looks at `target` right before it starts, when its steps wrote files after the look that
+    /// keys it.
+    fn look_at_start(&mut self, target: &str) {
+        let Some(pending) = self.pending.get(target) else {
+            return;
+        };
+        if !matches!(pending.start, Start::Behind) {
+            return;
+        }
+        let asked = [(target.to_owned(), pending.launched.clone())];
+        let jobs = self.prepare_jobs(&asked);
+        let listing = self.moment(&asked, false);
+        let found = listing.and_then(|listing| self.take(&jobs, &listing, true).remove(0));
+        match (found, self.pending.get_mut(target)) {
+            (Ok(found), Some(pending)) => pending.start = Start::Found(Box::new(found)),
+            (Err(why), _) => {
+                self.pending.remove(target);
+                self.refuse(target, why.0);
+            }
+            (Ok(_), None) => {}
+        }
+    }
+
     /// Looks at each of `asked` right after the steps before it ran. What a step may have read
     /// counts for the target from here on as this look finds it, or no pass can rest on it. A
     /// target that this process has already run or answered is left out.
@@ -82,6 +139,12 @@ impl Run<'_> {
     /// no pass when more than ignored files changed since the first one, because a step may have
     /// read what was there.
     pub(crate) fn look_up_after_steps(&mut self, target: &str) -> Option<Reused> {
+        let reused = self.look_up_left(target);
+        self.look_at_start(target);
+        reused
+    }
+
+    fn look_up_left(&mut self, target: &str) -> Option<Reused> {
         let after = self.after_steps.get(target)?;
         let before = &self.pending.get(target)?.before;
         let after = after.beyond(before.inputs().whole().ignored());
@@ -89,21 +152,15 @@ impl Run<'_> {
             return None;
         }
         let first = self.pending.remove(target)?;
-        // The later look then tells what moved since the first one, not since one in between.
-        self.files = Some(Arc::clone(&first.before.files));
         let asked = [(target.to_owned(), first.launched)];
         let reused = self.decide_all(&asked).reused.remove(target);
-        let mut steps = Outputs {
-            by_steps: true,
-            ..Outputs::default()
-        };
-        let same = self.pending.get(target).map(|now| {
-            let (first, redactor) = (&first.before, self.redactor());
-            first.verify_unchanged(&now.before, Some(&mut steps), redactor, &|_| None)
-        });
-        if let Some(Err(why)) = same {
-            self.pending.remove(target);
-            self.refuse(target, why.0);
+        if let Some(now) = self.pending.get(target).map(|now| now.before.look()) {
+            let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+            let first = first.before.look();
+            if let Err(unrested) = self.rests((target, above), (&first, &now), true) {
+                self.pending.remove(target);
+                self.refuse(target, unrested.why);
+            }
         }
         reused
     }

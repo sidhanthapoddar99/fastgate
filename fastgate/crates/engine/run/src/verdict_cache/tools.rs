@@ -14,6 +14,7 @@ mod missing;
 mod shared;
 pub(super) mod toolset;
 mod under;
+pub(super) use under::start_wrap;
 
 pub(super) use missing::Told;
 use shared::SharedEntry;
@@ -39,7 +40,7 @@ use std::time::{Duration, Instant};
 /// How long one question may take. A tool that stalls, such as Cargo waiting on a lock another
 /// build holds, makes the target run fresh instead of holding the run. Go's list of a large project
 /// reads thousands of folders, which takes half a minute while the disk has none of them at hand.
-const LIMIT: Duration = Duration::from_secs(60);
+pub(super) const LIMIT: Duration = Duration::from_secs(60);
 
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
