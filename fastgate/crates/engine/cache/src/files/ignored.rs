@@ -419,7 +419,8 @@ fn collect(
     let reads = |walk: &mut Walk<'_>| walk.explicit_reads(files, entries, &loose);
     let read_parents = walk.timed(Phase::ExplicitReads, reads)?;
     let guard_programs = !change_time && walk.over_listing_limit();
-    let links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    let mut links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    links.extend(python::named(look, files, &walk.packages)?);
     walk.phases
         .record((started, fastgate_base::trace::now_us()));
     let Walk {

@@ -13,6 +13,7 @@ use fastgate_base::fs::file::{self, QUIET};
 use fastgate_base::hex;
 use fastgate_workspace::config::FastIgnore;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::path::{Component, Path};
@@ -87,13 +88,16 @@ pub struct Recheck {
     look: Look,
     /// Whether to read a file that was written since. Unread, it counts as changed.
     reads: bool,
+    /// Whether each folder looked at so far is a link.
+    links: RefCell<BTreeMap<String, bool>>,
 }
 
 impl Recheck {
     /// Below `top`, the checkout's top. `rules` are those of its `.fastignore`.
     pub fn new(top: &Path, rules: &FastIgnore, reads: bool) -> Self {
         let look = look(top, rules, Instant::now() + LIMIT);
-        Self { look, reads }
+        let links = RefCell::default();
+        Self { look, reads, links }
     }
 
     /// The rows that the key can hold for the file at `path`, of which `seen` says what is there:
@@ -220,8 +224,10 @@ impl Recheck {
     }
 
     fn link(&self, folder: &str) -> bool {
-        let meta = self.look.root.join(folder).symlink_metadata();
-        meta.is_ok_and(|meta| file::is_link(&meta))
+        let meta = || self.look.root.join(folder).symlink_metadata();
+        let mut links = self.links.borrow_mut();
+        let link = links.entry(folder.to_owned());
+        *link.or_insert_with(|| meta().is_ok_and(|meta| file::is_link(&meta)))
     }
 }
 
