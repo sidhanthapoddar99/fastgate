@@ -2,12 +2,15 @@
 //! the same variables, in the same folder.
 
 use super::super::inside::{Inside, Under};
-use super::{Answers, LIMIT, run_with, shared};
+use super::{Answers, LIMIT, MAX_BYTES, command, shared};
 use crate::language::ToolQuery;
+use fastgate_base::env::ASK_ONLY;
+use fastgate_exec::process::owned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 type Place = (Vec<String>, PathBuf, Vec<(OsString, OsString)>);
 type Cell = Arc<OnceLock<Result<Arc<Inside>, String>>>;
@@ -77,14 +80,21 @@ impl Answers {
         shared::key_digest(&self.keys, &query, &under.launch.effective)
     }
 
-    /// Starts `query`, a question under a `wrap`, in the environment `env`. Gives what it printed,
-    /// which no message may hold. When it fails, nobody knows the values that its `wrap` sets, so what
+    /// Starts `query`, a question under a `wrap`, in the environment `env`, with `input` on stdin. A
+    /// stop of the run ends it with all that it started. Gives what it printed, which no message may
+    /// hold. When it fails, nobody knows the values that its `wrap` sets, so what
     /// it wrote to stderr is not told either.
     pub(in crate::verdict_cache) fn start_wrap(
         &self,
         query: &ToolQuery,
         env: &BTreeMap<String, String>,
+        input: &str,
     ) -> Option<String> {
-        run_with(query, env, &fastgate_base::env::ASK_ONLY, LIMIT).ok()
+        let _tools = fastgate_base::trace::span("cache_tool_probe");
+        let mut command = command(query, env, None);
+        command.envs(ASK_ONLY);
+        let end = Instant::now() + LIMIT;
+        let printed = owned::answered_aside(&mut command, input.as_bytes(), MAX_BYTES, end);
+        String::from_utf8(printed.ok()??).ok()
     }
 }

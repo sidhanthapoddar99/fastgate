@@ -16,7 +16,7 @@ mod report;
 #[cfg(not(target_os = "linux"))]
 mod unsliced;
 
-pub use aside::aside;
+pub use aside::{answered_aside, aside};
 use fastgate_base::sync::lock;
 #[cfg(target_os = "linux")]
 use linux as os;

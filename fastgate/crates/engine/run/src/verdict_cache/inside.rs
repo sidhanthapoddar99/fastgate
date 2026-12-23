@@ -4,7 +4,8 @@
 //! Every question of the key is then asked in that environment, and what the `wrap` changed counts.
 //!
 //! The values go from the one fastgate to the other and nowhere else. A `wrap` may write what
-//! passes through it to a file, so they travel hidden under a key made for that one start.
+//! passes through it to a file, so they travel hidden under a key made for that one start. The key
+//! goes over stdin, because everybody on the machine can read the arguments of a program.
 
 use super::tools::{Answers, Told};
 use crate::language::ToolQuery;
@@ -15,12 +16,19 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use who::Who;
 
-/// The word that makes fastgate's own program say what it finds, with the key to hide it under.
+mod who;
+
+/// The word that makes fastgate's own program say what it finds.
 const COMMAND: &str = "__fastgate-inside";
+/// Arguments that fastgate's own program gets with it, to say what a `wrap` made of them.
+const ARGUMENTS: [&str; 4] = ["--", "two words", "", "*$HOME"];
+/// How long the key is that hides an answer.
+const KEY: u64 = 36;
 /// Stands before the answer, because a `wrap` may print too.
 const MARK: &str = "fastgate-inside:";
 const BLOCK: usize = 32;
@@ -84,6 +92,16 @@ pub(super) struct Inside {
     changed: Changed,
     /// Those that get another value at each start. They count by their name alone.
     moved: BTreeSet<String>,
+    around: Around,
+}
+
+/// What a `wrap` changes besides variables. It counts as it is.
+#[derive(Default, PartialEq, Eq, Serialize)]
+struct Around {
+    /// The umask of the programs, when it is not that of the run.
+    umask: Option<String>,
+    /// What became of [`ARGUMENTS`], when it is something else.
+    arguments: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,19 +110,27 @@ struct Said {
     env: Option<Env>,
     cwd: PathBuf,
     place: String,
+    who: Who,
+    /// The arguments that arrived, without [`COMMAND`].
+    arguments: Vec<String>,
 }
 
 /// Says what this process finds, when it was started for that. The command-line program asks first.
 pub fn answer() -> Option<ExitCode> {
-    let mut words = std::env::args_os().skip(1);
-    if words.next()? != COMMAND {
-        return None;
-    }
-    let key = words.next().and_then(|key| key.into_string().ok());
-    Some(say(&key.unwrap_or_default()))
+    let mut words: Vec<_> = std::env::args_os().skip(1).collect();
+    // A `wrap` may put an argument of its own before it.
+    let at = words.iter().position(|word| word == COMMAND)?;
+    words.remove(at);
+    Some(say(&words))
 }
 
-fn say(key: &str) -> ExitCode {
+/// Says it under the key on stdin. A start without a key asks nothing, and gets no answer.
+fn say(arguments: &[OsString]) -> ExitCode {
+    let mut key = String::new();
+    let stdin = std::io::stdin().lock().take(KEY).read_to_string(&mut key);
+    if stdin.is_err() || key.len() as u64 != KEY {
+        return ExitCode::SUCCESS;
+    }
     let text = |(name, value): (OsString, OsString)| {
         Some((name.into_string().ok()?, value.into_string().ok()?))
     };
@@ -115,11 +141,15 @@ fn say(key: &str) -> ExitCode {
         env: std::env::vars_os().map(text).collect(),
         place: place(&cwd),
         cwd,
+        who: Who::now(),
+        arguments: (arguments.iter())
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect(),
     };
     let Ok(said) = serde_json::to_vec(&said) else {
         return ExitCode::FAILURE;
     };
-    let wrote = writeln!(std::io::stdout().lock(), "\n{MARK}{}", hidden(key, said));
+    let wrote = writeln!(std::io::stdout().lock(), "\n{MARK}{}", hidden(&key, said));
     match wrote {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
@@ -192,13 +222,13 @@ fn own_program() -> Option<Vec<String>> {
     Some(own.into_iter().chain(words.map(str::to_owned)).collect())
 }
 
-/// The command that asks, from `cwd`, with the key that hides its answer.
-fn question(wrap: &[String], cwd: &Path) -> Option<(ToolQuery, String)> {
+/// The command that asks, from `cwd`, when it gets a key.
+fn question(wrap: &[String], cwd: &Path) -> Option<ToolQuery> {
     let (program, before) = wrap.split_first()?;
-    let key = fastgate_base::random::uuid().ok()?;
     let own = own_program()?;
-    let args = before.iter().chain(&own).chain([&key]).cloned();
-    Some((ToolQuery::new(program, args, cwd), key))
+    let args = before.iter().chain(&own).cloned();
+    let args = args.chain(ARGUMENTS.map(str::to_owned));
+    Some(ToolQuery::new(program, args, cwd))
 }
 
 /// What `said` differs in from `given`, the variables that the `wrap` was started with. A variable
@@ -242,7 +272,8 @@ impl Inside {
     /// the store's own secret covers, because a short value could be guessed from a digest of its
     /// own. A path of the checkout at `root` counts alike in every worktree.
     pub(super) fn digest(&self, keys: &CaseKeys, root: &Path) -> Option<String> {
-        if self.changed.is_empty() && self.moved.is_empty() {
+        let nothing = self.changed.is_empty() && self.moved.is_empty();
+        if nothing && self.around == Around::default() {
             return None;
         }
         let steady = self.changed.iter();
@@ -251,7 +282,8 @@ impl Inside {
         let steady: Vec<_> = steady
             .map(|(name, set)| (name, set.as_ref().map(value)))
             .collect();
-        let all = serde_json::to_vec(&(steady, &self.moved)).expect("names and digests are text");
+        let all = serde_json::to_vec(&(steady, &self.moved, &self.around));
+        let all = all.expect("all of it is text");
         let all: [u8; 32] = Sha256::digest(all).into();
         Some(fastgate_base::hex::encode(keys.for_result(&all)))
     }
@@ -276,45 +308,63 @@ impl Under<'_> {
 
     /// The command that installs what is missing as the target's own start under the `wrap` does.
     pub(super) fn plain_start(&self) -> Option<(ToolQuery, String)> {
-        question(self.wrap, self.cwd).map(|(query, _)| (query, self.named()))
+        question(self.wrap, self.cwd).map(|query| (query, self.named()))
     }
 
     /// Asks once.
-    fn ask(&self, answers: &Answers) -> Result<Changed, String> {
-        let refused = |why: &str, then: &str| {
-            let why = format!("{} {why}", self.named());
+    fn ask(&self, answers: &Answers) -> Result<(Changed, Around), String> {
+        let refused = |why: String, then: &str| {
             let then = format!(", so nothing that starts under it keeps a pass. {then}");
             answers.tell(&why, Told::to_do(then));
             why
         };
+        let named = self.named();
         let silent = || {
-            let then = "Start any other program under this `wrap` by hand to see what is wrong.";
-            refused("did not start fastgate's own program", then)
+            let then = "Start `cat` under this `wrap` by hand to see whether it starts and gets its \
+                        input.";
+            let why = format!("fastgate's own program did not answer under {named}");
+            refused(why, then)
         };
-        let (query, key) = question(self.wrap, self.cwd).ok_or_else(silent)?;
-        let printed = answers.start_wrap(&query, &self.launch.env);
+        let query = question(self.wrap, self.cwd).ok_or_else(silent)?;
+        let key = fastgate_base::random::uuid().map_err(|_| silent())?;
+        let printed = answers.start_wrap(&query, &self.launch.env, &key);
         let printed = printed.ok_or_else(silent)?;
         let said = read(&key, &printed).ok_or_else(silent)?;
         drop(printed);
         if said.place != place(self.cwd) {
             let then =
                 "To keep passes, start fastgate itself where the `wrap` leads, without the `wrap`.";
-            return Err(refused("leads to other files than this run reads", then));
+            let why = format!("{named} leads to other files than this run reads");
+            return Err(refused(why, then));
+        }
+        let outside = Who::now();
+        if !said.who.may_the_same_as(&outside) {
+            let then = "To keep passes, start fastgate itself that way, without the `wrap`.";
+            let why = format!(
+                "{named} starts its programs as another user or group, or apart from the network, \
+                 the users or the processes of this run"
+            );
+            return Err(refused(why, then));
         }
         let own = fastgate_base::path::canonical(self.cwd).ok();
         if own != fastgate_base::path::canonical(&said.cwd).ok() {
             let then = "To keep passes, name that folder with `cwd` instead.";
-            let why = "starts its programs in another folder than its own `cwd`";
+            let why = format!("{named} starts its programs in another folder than its own `cwd`");
             return Err(refused(why, then));
         }
         let Some(env) = said.env else {
             let then = "To keep passes, let it set only text.";
-            return Err(refused("sets a variable that is not text", then));
+            let why = format!("{named} sets a variable that is not text");
+            return Err(refused(why, then));
         };
         let mut given = self.launch.env.clone();
         let asks = ASK_ONLY.map(|(name, value)| (name.into(), value.into()));
         given.extend(asks);
-        Ok(difference(&given, env))
+        let around = Around {
+            umask: said.who.own_umask(&outside),
+            arguments: (said.arguments != ARGUMENTS).then_some(said.arguments),
+        };
+        Ok((difference(&given, env), around))
     }
 
     /// What the `wrap` changes. When it changes a variable that nobody knows, it is asked twice, and
@@ -324,9 +374,16 @@ impl Under<'_> {
         answers: &Answers,
         moved: Option<BTreeSet<String>>,
     ) -> Result<(Inside, bool), String> {
-        let changed = self.ask(answers)?;
+        let (changed, around) = self.ask(answers)?;
         if let Some(moved) = moved {
-            return Ok((Inside { changed, moved }, false));
+            return Ok((
+                Inside {
+                    changed,
+                    moved,
+                    around,
+                },
+                false,
+            ));
         }
         let known = |name: &String| {
             STEADY.contains(&name.as_str())
@@ -335,13 +392,27 @@ impl Under<'_> {
         };
         if changed.keys().all(known) {
             let moved = BTreeSet::new();
-            return Ok((Inside { changed, moved }, false));
+            return Ok((
+                Inside {
+                    changed,
+                    moved,
+                    around,
+                },
+                false,
+            ));
         }
-        let again = self.ask(answers)?;
+        let (again, _) = self.ask(answers)?;
         let names = changed.keys().chain(again.keys());
         let moved = names.filter(|name| changed.get(*name) != again.get(*name));
         let moved = moved.cloned().collect();
-        Ok((Inside { changed, moved }, true))
+        Ok((
+            Inside {
+                changed,
+                moved,
+                around,
+            },
+            true,
+        ))
     }
 }
 

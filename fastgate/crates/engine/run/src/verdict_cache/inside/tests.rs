@@ -7,9 +7,10 @@ pub(super) const ANSWERS: &str = "verdict_cache::inside::tests::says_what_is_ins
 /// No test of its own: a look of a test starts this one test for its answer.
 #[test]
 fn says_what_is_inside() {
-    let mut words = std::env::args().skip_while(|word| word != ANSWERS).skip(1);
-    if let Some(key) = words.next() {
-        assert_eq!(say(&key), ExitCode::SUCCESS);
+    let words = std::env::args_os().skip_while(|word| word != ANSWERS);
+    let words: Vec<_> = words.skip(1).collect();
+    if !words.is_empty() {
+        assert_eq!(say(&words), ExitCode::SUCCESS);
     }
 }
 
@@ -167,14 +168,87 @@ fn a_wrap_that_fails_is_named_without_its_words() {
     let place = Place::new();
     let told = place.refused(&format!("echo 'no trust for {SECRET}' >&2; exit 1"));
     assert!(
-        told.starts_with("the `wrap` that starts `sh` did not start"),
+        told.starts_with("fastgate's own program did not answer under the `wrap` that starts `sh`"),
         "{told}"
     );
-    assert!(told.contains("by hand to see what is wrong"), "{told}");
+    assert!(told.contains("Start `cat` under this `wrap`"), "{told}");
     assert!(
         !told.contains("trust") && !told.contains("exit 1"),
         "{told}"
     );
     let garbled = format!("echo '{MARK}{SECRET}'");
     assert!(!place.refused(&garbled).contains(SECRET));
+}
+
+/// Another user, or another group, may read other files at the same paths.
+#[test]
+fn a_wrap_that_starts_as_somebody_else_gives_no_key() {
+    // Which of them a user may start depends on the system.
+    let own = "id -Gn | tr ' ' '\\n' | sed -n 2p";
+    let quoted = r#"for word; do printf "'%s' " "$word"; done"#;
+    let group = format!("line=$({quoted}); exec sg \"$({own})\" -c \"$line\"");
+    let wraps = ["exec unshare -r \"$@\"", &group];
+    let starts = |wrap: &&&str| {
+        let mut sh = std::process::Command::new("sh");
+        let out = sh.args(["-c", wrap, "sh", "true"]).output();
+        out.is_ok_and(|out| out.status.success())
+    };
+    let Some(wrap) = wraps.iter().find(starts) else {
+        return eprintln!("skipped: this machine lets nobody start as somebody else");
+    };
+    let told = Place::new().refused(wrap);
+    assert!(told.contains("as another user"), "{told}");
+}
+
+/// A `wrap` that sets only the umask is common, and keeps its passes while the umask stays.
+#[test]
+fn a_umask_that_a_wrap_sets_counts() {
+    let mut place = Place::new();
+    let of = |place: &Place, umask: &str| {
+        let inside = place.sh(&format!("umask {umask}; \"$@\"")).unwrap();
+        place.digest(&inside)
+    };
+    let one = of(&place, "027");
+    assert!(one.is_some());
+    assert_ne!(one, of(&place, "077"));
+    place.answers.next_phase();
+    assert_eq!(one, of(&place, "027"));
+}
+
+#[test]
+fn an_argument_that_a_wrap_adds_or_changes_counts() {
+    let place = Place::new();
+    let of = |script: &str| place.digest(&place.sh(script).unwrap());
+    let (one, two) = (of("\"$@\" extra"), of("\"$@\" extra more"));
+    assert!(one.is_some());
+    assert_ne!(one, two);
+    // It splits at each space and drops what is empty.
+    let split = of("$*");
+    assert!(split.is_some() && split != one && split != two);
+}
+
+/// What hides the answer comes over stdin alone, so a `wrap` that notes the words it starts and what
+/// they print has nothing to read it with. One that passes no stdin on gives no answer.
+#[test]
+fn what_hides_the_answer_stands_in_no_argument() {
+    let place = Place::new();
+    let script = "for word; do echo \"$word\"; done > words-$ROUND; \"$@\"";
+    let words = |round: &str| {
+        place.sh(&format!("ROUND={round}; {script}")).unwrap();
+        std::fs::read_to_string(place.dir.path().join(format!("words-{round}"))).unwrap()
+    };
+    assert_eq!(words("1"), words("2"));
+    let told = place.refused("\"$@\" < /dev/null");
+    assert!(told.contains("did not answer"), "{told}");
+}
+
+/// What a `wrap` leaves running after its answer, such as a watcher, ends with the question.
+#[test]
+fn what_a_wrap_leaves_running_ends_with_its_question() {
+    let place = Place::new();
+    place
+        .sh("(sleep 1; touch left) > /dev/null & \"$@\"")
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    assert!(!place.dir.path().join("left").exists(), "it went on");
 }

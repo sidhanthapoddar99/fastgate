@@ -1,17 +1,19 @@
 //! One program that a run starts beside its targets and waits for, such as the first start of a
-//! tool that its version manager then installs. It takes long, so a stop of the run ends it too.
+//! tool that its version manager then installs, or a question under a target's `wrap`. A stop of the
+//! run ends it too, with all that it started.
 
 use super::{LAUNCH, hold_if_stopping, os, reap, stopping, with_children};
 use crate::isolation::poll;
 use fastgate_base::process::ExitWaiter;
 use fastgate_base::sync::lock;
-use std::io;
-use std::process::{Child, Command, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{self, Read, Write};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
-/// Set while such a program runs. The thread that started it ends it when a stop begins.
-static RUNS: AtomicBool = AtomicBool::new(false);
+/// How many such programs run. The thread that started one ends it when a stop begins.
+static RUN: AtomicUsize = AtomicUsize::new(0);
 
 /// How long a program that was asked to end is given to do so.
 const GRACE: Duration = Duration::from_secs(2);
@@ -19,13 +21,50 @@ const GRACE: Duration = Duration::from_secs(2);
 const TURN: Duration = Duration::from_millis(200);
 
 /// Starts `command` and waits until it ends: its status, or `None` when it still ran at `end` and
-/// was ended with all that it started. `turn` is called again and again until then. A stop of the
-/// run ends the program, and then this never returns.
+/// was ended. Whatever it started ends with it. `turn` is called again and again until then. A stop
+/// of the run ends the program, and then this never returns.
 pub fn aside(
     command: &mut Command,
     end: Instant,
-    mut turn: impl FnMut(),
+    turn: impl FnMut(),
 ) -> io::Result<Option<ExitStatus>> {
+    ended(start(command)?, end, turn, || ())
+}
+
+/// As [`aside`], for a program that gets `input` on stdin, which must fit into a pipe, and answers on
+/// stdout. Gives the answer, or `None` when the program failed or printed more than `most` bytes.
+pub fn answered_aside(
+    command: &mut Command,
+    input: &[u8],
+    most: u64,
+    end: Instant,
+) -> io::Result<Option<Vec<u8>>> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = start(command)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A program that reads none of it may be gone by now.
+        let _ = stdin.write_all(input);
+    }
+    let (sent, read) = sync_channel(1);
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = sent.send(stdout.take(most + 1).read_to_end(&mut bytes).map(|_| bytes));
+        });
+    }
+    let mut bytes = None;
+    // Something in the background may still pass the answer on, and is not waited for much longer.
+    let last = || bytes = read.recv_timeout(GRACE).ok();
+    let status = ended(child, end, || (), last)?;
+    let whole = |bytes: &Vec<u8>| bytes.len() as u64 <= most;
+    Ok(match (status, bytes) {
+        (Some(status), Some(bytes)) if status.success() => Some(bytes?).filter(whole),
+        _ => None,
+    })
+}
+
+/// Starts `command` as the leader of a group of its own, as a program that [`ended`] ends.
+fn start(command: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     let held = lock(&LAUNCH);
@@ -34,59 +73,83 @@ pub fn aside(
         hold_if_stopping();
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let mut child = fastgate_base::launch::spawn(command)?;
-    let pid = child.id() as i32;
-    with_children(|children| children.insert(pid));
-    RUNS.store(true, Ordering::SeqCst);
-    drop(held);
-    let waited = waited(&mut child, end, &mut turn);
-    if !matches!(waited, Ok(Some(_))) {
-        end_group(&mut child);
-    }
-    let ended = match waited {
-        Ok(Some(status)) => Ok(Some(status)),
-        waited => reap(child).map_err(io::Error::other).and(waited),
-    };
-    with_children(|children| children.remove(&pid));
-    RUNS.store(false, Ordering::SeqCst);
-    hold_if_stopping();
-    ended
+    let child = fastgate_base::launch::spawn(command)?;
+    with_children(|children| children.insert(child.id() as i32));
+    RUN.fetch_add(1, Ordering::SeqCst);
+    Ok(child)
 }
 
-fn waited(
-    child: &mut Child,
+/// Waits as [`aside`] says. `last` runs once the program ended by itself, before all that it left
+/// running is killed.
+fn ended(
+    mut child: Child,
     end: Instant,
-    turn: &mut impl FnMut(),
+    turn: impl FnMut(),
+    last: impl FnOnce(),
 ) -> io::Result<Option<ExitStatus>> {
+    let pid = child.id() as i32;
+    let exited = exits(&child, end, turn);
+    if matches!(exited, Ok(true)) {
+        last();
+        // Before its exit is read, because its ID names the group only until then.
+        kill_group(&mut child);
+    } else {
+        end_group(&mut child);
+    }
+    let status = match exited {
+        Ok(true) => with_children(|_| os::try_wait(&mut child)),
+        exited => reap(child)
+            .map_err(io::Error::other)
+            .and(exited)
+            .map(|_| None),
+    };
+    with_children(|children| children.remove(&pid));
+    RUN.fetch_sub(1, Ordering::SeqCst);
+    hold_if_stopping();
+    status
+}
+
+/// Whether `child` exits before `end` and before a stop of the run. Its exit stays unread.
+fn exits(child: &Child, end: Instant, mut turn: impl FnMut()) -> io::Result<bool> {
     let waiter = ExitWaiter::child(child)?;
     while !stopping() && Instant::now() < end {
         if waiter.wait(end.min(Instant::now() + TURN))? {
-            return with_children(|_| os::try_wait(child));
+            return Ok(true);
         }
         turn();
     }
-    Ok(None)
+    Ok(false)
 }
 
 /// Asks the group of `child` to end, and kills it when it does not.
 fn end_group(child: &mut Child) {
     #[cfg(unix)]
     {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let group = Pid::from_child(child);
-        let _ = kill_process_group(group, Signal::TERM);
+        let group = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
         if let Ok(waiter) = ExitWaiter::child(child) {
             let _ = waiter.wait(Instant::now() + GRACE);
         }
-        let _ = kill_process_group(group, Signal::KILL);
+    }
+    kill_group(child);
+}
+
+/// Kills all that is left of the group of `child`. Windows has no such group, and there only the
+/// program itself is killed. That is enough: these programs are short questions and a tool's first
+/// start, and what they leave running there holds up nothing of the run.
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let group = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
     #[cfg(windows)]
     let _ = child.kill();
 }
 
-/// Waits until the thread that started such a program has ended it.
+/// Waits until each thread that started such a program has ended it.
 pub(super) fn wait_for_end() {
-    let gone = || !RUNS.load(Ordering::SeqCst);
+    let gone = || RUN.load(Ordering::SeqCst) == 0;
     poll::wait(GRACE + Duration::from_secs(1), gone);
 }
 
@@ -114,5 +177,40 @@ mod tests {
         assert!(ended.is_none() && turns > 0, "{ended:?}, {turns} turns");
         std::thread::sleep(Duration::from_millis(1200));
         assert!(!left.exists(), "what it started ended too");
+    }
+
+    #[test]
+    fn what_a_program_leaves_running_when_it_ends_well_ends_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join("left");
+        let script = format!("(sleep 1; touch '{}') & exit 0", left.display());
+        let later = Instant::now() + Duration::from_secs(30);
+        let status = aside(&mut sh(&script), later, || ()).unwrap();
+        assert!(status.unwrap().success());
+        std::thread::sleep(Duration::from_millis(1300));
+        assert!(!left.exists(), "it went on");
+    }
+
+    #[test]
+    fn an_answer_comes_from_a_program_that_reads_its_input_or_none_in_time() {
+        let ask = |script: &str, wait: Duration| {
+            answered_aside(&mut sh(script), b"in", 8, Instant::now() + wait).unwrap()
+        };
+        let long = Duration::from_secs(30);
+        assert_eq!(ask("cat; echo", long), Some(b"in\n".to_vec()));
+        assert_eq!(ask("echo none", long), Some(b"none\n".to_vec()));
+        assert_eq!(ask("cat; exit 1", long), None);
+        assert_eq!(ask("echo more than eight", long), None);
+        // What it left in the background still passes the answer on.
+        let late = "exec 3<&0; (sleep 0.3; cat <&3) & exit 0";
+        assert_eq!(ask(late, long), Some(b"in".to_vec()));
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join("left");
+        let hangs = format!("(sleep 1; touch '{}') & sleep 30", left.display());
+        let began = Instant::now();
+        assert_eq!(ask(&hangs, Duration::from_millis(300)), None);
+        assert!(began.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1300));
+        assert!(!left.exists(), "it went on");
     }
 }

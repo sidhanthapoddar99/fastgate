@@ -1,6 +1,7 @@
 //! Every runner reuses a pass, with the steps and the wrapper around its target in the key.
 
 use super::*;
+use crate::common::interrupt::interrupt_when;
 use crate::common::manager::Manager;
 use crate::common::{assert_json_exit, target};
 
@@ -353,6 +354,57 @@ fn a_value_that_moves_at_each_start_of_the_wrap_keeps_the_pass() {
     manager.starts();
     assert_reused(&project.run(0), &["t"]);
     assert_eq!(manager.starts(), 2);
+}
+
+/// A `wrap` that sets the umask or adds an argument keeps its passes until it does another thing.
+#[test]
+fn another_umask_or_argument_of_a_wrap_misses() {
+    let manager = Manager::new("umask 077");
+    let config = format!("{COMMAND}{}\n", manager.wrap());
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    let run = || {
+        let args = ["run", "--cache", "--json", "t", "u"];
+        assert_json_exit(&project.0.invoke(&args, "one"), 0)
+    };
+    run();
+    assert_reused(&run(), &["t", "u"]);
+    for (at, vars) in ["umask 027", "set -- \"$@\" one", "set -- \"$@\" two"]
+        .iter()
+        .enumerate()
+    {
+        manager.sets(vars);
+        let report = run();
+        let ran = ["t", "u"].map(|name| project.ran(name));
+        assert_eq!(ran, [at + 2; 2], "{vars}\n{report}");
+        assert_reused(&run(), &["t", "u"]);
+    }
+}
+
+/// The question under a `wrap` that hangs ends with the run, together with all that it started.
+#[test]
+fn a_stop_ends_all_that_a_wrap_started_for_its_question() {
+    let hangs = "test \"$1\" = sh || { sleep 300 & echo $! > \"$dir/pid\"; wait; }";
+    let manager = Manager::new(hangs);
+    let config = format!("{COMMAND}{}\n", manager.wrap());
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    let pid = manager.dir().join("pid");
+    for names in [&["t"][..], &["t", "u"]] {
+        let mut command = project.0.command("one");
+        command.args(["run", "--cache", "--json"]).args(names);
+        let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
+        let out = interrupt_when(&mut command, told);
+        assert_eq!(out.status.code(), Some(130), "{names:?}");
+        let sleeps = fs::read_to_string(&pid).unwrap();
+        let stat = fs::read_to_string(format!("/proc/{}/stat", sleeps.trim()));
+        assert!(stat.is_err(), "{names:?}: {stat:?}");
+        fs::remove_file(&pid).unwrap();
+    }
 }
 
 /// The `wrap` leads to a place whose files the key does not read. Both targets run and are judged,

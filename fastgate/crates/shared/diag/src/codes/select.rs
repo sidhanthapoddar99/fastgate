@@ -204,10 +204,10 @@ pub const TOOL_UNANSWERED: Code = Code {
     explain: "A pass names the tool that made it, so fastgate asks the tool before the run, as the \
 runner starts it. This tool gave no answer. The tests run and their result is right, but their pass \
 is not stored, so the next run runs them again. The warning ends with what the tool said, such as a \
-config file that its version manager does not trust yet. It also comes for a `wrap` that does not \
-start fastgate's own program, or that leads to another folder, a container or another machine, \
-because the pass counts what the `wrap` sets and the files it leads to. It does not change the \
-exit code.",
+config file that its version manager does not trust yet. It also comes for a `wrap` under which \
+fastgate's own program does not answer, or that leads to another folder, a container, another \
+machine or another user, because the pass counts what the `wrap` sets and what the programs under \
+it can read. It does not change the exit code.",
     next: Some("fastgate check"),
 };
 
