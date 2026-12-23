@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.7.0
+
+fastgate's code is simpler inside, and the clean-up found several ways in which a run could answer green from an old pass. This release closes the ones below.
+
+Changed: read this before you update
+
+- **Some targets run once more after the update, then reuse again:**
+  - CMake and Go targets, and Rust targets with a runner, a wrapper or `CARGO_BUILD_JOBS` in their `env`;
+  - every part of a target with `parts`, a target that covers another, one that a `[[rule]]` gives files to, and a check with `follows`;
+  - a target behind an ignored link in a linked folder, or whose command or step starts a script in an ignored folder or outside its boundary.
+  - Every target runs once if an `ignore` rule or `.fastignore` names a file that all of them count, such as a `.gitignore`.
+- **A file that an `ignore` rule or `.fastignore` leaves out no longer counts in any pass,** also where a boundary includes it.
+- **A step without `inputs` makes every ignored file in the checkout count, with every runner,** as it is right after the step. Before, such a target could reuse its pass after a file that the step reads had changed. Name the step's `inputs` to count only those. `cache.why` names the step and the line.
+
+An old pass is no longer reused
+
+- **`--changed` now chooses a target when a file that Git ignores was edited and the target's pass counts it.** Before, the target could be left out without a word: in a project with many ignored files, for a target with `parts`, for a pass that was reused from another checkout, for a file that the build compiles in, and for a file in an ordinary folder that `paths` reach.
+- `--changed` also sees a package that was installed, updated or removed in a Python environment or in `node_modules`, and generated code that appears there.
+- **A Python package of the checkout that is installed as editable now counts for each target whose `pyproject.toml` names it.** Before, an edit to a library of a uv workspace could reuse the old pass of a target in another folder, also in a plain run.
+- **A file that leads to a target now also counts in its pass, and the other way round,** for a `[[rule]]`, `reaches`, `parts`, `covered-by`, `follows`, links and ignored files. Before, `--changed` could pick the target and reuse an old pass, or leave out a target whose pass counts the file.
+- Files behind a link inside a linked folder, or behind a link to the checkout's top, now count in a pass. `--changed` follows a tracked link to a file as well.
+- A script that a command names in a folder Git ignores now counts on macOS and Windows too.
+- A script that a command names by its whole path inside the checkout is followed like one named from the top.
+- A Rust target that sets `CARGO_BUILD_JOBS` itself no longer reuses an old pass after a red `--no-cache` run.
+- `fastgate run <go target> --changed` no longer lets a package rest on Go's saved result when an ignored file that another target's pass counts has moved.
+
+Secrets
+
+- **`fastgate export` no longer packs the files that a run hands its own workers.** During a run or after a killed one, they could show a value from the environment, from CMake's configure words, or from the command of a Cargo runner or compiler wrapper. fastgate now keeps only a digest of such values.
+- The log of a target with `parts` hides the secrets of the whole config, and every log hides secrets added to a single launch.
+- When two secrets overlap in the output of a database hook or `fastgate queue exec`, both are hidden in full. Before, the end of the second one could be printed.
+
+Runs and the queue
+
+- **When a test, a target's command or a database hook leaves a process running, fastgate says so.** The report, the log and `--json` (`failures[].left_running`, `targets[].left_running`) name the process, how long fastgate waited for it, and whether fastgate stopped it.
+- Stopping a run, such as with Ctrl-C, no longer drops an older pass of a target that was running.
+- A stored pass no longer depends on which other targets the same run asked for. Before, such a run could end with a false `FG6036` or run a target again.
+- `run --changed` no longer ends with exit 3, "selected targets changed while the run waited", when many targets share an ignored file that was edited, or use the same resource.
+- A failed pytest case is no longer lost when a database hook leaves a process running. Before, the report said "1 passed, 0 failures", with exit 3.
+- A process that fastgate stopped no longer reads as a possible kill for memory.
+- On Linux, a run started inside a script that holds the checkout's lock no longer waits for that script for ever when a process between them ends at the wrong moment.
+- A run started inside another run is recognised as part of it in a container where fastgate is process 1, and on a machine without systemd when a parent process ends at that moment. If fastgate cannot tell, it says so.
+- A nested run whose outer run has ended is counted once, not twice. Without systemd slices, a run that idled and is busy again is charged for the threads it uses now.
+- When another target stops the run, `next` and `not run:` also name a target whose parts were cut off.
+- When a pass is not stored because a folder changed during the run, the warning no longer names a folder that the run's own shared step changed.
+
+Live view
+
+- The Runs page draws much faster on a machine with thousands of runs, and Enter answers on a running target.
+- Analytics shows stopped runs and runs that could not run with the same signs and colours as the Runs page. The two were swapped.
+- The Runs page no longer shows colour codes and control characters from a test's failure text.
+- The detail of a run older than a week shows what the list has no room for, such as what the run wrote and reused.
+
+Smaller changes
+
+- Hiding secrets in a command's output is much faster when secrets are set. A database server start asks Docker about all its containers in one call. A Rust project with a reads table no longer asks Cargo for its full package graph when nothing needs it.
+- `fastgate check` no longer says that a reads table narrows a Rust target. It asks you to name the files that a build script or proc macro reads outside the boundary.
+- `plan --json` has the new reason `every-target`, for a file that every target counts.
+- `config explain` names only the files that accept the key. `config migrate --global` replaces `clean-old-builds`, so its warning goes away.
+- `fastgate report` no longer waits 90 seconds, and no longer says that the issue may exist, when `gh` created it but left a helper running.
+- On macOS and Windows, a run's trace counts each command it starts once, not twice.
+
 ## 0.6.2
 
 This release uses a machine with many cores better, and it ends a case in which fastgate could answer green from an old pass. fastgate's own full gate went from 752 to 450 s on a 64-core server.
