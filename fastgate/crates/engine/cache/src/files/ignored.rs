@@ -63,6 +63,8 @@ pub struct Wanted {
     pub stamped: BTreeSet<PathBuf>,
     /// The files that a command names, relative to the checkout's top.
     pub scripts: Vec<PathBuf>,
+    /// Where a link in an ignored folder leads the target on, though nothing else there counts.
+    pub through: Through,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
@@ -72,6 +74,16 @@ pub struct Wanted {
     pub outputs: Vec<PathBuf>,
     /// The only files that count by content, for a tool that opens no others.
     pub opens: Option<Opens>,
+}
+
+/// The ignored folders in which only the links count for a target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Through {
+    /// The folders that a link the target reaches leads to, relative to the checkout's top. Each
+    /// ignored folder in one of them counts so.
+    pub folders: Vec<PathBuf>,
+    /// The ignored entries that a rule leads from to the target.
+    pub entries: Vec<String>,
 }
 
 /// A checkout-relative name is displayable only after both the credential
@@ -393,6 +405,9 @@ fn collect(
     fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
     let loose = named(&mut walk, entries)?;
+    walk.timed(Phase::LinkedFolders, |walk| {
+        walk.follow_links(files, entries)
+    })?;
     if wanted.node
         && !look
             .exclude

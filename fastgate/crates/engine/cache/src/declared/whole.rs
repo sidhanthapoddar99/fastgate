@@ -14,7 +14,7 @@ mod scope;
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
-use crate::files::ignored::{Entries, Ignored, Wanted, Where};
+use crate::files::ignored::{Entries, Ignored, Through, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
@@ -496,6 +496,8 @@ fn wanted(
         whole,
         stamped: BTreeSet::new(),
         scripts: request.around.scripts.to_vec(),
+        // Only a walk over some folders leaves any out.
+        through: Through::default(),
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
@@ -545,6 +547,10 @@ fn ignored(
     // A different leaf in that boundary needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
     let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    if let Some(target) = target {
+        let links = linked(listing);
+        wanted.through = linked::through(listing, request, (target, &links), &entries)?;
+    }
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted

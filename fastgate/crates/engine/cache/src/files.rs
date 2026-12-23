@@ -354,7 +354,7 @@ impl Files {
 
     /// The scoped scan omits regular files but always identifies links.
     /// Index the link rows once for all the targets sharing this look.
-    fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
+    pub(crate) fn listed_links(&self) -> impl Iterator<Item = (&str, Option<&Path>)> {
         let links = self.links.get_or_init(|| {
             self.table
                 .seen
