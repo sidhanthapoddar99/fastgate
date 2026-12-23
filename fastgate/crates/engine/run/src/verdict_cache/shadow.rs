@@ -87,7 +87,7 @@ fn group_members(run: Option<&Run>) -> Option<&[String]> {
             .build
             .group
             .as_ref()
-            .map(|group| group.members.as_slice()),
+            .map(|group| group.selected.as_slice()),
         _ => None,
     }
 }

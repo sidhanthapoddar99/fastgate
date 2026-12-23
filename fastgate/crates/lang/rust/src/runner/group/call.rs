@@ -6,7 +6,10 @@
 //! when, by Cargo's metadata, that gives no member a harness its own kinds would not. Otherwise it
 //! is the call of the members that name the target's own kinds, as the group's call was before
 //! kinds merged. Every member reads the same metadata and the same group, so all of them make the
-//! same choice, and the target's reused pass is keyed by every input of that choice.
+//! same choice, and the target's reused pass is keyed by every input of that choice. The call of a
+//! group's guest is in [`guest`].
+
+mod guest;
 
 use super::{Unit, expected};
 use crate::builds::group::extend_once;
@@ -34,21 +37,15 @@ pub(super) fn of<'g>(
     metadata: &Metadata,
     group: &'g RustGroup,
 ) -> fastgate_diag::Result<Call<'g>> {
-    let share = group
-        .shares
-        .iter()
-        .find(|share| share.name == ctx.target)
-        .ok_or_else(|| {
-            crate::runner::incomplete(ctx, "the target is not a member of its group's build")
-        })?;
+    let named = |shares: &'g [RustShare]| shares.iter().find(|share| share.name == ctx.target);
+    if let Some(share) = named(&group.guests) {
+        return Ok(guest::call(metadata, group, share));
+    }
+    let share = named(&group.shares).ok_or_else(|| {
+        crate::runner::incomplete(ctx, "the target is not a member of its group's build")
+    })?;
     if !widens(metadata, group) {
-        return Ok(Call {
-            packages: group.packages.clone(),
-            features: group.features.clone(),
-            targets: group.targets.clone(),
-            share,
-            build_settings: group.build_settings.clone(),
-        });
+        return Ok(whole(group, share));
     }
     ctx.launcher.note(
         "fastgate: every target kind of the group would build a test that a member does not \
@@ -70,6 +67,17 @@ pub(super) fn of<'g>(
         extend_once(&mut call.features, &other.features);
     }
     Ok(call)
+}
+
+/// The call that builds the whole `group`, made for the target of `share`.
+pub(super) fn whole<'g>(group: &RustGroup, share: &'g RustShare) -> Call<'g> {
+    Call {
+        packages: group.packages.clone(),
+        features: group.features.clone(),
+        targets: group.targets.clone(),
+        share,
+        build_settings: group.build_settings.clone(),
+    }
 }
 
 /// Whether the group's kinds give some member a test harness its own kinds would not, or whether

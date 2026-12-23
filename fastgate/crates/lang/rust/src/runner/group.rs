@@ -35,15 +35,21 @@ pub(super) fn build(
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let (call, words, target_dir, build_dir) = {
+    let (call, words, whole, target_dir, build_dir) = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
         let call = call::of(ctx, metadata, group)?;
         let words = command(settings, &call);
+        // A guest goes by the build of the members, whichever call it makes.
+        let whole = if group.guests.contains(call.share) {
+            command(settings, &call::whole(group, call.share))
+        } else {
+            words.clone()
+        };
         let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
-        (call, words, target_dir, build_dir)
+        (call, words, whole, target_dir, build_dir)
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
-    let held = || Held::of(ctx, &words, planned, &build_dir);
+    let held = || Held::of(ctx, &whole, planned, &build_dir);
     if group.only_held && !held().is_some_and(|held| held.is_there()) {
         ctx.launcher
             .note("fastgate: this build folder does not hold the target's whole build");
@@ -52,7 +58,7 @@ pub(super) fn build(
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
-    let shared_out = if group.only_held {
+    let shared_out = if group.only_held && group.selected.len() < 2 {
         let made = cargo::guarded_build(
             ctx,
             &argv,
@@ -80,7 +86,7 @@ pub(super) fn build(
         )?
     };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
-    if finished && shared_out.shared_build.is_none() {
+    if finished && shared_out.shared_build.is_none() && words == whole {
         held().inspect(Held::keep);
     }
     let build = match judge(
@@ -118,7 +124,7 @@ pub(super) fn build(
     Ok(Some(BuiltTarget {
         build,
         built: Built {
-            mode: Some(if group.members.len() == 1 {
+            mode: Some(if group.members.len() == 1 && group.guests.is_empty() {
                 cargo::WHOLE
             } else {
                 cargo::GROUP
