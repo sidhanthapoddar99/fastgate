@@ -8,10 +8,14 @@
 //! run of a member it takes them from there. In any other run it builds alone, with the features of
 //! its own packages. No call of the other targets that name their kinds names its packages.
 //!
-//! So a guest's pass can come from either build, and each run asks for both, as a run of one member
-//! does. One member that runs with guests is still a run of one member: they all take the group's
-//! build where the folder holds it. A guest always plans the group, and is among the group's
-//! `guests` only where it takes part.
+//! So a guest's pass can come from either build, and the two can end differently, because a member's
+//! feature reaches what both depend on. Each build has a pass of its own, and a pass answers only a
+//! run that makes its build. Which one that is, the look for a pass and the runner both ask of
+//! [`tests_from`](crate::runner::tests_from). One member that runs with guests is still a run of
+//! one member: they all take the group's build where the folder holds it. Nobody knows that before
+//! the run has its build folder, so no pass answers a guest there.
+//!
+//! A guest always plans the group, and is among the group's `guests` only where it takes part.
 
 use super::{features_stay_own, group, keeping_features_apart};
 use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare};

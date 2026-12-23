@@ -7,6 +7,7 @@ use crate::contract::{Runner, Schedule};
 use crate::machine::Share;
 use crate::placement::Placement;
 use fastgate_workspace::config::Run;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -193,6 +194,23 @@ pub struct PassInputs {
     /// cannot name which, such as a Rust doc macro under another name. The key then counts every
     /// one, as an `include` of every path in its boundaries would.
     pub whole_reach: bool,
+    /// Which build gives the target its tests in this run, where its language can tell. `None` when
+    /// a pass of either may answer, and for a target with one build.
+    pub tests_from: Option<TestsFrom>,
+}
+
+/// Which build gives a target its tests in one run, for a target that builds alone in some runs and
+/// together with others in the rest. The two can give one test different answers, so a pass answers
+/// only a run that makes its build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TestsFrom {
+    /// The build of the target's own packages.
+    OwnBuild,
+    /// The one build of its whole group.
+    GroupBuild,
+    /// The group's build where the run's build folder already holds it, else its own. A run looks
+    /// for passes before it has that folder, so no pass answers.
+    HeldBuild,
 }
 
 /// A named value that a pass rests on and no file holds. A language says what the value is when it

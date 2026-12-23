@@ -59,8 +59,18 @@ pub fn inputs(
         let rustc = threads.spawn(|| version(ask, compiler, &cwd));
         (ask(&query), joined(cargo), joined(rustc))
     });
-    let metadata: Metadata =
-        serde_json::from_str(&text?).map_err(|_| "Cargo metadata could not be read")?;
+    let text = text?;
+    let unread = "Cargo metadata could not be read";
+    let metadata: Metadata = serde_json::from_str(&text).map_err(|_| unread)?;
+    // The runner asks the same of the same answer of Cargo, which only a guest's build needs.
+    let tests_from = match test.build.group.as_deref().filter(|group| group.guest) {
+        Some(group) => {
+            let metadata = serde_json::from_str(&text).map_err(|_| unread)?;
+            let own = (&test.build.packages[..], &test.build.targets);
+            crate::runner::tests_from(group, own, &metadata)
+        }
+        None => None,
+    };
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
     let members = local::members(&metadata)?;
@@ -121,6 +131,7 @@ pub fn inputs(
         build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
         whole_reach: found.whole_reach,
+        tests_from,
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
         facts,

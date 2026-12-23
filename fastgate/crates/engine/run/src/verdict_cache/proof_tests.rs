@@ -119,7 +119,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                         guests: Vec::new(),
                         build_settings: Default::default(),
                         only_held: false,
-                        either: false,
+                        guest: false,
                     })
                 }),
             },
@@ -157,7 +157,7 @@ fn a_pass_built_alone_is_never_stored_under_its_group_key() {
     assert!(!built_other_than_keyed(Some(&lone), Some("alone")));
     let mut either = rust_run(true);
     if let fastgate_workspace::config::RunKind::Rust(rust) = &mut either.kind {
-        rust.build.group.as_mut().expect("a group").either = true;
+        rust.build.group.as_mut().expect("a group").guest = true;
     }
     assert!(!built_other_than_keyed(Some(&either), Some("alone")));
     assert!(!built_other_than_keyed(Some(&either), Some("group")));

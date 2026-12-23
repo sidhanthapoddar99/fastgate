@@ -408,6 +408,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     pending.before.warning = Some("a warning".into());
     pending.before.computed = ["scripts/run.sh:4".to_owned()].into();
     pending.before.test_files = Some(vec!["a.test.ts".to_owned()]);
+    pending.before.tests_from = Some(crate::language::TestsFrom::GroupBuild);
     let handoff = coord.before_handoff().expect("coordinator exports handoff");
     let bytes = handoff.to_bytes().expect("encode");
 
@@ -423,6 +424,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     assert_eq!(got.before.warning, sent.before.warning);
     assert_eq!(got.before.computed, sent.before.computed);
     assert_eq!(got.before.test_files, sent.before.test_files);
+    assert_eq!(got.before.tests_from, sent.before.tests_from);
     assert_eq!(got.before.facts(), sent.before.facts());
     assert_eq!(got.environment, sent.environment);
     assert_eq!(got.launched, sent.launched);
@@ -440,7 +442,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 8), ("/before", 7)] {
+    for (part, count) in [("", 7), ("/choice", 8), ("/before", 8)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

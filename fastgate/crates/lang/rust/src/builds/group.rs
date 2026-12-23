@@ -97,10 +97,8 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
             continue;
         }
         group.only_held = one && config.rust.one_target == OneTarget::Auto;
-        group.either = group.only_held;
-        // Either of two builds makes a guest's tests, as [`guests`] says.
         let as_guest = RustGroup {
-            either: true,
+            guest: true,
             ..group.clone()
         };
         chosen.extend([(members, group), (guests, as_guest)]);
@@ -198,7 +196,6 @@ pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
     };
     let mut group = group(vec![share], build.settings.clone());
     group.only_held = true;
-    group.either = true;
     group
 }
 
@@ -213,7 +210,7 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         guests: Vec::new(),
         build_settings,
         only_held: false,
-        either: false,
+        guest: false,
     };
     for share in shares {
         join(&mut group, share);

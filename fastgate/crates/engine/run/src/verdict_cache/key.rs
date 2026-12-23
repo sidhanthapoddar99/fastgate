@@ -40,7 +40,7 @@ impl Built {
             return false;
         };
         let group = rust.build.group.as_ref();
-        group.is_some_and(|group| group.either)
+        group.is_some_and(|group| group.either())
     }
 }
 
@@ -87,9 +87,9 @@ impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
             shares,
             // Every member's own settings are equal to these, and they are in its `settings` part.
             build_settings: _,
-            // It decides whether the key names the group at all.
-            either: _,
-            // The pass says which build it came from.
+            // Both decide whether the key names the group at all, and the pass says which build it
+            // came from.
+            guest: _,
             only_held: _,
             // A guest's own share is the target's own settings, and the build is the same with it.
             guests: _,
@@ -142,7 +142,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         group: group
             .as_deref()
             .filter(|group| match built {
-                Built::Alone => !group.either,
+                Built::Alone => !group.either(),
                 Built::Group => true,
                 Built::Any => false,
             })

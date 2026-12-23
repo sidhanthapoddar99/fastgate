@@ -280,7 +280,7 @@ fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
             guests: Vec::new(),
             build_settings: Default::default(),
             only_held: false,
-            either: false,
+            guest: false,
         }));
     }
     let (grouped, _) = workspace.inputs_of(&run, &[], &[]).unwrap();
