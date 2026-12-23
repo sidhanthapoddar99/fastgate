@@ -71,6 +71,14 @@ impl Whole {
     pub fn linked_folders(&self) -> &[PathBuf] {
         &self.behind
     }
+
+    /// The files and folders of Git's list that the counted links which Git never lists lead to,
+    /// relative to the checkout's top. An edit there changes the key.
+    pub fn hidden_ends(&self) -> impl Iterator<Item = &PathBuf> {
+        let files = &self.kept.files;
+        let ends = self.ignored.ends.iter();
+        ends.filter(|end| files.lists(end) || files.holds_folder(end))
+    }
 }
 
 /// Where the links in ignored folders lead on from `target`: behind each link that its tests reach,

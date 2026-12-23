@@ -494,7 +494,10 @@ Use `fastgate plan --explain <path>` to see what one path selects. Use `fastgate
 
 1. Each matching boundary counts the change unless its filters skip the path. Changes reach its test targets and the boundaries that use it. A target's `reads` also selects that target, even for an ignored path.
 2. If no active boundary matches, the first matching `[[rule]]` can assign `owner = "<target or group>"` or set `ignore = true`. A rule matches its `paths` minus its `except`. Use `selects` in a group to pick targets directly or `reaches` to follow more names. `@default` means every default target. A file that a rule gives away also counts in the pass of every target the owner leads to, opt-in ones included, but a file that Git ignores never does, so name that one in `reads`.
-3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
+3. An ordinary path outside all boundaries with no matching rule or reader selects nothing. Three kinds of path are not ordinary:
+   - Every pass counts a lockfile or toolchain file at the project root or above it, such as `Cargo.lock`, `pnpm-lock.yaml`, `rust-toolchain.toml` or `.mise.toml`, each `.gitignore`, `.gitattributes` and `.gitmodules`, each tracked `.env` or `.env.*` file but `.env.template`, because fastgate never opens one, and `.fastgate/reads.toml`. A change to one selects every automatic target. To select fewer, give it an owner with a rule, or an `ignore` rule when no check reads it.
+   - A file behind a link that Git tracks selects each target that counts the link.
+   - A changed tracked symlink may redirect inputs, so fastgate can select all automatic targets.
 4. Within the selected targets, native build information can narrow the package list. Name a boundary or target alongside `--changed` to limit the result, as in `fastgate run frontend --changed main`.
 5. If changes select nothing, report that no tests ran. If no path changed at all, `fastgate run --changed` exits 3 (FG6026).
 

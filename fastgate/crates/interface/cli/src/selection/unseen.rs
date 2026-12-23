@@ -11,20 +11,23 @@ use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Reason, Unseen, Why};
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
     repo: &'a Repo,
+    /// The links that Git tracks.
+    links: &'a [String],
     ignored: OnceCell<Option<Vec<String>>>,
     members: OnceCell<Option<Vec<String>>>,
 }
 
 impl<'a> Candidates<'a> {
-    pub(crate) fn new(repo: &'a Repo) -> Self {
+    pub(crate) fn new(repo: &'a Repo, links: &'a [String]) -> Self {
         Self {
             repo,
+            links,
             ignored: OnceCell::new(),
             members: OnceCell::new(),
         }
@@ -70,9 +73,12 @@ pub(crate) fn unseen(
     let (store, records) = records(loaded, repo);
     let mut found = declared(loaded, candidates, &records);
     let from_top = from_top(repo, changes);
+    let more = unowned(loaded, candidates, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
         found.extend(compiled(loaded, store, &from_top, &found));
     }
+    let known: BTreeSet<_> = found.iter().map(|(name, _)| name.clone()).collect();
+    found.extend(more.into_iter().filter(|(name, _)| !known.contains(name)));
     if records.is_empty() {
         return found;
     }
@@ -118,6 +124,26 @@ pub(crate) fn unseen(
         }
     }
     found
+}
+
+/// The targets that count a changed path by a link that Git tracks, or because every target does.
+pub(crate) fn unowned(
+    loaded: &Loaded,
+    candidates: &Candidates<'_>,
+    changes: &Changes,
+) -> Vec<(String, Reason)> {
+    let repo = candidates.repo;
+    let changed = &from_top(repo, changes);
+    let own = |path: &str| path.strip_prefix(repo.prefix.as_str()).map(str::to_owned);
+    let untracked = |path: &str| own(path).is_some_and(|own| changes.untracked.contains(&own));
+    let links = candidates.links;
+    let found = fastgate_cache::declared::unowned(loaded, repo, links, changed, untracked);
+    let found = found.into_iter().map(|(name, (path, by))| {
+        let path = Some(own(path).unwrap_or_else(|| path.to_owned()));
+        let why = Why::Unseen { by, kept_by: None };
+        (name, Reason { path, why })
+    });
+    found.collect()
 }
 
 /// The targets a build of which read a changed path that the config does not count for them, as the

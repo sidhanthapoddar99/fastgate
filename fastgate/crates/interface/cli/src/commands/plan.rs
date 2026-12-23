@@ -312,7 +312,7 @@ pub(super) fn changed_from(
         outside: changed.outside,
         untracked: changed.untracked,
     };
-    let candidates = selection::unseen::Candidates::new(repo);
+    let candidates = selection::unseen::Candidates::new(repo, &changed.links);
     let (mut plan, can_narrow) = if let Some(reason) = unsure {
         (
             fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
@@ -422,7 +422,13 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     } else {
         fastgate_lang_rust::cargo::widen(loaded, &changes, None, plan, false)
     };
-    let plan = for_rung(compiled, plan, rung)?;
+    let mut plan = for_rung(compiled, plan, rung)?;
+    if let Ok(repo) = fastgate_workspace::git::Repo::open(&loaded.root) {
+        let links = repo.tracked_links().unwrap_or_default();
+        let candidates = selection::unseen::Candidates::new(&repo, &links);
+        let unowned = selection::unseen::unowned(loaded, &candidates, &changes);
+        plan = fastgate_workspace::select::with_unseen(compiled, plan, rung, unowned);
+    }
     let (times, mut warnings) = times_of(loaded, &plan);
     let names: Vec<_> = plan.run_names().map(str::to_owned).collect();
     warnings.extend(selection::boundaries::warnings(loaded, &names, None)?);

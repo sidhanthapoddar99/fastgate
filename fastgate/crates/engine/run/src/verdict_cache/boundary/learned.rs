@@ -148,8 +148,8 @@ impl Run<'_> {
     }
 
     /// The record of a pass: the files a test opened, and the ignored files the config names with
-    /// their revisions now, up to the bound of files a pass takes from the watch; the folders
-    /// behind a link whose listed files the pass counts; and whether it counts every listed file in
+    /// their revisions now, up to the bound of files a pass takes from the watch; the folders and
+    /// files behind a link that the pass counts; and whether it counts every listed file in
     /// its reach. All paths are relative to the checkout's top, with forward slashes.
     fn record_of(&self, opened: BTreeMap<String, Identity>, after: &Snapshot) -> Learned {
         let top = &self.place.repo.top;
@@ -167,6 +167,7 @@ impl Run<'_> {
             destinations: whole
                 .linked_folders()
                 .iter()
+                .chain(whole.hidden_ends())
                 .filter_map(|folder| fastgate_base::path::slashes(folder))
                 .collect(),
             reach: whole.counts_whole_reach(),

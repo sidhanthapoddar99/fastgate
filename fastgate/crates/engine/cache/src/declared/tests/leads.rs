@@ -241,3 +241,57 @@ owner = 'u'
     assert_eq!(counts(["t", "u"]), [false, true]);
     assert_eq!(counts(["u", "t"]), [true, false]);
 }
+
+/// The targets that `unowned` finds for a change of the file at `changed`.
+#[cfg(unix)]
+fn selected(repo: &tempfile::TempDir, changed: &str) -> Vec<String> {
+    let project = loaded(repo);
+    let git = fastgate_workspace::git::Repo::open(repo.path()).unwrap();
+    let links = git.tracked_links().unwrap();
+    let changed = [changed.to_owned()];
+    let found = unowned(&project, &git, &links, &changed, |_| false);
+    found.into_keys().collect()
+}
+
+/// A link that Git tracks leads its target to a changed file through other links, through a linked
+/// folder and to an end that is gone. A loop leads nowhere.
+#[cfg(unix)]
+#[test]
+fn a_change_behind_a_tracked_link_selects_the_target_that_follows_it() {
+    let files = [
+        "own/a.txt",
+        "other/a.txt",
+        "far/file.txt",
+        "far/folder/deep/a.txt",
+        "far/last.txt",
+        "far/gone.txt",
+        "far/unlinked.txt",
+    ];
+    let links = [
+        ("own/file", "../far/file.txt"),
+        ("own/folder", "../far/folder"),
+        ("own/first", "../second"),
+        ("second", "far/last.txt"),
+        ("own/gone", "folder/../gone.txt"),
+        ("own/loop", "../loop"),
+        ("loop", "own/loop"),
+        ("own/outside", "/usr"),
+    ];
+    let repo = repo(PEERS, &files);
+    for (link, to) in links {
+        std::os::unix::fs::symlink(to, repo.path().join(link)).unwrap();
+    }
+    git(repo.path(), &["add", "--", "."]);
+    fs::remove_file(repo.path().join("far/gone.txt")).unwrap();
+    for changed in [
+        "far/file.txt",
+        "far/folder/deep/a.txt",
+        "far/last.txt",
+        "far/gone.txt",
+    ] {
+        assert_eq!(selected(&repo, changed), ["t"], "{changed}");
+    }
+    assert!(selected(&repo, "far/unlinked.txt").is_empty());
+    fs::remove_dir_all(repo.path().join("far")).unwrap();
+    assert_eq!(selected(&repo, "far/folder/deep/a.txt"), ["t"]);
+}

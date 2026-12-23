@@ -134,6 +134,8 @@ pub struct Ignored {
     /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
     /// it leads to, both relative to the checkout's top.
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
+    /// What each counted link whose own chain was followed leads to, relative to the checkout's top.
+    pub(crate) ends: Vec<PathBuf>,
     /// The counted files that the config names, relative to the checkout's top, sorted.
     named: Vec<String>,
 }
@@ -152,6 +154,7 @@ pub(crate) struct IgnoredHandoff {
     uncovered: Vec<PathBuf>,
     unopened: Vec<PathBuf>,
     links: Vec<(PathBuf, PathBuf)>,
+    ends: Vec<PathBuf>,
     named: Vec<String>,
 }
 
@@ -168,6 +171,7 @@ impl Ignored {
             uncovered: self.uncovered.clone(),
             unopened: self.unopened.clone(),
             links: self.links.clone(),
+            ends: self.ends.clone(),
             named: self.named.clone(),
         }
     }
@@ -186,6 +190,7 @@ impl Ignored {
             uncovered: handoff.uncovered,
             unopened: handoff.unopened,
             links: handoff.links,
+            ends: handoff.ends,
             named: handoff.named,
         }
     }
@@ -430,6 +435,7 @@ fn collect(
         counted,
         folder_links,
         chains,
+        ends,
         cover,
         ..
     } = walk;
@@ -488,6 +494,7 @@ fn collect(
         uncovered,
         unopened: read.unopened,
         links,
+        ends: ends.into_iter().collect(),
     })
 }
 

@@ -165,6 +165,16 @@ impl Scopes {
             || self.owned.reaches(path)
     }
 
+    /// Whether a target counts what lies behind the tracked link at `path`, which leads to a file,
+    /// or else to a `folder`.
+    pub(crate) fn follows(&self, path: &Path, folder: bool) -> bool {
+        let rules = || self.owned.deciding(path, Tracking::Tracked);
+        match folder {
+            true => self.reaches(path),
+            false => self.needs(path, Tracking::Tracked) || self.owned.takes(path, &rules()),
+        }
+    }
+
     /// A folder may acquire a matching child even if none is present now.
     pub(crate) fn candidate_parent(&self, path: &Path) -> bool {
         let Ok(own) = path.strip_prefix(&self.prefix) else {
@@ -196,16 +206,7 @@ impl Scopes {
     /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`,
     /// whatever [`Self::owned`] says of it.
     pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
-        // A lock or toolchain file above the project may configure every target.
-        // A sibling's lock only counts for one that uses it.
-        let above = path
-            .parent()
-            .is_some_and(|folder| self.prefix.starts_with(folder));
-        let git_settings = matches!(
-            path.file_name().and_then(|n| n.to_str()),
-            Some(".gitignore" | ".gitmodules" | ".gitattributes")
-        );
-        if git_settings || fastgate_base::forbidden(path) || above && settings(path) {
+        if everywhere(&self.prefix, path) {
             return true;
         }
         let Ok(own) = path.strip_prefix(&self.prefix) else {
@@ -214,15 +215,33 @@ impl Scopes {
         let Some(name) = own.to_str() else {
             return true;
         };
-        matches!(
-            name,
-            "fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml"
-        ) || self.reads.includes(own)
+        self.reads.includes(own)
             || self
                 .targets
                 .values()
                 .any(|scope| scope.matches(name, tracking))
     }
+}
+
+/// Whether the key of every target counts the listed file at `path`, relative to the checkout's
+/// top, for a project in the folder `prefix`.
+pub(crate) fn everywhere(prefix: &Path, path: &Path) -> bool {
+    // A lock or toolchain file above the project may configure every target.
+    // A sibling's lock only counts for one that uses it.
+    let above = path
+        .parent()
+        .is_some_and(|folder| prefix.starts_with(folder));
+    let git_settings = matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some(".gitignore" | ".gitmodules" | ".gitattributes")
+    );
+    let own = path.strip_prefix(prefix).ok().and_then(Path::to_str);
+    let project = matches!(
+        own,
+        Some("fastgate.toml" | ".fastgate/reads.toml" | ".cargo/config" | ".cargo/config.toml")
+    );
+    // Nothing opens a file with a credential's name, so nothing can say who reads it.
+    git_settings || above && settings(path) || project || fastgate_base::forbidden(path)
 }
 
 impl<'a> Listing<'a> {

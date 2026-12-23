@@ -10,6 +10,7 @@ mod managers;
 mod owned;
 mod programs;
 mod stamps;
+mod unowned;
 mod verdict_tools;
 mod whole;
 
@@ -72,6 +73,7 @@ pub use managers::{Which, manager_reads};
 pub(crate) use owned::Owned;
 pub use programs::{program, search};
 pub use stamps::Stamps;
+pub use unowned::unowned;
 pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, makes};
 

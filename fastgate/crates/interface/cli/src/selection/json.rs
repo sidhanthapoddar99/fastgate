@@ -58,6 +58,7 @@ const fn unseen(by: Unseen) -> &'static str {
         Unseen::Declared => "ignored-declared",
         Unseen::Moved => "ignored-moved",
         Unseen::Linked => "ignored-linked",
+        Unseen::Everywhere => "every-target",
         Unseen::Reach => "ignored-reach",
         Unseen::Compiled => "compiled-in",
     }

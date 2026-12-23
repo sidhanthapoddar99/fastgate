@@ -26,7 +26,7 @@ pub struct Learned {
     /// Ignored files the config names, which the key counts, with their revisions then.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub named: BTreeMap<String, Identity>,
-    /// Folders in the checkout behind a link, whose listed files the pass counts.
+    /// Folders and files in the checkout behind a link, whose listed files the pass counts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub destinations: Vec<String>,
     /// Whether the pass counts every listed file in the target's reach, whatever its boundary's

@@ -193,7 +193,14 @@ impl Walk<'_> {
                 true
             },
         )?;
-        local(real.strip_prefix(root).ok()?).then_some((chain, real))
+        let end = real.strip_prefix(root).ok()?;
+        if !local(end) {
+            return None;
+        }
+        if real != full {
+            self.ends.insert(end.to_owned());
+        }
+        Some((chain, real))
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {
