@@ -90,6 +90,30 @@ fn a_process_left_running_after_the_command_is_killed_and_never_green() {
     }
 }
 
+/// systemd removes a stopped slice in its own time, so what the slice says of kills for memory
+/// must be read before the stop. One target rarely loses that race, and several at once do.
+#[test]
+fn a_stopped_leftover_never_reads_as_a_possible_kill_for_memory() {
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let target = |i: usize| {
+        let script = "sleep 300 </dev/null >/dev/null 2>&1 & echo done";
+        format!(
+            "[target.t{i}]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"{script}\"]\nbudget = \"1m\"\n"
+        )
+    };
+    let config: String = (0..8).map(target).collect();
+    s.write("fastgate.toml", &common::bounded(config));
+    let (doc, _) = s.json_env(&["run", "--no-fail-fast"], &[SHORT_RETIREMENT]);
+    let said = doc["diagnostics"].as_array().expect("diagnostics");
+    let causes: Vec<_> = said.iter().map(|d| d["cause"].as_str().unwrap()).collect();
+    assert_eq!(causes.len(), 8, "{causes:#?}");
+    let left = |cause: &&str| cause.contains("processes it left running");
+    assert!(causes.iter().all(left), "{causes:#?}");
+}
+
 #[test]
 fn a_process_holding_the_output_open_is_killed_after_the_grace() {
     let s = Sample::new();
