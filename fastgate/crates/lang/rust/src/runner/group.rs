@@ -51,9 +51,7 @@ pub(super) fn build(
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
     let held = || Held::of(ctx, &words, planned, &build_dir);
-    // A guest runs beside a member, whose build it takes whether or not the folder held it before.
-    let one_target = group.only_held && group.members.contains(&call.share.name);
-    if one_target && !held().is_some_and(|held| held.is_there()) {
+    if group.only_held && !held().is_some_and(|held| held.is_there()) {
         ctx.launcher
             .note("fastgate: this build folder does not hold the target's whole build");
         return Ok(None);
@@ -61,7 +59,7 @@ pub(super) fn build(
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
-    let shared_out = if one_target {
+    let shared_out = if group.only_held && group.guests.is_empty() {
         let made = cargo::guarded_build(
             ctx,
             &argv,

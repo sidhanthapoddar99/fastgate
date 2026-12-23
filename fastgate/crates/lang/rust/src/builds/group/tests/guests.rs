@@ -56,23 +56,30 @@ fn a_target_whose_packages_the_default_kinds_test_is_a_guest_of_their_group() {
 }
 
 /// A guest plans the group in every run, so each run asks for a pass of either build. It takes part
-/// in the group's build beside a member alone.
+/// in the group's build beside a member alone, on the member's own terms: with one member that
+/// runs, only a folder that holds the build already saves compiling the others' packages.
 #[test]
 fn a_guest_builds_with_the_members_beside_one_and_alone_in_every_other_run() {
-    let both = ["core", "core-it"];
-    let member = planned("", &both, "core").expect("the group");
-    assert!(!member.only_held, "two targets build the whole group");
-    assert_eq!(guests(&member), ["core-it"]);
-    let as_guest = |guests| RustGroup {
-        only_held: true,
-        guests,
-        ..member.clone()
-    };
-    let beside = planned("", &both, "core-it").expect("the group");
-    assert_eq!(beside, as_guest(member.guests.clone()), "one build");
     let alone = "[rust]\none-target = \"alone\"\n";
     let group = "[rust]\none-target = \"group\"\n";
-    assert_eq!(planned(alone, &both, "core"), Some(member.clone()));
+    let as_guest = |member: &RustGroup| RustGroup {
+        either: true,
+        ..member.clone()
+    };
+    for (rust, selection, only_held) in [
+        ("", &["core", "core-it"][..], true),
+        (group, &["core", "core-it"], false),
+        ("", &["app", "core", "core-it"], false),
+        (alone, &["app", "core", "core-it"], false),
+    ] {
+        let member = planned(rust, selection, "core").expect("the group");
+        assert_eq!((member.only_held, member.either), (only_held, only_held));
+        assert_eq!(guests(&member), ["core-it"]);
+        let beside = planned(rust, selection, "core-it").expect("the group");
+        assert_eq!(beside, as_guest(&member), "one build: {rust} {selection:?}");
+    }
+    assert_eq!(planned(alone, &["core", "core-it"], "core"), None);
+    assert_eq!(planned(alone, &["core", "core-it"], "core-it"), None);
     let without: [&[&str]; 3] = [
         &["core-it"],
         &["core-it", "core-lib"],
@@ -81,7 +88,7 @@ fn a_guest_builds_with_the_members_beside_one_and_alone_in_every_other_run() {
     for selection in without {
         for rust in ["", group] {
             let planned = planned(rust, selection, "core-it").expect("the group");
-            assert_eq!(planned, as_guest(Vec::new()), "{selection:?}");
+            assert!(planned.either && planned.guests.is_empty(), "{selection:?}");
         }
         assert_eq!(planned(alone, selection, "core-it"), None);
     }
@@ -147,6 +154,8 @@ lib = true
         for name in &every {
             let group = group_of(&planned.config, name).expect("the group");
             assert_eq!(guests(group), ["core-it", "core-lib"], "{name}");
+            // The group's build is the member's own, so it costs the member nothing.
+            assert!(!group.only_held, "{name}");
         }
     }
 }
