@@ -112,10 +112,8 @@ impl Driver<'_, '_> {
             each: 0,
             passes: false,
         };
-        match batch.suites.begin(run, steps).map_err(fault)? {
-            true => Ok(()),
-            false => Err(fault("the shared steps found the run's threads in use")),
-        }
+        let begun = batch.suites.begin(run, steps).map_err(fault)?;
+        begun.map_err(|_| fault("the shared steps found the run's threads in use"))
     }
 
     /// Runs the shared `steps` in the worker of `job`, and stops at the first that fails. They

@@ -166,6 +166,30 @@ fn a_failed_private_start_releases_only_its_shared_claim() {
     });
 }
 
+/// The fixed machine has threads for both targets, but not the memory of both private servers.
+#[test]
+fn a_target_that_waited_for_memory_says_so() {
+    service(|p, _, env| {
+        let boundary = p.dir.path().join(".fastgate/boundaries/api.toml");
+        let targets = fs::read_to_string(&boundary).unwrap();
+        fs::write(boundary, targets.replace("['web']", "['web','large']")).unwrap();
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/large.yaml",
+            "inputs: []\nmemory: 70GiB\nstart:\n  - run: ['true']\nstop: []\n",
+        );
+        common::commit(p.dir.path(), "a large private server");
+        let (doc, out) = p.json(BOTH, &[env, &[common::FIXED_QUEUE]].concat());
+        assert!(out.status.success(), "{doc}");
+        let targets = doc["targets"].as_array().unwrap().iter();
+        let mut reasons: Vec<_> = targets
+            .map(|t| t["in_run_queue_reason"].as_str().unwrap())
+            .collect();
+        reasons.sort_unstable();
+        assert_eq!(reasons, ["memory", "setup"], "{doc}");
+    });
+}
+
 #[test]
 fn a_lost_service_drains_running_clients_and_cannot_earn_a_pass() {
     with_fixture(&format!("share: run\n{SERVER}"), |p, log, env| {

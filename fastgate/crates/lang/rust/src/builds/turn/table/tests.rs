@@ -105,7 +105,7 @@ fn granted(table: &mut Table, member: &str, ask: Ask<'_>) -> Option<Room> {
     *table = next;
     match answer {
         Answer::Granted(room) => Some(room),
-        Answer::Wait => None,
+        Answer::Wait(_) => None,
     }
 }
 

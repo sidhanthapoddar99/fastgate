@@ -22,11 +22,12 @@ use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Star
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
-use fastgate_lang_rust::builds::turn::Suite;
+use fastgate_lang_rust::builds::turn::{Lack, Suite};
 use fastgate_run::machine::Allowance;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
+    resource_order::Stop,
 };
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
@@ -124,6 +125,8 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
+    /// What each leaf that could start waited for when leaves last started.
+    waits: BTreeMap<JobId, &'static str>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
@@ -166,6 +169,31 @@ enum WorkerEvent {
     Finished(JobId, RunId, Settled, Option<String>),
     /// The shared steps ended.
     Prepared(Box<retry::Done>),
+}
+
+/// Why a leaf starts only now. One that could have started before says what it `waited` for then,
+/// also when it is the first to start after the run's `setup`.
+fn reason(setup: bool, waited: Option<&'static str>, parallel: bool) -> &'static str {
+    match waited {
+        _ if !parallel && !setup => "serial",
+        Some(why) if parallel => why,
+        _ if setup => "setup",
+        _ => "threads",
+    }
+}
+
+#[test]
+fn a_leaf_says_what_it_waited_for_last() {
+    for (setup, waited, parallel, why) in [
+        (true, None, true, "setup"),
+        (true, Some("memory"), true, "memory"),
+        (false, Some("copies"), true, "copies"),
+        (false, None, true, "threads"),
+        (true, None, false, "setup"),
+        (false, Some("threads"), false, "serial"),
+    ] {
+        assert_eq!(reason(setup, waited, parallel), why, "{setup} {waited:?}");
+    }
 }
 
 /// The threads of a run of `width` that it has until its work ends, when it was `granted` so many. A
@@ -224,6 +252,7 @@ impl Driver<'_, '_> {
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            waits: BTreeMap::new(),
             suites: Default::default(),
             places: BTreeMap::new(),
             results: BTreeMap::new(),
@@ -578,14 +607,11 @@ impl Driver<'_, '_> {
         let after_steps = std::mem::take(&mut batch.after_steps);
         batch.after_steps = after_steps && !ready.keys().any(|id| prepare::needs_steps(config, id));
         let parallel = self.parallel_for(batch);
-        let reason = |id: &JobId| {
-            if first || after_steps && prepare::needs_steps(config, id) {
-                "setup"
-            } else if parallel {
-                "threads"
-            } else {
-                "serial"
-            }
+        let left = self.waits(batch, &ready);
+        let waited = std::mem::replace(&mut batch.waits, left);
+        let why = |id: &JobId| {
+            let setup = first || after_steps && prepare::needs_steps(config, id);
+            reason(setup, waited.get(id).copied(), parallel)
         };
         let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
         let result = batch.graph.submit_ready_where(
@@ -663,7 +689,7 @@ impl Driver<'_, '_> {
                         probe: Default::default(),
                         start: Instant::now(),
                         end: None,
-                        reason: reason(id),
+                        reason: why(id),
                     },
                 );
                 Ok::<_, Failure>(run)
@@ -715,6 +741,35 @@ impl Driver<'_, '_> {
             }
         }
         Ok(runs)
+    }
+
+    /// What each leaf that could start and is not in `started` waits for: the run's memory, what its
+    /// service lacks, or threads.
+    fn waits(
+        &self,
+        batch: &Batch,
+        started: &BTreeMap<JobId, u32>,
+    ) -> BTreeMap<JobId, &'static str> {
+        let allowed = batch.services.ready();
+        let stop = match batch.services.stop() {
+            Some(Stop::Copies) => "copies",
+            _ => "memory",
+        };
+        let graph = &batch.graph;
+        let left = graph.nodes().filter(|id| {
+            graph.state(id) == Some(State::Ready)
+                && !started.contains_key(*id)
+                && !prepare::waits_for_steps(&self.work.loaded.config, batch, id)
+        });
+        left.map(|id| {
+            let why = match batch.suites.lacks(id) {
+                Some(Lack::Memory) => "memory",
+                _ if batch.services.allows(id, &allowed) => "threads",
+                _ => stop,
+            };
+            (id.clone(), why)
+        })
+        .collect()
     }
 
     /// The slots the leaf `id` holds while it runs on `threads` threads: none for a Rust target.

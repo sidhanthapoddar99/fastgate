@@ -25,8 +25,8 @@
 
 mod ask;
 
-pub use ask::Busy;
 pub(crate) use ask::{Answer, Ask, Long, Next, Room, Takes};
+pub use ask::{Busy, Lack};
 
 use fastgate_run::machine::Allowance;
 use serde::{Deserialize, Serialize};
@@ -189,12 +189,10 @@ impl Table {
             return Err(format!("two pieces of long work wait at place {place}"));
         }
         (waits.1, waits.2) = (work, passes);
-        let Some(room) = self.fits(work, true) else {
-            return Ok(Answer::Wait);
+        let room = self.fits(work, true);
+        let Some(room) = room.filter(|_| self.may_start(place, work, passes)) else {
+            return Ok(Answer::Wait(self.lacks(place)));
         };
-        if !self.may_start(place, work, passes) {
-            return Ok(Answer::Wait);
-        }
         self.line.remove(&place);
         match work {
             Long::Build { .. } => {
@@ -205,6 +203,16 @@ impl Table {
             Long::Suite { .. } => drop(self.suites.insert(member.to_owned(), room)),
         }
         Ok(Answer::Granted(room))
+    }
+
+    /// What the long work at `place` waits for: what the first in line up to there lacks, because
+    /// that one goes before it.
+    fn lacks(&self, place: u32) -> Lack {
+        let mut line = self.line.range(..=place).map(|(_, (_, work, _))| *work);
+        match line.find(|work| self.fits(*work, true).is_none()) {
+            Some(Long::Suite { slots, .. }) if slots <= self.free(true).slots => Lack::Memory,
+            _ => Lack::Threads,
+        }
     }
 
     /// `work` as this run can ever fund it, or why it cannot.
@@ -398,7 +406,10 @@ impl Table {
         });
         if self.keeper().is_some() || !first || !fits(now, bytes) {
             self.waiting.insert(place, (member.to_owned(), next, bytes));
-            return Ok(Answer::Wait);
+            return Ok(Answer::Wait(match now.slots {
+                0 => Lack::Threads,
+                _ => Lack::Memory,
+            }));
         }
         let job = job.map(|each| self.allowance.charge(each));
         let job = job.filter(|bytes| fits(now, *bytes));

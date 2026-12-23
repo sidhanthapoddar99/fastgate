@@ -22,8 +22,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-pub use table::Busy;
 use table::{Answer, Ask, Long, Room, Table};
+pub use table::{Busy, Lack};
 pub(crate) use table::{Next, Takes};
 
 const FOLDER: &str = ".rust-build-turn";
@@ -320,7 +320,7 @@ impl Turns {
         };
         Ok(match self.ask(member, ask)? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
-            Answer::Wait => None,
+            Answer::Wait(_) => None,
         })
     }
 
@@ -330,9 +330,9 @@ impl Turns {
     }
 
     /// Takes the slots and the memory of a suite. They are held until the coordinator settles
-    /// `member`. `false` while they are not free: the suite then stands in line under its name until
-    /// it asks again or leaves with [`Turns::no_suite`].
-    pub fn suite(&self, member: &str, suite: Suite) -> Result<bool, String> {
+    /// `member`. While they are not free the inner error says what lacks, and the suite stands in line
+    /// under its name until it asks again or leaves with [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<Result<(), Lack>, String> {
         let work = Long::Suite {
             slots: suite.slots,
             processes: suite.processes,
@@ -343,7 +343,10 @@ impl Turns {
             work,
             passes: suite.passes,
         };
-        Ok(self.ask(member, ask)? != Answer::Wait)
+        Ok(match self.ask(member, ask)? {
+            Answer::Granted(_) => Ok(()),
+            Answer::Wait(lack) => Err(lack),
+        })
     }
 
     /// The suite `member` waits no more, so it keeps no room.
@@ -357,7 +360,9 @@ impl Turns {
     pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
         match self.ask("", Ask::Width { slots })? {
             Answer::Granted(room) => Ok(room.slots),
-            Answer::Wait => Err("the run's table did not say how many threads are in use".into()),
+            Answer::Wait(_) => {
+                Err("the run's table did not say how many threads are in use".into())
+            }
         }
     }
 

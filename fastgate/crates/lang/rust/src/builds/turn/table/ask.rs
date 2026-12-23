@@ -125,5 +125,14 @@ pub(crate) enum Answer {
     /// The asker holds this now. Empty for what only gives back.
     Granted(Room),
     /// Not now.
-    Wait,
+    Wait(Lack),
+}
+
+/// What work that waits needs first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    /// Threads, or its turn.
+    Threads,
+    /// Memory alone: the threads for it are free.
+    Memory,
 }

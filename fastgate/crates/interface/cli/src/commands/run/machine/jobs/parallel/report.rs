@@ -721,6 +721,7 @@ mod tests {
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            waits: BTreeMap::new(),
             suites: Default::default(),
             places: BTreeMap::new(),
             interrupted: false,
