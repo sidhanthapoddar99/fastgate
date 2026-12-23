@@ -7,9 +7,10 @@
 //! connection for each of them out ([`OWN_CONNECTIONS`]), and every connection beyond them could
 //! take one that a case was promised. The room a case reserves counts one connection
 //! for the broker, so a connection that works for one case leaves its place once that room is
-//! reserved, and holds a place again before the room is returned ([`crate::capacity::take`] and
-//! [`crate::capacity::give_back`]). As many copies are then made and dropped at once as cases run,
-//! and a place is held only while a case asks for its room or returns it.
+//! reserved, the first drop of its copy opens on that room, and a place is held again before the
+//! room is returned ([`crate::capacity::take`] and [`crate::capacity::give_back`]). As many copies
+//! are then made and dropped at once as cases run, and a place is held only while a case asks for
+//! its room or returns it.
 
 use crate::lock::{self, Held, Mode};
 use std::cell::Cell;
@@ -50,6 +51,12 @@ pub(crate) fn within<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(DEADLINE.replace(until));
     work()
+}
+
+/// The deadline of the work on this thread, or a minute from now for work that has none.
+pub(crate) fn deadline() -> Instant {
+    let own = DEADLINE.get();
+    own.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(60))
 }
 
 /// A place for `traffic` on the server at `port`. When every place is taken, waits until one is

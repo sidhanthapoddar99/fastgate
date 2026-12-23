@@ -194,7 +194,7 @@ pub(crate) fn ensure_in(
     drop((mgmt, turn_held));
     crate::capacity::when_free(file.within.as_ref(), || {
         let mut mgmt = file.management(shard).map_err(|e| reach(&e))?;
-        crate::capacity::take(file, &mut mgmt, true)
+        crate::capacity::take(file, &mut mgmt, None)
     })?;
     let built = turn(port, name, until).and_then(|_turn| {
         let mut mgmt = locked_build(server, shard, name, until)?;
@@ -207,7 +207,7 @@ pub(crate) fn ensure_in(
     let returned = file
         .management(shard)
         .map_err(|e| reach(&e))
-        .and_then(|mgmt| crate::capacity::before_return(file, mgmt))
+        .and_then(|mgmt| crate::capacity::before_return(file, mgmt, None))
         .and_then(|mgmt| crate::capacity::give_back(file, mgmt));
     built.and_then(|ready| returned.map(|()| ready))
 }

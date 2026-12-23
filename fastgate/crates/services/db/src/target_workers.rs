@@ -60,7 +60,6 @@ impl Target {
                 },
                 until,
                 stranded: Default::default(),
-                unended: Default::default(),
             },
             (0..count).map(|i| format!("worker-{i}")).collect(),
             |file| bindings(file, worker_env),

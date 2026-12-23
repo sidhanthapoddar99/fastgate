@@ -148,20 +148,26 @@ impl RunFile {
         crate::server::target(self.ports[shard], &self.password, database)
     }
 
-    /// A connection to the management database of `shard`, as the broker.
     /// A connection to the management database of `shard`, as the broker. A target's wait for
     /// the broker's place ends at the target's deadline.
     pub fn management(&self, shard: usize) -> Result<crate::wire::Conn, crate::wire::PgError> {
-        let mut target = self.target(shard, crate::ident::MANAGEMENT_DB);
-        target.until = self.within.as_ref().map(|within| within.until);
-        crate::wire::Conn::connect(&target)
+        crate::wire::Conn::connect(&self.management_target(shard))
     }
 
-    /// The count of the session's connections whose end nobody saw. A session that reserved for its
-    /// whole run gives no room back, so nobody asks for its count.
-    pub(crate) fn unended(&self) -> crate::wire::Unended {
-        let within = self.within.as_ref();
-        within.map_or_else(Default::default, |within| within.unended.clone())
+    /// [`Self::management`] on the one connection that the room of the copy `room` keeps for the
+    /// broker, so it waits for no place.
+    pub(crate) fn management_in_room(
+        &self,
+        shard: usize,
+        room: &str,
+    ) -> Result<crate::wire::Conn, crate::wire::PgError> {
+        crate::wire::Conn::connect_in_room(&self.management_target(shard), room)
+    }
+
+    fn management_target(&self, shard: usize) -> crate::wire::Target {
+        let mut target = self.target(shard, crate::ident::MANAGEMENT_DB);
+        target.until = self.within.as_ref().map(|within| within.until);
+        target
     }
 
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {

@@ -17,8 +17,8 @@ mod starter;
 mod tests;
 
 pub use broker::{
-    admission_waiters, fill_pool, free_management_places, hold_admissions, hold_schema_place,
-    management_waiters, schema_waiters, server_of, server_of_run, width_of,
+    admission_waiters, drop_copies_of, fill_pool, free_management_places, hold_admissions,
+    management_waiters, run_file_of, server_of, server_of_run, width_of,
 };
 pub use starter::{Starter, WAIT_LIMIT, wait_until};
 

@@ -16,7 +16,7 @@ pub mod scram;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use end::{Unended, all_ended};
+pub(crate) use end::sign_ins_ended;
 pub use error::PgError;
 pub use quote::{ident, literal};
 
@@ -88,8 +88,6 @@ pub struct Conn {
     place: Option<crate::lock::Held>,
     /// Where such a place is taken; `None` for a connection that never needs one.
     place_at: Option<PlaceAt>,
-    /// Set while a case's room pays for it: where it counts when its end is not seen.
-    room: Option<Unended>,
     /// Where its end stands.
     end: end::End,
 }
@@ -101,58 +99,79 @@ type PlaceAt = (
     Option<std::time::Instant>,
 );
 
+fn place_at(target: &Target) -> PlaceAt {
+    use crate::server::admin::Traffic;
+    let traffic = if target.database == crate::ident::MANAGEMENT_DB {
+        Traffic::Management
+    } else {
+        Traffic::Schema
+    };
+    (target.port, traffic, target.until)
+}
+
+fn taken((port, traffic, until): PlaceAt) -> Result<crate::lock::Held, PgError> {
+    crate::server::admin::take(port, traffic, until).map_err(PgError::of_wait)
+}
+
 impl Conn {
     /// Signs in to `target`. The broker's own sign-ins take one of its places first.
     pub fn connect(target: &Target) -> Result<Self, PgError> {
-        use crate::server::admin::Traffic;
-        let place_at = (target.user == crate::server::USER).then(|| {
-            let traffic = if target.database == crate::ident::MANAGEMENT_DB {
-                Traffic::Management
-            } else {
-                Traffic::Schema
-            };
-            (target.port, traffic, target.until)
-        });
-        Self::open(target, place_at)
+        let place_at = (target.user == crate::server::USER).then(|| place_at(target));
+        let place = place_at.map(taken).transpose()?;
+        Self::open(target, (place, place_at), "fastgate")
     }
 
     /// Signs in to `target` as a project's own tool does, such as a migration in a template build
     /// with the superuser's URL: with none of the broker's places.
     #[cfg(feature = "test-fixtures")]
     pub fn connect_as_project(target: &Target) -> Result<Self, PgError> {
-        Self::open(target, None)
+        Self::open(target, (None, None), "fastgate")
     }
 
-    /// Signs in to `target` as the broker on a connection of a case's own room, which takes none
-    /// of the broker's places. Only for a case whose room is reserved and not in use yet.
-    pub(crate) fn connect_in_room(target: &Target, room: &Unended) -> Result<Self, PgError> {
-        let mut conn = Self::open(target, None)?;
-        conn.room = Some(room.clone());
-        Ok(conn)
+    /// Signs in to `target` as the broker on a connection that the room of the copy `room` pays
+    /// for, so it takes none of the broker's places. Only while that room has one to spare. It
+    /// carries the copy's name from its first message, by which the server tells whether it is
+    /// still there once the room goes back ([`crate::room`]).
+    pub(crate) fn connect_in_room(target: &Target, room: &str) -> Result<Self, PgError> {
+        Self::open(target, (None, Some(place_at(target))), room)
     }
 
-    /// Lets the broker's place go, because the room of a case pays for this connection from now
-    /// on: the room is reserved, and the case does not use all of it.
-    pub(crate) fn leave_place(&mut self, room: &Unended) {
-        self.room = Some(room.clone());
+    /// Gives this connection the name of the copy `room`, whose room pays for it from
+    /// [`Self::leave_place`] on.
+    pub(crate) fn name_after(&mut self, room: &str) -> Result<(), PgError> {
+        self.execute(&format!("SET application_name = {}", literal(room)))
+    }
+
+    /// Lets the broker's place go, because the room that this connection is named after is
+    /// reserved, and the case does not use all of it.
+    pub(crate) fn leave_place(&mut self) {
         self.place = None;
+    }
+
+    /// Whether a place of the broker's pays for it, not the room of a case.
+    pub(crate) fn holds_place(&self) -> bool {
+        self.place.is_some()
     }
 
     /// Holds one of the broker's places again, waiting for one if it must, before the room that
     /// paid for this connection goes to another case.
     pub(crate) fn take_place(&mut self) -> Result<(), PgError> {
-        if let (None, Some((port, traffic, until))) = (&self.place, self.place_at) {
-            let taken = crate::server::admin::take(port, traffic, until);
-            self.place = Some(taken.map_err(PgError::of_wait)?);
+        if let (None, Some(at)) = (&self.place, self.place_at) {
+            self.place = Some(taken(at)?);
         }
         Ok(())
     }
 
-    fn open(target: &Target, place_at: Option<PlaceAt>) -> Result<Self, PgError> {
-        let place = place_at
-            .map(|(port, traffic, until)| crate::server::admin::take(port, traffic, until))
-            .transpose()
-            .map_err(PgError::of_wait)?;
+    /// The server's port on this machine, for a connection of the broker's.
+    pub(crate) fn port(&self) -> Option<u16> {
+        self.place_at.map(|(port, ..)| port)
+    }
+
+    fn open(
+        target: &Target,
+        (place, place_at): (Option<crate::lock::Held>, Option<PlaceAt>),
+        name: &str,
+    ) -> Result<Self, PgError> {
         let (host, port) = (target.host.as_str(), target.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
@@ -165,19 +184,21 @@ impl Conn {
             stream: Box::new(stream),
             place,
             place_at,
-            room: None,
             end: end::End::Open,
         };
-        conn.start(target)?;
+        if let Err(e) = conn.start(target, name) {
+            conn.never_named(name);
+            return Err(e);
+        }
         Ok(conn)
     }
 
-    fn start(&mut self, target: &Target) -> Result<(), PgError> {
+    fn start(&mut self, target: &Target, name: &str) -> Result<(), PgError> {
         let mut body = 196_608i32.to_be_bytes().to_vec(); // protocol 3.0
         for (k, v) in [
             ("user", target.user.as_str()),
             ("database", target.database.as_str()),
-            ("application_name", "fastgate"),
+            ("application_name", name),
             ("client_encoding", "UTF8"),
         ] {
             body.extend_from_slice(k.as_bytes());

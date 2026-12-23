@@ -3,7 +3,7 @@
 use super::*;
 use fastgate_db::Target;
 use fastgate_db::test_fixture::{
-    free_management_places, joined, server_of, server_of_run, width_of,
+    free_management_places, joined, run_file_of, server_of, server_of_run, width_of,
 };
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Instant;
@@ -158,4 +158,42 @@ pub(super) fn a_run_beside_one_of_the_whole_server_is_refused_at_once(root: &Pat
     assert!(refused.is_err(), "both runs got the whole server");
     assert!(took < Duration::from_secs(30), "it stood for {took:?}");
     assert!(session.close().failures.is_empty());
+}
+
+/// The process that returns a run's rooms is killed while the server works on two of the returns.
+/// Its last statements still take effect, and its connections end when the server sees that it is
+/// gone. The run's own close returns the rest, and a second run then gets every connection of the
+/// server, one of the cases' or the broker's, and is refused none.
+pub(super) fn a_run_killed_as_its_rooms_go_back_takes_none_of_the_next_ones(root: &Path) {
+    let db = small(root);
+    let leases = [(); 2].map(|()| common::admit(&db_dir(), root));
+    let first = &open(&db, &leases[0]);
+    let server = server_of(first);
+    let copies: Vec<_> = (0..6).map(|_| copy(first)).collect();
+    let mut halted = broker::Halted::new((server.0, &server.1), broker::RETURNS);
+    let mut returning = std::process::Command::new(me());
+    returning
+        .args(helper_args(HELPER))
+        .env("FG_HELPER", "drops")
+        .env("FG_RUN_FILE", run_file_of(first));
+    let mut returning = Starter::spawn(&mut returning, &home().marks());
+    returning.wait_for_state("two rooms to go back", || {
+        (halted.waiting("UPDATE fastgate_runs") == 2).then_some(())
+    });
+    returning.child.kill().expect("killed");
+    returning.child.wait().expect("reaped");
+    halted.go_on();
+    std::thread::scope(|scope| {
+        let closing = scope.spawn(|| first.close());
+        let second = open(&db, &leases[1]);
+        let next: Vec<_> = copies.iter().map(|_| copy(&second)).collect();
+        let urls: Vec<String> = next.iter().map(|(_, url)| url.clone()).collect();
+        use_everything(&server, &urls);
+        let faults = closing.join().unwrap();
+        assert!(faults.is_empty(), "{faults:?}");
+        for (name, _) in &next {
+            second.drop(name).expect("dropped");
+        }
+        assert!(second.close().is_empty());
+    });
 }

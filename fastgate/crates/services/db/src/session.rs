@@ -505,8 +505,6 @@ pub(crate) fn finish_available(
         return Closed::failed(*e);
     }
     let (cleaned, mut failures) = crate::lifecycle::cleanup_all(rf, available, borrowers);
-    // The run's record paid for the connections of its cases, so it goes only after them.
-    crate::wire::all_ended();
     for &shard in available {
         match unleased(rf, shard) {
             Ok(names) => failures.extend(names.into_iter().map(|n| {

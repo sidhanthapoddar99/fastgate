@@ -14,6 +14,29 @@ pub fn server_of_run(file: &crate::RunFile) -> (u16, PathBuf) {
     (file.ports[0], file.server_dir())
 }
 
+/// The run file of `target`'s session.
+pub fn run_file_of(target: &Target) -> PathBuf {
+    target.run_file().cases_dir.with_extension("json")
+}
+
+/// Drops every copy of the run at `run_file` at once, as the process that opened its session does.
+pub fn drop_copies_of(run_file: &Path) {
+    let mut file = crate::RunFile::read(run_file).expect("the run file");
+    file.within = Some(crate::target::Within {
+        env: Default::default(),
+        until: std::time::Instant::now() + std::time::Duration::from_secs(120),
+        stranded: Default::default(),
+    });
+    let leases = crate::lease::list(&file.cases_dir).expect("the leases");
+    std::thread::scope(|scope| {
+        for path in &leases {
+            let lease = crate::lease::Lease::read(path).expect("a lease");
+            let file = &file;
+            scope.spawn(move || crate::lifecycle::cleanup(file, &lease).result);
+        }
+    });
+}
+
 /// The admissions lock of the server in `dir`, held as a case holds it while it reserves its room.
 pub fn hold_admissions(dir: &Path) -> Held {
     crate::capacity::lock_admissions(dir).expect("the admissions lock")
@@ -25,7 +48,6 @@ pub fn admission_waiters(dir: &Path) -> usize {
 }
 
 const MANAGEMENT: std::ops::Range<u32> = 0..2;
-const SCHEMA: std::ops::Range<u32> = 2..3;
 
 fn places(port: u16, of: std::ops::Range<u32>) -> impl Iterator<Item = PathBuf> {
     let directory = crate::lock::admission_dir().expect("the admission folder");
@@ -53,16 +75,6 @@ pub fn management_waiters(port: u16) -> usize {
 /// Every management place of the server at `port` that is free now, held as busy cases hold them.
 pub fn free_management_places(port: u16) -> Vec<Held> {
     free(port, MANAGEMENT)
-}
-
-/// How many waiters are blocked on the place for work inside a copy at `port` now.
-pub fn schema_waiters(port: u16) -> usize {
-    waiters(port, SCHEMA)
-}
-
-/// The place for work inside a copy at `port`, which must be free, held as a busy case holds it.
-pub fn hold_schema_place(port: u16) -> Held {
-    free(port, SCHEMA).pop().expect("the place is free")
 }
 
 /// Starts the worker that fills the pool of the run of `file`, as its session does. The answer ends

@@ -209,9 +209,13 @@ pub(crate) fn per_case(rf: &RunFile) -> bool {
 }
 
 /// Reserves one case's connections and the broker's own beside them, for a session whose cases each
-/// reserve theirs. Any other session holds the room of its cases already. Where that room is this
-/// connection's too, it pays for it from here on, and the connection leaves the broker's place.
-pub(crate) fn take(rf: &RunFile, conn: &mut Conn, has_room: bool) -> fastgate_diag::Result<()> {
+/// reserve theirs. Any other session holds the room of its cases already. The room of the copy
+/// `room` pays for this connection too from here on, which so leaves the broker's place.
+pub(crate) fn take(rf: &RunFile, conn: &mut Conn, room: Option<&str>) -> fastgate_diag::Result<()> {
+    if let Some(name) = room {
+        conn.name_after(name)
+            .map_err(|e| sql_error("name a connection after its copy", &e))?;
+    }
     if per_case(rf) {
         let case = rf.connection_limit + 1;
         let _held = lock_admissions(&rf.server_dir())?;
@@ -219,24 +223,37 @@ pub(crate) fn take(rf: &RunFile, conn: &mut Conn, has_room: bool) -> fastgate_di
         crate::records::add_connections(conn, &rf.run, i64::from(case))
             .map_err(|e| sql_error("reserve the case's connections", &e))?;
     }
-    if has_room {
-        conn.leave_place(&rf.unended());
+    if room.is_some() {
+        conn.leave_place();
     }
     Ok(())
 }
 
-/// Ends a connection that a case's room pays for, before all of the room goes to someone else.
+/// Ends a connection of the broker's before all of a case's room goes to someone else, if that
+/// room is what pays for it.
 pub(crate) fn leave_room(conn: Conn) -> fastgate_diag::Result<()> {
-    conn.leave_room()
-        .map_err(|e| sql_error("end a connection of the case's room", &e))
+    match conn.holds_place() {
+        true => Ok(()),
+        false => conn.end(),
+    }
+    .map_err(|e| sql_error("end a connection of the case's room", &e))
 }
 
-/// Readies `conn`, which dropped a case's copy, for the end of the case's room, before the lease
-/// goes: what fails here can be asked again. Where the case reserved the room itself, the next one
-/// can use it at once, so the connection holds one of the broker's places from here on, and comes
-/// back to [`give_back`] the room. A session that reserved for its whole run hands the room on with
-/// the lease, so the connection leaves it here.
-pub(crate) fn before_return(rf: &RunFile, mut conn: Conn) -> fastgate_diag::Result<Option<Conn>> {
+/// Readies `conn`, which dropped the copy `room`, for the end of the case's room, before the lease
+/// goes: what fails here can be asked again. No other connection of the broker's may be left in the
+/// room. Where the case reserved the room itself, the next one can use it at once, so the
+/// connection holds one of the broker's places from here on, and comes back to [`give_back`] the
+/// room. A session that reserved for its whole run hands the room on with the lease, so the
+/// connection leaves it here.
+pub(crate) fn before_return(
+    rf: &RunFile,
+    mut conn: Conn,
+    room: Option<&str>,
+) -> fastgate_diag::Result<Option<Conn>> {
+    if let Some(name) = room {
+        crate::room::copy_left(&mut conn, name)
+            .map_err(|e| sql_error("return the case's connections", &e))?;
+    }
     if !per_case(rf) {
         return leave_room(conn).map(|()| None);
     }
@@ -253,8 +270,7 @@ pub(crate) fn give_back(rf: &RunFile, conn: Option<Conn>) -> fastgate_diag::Resu
     let Some(mut conn) = conn else {
         return Ok(());
     };
-    let open = rf.within.as_ref().map_or(0, |within| within.unended.take());
-    let room = i64::from(rf.connection_limit) + 1 - i64::from(open);
+    let room = i64::from(rf.connection_limit) + 1;
     let returned = crate::records::add_connections(&mut conn, &rf.run, -room);
     conn.end_later();
     returned.map_err(|e| {

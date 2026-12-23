@@ -97,15 +97,14 @@ fn lifecycle_live() {
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     broker::a_close_past_the_deadline_waits_for_a_busy_place(root);
     broker::cases_that_hold_their_room_copy_at_once(root);
-    broker::a_copy_that_uses_all_its_room_is_dropped_on_a_brokers_place(root);
+    broker::a_copy_that_uses_all_its_room_leaves_one_connection_for_its_drop(root);
     broker::a_room_is_returned_on_a_brokers_place(root);
     broker::a_standby_copy_that_fails_is_dropped_on_a_brokers_place(root);
-    broker::a_copy_takes_no_connection_once_its_drop_uses_its_room(root);
-    broker::a_client_still_signing_in_uses_its_copys_room(root);
     full::every_case_of_a_full_server_opens_its_last_connection(root);
     full::a_hold_on_the_server_takes_no_connection_of_a_case(root);
     full::a_run_of_the_whole_server_leaves_room_for_both_its_holds(root);
     full::a_run_beside_one_of_the_whole_server_is_refused_at_once(root);
+    full::a_run_killed_as_its_rooms_go_back_takes_none_of_the_next_ones(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);
@@ -281,6 +280,9 @@ fn helper() {
         }
         Ok("case") => case(),
         Ok("collect") => cleanup::collect(),
+        Ok("drops") => fastgate_db::test_fixture::drop_copies_of(&PathBuf::from(
+            std::env::var_os("FG_RUN_FILE").expect("run file"),
+        )),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
             let ended =

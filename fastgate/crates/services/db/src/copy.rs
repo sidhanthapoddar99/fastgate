@@ -7,7 +7,7 @@
 
 use crate::ident;
 use crate::timing::{CopyTimings, DropTimings, elapsed};
-use crate::wire::{Conn, Target, Unended, ident as q, literal};
+use crate::wire::{Conn, Target, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
@@ -100,7 +100,7 @@ pub(crate) struct Options {
     pub standby: bool,
     pub defer_rename: bool,
     /// The case of this copy holds its room, which pays for the connections that make the copy.
-    pub in_room: Option<Unended>,
+    pub in_room: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -141,7 +141,7 @@ pub(crate) fn create_with_options(
         crate::roles::grant_copy(mgmt, planned, &options, &ownership::marker(planned))
     })
     .map_err(|e| failed(name, "give it its own role", &e))?;
-    if options.in_room.is_some() {
+    if options.in_room {
         // It leaves the room before the case starts, and nothing asks it any more, so it ends while
         // the schemas get their names.
         mgmt.part();
@@ -150,9 +150,9 @@ pub(crate) fn create_with_options(
         elapsed(&mut timings.prepare_schemas_us, || {
             let inside = copy_target(name);
             // The second connection of the room, whose smallest size is two.
-            let mut conn = match &options.in_room {
-                Some(room) => Conn::connect_in_room(&inside, room),
-                None => Conn::connect(&inside),
+            let mut conn = match options.in_room {
+                true => Conn::connect_in_room(&inside, name),
+                false => Conn::connect(&inside),
             }?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
             if options.createdb {
@@ -164,7 +164,7 @@ pub(crate) fn create_with_options(
             }
             // The copy's limit counts this connection too, so a case that opens all of its own at
             // once would be refused while this one still ends.
-            conn.end()
+            conn.end_before_the_case()
         })
         .map_err(|e| failed(name, "rename its schemas", &e))?;
     }
@@ -189,17 +189,8 @@ pub fn all_taken() -> Box<Diagnostic> {
 
 /// Drop the objects with the server's proof for this copy, which no borrower used.
 pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
-    drop_unused(mgmt, copy, None)
-}
-
-/// [`drop_copy`] for a copy whose case may still hold its `room`.
-pub(crate) fn drop_unused(
-    mgmt: &mut Conn,
-    copy: &Copy,
-    room: Option<&(u32, Unended)>,
-) -> fastgate_diag::Result<()> {
     let mut timings = DropTimings::default();
-    drop_timed(mgmt, copy, room, (None, &|| false), &mut timings)
+    drop_timed(mgmt, copy, (None, &|| false), &mut timings)
 }
 
 /// Only a confirmed database gets a hook with its credentials.
@@ -211,13 +202,10 @@ pub(crate) fn published(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<b
 
 /// `inside` reaches the copy's own database as the broker, for a copy a borrower used, which may
 /// have left prepared transactions there. `disposable` answers whether the copy's server was made
-/// for its run alone; it is asked only when the copy's role owns another database. `room` is how
-/// many connections the copy's case may hold, while the case still holds the room for them and for
-/// one of the broker's.
+/// for its run alone; it is asked only when the copy's role owns another database.
 pub(crate) fn drop_timed(
     mgmt: &mut Conn,
     copy: &Copy,
-    room: Option<&(u32, Unended)>,
     on: (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> fastgate_diag::Result<()> {
@@ -229,7 +217,7 @@ pub(crate) fn drop_timed(
         )
         .boxed());
     }
-    drop_owned(mgmt, copy, room, on, timings).map_err(|e| {
+    drop_owned(mgmt, copy, on, timings).map_err(|e| {
         Diagnostic::error(
             &code::DROP_FAILED,
             format!("could not drop the copy {name} and its role: {e}"),
@@ -303,17 +291,12 @@ fn proved(
 fn drop_owned(
     mgmt: &mut Conn,
     copy: &Copy,
-    room: Option<&(u32, Unended)>,
     (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = proved(mgmt, copy, disposable)?;
     let keep_role = proof.role_owns_other_databases;
     if proof.published {
-        match room {
-            Some((limit, room)) if ownership::close(mgmt, copy, *limit)? => mgmt.leave_place(room),
-            _ => mgmt.take_place()?,
-        }
         if let Some(inside) = inside {
             roll_back_prepared(mgmt, copy, inside)?;
         }

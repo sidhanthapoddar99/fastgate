@@ -1,29 +1,30 @@
 //! How a connection ends. The server counts one until its process has let go of it, which is a few
 //! milliseconds after the client's goodbye, or tens of them on a busy machine. What pays for the
-//! connection, a place of the broker or the room of a case, is given on only then: the end of its
-//! stream shows that the server let go.
+//! connection, a place of the broker or the room of a case, is given on only then.
 //!
-//! An end waits for that, but not for long. What waits longer goes on on a thread of its own, which
-//! holds the place until the server lets go. One of a case's room takes a place before the room is
-//! given on ([`Conn::leave_room`]). One that gets none is counted as [`Unended`], and the room then
-//! goes back without it.
+//! For a place, the end of the stream shows that. An end waits for it, but not for long: what
+//! waits longer goes on on a thread of its own, which holds the place until the server lets go. A
+//! room is given on only after the server itself was asked who is left in it ([`crate::room`]), so
+//! a connection of a room may end unseen.
 
 use super::frame::message;
 use super::{Conn, PgError, Stream};
 use crate::lock::Held;
 use fastgate_base::sync::lock;
 use std::io;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long one end waits for the server.
 const LIMIT: Duration = Duration::from_secs(1);
-/// The same where nothing else could pay for the connection, so its end must be seen.
+/// The same where the connection's end must be seen.
 const LONG: Duration = Duration::from_secs(10);
 /// How long a place waits for the end of its connection. A server that lets none go in that time
-/// hangs or is gone without a word, and its places must not stay taken for as long as a run goes on.
+/// hangs or is gone without a word, and its places must not stay taken for as long as a run goes
+/// on. One that hangs for longer can so exceed its connections by one, which is accepted.
 const GIVE_UP: Duration = Duration::from_secs(60);
+/// How often a wait for a case's whole time asks whether the run stops.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// Where the end of a connection stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,28 +38,26 @@ pub(super) enum End {
     Late,
 }
 
-/// How many connections of a session's rooms may still be open and hold no place. As many stay
-/// charged when a room goes back, until the session's own end. Every clone shares the count.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Unended(Arc<AtomicU32>);
+/// The sign-ins in a copy's room that failed and that the server had not let go of, each with the
+/// copy's name. The server shows no name for a connection that never signed in, so only its stream
+/// tells of its end. The end of this process ends every one of them.
+static SIGN_INS: Mutex<Vec<(String, Box<dyn Stream>)>> = Mutex::new(Vec::new());
 
-impl PartialEq for Unended {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
+/// Whether every failed sign-in in the room of the copy `room` has ended, waited for until `until`.
+pub(crate) fn sign_ins_ended(room: &str, until: Instant) -> bool {
+    let mut left: Vec<_> = lock(&SIGN_INS)
+        .extract_if(.., |(name, _)| name == room)
+        .collect();
+    left.retain_mut(|(_, stream)| {
+        !gone(
+            &mut **stream,
+            until.saturating_duration_since(Instant::now()),
+        )
+    });
+    let ended = left.is_empty();
+    lock(&SIGN_INS).extend(left);
+    ended
 }
-
-impl Eq for Unended {}
-
-impl Unended {
-    /// Those not charged yet, for the room that goes back now.
-    pub(crate) fn take(&self) -> u32 {
-        self.0.swap(0, Ordering::AcqRel)
-    }
-}
-
-/// How many connections of this process end on a thread of their own now.
-static LATER: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 impl Conn {
     /// Says goodbye without waiting for the end, for a connection whose work is done while that of
@@ -80,19 +79,27 @@ impl Conn {
 
     /// Ends the connection, and fails unless the server let go of it. For a connection that its
     /// copy's own limit counts, so whoever uses the copy next may need it.
-    pub(crate) fn end(mut self) -> Result<(), PgError> {
-        match self.let_go(LONG) {
-            true => Ok(()),
-            false => Err(PgError::Io("the server did not end a connection".into())),
-        }
+    pub(crate) fn end(self) -> Result<(), PgError> {
+        self.end_by(Instant::now() + LONG)
     }
 
-    /// Ends a connection that the room of a case pays for, before the room is given on. One that
-    /// the server has not let go of holds a place of the broker from here on.
-    pub(crate) fn leave_room(mut self) -> Result<(), PgError> {
-        match self.let_go(LIMIT) {
-            true => Ok(()),
-            false => self.take_place(),
+    /// Ends a connection that made a copy, before the case gets it. A server too busy to let go
+    /// is no reason to refuse the case, so this waits for as long as the case itself may take, and
+    /// holds nothing meanwhile but the case's own room.
+    pub(crate) fn end_before_the_case(self) -> Result<(), PgError> {
+        self.end_by(crate::server::admin::deadline())
+    }
+
+    fn end_by(mut self, until: Instant) -> Result<(), PgError> {
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if self.let_go(left.min(LOOK)) {
+                return Ok(());
+            }
+            if left <= LOOK || fastgate_exec::process::owned::stopping() {
+                return Err(PgError::Io("the server did not end a connection".into()));
+            }
+            self.end = End::Leaving;
         }
     }
 
@@ -114,16 +121,27 @@ impl Conn {
         self.end == End::Over
     }
 
+    /// Ends a connection whose sign-in failed. One that the room `room` pays for is kept until its
+    /// end is seen, because the server cannot be asked for it by name.
+    pub(super) fn never_named(mut self, room: &str) {
+        if self.place.is_none() && self.place_at.is_some() && !self.let_go(LIMIT) {
+            self.end = End::Over;
+            lock(&SIGN_INS).push((room.to_owned(), self.take_stream()));
+        }
+    }
+
+    fn take_stream(&mut self) -> Box<dyn Stream> {
+        std::mem::replace(&mut self.stream, Box::new(io::empty()))
+    }
+
     /// Waits for the server on a thread of its own, at most for `limit`, with the place the
     /// connection holds. The places bound how many such threads there are at once.
     fn go_on_later(&mut self, limit: Duration) {
         self.end = End::Over;
-        if let (None, Some(unended)) = (&self.place, &self.room) {
-            unended.0.fetch_add(1, Ordering::AcqRel);
-        }
-        let stream = std::mem::replace(&mut self.stream, Box::new(io::empty()));
-        let ending = Ending(stream, self.place.take());
-        *lock(&LATER.0) += 1;
+        let Some(place) = self.place.take() else {
+            return;
+        };
+        let ending = Ending(self.take_stream(), place);
         let given = Arc::new(Mutex::new(Some(ending)));
         let taken = Arc::clone(&given);
         let end = move || {
@@ -141,24 +159,14 @@ impl Conn {
     }
 }
 
-/// Waits, but not for long, until no connection of this process ends on a thread of its own any
-/// more. What leaves the process or gives up what paid for them asks here first.
-pub(crate) fn all_ended() {
-    let (count, changed) = &LATER;
-    let waits = changed.wait_timeout_while(lock(count), LONG, |left| *left > 0);
-    drop(waits.unwrap_or_else(PoisonError::into_inner));
-}
-
 /// A connection that said goodbye, and the place it holds.
-struct Ending(Box<dyn Stream>, Option<Held>);
+struct Ending(Box<dyn Stream>, Held);
 
 impl Ending {
     fn wait(self, limit: Duration) {
         let Self(mut stream, place) = self;
         gone(&mut *stream, limit);
         drop((stream, place));
-        *lock(&LATER.0) -= 1;
-        LATER.1.notify_all();
     }
 }
 
@@ -212,7 +220,6 @@ mod tests {
             stream: Box::new(client),
             place: Some(acquire(path, Mode::Exclusive).expect("the place")),
             place_at: None,
-            room: None,
             end: End::Open,
         };
         (conn, listener.accept().expect("accepts").0)
@@ -261,7 +268,7 @@ mod tests {
         let (mut conn, mut server) = placed(&path);
         assert!(!conn.let_go(LOOK));
         let began = Instant::now();
-        assert!(conn.end().is_err());
+        drop(conn);
         assert!(began.elapsed() < LIMIT, "waited once");
         assert!(!free(&path));
         io::Write::write_all(&mut server, b"late").expect("sent");

@@ -73,8 +73,10 @@ pub(crate) fn add_connections(conn: &mut Conn, run: &str, connections: i64) -> R
     ))
 }
 
-/// Forget a run whose copies are all gone.
+/// Forget a run whose copies are all gone. It fails while the server still holds a connection that
+/// the run's rooms pay for, because the record is what keeps its room.
 pub fn forget_run(conn: &mut Conn, run: &str) -> Result<(), PgError> {
+    crate::room::run_left(conn, run)?;
     conn.execute(&format!(
         "DELETE FROM fastgate_runs WHERE run = {}",
         literal(run)

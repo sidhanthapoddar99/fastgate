@@ -51,7 +51,7 @@ fn draw_copy(
             createdb: isolated.is_some(),
             standby: false,
             defer_rename,
-            in_room: lease.has_room().then(|| rf.unended()),
+            in_room: lease.has_room(),
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
             return Ok(lease);
@@ -79,8 +79,7 @@ pub(super) fn create_reserved(
         options,
         timings,
     ) {
-        // The case may use every connection of its room from here on.
-        Ok(Created::Made) => match capacity::leave_room(mgmt) {
+        Ok(Created::Made) => match hand_over(rf, lease, mgmt) {
             Ok(()) => Ok(true),
             Err(e) => {
                 discard(rf, lease, None, planned);
@@ -88,7 +87,7 @@ pub(super) fn create_reserved(
             }
         },
         Ok(Created::Taken) => {
-            let conn = capacity::before_return(rf, mgmt)?;
+            let conn = capacity::before_return(rf, mgmt, lease.room())?;
             retire_lease(rf, &lease.name)?;
             capacity::give_back(rf, conn).map(|()| false)
         }
@@ -99,14 +98,23 @@ pub(super) fn create_reserved(
     }
 }
 
+/// Ends the connection that made the copy, because the case may use every connection of its room
+/// but one from here on. That one is then free for the drop, which the case's spare records.
+fn hand_over(rf: &RunFile, lease: &Lease, mgmt: Conn) -> fastgate_diag::Result<()> {
+    if mgmt.holds_place() {
+        return Ok(());
+    }
+    mgmt.end_before_the_case()
+        .map_err(|e| crate::server::sql_error("end the connection that made the copy", &e))?;
+    lease.keep_spare(&rf.cases_dir);
+    Ok(())
+}
+
 /// Drops a copy whose creation failed after its room was charged, and gives the room back. The
 /// creation's own connection may be what failed, so a failed step drops its connection and the
 /// next opens a new one.
 fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy) {
     let shard = lease.shard;
-    let room = lease
-        .has_room()
-        .then(|| (rf.connection_limit, rf.unended()));
     let mut held = held;
     let returns = std::cell::Cell::new(None);
     let drop_copy = || {
@@ -114,11 +122,8 @@ fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy
             Some(open) => open,
             None => management(rf, shard)?,
         };
-        if let Err(e) = copy::drop_unused(&mut conn, planned, room.as_ref()) {
-            let _ = capacity::leave_room(conn);
-            return Err(e);
-        }
-        returns.set(capacity::before_return(rf, conn)?);
+        copy::drop_copy(&mut conn, planned)?;
+        returns.set(capacity::before_return(rf, conn, lease.room())?);
         Ok(())
     };
     let give_back = || capacity::give_back(rf, returns.take());
@@ -151,7 +156,7 @@ fn reserve_connections(
     // The connection is let go between two tries, because the server has few for its broker.
     capacity::when_free(rf.within.as_ref(), || {
         let mut mgmt = registered_management(rf, shard, timings)?;
-        capacity::take(rf, &mut mgmt, lease.has_room()).map(|()| mgmt)
+        capacity::take(rf, &mut mgmt, lease.room()).map(|()| mgmt)
     })
     .or_else(|error| {
         retire_lease(rf, &lease.name)?;
@@ -216,7 +221,6 @@ mod tests {
             env: fastgate_base::env::LaunchEnv::default(),
             until: Instant::now(),
             stranded: stranded.clone(),
-            unended: Default::default(),
         });
         let planned = copy::plan_with(&rf.run, 1, |_| Ok("pw".into())).expect("plan");
         let lease = Lease::new(&planned, 0, None, By::Handout, std::process::id());
