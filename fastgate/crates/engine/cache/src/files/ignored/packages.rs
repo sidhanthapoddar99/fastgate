@@ -37,11 +37,8 @@ impl Packages {
             return Ok(None);
         };
         let (text, more) = say(&bytes)?;
-        // The change time is left out: an install of another project can link the same file.
-        let [device, inode, size, _, written @ ..] = stamp.numbers();
-        let revision = [device, inode, size, written[0], written[1]].map(u64::to_le_bytes);
         self.content.insert(path.clone(), sealed(&[&text]));
-        self.revisions.insert(path, sealed(&[&revision.concat()]));
+        self.revisions.insert(path, revision(&stamp));
         Ok(Some(more))
     }
 
@@ -50,6 +47,13 @@ impl Packages {
         let found = self.file(look, path, |bytes| Ok((bytes.to_vec(), ())))?;
         Ok(found.is_some())
     }
+}
+
+/// What says that a file at `stamp` is the one that was read. The change time is left out: an
+/// install of another project can link the same file.
+pub(super) fn revision(stamp: &Stamp) -> [u8; 32] {
+    let numbers = stamp.installed(false).map(u64::to_le_bytes);
+    sealed(&[&numbers.concat()])
 }
 
 /// One entry of a folder.

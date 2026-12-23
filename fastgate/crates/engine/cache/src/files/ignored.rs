@@ -12,6 +12,7 @@ mod observed;
 mod output;
 mod packages;
 mod python;
+mod record;
 mod walk;
 
 use super::scan::look;
@@ -27,6 +28,7 @@ use observed::Entry;
 pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
+pub use record::{Counted, Recheck};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
