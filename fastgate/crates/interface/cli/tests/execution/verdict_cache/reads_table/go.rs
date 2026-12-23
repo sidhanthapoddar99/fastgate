@@ -66,7 +66,7 @@ fn ignore(dir: &Path, line: &str) {
 fn run(sample: &Sample) -> (i32, Value, bool) {
     let mut command = sample.kept_command();
     // No `GOCACHE` is set, so Go uses fastgate's own cache of the project. It starts with the
-    // standard library, but a profile, a compiler or `-a` of the target's own builds that again.
+    // standard library, but a compiler of the target's own builds that again.
     command.env(crate::common::LIGHT_JOBS.0, "1024");
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
@@ -263,6 +263,7 @@ fn a_profile_that_goflags_names_counts_by_content() {
         // Go reads an empty file as a profile with no samples.
         write(dir, "profiles/cpu.pprof", "");
     });
+    go_seed::fill_project_with(&sample, go_seed::Library::Profiled);
     ran(&sample);
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
