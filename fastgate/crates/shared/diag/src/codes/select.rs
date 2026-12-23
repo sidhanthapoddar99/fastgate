@@ -197,6 +197,20 @@ pub const STALE_DATA_NAME: Code = Code {
     next: Some("fastgate config explain cache.data-names"),
 };
 
+pub const TOOL_UNANSWERED: Code = Code {
+    id: "FG4026",
+    exit: ExitClass::CouldNotRun,
+    title: "a tool did not say its version",
+    explain: "A pass names the tool that made it, so fastgate asks the tool before the run, as the \
+runner starts it. This tool gave no answer. The tests run and their result is right, but their pass \
+is not stored, so the next run runs them again. The warning ends with what the tool said, such as a \
+config file that its version manager does not trust yet. It also comes for a `wrap` under which \
+fastgate's own program does not answer, or that leads to another folder, a container, another \
+machine or another user, because the pass counts what the `wrap` sets and what the programs under \
+it can read. It does not change the exit code.",
+    next: Some("fastgate check"),
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -216,4 +230,5 @@ pub const ALL: &[&Code] = &[
     &SAME_TESTS,
     &COMPUTED_PROGRAM,
     &STALE_DATA_NAME,
+    &TOOL_UNANSWERED,
 ];

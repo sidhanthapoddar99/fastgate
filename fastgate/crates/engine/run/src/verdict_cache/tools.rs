@@ -2,14 +2,18 @@
 //! environment and nothing else but the variables that keep rustup and mise from installing what
 //! they are asked about, each at most once per phase across concurrent snapshots: once
 //! while the run looks passes up, and once again after its commands, before it stores any, unless
-//! the answer of the phase before still holds. Each `(query, effective_env)` gets one `OnceLock`
-//! cell so two threads asking the same question wait for a single tool invocation.
+//! the answer of the phase before still holds. Only [`missing`] lets a tool install itself. Each
+//! `(query, effective_env)` gets one `OnceLock` cell so two threads asking the same question wait
+//! for a single tool invocation.
 
 mod databases;
 mod kept;
+mod missing;
 mod shared;
 pub mod toolset;
+mod under;
 
+pub(super) use missing::Told;
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
 pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
@@ -106,6 +110,10 @@ pub(super) struct Answers {
     /// Version-manager `which` answers recorded by the coordinator so workers importing a
     /// before-snapshot re-verify every manager choice fresh before accepting the handoff.
     manager_checks: Mutex<Vec<ManagerCheck>>,
+    /// The questions of a language that a tool did not answer.
+    unanswered: missing::Unanswered,
+    /// What each `wrap` changes for the programs under it.
+    wraps: under::Wraps,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -174,6 +182,8 @@ impl Answers {
             stamps: Mutex::default(),
             unshareable_probe: AtomicBool::new(false),
             manager_checks: Mutex::default(),
+            unanswered: missing::Unanswered::default(),
+            wraps: under::Wraps::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -206,7 +216,9 @@ impl Answers {
         self.run_delay = delay;
     }
 
-    pub(super) fn install_shared(&mut self, metadata: SharedMetadata) {
+    pub(super) fn install_shared(&mut self, mut metadata: SharedMetadata) {
+        self.unanswered.started_before(&mut metadata.started);
+        self.wraps.moved_before(std::mem::take(&mut metadata.moved));
         if !metadata.is_empty() {
             self.shared = Some(metadata);
         }
@@ -236,6 +248,7 @@ impl Answers {
     /// folders that settle its answers, while sound stamps and settled questions can verify cleanly.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         if self.has_shared() {
             self.reset();
             return;
@@ -260,6 +273,7 @@ impl Answers {
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         self.earlier = None;
         self.local
             .get_mut()
@@ -273,6 +287,7 @@ impl Answers {
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         let moment = self
             .moment
             .get_mut()
@@ -326,10 +341,10 @@ impl Answers {
         let Some(recorded) = &self.recorded else {
             return SharedMetadata::default();
         };
-        recorded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        let mut shared = (recorded.lock().unwrap_or_else(PoisonError::into_inner)).clone();
+        shared.started = self.unanswered.started();
+        shared.moved = self.wraps.moved();
+        shared
     }
 
     pub(super) fn ask(
@@ -582,7 +597,8 @@ impl Answers {
                 std::thread::sleep(self.run_delay);
             }
         }
-        let answer = run(query, env, limit);
+        let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
+            .map_err(|failed| self.unanswered.told(failed, env));
         if let Some(question) = question {
             question.keep(&answer);
         }
@@ -598,18 +614,48 @@ pub fn run(
     env: &BTreeMap<String, String>,
     limit: Duration,
 ) -> Result<String, String> {
-    let _tools = fastgate_base::trace::span("cache_tool_probe");
-    let failed = |why: &str| format!("`{} {}` {why}", query.program, query.args.join(" "));
+    run_with(query, env, &fastgate_base::env::ASK_ONLY, limit).map_err(|failed| failed.why)
+}
+
+/// A question without an answer.
+struct Failed {
+    why: String,
+    said: missing::Said,
+}
+
+/// The start of `query` in the environment `env` alone, with its stderr in `stderr`.
+fn command(
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    stderr: Option<&std::fs::File>,
+) -> Command {
+    let stderr = stderr.and_then(|file| file.try_clone().ok());
     let mut command = Command::new(&query.program);
     command
         .args(&query.args)
         .current_dir(&query.cwd)
         .env_clear()
         .envs(env)
-        .envs(fastgate_base::env::ASK_ONLY)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
+    command
+}
+
+/// As [`run`], with the variables `over` in place of those that keep a tool from installing itself.
+fn run_with(
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    over: &[(&str, &str)],
+    limit: Duration,
+) -> Result<String, Failed> {
+    let _tools = fastgate_base::trace::span("cache_tool_probe");
+    let stderr = tempfile::tempfile().ok();
+    let failed = |why: &str| Failed {
+        why: format!("`{} {}` {why}", query.program, query.args.join(" ")),
+        said: stderr.as_ref().map(missing::Said::read).unwrap_or_default(),
+    };
+    let mut command = command(query, env, stderr.as_ref());
+    command.envs(over.iter().copied());
     use fastgate_base::launch::Unanswered;
     let (status, bytes) =
         fastgate_base::launch::bounded(&mut command, MAX_BYTES, limit).map_err(|why| {

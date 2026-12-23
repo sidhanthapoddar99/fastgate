@@ -1,6 +1,7 @@
 //! When a whole Go target reuses its pass, so `go test` does not start at all.
 
 use super::{CONFIG, project};
+use crate::common::manager::Manager;
 use crate::common::{Sample, commit, document, git, target, write};
 use serde_json::Value;
 use std::fs;
@@ -163,4 +164,19 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
     keep(&data);
     let (found, doc) = reused(&sample, dir, 1);
     assert!(!found, "{doc}");
+}
+
+/// The questions to Go answer the same, and only the settings of the `wrap` say another value.
+#[test]
+fn another_value_that_the_wrap_sets_runs_the_target_again() {
+    let manager = Manager::new("FLAVOUR=one");
+    let wrap = format!("runner = 'go'\n{}\n", manager.wrap());
+    let sample = reusing(&CONFIG.replace("runner = 'go'\n", &wrap));
+    let dir = sample.dir.path();
+    assert!(!reused(&sample, dir, 0).0);
+    let (second, doc) = reused(&sample, dir, 0);
+    assert!(second, "{doc}");
+    manager.sets("FLAVOUR=two");
+    let (third, doc) = reused(&sample, dir, 0);
+    assert!(!third, "{doc}");
 }

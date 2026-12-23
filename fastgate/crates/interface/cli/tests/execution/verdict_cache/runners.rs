@@ -1,6 +1,8 @@
 //! Every runner reuses a pass, with the steps and the wrapper around its target in the key.
 
 use super::*;
+use crate::common::interrupt::interrupt_when;
+use crate::common::manager::Manager;
 use crate::common::{assert_json_exit, target};
 
 /// A project whose commands each add a line to a file of their own name in `.git`, which no
@@ -285,4 +287,200 @@ fn a_no_cache_comparison_leaves_no_pass_for_the_next_run() {
     let reused = project.run(0);
     assert_reused(&reused, &["t"]);
     assert!(reused["admission"].is_null(), "{reused}");
+}
+
+/// The command, a command for each file, and a step before a target: each starts under a `wrap`
+/// whose settings no key can see.
+#[test]
+fn another_value_that_a_wrap_sets_misses() {
+    let manager = Manager::new("FLAVOUR=one");
+    let wrap = manager.wrap();
+    let step = STEP.replace("inputs", &format!("{wrap}\ninputs"));
+    let configs = [
+        (format!("{COMMAND}{wrap}\n"), "t"),
+        (format!("{PER_FILE}{wrap}\n"), "t"),
+        (format!("{COMMAND}{step}"), "s"),
+    ];
+    for (config, ran) in configs {
+        manager.sets("FLAVOUR=one");
+        let project = Project::new(&config);
+        project.0.git(&["add", "."]);
+        project.prime();
+        let before = project.ran(ran);
+        manager.sets("FLAVOUR=two");
+        let report = project.run(0);
+        assert_eq!(project.ran(ran), 2 * before, "{config}\n{report}");
+    }
+}
+
+/// The program that starts is the one that the `wrap` finds, not one of the same name on the search
+/// path outside it.
+#[test]
+fn another_program_first_on_the_search_path_of_the_wrap_misses() {
+    let manager = Manager::new("");
+    let [first, second] = ["first", "second"].map(|name| manager.dir().join(name));
+    let tool = |folder: &Path, note: &str| {
+        let text = format!("#!/bin/sh\n# {note}\necho run >> .git/ran-$1\n");
+        write_script(&folder.join("fixture-tool"), &text);
+    };
+    for folder in [&first, &second] {
+        fs::create_dir(folder).unwrap();
+    }
+    tool(&second, "old");
+    let path = format!("PATH={}:{}:$PATH", first.display(), second.display());
+    manager.sets(&path);
+    let command = COMMAND.replace("'sh', 'note'", "'fixture-tool'");
+    let project = Project::new(&format!("{command}{}\n", manager.wrap()));
+    project.run(0);
+    assert_reused(&project.run(0), &["t"]);
+    tool(&first, "new");
+    project.run(0);
+    assert_eq!(project.ran("t"), 2);
+}
+
+/// A `wrap` that sets another value at each start keeps its passes, because such a value counts by
+/// its name. An unchanged run starts it twice: to look, and to look again before it says so.
+#[test]
+fn a_value_that_moves_at_each_start_of_the_wrap_keeps_the_pass() {
+    let manager = Manager::new("MOVES=$$\nPATH=$PATH:/opt/other");
+    let project = Project::new(&format!("{COMMAND}{}\n", manager.wrap()));
+    project.run(0);
+    manager.starts();
+    assert_reused(&project.run(0), &["t"]);
+    assert_eq!(manager.starts(), 3, "one more tells that the value moves");
+    manager.sets("PATH=$PATH:/opt/other");
+    project.run(0);
+    assert_eq!(project.ran("t"), 2, "a variable less");
+    manager.starts();
+    assert_reused(&project.run(0), &["t"]);
+    assert_eq!(manager.starts(), 2);
+}
+
+/// A `wrap` that sets the umask or adds an argument keeps its passes until it does another thing.
+#[test]
+fn another_umask_or_argument_of_a_wrap_misses() {
+    let manager = Manager::new("umask 077");
+    let config = format!("{COMMAND}{}\n", manager.wrap());
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    let run = || {
+        let args = ["run", "--cache", "--json", "t", "u"];
+        assert_json_exit(&project.0.invoke(&args, "one"), 0)
+    };
+    run();
+    assert_reused(&run(), &["t", "u"]);
+    for (at, vars) in ["umask 027", "set -- \"$@\" one", "set -- \"$@\" two"]
+        .iter()
+        .enumerate()
+    {
+        manager.sets(vars);
+        let report = run();
+        let ran = ["t", "u"].map(|name| project.ran(name));
+        assert_eq!(ran, [at + 2; 2], "{vars}\n{report}");
+        assert_reused(&run(), &["t", "u"]);
+    }
+}
+
+/// The question under a `wrap` that hangs ends with the run, together with all that it started.
+#[test]
+fn a_stop_ends_all_that_a_wrap_started_for_its_question() {
+    let hangs = "test \"$1\" = sh || { sleep 300 & echo $! > \"$dir/pid\"; wait; }";
+    let manager = Manager::new(hangs);
+    let config = format!("{COMMAND}{}\n", manager.wrap());
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    let pid = manager.dir().join("pid");
+    for names in [&["t"][..], &["t", "u"]] {
+        let mut command = project.0.command("one");
+        command.args(["run", "--cache", "--json"]).args(names);
+        let told = || fs::read_to_string(&pid).is_ok_and(|pid| pid.ends_with('\n'));
+        let out = interrupt_when(&mut command, told);
+        assert_eq!(out.status.code(), Some(130), "{names:?}");
+        let sleeps = fs::read_to_string(&pid).unwrap();
+        let stat = fs::read_to_string(format!("/proc/{}/stat", sleeps.trim()));
+        assert!(stat.is_err(), "{names:?}: {stat:?}");
+        fs::remove_file(&pid).unwrap();
+    }
+}
+
+/// The `wrap` leads to a place whose files the key does not read. Both targets run and are judged,
+/// neither keeps a pass, and one warning says what to do.
+#[test]
+fn a_wrap_that_leads_to_another_folder_keeps_no_pass_and_is_named_once() {
+    let config = format!("{COMMAND}wrap = ['env', '-C', 'files']\n")
+        .replace("['sh', 'note', 't']", "['true', 't']");
+    let second = config
+        .replace("[target.t]", "[target.u]")
+        .replace("'t'", "'u'");
+    let project = Project::new(&format!("{config}{second}"));
+    for _ in 0..2 {
+        let args = ["run", "--cache", "--json", "t", "u"];
+        let report = assert_json_exit(&project.0.invoke(&args, "one"), 0);
+        let told = report["diagnostics"].as_array().expect("diagnostics");
+        let told: Vec<_> = told.iter().filter(|it| it["code"] == "FG4026").collect();
+        assert_eq!(told.len(), 1, "{report}");
+        let cause = told[0]["cause"].as_str().expect("a cause");
+        assert!(cause.contains("in another folder"), "{cause}");
+        assert!(cause.contains("name that folder with `cwd`"), "{cause}");
+        for name in ["t", "u"] {
+            assert!(target(&report, name)["reused"].is_null(), "{report}");
+        }
+    }
+}
+
+/// What a `wrap` sets can be a credential. No file of fastgate and no word of it holds one: not the
+/// report, the store, the log or the terminal, also when the `wrap` fails after it.
+#[test]
+fn no_value_that_a_wrap_sets_is_written_anywhere() {
+    const SECRETS: [&str; 2] = ["made-up-pa55word-1", "made-up-value-2"];
+    let [token, plain] = SECRETS;
+    let vars = format!("API_TOKEN={token}\nPLAIN={plain}");
+    let manager = Manager::new(&vars);
+    let project = Project::new(&format!("{COMMAND}{}\n", manager.wrap()));
+    let hold = |out: &[u8]| {
+        let text = String::from_utf8_lossy(out).into_owned();
+        let shown = SECRETS.iter().any(|secret| text.contains(secret));
+        assert!(!shown, "{text}");
+    };
+    let says = |args: &[&str]| {
+        let out = project.0.invoke(args, "one");
+        hold(&out.stdout);
+        hold(&out.stderr);
+        String::from_utf8_lossy(&out.stdout).contains("FG4026")
+    };
+    let run = |args: &[&str]| says(&[&["run", "--cache", "t"], args].concat());
+    run(&[]);
+    run(&["--json"]);
+    manager.sets(&format!("{vars}\nOTHER={token}"));
+    run(&["--why"]);
+    says(&["why", "t"]);
+    says(&["last", "--json"]);
+    // It prints each value and starts nothing, first loudly and then as an answer.
+    let loud = "echo \"+ PLAIN=$PLAIN\" >&2; echo \"for $API_TOKEN\" >&2; exit 1";
+    let garbled = "echo \"fastgate-inside:$PLAIN\"";
+    for ends in [loud, garbled] {
+        manager.sets(&format!(
+            "{vars}\ntest \"$1\" = sh || {{ {ends}; exit 0; }}"
+        ));
+        run(&[]);
+        assert!(run(&["--json"]), "the question failed: {ends}");
+    }
+    let mut folders = vec![project.0.sample.home.path().to_owned()];
+    let mut read = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).expect("a folder").flatten() {
+            let kind = entry.file_type().expect("a kind");
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file() {
+                read += 1;
+                hold(&fs::read(entry.path()).expect("a file"));
+            }
+        }
+    }
+    assert!(read > 5, "{read} files");
 }
