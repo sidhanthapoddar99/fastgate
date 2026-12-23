@@ -1,4 +1,4 @@
-//! The one build turn and the one amount of memory of a run, as a table in the run's own folder.
+//! The one build turn and the one amount of memory of a run, as a table of the run.
 //!
 //! Cargo reads its job count once, when it starts, so a build is given the run's whole width and
 //! the run's builds go one at a time. The kernel shares the cores: a build has a lower priority
@@ -8,36 +8,30 @@
 //!
 //! The table is one file. It changes only under a lock of its own, in one step: read, decide, write
 //! a new file and rename it over the old one. A reader so sees the old table or the new one, and a
-//! process that dies halfway leaves the old one. All rules are in [`table`].
+//! process that dies halfway leaves the old one. All rules are in [`table`], and where the file lies is
+//! in [`store`].
 
 mod rule;
+mod store;
 mod table;
 
+pub use store::Place;
+use store::{Locked, MOST_BYTES, Store};
+
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
-use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
+use fastgate_base::time::{boot_ms, millis};
 use fastgate_run::machine::Allowance;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use table::{Answer, Ask, Long, Room, Table};
+pub use table::{Busy, Lack};
 pub(crate) use table::{Next, Takes};
 
-const FOLDER: &str = ".rust-build-turn";
-const TABLE: &str = "table.json";
-/// The lock is a file of its own and never replaced, so all who take it take the same one.
-const LOCK: &str = "lock";
 /// The first refusal's reason, written once and never replaced, so it is read without the lock.
 const REFUSED: &str = "refused";
-/// A table takes less than a hundred bytes for each worker.
-const MOST_BYTES: usize = 1 << 20;
-/// A change takes well under a millisecond, and the kernel frees the lock of a process that dies.
-/// So a lock that stays held has a holder that waits itself, mostly for a disk that is behind: a
-/// removed container makes the kernel write out everything first, which can take many seconds. Only
-/// a holder that never goes on ends this wait, and with it the run.
-const LOCKED_FOR: Duration = Duration::from_secs(5 * 60);
 /// How long a build leaves a free turn to a target that the run started before it and that has not
 /// asked yet. Targets that start together ask within hundredths of a second of each other, and the
 /// one that comes second waits for a whole build. A target may also stay silent, because it prepares
@@ -50,6 +44,8 @@ pub struct Suite {
     /// Its place in the run's order.
     pub place: u32,
     pub slots: u32,
+    /// The fewest of those it can start on. It has a process less for each it does not get.
+    pub least: u32,
     /// Its processes, which take at most `each` bytes. Of no known size, it is charged none, and
     /// the run's hard limit alone holds it.
     pub processes: u32,
@@ -62,7 +58,7 @@ pub struct Suite {
 /// The run's table.
 #[derive(Debug, Clone)]
 pub struct Turns {
-    folder: Arc<Folder>,
+    store: Arc<Store>,
 }
 
 /// The tables in which this process kept a grant, with why. The table says it too, unless it could
@@ -107,7 +103,7 @@ impl Grant {
     pub(crate) fn end(mut self) -> Result<(), String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
             Held::Build(_) => Ask::LongEnded,
-            Held::Launch(room) => Ask::CaseEnded { bytes: room.bytes },
+            Held::Launch(room) => Ask::CaseEnded { room },
             Held::Settled => return Ok(()),
         };
         let why = match self.turns.ask(&self.member, ask) {
@@ -214,20 +210,17 @@ impl Drop for Line<'_> {
 }
 
 impl Turns {
-    /// The table of the run in folder `run`, whose work shares `allowance` and `slots` test slots,
-    /// one for each of its threads. The first to open it
-    /// makes it, which is the coordinator before it starts a worker, or a run's only process.
-    pub fn open(run: &Folder, allowance: Allowance, slots: u32) -> Result<Self, String> {
-        let made = run.claim_child(FOLDER);
-        let new = made.is_ok();
-        let folder = made.or_else(|_| Folder::open_private(&run.path().join(FOLDER)))?;
+    /// The table of the run at `place`, whose work shares `allowance` and `slots` test slots, one for
+    /// each of its threads. The first to open it makes it, which is the coordinator before it starts a
+    /// worker, or a run's only process. Whoever comes later and finds no table gets an error.
+    pub fn open(place: Place<'_>, allowance: Allowance, slots: u32) -> Result<Self, String> {
+        let (store, new) = Store::open(place)?;
         let turns = Self {
-            folder: Arc::new(folder),
+            store: Arc::new(store),
         };
         if new {
             // Under the lock, as every change: a look waits for the table instead of finding none.
-            let _lock = turns.lock()?;
-            turns.write(&Table::new(allowance, slots))?;
+            write(&turns.store.lock()?, &Table::new(allowance, slots))?;
         }
         Ok(turns)
     }
@@ -235,11 +228,11 @@ impl Turns {
     /// The run got more memory, and its work shares `allowance` from now on. Every wait for memory
     /// looks at the table again, so none has to be told.
     pub fn raise(&self, allowance: Allowance) -> Result<(), String> {
-        let _lock = self.lock()?;
-        let table = self.read()?;
+        let held = self.store.lock()?;
+        let table = read(&held)?;
         let next = table.raised(allowance);
         if next != table {
-            self.write(&next)?;
+            write(&held, &next)?;
         }
         Ok(())
     }
@@ -250,7 +243,7 @@ impl Turns {
     #[track_caller]
     pub(crate) fn waits(&self, what: &str) -> Result<(), String> {
         rule::waits(what);
-        match lock(&KEPT).get(self.folder.path()) {
+        match lock(&KEPT).get(self.store.folder.path()) {
             Some(why) => Err(why.clone()),
             None => Ok(()),
         }
@@ -259,7 +252,7 @@ impl Turns {
     /// Why this process left memory of this table charged, once it did. A fault of another
     /// process reaches it through the table's refusal instead.
     pub(crate) fn kept(&self) -> Option<String> {
-        lock(&KEPT).get(self.folder.path()).cloned()
+        lock(&KEPT).get(self.store.folder.path()).cloned()
     }
 
     /// Stops the run because the memory of `member` stays charged, as `why` says: this process at
@@ -268,7 +261,7 @@ impl Turns {
     fn fault(&self, member: &str, why: &str) -> String {
         let text = format!("the memory of `{member}` stays charged: {why}");
         lock(&KEPT)
-            .entry(self.folder.path().to_owned())
+            .entry(self.store.folder.path().to_owned())
             .or_insert_with(|| text.clone());
         // When this write fails too, this process still stops, and the coordinator settles the
         // worker's rows when it ends.
@@ -319,7 +312,7 @@ impl Turns {
         };
         Ok(match self.ask(member, ask)? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
-            Answer::Wait => None,
+            Answer::Wait(_) => None,
         })
     }
 
@@ -328,12 +321,14 @@ impl Turns {
         self.ask(member, Ask::NoCase { place }).map(drop)
     }
 
-    /// Takes the slots and the memory of a suite. They are held until the coordinator settles
-    /// `member`. `false` while they are not free: the suite then stands in line under its name until
-    /// it asks again or leaves with [`Turns::no_suite`].
-    pub fn suite(&self, member: &str, suite: Suite) -> Result<bool, String> {
+    /// Takes the slots and the memory of a suite, and gives how many slots it got. They are held
+    /// until the coordinator settles `member`. While they are not free the inner error says what
+    /// lacks, and the suite stands in line under its name until it asks again or leaves with
+    /// [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
         let work = Long::Suite {
             slots: suite.slots,
+            least: suite.least,
             processes: suite.processes,
             each: suite.each,
         };
@@ -342,7 +337,10 @@ impl Turns {
             work,
             passes: suite.passes,
         };
-        Ok(self.ask(member, ask)? != Answer::Wait)
+        Ok(match self.ask(member, ask)? {
+            Answer::Granted(room) => Ok(room.slots),
+            Answer::Wait(lack) => Err(lack),
+        })
     }
 
     /// The suite `member` waits no more, so it keeps no room.
@@ -356,7 +354,31 @@ impl Turns {
     pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
         match self.ask("", Ask::Width { slots })? {
             Answer::Granted(room) => Ok(room.slots),
-            Answer::Wait => Err("the run's table did not say how many threads are in use".into()),
+            Answer::Wait(_) => {
+                Err("the run's table did not say how many threads are in use".into())
+            }
+        }
+    }
+
+    /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
+    /// is idle and its cases hold every slot, one more case than now may start. `None`, when nothing
+    /// could be measured, takes back what an earlier look allowed. Gives the loan that the run could
+    /// use beside its own memory, for what it holds and for that case.
+    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<u64, String> {
+        let until = boot_ms().saturating_add(millis(lasts));
+        self.loan(Ask::Look { busy, until })
+    }
+
+    /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases
+    /// use, which can be more until enough of them ended.
+    pub fn lend(&self, bytes: u64) -> Result<u64, String> {
+        self.loan(Ask::Lent { bytes })
+    }
+
+    fn loan(&self, ask: Ask<'_>) -> Result<u64, String> {
+        match self.ask("", ask)? {
+            Answer::Granted(room) => Ok(room.bytes),
+            Answer::Wait(_) => Err("the run's table did not say what loan the run uses".into()),
         }
     }
 
@@ -366,7 +388,7 @@ impl Turns {
     /// is written once, before the table that refuses, and never replaced, so no writer renames it
     /// under the read; a refusal written after the read is seen by the next look.
     pub fn refusal(&self) -> Result<Option<String>, String> {
-        let bytes = self.folder.read_bounded(REFUSED, MOST_BYTES)?;
+        let bytes = self.store.folder.read_bounded(REFUSED, MOST_BYTES)?;
         Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
     }
 
@@ -389,43 +411,36 @@ impl Turns {
     fn ask(&self, member: &str, ask: Ask<'_>) -> Result<Answer, String> {
         // Every look takes the lock: a file read without it may be the one a writer has just
         // replaced, which then has no name left and cannot be shown to be the run's own.
-        let _lock = self.lock()?;
-        let table = self.read()?;
+        let held = self.store.lock()?;
+        let mut table = read(&held)?;
+        table.expire(boot_ms());
         let (next, answer) = table.next(member, ask)?;
         if table.refused().is_none()
             && let Some(why) = next.refused()
         {
-            self.folder.write_once(REFUSED, why.as_bytes())?;
+            self.store.folder.write_once(REFUSED, why.as_bytes())?;
         }
         if next != table {
-            self.write(&next)?;
+            write(&held, &next)?;
         }
         Ok(answer)
     }
+}
 
-    fn lock(&self) -> Result<FileLock, String> {
-        let path = self.folder.path().join(LOCK);
-        let fault = |why: std::io::Error| format!("{}: {why}", path.display());
-        let file = open_lock_file(&path).map_err(fault)?;
-        FileLock::exclusive_until(file, Instant::now() + LOCKED_FOR, || Ok(()), fault)
+fn read(held: &Locked<'_>) -> Result<Table, String> {
+    let fault = |why: &str| format!("the run's memory table {why}");
+    let bytes = held.read()?.ok_or_else(|| fault("is missing"))?;
+    let table: Table =
+        serde_json::from_slice(&bytes).map_err(|why| fault(&format!("cannot be read: {why}")))?;
+    if !table.known() {
+        return Err(fault("is another version's"));
     }
+    Ok(table)
+}
 
-    fn read(&self) -> Result<Table, String> {
-        let fault = |why: &str| format!("the run's memory table {why}");
-        let bytes = self.folder.read_bounded(TABLE, MOST_BYTES)?;
-        let bytes = bytes.ok_or_else(|| fault("is missing"))?;
-        let table: Table = serde_json::from_slice(&bytes)
-            .map_err(|why| fault(&format!("cannot be read: {why}")))?;
-        if !table.known() {
-            return Err(fault("is another version's"));
-        }
-        Ok(table)
-    }
-
-    fn write(&self, table: &Table) -> Result<(), String> {
-        let bytes = serde_json::to_vec(table).map_err(|why| why.to_string())?;
-        self.folder.replace(TABLE, &bytes)
-    }
+fn write(held: &Locked<'_>, table: &Table) -> Result<(), String> {
+    let bytes = serde_json::to_vec(table).map_err(|why| why.to_string())?;
+    held.write(&bytes)
 }
 
 #[cfg(test)]

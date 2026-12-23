@@ -165,8 +165,31 @@ fn a_file_written_during_the_run_asks_for_the_list_again_and_stores_no_pass() {
     assert!(!why(&doc).contains("stored"), "{doc}");
 }
 
+/// A test makes a package in a folder that Git ignores and `.fastignore` leaves out. It is no input,
+/// so the list stays, unless a target takes the folder back with a read, its own or another's.
 #[test]
-fn workspace_mode_asks_go_list_afresh_after_run() {
+fn a_package_made_in_a_folder_that_a_read_takes_back_asks_for_the_list_again() {
+    let writes = "package app\nimport (\"os\"; \"testing\")\nfunc TestMakes(t *testing.T) {\n\
+                  \tos.MkdirAll(\"../gen\", 0o700)\n\
+                  \tos.WriteFile(\"../gen/gen.go\", []byte(\"package gen\\n\"), 0o600)\n}\n";
+    let files = [ROOT, (".gitignore", "gen/\n"), ("app/app_test.go", writes)];
+    let other = "[target.other]\nrunner = 'command'\ncommand = ['true']\nreads = ['gen/**']\n";
+    for (before, own, again) in [("", "", 0), ("", "reads = ['gen/**']", 1), (other, "", 1)] {
+        let keys = format!("{before}[target.go]\npackages = ['./...']\n{own}");
+        let sample = module(&files, &keys, PLAIN);
+        let dir = sample.dir.path();
+        sample.write(".fastignore", "gen/\n");
+        commit(dir, "leave the made packages out");
+        let (doc, exit) = run(&sample, dir, &[], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        let (before, after) = asked(&doc);
+        assert!(before >= 3, "{doc}");
+        assert_eq!(after, before - 1 + again, "{keys}: {}", doc["stages"]);
+    }
+}
+
+#[test]
+fn a_workspace_with_a_module_outside_the_checkout_asks_go_list_afresh_after_run() {
     let sample = project(PASSES);
     let dir = sample.dir.path();
     let sibling = tempfile::tempdir().expect("sibling workspace module");
@@ -183,12 +206,65 @@ fn workspace_mode_asks_go_list_afresh_after_run() {
     assert_eq!(exit, 0, "{doc}");
     let (before, after) = asked(&doc);
     assert!(before >= 3, "{doc}");
+    // Beside the same questions Go says which modules the workspace names, one of them outside.
     assert_eq!(
-        after, before,
-        "workspace mode must ask go list afresh after the run: {}",
+        after,
+        before + 1,
+        "a module outside the checkout must ask go list afresh after the run: {}",
         doc["stages"]
     );
     assert!(why(&doc).contains("a verified pass was stored"), "{doc}");
+}
+
+/// A workspace whose modules all lie in the checkout has its packages listed once in a run, whether
+/// the tests run or an earlier pass answers. Neither Go's own file of sums, which Git ignores here,
+/// nor a README beside an embedded folder changes that, and an edit to the sums still ends the pass.
+#[test]
+fn a_workspace_in_the_checkout_has_its_packages_listed_once_a_run() {
+    let embeds = "package fixture\nimport (\"embed\"; \"testing\")\n//go:embed site\n\
+                  var site embed.FS\nfunc TestGood(t *testing.T) { site.ReadDir(\".\") }\n";
+    let files = [
+        ROOT,
+        ("fixture_test.go", embeds),
+        ("site/page.txt", "x"),
+        ("README.md", "x"),
+        ("go.work", "go 1.24\n\nuse (\n\t.\n\t./tools\n)\n"),
+        ("tools/go.mod", "module example.test/tools\n\ngo 1.24\n"),
+        (".gitignore", "go.work.sum\n"),
+        ("go.work.sum", ""),
+    ];
+    let sample = module(&files, "[target.go]\npackages = ['.']", PLAIN);
+    let go = Armed::with(|arm| {
+        format!(
+            "if [ \"$1\" = list ]; then echo listed >> '{}'; fi",
+            arm.display()
+        )
+    });
+    let listed = |why: &str, wanted: usize| {
+        let calls = fs::read_to_string(&go.arm).expect("the packages are listed");
+        assert_eq!(calls.lines().count(), wanted, "{why}");
+        fs::remove_file(&go.arm).expect("forget the calls");
+    };
+    let path = Some(go.path.as_str());
+    stores(&sample, path);
+    // Once for the key, and once with the imports that the runner needs.
+    listed("a run that tests", 2);
+    let (doc, exit) = kept(&sample, path);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    listed("a run that an earlier pass answers", 1);
+
+    // The look leaves this README unread too, but the package embeds it.
+    for file in ["site/README.md", "go.work.sum"] {
+        sample.write(file, "changed\n");
+        let (doc, exit) = kept(&sample, path);
+        assert_eq!(exit, 0, "{file}: {doc}");
+        assert!(target(&doc, "go")["reused"].is_null(), "{file}: {doc}");
+    }
+    fs::remove_file(&go.arm).expect("forget the calls");
+    let (doc, _) = kept(&sample, path);
+    assert!(!target(&doc, "go")["reused"].is_null(), "{doc}");
+    listed("a run with a file unread where files are embedded", 2);
 }
 
 #[test]
@@ -362,6 +438,56 @@ fn warm_hit_rejects_stale_pass_when_ignored_testdata_embed_changes_during_listin
     fs::create_dir_all(sample.dir.path().join("lib/testdata/generated")).expect("generated");
     Armed::new(&sample, "echo boom > lib/testdata/generated/extra.txt")
         .never_reuses(&sample, &["TestEmbed"]);
+}
+
+/// `.fastignore` leaves the folder out, and a read of the target takes it back, so a test that
+/// appears there counts.
+#[test]
+fn warm_hit_rejects_stale_pass_when_a_test_appears_in_a_folder_that_a_read_takes_back() {
+    let files = [
+        ROOT,
+        (".gitignore", "gen/\n"),
+        (
+            "app/app_test.go",
+            "package app\nimport \"testing\"\nfunc TestApp(t *testing.T) {}\n",
+        ),
+    ];
+    let keys = "[target.go]\npackages = ['./...']\nreads = ['gen/**']";
+    let sample = module(&files, keys, PLAIN);
+    sample.write(".fastignore", "gen/\n");
+    commit(sample.dir.path(), "leave the made packages out");
+    let made = "mkdir -p gen\nprintf 'package gen\\nimport \"testing\"\\n\
+                func TestMade(t *testing.T) { t.Fatal() }\\n' > gen/made_test.go";
+    Armed::new(&sample, made).never_reuses(&sample, &["TestMade"]);
+}
+
+/// The vendored packages of a workspace lie beside `go.work`, which may be in no module's folder.
+#[test]
+fn warm_hit_rejects_stale_pass_when_a_file_appears_among_a_workspace_s_vendored_ones() {
+    let files = [
+        (".gitignore", "made.go\n"),
+        ("go.work", "go 1.24\n\nuse ./app\n"),
+        (
+            "app/go.mod",
+            "module example.test/app\n\ngo 1.24\n\nrequire example.org/lib v1.0.0\n",
+        ),
+        (
+            "app/app_test.go",
+            "package app\nimport (\n\t\"example.org/lib\"\n\t\"testing\"\n)\n\
+             func TestVendor(t *testing.T) {\n\tif lib.Value != \"good\" { t.Fatal() }\n}\n",
+        ),
+        (
+            "vendor/modules.txt",
+            "## workspace\n# example.org/lib v1.0.0\n## explicit; go 1.24\nexample.org/lib\n",
+        ),
+        (
+            "vendor/example.org/lib/lib.go",
+            "package lib\nvar Value = \"good\"\n",
+        ),
+    ];
+    let sample = module(&files, "[target.go]\npackages = ['./app']", PLAIN);
+    let made = "printf 'package lib\\nfunc init() { Value = \"bad\" }\\n' > vendor/example.org/lib/made.go";
+    Armed::new(&sample, made).never_reuses(&sample, &["TestVendor"]);
 }
 
 #[test]

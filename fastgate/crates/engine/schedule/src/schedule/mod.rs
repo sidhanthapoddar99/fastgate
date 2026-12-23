@@ -30,7 +30,9 @@ pub fn build_memory_room(
 use crate::model::{Ask, Budget, CgroupMemory, Lease, Machine, Registration, Ticket};
 use fastgate_base::RunId;
 use room::Room;
-pub use room::{beside, even_part, lent_width, live_growth, live_width, outside_threads};
+pub use room::{
+    beside, even_part, lent_width, live_growth, live_loan, live_width, outside_threads,
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

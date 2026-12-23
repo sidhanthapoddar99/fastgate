@@ -164,7 +164,7 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
             ));
         }
         if let Some(new_name) = migrate::canonical_key(dotted)
-            && new_name != dotted
+            && ALLOWED_KEYS.contains(&new_name.as_str())
         {
             return Err(bad_set(
                 dotted,

@@ -5,26 +5,56 @@
 use crate::frame::events::worker::Client;
 use crate::frame::events::{Live, seen::Seen};
 use crate::frame::spec::Ctx;
+use fastgate_base::sync::lock;
+use fastgate_exec::process::room::Told;
 use fastgate_run::driver::Event;
+use std::sync::{Arc, Mutex};
 
 /// The most failures one runner process describes in full; every case still counts.
 const FAILURES: usize = crate::runview::failures::MAX_FAILURES;
 
-enum To<'a> {
-    Live(&'a Live),
+enum To {
+    Live(Live),
     Worker(Client),
     Nobody,
 }
 
+/// The way out of this process. The run's thread sends what its targets do, and each thread that
+/// starts a command what that start waits for.
+struct Out {
+    to: To,
+    run_id: String,
+    /// The target that runs now, and its part.
+    now: (String, Option<String>),
+}
+
+impl Out {
+    fn send(&mut self, seen: Seen) {
+        if let Seen::Start { target, part } = &seen {
+            self.now = (target.clone(), part.clone());
+        }
+        match &mut self.to {
+            To::Live(live) => live.observe(Some(&self.run_id), seen),
+            To::Worker(client) => client.send(seen),
+            To::Nobody => {}
+        }
+    }
+}
+
 pub(crate) struct Progress<'a> {
-    to: To<'a>,
+    out: Arc<Mutex<Out>>,
     failures: usize,
-    run_id: &'a str,
     rerun: &'a str,
 }
 
 impl<'a> Progress<'a> {
-    pub(crate) fn new(ctx: &'a Ctx<'_>, run_id: &'a str, rerun: &'a str) -> Self {
+    /// `first` is the target, and its part, that the run starts with.
+    pub(crate) fn new(
+        ctx: &Ctx<'_>,
+        run_id: &str,
+        rerun: &'a str,
+        first: (String, Option<String>),
+    ) -> Self {
         let part = ctx
             .run_worker
             .as_ref()
@@ -35,24 +65,38 @@ impl<'a> Progress<'a> {
             // after another.
             (Some(live), _) if live.observes() => {
                 live.serial();
-                To::Live(live)
+                To::Live(live.clone())
             }
             (None, Some(address)) => open(address, run_id, part),
             _ => To::Nobody,
         };
-        Self {
+        let out = Out {
             to,
+            run_id: run_id.to_owned(),
+            now: first,
+        };
+        Self {
+            out: Arc::new(Mutex::new(out)),
             failures: 0,
-            run_id,
             rerun,
         }
+    }
+
+    /// Sends on what a start tells of its wait, as the wait of the target that runs then.
+    pub(crate) fn teller(&self) -> Arc<dyn Fn(Told<'_>) + Send + Sync> {
+        let out = Arc::clone(&self.out);
+        Arc::new(move |told| {
+            let mut out = lock(&out);
+            let (target, part) = out.now.clone();
+            out.send(Seen::told(told, target, part));
+        })
     }
 
     pub(crate) fn case_failed(&mut self) -> fastgate_diag::Result<()> {
         let fault = |cause| {
             fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, cause)
         };
-        match &mut self.to {
+        match &mut lock(&self.out).to {
             To::Worker(client) => client
                 .case_failed()
                 .map_err(|error| fault(error.to_string()).into()),
@@ -61,7 +105,7 @@ impl<'a> Progress<'a> {
     }
 
     pub(crate) fn event(&mut self, e: Event<'_>) {
-        if matches!(self.to, To::Nobody) {
+        if matches!(lock(&self.out).to, To::Nobody) {
             return;
         }
         let describe = self.failures < FAILURES;
@@ -71,14 +115,10 @@ impl<'a> Progress<'a> {
         {
             self.failures += 1;
         }
-        match &mut self.to {
-            To::Live(live) => live.observe(Some(self.run_id), seen),
-            To::Worker(client) => client.send(seen),
-            To::Nobody => {}
-        }
+        lock(&self.out).send(seen);
     }
 }
 
-fn open<'a>(address: &fastgate_link::events::Endpoint, run_id: &str, part: Option<&str>) -> To<'a> {
+fn open(address: &fastgate_link::events::Endpoint, run_id: &str, part: Option<&str>) -> To {
     Client::open(address, run_id, part).map_or(To::Nobody, To::Worker)
 }

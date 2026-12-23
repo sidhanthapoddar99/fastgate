@@ -179,7 +179,9 @@ mod tests {
         let argv = [program.to_str().expect("its path"), "--exact", "none"].map(str::to_owned);
         let count = || fastgate_base::trace::snapshot().counts.child_processes;
         for started in 1..=2 {
-            let ended = launcher.run(&argv, &[], None, &mut |_| false);
+            let ended = launcher.run(&argv, &[], std::time::Duration::from_secs(60), &mut |_| {
+                false
+            });
             assert_eq!(ended.expect("the command runs").exit, Some(0));
             assert_eq!(count(), started);
         }

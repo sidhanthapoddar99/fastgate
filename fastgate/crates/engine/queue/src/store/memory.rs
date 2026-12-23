@@ -12,7 +12,6 @@ use crate::launch::Watch;
 use crate::machine::procs::Signal;
 use crate::machine::units::group::members as group;
 use crate::machine::{procs, witness};
-use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Lease, Registration};
 use serde::{Deserialize, Serialize};
@@ -377,17 +376,16 @@ impl Store {
         &self,
         registration: &Registration,
     ) -> Result<crate::disk::ProbeSet> {
-        self.observe_start_disks(registration, &|_| true)
+        self.observe_start_disks(registration, true)
     }
 
-    pub(crate) fn observe_start_disks(
+    fn observe_start_disks(
         &self,
         registration: &Registration,
-        includes_claim: &dyn Fn(&RunId) -> bool,
+        claims: bool,
     ) -> Result<crate::disk::ProbeSet> {
         let scan = self.scan()?;
-        let own: Vec<_> =
-            crate::disk::policies_for(&scan.leases, registration, includes_claim).collect();
+        let own: Vec<_> = crate::disk::policies_for(&scan.leases, registration, claims).collect();
         if scan.leases.iter().any(|entry| {
             entry.lease.ticket.registration() == *registration
                 && entry.lease.ticket.allocation_parent().is_some()
@@ -407,19 +405,27 @@ impl Store {
         Ok(crate::disk::ProbeSet::observe(own))
     }
 
-    /// Recheck a held lease before starting another producer inside it.
+    /// Whether the disks of a live run have room for one more command inside it.
+    pub(crate) fn disks_have_room(&self, registration: &Registration) -> Result<()> {
+        let scan = self.scan()?;
+        crate::disk::has_room(crate::disk::policies_for(&scan.leases, registration, true))
+    }
+
+    /// Recheck a held lease before starting another producer inside it. A disk below its floor
+    /// does not hold it back, because a run that waits with its share frees nothing.
     pub(crate) fn resources_allow_start(
         &self,
         registration: &Registration,
         watch: &Watch,
-        disk: &crate::disk::ProbeSet,
         inherited: bool,
     ) -> Result<()> {
-        self.allow_captured_start(registration, watch, disk, inherited, &|_| true)
+        let scan = self.start_inventory(registration, inherited)?;
+        self.check_held_child_capacity(&scan, registration)?;
+        self.start_floors(watch, &scan)
     }
 
     /// An abandoned registration still holds its grant. Authorize only
-    /// retirement, with the same disk and memory floors as a new capture.
+    /// retirement, with the same disk and memory floors as a new run.
     pub fn authorize_service_stop(
         &self,
         owner: &Registration,
@@ -429,7 +435,7 @@ impl Store {
         allow: &mut dyn FnMut() -> Result<()>,
     ) -> Result<()> {
         let payer = funding.unwrap_or(owner);
-        let disk = self.observe_start_disks(payer, &|_| false)?;
+        let disk = self.observe_start_disks(payer, false)?;
         let _guard = self.admission_for_start(deadline)?;
         let scan = self.scan()?;
         let lease = scan
@@ -442,28 +448,10 @@ impl Store {
         {
             return Err(super::unknown(&owner.run, "cleanup authority changed"));
         }
-        disk.check(crate::disk::policies_for(&scan.leases, payer, |_| false))?;
+        disk.check(crate::disk::policies_for(&scan.leases, payer, false))?;
         self.start_floors(&Watch::for_lease(&lease.lease), &scan)?;
         crate::launch::check_time(deadline, None)?;
         allow()
-    }
-
-    pub(crate) fn allow_captured_start(
-        &self,
-        registration: &Registration,
-        watch: &Watch,
-        disk: &crate::disk::ProbeSet,
-        inherited: bool,
-        includes_claim: &dyn Fn(&RunId) -> bool,
-    ) -> Result<()> {
-        let scan = self.start_inventory(registration, inherited)?;
-        self.check_held_child_capacity(&scan, registration)?;
-        disk.check(crate::disk::policies_for(
-            &scan.leases,
-            registration,
-            includes_claim,
-        ))?;
-        self.start_floors(watch, &scan)
     }
 
     pub(crate) fn assess_handoff(
@@ -480,11 +468,7 @@ impl Store {
             return Ok(selection);
         }
         let floors = disk
-            .check(crate::disk::policies_for(
-                &scan.leases,
-                registration,
-                |_| true,
-            ))
+            .check(crate::disk::policies_for(&scan.leases, registration, true))
             .and_then(|()| self.start_floors(watch, &scan));
         if let Err(d) = floors {
             if d.code.id != code::WOULD_WAIT.id {
@@ -613,8 +597,17 @@ fn reason(state: &Retirement, registration: &Registration) -> Option<String> {
 fn memory_wait(why: String) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &code::WOULD_WAIT,
-        format!("{LOW}: new work did not start because {why}"),
+        format!("{}{why}", not_started()),
     ))
+}
+
+fn not_started() -> String {
+    format!("{LOW}: new work did not start because ")
+}
+
+/// What the machine lacks, from the cause of a start that has to wait.
+pub(crate) fn lacking(cause: &str) -> &str {
+    cause.strip_prefix(&not_started()).unwrap_or(cause)
 }
 
 #[cfg(all(test, target_os = "linux"))]

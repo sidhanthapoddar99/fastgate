@@ -42,6 +42,7 @@ fn cleaned_up(
         write_cap: None,
         handoff_wait: None,
         unmeasured: None,
+        disk_low: None,
     };
     let peaks = std::iter::empty();
     let outcome = finish(

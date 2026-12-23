@@ -76,6 +76,30 @@ pub(in crate::config) fn parts(dotted: &'static str) -> Vec<&'static str> {
     dotted.split('.').collect()
 }
 
+/// The old Rust builds cleanup's switch, and the key that took its place, where 0 turns the
+/// cleanup off.
+pub(in crate::config) const OLD_BUILDS_SWITCH: (&str, &str) = (
+    "retention.clean-old-builds",
+    "retention.old-builds-after-days",
+);
+
+/// Every old key with the one that took its place, but for the `[testing]` spelling of `[test]`.
+fn moved() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let renamed = RENAMES.iter().map(|rename| (rename.old, rename.new));
+    renamed.chain([OLD_BUILDS_SWITCH])
+}
+
+/// The older names that a file may still hold in place of the dotted `key`.
+pub(in crate::config) fn older_names(key: &str) -> Vec<String> {
+    let testing = key.strip_prefix("test.");
+    let testing = testing.map(|rest| format!("testing.{rest}"));
+    let moved = moved().filter(|(_, new)| *new == key);
+    moved
+        .map(|(old, _)| old.to_owned())
+        .chain(testing)
+        .collect()
+}
+
 /// Maps a legacy dotted key (or `[testing]` spelling) to its canonical dotted key, when one exists.
 pub(crate) fn canonical_key(key: &str) -> Option<String> {
     if let Some(rest) = key.strip_prefix("testing.") {
@@ -84,9 +108,9 @@ pub(crate) fn canonical_key(key: &str) -> Option<String> {
     if key == "testing" {
         return Some("test".into());
     }
-    RENAMES
-        .iter()
-        .chain(OLD_TABLES.iter().filter(|table| table.old != "defaults"))
-        .find(|rename| rename.old == key)
-        .map(|rename| rename.new.to_owned())
+    let tables = OLD_TABLES.iter().filter(|table| table.old != "defaults");
+    moved()
+        .chain(tables.map(|table| (table.old, table.new)))
+        .find(|(old, _)| *old == key)
+        .map(|(_, new)| new.to_owned())
 }

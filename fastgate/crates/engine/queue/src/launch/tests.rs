@@ -625,6 +625,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         owner_hold: None,
         progress: None,
         launcher_scope: None,
+        disks: Default::default(),
     };
     let settled = with_blocked_pin(|end| started.settle(Some(end), None, None, None, &|| false));
     let fault = settled.expect_err("no retirement proof after a pin timeout");

@@ -2,6 +2,7 @@
 
 mod fifo;
 mod passes;
+mod room;
 mod scan_window;
 mod sizing;
 

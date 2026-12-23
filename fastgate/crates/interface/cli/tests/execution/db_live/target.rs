@@ -397,6 +397,33 @@ fn docker(args: &[&str], input: &str) {
     assert!(child.wait().unwrap().success(), "docker {args:?}");
 }
 
+/// No command of the target runs while a hook of its database does, and the target's other case
+/// waits for the only slot. The hook's time is the target's all the same.
+#[test]
+fn a_hook_that_takes_too_long_meets_the_targets_time_limit() {
+    let project = Project::new();
+    project.configure(
+        "run-ignored = \"only\"",
+        "run-ignored = \"only\"\nthreads = 1",
+    );
+    commit(dir_of(&project), "one case at a time");
+    project.run(0);
+    assert_eq!(project.ran(), ["a", "b"], "the build is made");
+    let env = "env = { APP_URL";
+    let hook = "after-copy = { command = [\"sh\", \"hook.sh\"] }";
+    project.configure(env, &format!("{hook}\n{env}"));
+    project.configure("budget = \"30s\"", "timeout = \"4s\"");
+    project.write("hook.sh", "sleep 6\n");
+    commit(dir_of(&project), "a slow hook");
+    let report = project.run(3);
+    let db = target(&report, "db");
+    assert_eq!(db["status"], "not_run", "{report}");
+    let why = report["diagnostics"].to_string();
+    assert!(why.contains("reached its time cap"), "{report}");
+    assert_eq!(project.ran(), [""; 0], "the first hook alone took too long");
+    project.assert_nothing_left();
+}
+
 #[test]
 fn a_case_that_dies_leaves_no_copy_behind() {
     let project = Project::new();

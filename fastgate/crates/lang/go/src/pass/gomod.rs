@@ -3,7 +3,8 @@
 //! Per Go's module specification, in non-workspace mode only the main module's `go.mod` applies
 //! `replace` directives. When `go.mod` contains the `replace` keyword, `go mod edit -json` parses
 //! it with Go's `modfile` parser (including `strconv.Unquote` on quoted paths) so fastgate never
-//! hand-decodes Go string literals.
+//! hand-decodes Go string literals. A workspace's `go.work` names its modules and may replace more,
+//! so `go work edit -json` reads it, and every module it names applies its own directives.
 
 use fastgate_run::language::{Ask, ToolQuery};
 use serde::Deserialize;
@@ -16,6 +17,28 @@ const MAX_MOD_BYTES: usize = 4 << 20;
 struct ModEdit {
     #[serde(rename = "Replace", default)]
     replace: Option<Vec<ModReplace>>,
+}
+
+#[derive(Deserialize)]
+struct WorkEdit {
+    #[serde(rename = "Use", default)]
+    uses: Option<Vec<WorkUse>>,
+}
+
+#[derive(Deserialize)]
+struct WorkUse {
+    #[serde(rename = "DiskPath")]
+    path: String,
+}
+
+/// What a `go.work` leads to.
+#[derive(Default, PartialEq, Eq, Debug)]
+pub(super) struct Workspace {
+    /// The folder of each module it names.
+    pub(super) folders: Vec<PathBuf>,
+    /// The manifests of those modules and of every local folder that it or one of them puts in a
+    /// module's place, with the sums beside each.
+    pub(super) manifests: BTreeSet<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +110,37 @@ pub(super) fn local_replace_manifests(
     let query = ToolQuery::new("go", ["mod", "edit", "-json", gomod_str], cwd);
     let printed = ask(&query)?;
     parse_replace_manifests(gomod_dir, &printed, sums)
+}
+
+/// What the workspace file `work` leads to, as Go reads it.
+pub(super) fn workspace(
+    work: &Path,
+    cwd: &Path,
+    ask: &Ask<'_>,
+    sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
+) -> Result<Workspace, String> {
+    let (Some(top), Some(name)) = (work.parent(), work.to_str()) else {
+        return Err(format!("cannot name workspace file `{}`", work.display()));
+    };
+    let query = ToolQuery::new("go", ["work", "edit", "-json", name], cwd);
+    let printed = ask(&query)?;
+    let parsed: WorkEdit = serde_json::from_str(&printed)
+        .map_err(|why| format!("`go work edit -json` printed invalid JSON: {why}"))?;
+    let mut found = Workspace::default();
+    // Its `replace` lines read as those of a `go.mod` do.
+    found
+        .manifests
+        .extend(parse_replace_manifests(top, &printed, sums)?);
+    for module in parsed.uses.unwrap_or_default() {
+        let folder = lexical_clean(&top.join(module.path));
+        let manifest = folder.join("go.mod");
+        let replaced = local_replace_manifests(&manifest, cwd, ask, sums)?;
+        found.manifests.extend(replaced);
+        found.manifests.extend(sum_beside_cached(sums, &manifest));
+        found.manifests.insert(manifest);
+        found.folders.push(folder);
+    }
+    Ok(found)
 }
 
 pub(super) fn parse_replace_manifests(

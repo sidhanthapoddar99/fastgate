@@ -31,6 +31,8 @@ struct Target {
     started: Option<Instant>,
     first_case: Option<Instant>,
     ended: Option<Instant>,
+    /// What the machine lacks for each of its commands that waits for room to start.
+    waits: Vec<String>,
 }
 
 impl Target {
@@ -65,6 +67,7 @@ impl Model {
                     started: None,
                     first_case: None,
                     ended: None,
+                    waits: Vec::new(),
                 })
                 .collect(),
             serial: false,
@@ -105,8 +108,23 @@ impl Model {
     pub(crate) fn end(&mut self, name: &str, state: State, now: Instant) -> bool {
         self.target(name).is_some_and(|t| {
             t.ended.get_or_insert(now);
+            t.waits.clear();
             t.becomes(state)
         })
+    }
+
+    /// A command of the target, or of a step it needs, waits for room to start, for want of `why`.
+    pub(crate) fn waits(&mut self, name: &str, why: &str) -> bool {
+        self.queue = None;
+        self.target(name).is_some_and(|t| {
+            t.waits.push(why.to_owned());
+            true
+        })
+    }
+
+    /// One of the target's commands waits no more.
+    pub(crate) fn waited(&mut self, name: &str) -> bool {
+        self.target(name).is_some_and(|t| t.waits.pop().is_some())
     }
 
     fn target(&mut self, name: &str) -> Option<&mut Target> {
@@ -186,6 +204,7 @@ impl Model {
             ended_ms: t.ended.map(at),
             usual_ms: t.plan.median.map(millis),
             tests: t.plan.cases.and_then(|n| u64::try_from(n).ok()),
+            waits: t.waits.last().cloned(),
         });
         targets.collect()
     }
@@ -204,6 +223,7 @@ impl Model {
                     millis(t.ended.unwrap_or(now).saturating_duration_since(started))
                 }),
                 left_ms: Self::target_left(t, now).map(millis),
+                waits: t.waits.last().cloned(),
             })
             .collect();
         Snapshot {
@@ -282,6 +302,8 @@ pub(crate) struct TargetSnapshot {
     pub expected: Option<usize>,
     pub spent_ms: u64,
     pub left_ms: Option<u64>,
+    /// What the machine lacks, while a command of the target waits for room to start.
+    pub waits: Option<String>,
 }
 
 #[cfg(test)]

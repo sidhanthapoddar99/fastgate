@@ -397,6 +397,7 @@ impl Learns {
         } else if let Some(sample) = green
             && report.ran_fresh(&self.targets)
         {
+            let sample = sample.without_loan(lease);
             let _ = self.history.record_whole(sample, lease.held_threads());
         }
     }

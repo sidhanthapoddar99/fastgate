@@ -7,10 +7,11 @@
 //! protect the pass.
 
 mod follow;
+mod reading;
 
 use crate::metadata::graph::Package;
 use fastgate_base::path::lexical;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The kinds of target that can export macros to another package's doctests.
@@ -50,6 +51,8 @@ struct Scanner<'c> {
     checkout: &'c Path,
     folders: BTreeSet<PathBuf>,
     sources: BTreeSet<(PathBuf, PathBuf)>,
+    /// What the sources of the libraries say, read together before each is followed in its turn.
+    ahead: BTreeMap<(PathBuf, PathBuf), reading::Read>,
 }
 
 /// All local libraries can export macros to examples of the tested packages. `checkout` is the
@@ -62,6 +65,7 @@ pub(super) fn scan(local: &[(&Package, PathBuf)], checkout: &Path) -> Scan {
     {
         return scanner.scan;
     }
+    let mut libraries = Vec::new();
     for (package, folder) in local {
         for target in &package.targets {
             if !target
@@ -73,11 +77,12 @@ pub(super) fn scan(local: &[(&Package, PathBuf)], checkout: &Path) -> Scan {
             }
             let root = source(package, folder, &target.src_path);
             match root.parent() {
-                Some(top) => scanner.library(folder, top),
+                Some(top) => libraries.push((folder, scanner.library(top))),
                 None => scanner.warn(&root, 1, "has no source folder"),
             }
         }
     }
+    scanner.read(libraries);
     scanner.scan
 }
 
@@ -98,19 +103,30 @@ impl<'c> Scanner<'c> {
             checkout,
             folders: BTreeSet::new(),
             sources: BTreeSet::new(),
+            ahead: BTreeMap::new(),
         }
     }
 
-    fn library(&mut self, folder: &Path, top: &Path) {
+    /// Reads the sources of each library, whose package's folder is beside them.
+    fn read(&mut self, libraries: Vec<(&PathBuf, BTreeSet<Source>)>) {
+        let sources = libraries.iter().flat_map(|(_, sources)| sources);
+        self.ahead = reading::ahead(sources, self.checkout);
+        for (folder, sources) in libraries {
+            for source in sources {
+                self.source(folder, source);
+            }
+        }
+    }
+
+    /// The sources below `top`, a library's source folder, that no library before it has.
+    fn library(&mut self, top: &Path) -> BTreeSet<Source> {
         let mut sources = BTreeSet::new();
         match fastgate_base::path::canonical(top) {
             Ok(real) if self.folders.insert(real.clone()) => self.walk(top, &real, &mut sources),
             Ok(_) => {}
             Err(_) => self.warn(top, 1, "cannot be read"),
         }
-        for source in sources {
-            self.source(folder, source);
-        }
+        sources
     }
 
     /// Collects the Rust files below `at`, whose real folder is `real`. Rustc opens what a link

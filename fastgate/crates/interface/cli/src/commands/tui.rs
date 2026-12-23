@@ -40,10 +40,16 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "The live view's colour theme and the ones on offer",
                 },
             ],
-            failing: &[Example {
-                run: "fastgate tui",
-                does: "Exit 3: stdin and stdout are not a terminal, so the view cannot open",
-            }],
+            failing: &[
+                Example {
+                    run: "fastgate tui",
+                    does: "Exit 3: stdin and stdout are not a terminal, so the view cannot open",
+                },
+                Example {
+                    run: "fastgate tui --last-page",
+                    does: "Exit 3: there is no terminal here either. In one, the view opens on the page it was left on",
+                },
+            ],
             related: &["status --machine", "queue"],
             env: Some(&[
                 HOME_VAR,

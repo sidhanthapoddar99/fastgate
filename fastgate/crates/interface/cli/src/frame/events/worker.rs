@@ -135,9 +135,10 @@ impl<'a> Channel<'a> {
                         f.target == case.target && f.status == fastgate_run::CaseStatus::Failed
                     })
             }
-            Seen::Start { target, part } | Seen::Around { target, part } => {
-                owned(target) && in_part(part.as_ref())
-            }
+            Seen::Start { target, part }
+            | Seen::Around { target, part }
+            | Seen::Waits { target, part, .. }
+            | Seen::Waited { target, part, .. } => owned(target) && in_part(part.as_ref()),
             Seen::End { target, .. } => owned(target),
         }
     }

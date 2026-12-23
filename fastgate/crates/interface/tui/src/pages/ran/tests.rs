@@ -20,6 +20,7 @@ fn several() -> Status {
             ended_ms: to.map(at),
             usual_ms: usual.map(|s| s * SECOND),
             tests: Some(120),
+            waits: None,
         }
     };
     let Some(Part::Read(queue)) = Some(&mut doc.queue) else {

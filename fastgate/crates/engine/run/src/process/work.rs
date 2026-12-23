@@ -3,13 +3,15 @@
 //! lock. The CPU sampler reads it beside the target's cgroup counter, because native cases run
 //! outside that cgroup and report their CPU only when they end.
 
-use super::busy::Activity;
+use super::{busy::Activity, clock};
 use fastgate_base::sync::lock;
+use fastgate_diag::room::Room;
+use fastgate_exec::process::room::Waits;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Where a target's time went, as its launcher saw it. Each part is `None` when the target did
-/// no work of that kind, or no runner timed it.
+/// Where a target's time went, as its launcher saw it, on the target's own [`clock`]. Each part is
+/// `None` when the target did no work of that kind, or no runner timed it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Phases {
     /// The build calls' wall time, summed.
@@ -42,20 +44,27 @@ impl super::Launcher {
     /// Runs `build`, one build call of the target's runner, and counts its wall time and the
     /// slice's CPU while it runs as the target's build.
     pub fn building<T>(&self, build: impl FnOnce() -> T) -> T {
-        let started = Instant::now();
+        let started = clock::now();
         self.work.build_started();
         let out = build();
-        self.work.build_ended(started.elapsed());
+        self.work
+            .build_ended(clock::now().saturating_duration_since(started));
         out
     }
 
     /// Runs `test`, test work the target's runner starts as a producer, and counts it in the
     /// target's test span.
     pub fn testing<T>(&self, test: impl FnOnce() -> T) -> T {
-        self.work.test_started(Instant::now());
+        self.work.test_started(clock::now());
         let out = test();
-        self.work.test_ended(Instant::now());
+        self.work.test_ended(clock::now());
         out
+    }
+
+    /// How long the target's starts waited until the machine had room for them, and what the
+    /// longest wait was for. Waits at the same time count once.
+    pub fn start_wait(&self) -> Option<Room> {
+        self.work.waits.whole()
     }
 
     /// The runner's tool said it waited this long on a file lock.
@@ -71,7 +80,10 @@ impl super::Launcher {
 
 /// The launcher's running record, shared with the CPU sampler.
 #[derive(Debug, Default)]
-pub(super) struct Work(Mutex<Record>);
+pub(super) struct Work {
+    record: Mutex<Record>,
+    pub(super) waits: Waits,
+}
 
 #[derive(Debug, Default)]
 struct Record {
@@ -86,7 +98,7 @@ struct Record {
 
 impl Work {
     fn record(&self) -> std::sync::MutexGuard<'_, Record> {
-        lock(&self.0)
+        lock(&self.record)
     }
 
     pub(super) fn activity(&self) -> Activity {
@@ -131,7 +143,8 @@ impl Work {
         if r.tests_live == 0
             && let Some(since) = r.testing_since.take()
         {
-            r.tested = Some(r.tested.unwrap_or_default() + at.saturating_duration_since(since));
+            let span = at.saturating_duration_since(since);
+            r.tested = Some(r.tested.unwrap_or_default() + span);
         }
     }
 
@@ -155,6 +168,9 @@ impl Work {
         }
     }
 }
+
+#[cfg(test)]
+mod waits;
 
 #[cfg(test)]
 mod tests {

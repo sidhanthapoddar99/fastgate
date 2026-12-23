@@ -3,6 +3,7 @@
 //! each lies and what it is built from, and which build C, SWIG or assembly code beside Go.
 
 mod assembly;
+mod embeds;
 pub(crate) mod package;
 
 use package::{Module, Package};
@@ -74,9 +75,8 @@ pub(crate) struct Listed {
     /// Non-standard dependency packages with their directory and listed files, so locally vendored
     /// packages join the pass key's exact files without walking unrelated vendor content.
     pub(crate) foreign_packages: Vec<(PathBuf, Vec<PathBuf>)>,
-    /// Whether any own package declares `//go:embed` patterns (which can match files inside
-    /// `testdata`, `.`-, or `_`-prefixed directories).
-    pub(crate) has_embeds: bool,
+    /// Each place in which any file can change the list, because a package embeds from it.
+    pub(crate) embeds: BTreeSet<PathBuf>,
 }
 
 /// The packages in what `go list` printed.
@@ -84,9 +84,7 @@ pub(crate) fn read(printed: &str) -> Result<Listed, String> {
     let packages = Package::read(printed)?;
     let mut listed = Listed::default();
     for package in &packages {
-        if !package.standard {
-            listed.has_embeds |= package.has_embeds();
-        }
+        listed.embeds.extend(package.embeds());
         if !package.own() {
             listed
                 .releases

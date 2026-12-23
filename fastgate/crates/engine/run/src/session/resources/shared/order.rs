@@ -235,6 +235,15 @@ fn next(pending: &mut Requests, live: &BTreeMap<String, String>, fixed: bool) ->
     pending.pop().expect("nonempty pending")
 }
 
+/// What a job that needs a service waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The memory of the services and copies that others hold.
+    Memory,
+    /// A place on a kept service whose copies are all taken.
+    Copies,
+}
+
 /// Register all remaining consumers before acquiring a service. A wave
 /// may overlap only a prefix of the order that fits as one allocation.
 pub struct Claims {
@@ -266,6 +275,16 @@ impl Claims {
         self.pending.contains_key(id)
     }
     pub fn ready(&self) -> Vec<JobId> {
+        self.admit().0
+    }
+
+    /// Why the jobs with services that may not start yet wait, when any does.
+    pub fn stop(&self) -> Option<Stop> {
+        self.admit().1
+    }
+
+    /// The jobs that may start, in order, and what stops the first one that may not.
+    fn admit(&self) -> (Vec<JobId>, Option<Stop>) {
         let mut live = self.live.clone();
         live.extend(self.warm.clone());
         let mut private: u64 = self.active.iter().map(|id| self.pending[id].private).sum();
@@ -289,7 +308,7 @@ impl Claims {
                     .is_some_and(|n| *n > cap - needed)
             }) {
                 // Keep the memory order even when a service is at its limit.
-                break;
+                return (jobs, Some(Stop::Copies));
             }
             for (name, (needed, _)) in &claim.limited {
                 *batches.entry(name).or_default() += needed;
@@ -297,11 +316,11 @@ impl Claims {
             live.extend(claim.shared.clone());
             private = private.saturating_add(claim.private);
             if sum(&live).saturating_add(private) > self.limit {
-                break;
+                return (jobs, Some(Stop::Memory));
             }
             jobs.push(id.clone());
         }
-        jobs
+        (jobs, None)
     }
 
     pub fn begin(&mut self, id: &JobId) -> Result<(), String> {

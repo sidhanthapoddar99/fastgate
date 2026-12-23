@@ -1,4 +1,6 @@
+use super::store::TABLE;
 use super::*;
+use fastgate_base::fs::claimed::Claimed as Folder;
 
 const GIB: u64 = 1 << 30;
 const ANY: Next = Next::Case {
@@ -6,11 +8,21 @@ const ANY: Next = Next::Case {
     takes: Takes::Unknown,
 };
 
+/// A run with `memory`, whose table lies in memory: the test's folder stands for that.
 fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
     let dir = tempfile::tempdir().expect("a folder");
     let run = Folder::claim(&dir.path().join("run")).expect("claimed");
-    let turns = Turns::open(&run, Allowance { memory, most: None }, 8).expect("made");
+    let place = Place {
+        run: &run,
+        memory: Some(dir.path()),
+    };
+    let turns = Turns::open(place, Allowance { memory, most: None }, 8).expect("made");
     (dir, run, turns)
+}
+
+/// The place of the table of `run` for another process of it.
+fn joins(run: &Folder) -> Place<'_> {
+    Place { run, memory: None }
 }
 
 /// Whether a launch of 3 GiB, more than a build leaves beside it, must wait.
@@ -47,7 +59,7 @@ fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
         memory: 0,
         most: None,
     };
-    let other = Turns::open(&run, unlike, 1).expect("another worker's view");
+    let other = Turns::open(joins(&run), unlike, 1).expect("another worker's view");
     let refused = other
         .launch(("b", 1), ANY, (GIB, None))
         .expect_err("nothing of the run starts");
@@ -65,6 +77,40 @@ fn a_build_that_is_alone_leaves_no_room_for_a_case() {
         assert_eq!(build.jobs(), Some(jobs), "alone: {alone}");
         build.end().unwrap();
     }
+}
+
+/// A look at the cores helps the workers of the run, which are other processes, for its time only.
+#[test]
+fn a_look_at_idle_cores_counts_for_its_time() {
+    let (_dir, run, turns) = turns(16 * GIB);
+    turns.width(Some(1)).unwrap();
+    let launch = || turns.launch(("a", 0), ANY, (GIB, None)).unwrap();
+    let first = launch().expect("free");
+    let idle = Busy {
+        run: 0,
+        machine: 0,
+        usual: 1,
+    };
+    let allowance = Allowance {
+        memory: 16 * GIB,
+        most: None,
+    };
+    let coordinator = Turns::open(joins(&run), allowance, 8).expect("the same table");
+    let minute = Duration::from_secs(60);
+    for (busy, lasts, starts) in [
+        (Some(idle), Duration::ZERO, false),
+        (None, minute, false),
+        (Some(idle), minute, true),
+    ] {
+        assert!(launch().is_none(), "it waits");
+        coordinator.look(Some(idle), lasts).unwrap();
+        coordinator.look(busy, lasts).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let more = launch();
+        assert_eq!(more.is_some(), starts, "{busy:?} {lasts:?}");
+        more.into_iter().for_each(|grant| grant.end().unwrap());
+    }
+    first.end().unwrap();
 }
 
 /// A grant that a path drops gave no proof that its processes are gone.
@@ -121,17 +167,23 @@ fn a_wait_under_way_ends_when_a_grant_is_kept() {
 #[test]
 fn a_return_that_cannot_be_written_stops_this_process() {
     use std::os::unix::fs::PermissionsExt;
-    let (_dir, _run, turns) = turns(4 * GIB);
+    let (dir, _run, turns) = turns(4 * GIB);
     let case = turns
         .launch(("a", 0), ANY, (GIB, None))
         .unwrap()
         .expect("free");
-    let folder = turns.folder.path().to_owned();
-    let set = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
-    set(0o500).expect("read only");
-    let writable = std::fs::write(folder.join("probe"), b"").is_ok();
+    let disk = turns.store.folder.path().to_owned();
+    let memory = dir.path().join(disk.file_name().expect("a name"));
+    let set = |mode| {
+        for folder in [&disk, &memory] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).expect("set");
+        }
+    };
+    set(0o500);
+    let probe = |folder: &std::path::PathBuf| std::fs::write(folder.join("probe"), b"").is_ok();
+    let writable = probe(&disk) || probe(&memory);
     let ended = case.end();
-    set(0o700).expect("writable again");
+    set(0o700);
     if writable {
         // An account that ignores permissions cannot stage this failure.
         return;
@@ -175,7 +227,7 @@ fn a_loss_is_final_for_everyone() {
         memory: 0,
         most: None,
     };
-    let other = Turns::open(&run, unlike, 1).expect("the same table");
+    let other = Turns::open(joins(&run), unlike, 1).expect("the same table");
     assert!(!full(&other));
     turns
         .settle("a", Some("its processes may still run"))
@@ -189,15 +241,18 @@ fn a_loss_is_final_for_everyone() {
 
 #[test]
 fn a_table_that_cannot_be_trusted_is_an_error() {
-    let (_dir, _run, turns) = turns(4 * GIB);
-    let text = |turns: &Turns| turns.folder.read(TABLE).unwrap().expect("a table");
-    let good = String::from_utf8(text(&turns)).expect("text");
-    for bad in ["", "{", &good.replacen("\"version\":2", "\"version\":3", 1)] {
-        turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
+    let (dir, _run, turns) = turns(4 * GIB);
+    let good = turns.store.lock().unwrap().read().unwrap();
+    let good = String::from_utf8(good.expect("a table")).expect("text");
+    let version = |of: u32| format!("\"version\":{of}");
+    let newer = good.replacen(&version(table::VERSION), &version(table::VERSION + 1), 1);
+    for bad in ["", "{", &newer] {
+        turns.store.lock().unwrap().write(bad.as_bytes()).unwrap();
         assert!(turns.launch(("a", 0), ANY, (GIB, None)).is_err(), "{bad}");
         assert!(turns.line("a", 0).ready(1, 0).is_err(), "{bad}");
     }
-    turns.folder.remove(TABLE).unwrap();
+    let folder = turns.store.folder.path().file_name().expect("a name");
+    std::fs::remove_file(dir.path().join(folder).join(TABLE)).expect("the table");
     assert!(turns.launch(("a", 0), ANY, (GIB, None)).is_err());
 }
 
@@ -271,22 +326,12 @@ fn a_worker_that_kept_a_grant_waits_for_nothing_more() {
 /// A refusal is read without the table's lock, so a stuck writer that holds it delays no look.
 #[test]
 fn a_refusal_is_read_while_a_writer_holds_the_lock() {
-    let dir = tempfile::tempdir().expect("a folder");
-    let run = Folder::claim(&dir.path().join("run")).expect("the run's folder");
-    let turns = Turns::open(
-        &run,
-        Allowance {
-            memory: 4 << 30,
-            most: None,
-        },
-        8,
-    )
-    .expect("the table");
+    let (_dir, _run, turns) = turns(4 * GIB);
     assert_eq!(turns.refusal(), Ok(None));
     turns
         .settle("a", Some("its processes were not shown gone"))
         .unwrap();
-    let _writer = turns.lock().expect("the lock");
+    let _writer = turns.store.lock().expect("the lock");
     let started = std::time::Instant::now();
     assert_eq!(
         turns.refusal(),

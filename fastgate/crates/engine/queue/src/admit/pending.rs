@@ -223,7 +223,7 @@ impl Queue {
         let (disk, recovery_due, may_recover) =
             fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
         pending.inventory = may_recover;
-        disk.check(pending.ticket.disk.iter())?;
+        disk.admits(&pending.ticket)?;
         waiting_for.check(run)?;
         let step = fastgate_base::bounded_io::within(deadline, || {
             self.commit_offer(pending, waiting_for, &disk)

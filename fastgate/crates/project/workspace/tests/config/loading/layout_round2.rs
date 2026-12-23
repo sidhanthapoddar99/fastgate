@@ -293,6 +293,39 @@ fn the_old_cleanup_switch_reads_as_its_days_with_a_warning_and_a_disagreeing_pai
 }
 
 #[test]
+fn an_old_key_in_a_file_that_never_took_it_is_told_its_name_of_today() {
+    for (text, says) in [
+        (
+            "[cache]\nmax-pass-bytes = 5\n",
+            "`cache.max-pass-bytes` is now `retention.max-pass-bytes`",
+        ),
+        ("[builds]\nram-budget = 5\n", "`builds` is now `ram`"),
+    ] {
+        let s = Setup::new(&[("fastgate.toml", text)], &[]);
+        let faults = s.load(&[], &[]).expect_err(text);
+        assert_eq!(faults[0].code.id, "FG2010", "{faults:?}");
+        let notes = &faults[0].notes;
+        assert!(notes.iter().any(|note| note == says), "{notes:?}");
+    }
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn explain_answers_an_old_key_with_the_key_that_took_its_place() {
+    use fastgate_workspace::config::explain::explain;
+    for (old, new) in [
+        (
+            "retention.clean-old-builds",
+            "retention.old-builds-after-days",
+        ),
+        ("cache.max-pass-bytes", "retention.max-pass-bytes"),
+        ("testing.budget", "test.budget"),
+    ] {
+        assert_eq!(explain(old).expect(old).key, new, "{old}");
+    }
+}
+
+#[test]
 fn the_cleanup_numbers_are_checked_against_their_ranges() {
     let global = |text: &str| {
         let s = Setup::new(&[("fastgate.toml", "")], &[("fastgate.toml", text)]);

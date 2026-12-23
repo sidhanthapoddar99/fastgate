@@ -376,9 +376,7 @@ fn running(
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
         claim: t.ask.claims_only(),
         disk_start_block: disk
-            .blockages(crate::disk::policies_for(leases, &t.registration(), |_| {
-                true
-            }))
+            .blockages(crate::disk::policies_for(leases, &t.registration(), true))
             .as_ref()
             .map(reason_text),
         group_uncertainty: launch
