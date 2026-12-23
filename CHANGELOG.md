@@ -21,6 +21,7 @@ Changed
 - A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.
 - Test cases with their own database copy wait far less for each other while the copies are made and dropped.
 - The end of a run with many database copies is faster, because all secrets are searched for at once.
+- **A Rust crate that two targets test is compiled once.** A target that names its kinds, such as `lib = true`, beside one that tests the same package with Cargo's defaults, used to compile the crate and what it depends on a second time with other features. Both now share one build.
 
 Fixed
 

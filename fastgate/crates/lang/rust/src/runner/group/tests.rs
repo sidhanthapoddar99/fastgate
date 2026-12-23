@@ -55,6 +55,8 @@ pub(super) fn group(shares: Vec<RustShare>) -> RustGroup {
         features: shares.iter().flat_map(|s| s.features.clone()).collect(),
         targets,
         shares,
+        guests: Vec::new(),
+        selected: Vec::new(),
         build_settings: Default::default(),
         only_held: false,
     }

@@ -224,6 +224,11 @@ pub struct RustGroup {
     pub targets: RustTargets,
     /// Each member's own share of the build, in member order.
     pub shares: Vec<RustShare>,
+    /// Targets that name their kinds, and whose packages the members test with Cargo's default
+    /// kinds. They take their tests from this build and add nothing to it.
+    pub guests: Vec<RustShare>,
+    /// The members and guests that the run selects.
+    pub selected: Vec<String>,
     /// The agreed build settings every member of the group shares.
     pub build_settings: BuildSettings,
     /// Whether the target takes this build only when its build folder already holds it, and

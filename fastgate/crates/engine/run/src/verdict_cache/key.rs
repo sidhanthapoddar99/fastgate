@@ -89,6 +89,10 @@ impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
             build_settings: _,
             // It decides whether the key names the group at all.
             only_held: _,
+            // A guest's own share is the target's own settings, and the build is the same with it.
+            guests: _,
+            // Who else runs changes how often Cargo is asked, not what it builds for a target.
+            selected: _,
         } = group;
         Self {
             features,
