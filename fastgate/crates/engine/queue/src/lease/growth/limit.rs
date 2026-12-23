@@ -1,128 +1,120 @@
-//! How the memory limit of a live run goes up, and how the run and the queue hear of it.
+//! How the memory of a live run goes up and comes back, and how the run and the queue hear of it.
+//!
+//! Two numbers do two jobs. The queue admits other runs against the promise in the run's record. The
+//! kernel's limit only stops a run that runs away, so it goes up before anyone may use more and never
+//! comes down: lowering it could kill a run that is well. A run that runs away after it gave a loan
+//! back can take what it once borrowed on top of what it holds. The queue sees that, because it
+//! charges a run for all it uses, and starts nothing without memory that is really free.
 
 use super::CapacityEvents;
 use crate::Lease;
 use crate::machine::units::Pin;
 use crate::scope::Slice;
 use crate::store::{Admission, LaunchRecord};
-use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// systemd raises a limit in milliseconds. A run that does not get it in this time goes on without.
-const RAISED_WITHIN: Duration = Duration::from_secs(2);
+pub(super) const RAISED_WITHIN: Duration = Duration::from_secs(2);
 /// A later look asks again for this long at most, because a coordinator starts nothing meanwhile.
 const ASKED_AGAIN: Duration = Duration::from_millis(100);
 
-/// How the run's memory limit stands after the last time the run asked for more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Limit {
-    /// The queue knows it, so the run may ask for more.
-    Known,
-    /// The run keeps the memory it has and never asks.
-    Fixed,
-    /// systemd was asked, and nobody has seen the limit go up, or the queue could not be told that it
-    /// did. The promise stays charged, because the limit is up or systemd may still raise it.
-    Awaited,
-    /// systemd could not be asked, so the run goes on with the memory it has.
-    Unreachable,
+/// What a run asked for on top of the memory that is its own. The queue is always told what follows
+/// from both, so whatever it could not be told is right again after the next look.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::lease) struct Raises {
+    /// What the run has as its own once its limit is up and the queue knows it. It stays charged as
+    /// long as systemd may still raise the limit.
+    pub(super) awaited: Option<u64>,
+    /// What it borrows beside its own.
+    pub(super) loan: u64,
+    /// systemd could not be asked for more memory of the run's own, so the run grows only as far as the
+    /// memory it has reaches.
+    pub(super) refused: bool,
+}
+
+impl Raises {
+    /// What the queue charges the run for, when that is more than its `own` memory.
+    pub(super) fn promise(self, own: u64) -> Option<u64> {
+        let borrows = own.saturating_add(self.loan);
+        Some(borrows.max(self.awaited.unwrap_or(0))).filter(|all| *all > own)
+    }
 }
 
 impl CapacityEvents {
-    /// Asks once more for a limit that did not go up in time. systemd need not act on a request whose
-    /// sender gave up before it was read, so nothing else may raise that limit. The memory is charged
-    /// already, and [`Self::settle`] reads what came of it.
-    pub(super) fn ask_again(&self, lease: &Lease) {
-        if *lock(&self.limit) != Limit::Awaited {
-            return;
-        }
-        if let Ok(record) = lease.store.registered_launch(&lease.registration())
-            && let Some(memory) = record.promised_memory
-            && !record.is_limited_to(memory)
+    /// Asks once more for a limit that did not go up in time, because systemd need not act on a request
+    /// whose sender gave up before it was read. [`Self::settle`] reads what came of it.
+    pub(super) fn ask_again(&self, lease: &Lease, raises: Raises) {
+        if let Some(memory) = raises.awaited
+            && let Ok(record) = lease.store.registered_launch(&lease.registration())
         {
             let _ = record.raise(memory, ASKED_AGAIN);
         }
     }
 
-    /// Writes what the queue has not heard of the last look: the `width` it left the run on, a limit
-    /// that went up only since then, which everyone may use from now on, and a promise that systemd
-    /// was never told of, which nothing can raise.
+    /// Writes the `width` of the run and what it is charged for. A limit that went up makes the memory
+    /// it was raised for the run's own: everyone may use it from now on.
     pub(super) fn settle(
         &self,
         lease: &Lease,
         admission: &Admission,
         record: &mut LaunchRecord,
-        width: u32,
+        (width, raises): (u32, &mut Raises),
     ) -> Result<()> {
-        let mut limit = lock(&self.limit);
-        let awaited = record.promised_memory.filter(|_| *limit == Limit::Awaited);
-        let arrived = awaited.filter(|memory| record.is_limited_to(*memory));
+        let held = lease.runner_memory();
+        let arrived = raises.awaited.filter(|memory| record.allows(*memory));
+        let own = arrived.unwrap_or(held);
+        let mut next = *raises;
         let mut now = record.clone();
         now.expanded_threads = lease.expansion(width);
-        if let Some(memory) = arrived {
-            now.confirm(memory);
-        } else if *limit == Limit::Unreachable {
-            now.promised_memory = None;
+        if arrived.is_some() {
+            next.awaited = None;
+            // What the run gets of its own it owes no more.
+            next.loan = next.loan.saturating_sub(own.saturating_sub(held));
+            now.expanded_memory = arrived;
         }
+        now.promised_memory = next.promise(own);
         if now != *record {
             lease.store.write_launch(admission, lease.run(), &now)?;
             *record = now;
         }
-        if let Some(memory) = arrived {
-            lease.runner_memory.store(memory, Ordering::Release);
-            *limit = Limit::Known;
-        }
+        lease.runner_memory.store(own, Ordering::Release);
+        *raises = next;
         Ok(())
     }
 
-    /// Raises the run's limit to the `memory` it was promised, and lets everyone use it once the
-    /// kernel has it. `false` when it did not go up, or the queue could not be told: the run then
-    /// keeps the `width` it had, and the next look finds out what became of the limit.
+    /// Raises the run's limit to the memory it awaits, so that the run and everyone in it may use it on
+    /// its `next` width. `false` when the limit did not go up, or the queue could not be told: the run
+    /// then keeps the `width` and the memory it has, and the next look finds out what became of it.
     pub(super) fn raised(
         &self,
         lease: &Lease,
-        (promised, memory): (&LaunchRecord, u64),
-        width: u32,
+        record: &LaunchRecord,
+        (width, next): (u32, u32),
+        raises: &mut Raises,
     ) -> bool {
-        let raised = promised.raise(memory, RAISED_WITHIN);
-        let up = raised == Ok(true);
-        let told = self.tell(lease, up.then_some(memory), width).is_ok();
-        *lock(&self.limit) = match raised {
-            Ok(true) if told => Limit::Known,
-            Ok(_) => Limit::Awaited,
-            Err(_) => Limit::Unreachable,
+        let up = match record.raise(raises.awaited.unwrap_or(0), RAISED_WITHIN) {
+            Ok(up) => up,
+            Err(_) => {
+                // Nobody asked systemd, so the limit cannot go up any more.
+                (raises.awaited, raises.refused) = (None, true);
+                false
+            }
         };
-        if up && told {
-            lease.runner_memory.store(memory, Ordering::Release);
-        }
-        up && told
-    }
-
-    /// Writes how the raise ended: the memory everyone may use from now on, or the `width` the run
-    /// keeps without it.
-    pub(super) fn tell(&self, lease: &Lease, memory: Option<u64>, width: u32) -> Result<()> {
-        let admission = lease.store.admission()?;
-        let mut record = lease.store.registered_launch(&lease.registration())?;
-        match memory {
-            Some(memory) => record.confirm(memory),
-            None => record.expanded_threads = lease.expansion(width),
-        }
-        lease.store.write_launch(&admission, lease.run(), &record)
+        let width = if up { next } else { width };
+        let told = lease.store.admission().and_then(|admission| {
+            let mut record = lease.store.registered_launch(&lease.registration())?;
+            self.settle(lease, &admission, &mut record, (width, raises))
+        });
+        up && told.is_ok() && raises.awaited.is_none()
     }
 }
 
 impl LaunchRecord {
     /// Whether the run has a slice of its own, with a limit for its runner alone.
-    pub(super) fn raises(&self) -> bool {
+    pub(in crate::lease) fn raises(&self) -> bool {
         self.slice_dir.is_some() && self.external_memory.is_none()
-    }
-
-    /// Lets everyone use `memory` from now on. A higher limit that systemd was asked for before can
-    /// still come, so it stays charged.
-    fn confirm(&mut self, memory: u64) {
-        self.expanded_memory = Some(memory);
-        self.promised_memory = self.promised_memory.filter(|more| *more > memory);
     }
 
     /// The run's slice, once it is shown to be the one this record made, for as long as it is pinned.
@@ -133,16 +125,19 @@ impl LaunchRecord {
         Ok((slice, pinned))
     }
 
-    /// Raises the limits of the run's units, and says whether they are up after `within` at most. An
-    /// error says that systemd was never asked.
+    /// Lets the kernel give the run's units `memory`, and says whether it does after `within` at most.
+    /// A limit that is that high already stays as it is. An error says that systemd was never asked.
     pub(super) fn raise(&self, memory: u64, within: Duration) -> std::result::Result<bool, String> {
         let (slice, _pinned) = self.own_slice()?;
+        if slice.allows(memory) {
+            return Ok(true);
+        }
         slice.raise_memory(memory, Instant::now() + within)
     }
 
-    /// Whether the kernel holds the run's units to `memory`.
-    fn is_limited_to(&self, memory: u64) -> bool {
+    /// Whether the kernel gives the run's units `memory`.
+    pub(super) fn allows(&self, memory: u64) -> bool {
         self.own_slice()
-            .is_ok_and(|(slice, _pinned)| slice.is_limited_to(memory))
+            .is_ok_and(|(slice, _pinned)| slice.allows(memory))
     }
 }

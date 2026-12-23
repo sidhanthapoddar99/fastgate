@@ -187,7 +187,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          \x20    grants::denies_expired src/grants.rs:88 left 3, right 4\n\
          \x20✓ web    400 cases · 41s\n\
          \x20✓ docs   3 cases\n\
-         \x20– parity not run\n\
+         \x20! parity not run\n\
          Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 not run · width 1.4 of 32 · idle 35%\n\
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"
@@ -196,10 +196,15 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
     let wait = |ms: u64| json!({"waited_ms": ms, "program": "sleep", "stopped": ms > 10_000});
     left["failures"][0]["left_running"] = wait(10_003);
     left["targets"][1]["left_running"] = wait(4_000);
+    left["targets"][0]["start_wait"] = json!({"waited_ms": 62_000, "why": "memory is low"});
+    left["steps"] =
+        json!([{"name": "gen", "start_wait": {"waited_ms": 2_000, "why": "memory is low"}}]);
     let left = text(&run::summary(&summary(&left, None), 120, &theme()));
     for line in [
         "left 3, right 4\n     fastgate waited 10s for `sleep`, which the case left running, then stopped it\n",
+        "waited: target `api`: fastgate waited 1m02s for room to start a command: memory is low\n",
         "waited: target `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
+        "waited: step `gen`: fastgate waited 2.0s for room to start a command: memory is low\n",
     ] {
         assert!(left.contains(line), "{left}");
     }

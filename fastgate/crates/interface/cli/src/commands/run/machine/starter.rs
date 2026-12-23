@@ -348,7 +348,7 @@ impl Starter<'_> {
             // Only a loan needs to know what each thread used.
             let threads = self.queue.limits.lends.then(|| lease.held_threads());
             let ran = (work.picked.targets.as_slice(), threads.flatten());
-            forecast::record(history, &finished, judged, ran);
+            forecast::record(history, &finished, judged, ran, lease);
         }
         if let Some(timing) = &mut timings
             && let [target] = work.picked.targets.as_slice()

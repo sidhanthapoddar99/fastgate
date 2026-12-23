@@ -179,10 +179,7 @@ fn each_profile_starts_a_producer_in_the_order_its_platform_places_one() {
     assert_eq!(ending, Ending::Exited(0));
     let placement = fixture.home.placement();
     confirm_started(placement, &fixture.marker(), false).expect("the producer is shown placed");
-    assert_eq!(
-        *PHASES.lock().expect("phases"),
-        [WorkPhase::Preflight, WorkPhase::Handoff]
-    );
+    assert_eq!(*PHASES.lock().expect("phases"), [WorkPhase::Handoff]);
     let id = fixture.unit();
     let expected = match placement {
         // Creation places the producer at once, so nothing may exist before the handoff.
@@ -217,7 +214,7 @@ fn under_macos_a_refused_handoff_starts_nothing() {
                   _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
      -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(()),
+            WorkPhase::Preflight | WorkPhase::Case => Ok(()),
             WorkPhase::Handoff => Err(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::run::CANNOT_START,
                 "the share was revoked",

@@ -403,6 +403,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     history("pass")
         .record_whole(MeasuredRun::judged(&sample, 0).unwrap(), Some(4))
@@ -528,4 +529,29 @@ fn copies_beside_seven_kept_servers(memory: &str) -> u32 {
 fn a_pool_gets_its_second_worker_when_the_kept_servers_say_what_they_use() {
     assert_eq!(copies_beside_seven_kept_servers("memory: 1GiB\n"), 2);
     assert_eq!(copies_beside_seven_kept_servers("memory: 768MiB\n"), 3);
+}
+
+#[test]
+fn a_target_that_may_not_start_says_what_its_service_lacks() {
+    use fastgate_run::session::resource_order::{Claim, Claims, Stop};
+    use fastgate_workspace::config::JobId;
+    let [a, b] = ["a", "b"].map(|name| JobId::Target(name.into()));
+    let stop = |claim: Claim, memory| {
+        let jobs = vec![(a.clone(), claim.clone()), (b.clone(), claim)];
+        let mut claims = Claims::new(jobs, memory, false).unwrap();
+        let first = claims.ready()[0].clone();
+        claims.begin(&first).unwrap();
+        claims.stop()
+    };
+    let private = |private| Claim {
+        private,
+        ..Default::default()
+    };
+    assert_eq!(stop(private(1), 2), None);
+    assert_eq!(stop(private(2), 3), Some(Stop::Memory));
+    let places = Claim {
+        limited: [("kept".to_owned(), (2, 3))].into(),
+        ..Default::default()
+    };
+    assert_eq!(stop(places, 9), Some(Stop::Copies));
 }

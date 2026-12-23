@@ -12,7 +12,9 @@ The queue shares CPU across runs. Once a run has started and the machine has a f
 
 A long suite that is offered only few threads waits up to 10 s for more (§ Limits for one project or target).
 
-A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. A command that already runs keeps the threads it started with, because it read its count when it started.
+A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
+
+A run that holds its share can still wait before each command it starts: while the machine has less free memory than the memory floor, or while programs stall for want of memory. From 0.7.1 it says so once a wait has lasted a second. The progress line, the run's log and the run's line in `fastgate queue` show `<target> waits for room to start a command: <what is lacking>` while it lasts. The end of the run says `fastgate waited 20s for room to start a command: …` for the target. The wait counts neither as the command's time nor against its time limit. The target's own time stands still too while nothing else of the target runs, a hook of its database included. All waits of one target, step or check unit together last at most its time limit. Then it ends with FG8011 and exit 3, because its command never started. Do not stop such a run. It goes on by itself once memory is free.
 
 | Command | Shows |
 |---|---|
@@ -22,7 +24,7 @@ A `fastgate run` that started on fewer threads than its targets can use takes mo
 | `fastgate tui` | the same as a live view; its Vulnerabilities page shows every project's findings |
 
 - The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
-- fastgate starts no new work while a disk it writes to is almost full. Free some space then.
+- fastgate starts no new run while a disk it writes to is almost full (`[reserve] disk-floor`). Free some space then. From 0.7.1 a run that has its share goes on, because its wait would free nothing, and its end says once what the disk had left (FG8036). It starts no further command on a disk with less than 1% or 512 MiB free, whichever is less, and what did not start ends with FG8037 and exit 3. Between the cases of a Rust target it looks every five seconds, so a few more can still start on a disk that just filled up. A command that stops a service of the run still starts.
 - Once a run has waited for 10 minutes, no newer run may pass it (`[reserve] starve-after` in the global config).
 
 ## How memory is asked for
@@ -76,6 +78,8 @@ Of two such runs the older one starts first. A run with `--filter` still goes ah
 A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
 
 The cases of a run of Rust tests also spread over threads that other programs leave free, and the memory limit grows to at most what a run that starts at that moment would get.
+
+While a core is idle and the run's own memory is used up, a run of Rust tests borrows memory for the next case. It borrows at most half of what is free, nothing while the machine is short of memory, and nothing that a waiting run could start with. The rest stays free for a run that asks for as much as this one did. The loan goes back as the cases end, sooner when another run waits for memory. `fastgate queue` counts it as memory of the run. A run whose own services hold a part of its memory borrows none.
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 

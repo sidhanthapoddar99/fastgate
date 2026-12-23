@@ -8,6 +8,7 @@ pub mod guard;
 pub mod left;
 pub mod native_case;
 pub mod owned;
+pub mod room;
 pub mod writes;
 mod writes_usage;
 

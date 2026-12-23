@@ -339,6 +339,20 @@ fn fg_of(lines: &[Line<'_>], text: &str) -> Option<Color> {
 }
 
 #[test]
+fn a_target_ends_with_the_sign_and_colour_that_the_live_view_gives_its_result() {
+    let t = theme();
+    for (mark, status) in [
+        (Mark::Passed, outcome::PASSED),
+        (Mark::Failed, outcome::FAILED),
+        (Mark::NotRun, outcome::NOT_RUN),
+    ] {
+        let (sign, tone) = mark.glyph();
+        let (shown, word, role) = outcome(status);
+        assert_eq!((sign, tone.style(&t)), (shown, t.style(role)), "{word}");
+    }
+}
+
+#[test]
 fn each_mark_takes_its_meaning_from_the_theme() {
     for scheme in [Scheme::Violet, Scheme::Terminal] {
         let t = Theme::exact(scheme);
@@ -346,7 +360,7 @@ fn each_mark_takes_its_meaning_from_the_theme() {
         assert_eq!(fg_of(&lines, "✗"), Some(t.bad()));
         assert_eq!(fg_of(&lines, "✓"), Some(t.ok()));
         assert_eq!(fg_of(&lines, "↺"), Some(t.info()));
-        assert_eq!(fg_of(&lines, "–"), Some(t.warn()));
+        assert_eq!(fg_of(&lines, "!"), Some(t.warn()));
         let verdict = lines
             .iter()
             .flat_map(|l| l.spans.iter())

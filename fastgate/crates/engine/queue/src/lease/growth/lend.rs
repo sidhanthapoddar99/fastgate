@@ -6,6 +6,7 @@
 use super::super::Lease;
 use super::CapacityEvents;
 use crate::store::{Admission, LaunchRecord, Scan, Stage};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, Result};
 use fastgate_schedule::model::{Machine, Ticket};
 use fastgate_schedule::schedule::{self, Live};
@@ -80,11 +81,12 @@ impl CapacityEvents {
             false => self.grow_while(lease, now.width, now.wanted, runs),
         };
         let now = Use { width, ..now };
+        let mut raises = lock(&lease.raises);
         self.pending.store(false, Ordering::Release);
         let settled =
             |admission: &Admission, record: &mut LaunchRecord| -> std::result::Result<u32, E> {
                 let charged = record.charged_width(lease.threads());
-                self.settle(lease, admission, record, charged)?;
+                self.settle(lease, admission, record, (charged, &mut raises))?;
                 let fit = self.fitting(lease, admission, now);
                 let next = fit.as_ref().map_or(now.width, |fit| fit.width);
                 let gave_way =
@@ -102,7 +104,7 @@ impl CapacityEvents {
 
     /// Does `change` to the launch record under the admission lock, or nothing while the queue is
     /// out of reach, the run is not the one that runs, or its work ended.
-    fn recorded<T, E: From<Box<Diagnostic>>>(
+    pub(super) fn recorded<T, E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
         runs: &dyn Fn() -> bool,

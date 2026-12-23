@@ -38,6 +38,8 @@ pub(super) struct Pool<'p, 'c> {
     /// What gives each case a copy of the target's test database.
     pub database: Option<&'p fastgate_run::database::TargetDatabase<'p>>,
     pub member: &'p Member,
+    /// The threads the target can count on. More of its cases can run while the run's cores are idle.
+    pub width: u32,
     /// The target's doctest call, when it may run beside the cases.
     pub doctests: Option<&'p Doctests<'p, 'c>>,
     /// The folders of the packages the run's change edits, whose cases start first.
@@ -55,7 +57,7 @@ pub(super) fn execute(pool: &Pool<'_, '_>, jobs: Vec<Arc<Case>>, sink: &mut dyn 
     }
     let _run = fastgate_base::trace::target_span("test_run", pool.ctx.target);
     let began = Instant::now();
-    let order = Queue::open(pool.ctx.case_order, pool.member.cap() as usize);
+    let order = Queue::open(pool.ctx.case_order, pool.width as usize);
     let queue = order.edited(pool.edited);
     let counts = Counts::default();
     let doctests = outlast_doctests(pool, &queue, &jobs);
@@ -98,7 +100,7 @@ fn outlast_doctests(
     queue: &Queue<'_, Arc<Case>>,
     cases: &[Arc<Case>],
 ) -> bool {
-    let width = pool.member.cap();
+    let width = pool.width;
     let times = cases.iter().filter_map(|case| queue.recorded(&case.id));
     let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
         (sum.saturating_add(one), longest.max(one))

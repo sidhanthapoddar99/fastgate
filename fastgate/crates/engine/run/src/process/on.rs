@@ -23,7 +23,7 @@ impl<'c> On<'c> {
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
-        cap: Option<Duration>,
+        cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         let env = Binding::Test(extra_env, self.copy);
@@ -35,7 +35,7 @@ impl<'c> On<'c> {
     pub fn run_capturing(
         &self,
         argv: &[String],
-        cap: Option<Duration>,
+        cap: Duration,
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {

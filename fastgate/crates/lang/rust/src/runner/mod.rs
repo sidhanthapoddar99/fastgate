@@ -2,7 +2,6 @@
 
 pub(crate) mod args;
 mod cargo;
-mod clock;
 mod docs;
 mod group;
 mod harness;
@@ -26,6 +25,7 @@ use fastgate_run::contract::{
 };
 use fastgate_run::database::{Databases, TargetDatabase};
 use fastgate_run::placement::Placement;
+use fastgate_run::process::clock;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
 use std::collections::BTreeSet;
@@ -178,11 +178,14 @@ impl RustRunner<'_> {
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
         // The run can gain threads and memory while the target runs. Its table holds what runs at
-        // once to those it has.
+        // once to those it has, and lets more cases run while its cores are idle.
         let funded = self.funding.as_ref().filter(|f| f.allowance.is_some());
-        let most = funded.map_or(ctx.width, |funding| funding.width);
-        let width = fastgate_run::width::test_width(self.settings.threads, most)
-            .min(ctx.resource_case_limit());
+        let within = |threads: u32| {
+            fastgate_run::width::test_width(self.settings.threads, threads)
+                .min(ctx.resource_case_limit())
+        };
+        let width = within(funded.map_or(ctx.width, |funding| funding.width));
+        let most = within(funded.map_or(ctx.width, |_| u32::MAX));
         let metadata = {
             let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
             cargo::metadata(ctx, &self.settings.build, deadline)?
@@ -233,7 +236,7 @@ impl RustRunner<'_> {
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
-        let member = self.member(ctx, width, deadline)?;
+        let member = self.member(ctx, most, deadline)?;
         let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
         let mut executed = self.native(
             ctx,
@@ -250,21 +253,21 @@ impl RustRunner<'_> {
         executed
     }
 
-    /// The target's place among the run's targets, with at most `width` launches at once.
+    /// The target's place among the run's targets, with at most `most` launches at once.
     fn member(
         &self,
         ctx: &RunCtx<'_>,
-        width: u32,
+        most: u32,
         deadline: Instant,
     ) -> fastgate_diag::Result<pool::slots::Member> {
         let open = |funding: &crate::jobs::Funding| {
             let (allowance, slots) = (funding.allowance?, funding.width);
-            let turns = Turns::open(ctx.invocation_folder, allowance, slots);
+            let turns = Turns::open(shared::turn::place(ctx), allowance, slots);
             Some(turns.map(|turns| (turns, (funding.member.clone(), funding.place))))
         };
         let run = self.funding.as_ref().and_then(open).transpose();
         let run = run.map_err(|why| incomplete(ctx, why))?;
-        Ok(pool::slots::Member::new(width, run, deadline))
+        Ok(pool::slots::Member::new(most, run, deadline))
     }
 
     /// Whether the target runs a case its inventory lists.

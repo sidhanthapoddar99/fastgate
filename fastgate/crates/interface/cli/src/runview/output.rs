@@ -238,7 +238,12 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
 
 /// One step in either a coordinator or a worker report.
 pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
-    json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log})
+    let mut doc =
+        json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
+    if let Some(room) = &st.start_wait {
+        doc["start_wait"] = json!(room);
+    }
+    doc
 }
 
 fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
@@ -274,6 +279,23 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
+/// What the target waited for, before and while it ran.
+fn waits(doc: &mut Value, t: &TargetReport, ran: bool) {
+    if let Some(ms) = t.in_run_queue_ms {
+        doc["in_run_queue_ms"] = json!(ms);
+        doc["in_run_queue_reason"] = json!(if ran { "serial" } else { "setup" });
+    }
+    if let Some(ms) = t.broker_wait_ms {
+        doc["broker_wait_ms"] = json!(ms);
+    }
+    if let Some(left) = &t.left_running {
+        doc["left_running"] = json!(left);
+    }
+    if let Some(room) = &t.start_wait {
+        doc["start_wait"] = json!(room);
+    }
+}
+
 fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     let report = shown.report;
     let mut doc = json!({
@@ -292,16 +314,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
-    if let Some(ms) = t.in_run_queue_ms {
-        doc["in_run_queue_ms"] = json!(ms);
-        doc["in_run_queue_reason"] = json!(if ran { "serial" } else { "setup" });
-    }
-    if let Some(ms) = t.broker_wait_ms {
-        doc["broker_wait_ms"] = json!(ms);
-    }
-    if let Some(left) = &t.left_running {
-        doc["left_running"] = json!(left);
-    }
+    waits(&mut doc, t, ran);
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }

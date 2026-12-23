@@ -15,6 +15,7 @@ use crate::runview::{
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::scratch::Scratch;
+use fastgate_lang_rust::builds::turn::Place;
 
 impl Plan<'_> {
     pub(super) fn start(&self, ready: Ready<'_>) -> Result<Outcome, Failure> {
@@ -101,10 +102,27 @@ impl Plan<'_> {
             fresh: crate::selection::reuses_nothing(self.args, &work.loaded.config)
                 || reuse::audit(self.args).is_some(),
         };
-        let mut progress = Progress::new(self.ctx, run_id, work.rerun);
-        machine.growing(&run.work, invocation_folder, |most| {
-            targets(&run, most, self.guard, &mut progress, diags)
-        })
+        // What runs before the first target starts is a step that it waits for.
+        let first = match self.role.job() {
+            Some(job) => (job.target.clone(), job.part.clone()),
+            None => (work.selection.first().cloned().unwrap_or_default(), None),
+        };
+        let mut progress = Progress::new(self.ctx, run_id, work.rerun, first);
+        machine.tells(progress.teller());
+        let place = Place {
+            run: invocation_folder,
+            memory: scratch.memory(),
+        };
+        // The coordinator of a target's worker looks for the whole run.
+        let mut growing = || {
+            machine.growing(&run.work, place, |most| {
+                targets(&run, most, self.guard, &mut progress, diags)
+            })
+        };
+        if job.is_some() {
+            return growing();
+        }
+        machine.looking((&run.work, self.role.plan()), place, growing)
     }
 
     fn append_results(

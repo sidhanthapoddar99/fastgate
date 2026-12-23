@@ -192,22 +192,23 @@ impl Settings {
     }
 
     /// The workspace file, when Go reads one.
-    fn workspace(&self) -> Option<&Path> {
+    pub(crate) fn workspace(&self) -> Option<&Path> {
         let work = Some(self.get("GOWORK")).filter(|work| !matches!(*work, "" | "off"));
         work.map(Path::new)
     }
 
     /// The workspace file and its sums, which say which modules the tests are built from.
     pub(crate) fn work(&self) -> Vec<PathBuf> {
-        let Some(work) = self.workspace() else {
-            return Vec::new();
-        };
-        let mut sums = work.as_os_str().to_owned();
+        let files = [self.workspace().map(Path::to_owned), self.work_sums()];
+        let there = files.into_iter().flatten().filter(|path| path.is_file());
+        there.collect()
+    }
+
+    /// Where Go keeps the sums of the workspace, a file that it writes itself.
+    pub(crate) fn work_sums(&self) -> Option<PathBuf> {
+        let mut sums = self.workspace()?.as_os_str().to_owned();
         sums.push(".sum");
-        [work.to_owned(), sums.into()]
-            .into_iter()
-            .filter(|path| path.is_file())
-            .collect()
+        Some(sums.into())
     }
 
     /// The list of the vendored modules, which Go checks them against. It lies beside the file

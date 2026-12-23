@@ -2,7 +2,7 @@
 //! doctest call on one of the target's test slots. It gets a home of its own inside the target's,
 //! so its stop and the proof that its processes are gone reach nothing else of the target.
 
-use super::{Captured, Launcher, Retire};
+use super::{Captured, Launcher, Retire, clock};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::producer::cases_apart;
@@ -30,6 +30,8 @@ impl Launcher {
         deadline: Instant,
         run: impl FnOnce(&Self) -> fastgate_diag::Result<Captured>,
     ) -> Apart {
+        // The proof takes as long as the processes take to go.
+        let _runs = clock::running();
         // One freeze settles the command.
         if !self.holds_apart() {
             self.deferred.store(true, Ordering::Relaxed);
@@ -82,6 +84,7 @@ impl Launcher {
             faults: Mutex::new(Vec::new()),
             left: Mutex::new(None),
             work_check: self.work_check.clone(),
+            room_limit: self.room_limit,
             lease_slice: self.lease_slice.clone(),
             hold_unit: self.hold_unit,
             log_failed: AtomicBool::new(false),

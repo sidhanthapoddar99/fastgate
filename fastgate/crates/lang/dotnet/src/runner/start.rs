@@ -153,7 +153,7 @@ impl<'a> Start<'a> {
             let server = server.display().to_string();
             let pipe = format!("-pipename:{}", self.pipe);
             let argv = words(&["dotnet", &server, &pipe, "-shutdown"]);
-            launcher.run(&argv, &self.env, Some(SHUTDOWN), &mut |_| false)?;
+            launcher.run(&argv, &self.env, SHUTDOWN, &mut |_| false)?;
         }
         // A server that is still there is found here, and is a fault.
         launcher.freeze()?;

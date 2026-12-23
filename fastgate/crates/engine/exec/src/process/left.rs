@@ -4,9 +4,9 @@
 use super::Retire;
 use std::time::{Duration, Instant};
 
-/// A shorter wait for a process that ends by itself is not told, because many a helper ends just
-/// after the command that started it.
-const WORTH_SAYING: Duration = Duration::from_secs(1);
+/// A shorter wait is not told, unless fastgate had to stop something. Many a helper process ends
+/// just after the command that started it.
+pub(super) const WORTH_SAYING: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Left {
@@ -25,7 +25,6 @@ pub struct Left {
 impl Left {
     /// The wait in one line, for what `whose` left running.
     pub fn said(&self, whose: &str) -> String {
-        let waited = fastgate_base::format::duration(self.waited_ms);
         let program = self.program.as_ref().map(|name| format!("`{name}`"));
         let what = program.as_deref().unwrap_or("a process");
         let end = if self.stopped {
@@ -33,8 +32,15 @@ impl Left {
         } else {
             ""
         };
-        format!("fastgate waited {waited} for {what}, which {whose} left running{end}")
+        let what = format!("{what}, which {whose} left running{end}");
+        waited_for(self.waited_ms, &what)
     }
+}
+
+/// The one line that tells a wait of fastgate's own, whatever it was for.
+pub(super) fn waited_for(waited_ms: u64, what: &str) -> String {
+    let waited = fastgate_base::format::duration(waited_ms);
+    format!("fastgate waited {waited} for {what}")
 }
 
 /// One wait for what outlived a command's own process.

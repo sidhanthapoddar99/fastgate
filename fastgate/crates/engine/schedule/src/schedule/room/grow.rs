@@ -38,6 +38,12 @@ impl Room {
             .saturating_add(as_i64(self.paid.covered(t)))
     }
 
+    /// As [`Self::available_to`], and no more than a cgroup above the run leaves.
+    fn bounded(&self, t: &Ticket, bound: Option<u64>) -> i64 {
+        let free = self.available_to(t);
+        bound.map_or(free, |bound| free.min(as_i64(bound)))
+    }
+
     /// The memory `t` starts with at least: its ask, or what is free when that is at least three
     /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
     /// programs always hold some of the memory of the machine or of a container, so the rest of it
@@ -52,8 +58,7 @@ impl Room {
         if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
             return asked;
         }
-        let free = u64::try_from(self.available_to(t)).map(|free| bound.unwrap_or(free).min(free));
-        match free {
+        match u64::try_from(self.bounded(t, bound)) {
             Ok(free) if free >= asked - asked / 4 => {
                 let least = growth.min_memory.max(growth.known.min(asked));
                 asked.min(free).max(least)
@@ -80,9 +85,8 @@ impl Room {
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
         };
-        let memory = self.available_to(t);
         let machine = Free {
-            memory: bound.map_or(memory, |room| memory.min(as_i64(room))),
+            memory: self.bounded(t, bound),
             threads: self.threads,
         };
         let project = self.projects.get(&t.who.project);
@@ -108,7 +112,11 @@ impl Room {
             });
         part.max(growth.wanted)
             .min(most)
-            .min(u64::try_from(memory).unwrap_or(0).saturating_sub(kept))
+            .min(
+                u64::try_from(self.available_to(t))
+                    .unwrap_or(0)
+                    .saturating_sub(kept),
+            )
             .max(asked)
     }
 }
@@ -172,27 +180,72 @@ pub fn live_growth(
     let Some((waiter, growth)) = starting_now(own, bounds) else {
         return (funded(held), held);
     };
-    let others: Vec<_> = leases
-        .iter()
-        .filter(|live| live.lease.run() != own.lease.run())
-        .cloned()
-        .collect();
-    let Some(bound) = room_above(&waiter, (own, used), &others) else {
+    let Some((room, bound)) = without(machine, leases, (own, used), &waiter) else {
         return (funded(held), held);
     };
-    // What the run itself uses now is no load beside it.
-    let mut machine = machine.clone();
-    machine.memory_available = machine.memory_available.saturating_add(used);
-    machine.busy_threads = (machine.busy_threads - own.cpu_threads.unwrap_or(0.0)).max(0.0);
-    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
-    let budget = waiter.ticket.policy.budget(&machine).strictest(kept);
-    let room = Room::new(&budget, &machine, &others);
     let memory = room.grown(&waiter.ticket, width, bound, 0).max(held);
     let next = funded(memory);
     let needed = growth
         .base
         .saturating_add(growth.per_thread.saturating_mul(next.into()));
     (next, memory.min(needed.max(growth.wanted)).max(held))
+}
+
+/// How many of the `wanted` bytes a live run may borrow now, beside the memory of its own. `used` and
+/// `bounds` are as in [`live_growth`]. At most half of what is free, and never what another run like
+/// this one waits for before it starts. That is what this run first asked for, and not what it holds
+/// now: a run gets more than its ask where there is room for it, and to keep that much free as well
+/// would leave a small machine nothing to lend.
+pub fn live_loan(
+    machine: &crate::model::Machine,
+    leases: &[Live],
+    (own, used): (&Live, u64),
+    bounds: &[Bound],
+    wanted: u64,
+) -> u64 {
+    let (held, next) = (own.lease.grant.memory, own.lease.ticket.ask.memory);
+    let stalls = machine
+        .memory_full10
+        .is_some_and(|p| p >= super::PRESSURE_STOP);
+    let Some((mut waiter, growth)) = starting_now(own, bounds).filter(|_| !stalls) else {
+        return 0;
+    };
+    let Some((room, bound)) = without(machine, leases, (own, used), &waiter) else {
+        return 0;
+    };
+    waiter.ticket.ask.memory = held;
+    waiter.ticket.ask.grow = Some(Growth {
+        most: growth.live.unwrap_or(0),
+        wanted: held.saturating_add(wanted),
+        ..Default::default()
+    });
+    let free = u64::try_from(room.bounded(&waiter.ticket, bound)).unwrap_or(0);
+    let free = free.saturating_sub(held);
+    let most = room.grown(&waiter.ticket, 0, bound, next);
+    most.saturating_sub(held).min(free / 2)
+}
+
+/// The room without `own`, whose programs use `used`, and the least that a cgroup above `waiter`
+/// leaves, which is `own` as it asks now. `None` when that cannot be told.
+fn without(
+    machine: &crate::model::Machine,
+    leases: &[Live],
+    (own, used): (&Live, u64),
+    waiter: &crate::schedule::Waiter,
+) -> Option<(Room, Option<u64>)> {
+    let others: Vec<_> = leases
+        .iter()
+        .filter(|live| live.lease.run() != own.lease.run())
+        .cloned()
+        .collect();
+    let bound = room_above(waiter, (own, used), &others)?;
+    // What the run itself uses now is no load beside it.
+    let mut machine = machine.clone();
+    machine.memory_available = machine.memory_available.saturating_add(used);
+    machine.busy_threads = (machine.busy_threads - own.cpu_threads.unwrap_or(0.0)).max(0.0);
+    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
+    let budget = waiter.ticket.policy.budget(&machine).strictest(kept);
+    Some((Room::new(&budget, &machine, &others), bound))
 }
 
 /// `own` as if it asked now, with what it may still grow to, or `None` when its memory may not grow.

@@ -108,12 +108,7 @@ fn a_producer_can_use_its_admitted_share_above_the_hard_floor() {
     let store = &queue.store;
     assert!(watch.breached().is_none());
     store
-        .resources_allow_start(
-            &reg,
-            &watch,
-            &store.disk_observation(&reg).expect("disk readings"),
-            false,
-        )
+        .resources_allow_start(&reg, &watch, false)
         .expect("the reserve already came out of the machine budget");
 }
 

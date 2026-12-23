@@ -293,6 +293,42 @@ impl Sample {
             .flatten()
     }
 
+    /// The ID of the one run that holds a lease. The claims of its workers lie beside the lease, and
+    /// keep nothing free.
+    pub(crate) fn running_lease(&self) -> String {
+        let lease = self.queue_entries("leases").find_map(|entry| {
+            let lease: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            let run = lease["run"].as_str().filter(|_| lease["kept"].is_object());
+            run.map(str::to_owned)
+        });
+        lease.expect("the run's lease")
+    }
+
+    /// Sets one limit that `run` keeps free on the sample's machine, such as `floor`, and gives the
+    /// one before. A limit over all memory makes the machine short until it is set back.
+    pub(crate) fn keep_free(&self, run: &str, limit: &str, bytes: u64) -> u64 {
+        let mut before = Value::Null;
+        self.change_lease(run, |lease| {
+            before = std::mem::replace(&mut lease["kept"][limit], Value::from(bytes));
+        });
+        before.as_u64().expect("a limit in bytes")
+    }
+
+    /// Changes what the lease of `run` says, while the run holds it.
+    pub(crate) fn change_lease(&self, run: &str, change: impl FnOnce(&mut Value)) {
+        let root = self.runtime().join("fastgate/queue/v5");
+        let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
+        let admission = store.admission().expect("admission lock");
+        let path = root.join(format!("leases/{run}.json"));
+        let mut lease: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
+        change(&mut lease);
+        // The run reads its lease all the time, so the file is replaced and never cut short.
+        let text = serde_json::to_vec(&lease).expect("encoded lease");
+        let _ = fastgate_base::fs::atomic::write(&path, &text).expect("change fixture limit");
+        admission.release().expect("release admission");
+    }
+
     /// Observe the fixture's private lease before starting a producer deadline.
     pub(crate) fn await_admission(&self, child: &mut Child) -> Instant {
         let suffix = format!("-{}.json", child.id());

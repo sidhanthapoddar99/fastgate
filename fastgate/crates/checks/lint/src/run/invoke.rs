@@ -377,7 +377,7 @@ pub fn error(c: &'static fastgate_diag::Code, cause: String) -> Box<Diagnostic> 
 fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
     let tool = unit.tool.name();
     match f {
-        Failed::Refused(mut d) => {
+        Failed::Refused(mut d) | Failed::NoRoom(mut d) => {
             d.cause = format!("{}: {}", unit.name, d.cause);
             d
         }

@@ -411,7 +411,6 @@ fn run_doc_once(
     mut turn: Funded,
     stop: Option<Stop<'_>>,
 ) -> fastgate_diag::Result<(Captured, fastgate_diag::Result<Retire>)> {
-    let _runs = super::clock::running();
     let (argv, environment) = invocation(settings, ctx, call, step, &turn);
     let environment = &super::cargo::asking_only(&environment);
     let cap = step

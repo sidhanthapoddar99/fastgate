@@ -108,14 +108,14 @@ impl Driver<'_, '_> {
         let steps = Suite {
             place: 0,
             slots: width,
+            least: width,
             processes: 0,
             each: 0,
             passes: false,
         };
-        match batch.suites.begin(run, steps).map_err(fault)? {
-            true => Ok(()),
-            false => Err(fault("the shared steps found the run's threads in use")),
-        }
+        let begun = batch.suites.begin(run, steps).map_err(fault)?;
+        let begun = begun.map_err(|_| fault("the shared steps found the run's threads in use"));
+        begun.map(drop)
     }
 
     /// Runs the shared `steps` in the worker of `job`, and stops at the first that fails. They
@@ -128,7 +128,12 @@ impl Driver<'_, '_> {
         watch: &Watch<'_>,
     ) -> Done {
         let task = Task::Steps(steps.clone());
-        let Launched { exit, report, .. } = self.launch(job, task, None, watch)?;
+        let Launched {
+            exit,
+            report,
+            waited,
+            ..
+        } = self.launch(job, task, None, watch)?;
         panic_for_test();
         let stopped = || {
             let first = steps.recipe.first().map_or("", String::as_str);
@@ -137,7 +142,8 @@ impl Driver<'_, '_> {
         };
         match exit {
             Ok(ObservedExit::Exited(Some(exit))) => {
-                let (packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
+                let (mut packet, _) = emit::read_job_packet(report).map_err(output_fault)?;
+                crate::runview::waited::add(packet.document.pointer_mut("/steps/0"), waited);
                 judged(packet, (job.run.as_str(), &steps.staging), exit)
             }
             Ok(ObservedExit::Stopped) => stopped(),

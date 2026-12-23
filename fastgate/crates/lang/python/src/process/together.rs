@@ -6,9 +6,10 @@ use super::{Bench, Job, Ran, cannot};
 use fastgate_base::fs::atomic;
 use fastgate_run::CaseResult;
 use fastgate_run::events::Events;
+use fastgate_run::process::clock;
 use std::path::PathBuf;
 use std::thread::{Scope, ScopedJoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How often the results are read while the processes run.
 const LOOK: Duration = Duration::from_millis(20);
@@ -115,7 +116,7 @@ impl<'a> Start<'a> {
         let Bench { ctx, until, .. } = self.bench;
         let (launcher, folder) = (ctx.launcher, ctx.folder);
         let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-        let left = until.saturating_duration_since(Instant::now());
+        let left = until.saturating_duration_since(clock::now());
         let (events, ends) = (Events::follow(&ready.events), ready.ends.clone());
         let copy = self.bench.workers.map(|w| &w.binding);
         let thread = scope.spawn(move || match self.beside {

@@ -138,10 +138,7 @@ fn a_producer_sits_suspended_in_its_job_until_the_handoff_releases_it() {
     let mut producer = start(&home, "print", Some(&check), &placed).expect("started");
     let pid = placed.lock().unwrap().expect("placed");
     assert_eq!(producer.id(), pid);
-    assert_eq!(
-        *phases.lock().unwrap(),
-        [WorkPhase::Preflight, WorkPhase::Handoff]
-    );
+    assert_eq!(*phases.lock().unwrap(), [WorkPhase::Handoff]);
     let out = std::thread::spawn({
         let out = producer.out.take();
         move || read_all(out)
@@ -169,7 +166,7 @@ fn a_refused_handoff_ends_the_producer_before_it_runs() {
                  _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
      -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(()),
+            WorkPhase::Preflight | WorkPhase::Case => Ok(()),
             WorkPhase::Handoff => {
                 Err(Diagnostic::error(&codes::queue::FLOOR_BROKEN, "no room").boxed())
             }

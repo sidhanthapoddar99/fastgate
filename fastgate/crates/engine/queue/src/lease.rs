@@ -10,6 +10,7 @@ use fastgate_base::process::Identity;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
+use fastgate_exec::process::room::{Told, Wait};
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ pub struct Lease {
     record: model::Lease,
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
+    raises: std::sync::Mutex<growth::Raises>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -32,6 +34,8 @@ pub struct Lease {
     claim_files: Vec<LeaseFile>,
     /// Claims of this registration already charged to the enclosing run.
     covered_claims: Vec<model::Ask>,
+    /// What this process writes to beside the disks of the enclosing run, by its own claims.
+    claimed_disks: Vec<model::DiskPolicy>,
     waited: Duration,
     /// Whether this process is the lease's command, by its launch receipt.
     pub(crate) own_command: bool,
@@ -107,10 +111,12 @@ impl Lease {
             launcher: queue.launcher.clone(),
             slice: None,
             runner_memory: record.grant.memory.into(),
+            raises: Default::default(),
             record,
             file: Some(file),
             claim_files: Vec::new(),
             covered_claims: Vec::new(),
+            claimed_disks: Vec::new(),
             waited,
             own_command: false,
             watch: Some(watch),
@@ -202,11 +208,13 @@ impl Lease {
         self.own_command
     }
 
-    /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
+    /// The limits the lease's own slice at `root` holds, read back against what the lease allows.
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
+        let record = self.store.registered_launch(&self.registration());
+        let most = record.and_then(|record| record.most_allowed(&self.record));
         crate::machine::units::systemd::lease::applied(
             root,
-            self.runner_memory(),
+            most.unwrap_or_else(|_| self.runner_memory()),
             crate::scope::weight(self.cpu_class()),
         )
     }
@@ -248,13 +256,8 @@ impl Lease {
 
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
     pub fn verify_capture_scope(&self) -> fastgate_diag::Result<()> {
-        let verify = || {
-            let record = self.store.registered_launch(&self.registration())?;
-            verify_capture_scope(record, &self.record)
-        };
-        // Without the admission lock the limit can go up after the record was read. What the queue
-        // charges goes up before the limit, so the next record covers it.
-        verify().or_else(|_| verify())
+        let record = self.store.registered_launch(&self.registration())?;
+        verify_capture_scope(record, &self.record)
     }
 
     /// A reusable check for starting another producer under this verified lease.
@@ -266,78 +269,92 @@ impl Lease {
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<> {
-        self.capture_check(false)
+        self.capture_check(false, |_| {})
     }
 
-    /// Like [`Self::work_check`], but a start that waits for resources ends as cancelled at its
-    /// next try once `stop` says the run no longer wants it.
-    pub fn work_check_until<S: Fn() -> bool>(
+    /// Like [`Self::work_check`], for a run that is shown: `tell` hears of a start that waits for
+    /// room, and the start ends as cancelled at its next try once `stop` says that the run no
+    /// longer wants it.
+    pub fn work_check_telling<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         stop: S,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
-    + use<S> {
-        self.checked(false, stop)
+    + use<S, T> {
+        self.checked(false, self.disks(), stop, tell)
     }
 
-    /// The producer gate can also verify the enclosing scope that direct captures inherit.
-    pub fn capture_check(
+    /// The producer gate can also verify the enclosing scope that direct captures inherit. `tell` hears
+    /// of a start that waits for room.
+    pub fn capture_check<T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        tell: T,
+    ) -> impl Fn(
+        WorkPhase,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
+    + use<T> {
+        self.checked(direct, self.disks(), || false, tell)
+    }
+
+    /// The check for a command that ends a service. It needs no room on a disk.
+    pub fn stop_check(
+        &self,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
     + use<> {
-        self.checked(direct, never)
+        self.checked(true, Vec::new(), || false, |_| {})
     }
 
-    fn checked<S: Fn() -> bool>(
+    fn checked<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        disks: Vec<model::DiskPolicy>,
         stop: S,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
-    + use<S> {
+    + use<S, T> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
         let watch = crate::launch::Watch::for_lease(&self.record);
         let lease = self.record.clone();
         let inherited = self.is_inherited();
-        let claims = self
-            .claim_files
-            .iter()
-            .map(|file| file.path().to_owned())
-            .collect::<Vec<_>>();
+        let looks = crate::disk::Looks::default();
         move |phase, deadline, authorize| {
-            let wait_for_memory = phase == WorkPhase::Preflight;
-            // A worker's producer must recheck its own output claims. A sibling's paths
-            // remain charged for disk admission and cannot prevent unrelated producers.
-            let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
-            let admission =
-                crate::launch::check_start_until(deadline, wait_for_memory, &stop, |deadline| {
-                    let disk = store.observe_start_disks(&registration, &includes_claim)?;
+            if phase == WorkPhase::Case {
+                looks.now_and_then(&disks)?;
+                return authorize();
+            }
+            looks.now(&disks)?;
+            let mut wait = Wait::new(&tell);
+            let waits = phase == WorkPhase::Preflight;
+            let admission = crate::launch::check_start_until(
+                deadline,
+                waits.then_some(&mut wait),
+                &stop,
+                |deadline| {
                     let admission = store.admission_for_start(deadline)?;
                     let record = store.registered_launch(&registration)?;
-                    store.allow_captured_start(
-                        &registration,
-                        &watch,
-                        &disk,
-                        inherited,
-                        &includes_claim,
-                    )?;
-                    if direct && !wait_for_memory {
+                    store.resources_allow_start(&registration, &watch, inherited)?;
+                    if direct && !waits {
                         verify_capture_scope(record, &lease)?;
                     }
                     Ok(admission)
-                })?;
+                },
+            )?;
             crate::launch::check_time(deadline, None)?;
             let result = authorize();
             admission
@@ -378,8 +395,16 @@ impl Lease {
         self.covered_claims = claims;
     }
 
-    pub(crate) fn hold_claim(&mut self, file: LeaseFile) {
+    /// Keeps a claim made under this lease, and the disks that it was made for.
+    pub(crate) fn hold_claim(&mut self, file: LeaseFile, disk: Option<model::DiskPolicy>) {
         self.claim_files.push(file);
+        self.claimed_disks.extend(disk);
+    }
+
+    /// Every disk that this process writes to under the lease.
+    fn disks(&self) -> Vec<model::DiskPolicy> {
+        let own = self.record.ticket.disk.iter();
+        own.chain(&self.claimed_disks).cloned().collect()
     }
 
     fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
@@ -402,19 +427,18 @@ fn verify_capture_scope(
     record: crate::store::LaunchRecord,
     lease: &model::Lease,
 ) -> fastgate_diag::Result<()> {
-    let charged = record.charged_memory(lease)?;
-    let Some(dir) = record.slice_dir else {
+    let Some(dir) = &record.slice_dir else {
         return Ok(()); // The capture performs the no-swap check for a fallback lease.
     };
     let verify = || -> Result<(), String> {
         if !crate::machine::cgroup::own()
             .map_err(|d| d.cause)?
-            .starts_with(&dir)
+            .starts_with(dir)
         {
             return Err("the capture is outside its enclosing lease's slice".into());
         }
-        let _pinned = record.slice_ownership.pin(&dir)?;
-        crate::scope::verify_memory_cap(&dir, charged).map(|_| ())
+        let _pinned = record.slice_ownership.pin(dir)?;
+        record.verify_limit(lease)
     };
     verify().map_err(|why| {
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why).into()
@@ -492,10 +516,12 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         launcher: queue.launcher.clone(),
         slice: None,
         runner_memory: runner_memory.into(),
+        raises: Default::default(),
         record,
         file: None,
         claim_files: Vec::new(),
         covered_claims: Vec::new(),
+        claimed_disks: Vec::new(),
         waited: Duration::ZERO,
         own_command: false,
         watch: None,
@@ -557,9 +583,4 @@ impl CancelProbe {
     pub fn placed(&self) -> fastgate_diag::Result<bool> {
         self.store.cancelled(&self.registration)
     }
-}
-
-/// A stop that never comes, for a check whose caller has no run to stop.
-fn never() -> bool {
-    false
 }

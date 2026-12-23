@@ -6,7 +6,7 @@ use crate::isolation::Unit;
 use crate::isolation::job::producer::gate::{self, Suspended};
 use crate::isolation::job::producer::telemetry::Watch;
 use crate::isolation::job::{JobChild, Plan};
-use crate::process::owned::{self, WorkPhase};
+use crate::process::owned;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::io;
 use std::path::Path;
@@ -50,9 +50,6 @@ pub(super) fn start(
     let fault = |e: &io::Error| start_fault(program, e);
     let deadline = gate.deadline;
     gate::allowed(deadline).map_err(|e| fault(&e))?;
-    if let Some(check) = gate.check {
-        check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
-    }
     let plan = Plan {
         program: Path::new(program),
         args,

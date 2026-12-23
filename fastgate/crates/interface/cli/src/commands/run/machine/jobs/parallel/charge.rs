@@ -22,7 +22,7 @@ impl Charge {
         batch: &Batch,
         send: mpsc::Sender<WorkerEvent>,
     ) -> Self {
-        let events = if owns_grant(driver) && driver.parallel_for(batch) {
+        let events = if follows_queue(driver) && driver.parallel_for(batch) {
             // A gate's memory is planned once, for all of its rungs.
             let more_memory = !is_gate(driver);
             driver
@@ -56,7 +56,7 @@ impl Charge {
         let released = std::mem::take(&mut batch.capacity_changed) || due;
         let settled = (batch.results.len(), batch.preparing.is_some());
         let changed = released || self.settled != Some(settled);
-        if !owns_grant(driver) || !changed && self.over.is_none() {
+        if !follows_queue(driver) || !changed && self.over.is_none() {
             return Ok(());
         }
         self.settled = Some(settled);
@@ -179,19 +179,11 @@ fn is_gate(driver: &Driver<'_, '_>) -> bool {
     super::super::super::is_gate(driver.lease)
 }
 
-/// Whether the run's width follows the queue. A gate's does only in the rung that may borrow the
-/// reserve, whose worker has a run of its own inside the gate's grant. Another run inside an
-/// enclosing grant leaves that grant alone.
-fn owns_grant(driver: &Driver<'_, '_>) -> bool {
-    let borrows = match &driver.ctx.run_worker {
-        Some(crate::frame::WorkerPlan::Run { borrows, .. }) => *borrows,
-        Some(_) => false,
-        None => return false,
-    };
-    match is_gate(driver) {
-        true => driver.limits.lends && borrows && driver.lease.may_borrow(),
-        false => driver.lease.run().as_str() == driver.work.run_id,
-    }
+/// Whether the run's width follows the queue. A gate's does only where the reserve is lent, in the
+/// rung whose worker has a run of its own inside the gate's grant.
+fn follows_queue(driver: &Driver<'_, '_>) -> bool {
+    let lends = || driver.limits.lends && driver.lease.may_borrow();
+    driver.owns_grant() && (!is_gate(driver) || lends())
 }
 
 /// A queued job can use its ceiling. An already running command keeps
