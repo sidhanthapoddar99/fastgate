@@ -5,6 +5,7 @@
 Fixed
 
 - **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.
+- **A Ruff unit reads the debug notes of every Ruff release.** With Ruff 0.17.7, a project with `requires-python` and no `[tool.ruff]` ended with exit 3 and `FG9004`, because one note had new words. fastgate now reads only the files that Ruff names and their count, which must match.
 
 ## 0.7.0
 
