@@ -13,8 +13,8 @@ const MOST: usize = 4_000;
 
 impl Results {
     pub fn hints(&self, root: &Path) -> Hints {
-        let kept = read::<Vec<InputStamp>>(&self.memo_path(root, NAME)).unwrap_or_default();
-        kept.into_iter().map(keyed).collect()
+        let kept = read::<Vec<InputStamp>>(&self.memo_path(root, NAME)).hint();
+        kept.into_iter().flatten().map(keyed).collect()
     }
 
     /// `known`, what [`Results::hints`] gave, with the stamps of `inputs`. They are written and

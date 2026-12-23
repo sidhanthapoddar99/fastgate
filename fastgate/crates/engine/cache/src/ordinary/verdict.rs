@@ -468,7 +468,9 @@ pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
             .file_name()
             .to_str()
             .is_some_and(crate::maintenance::automatic::pass)
-            && super::read::<Receipt>(&entry.path()).is_some_and(|row| row.verdict.target == target)
+            && super::read::<Receipt>(&entry.path())
+                .hint()
+                .is_some_and(|row| row.verdict.target == target)
         {
             let len = entry.metadata()?.len();
             fs::remove_file(entry.path())?;

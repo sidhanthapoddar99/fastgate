@@ -6,6 +6,7 @@ use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::select::{
     Outcome, Reason, Rung, SelectionKind, Unseen, Why, deciding_rules, for_rung, full, with_unseen,
 };
+use std::collections::BTreeSet;
 
 fn model() -> M {
     M::new()
@@ -169,6 +170,7 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
         nothing,
         (Rung::Test, None),
         unseen(&["api", "web-oxlint", "gone"]),
+        &BTreeSet::new(),
     );
     assert_eq!(names(&p), ["api"]);
     assert_eq!(p.outcome, Outcome::Selected);
@@ -179,6 +181,7 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
         web,
         (Rung::Lint, None),
         unseen(&["deep-lint", "api-ruff", "web-oxlint"]),
+        &BTreeSet::new(),
     );
     assert_eq!(names(&p), ["api-ruff", "web-oxlint"]);
     assert_eq!(
@@ -188,7 +191,13 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
         p.run[1]
     );
     let kept = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Test).expect("rung plan");
-    let same = with_unseen(&c, kept.clone(), (Rung::Test, None), Vec::new());
+    let same = with_unseen(
+        &c,
+        kept.clone(),
+        (Rung::Test, None),
+        Vec::new(),
+        &BTreeSet::new(),
+    );
     assert_eq!(same, kept);
 }
 
@@ -220,7 +229,7 @@ fn an_unseen_file_of_a_part_joins_the_targets_that_run_the_part() {
     };
     let joined = |rung: Rung, asked: Option<&[String]>| {
         let nothing = for_rung(&c, plan(&c, &[]), rung).expect("rung plan");
-        with_unseen(&c, nothing, (rung, asked), unseen())
+        with_unseen(&c, nothing, (rung, asked), unseen(), &BTreeSet::new())
     };
     let p = joined(Rung::Test, None);
     assert_eq!(names(&p), ["quick", "suite"], "no part beside its whole");
@@ -230,5 +239,47 @@ fn an_unseen_file_of_a_part_joins_the_targets_that_run_the_part() {
     for name in ["suite", "unit"] {
         let asked = [name.to_owned()];
         assert_eq!(names(&joined(Rung::Test, Some(&asked))), [name]);
+    }
+}
+
+/// A unit that follows a target counts less than the target does. Where its own record shows no
+/// change, what the target's record shows is no reason to look the unit up. A file that is not in
+/// any record yet is one, and so is a change in the unit's own record.
+#[test]
+fn a_follower_whose_own_record_shows_no_change_is_left_out() {
+    let c = model()
+        .unit("api-tsc", Rung::Typecheck, SelectionKind::Default, &["api"])
+        .unit(
+            "next-tsc",
+            Rung::Typecheck,
+            SelectionKind::Default,
+            &["api-tsc"],
+        )
+        .compile();
+    let picked = |counts: &[(&str, Unseen)], settled: &[&str]| {
+        let unseen = counts.iter().map(|(name, by)| {
+            let why = Why::Unseen {
+                by: *by,
+                kept_by: None,
+            };
+            let path = Some("dist/data.json".into());
+            ((*name).to_owned(), Reason { path, why })
+        });
+        let settled = settled.iter().map(|name| (*name).to_owned()).collect();
+        let nothing = for_rung(&c, plan(&c, &[]), Rung::Typecheck).expect("rung plan");
+        let asked = (Rung::Typecheck, None);
+        names(&with_unseen(&c, nothing, asked, unseen.collect(), &settled)).join(" ")
+    };
+    for by in [Unseen::Moved, Unseen::Linked, Unseen::Reach] {
+        assert_eq!(picked(&[("api", by)], &[]), "api-tsc next-tsc");
+        assert_eq!(picked(&[("api", by)], &["api-tsc"]), "next-tsc");
+        assert_eq!(picked(&[("api", by)], &["api-tsc", "next-tsc"]), "");
+        assert_eq!(picked(&[("api-tsc", by)], &["next-tsc"]), "api-tsc");
+    }
+    for by in [Unseen::Declared, Unseen::Compiled] {
+        assert_eq!(
+            picked(&[("api", by)], &["api-tsc", "next-tsc"]),
+            "api-tsc next-tsc"
+        );
     }
 }

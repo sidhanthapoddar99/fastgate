@@ -222,13 +222,6 @@ impl Whole {
             .is_ok_and(|path| self.ignored.recorded(path))
     }
 
-    /// Whether the key counts every file that Git lists in the target's reach, docs included,
-    /// because its language cannot name which of them the target reads. An edit to any such file
-    /// can then change what the target proves.
-    pub fn counts_whole_reach(&self) -> bool {
-        self.reach_all
-    }
-
     pub(crate) fn ignored_files(&self) -> &std::collections::BTreeMap<String, [u8; 32]> {
         self.ignored.counted()
     }
@@ -236,12 +229,6 @@ impl Whole {
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched
-    }
-
-    /// The ignored files the key counts because the config names them, relative to the checkout's
-    /// top. Git never shows an edit to one.
-    pub fn named_ignored(&self) -> &[String] {
-        self.ignored.named()
     }
 
     /// Everything the key counts that Git does not list, and which listed files count that the

@@ -24,8 +24,8 @@ pub(super) struct View<'a> {
 #[derive(Debug, Default)]
 pub(super) struct Concluded {
     pub(super) stamps: Vec<InputStamp>,
-    /// Each stamped file, relative to the checkout's top, with the revision its stamp was read at.
-    pub(super) learned: Vec<(PathBuf, Identity)>,
+    /// Each stamped file, relative to the checkout's top.
+    pub(super) learned: Vec<PathBuf>,
     /// Why this run stores no pass.
     pub(super) withhold: Option<String>,
     /// The file a test read that changed during the run, relative to the checkout's top.
@@ -106,9 +106,9 @@ fn stamp_all(opened: &[PathBuf], view: &View<'_>, before: (i64, i64), bound: Bou
             continue;
         }
         match record(&view.root.join(relative), before, &mut budget) {
-            Ok(Some((stamp, was))) => {
+            Ok(Some(stamp)) => {
                 done.stamps.push(stamp);
-                done.learned.push((relative.clone(), was));
+                done.learned.push(relative.clone());
                 stamped.count += 1;
             }
             Ok(None) => stamped.left_out += 1,
@@ -138,13 +138,9 @@ impl View<'_> {
 }
 
 /// A stamp of the file at `path`, checked against the watch's bound in time before and after the
-/// one read that makes it, with the file's revision. `Ok(None)` once the bound in files or bytes is
-/// spent; `Err` when the file is not the one the watch found unchanged.
-fn record(
-    path: &Path,
-    before: (i64, i64),
-    budget: &mut Bound,
-) -> Result<Option<(InputStamp, Identity)>, ()> {
+/// one read that makes it. `Ok(None)` once the bound in files or bytes is spent; `Err` when the
+/// file is not the one the watch found unchanged.
+fn record(path: &Path, before: (i64, i64), budget: &mut Bound) -> Result<Option<InputStamp>, ()> {
     let was = Identity::of_plain_file(path).ok_or(())?;
     if was.changed().is_none_or(|changed| changed >= before) {
         return Err(());
@@ -155,8 +151,7 @@ fn record(
     }
     budget.files -= 1;
     budget.bytes -= was.size();
-    let stamp = stamp_unchanged(path, &was)?;
-    Ok(Some((stamp, was)))
+    stamp_unchanged(path, &was).map(Some)
 }
 
 /// A stamp of the file at `path`, read while it stays at the revision `was`.

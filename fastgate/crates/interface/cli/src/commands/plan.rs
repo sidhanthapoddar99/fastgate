@@ -385,7 +385,7 @@ fn with_unseen(
     plan: Plan,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
-    let mut unseen = selection::unseen::unseen(loaded, candidates, changes, settle);
+    let (mut unseen, settled) = selection::unseen::unseen(loaded, candidates, changes, settle);
     if rung == Rung::Test && !loaded.project.resource.is_empty() {
         unseen.extend(selection::resources::unproved(
             loaded,
@@ -401,7 +401,8 @@ fn with_unseen(
     }
     let none = unseen.is_empty();
     let compiled = &loaded.compiled;
-    let plan = fastgate_workspace::select::with_unseen(compiled, plan, (rung, limit), unseen);
+    let asked = (rung, limit);
+    let plan = fastgate_workspace::select::with_unseen(compiled, plan, asked, unseen, &settled);
     (plan, none)
 }
 

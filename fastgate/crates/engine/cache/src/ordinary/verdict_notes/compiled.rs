@@ -44,7 +44,7 @@ impl Compiled {
 impl Results {
     /// The project's list: one file read, or none when no build read such a file.
     pub fn compiled(&self) -> Compiled {
-        read(&self.compiled_path()).unwrap_or_default()
+        read(&self.compiled_path()).hint().unwrap_or_default()
     }
 
     /// Adds what a build of `target` read, and returns the names that are new. A name stays when a
@@ -85,6 +85,25 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::Compiled;
+    use crate::ordinary::tests::Fixture;
+
+    #[test]
+    fn runs_that_store_at_once_lose_no_name() {
+        let Fixture { store, .. } = &Fixture::new();
+        std::thread::scope(|scope| {
+            for run in 0..8 {
+                scope.spawn(move || {
+                    for file in 0..8 {
+                        let read = [format!("docs/{run}-{file}")].into();
+                        store.keep_compiled(&format!("t{}", run % 2), &read);
+                    }
+                });
+            }
+        });
+        let list = store.compiled();
+        let names: usize = list.iter().map(|(_, names)| names.len()).sum();
+        assert_eq!((list.iter().count(), names), (2, 64));
+    }
 
     #[test]
     fn a_changed_path_is_found_by_its_name_or_by_a_folder_above_it() {

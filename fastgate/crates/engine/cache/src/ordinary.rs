@@ -34,7 +34,7 @@ pub use verdict::{
 };
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 pub use verdict_notes::{
-    PreparationChange, PreparationOutcome, Unverified, compiled, ignored, learned,
+    PreparationChange, PreparationOutcome, Unverified, compiled, counted, ignored,
 };
 
 const MAX_ENTRY: usize = 16 << 20;
@@ -242,7 +242,8 @@ impl Results {
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
-        read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
+        let receipt = read::<Receipt>(&self.entry(selector)).hint();
+        receipt.filter(|receipt| receipt.fresh_for(selector))
     }
 
     fn entry(&self, selector: &str) -> PathBuf {
@@ -298,14 +299,42 @@ fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
     maintenance::automatic::write(path, &sealed::seal(&data)).map_err(unavailable)
 }
 
-/// Keeps a hint or a note beside the passes, sealed like them.
+/// Keeps a hint or a note beside the passes, sealed like them. One too long to read again is not
+/// written.
 fn write_ordinary(path: &Path, data: &[u8]) -> io::Result<()> {
+    if data.len() > MAX_ENTRY {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     maintenance::write_ordinary(path, &sealed::seal(data))
 }
 
-fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let bytes = regular::read(path, sealed::HEAD + MAX_ENTRY).ok()??;
-    serde_json::from_slice(sealed::open(&bytes)?).ok()
+/// What a file of the store says. A file that is not there and one that cannot be read are two
+/// answers, so a caller has to say what each of them means to it.
+pub enum Stored<T> {
+    Nothing,
+    Kept(T),
+    /// Damaged, too long, or of another shape.
+    Unreadable,
+}
+
+impl<T> Stored<T> {
+    /// For a file that only saves work or explains, which costs no answer when it is lost.
+    fn hint(self) -> Option<T> {
+        match self {
+            Self::Kept(kept) => Some(kept),
+            Self::Nothing | Self::Unreadable => None,
+        }
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Stored<T> {
+    let bytes = match regular::read(path, sealed::HEAD + MAX_ENTRY) {
+        Ok(None) => return Stored::Nothing,
+        Ok(Some(bytes)) => bytes,
+        Err(_) => return Stored::Unreadable,
+    };
+    let kept = sealed::open(&bytes).and_then(|data| serde_json::from_slice(data).ok());
+    kept.map_or(Stored::Unreadable, Stored::Kept)
 }
 
 fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {

@@ -278,7 +278,7 @@ fn a_record_is_reused_only_with_the_fields_every_pass_has() {
     let bound = attempt(&v.fixture.store, &v.root, "t", &key);
     v.remember(&bound, &key, "first").unwrap();
     let entry = v.fixture.store.entry(&key.selector);
-    let written: serde_json::Value = read(&entry).unwrap();
+    let written: serde_json::Value = read(&entry).hint().unwrap();
     let digest = |stamp: &InputStamp| serde_json::json!(stamp.digest());
     let saved = serde_json::json!({
         "selector": key.selector,
