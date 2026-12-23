@@ -22,6 +22,7 @@ Added
 - **The live view's page Global lists the projects and removes the ones you choose.** Space or a click chooses one, `a` every temporary one, and `X` shows what a removal takes. Only a yes there removes it, with the same code as the command.
 - **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 - A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
+- **What is off on the live view's page Global can be turned on there:** `f` on its row, Enter in its box or a click on its button runs the command it names, in the same terminal. The command shows its change, asks its question, and `sudo` asks for the password; then the view comes back and reads the row again. A change that needs a new login says so. `fastgate doctor` and the page now also say what is missing without the write counter: most runs show `not recorded` for what they wrote.
 
 Changed
 

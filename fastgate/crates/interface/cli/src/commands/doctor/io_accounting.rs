@@ -15,6 +15,9 @@ pub(super) struct Report {
     unfixable: Option<&'static str>,
 }
 
+/// The source of a host that counts writes for each process and not for a run.
+const PER_PROCESS: &str = "getrusage";
+
 impl Report {
     pub(super) fn inspect() -> Self {
         Self::of(writes::accounting())
@@ -30,11 +33,16 @@ impl Report {
         };
         match accounting {
             Accounting::Exact => report("io.stat", None, None, None),
-            Accounting::Fallback { reason, fix } => report("getrusage", Some(reason), fix, None),
+            Accounting::Fallback { reason, fix } => report(PER_PROCESS, Some(reason), fix, None),
             Accounting::Unavailable(why) => {
                 report("unavailable", Some(why.into()), None, Some(why))
             }
         }
+    }
+
+    /// Whether a run's writes are counted here only while one target runs alone.
+    pub(super) fn is_partial(&self) -> bool {
+        self.source == PER_PROCESS
     }
 
     pub(super) fn fix(
@@ -46,7 +54,7 @@ impl Report {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }
         if let Some(proposal) = &self.proposal
-            && confirm(&preview(proposal))?
+            && confirm(&format!("{}\n{}", writes::WITHOUT, preview(proposal)))?
         {
             install(proposal)?;
             self.applied = true;
@@ -73,7 +81,7 @@ mod tests {
             path: "/etc/systemd/system/user@1000.service.d/60-fastgate-io-accounting.conf".into(),
             content: "[Service]\nDelegate=cpu io memory pids\n".into(),
             reload: "sudo systemctl daemon-reload",
-            takes_effect: "After the next clean start of the user manager.",
+            takes_effect: "It works after your next login.",
         }
     }
 
@@ -84,12 +92,19 @@ mod tests {
             fix: Some(drop_in()),
         });
         assert_eq!(report.source, "getrusage");
+        assert!(report.is_partial());
         let writes = Cell::new(0);
         let install = |_: &DropIn| {
             writes.set(writes.get() + 1);
             Ok(())
         };
-        report.fix(|_| Ok(false), install).expect("decline");
+        let asked = Cell::new(false);
+        let decline = |shown: &str| {
+            asked.set(shown.contains("not recorded") && shown.contains("Delegate=cpu io"));
+            Ok(false)
+        };
+        report.fix(decline, install).expect("decline");
+        assert!(asked.get(), "the question says why, and what changes");
         assert_eq!(writes.get(), 0);
         assert!(!report.applied);
         report.fix(|_| Ok(true), install).expect("accept");

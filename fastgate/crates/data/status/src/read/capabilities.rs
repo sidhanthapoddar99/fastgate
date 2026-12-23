@@ -3,6 +3,8 @@
 //! terminal can make the same change.
 
 use crate::doc::{Capability, Switch};
+#[cfg(target_os = "linux")]
+use fastgate_exec::capabilities::writes::{self, Placed};
 use fastgate_exec::capabilities::{Declared, Enforcement, Kind, Probed};
 #[cfg(target_os = "linux")]
 use fastgate_queue::machine;
@@ -15,7 +17,7 @@ pub(crate) fn read() -> Vec<Capability> {
     let declared = Declared::linux(readings);
     vec![
         containment(&declared),
-        io_accounting(io),
+        io_accounting(io, writes::placed),
         pressure_accounting(
             machine::pressure(std::path::Path::new(machine::MEMORY_PSI), "full")
                 .map(|reading| reading.is_some())
@@ -48,27 +50,44 @@ fn containment(declared: &Declared) -> Capability {
         state,
         detail,
         enable: None,
+        waits_for: None,
     }
 }
 
-/// The row from whether the user manager delegates `io`, or why that could not be read.
+/// The row from whether the user manager delegates `io`, or why that could not be read, and
+/// whether a person has already put in place what makes it.
 #[cfg(target_os = "linux")]
-fn io_accounting(delegated: Result<bool, String>) -> Capability {
+fn io_accounting(delegated: Result<bool, String>, placed: impl FnOnce() -> Placed) -> Capability {
+    let off = "the user manager does not expose `io`: measured with the per-tree counter";
+    let (mut enable, mut waits_for) = (None, None);
     let (state, detail) = match delegated {
         Ok(true) => (
             Switch::On,
             "measured from the cgroup's `io.stat`".to_owned(),
         ),
-        Ok(false) => (
-            Switch::Off,
-            "the user manager does not expose `io`: measured with the per-tree counter".to_owned(),
-        ),
+        Ok(false) => {
+            let detail = match placed() {
+                Placed::No => {
+                    enable = Some("fastgate doctor --fix io-accounting".to_owned());
+                    off.to_owned()
+                }
+                Placed::Waits => {
+                    waits_for = Some(writes::NEXT_START.to_owned());
+                    off.to_owned()
+                }
+                Placed::Stands => {
+                    format!("{off}, although fastgate's change of its settings is in place")
+                }
+            };
+            (Switch::Off, detail)
+        }
         Err(why) => (Switch::Unknown, why),
     };
     Capability {
         name: "io-accounting".into(),
         title: "Bytes written, from the cgroup".into(),
-        enable: (state == Switch::Off).then(|| "fastgate doctor --fix io-accounting".into()),
+        enable,
+        waits_for,
         state,
         detail,
     }
@@ -94,6 +113,7 @@ fn pressure_accounting(kept: Result<bool, String>) -> Capability {
         state,
         detail,
         enable: None,
+        waits_for: None,
     }
 }
 
@@ -108,6 +128,7 @@ pub(crate) fn read() -> Vec<Capability> {
             state: Switch::Off,
             detail: "This platform needs authenticated local peer identity, migration input watching, and borrower retirement proof before the broker can run.".into(),
             enable: None,
+            waits_for: None,
         },
         write_cap(&declared),
     ]
@@ -149,6 +170,7 @@ fn memory_cap(declared: &Declared) -> Capability {
         state,
         detail: detail.into(),
         enable: None,
+        waits_for: None,
     }
 }
 
@@ -177,6 +199,7 @@ fn write_cap(declared: &Declared) -> Capability {
         state,
         detail: detail.into(),
         enable: None,
+        waits_for: None,
     }
 }
 
@@ -186,13 +209,17 @@ mod tests {
     use fastgate_exec::capabilities::Readings;
 
     fn row(c: &Capability) -> String {
+        let waits = c.waits_for.as_ref().map(|what| format!("waits: {what}"));
         format!(
             "{} | {} | {:?} | {} | {}",
             c.name,
             c.title,
             c.state,
             c.detail,
-            c.enable.as_deref().unwrap_or("-")
+            c.enable
+                .as_ref()
+                .or(waits.as_ref())
+                .map_or("-", String::as_str)
         )
     }
 
@@ -212,9 +239,14 @@ mod tests {
             containment(&host(Ok(true), true)),
             containment(&host(Ok(false), true)),
             containment(&host(Err("the socket could not be checked".into()), true)),
-            io_accounting(Ok(true)),
-            io_accounting(Ok(false)),
-            io_accounting(Err("cgroup.controllers could not be read".into())),
+            io_accounting(Ok(true), || unreachable!()),
+            io_accounting(Ok(false), || Placed::No),
+            io_accounting(Ok(false), || Placed::Waits),
+            io_accounting(Ok(false), || Placed::Stands),
+            io_accounting(
+                Err("cgroup.controllers could not be read".into()),
+                || unreachable!(),
+            ),
             pressure_accounting(Ok(true)),
             pressure_accounting(Ok(false)),
             pressure_accounting(Err("/proc/pressure/memory could not be read".into())),
@@ -234,6 +266,8 @@ mod tests {
                 "systemd-scopes | Runs in systemd user scopes | Unknown | the socket could not be checked | -",
                 "io-accounting | Bytes written, from the cgroup | On | measured from the cgroup's `io.stat` | -",
                 "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter | fastgate doctor --fix io-accounting",
+                "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter | waits: restart the computer, or log out of every session and in again",
+                "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter, although fastgate's change of its settings is in place | -",
                 "io-accounting | Bytes written, from the cgroup | Unknown | cgroup.controllers could not be read | -",
                 "pressure | Memory pressure stop | On | the queue starts nothing while memory pressure is high | -",
                 "pressure | Memory pressure stop | Off | the kernel keeps no pressure accounting, so the queue cannot stop on it | -",

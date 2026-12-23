@@ -31,6 +31,10 @@ pub(crate) const GUTTER: &str = "│ ";
 /// The button that follows a link, and the key that does the same.
 pub(crate) const OPEN: &str = "[open]";
 const OPENS: &str = "o opens";
+/// The button that runs the command beside it, here and now.
+pub(crate) const TURN_ON: &str = "[turn it on now]";
+/// Its key on the row, where Enter opens the row's box.
+const ROW_TURNS_ON: &str = "f";
 
 /// A button in the detail's lines. Its text is its place, so drawing and the mouse agree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +43,12 @@ pub(crate) enum Button {
     /// Of the ID of the run in view.
     CopyId,
     Open,
+    /// Of what is off, by its command.
+    TurnOn,
 }
 
 impl Button {
-    const ALL: [Self; 3] = [Self::Copy, Self::CopyId, Self::Open];
+    const ALL: [Self; 4] = [Self::Copy, Self::CopyId, Self::Open, Self::TurnOn];
 
     fn label(self, t: &Theme) -> &'static str {
         match self {
@@ -51,6 +57,7 @@ impl Button {
             Self::CopyId if t.has_signs() => COPY_ID,
             Self::CopyId => COPY_ID_PLAIN,
             Self::Open => OPEN,
+            Self::TurnOn => TURN_ON,
         }
     }
 
@@ -59,6 +66,7 @@ impl Button {
             Self::Copy => text == COPY || text == COPY_PLAIN,
             Self::CopyId => text == COPY_ID || text == COPY_ID_PLAIN,
             Self::Open => text == OPEN,
+            Self::TurnOn => text == TURN_ON,
         }
     }
 
@@ -68,7 +76,19 @@ impl Button {
             Self::Copy => COPIES,
             Self::CopyId => "",
             Self::Open => OPENS,
+            Self::TurnOn => "Enter",
         }
+    }
+
+    /// The button in a row of a list, with the key that does the same there.
+    pub(crate) fn in_row(self, t: &Theme) -> Vec<Span<'static>> {
+        let mut spans = self.spans(t, false);
+        let key = match self {
+            Self::TurnOn => ROW_TURNS_ON,
+            _ => self.key(),
+        };
+        spans.extend([Span::raw(" "), t.span(Role::Dim, key)]);
+        spans
     }
 
     /// The button with its key where `both` have room.
@@ -135,7 +155,7 @@ pub(crate) fn shown_by(t: &Theme, by: Option<&ShownBy>, copies: bool) -> Vec<Spa
 fn mark(which: Button) -> Span<'static> {
     let look = match which {
         Button::CopyId => Modifier::HIDDEN | Modifier::DIM,
-        Button::Copy | Button::Open => Modifier::HIDDEN,
+        Button::Copy | Button::Open | Button::TurnOn => Modifier::HIDDEN,
     };
     Span::styled("", Style::new().add_modifier(look))
 }
@@ -412,7 +432,7 @@ pub(crate) fn highlight(
     (lines, top): (&[Line<'_>], usize),
     over: Option<Button>,
 ) {
-    let Some(which) = over.filter(|which| *which != Button::Open) else {
+    let Some(which) = over.filter(|which| matches!(which, Button::Copy | Button::CopyId)) else {
         return;
     };
     for (y, line) in (inner.y..inner.bottom()).zip(lines.iter().skip(top)) {

@@ -7,6 +7,7 @@ use crate::fmt;
 use crate::pages::{Detail, Room};
 use crate::theme::Role;
 use crate::widgets;
+use crate::widgets::details::Button;
 use crate::widgets::told_in;
 use fastgate_status::Switch;
 use ratatui::text::Line;
@@ -21,6 +22,9 @@ pub(super) fn word(state: Switch) -> &'static str {
     }
 }
 
+/// After the state of what is set up and not on yet.
+const WAITS: &str = " until your next login";
+
 /// What a row's command is called, and the command.
 fn command(cx: &Cx<'_>, name: &str, command: &str, width: u16) -> Vec<Line<'static>> {
     widgets::commands(cx.theme, (name, NAME), command, width)
@@ -33,7 +37,8 @@ pub(super) fn ability(cx: &Cx<'_>, a: &Ability, room: Room) -> Detail {
         true => whole,
         false => ability_lines(cx, a, room, 0),
     };
-    let title = format!("{}: {}", a.title, word(a.state));
+    let waits = if a.waits.is_some() { WAITS } else { "" };
+    let title = format!("{}: {}{waits}", a.title, word(a.state));
     Detail::titled(cx, title, String::new(), lines)
 }
 
@@ -42,11 +47,11 @@ pub(super) fn ability(cx: &Cx<'_>, a: &Ability, room: Room) -> Detail {
 fn ability_lines(cx: &Cx<'_>, a: &Ability, room: Room, most: usize) -> Vec<Line<'static>> {
     let on = a.state == Switch::On;
     let name = if on { "How" } else { "Why" };
-    let enable = a.enable.as_ref().filter(|_| !on);
+    let enable = a.repair();
     let rows = usize::from(room.rows);
     let fit = |small: usize| if most == 0 { small } else { most };
     let first = rows
-        .saturating_sub(usize::from(enable.is_some()))
+        .saturating_sub(2 * usize::from(enable.is_some()))
         .clamp(1, 2);
     let mut lines = told_in(cx.theme, (name, &a.how), (room.width, NAME), fit(first));
     if let Some(without) = a.without.filter(|_| !on && room.rows > 2) {
@@ -56,9 +61,20 @@ fn ability_lines(cx: &Cx<'_>, a: &Ability, room: Room, most: usize) -> Vec<Line<
     }
     if let Some(enable) = enable {
         lines.extend(command(cx, "Turn it on", enable, room.width));
+        let button = Button::TurnOn.spans(cx.theme, true);
+        lines.push(widgets::label(cx.theme, "", NAME, button));
         if let Some(then) = a.then {
             lines.extend(told_in(cx.theme, ("", then), (room.width, NAME), fit(1)));
         }
+    }
+    if let Some(waits) = &a.waits {
+        let said = format!("Your part: {waits}.");
+        lines.extend(told_in(
+            cx.theme,
+            ("To finish", &said),
+            (room.width, NAME),
+            fit(2),
+        ));
     }
     lines.truncate(rows);
     lines

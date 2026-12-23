@@ -170,6 +170,33 @@ fn at_rest_it_reads_and_draws_about_once_a_second() {
     assert!((4..=7).contains(&played.read), "{} reads", played.read);
 }
 
+#[test]
+fn a_command_gets_the_terminal_once_and_the_view_goes_on_after_it() {
+    let mut done = false;
+    let turns_on = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("dev-desktop") && !done {
+                done = true;
+                hands.press('9');
+                let presses = [pressed(KeyCode::Enter)];
+                let find = "/bytes a run".chars().map(key);
+                let presses = presses.into_iter().chain(find);
+                for press in presses.chain([pressed(KeyCode::Enter), key('f')]) {
+                    hands.mail.send(press).expect("the loop listens");
+                }
+            }
+            if frame.contains("ended. Reading") {
+                hands.press('q');
+            }
+        })
+    };
+    let played = play(NEVER, turns_on, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.handed, 1);
+    let ran = lock(&played.actions.ran).clone();
+    assert_eq!(ran, ["fastgate doctor --fix io-accounting"]);
+}
+
 /// A person pressed the key while the old rows were on the screen.
 #[test]
 fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {

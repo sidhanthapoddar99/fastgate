@@ -3,6 +3,7 @@
 //! colour theme, saved in `tui.toml` in fastgate's home.
 
 mod catalogue;
+mod here;
 mod local;
 mod place;
 mod projects;

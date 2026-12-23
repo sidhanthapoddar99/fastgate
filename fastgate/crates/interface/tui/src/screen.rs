@@ -25,10 +25,9 @@ pub(crate) trait Screen {
     fn stop(&mut self) -> std::io::Result<()>;
     /// Sends codes that draw nothing, such as a copy.
     fn send(&mut self, codes: &str) -> std::io::Result<()>;
-    /// Gives the terminal back as quitting does and runs `restart`, which starts another program
-    /// in this process's stead. It returns only when that failed: then the view takes the terminal
-    /// again, draws everything next time and gives why.
-    fn hand_over(&mut self, restart: &dyn Fn() -> String) -> std::io::Result<String>;
+    /// Gives the terminal back as quitting does and does `work`, in which another program has it.
+    /// Once that is over the view takes the terminal again and draws everything next time.
+    fn hand_over<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T>;
 }
 
 /// One frame goes out in one piece when it fits here, and it nearly always does.
@@ -145,14 +144,14 @@ impl Screen for Owned {
         Write::flush(out)
     }
 
-    fn hand_over(&mut self, restart: &dyn Fn() -> String) -> std::io::Result<String> {
+    fn hand_over<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T> {
         Write::flush(self.terminal.backend_mut())?;
         give_back();
-        let why = restart();
+        let done = work();
         take()?;
         execute!(self.terminal.backend_mut(), EnableMouseCapture)?;
         let (width, height) = size()?;
         self.terminal.resize(Rect::new(0, 0, width, height))?;
-        Ok(why)
+        Ok(done)
     }
 }

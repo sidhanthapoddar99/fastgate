@@ -20,6 +20,15 @@ pub(super) struct Ability {
     pub(super) enable: Option<String>,
     /// What to expect of that command.
     pub(super) then: Option<&'static str>,
+    /// What the person still has to do, once that command has done its part.
+    pub(super) waits: Option<String>,
+}
+
+impl Ability {
+    /// The command that turns it on now.
+    pub(super) fn repair(&self) -> Option<&String> {
+        self.enable.as_ref().filter(|_| self.state != Switch::On)
+    }
 }
 
 /// What needs a person first: off, then unknown, then on.
@@ -46,6 +55,9 @@ fn titles(name: &str) -> Option<(&'static str, &'static str)> {
         _ => return None,
     })
 }
+
+/// What the row says of an ability that is set up and not on yet.
+const WAITS: &str = "set up; works after your next login";
 
 /// `None` for a name or a state that this view has no words for.
 fn plain(c: &Capability) -> Option<&'static str> {
@@ -80,18 +92,27 @@ fn ability(c: &Capability) -> Ability {
         |(title, short)| (title.into(), short.into()),
     );
     let writes = c.name == "io-accounting";
+    let waits = c.waits_for.clone().filter(|_| c.state != Switch::On);
     Ability {
         name: c.name.clone(),
         title,
         short,
         state: c.state,
-        how: words.map_or_else(|| c.detail.clone(), str::to_owned),
+        how: match &waits {
+            Some(_) => WAITS.to_owned(),
+            None => words.map_or_else(|| c.detail.clone(), str::to_owned),
+        },
         own: words.map(|_| c.detail.clone()),
         without: writes.then_some(
-            "Now cannot show how fast fastgate writes. The total of each run still works.",
+            "Most runs show `not recorded` for what they wrote, because fastgate can count it only \
+             while one target runs alone. Now cannot show how fast fastgate writes.",
         ),
         enable: c.enable.clone(),
-        then: writes.then_some("It asks before it changes anything, and works after a restart."),
+        then: writes.then_some(
+            "It shows the change, asks for a yes and then for your password. It works after your \
+             next login.",
+        ),
+        waits,
     }
 }
 
@@ -139,5 +160,6 @@ fn worn(name: &str, several: Option<&str>, asked: Result<(), (String, Option<Str
         without: Some("Disk cannot say how much of the disk's life is used."),
         enable,
         then: None,
+        waits: None,
     }
 }

@@ -75,6 +75,7 @@ pub(super) fn abilities() -> Vec<Capability> {
         state: Switch::On,
         detail: detail.into(),
         enable: None,
+        waits_for: None,
     };
     vec![
         on(

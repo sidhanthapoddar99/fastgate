@@ -485,6 +485,7 @@ fn check_held_create(replied: bool) {
     let interrupt = Interrupt {
         asked: Default::default(),
         signals: Vec::new(),
+        ctrl_c: None.into(),
     };
     let marker = root.path().join("unexpected-payload");
     let mut pending = None;

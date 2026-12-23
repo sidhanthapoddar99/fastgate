@@ -88,3 +88,23 @@ fn the_drop_in_keeps_every_controller_and_adds_io_once() {
         "a controller name is lowercase"
     );
 }
+
+#[test]
+fn a_drop_in_waits_until_the_manager_starts_after_it() {
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().expect("a folder");
+    let (drop_in, socket) = (dir.path().join("drop-in"), dir.path().join("private"));
+    let made = |path: &Path, ago: u64| {
+        let file = std::fs::File::create(path).expect("a file");
+        let at = SystemTime::now() - Duration::from_secs(ago);
+        file.set_modified(at).expect("its time");
+    };
+    made(&socket, 100);
+    assert_eq!(placed_at(&drop_in, &socket), Placed::No);
+    made(&drop_in, 10);
+    assert_eq!(placed_at(&drop_in, &socket), Placed::Waits);
+    made(&socket, 1);
+    assert_eq!(placed_at(&drop_in, &socket), Placed::Stands);
+    std::fs::remove_file(&socket).expect("gone");
+    assert_eq!(placed_at(&drop_in, &socket), Placed::Waits);
+}

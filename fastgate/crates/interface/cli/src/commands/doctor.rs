@@ -96,12 +96,16 @@ fn io_text(report: &io_accounting::Report) -> String {
         text.push_str(reason);
         text.push('\n');
     }
+    if report.is_partial() {
+        text.push_str(fastgate_exec::capabilities::writes::WITHOUT);
+        text.push('\n');
+    }
     if let Some(proposal) = &report.proposal {
         text.push_str(&io_accounting::preview(proposal));
         text.push('\n');
     }
     if report.applied {
-        text.push_str("Installed the drop-in and reloaded the system manager.\n");
+        text.push_str("Done: the file is in place and systemd has read it.\n");
     }
     text
 }

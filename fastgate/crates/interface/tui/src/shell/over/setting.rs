@@ -103,7 +103,10 @@ fn of_row(app: &App, cx: &Cx<'_>, room: Room) -> Option<Popup> {
         title,
         tags: vec![None; detail.lines.len()],
         lines: detail.lines,
-        keys: keys(cx.theme, &["Esc close", "c copy"]),
+        keys: match shown.model.repair(cx, at) {
+            Some(_) => keys(cx.theme, &["Enter turn it on now", "Esc close", "c copy"]),
+            None => keys(cx.theme, &["Esc close", "c copy"]),
+        },
     })
 }
 

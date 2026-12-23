@@ -3,11 +3,12 @@ exit: Some(0)
 --- stdout
 Write accounting: getrusage
 the live user manager does not expose io
+Most runs then show `not recorded` for what they wrote: fastgate can count it only while one target runs alone.
 Create /etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf with these contents:
 [Service]
 Delegate=cpu io memory pids
 
-Run sudo systemctl daemon-reload. After the next clean start of the user manager.
+Run sudo systemctl daemon-reload. It works after your next login: restart the computer, or log out of every session and in again.
 RAM build cache: disk
   0 B occupied
 provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
@@ -49,7 +50,7 @@ exit: Some(0)
       "path": "/etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf",
       "content": "[Service]\nDelegate=cpu io memory pids\n",
       "reload": "sudo systemctl daemon-reload",
-      "takes_effect": "After the next clean start of the user manager."
+      "takes_effect": "It works after your next login: restart the computer, or log out of every session and in again."
     },
     "applied": false
   },

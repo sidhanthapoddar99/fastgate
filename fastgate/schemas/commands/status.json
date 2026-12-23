@@ -2074,6 +2074,10 @@
               "type": "null"
             }
           ]
+        },
+        "waits_for": {
+          "type": "string",
+          "description": "What a person still has to do, when `enable`'s command has done its part and the ability is off until then."
         }
       }
     },

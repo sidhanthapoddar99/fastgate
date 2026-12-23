@@ -62,6 +62,13 @@ pub(super) fn ability(a: &Ability) -> Vec<(String, String)> {
             format!("{}.", a.how.trim_end_matches('.')),
         ));
     }
+    if let Some(command) = a.repair() {
+        let how = format!(
+            "`f` on the row, or Enter in its box, runs `{command}` in this terminal. The view \
+             steps aside until it ends and never sees a password."
+        );
+        said.push(("Turn it on".into(), how));
+    }
     if let Some(own) = &a.own {
         said.push(("In detail".into(), own.clone()));
     }

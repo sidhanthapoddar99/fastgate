@@ -7,6 +7,7 @@ use crate::catalogue::Entry;
 use crate::cx::{Cx, Width};
 use crate::pages::{Column, Section};
 use crate::theme::Role;
+use crate::widgets::details::Button;
 use crate::{fmt, say};
 use fastgate_status::Switch;
 use ratatui::text::{Line, Span};
@@ -46,6 +47,33 @@ fn ability_columns(cx: &Cx<'_>) -> Vec<Column> {
         Column::left("What", 36),
         Column::rest("How, or why not"),
     ]
+}
+
+/// A row whose command turns it on has the button for it before why it is off. Without that
+/// column it stands after the name where both fit, and the name says what the state alone hides.
+fn ability_cells(cx: &Cx<'_>, a: &Ability, widths: &[u16]) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let button = a.repair().map(|_| Button::TurnOn.in_row(t));
+    let gap = Span::raw("  ");
+    let mut name = Line::raw(a.title.clone());
+    if widths.len() > 2 {
+        let mut how = Line::from(button.unwrap_or_default());
+        if !how.spans.is_empty() {
+            how.push_span(gap);
+        }
+        how.push_span(t.span(Role::Dim, a.how.clone()));
+        return vec![state(cx, a.state), name, how];
+    }
+    let room = usize::from(widths.last().copied().unwrap_or(0));
+    if a.waits.is_some() {
+        name.push_span(Span::raw(", after a new login"));
+    }
+    let wide = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
+    if let Some(button) = button.filter(|b| name.width() + 2 + wide(b) <= room) {
+        name.push_span(gap);
+        name.spans.extend(button);
+    }
+    vec![state(cx, a.state), name]
 }
 
 /// The widths of the settings' columns, worked out once over the page's settings and choices.
@@ -196,14 +224,7 @@ pub(super) fn cells(
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     match place {
-        Place::Ability(at) => {
-            let a = &setup.abilities[at];
-            let mut row = vec![state(cx, a.state), Line::raw(a.title.clone())];
-            if widths.len() > 2 {
-                row.push(Line::from(t.span(Role::Dim, a.how.clone())));
-            }
-            row
-        }
+        Place::Ability(at) => ability_cells(cx, &setup.abilities[at], widths),
         Place::Folded => {
             let room = usize::from(widths.get(1).copied().unwrap_or(u16::MAX));
             vec![

@@ -16,6 +16,7 @@ use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame};
 use crate::shell::menu::{self, Entry};
+use crate::shell::table;
 use crate::widgets::details::{Button, on_button};
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -70,11 +71,13 @@ impl App {
                 self.act(Act::Explain)
             }
             Some(Asks::Row(row)) if self.on_mark(at) && self.choose_at(row) => Vec::new(),
+            Some(Asks::Row(row)) if self.turned_on_at(at) == Some(row) => self.turn_on_at(row),
             Some(Asks::Row(row)) => self.click_row(row),
             Some(Asks::Target(target)) => self.click_target(at, target),
             Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
             Some(Asks::Button(Button::CopyId)) => self.act(Act::CopyId),
             Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
+            Some(Asks::Button(Button::TurnOn)) => self.act(Act::TurnOn),
             Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Chip(chip)) => self.chip(chip),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
@@ -265,14 +268,21 @@ impl App {
             return None;
         }
         let body = Body::of(self)?;
-        crate::shell::table::row_at(&body, body.under(at)?)
+        table::row_at(&body, body.under(at)?)
+    }
+
+    /// The row whose button that turns it on is drawn at `at`.
+    fn turned_on_at(&self, at: Position) -> Option<usize> {
+        let (body, cx) = (Body::of(self)?, self.cx()?);
+        let shown = (self.shown.as_ref()?, &cx);
+        table::button_at(shown, &body, body.under(at)?, Button::TurnOn)
     }
 
     /// Whether `at` is on the mark that says whether a row is chosen.
     fn on_mark(&self, at: Position) -> bool {
         let found = Body::of(self).and_then(|body| {
             let shown = self.shown.as_ref()?;
-            crate::shell::table::cell_at(shown, &body, body.under(at)?)
+            table::cell_at(shown, &body, body.under(at)?)
         });
         found.is_some_and(|(_, column)| column == crate::pages::CHOSEN)
     }

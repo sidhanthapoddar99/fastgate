@@ -53,6 +53,34 @@ pub fn stop_here() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Tells this process that the size of its terminal changed, which ends a wait for the next key in
+/// a program that listens for it.
+#[cfg(unix)]
+pub fn say_resized() -> std::io::Result<()> {
+    nix::sys::signal::raise(nix::sys::signal::Signal::SIGWINCH)?;
+    Ok(())
+}
+
+/// Does `work`, in which another program has the terminal on stdin. What was typed before is
+/// dropped, so it answers no question of that program, and the terminal's modes are after it as
+/// they were, also when the program was stopped while it hid what is typed.
+pub fn lent<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(unix)]
+    {
+        use rustix::termios::{OptionalActions, QueueSelector, tcflush, tcgetattr, tcsetattr};
+        let stdin = std::io::stdin();
+        let modes = tcgetattr(&stdin);
+        let _ = tcflush(&stdin, QueueSelector::IFlush);
+        let done = work();
+        if let Ok(modes) = modes {
+            let _ = tcsetattr(&stdin, OptionalActions::Drain, &modes);
+        }
+        done
+    }
+    #[cfg(windows)]
+    work()
+}
+
 /// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.
 #[cfg(any(unix, test))]
 fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {

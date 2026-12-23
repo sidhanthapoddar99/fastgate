@@ -51,6 +51,11 @@ pub(crate) enum Msg {
     Updates(UpgradeMove),
     /// The fastgate in this program's place could not start in its stead, and why.
     NotRestarted(String),
+    /// A command that had the terminal ended, or why it did not do its part.
+    RanHere {
+        command: String,
+        ended: Result<(), String>,
+    },
     /// Where the person was in the view before: the one that started this one in its stead, or the
     /// last one that kept its place.
     CameBack(String),
@@ -178,6 +183,8 @@ pub(crate) enum Effect {
     /// The other fastgate in this program's place takes the terminal, in this process's stead, and
     /// hears where the person is.
     Restart(String),
+    /// A command that the view shows takes the terminal until it ends.
+    RunHere(String),
     /// Where the person is now, for a later view to open there. It is kept at each change and
     /// not at the end, because a terminal that closes gives the view no time for it.
     KeepPlace(String),

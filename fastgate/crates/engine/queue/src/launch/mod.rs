@@ -86,13 +86,31 @@ pub(crate) fn cpu_class(
 pub struct Interrupt {
     asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     signals: Vec<crate::machine::interrupt::Caught>,
+    /// Apart from the others, because it can be lent.
+    ctrl_c: std::sync::Mutex<Option<crate::machine::interrupt::Caught>>,
 }
 
 impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self::manual();
-        crate::machine::interrupt::on_stop(&flag.asked, &mut flag.signals)?;
+        crate::machine::interrupt::on_end(&flag.asked, &mut flag.signals)?;
+        let ctrl_c = crate::machine::interrupt::on_ctrl_c(&flag.asked)?;
+        flag.ctrl_c = Some(ctrl_c).into();
         Ok(flag)
+    }
+
+    /// Does `work`, in which another program has this terminal: a Ctrl-C meanwhile is meant for
+    /// that program and asks nothing of this one. Every other request to stop still counts.
+    pub fn lend_ctrl_c<T>(&self, work: impl FnOnce() -> T) -> T {
+        let mut ctrl_c = fastgate_base::sync::lock(&self.ctrl_c);
+        let Some(caught) = ctrl_c.take() else {
+            return work();
+        };
+        crate::machine::interrupt::release(caught);
+        let done = work();
+        // Where it cannot be caught again, a Ctrl-C does nothing, and the others still stop.
+        *ctrl_c = crate::machine::interrupt::on_ctrl_c(&self.asked).ok();
+        done
     }
 
     /// Receive a request to settle the coordinator's own partial results. Ordinary signals
@@ -108,6 +126,7 @@ impl Interrupt {
         Self {
             asked: Default::default(),
             signals: Vec::new(),
+            ctrl_c: None.into(),
         }
     }
 
@@ -118,7 +137,8 @@ impl Interrupt {
 
 impl Drop for Interrupt {
     fn drop(&mut self) {
-        for id in self.signals.drain(..) {
+        let ctrl_c = fastgate_base::sync::lock(&self.ctrl_c).take();
+        for id in self.signals.drain(..).chain(ctrl_c) {
             crate::machine::interrupt::release(id);
         }
     }

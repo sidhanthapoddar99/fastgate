@@ -137,6 +137,12 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
+        Mode::Setting(SettingPage::Words) if app.repair().is_some() => vec![
+            at(Act::Enter, TURN_ON, 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 1),
+            at(Act::Quit, "quit", 2),
+        ],
         Mode::Setting(_) => vec![
             at(Act::Back, "close", 0),
             at(Act::Explain, "help", 1),
@@ -154,6 +160,9 @@ fn hints(app: &App) -> Vec<Hint> {
     let restart = restart.filter(|hint| !hint.key.is_empty());
     restart.into_iter().chain(hints).collect()
 }
+
+/// Of a row whose command does that.
+const TURN_ON: &str = "turn it on now";
 
 /// The longest name of a project in the words of a key.
 const NAME: usize = 16;
@@ -207,15 +216,7 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     if sorts > 0 && rows > 1 {
         hints.push(at(Act::Sort(1), "sort", 8));
     }
-    if copies(app) {
-        hints.push(at(Act::Copy, "copy", 4));
-    }
-    if has_id(app) {
-        hints.push(at(Act::CopyId, "copy ID", 9));
-    }
-    if linked(app) {
-        hints.push(at(Act::OpenRun, "its run", 6));
-    }
+    hints.extend(row_keys(app, &at));
     if let Some(cx) = app.cx() {
         let filtered = crate::shell::bars::filter::has_line(app.page);
         if filtered && !cx.facts.names.projects().is_empty() {
@@ -243,6 +244,18 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     }
     hints.push(at(Act::Quit, "quit", 1));
     hints
+}
+
+/// What the selected row alone offers beside Enter.
+fn row_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let keys = [
+        (app.repair().is_some(), at(Act::TurnOn, TURN_ON, 1)),
+        (copies(app), at(Act::Copy, "copy", 4)),
+        (has_id(app), at(Act::CopyId, "copy ID", 9)),
+        (linked(app), at(Act::OpenRun, "its run", 6)),
+    ];
+    let offered = keys.into_iter().filter(|(offers, _)| *offers);
+    offered.map(|(_, hint)| hint).collect()
 }
 
 /// What chooses the selected project and removes the chosen ones.

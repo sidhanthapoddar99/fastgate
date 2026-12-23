@@ -57,7 +57,7 @@
  │ Machine            │ │ Rust builds in memory                          off               ✓ recommended  unset       │
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Memory         65% │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
- │ Writes    212 MB/s │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter w… │
+ │ Writes    212 MB/s │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not shar… │
  │                    │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together │
  │ fastgate slot-3    │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for me… │
  │ ○ this project     │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss … │
@@ -98,7 +98,7 @@
  │                    │ │ Rust builds in memory                                    off               ✓ recommended  unset                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Machine            │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Processor      72% │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │ Processor      72% │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
  │ ━━━━━━━━━━╸━━╸──── │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
  │ 18.8/23.1/32       │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
  │                    │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │

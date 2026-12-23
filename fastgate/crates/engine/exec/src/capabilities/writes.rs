@@ -38,6 +38,32 @@ pub fn accounting() -> Accounting {
     Accounting::Unavailable(NO_MANAGER)
 }
 
+/// Whether a person has put the drop-in in place, for a host that does not count exactly yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    No,
+    /// The user manager runs since before it, so it works from the manager's next start on.
+    Waits,
+    /// The manager started after it and still does not share the counter, so putting it in place
+    /// again changes nothing.
+    Stands,
+}
+
+/// What starts the user manager again, in words for a person.
+pub const NEXT_START: &str = "restart the computer, or log out of every session and in again";
+
+/// What a person loses while the host does not count a run's writes for it.
+pub const WITHOUT: &str = "Most runs then show `not recorded` for what they wrote: fastgate can \
+                           count it only while one target runs alone.";
+
+/// Whether the drop-in is in place here. It reads two files' times and starts no program.
+pub fn placed() -> Placed {
+    #[cfg(target_os = "linux")]
+    return crate::isolation::systemd::scope::io_accounting::placed();
+    #[cfg(not(target_os = "linux"))]
+    Placed::No
+}
+
 /// Where this user's drop-in is when a person installed it, or `None` where no manager takes one.
 pub fn installed_drop_in() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]

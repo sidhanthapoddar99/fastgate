@@ -8,6 +8,7 @@ use crate::fmt;
 use crate::pages::{Column, Drawn, Section};
 use crate::shell::layout::{Body, Boxed, Piece, gap, widths};
 use crate::theme::{Role, Theme};
+use crate::widgets::details::{self, Button};
 use crate::widgets::filled;
 use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, Head, count};
@@ -15,6 +16,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
+use std::ops::Range;
 
 pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
     let Some(shown) = &app.shown else {
@@ -115,21 +117,60 @@ pub(crate) fn row_at(body: &Body, at: Position) -> Option<usize> {
     }
 }
 
-/// The same with the name of the column the place lies in.
-pub(crate) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
+/// The row at a place, and where on its line each column of its section is drawn.
+struct Cells<'a> {
+    row: usize,
+    columns: &'a [Column],
+    drawn: Vec<Range<u16>>,
+    /// The column under the place, unless it lies between two.
+    on: Option<usize>,
+}
+
+fn cells_at<'a>(shown: &'a Shown, body: &Body, at: Position) -> Option<Cells<'a>> {
     let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
     let inner = panel::inner(boxed.area);
     let row = row_at(body, at).filter(|_| inner.contains(at))?;
     let columns = &shown.sections.get(boxed.group)?.columns;
-    let (widths, gap) = (widths(columns, inner.width), gap(inner.width));
-    let mut x = inner.x;
-    for (column, width) in columns.iter().zip(widths) {
-        if (x..x + width).contains(&at.x) {
-            return Some((row, column.name));
-        }
+    let (mut x, gap) = (inner.x, gap(inner.width));
+    let drawn = widths(columns, inner.width).into_iter().map(|width| {
+        let from = x;
         x += width + gap;
-    }
-    None
+        from..from + width
+    });
+    let drawn: Vec<Range<u16>> = drawn.collect();
+    Some(Cells {
+        row,
+        columns,
+        on: drawn.iter().position(|cells| cells.contains(&at.x)),
+        drawn,
+    })
+}
+
+/// The same with the name of the column the place lies in.
+pub(crate) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
+    let cells = cells_at(shown, body, at)?;
+    Some((cells.row, cells.columns[cells.on?].name))
+}
+
+/// The row whose own `which` button is drawn at a place.
+pub(crate) fn button_at(
+    (shown, cx): (&Shown, &Cx<'_>),
+    body: &Body,
+    at: Position,
+    which: Button,
+) -> Option<usize> {
+    let cells = cells_at(shown, body, at)?;
+    let on = cells.on?;
+    let widths = cells.drawn.iter().map(|cells| cells.end - cells.start);
+    let widths: Vec<u16> = widths.collect();
+    let drawn = Drawn {
+        columns: cells.columns,
+        widths: &widths,
+    };
+    let texts = shown.model.row(cx, shown.rows[cells.row], drawn);
+    let button = details::button(texts.get(on)?, which)?;
+    let from = cells.drawn[on].start;
+    button.contains(&(at.x - from)).then_some(cells.row)
 }
 
 /// The page's own note, or how many rows are in view when not all of them are.

@@ -696,7 +696,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
  │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
  │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
  │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
@@ -745,7 +745,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
  │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
  │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
  │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
@@ -794,7 +794,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
  │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
  │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
  │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
@@ -843,7 +843,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Errors        ✗2 3 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │
+ │                    │ │ ! off      Bytes a run is writing right now      [turn it on now] f  systemd does not share the disk counter with your user         │
  │ Resources          │ │ ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together                                         │
  │ Speed            4 │ │ ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory                                      │
  │ Disk             5 │ │ ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program                      │
