@@ -207,7 +207,8 @@ pub(crate) fn ensure_in(
     let returned = file
         .management(shard)
         .map_err(|e| reach(&e))
-        .and_then(|mut mgmt| crate::capacity::give_back(file, &mut mgmt));
+        .and_then(|mgmt| crate::capacity::before_return(file, mgmt))
+        .and_then(|mgmt| crate::capacity::give_back(file, mgmt));
     built.and_then(|ready| returned.map(|()| ready))
 }
 

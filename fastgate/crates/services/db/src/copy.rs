@@ -7,7 +7,7 @@
 
 use crate::ident;
 use crate::timing::{CopyTimings, DropTimings, elapsed};
-use crate::wire::{Conn, Target, ident as q, literal};
+use crate::wire::{Conn, Target, Unended, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
@@ -100,7 +100,7 @@ pub(crate) struct Options {
     pub standby: bool,
     pub defer_rename: bool,
     /// The case of this copy holds its room, which pays for the connections that make the copy.
-    pub in_room: bool,
+    pub in_room: Option<Unended>,
 }
 
 pub(crate) fn create_with_options(
@@ -141,13 +141,18 @@ pub(crate) fn create_with_options(
         crate::roles::grant_copy(mgmt, planned, &options, &ownership::marker(planned))
     })
     .map_err(|e| failed(name, "give it its own role", &e))?;
+    if options.in_room.is_some() {
+        // It leaves the room before the case starts, and nothing asks it any more, so it ends while
+        // the schemas get their names.
+        mgmt.part();
+    }
     if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
             let inside = copy_target(name);
             // The second connection of the room, whose smallest size is two.
-            let mut conn = match options.in_room {
-                true => Conn::connect_in_room(&inside),
-                false => Conn::connect(&inside),
+            let mut conn = match &options.in_room {
+                Some(room) => Conn::connect_in_room(&inside, room),
+                None => Conn::connect(&inside),
             }?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
             if options.createdb {
@@ -191,7 +196,7 @@ pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
 pub(crate) fn drop_unused(
     mgmt: &mut Conn,
     copy: &Copy,
-    room: Option<u32>,
+    room: Option<&(u32, Unended)>,
 ) -> fastgate_diag::Result<()> {
     let mut timings = DropTimings::default();
     drop_timed(mgmt, copy, room, (None, &|| false), &mut timings)
@@ -212,7 +217,7 @@ pub(crate) fn published(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<b
 pub(crate) fn drop_timed(
     mgmt: &mut Conn,
     copy: &Copy,
-    room: Option<u32>,
+    room: Option<&(u32, Unended)>,
     on: (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> fastgate_diag::Result<()> {
@@ -298,7 +303,7 @@ fn proved(
 fn drop_owned(
     mgmt: &mut Conn,
     copy: &Copy,
-    room: Option<u32>,
+    room: Option<&(u32, Unended)>,
     (inside, disposable): (Option<&Target>, &dyn Fn() -> bool),
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
@@ -306,7 +311,7 @@ fn drop_owned(
     let keep_role = proof.role_owns_other_databases;
     if proof.published {
         match room {
-            Some(limit) if ownership::close(mgmt, copy, limit)? => mgmt.leave_place(),
+            Some((limit, room)) if ownership::close(mgmt, copy, *limit)? => mgmt.leave_place(room),
             _ => mgmt.take_place()?,
         }
         if let Some(inside) = inside {

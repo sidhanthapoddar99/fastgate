@@ -105,6 +105,7 @@ fn lifecycle_live() {
     full::every_case_of_a_full_server_opens_its_last_connection(root);
     full::a_hold_on_the_server_takes_no_connection_of_a_case(root);
     full::a_run_of_the_whole_server_leaves_room_for_both_its_holds(root);
+    full::a_run_beside_one_of_the_whole_server_is_refused_at_once(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

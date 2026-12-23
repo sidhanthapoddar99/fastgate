@@ -145,3 +145,17 @@ pub(super) fn a_run_of_the_whole_server_leaves_room_for_both_its_holds(root: &Pa
     drop((command, used));
     assert!(session.close().failures.is_empty());
 }
+
+/// A command that comes to a server whose rooms one run reserved whole, such as the run it stands
+/// inside, is refused at once: the queue has no share of the server left for it, and no wait would
+/// make one.
+pub(super) fn a_run_beside_one_of_the_whole_server_is_refused_at_once(root: &Path) {
+    let db = small(root);
+    let session = common::open(&db_dir(), &db).expect("a run of its own");
+    let began = Instant::now();
+    let refused = common::open(&db_dir(), &db);
+    let took = began.elapsed();
+    assert!(refused.is_err(), "both runs got the whole server");
+    assert!(took < Duration::from_secs(30), "it stood for {took:?}");
+    assert!(session.close().failures.is_empty());
+}

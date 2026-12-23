@@ -37,7 +37,8 @@ fn sign_in_against(script: Vec<u8>) -> Result<(), PgError> {
         }),
         place: None,
         place_at: None,
-        ended: None,
+        room: None,
+        end: end::End::Open,
     };
     conn.sign_in(Some("secret"))
 }
@@ -93,7 +94,8 @@ fn a_fatal_error_before_ready_is_the_servers_refusal() {
         }),
         place: None,
         place_at: None,
-        ended: None,
+        room: None,
+        end: end::End::Open,
     };
     let refused = conn.until_ready(&mut Vec::new());
     assert!(

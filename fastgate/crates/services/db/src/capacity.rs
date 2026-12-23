@@ -220,7 +220,7 @@ pub(crate) fn take(rf: &RunFile, conn: &mut Conn, has_room: bool) -> fastgate_di
             .map_err(|e| sql_error("reserve the case's connections", &e))?;
     }
     if has_room {
-        conn.leave_place();
+        conn.leave_place(&rf.unended());
     }
     Ok(())
 }
@@ -231,16 +231,36 @@ pub(crate) fn leave_room(conn: Conn) -> fastgate_diag::Result<()> {
         .map_err(|e| sql_error("end a connection of the case's room", &e))
 }
 
-/// Returns what [`take`] reserved, once the case's copy is gone. The next case can use the room at
-/// once, so the connection holds one of the broker's places before the room goes, until it ends.
-pub(crate) fn give_back(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
+/// Readies `conn`, which dropped a case's copy, for the end of the case's room, before the lease
+/// goes: what fails here can be asked again. Where the case reserved the room itself, the next one
+/// can use it at once, so the connection holds one of the broker's places from here on, and comes
+/// back to [`give_back`] the room. A session that reserved for its whole run hands the room on with
+/// the lease, so the connection leaves it here.
+pub(crate) fn before_return(rf: &RunFile, mut conn: Conn) -> fastgate_diag::Result<Option<Conn>> {
     if !per_case(rf) {
-        return Ok(());
+        return leave_room(conn).map(|()| None);
     }
     conn.take_place()
         .map_err(|e| sql_error("take a place to return the case's connections", &e))?;
-    crate::records::add_connections(conn, &rf.run, -i64::from(rf.connection_limit + 1))
-        .map_err(|e| sql_error("return the case's connections", &e))
+    Ok(Some(conn))
+}
+
+/// Returns what [`take`] reserved, once the case's copy and its lease are gone, on the connection
+/// that [`before_return`] gave back, if any. The room goes back once: a reply lost after the server
+/// took it may mean it went back already, and a second return would give away a sibling's room. So
+/// a failure strands the session, and the end of its run removes what it still holds.
+pub(crate) fn give_back(rf: &RunFile, conn: Option<Conn>) -> fastgate_diag::Result<()> {
+    let Some(mut conn) = conn else {
+        return Ok(());
+    };
+    let open = rf.within.as_ref().map_or(0, |within| within.unended.take());
+    let room = i64::from(rf.connection_limit) + 1 - i64::from(open);
+    let returned = crate::records::add_connections(&mut conn, &rf.run, -room);
+    conn.end_later();
+    returned.map_err(|e| {
+        crate::lifecycle::strand(rf);
+        sql_error("return the case's connections", &e)
+    })
 }
 
 /// The lock that every reservation on the server at `dir` is made under.

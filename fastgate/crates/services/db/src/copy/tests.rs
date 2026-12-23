@@ -18,7 +18,7 @@ fn a_new_copy_waits_until_the_connection_inside_it_has_ended() {
     let inside = FakeServer::start_with_goodbye(
         PASSWORD,
         |_| Vec::new(),
-        move || {
+        move |_| {
             let _ = told.send(());
             let _ = held.lock().expect("the gate").recv();
         },

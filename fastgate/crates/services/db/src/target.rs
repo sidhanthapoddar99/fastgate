@@ -30,6 +30,8 @@ pub(crate) struct Within {
     /// How long to wait for room on the server.
     pub until: Instant,
     pub stranded: Stranded,
+    /// What the rooms of its cases still pay for when they go back.
+    pub unended: crate::wire::Unended,
 }
 
 /// Set once a copy of the session could not be cleaned up even when asked again: its reservation
@@ -108,6 +110,7 @@ impl Target {
                 env,
                 until,
                 stranded: Stranded::default(),
+                unended: Default::default(),
             },
             vec![],
             |_| Ok(()),

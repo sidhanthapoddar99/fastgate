@@ -16,6 +16,7 @@ pub mod scram;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use end::{Unended, all_ended};
 pub use error::PgError;
 pub use quote::{ident, literal};
 
@@ -87,8 +88,10 @@ pub struct Conn {
     place: Option<crate::lock::Held>,
     /// Where such a place is taken; `None` for a connection that never needs one.
     place_at: Option<PlaceAt>,
-    /// Whether the server let go of it, once its end was waited for.
-    ended: Option<bool>,
+    /// Set while a case's room pays for it: where it counts when its end is not seen.
+    room: Option<Unended>,
+    /// Where its end stands.
+    end: end::End,
 }
 
 /// The server's port, the traffic, and the deadline of a wait for the place.
@@ -122,13 +125,16 @@ impl Conn {
 
     /// Signs in to `target` as the broker on a connection of a case's own room, which takes none
     /// of the broker's places. Only for a case whose room is reserved and not in use yet.
-    pub(crate) fn connect_in_room(target: &Target) -> Result<Self, PgError> {
-        Self::open(target, None)
+    pub(crate) fn connect_in_room(target: &Target, room: &Unended) -> Result<Self, PgError> {
+        let mut conn = Self::open(target, None)?;
+        conn.room = Some(room.clone());
+        Ok(conn)
     }
 
     /// Lets the broker's place go, because the room of a case pays for this connection from now
     /// on: the room is reserved, and the case does not use all of it.
-    pub(crate) fn leave_place(&mut self) {
+    pub(crate) fn leave_place(&mut self, room: &Unended) {
+        self.room = Some(room.clone());
         self.place = None;
     }
 
@@ -159,7 +165,8 @@ impl Conn {
             stream: Box::new(stream),
             place,
             place_at,
-            ended: None,
+            room: None,
+            end: end::End::Open,
         };
         conn.start(target)?;
         Ok(conn)

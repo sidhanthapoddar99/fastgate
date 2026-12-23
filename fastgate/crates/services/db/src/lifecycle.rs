@@ -31,6 +31,8 @@ mod cleanup;
 mod create;
 mod hooks;
 pub(crate) mod pool;
+#[cfg(test)]
+mod rooms;
 mod setup;
 
 pub use cleanup::cleanup;

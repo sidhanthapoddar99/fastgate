@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Answer = dyn Fn(&str) -> Vec<Row> + Send + Sync;
-type Goodbye = dyn Fn() + Send + Sync;
+type Goodbye = dyn Fn(&str) + Send + Sync;
 
 pub(crate) struct FakeServer {
     pub(crate) port: u16,
@@ -23,14 +23,15 @@ impl FakeServer {
         password: &str,
         answer: impl Fn(&str) -> Vec<Row> + Send + Sync + 'static,
     ) -> Self {
-        Self::start_with_goodbye(password, answer, || {})
+        Self::start_with_goodbye(password, answer, |_| {})
     }
 
-    /// [`Self::start`], with `goodbye` run between a client's goodbye and the end of its stream.
+    /// [`Self::start`], with `goodbye` run between a client's goodbye and the end of its stream. It
+    /// gets the client's last query.
     pub(crate) fn start_with_goodbye(
         password: &str,
         answer: impl Fn(&str) -> Vec<Row> + Send + Sync + 'static,
-        goodbye: impl Fn() + Send + Sync + 'static,
+        goodbye: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
         let port = listener.local_addr().expect("an address").port();
@@ -67,21 +68,23 @@ fn serve(
     let mut startup = vec![0u8; usize::try_from(i32::from_be_bytes(len)).unwrap_or(4) - 4];
     s.read_exact(&mut startup)?;
     sign_in(&mut s, password)?;
+    let mut last = String::new();
     loop {
         let Ok((tag, body)) = frame::read(&mut s) else {
             return Ok(());
         };
         match tag {
             b'Q' => {
-                let sql = String::from_utf8_lossy(body.strip_suffix(&[0]).unwrap_or(&body));
-                for row in answer(&sql) {
+                last =
+                    String::from_utf8_lossy(body.strip_suffix(&[0]).unwrap_or(&body)).into_owned();
+                for row in answer(&last) {
                     s.write_all(&data_row(&row))?;
                 }
                 s.write_all(&message(b'C', b"SELECT\0"))?;
                 s.write_all(&message(b'Z', b"I"))?;
             }
             b'X' => {
-                goodbye();
+                goodbye(&last);
                 return Ok(());
             }
             _ => return Ok(()),

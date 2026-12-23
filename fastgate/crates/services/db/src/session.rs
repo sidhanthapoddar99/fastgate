@@ -107,6 +107,7 @@ impl Session {
             // A server of its own hosts the cases that create databases.
             case: (isolated == 0).then_some(db.connections_per_case),
             until: Some(within.until),
+            full: None,
         };
         let server =
             server::ensure_with_isolation(db_dir, &db.server, coming, isolated, Some(borrowers))?;
@@ -178,7 +179,7 @@ impl Session {
         db: &Database,
         options: &SessionOptions,
         queue: &Queue,
-        mut request: Request,
+        request: Request,
         maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
         if db.before_rename.is_some()
@@ -218,10 +219,28 @@ impl Session {
             return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
+        // The queue knows what the runs reserved for all their cases, such as the one this command
+        // may stand inside. A full server that the queue has no share of is no room to wait for.
+        let admit = |server: &Server| -> fastgate_diag::Result<(Lease, Grant)> {
+            let mut request = request.clone();
+            let isolated = !isolated.is_empty();
+            let (ask, grant) =
+                crate::capacity::claim(server, request.ask, options.capacity, isolated)?;
+            request.ask = ask;
+            Ok((queue.admit_independent(request, Wait::No)?, grant))
+        };
+        let early = std::cell::OnceCell::new();
+        let full = |server: &Server| {
+            if early.get().is_none() {
+                let _ = early.set(admit(server)?);
+            }
+            Ok(())
+        };
         let coming = crate::owners::Coming {
             idle: db.idle_stop,
             case: None,
             until: None,
+            full: Some(&full),
         };
         let server = server::ensure_with_isolation(
             db_dir,
@@ -232,10 +251,10 @@ impl Session {
         )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
-        let (ask, grant) =
-            crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
-        request.ask = ask;
-        let lease = queue.admit_independent(request, Wait::No)?;
+        let (lease, grant) = match early.into_inner() {
+            Some(admitted) => admitted,
+            None => admit(&server)?,
+        };
         let (file, opened) = Self::prepare(
             (db_dir, db, options),
             &server,
@@ -486,6 +505,8 @@ pub(crate) fn finish_available(
         return Closed::failed(*e);
     }
     let (cleaned, mut failures) = crate::lifecycle::cleanup_all(rf, available, borrowers);
+    // The run's record paid for the connections of its cases, so it goes only after them.
+    crate::wire::all_ended();
     for &shard in available {
         match unleased(rf, shard) {
             Ok(names) => failures.extend(names.into_iter().map(|n| {

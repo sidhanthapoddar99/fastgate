@@ -216,7 +216,7 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
                 .eq(record.shards.iter().map(|shard| shard.port)) =>
         {
             // The command holds the server itself, so the server outlives a starter that died.
-            match Holder::take((dir, &record, &password), Hand::Admitted)? {
+            match Holder::take((dir, &record, &password), Hand::Admitted, || Ok(()))? {
                 Hold::Held(holder) => Ok(Server::new(
                     dir.to_owned(),
                     identity,
@@ -240,6 +240,7 @@ pub fn ensure(db_dir: &Path, spec: &Spec) -> fastgate_diag::Result<Server> {
         idle: crate::owners::DEFAULT_IDLE,
         case: None,
         until: None,
+        full: None,
     };
     ensure_with_isolation(db_dir, spec, coming, 0, None)
 }
@@ -256,7 +257,7 @@ pub(crate) fn identity(spec: &Spec, image_id: &str, isolated: usize) -> Identity
 pub(crate) fn ensure_with_isolation(
     db_dir: &Path,
     shared_spec: &Spec,
-    coming: Coming,
+    coming: Coming<'_>,
     isolated: usize,
     queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Server> {
@@ -285,7 +286,7 @@ pub(crate) fn ensure_with_isolation(
 
 fn ensure_running(
     db_dir: &Path,
-    (spec, coming): (&Spec, Coming),
+    (spec, coming): (&Spec, Coming<'_>),
     identity: Identity,
     image_id: &str,
     queue: Option<crate::Borrowers<'_>>,
@@ -320,7 +321,8 @@ fn ensure_running(
                     crate::gc::ended_runs(&server, queue);
                 }
                 let at = (&*dir, &server.record, &*server.password);
-                match Holder::take(at, Hand::Coming(coming))? {
+                let full = || coming.full.map_or(Ok(()), |full| full(&server));
+                match Holder::take(at, Hand::Coming(coming), full)? {
                     Hold::Held(holder) => server.holder = std::sync::Mutex::new(holder),
                     Hold::Retiring(containers) => {
                         // Those shards stopped themselves as this run came: wait for them alone

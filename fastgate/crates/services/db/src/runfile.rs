@@ -157,6 +157,13 @@ impl RunFile {
         crate::wire::Conn::connect(&target)
     }
 
+    /// The count of the session's connections whose end nobody saw. A session that reserved for its
+    /// whole run gives no room back, so nobody asks for its count.
+    pub(crate) fn unended(&self) -> crate::wire::Unended {
+        let within = self.within.as_ref();
+        within.map_or_else(Default::default, |within| within.unended.clone())
+    }
+
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {
         let json = serde_json::to_vec_pretty(self).expect("a run file serialises");
         let _ = fastgate_base::fs::atomic::write(path, &json)?;

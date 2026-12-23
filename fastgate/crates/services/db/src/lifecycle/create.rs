@@ -51,7 +51,7 @@ fn draw_copy(
             createdb: isolated.is_some(),
             standby: false,
             defer_rename,
-            in_room: lease.has_room(),
+            in_room: lease.has_room().then(|| rf.unended()),
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
             return Ok(lease);
@@ -88,12 +88,12 @@ pub(super) fn create_reserved(
             }
         },
         Ok(Created::Taken) => {
-            capacity::give_back(rf, &mut mgmt)?;
-            drop(mgmt);
-            retire_lease(rf, &lease.name).map(|()| false)
+            let conn = capacity::before_return(rf, mgmt)?;
+            retire_lease(rf, &lease.name)?;
+            capacity::give_back(rf, conn).map(|()| false)
         }
         Err(e) => {
-            discard(rf, lease, Some(mgmt), planned);
+            discard(rf, lease, mgmt.unless_parted(), planned);
             Err(e)
         }
     }
@@ -101,43 +101,33 @@ pub(super) fn create_reserved(
 
 /// Drops a copy whose creation failed after its room was charged, and gives the room back. The
 /// creation's own connection may be what failed, so a failed step drops its connection and the
-/// next opens a new one. The room goes on with the lease where the session reserved for its whole
-/// run, so there the drop's connection leaves it first.
+/// next opens a new one.
 fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy) {
     let shard = lease.shard;
-    let room = lease.has_room().then_some(rf.connection_limit);
-    let gives_back = capacity::per_case(rf);
-    let conn = std::cell::RefCell::new(held);
-    let with_conn = |work: &dyn Fn(&mut Conn) -> fastgate_diag::Result<()>| {
-        let mut slot = conn.borrow_mut();
-        let open = match slot.take() {
+    let room = lease
+        .has_room()
+        .then(|| (rf.connection_limit, rf.unended()));
+    let mut held = held;
+    let returns = std::cell::Cell::new(None);
+    let drop_copy = || {
+        let mut conn = match held.take() {
             Some(open) => open,
             None => management(rf, shard)?,
         };
-        let open = slot.insert(open);
-        let done = work(open);
-        let left = match slot.take_if(|_| done.is_err() || !gives_back) {
-            Some(open) => capacity::leave_room(open),
-            None => Ok(()),
-        };
-        done.and(left)
+        if let Err(e) = copy::drop_unused(&mut conn, planned, room.as_ref()) {
+            let _ = capacity::leave_room(conn);
+            return Err(e);
+        }
+        returns.set(capacity::before_return(rf, conn)?);
+        Ok(())
     };
-    discard_with(
-        rf,
-        &lease.name,
-        || with_conn(&|open| copy::drop_unused(open, planned, room)),
-        || match gives_back {
-            true => with_conn(&|open| capacity::give_back(rf, open)),
-            false => Ok(()),
-        },
-    );
+    let give_back = || capacity::give_back(rf, returns.take());
+    discard_with(rf, &lease.name, drop_copy, give_back);
 }
 
 /// The drop is tried again, since a drop proves what it removes, and once it is proved the lease
-/// goes, so no later cleanup returns the room again. The room goes back once: a reply lost after
-/// the server took it may mean it went back already, and a second return would give away a
-/// sibling's room; the run's end removes what it still holds. A drop or a return that fails
-/// strands the session.
+/// goes, so no later cleanup returns the room again. A drop or a return that fails strands the
+/// session.
 fn discard_with(
     rf: &RunFile,
     name: &str,
@@ -149,9 +139,7 @@ fn discard_with(
         return;
     }
     let _ = retire_lease(rf, name);
-    if give_back().is_err() {
-        super::strand(rf);
-    }
+    let _ = give_back();
 }
 
 fn reserve_connections(
@@ -228,6 +216,7 @@ mod tests {
             env: fastgate_base::env::LaunchEnv::default(),
             until: Instant::now(),
             stranded: stranded.clone(),
+            unended: Default::default(),
         });
         let planned = copy::plan_with(&rf.run, 1, |_| Ok("pw".into())).expect("plan");
         let lease = Lease::new(&planned, 0, None, By::Handout, std::process::id());
@@ -255,7 +244,7 @@ mod tests {
     #[test]
     fn a_room_whose_return_may_have_landed_is_never_returned_twice() {
         let dir = tempfile::tempdir().expect("dir");
-        let (rf, stranded, lease, _) = leased(dir.path());
+        let (rf, _, lease, _) = leased(dir.path());
         let lost = || Err(Diagnostic::error(&code::COPY_FAILED, "reply lost").boxed());
         let (drops, returns) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
         let drop_copy = || {
@@ -277,6 +266,5 @@ mod tests {
             0,
             "no lease is left for the close to return again"
         );
-        assert!(stranded.is_set(), "an unsure room strands the session");
     }
 }
