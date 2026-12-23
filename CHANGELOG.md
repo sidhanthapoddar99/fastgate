@@ -9,6 +9,7 @@ Added
 - **`fastgate analyze` ends with what is worth doing:** at most five findings, the most hours first. Examples are a target that sets the end of most runs, waiting for threads, the same red cause again and again, and a target that takes longer for each case. Each has its hours, the evidence, how sure it is and the command that shows more, and says when an earlier finding counts the same hours.
 - **`fastgate improve` shows how much time each open suggestion can win** in the runs of the last 7 days, by the same rules, and lists the most first.
 - **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
+- **Each run records how long a target waited for others** and ran nothing itself, such as for a build that serves it too, a test slot or memory (`others_wait_ms`), and its wait for the test database. `fastgate analyze trend` and `compare` take that wait off a target's time, so a busy run no longer makes a target look slower. Runs of an older fastgate did not record it, so there the answer says `can be a wait`.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
 - **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
@@ -29,6 +30,8 @@ Changed
 - On Linux, a run keeps the list of its running Rust cases in memory. It wrote that list to the disk twice for each case, so on a busy disk many short cases waited for each other.
 - A pytest suite with a range of copies starts on the threads that are free, at least half of what it could use.
 - `in_run_queue_reason` can also be `memory` or `copies`.
+- The suggestions "Investigate the slowdown" (`FG6914`) and `FG6915` no longer count what a target waited for others. They need three to five runs with 0.7.1 before they speak again.
+- `broker_wait_ms` counts cases that wait for the test database at the same time once.
 - A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.
 
 Fixed

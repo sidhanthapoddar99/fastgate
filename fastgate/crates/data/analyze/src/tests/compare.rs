@@ -1,6 +1,7 @@
 //! Two sets of runs whose difference is known, because they are made up.
 
-use super::{all_timed, failed, never_started, reused, run, secs, target, timed, unmeasured};
+use super::unmeasured;
+use super::{all_timed, failed, never_started, older, reused, run, secs, target, timed};
 use crate::{Change, Comparison, Counts, Side, Verdict, compare};
 use fastgate_analytics::commands::Command;
 
@@ -259,6 +260,7 @@ fn the_largest_clear_change_comes_first_and_the_list_has_an_end() {
         more: 1,
         no_clear_difference: 1,
         too_few_runs: 1,
+        can_be_waiting: 0,
     };
     assert_eq!(found.time, counts);
     // 5 times 30 s more and 20 times 1 s less.
@@ -301,4 +303,20 @@ fn the_wait_in_line_is_not_in_the_time_of_a_run() {
     let time = &found.pairs[0].changes.time_ms;
     assert_eq!(time.verdict, Verdict::NoClearDifference);
     assert_eq!(time.after.middle, Some(70_000.0));
+}
+
+#[test]
+fn a_clear_difference_that_can_be_a_wait_is_counted_as_one() {
+    let quick = all_timed(0, 2, &[40, 41, 42, 43, 44]);
+    let slow = all_timed(100, 2, &[60, 61, 62, 63, 64]);
+    let old = |runs: &[Command]| runs.iter().cloned().map(older).collect::<Vec<_>>();
+    let counted = |before: &[Command], after: &[Command]| {
+        let time = against(before, after).targets.time;
+        (time.less, time.more, time.can_be_waiting)
+    };
+    assert_eq!(counted(&quick, &slow), (0, 1, 0));
+    assert_eq!(counted(&quick, &old(&slow)), (0, 1, 1));
+    // The quicker side waited too, or did not: the other one was slower for itself.
+    assert_eq!(counted(&old(&quick), &slow), (0, 1, 0));
+    assert_eq!(counted(&old(&slow), &quick), (1, 0, 1));
 }

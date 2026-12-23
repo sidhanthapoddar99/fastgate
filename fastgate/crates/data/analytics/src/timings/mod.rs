@@ -79,6 +79,9 @@ pub struct TargetRow {
     pub completion: Completion,
     /// The target's wall time, from prepare to the end of its run.
     pub wall: Duration,
+    /// What it waited for others inside that time.
+    #[serde(default)]
+    pub waits: crate::commands::Waits,
     /// The runner's tool and version, such as `fastgate rust`.
     pub tool: Option<String>,
     /// The peak memory of the target's process tree, in bytes, when a cgroup measured it.

@@ -1,6 +1,6 @@
 //! Targets whose times change on a day that is known, because the times are made up.
 
-use super::{failed, run, timed};
+use super::{failed, older, run, secs, timed, waited};
 use crate::{Trend, Verdict, trend};
 use fastgate_analytics::commands::Command;
 use fastgate_analytics::local_time::Day;
@@ -143,4 +143,67 @@ fn only_whole_green_times_count_and_run_and_gate_stand_apart() {
         .collect();
     assert_eq!(rows, [("gate", 1, 0), ("run", 1, 2)]);
     assert_eq!(trend(&runs, "web", &days()), []);
+}
+
+#[test]
+fn a_target_that_waited_for_others_did_not_change_and_an_older_row_says_that_it_can_have() {
+    let quick: OfDay<'_> = (&[40, 41, 43], 2);
+    let made = runs(&[quick, quick, quick, quick]);
+    let since = |change: fn(Command) -> Command| {
+        let (was, is) = made.split_at(6);
+        let is = is.iter().cloned().map(change);
+        let found = one(&was.iter().cloned().chain(is).collect::<Vec<_>>());
+        let last = found.days.last().expect("four days").sides.clone();
+        let turns = [found.time_turns, found.threads_turns];
+        let turns = turns.map(|turns| {
+            let turn = turns.first().map(|turn| &turn.change);
+            turn.map(|change| (change.verdict, change.can_be_waiting))
+        });
+        (turns, last.time_ms.middle, last.waited_ms.middle)
+    };
+    assert_eq!(
+        since(|run| waited(run, 30, 0)),
+        ([None, None], Some(41_000.0), Some(30_000.0))
+    );
+    let slower = [Some((Verdict::More, true)), Some((Verdict::Less, true))];
+    // Something else of it can have run beside the wait for the broker.
+    assert_eq!(
+        since(|run| waited(run, 0, 30)),
+        (slower, Some(71_000.0), Some(0.0))
+    );
+    assert_eq!(
+        since(|run| older(waited(run, 30, 0))),
+        (slower, Some(71_000.0), None)
+    );
+    let (surely, ..) = since(|mut run| {
+        run.targets[0].wall += secs(30);
+        run
+    });
+    let slower = [Some((Verdict::More, false)), Some((Verdict::Less, false))];
+    assert_eq!(surely, slower);
+}
+
+#[test]
+fn a_target_that_got_faster_can_have_waited_before() {
+    let slow: OfDay<'_> = (&[60, 62, 64], 2);
+    let mut made = runs(&[slow, slow, (&[40, 41, 43], 2), (&[39, 41, 42], 2)]);
+    let faster = |runs: &[Command]| {
+        let found = one(runs);
+        let turn = found.time_turns.first().expect("it changed").change.clone();
+        (turn.verdict, turn.can_be_waiting)
+    };
+    assert_eq!(faster(&made), (Verdict::Less, false));
+    let news = made.split_off(6);
+    let before = made.into_iter().map(older);
+    let both: Vec<Command> = before.chain(news).collect();
+    assert_eq!(faster(&both), (Verdict::Less, true));
+}
+
+#[test]
+fn a_target_that_was_never_green_has_no_day() {
+    let mut red = timed("a", 1, 40, 2);
+    red.targets[0].status = "failed".into();
+    let found = one(&[red]);
+    assert_eq!((found.runs, found.left_out), (0, 1));
+    assert_eq!((found.days.len(), found.time_turns.len()), (0, 0));
 }

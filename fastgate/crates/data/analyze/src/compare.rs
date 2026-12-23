@@ -9,7 +9,7 @@ mod two;
 
 pub use judge::{Change, FEW, Side, Verdict};
 pub use like::{Changes, Group, RunKey, Sides, TargetKey};
-pub(crate) use like::{Sample, is_whole_and_green};
+pub(crate) use like::{Number, Sample, is_whole_and_green};
 pub use two::{
     Did, Judged, Numbers, One, OnlyIn, StagePair, TargetPair, TwoRuns, Unlike, two_runs,
 };
@@ -71,11 +71,14 @@ pub struct Counts {
     pub more: usize,
     pub no_clear_difference: usize,
     pub too_few_runs: usize,
+    /// How many of the clear ones can be a wait for others.
+    pub can_be_waiting: usize,
 }
 
 impl Counts {
-    fn add(&mut self, verdict: Verdict) {
-        *match verdict {
+    fn add(&mut self, change: &Change) {
+        self.can_be_waiting += usize::from(change.can_be_waiting);
+        *match change.verdict {
             Verdict::Less => &mut self.less,
             Verdict::More => &mut self.more,
             Verdict::NoClearDifference => &mut self.no_clear_difference,
@@ -192,7 +195,7 @@ fn table<K: Ord>([mut before, mut after]: [Found<K>; 2], top: usize) -> Table<K>
     alone.sort_by_key(|alone| Reverse(alone.before + alone.after));
     let counts = |number: fn(&Changes) -> &Change| {
         let mut counts = Counts::default();
-        (pairs.iter()).for_each(|pair| counts.add(number(&pair.changes).verdict));
+        (pairs.iter()).for_each(|pair| counts.add(number(&pair.changes)));
         counts
     };
     let clear = |number: fn(&Changes) -> &Change| -> f64 {

@@ -1038,7 +1038,8 @@
         "before",
         "after",
         "by",
-        "verdict"
+        "verdict",
+        "can_be_waiting"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1057,6 +1058,10 @@
         },
         "verdict": {
           "$ref": "#/$defs/analyzed_verdict"
+        },
+        "can_be_waiting": {
+          "type": "boolean",
+          "description": "A clear difference can be a wait for others: the slower side does not say what it waited, or its waits for the database broker are long enough to make it."
         }
       }
     },

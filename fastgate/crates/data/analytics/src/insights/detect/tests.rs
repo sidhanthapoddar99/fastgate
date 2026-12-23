@@ -21,6 +21,7 @@ fn target(cases: Vec<Case>) -> Target {
         name: "suite".into(),
         kind: UnitKind::Test,
         wall_ms: Vec::new(),
+        own: Own::default(),
         width: Some(2),
         cases,
         log_bytes: Vec::new(),
@@ -194,7 +195,7 @@ fn imbalance_compares_one_gate_and_requires_shorter_peers() {
 fn trend_compares_two_medians_and_checks_both_growth_floors() {
     let mut target = target(vec![case("changed", 0)]);
     target.kind = UnitKind::Lint;
-    target.wall_ms = vec![2_500, 2_500, 2_450, 2_000, 2_000, 1_950];
+    target.own = Own::exact(&[2_500, 2_500, 2_450, 2_000, 2_000, 1_950]);
     target.cases[0].timings_ms = vec![1_025, 1_025, 1_025, 800, 800, 800];
     let mut input = Input {
         targets: vec![target],
@@ -208,10 +209,53 @@ fn trend_compares_two_medians_and_checks_both_growth_floors() {
         findings[0].next,
         ["fastgate", "status", "--machine", "--json"]
     );
-    input.targets[0].wall_ms[0] -= 1;
+    input.targets[0].own = Own::exact(&[2_499, 2_500, 2_450, 2_000, 2_000, 1_950]);
     assert!(only(&input, TREND).is_empty());
-    input.targets[0].wall_ms = vec![99_000, 2_000, 2_000, 2_000, 2_000, 2_000];
+    input.targets[0].own = Own::exact(&[99_000, 2_000, 2_000, 2_000, 2_000, 2_000]);
     assert!(only(&input, TREND).is_empty());
+}
+
+/// Runs of a target, newest first, each with its time and what it waited for others and for the
+/// database broker.
+fn ran(runs: &[(u64, Option<u64>, u64)]) -> Input {
+    let ms = Duration::from_millis;
+    let runs = runs.iter().map(|(wall, others, broker)| {
+        let waits = Waits {
+            others: others.map(ms),
+            broker: Some(ms(*broker)),
+        };
+        (*wall, waits)
+    });
+    Input {
+        targets: vec![Target {
+            own: Own::of(runs),
+            ..target(Vec::new())
+        }],
+        ..Input::default()
+    }
+}
+
+#[test]
+fn a_target_that_waited_longer_for_others_did_not_get_slower() {
+    let quick = (4_000, Some(0), 0);
+    let codes = |newest, older| {
+        let runs = [[newest; 3], [older; 3]].concat();
+        let found = detect(&ran(&runs)).into_iter();
+        found.map(|finding| finding.code).collect::<Vec<_>>()
+    };
+    assert_eq!(codes((9_000, Some(0), 0), quick), [TREND, VARIANCE]);
+    let input = ran(&[[(9_000, Some(500), 0); 3], [quick; 3]].concat());
+    assert_eq!(only(&input, TREND)[0].evidence["recent_median_ms"], 8_500);
+    for waited in [
+        (9_000, Some(5_000), 0),
+        (9_000, Some(0), 5_000),
+        // Nobody recorded what it waited.
+        (9_000, None, 0),
+    ] {
+        assert!(codes(waited, quick).is_empty(), "{waited:?}");
+    }
+    // The older runs can have waited too, and then they took even less for themselves.
+    assert_eq!(codes((9_000, Some(0), 0), (4_000, None, 0)), [TREND]);
 }
 
 #[test]

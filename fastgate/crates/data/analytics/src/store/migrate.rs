@@ -46,6 +46,7 @@ pub(crate) const TRACKED_SCHEMA: u32 = 17;
 pub(crate) const FULL_RUNS_SCHEMA: u32 = 18;
 pub(crate) const SHORT_ID_SCHEMA: u32 = 19;
 pub(crate) const HOLDERS_SCHEMA: u32 = 20;
+pub(crate) const WAITS_SCHEMA: u32 = 21;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -150,7 +151,21 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: holders::HOLDERS,
         oldest_usable: 4,
     },
+    Migration {
+        version: WAITS_SCHEMA,
+        sql: WAITS,
+        oldest_usable: 4,
+    },
 ];
+
+/// Step 21 keeps what each target waited for others inside its wall time. NULL, as in every row an
+/// older fastgate wrote: nobody recorded it.
+const WAITS: &str = "
+ALTER TABLE command_target ADD COLUMN others_wait_ns INTEGER;
+ALTER TABLE command_target ADD COLUMN broker_wait_ns INTEGER;
+ALTER TABLE target_run ADD COLUMN others_wait_ns INTEGER;
+ALTER TABLE target_run ADD COLUMN broker_wait_ns INTEGER;
+";
 
 /// Step 2 records the time of each run, target, and test case. Pruning a run removes its
 /// target and case rows.

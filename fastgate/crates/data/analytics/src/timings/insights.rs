@@ -6,8 +6,9 @@ use super::cases::{Known, passed_first_attempts};
 use super::read::query;
 use super::{CaseRow, Completion, TargetRow};
 use crate::Reader;
+use crate::commands::{Waits, duration};
 use crate::outcome;
-use crate::store::{COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
+use crate::store::{COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA, WAITS_SCHEMA};
 use fastgate_store::Area;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -42,6 +43,7 @@ pub struct Run {
     pub id: String,
     pub tool: Option<String>,
     pub wall_ms: u64,
+    pub waits: Waits,
     pub log: Option<String>,
 }
 
@@ -160,13 +162,19 @@ fn target_history(
     } else {
         ""
     };
+    let waits = if schema >= WAITS_SCHEMA {
+        "t.others_wait_ns, t.broker_wait_ns"
+    } else {
+        "NULL, NULL"
+    };
     query(
         reader,
         &format!(
             "SELECT t.target, r.id,
              CASE WHEN (SELECT COUNT(*) FROM target_run WHERE run_id = r.id) = 1
                  THEN r.width ELSE NULL END,
-             t.wall_ns, t.log, t.tool, t.status = 'passed', r.filter IS NULL AND r.over_full = 0
+             t.wall_ns, t.log, t.tool, t.status = 'passed', r.filter IS NULL AND r.over_full = 0,
+             {waits}
              FROM run r JOIN target_run t ON r.id = t.run_id
              WHERE r.project = ?1 AND r.width > 0
              AND t.status IN ('passed', 'failed') AND t.wall_ns > 0 {completion}
@@ -180,6 +188,10 @@ fn target_history(
                 run: Run {
                     id: row.get(1)?,
                     wall_ms: millis(row.get(3)?),
+                    waits: Waits {
+                        others: duration(row, 8)?,
+                        broker: duration(row, 9)?,
+                    },
                     log: row.get(4)?,
                     tool: row.get(5)?,
                 },
@@ -218,6 +230,7 @@ fn current_observations(current: &[CurrentRun<'_>]) -> fastgate_diag::Result<Vec
                 run: Run {
                     id: run.id.to_owned(),
                     wall_ms: duration_ms(target.wall),
+                    waits: target.waits,
                     log: target.log.clone(),
                     tool: target.tool.clone(),
                 },
