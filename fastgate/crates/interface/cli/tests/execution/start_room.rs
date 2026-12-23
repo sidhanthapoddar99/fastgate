@@ -138,12 +138,13 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
 }
 
 /// A sample whose disks have as many bytes left as this file says, once it exists.
-/// Its floor is not the default one, which counts as one byte in a test's queue.
+/// Its floor is not the default one, which counts as one byte in a test's queue. It is lower, because
+/// it counts for the real disk until the file exists.
 fn on_a_disk() -> (Sample, std::path::PathBuf) {
     let s = Sample::new();
     std::fs::write(
         s.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '6%'\n",
+        "[reserve]\ndisk-floor = '3%'\n",
     )
     .expect("a floor");
     let left = s.dir.path().join("left");
@@ -236,7 +237,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
     busy::until("the step runs", || mark.exists());
-    // Below the floor of 6 GiB, and above what a command needs.
+    // Below the floor of 3 GiB, and above what a command needs.
     s.write("left", "2147483648");
     go(&s);
     let out = run.wait_with_output().expect("the run ends");
