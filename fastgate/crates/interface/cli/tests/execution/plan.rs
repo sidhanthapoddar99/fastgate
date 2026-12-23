@@ -404,6 +404,36 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
     );
 }
 
+/// With one thread, each target starts after the one before it proved its resource. All three still
+/// belong to the run.
+#[test]
+fn a_run_keeps_its_targets_while_each_proves_its_resource() {
+    let p = Sample::new();
+    let root = p.dir.path();
+    let target = |name| format!("[target.{name}]\nrunner='command'\ncommand=['true']\n");
+    common::write(root, "fastgate.toml", "[share]\ncpu = '1'\n");
+    let targets = ["t", "u", "v"].map(target).concat();
+    let boundary = format!("paths=['app/**']\nresources=['mail']\n{targets}");
+    common::write(root, ".fastgate/boundaries/fixture.toml", &boundary);
+    let mail = "inputs: []\nstart: [{run: ['true']}]\nstop: []";
+    common::write(root, ".fastgate/resources/mail.yaml", mail);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "three targets and their resource"]);
+    let run = || {
+        let mut command = p.kept_command();
+        let out = command
+            .args(["run", "--json", "--changed", "HEAD"])
+            .output();
+        let out = out.expect("the binary runs");
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+        (code(&out), doc)
+    };
+    let (exit, doc) = run();
+    assert_eq!((exit, names(&doc, "targets").len()), (0, 3), "{doc}");
+    let (exit, doc) = run();
+    assert_eq!(exit, 3, "each resource is proven: {doc}");
+}
+
 #[test]
 fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
     let p = Sample::new();

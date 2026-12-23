@@ -1,8 +1,10 @@
-//! What a command's first look at the ignored files found, for the processes that it starts.
+//! What a command's first look at the ignored files and at the resources found, for the processes
+//! that it starts.
 //!
-//! A run changes the records while it goes on: each pass renews the one of its target, which then
-//! shows no change. A process that starts later and looks for itself would select fewer targets
-//! than the run it belongs to. So each process is told what the one before it found.
+//! A run changes the answers while it goes on: each pass renews the record of its target, which
+//! then shows no change, and proves its resources. A process that starts later and looks for itself
+//! would select fewer targets than the run it belongs to. So each process is told what the one
+//! before it found.
 
 use fastgate_workspace::select::{Pattern, Reason, Unseen, Why};
 use serde::{Deserialize, Serialize};
@@ -15,6 +17,9 @@ pub(crate) struct Seen {
     pub(super) found: Vec<Found>,
     /// The targets whose records show no change.
     pub(crate) settled: BTreeSet<String>,
+    /// The targets and parts that passed with their resources as they are, when somebody asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) proved: Option<BTreeSet<String>>,
 }
 
 /// A target to look up, and why.
@@ -81,8 +86,27 @@ pub(super) fn with(look: impl FnOnce() -> Seen) -> Seen {
         Some(told) => told.seen.and(look()),
         None => look(),
     };
-    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(seen.clone());
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let proved = last.take().and_then(|last| last.proved);
+    *last = Some(Seen {
+        proved: proved.or_else(|| seen.proved.clone()),
+        ..seen.clone()
+    });
     seen
+}
+
+/// The targets and parts that `look` finds proven, and that were so when the command began.
+pub(in crate::selection) fn proved(look: impl FnOnce() -> BTreeSet<String>) -> BTreeSet<String> {
+    let told = TOLD.get();
+    let first = told.and_then(|told| Some((told.seen.proved.as_ref()?, told.looks)));
+    let proved = match first {
+        Some((first, false)) => return first.clone(),
+        Some((first, true)) => first & &look(),
+        None => look(),
+    };
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    last.get_or_insert_default().proved = Some(proved.clone());
+    proved
 }
 
 #[cfg(test)]
@@ -99,6 +123,7 @@ mod tests {
         Seen {
             found: found.collect(),
             settled: settled.iter().map(|&name| name.into()).collect(),
+            proved: None,
         }
     }
 
@@ -115,6 +140,7 @@ mod tests {
     #[test]
     fn a_worker_reads_what_its_starter_wrote() {
         let mut told = seen(&[("a", "one")], &["b"]);
+        told.proved = Some(["c".into()].into());
         told.found[0].kept_by = Some(Pattern::in_file("!one".into(), "top/.fastignore".as_ref()));
         let text = serde_json::to_vec(&told).expect("written");
         assert_eq!(serde_json::from_slice::<Seen>(&text).expect("read"), told);
