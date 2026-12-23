@@ -122,6 +122,9 @@ pub trait Actions: Send + Sync + 'static {
     /// arguments, folder and environment, and with `back` in [`VIEW_ENV`], which says where the
     /// person was. It returns only when that could not be done, with why.
     fn restart(&self, back: &str) -> String;
+    /// Keeps where the person is for a later view that opens there, in place of what was kept
+    /// before. A place that cannot be kept is not worth a word, so it says nothing.
+    fn keep_place(&self, place: &str);
     /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
     /// got, and gives back the zip.
     fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;
@@ -139,12 +142,14 @@ pub struct LogText {
 
 /// Opens the view on this terminal until the person quits. The terminal is given back on every
 /// way out, a panic included. A `note`, such as why the saved theme could not be read, shows until
-/// the first key.
+/// the first key. `place` is what [`Actions::keep_place`] kept of an earlier view, to open there;
+/// a part of it that is not known is left out.
 pub fn run(
     source: impl Source,
     actions: Arc<dyn Actions>,
     scheme: Scheme,
     note: Option<String>,
+    place: Option<String>,
 ) -> std::io::Result<()> {
     let mut screen = screen::Owned::enter_with_mouse()?;
     let mut app = app::App::new(app::Start {
@@ -154,7 +159,8 @@ pub fn run(
         size: screen::size()?,
         note,
     });
-    let back = std::env::var(VIEW_ENV).ok();
+    // A restart says it whole and last.
+    let back = std::env::var(VIEW_ENV).ok().or(place);
     let effects = back.map_or_else(Vec::new, |back| app.take(app::Msg::CameBack(back)));
     let (mut links, inbox) = events::Links::start(source, actions)?;
     links.perform_all(effects, &mut screen)?;

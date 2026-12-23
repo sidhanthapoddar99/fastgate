@@ -149,6 +149,21 @@ impl Links {
     }
 }
 
+/// Keeps each place that is sent. Of those that came during a write only the last is written, so a
+/// slow disk is a few places behind at most and never holds up a key.
+pub(super) fn keep_places(actions: &dyn Actions, left: &Receiver<String>, mail: &Sender<Mail>) {
+    while let Ok(first) = left.recv() {
+        let (mut newest, mut dealt) = (first, 1);
+        for later in left.try_iter() {
+            (newest, dealt) = (later, dealt + 1);
+        }
+        actions.keep_place(&newest);
+        if mail.send(Mail::Kept(dealt)).is_err() {
+            return;
+        }
+    }
+}
+
 pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sender<Mail>) {
     for work in todo {
         let saves = work.saves();
