@@ -8,6 +8,7 @@ mod findings;
 mod kept;
 mod page;
 pub(super) mod period;
+mod reuse;
 mod source;
 mod story;
 mod summary;
@@ -57,7 +58,14 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "Exit 2: there is no zip of that name",
                 },
             ],
-            related: &["analyze compare", "last", "status", "times", "export"],
+            related: &[
+                "analyze compare",
+                "analyze reuse",
+                "last",
+                "status",
+                "times",
+                "export",
+            ],
             exit_codes: &[
                 (0, "the runs were read; none that fits is not an error"),
                 (2, "a wrong filter, or a zip that is no export"),
@@ -96,6 +104,7 @@ pub(crate) const SPEC: Spec = Spec {
         },
         change::compare::DOC,
         change::trend::DOC,
+        reuse::DOC,
     ],
     env: &[HOME_VAR, CONFIG_VAR],
 };
@@ -109,8 +118,8 @@ fn command() -> Command {
              verdict, and how much of the granted threads was used. Then where the time went, how \
              the runs ended, what they waited for, and the targets and runs that took the most. \
              `fastgate analyze run <ID>` tells everything about one run, `fastgate analyze \
-             compare` whether something got faster, and `fastgate analyze trend <TARGET>` since \
-             when. It reads the records only, never a log, and changes nothing. A number that \
+             compare` whether something got faster, `fastgate analyze trend <TARGET>` since \
+             when, and `fastgate analyze reuse` why targets ran again. It reads the records only, never a log, and changes nothing. A number that \
              nobody measured reads unknown, never 0, and a sum says how many of its parts are \
              unknown. The store keeps the last 92 days with runs.",
         )
@@ -130,6 +139,7 @@ fn command() -> Command {
         )
         .subcommand(change::compare::command())
         .subcommand(change::trend::command())
+        .subcommand(reuse::command())
 }
 
 fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -137,6 +147,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(("run", sub)) => one(sub),
         Some(("compare", sub)) => change::compare::run(sub),
         Some(("trend", sub)) => change::trend::run(sub),
+        Some(("reuse", sub)) => reuse::run(sub),
         _ => many(m),
     }
 }

@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze reuse --json",
+  "description": "What the earlier passes of the tests answered, and why the others ran.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "reuse": {
+          "type": "object",
+          "required": [
+            "reused",
+            "saved",
+            "ran",
+            "reasons",
+            "chosen",
+            "targets",
+            "targets_in_all"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reused": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How often an earlier pass answered for a test target."
+            },
+            "saved": {
+              "$ref": "envelope.json#/$defs/analyzed_time",
+              "description": "How long the targets took in the runs that earned those passes."
+            },
+            "ran": {
+              "type": "object",
+              "description": "The test targets that ran.",
+              "required": [
+                "times",
+                "time",
+                "core"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "times": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How often a target ran."
+                },
+                "time": {
+                  "$ref": "envelope.json#/$defs/analyzed_time",
+                  "description": "The time of the targets without what they are known to have waited for others. Targets of one run work side by side."
+                },
+                "core": {
+                  "$ref": "envelope.json#/$defs/analyzed_time",
+                  "description": "The processor time, which is what a pass would have saved the machine."
+                }
+              }
+            },
+            "reasons": {
+              "type": "array",
+              "description": "The one with the most time first.",
+              "items": {
+                "$ref": "#/$defs/reason"
+              }
+            },
+            "chosen": {
+              "type": "object",
+              "description": "The runs that chose some of the cases. No pass answers for such a run and it leaves none, so this is a choice of who started it.",
+              "required": [
+                "runs",
+                "time",
+                "repeated",
+                "unstated"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "time": {
+                  "$ref": "envelope.json#/$defs/analyzed_time",
+                  "description": "From the end of the wait in line to the verdict."
+                },
+                "repeated": {
+                  "type": "object",
+                  "description": "Those that ran again after the same command was green in the same worktree at the same commit, with the newest uncommitted file saved at the same moment. The records do not say whether a file was reverted or deleted in between.",
+                  "required": [
+                    "runs",
+                    "time"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time": {
+                      "$ref": "envelope.json#/$defs/analyzed_time"
+                    }
+                  }
+                },
+                "unstated": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Those that do not say in what state they ran, so whether they repeated a green one is unknown."
+                }
+              }
+            },
+            "targets": {
+              "type": "array",
+              "description": "The ones that ran the longest first, at most `--top` of them.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "project",
+                  "target",
+                  "reused",
+                  "times",
+                  "time",
+                  "core",
+                  "reasons"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "reused": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How often an earlier pass answered for it."
+                  },
+                  "times": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How often a target ran."
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "The time of the targets without what they are known to have waited for others. Targets of one run work side by side."
+                  },
+                  "core": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "The processor time, which is what a pass would have saved the machine."
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "description": "The one with the most time first.",
+                    "items": {
+                      "$ref": "#/$defs/reason"
+                    }
+                  }
+                }
+              }
+            },
+            "targets_in_all": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many targets there are, listed or not."
+            }
+          }
+        }
+      },
+      "dependentRequired": {
+        "trends": [
+          "source",
+          "period",
+          "filter",
+          "read"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "reason": {
+      "type": "object",
+      "description": "One reason, with all the runs of targets that give it.",
+      "required": [
+        "why",
+        "changed",
+        "times",
+        "time",
+        "core",
+        "names"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`chosen`: the command chose some of the cases, which answers from no pass. `no_cache`: the command asked for new runs. `changed`: something that a pass counts was different. `first`: this checkout had no earlier run of it. `no_pass`: no pass was there, and the run named no change. `refused`: a rule or a setting let no pass count. `checked`: a pass matched, and the run was to check it. `parts`: its parts ran for different reasons. A newer fastgate can have other words. null: the run did not record it, as before fastgate 0.7.1."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts of what a pass counts that were different, such as `files` or `toolchain`: since the last run in this checkout, or for `first` from the last one in another worktree."
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often a target ran."
+        },
+        "time": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "The time of the targets without what they are known to have waited for others. Targets of one run work side by side."
+        },
+        "core": {
+          "$ref": "envelope.json#/$defs/analyzed_time",
+          "description": "The processor time, which is what a pass would have saved the machine."
+        },
+        "names": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "The names the runs gave the most often.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "times"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "times": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

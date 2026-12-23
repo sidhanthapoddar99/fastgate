@@ -1,6 +1,7 @@
 use super::*;
-use fastgate_analytics::commands::Waits;
+use fastgate_analytics::commands::{Waits, WhyRan};
 use fastgate_base::trace::{ProcessRole, StageSpan};
+use fastgate_run::verdict_cache::{NO_MATCH, NONE_HERE};
 use serde_json::json;
 use std::path::Path;
 
@@ -425,4 +426,109 @@ fn a_targets_verdict_word_is_the_stores_word() {
         assert_eq!(status.name(), word);
         assert_eq!(serde_json::to_value(status).expect("a word"), json!(word));
     }
+}
+
+/// What is kept of why the target that `target` describes ran, in a run with this filter.
+fn why_ran(target: &Value, filter: Option<&str>) -> Option<WhyRan> {
+    let dir = tempfile::tempdir().expect("temp");
+    let origin = Origin {
+        filter: filter.map(str::to_owned),
+        ..origin(dir.path())
+    };
+    let doc = json!({"targets": [target]});
+    let whole = Duration::from_millis(200);
+    let costs = of("run", origin, &doc, &[], (&stages(200, &[]), whole, 0));
+    costs.expect("costs").command.targets[0].why_ran.clone()
+}
+
+fn cached(cache: &Value) -> Value {
+    let mut target = target("api", "passed");
+    target["cache"] = cache.clone();
+    target
+}
+
+#[test]
+fn a_target_keeps_why_no_pass_answered_for_it() {
+    let why = |cache: &Value| why_ran(&cached(cache), None);
+    let reason = |why: &str, changed: &[&str], name: Option<&str>| {
+        Some(WhyRan {
+            why: why.into(),
+            changed: changed.iter().map(|part| (*part).to_owned()).collect(),
+            name: name.map(str::to_owned),
+        })
+    };
+    let missed = |more: &str| format!("{NO_MATCH}{more}. a verified pass was stored");
+    let changed = json!({"state": "fresh", "changed": ["environment", "files"],
+        "why": missed(" (changed: files; environment variables changed: LANG, PATH)"),
+        "changed_environment": ["LANG", "PATH"]});
+    let both = ["environment", "files"];
+    assert_eq!(why(&changed), reason("changed", &both, Some("LANG")));
+    let ignored = json!({"origin": "r0", "partial": false,
+        "paths": [{"path": "gen/a.rs", "change": "changed"}]});
+    let file = json!({"state": "fresh", "changed": ["files"], "why": missed(" (changed: files)"),
+        "changed_ignored": ignored});
+    assert_eq!(why(&file), reason("changed", &["files"], Some("gen/a.rs")));
+    let tools = json!({"state": "fresh", "changed": ["tools"], "why": missed(" (changed: tools)"),
+        "changed_ignored": ignored});
+    assert_eq!(why(&tools), reason("changed", &["tools"], None));
+    let nothing = json!({"state": "fresh", "why": missed("")});
+    assert_eq!(why(&nothing), reason("no_pass", &[], None));
+    let first = json!({"state": "fresh", "why": missed(&format!(" ({NONE_HERE})"))});
+    assert_eq!(why(&first), reason("first", &[], None));
+    let elsewhere = json!({"state": "fresh", "changed": ["files"], "compared_with": "/w/slot-3",
+        "why": missed(" (elsewhere)")});
+    assert_eq!(why(&elsewhere), reason("first", &["files"], None));
+    // The parts that differ from the last run are no reason when a pass was there.
+    let refused = json!({"state": "fresh", "changed": ["files"],
+        "why": "the matching pass was not used: `a` changed. a verified pass was stored"});
+    let said = "the matching pass was not used: `a` changed";
+    assert_eq!(why(&refused), reason("refused", &[], Some(said)));
+    let long = json!({"state": "fresh", "why": "ä".repeat(300)});
+    let kept = why(&long).and_then(|why| why.name).expect("a reason");
+    assert_eq!(kept, format!("{}…", "ä".repeat(160)));
+    let checked = json!({"state": "sampled", "why": "a fresh run was selected"});
+    assert_eq!(why(&checked), reason("checked", &[], None));
+    assert_eq!(why(&json!(null)), None, "the report does not say");
+}
+
+#[test]
+fn a_target_that_looked_for_no_pass_keeps_no_reason_of_its_own() {
+    let mut target = cached(&json!({"state": "fresh", "why": "a rule"}));
+    assert!(why_ran(&target, None).is_some());
+    assert_eq!(
+        why_ran(&target, Some("login")),
+        None,
+        "the command's row says it"
+    );
+    target["wall_ms"] = json!(0.0);
+    assert_eq!(why_ran(&target, None), None, "it never started");
+}
+
+#[test]
+fn a_target_of_parts_keeps_the_reason_its_parts_share() {
+    let part = |ms: f64, changed: &[&str]| {
+        json!({"name": "p", "wall_ms": ms, "cache": {"state": "fresh", "changed": changed,
+            "why": format!("{NO_MATCH} (changed)")}})
+    };
+    let of = |parts: &[Value]| {
+        let mut target = target("api", "passed");
+        target["parts"] = json!(parts);
+        why_ran(&target, None)
+    };
+    let reused = json!({"name": "q", "wall_ms": 0.0, "reused": {"origin": "r0", "passed": 1},
+        "cache": {"state": "reused", "why": "it matches"}});
+    let both = [
+        part(9.0, &["tools"]),
+        reused,
+        part(9.0, &["files", "tools"]),
+    ];
+    let why = of(&both).expect("a reason");
+    assert_eq!(
+        (why.why.as_str(), why.changed),
+        ("changed", vec!["files".to_owned(), "tools".to_owned()])
+    );
+    let why = of(&[part(9.0, &["tools"]), part(0.0, &[]), part(9.0, &[])]);
+    assert_eq!(why, Some(WhyRan::new(WhyRan::PARTS)));
+    let silent = json!({"name": "p", "wall_ms": 9.0});
+    assert_eq!(of(&[part(9.0, &["tools"]), silent]), None);
 }
