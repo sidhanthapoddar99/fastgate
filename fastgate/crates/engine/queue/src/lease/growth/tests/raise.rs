@@ -61,7 +61,7 @@ fn a_limit_that_nobody_can_raise_leaves_the_run_what_it_has() {
 fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
-    let (lease, mut events) = without_a_slice(&store);
+    let (_lease, mut events) = without_a_slice(&store);
     events.queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 22 * GIB));
     let slice = store.root().join("no.slice");
     std::fs::create_dir(&slice).unwrap();
@@ -72,10 +72,10 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
         18 * GIB
     );
     std::fs::write(slice.join("memory.stat"), stat).unwrap();
-    events.grow(&lease, 1, 8);
-    let record = store.registered_launch(&lease.registration()).unwrap();
+    let admission = store.admission().unwrap();
+    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
     // Eight of sixteen free threads get half of the 22 GiB that are free and the 2 it holds.
-    assert_eq!(record.promised_memory, Some(12 * GIB));
+    assert_eq!(offer.unwrap().1, 12 * GIB);
 }
 
 /// The queue's lock fails once the limit was asked for, so nobody hears how that ended. The run
@@ -93,14 +93,17 @@ fn a_lock_that_fails_after_the_raise_leaves_the_run_as_wide_as_it_was() {
         .write_launch(&admission, lease.run(), &promised)
         .unwrap();
     admission.release().unwrap();
-    let lock = temp.path().join("admit.lock");
-    std::fs::remove_file(&lock).unwrap();
-    std::fs::create_dir(&lock).unwrap();
-    assert!(!events.raised(&lease, (&promised, 16 * GIB), 1));
+    let gate = temp.path().join("admit.lock");
+    std::fs::remove_file(&gate).unwrap();
+    std::fs::create_dir(&gate).unwrap();
+    let mut raises = lock(&lease.raises);
+    raises.awaited = Some(16 * GIB);
+    assert!(!events.raised(&lease, &promised, (1, 8), &mut raises));
+    drop(raises);
     assert_eq!(events.grow(&lease, 1, 8), 1);
     let record = store.registered_launch(&registration).unwrap();
     assert_eq!(record, promised);
-    std::fs::remove_dir(&lock).unwrap();
+    std::fs::remove_dir(&gate).unwrap();
     assert_eq!(events.grow(&lease, 1, 8), 2);
     let record = store.registered_launch(&registration).unwrap();
     assert_eq!(
@@ -123,47 +126,19 @@ fn a_limit_that_may_still_go_up_stays_charged() {
         .write_launch(&admission, lease.run(), &promised)
         .unwrap();
     admission.release().unwrap();
-    *lock(&events.limit) = Limit::Awaited;
+    lock(&lease.raises).awaited = Some(16 * GIB);
     assert_eq!(events.grow(&lease, 1, 8), 2);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.promised_memory, Some(16 * GIB));
     assert_eq!(lease.runner_memory(), 4 * GIB);
-    assert_eq!(*lock(&events.limit), Limit::Awaited);
-}
-
-/// A limit that systemd was once asked for can still come, so a smaller one that came leaves it
-/// charged.
-#[test]
-fn a_smaller_raise_leaves_a_higher_promise_charged() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = Store::at(temp.path()).unwrap();
-    let (lease, events) = without_a_slice(&store);
-    let read = || store.registered_launch(&lease.registration()).unwrap();
-    let mut promised = read();
-    promised.promised_memory = Some(16 * GIB);
-    let admission = store.admission().unwrap();
-    store
-        .write_launch(&admission, lease.run(), &promised)
-        .unwrap();
-    admission.release().unwrap();
-    for (raised, left) in [(8, Some(16 * GIB)), (16, None)] {
-        events.tell(&lease, Some(raised * GIB), 1).unwrap();
-        let record = read();
-        assert_eq!(record.expanded_memory, Some(raised * GIB));
-        assert_eq!(record.promised_memory, left);
-        assert_eq!(record.charged_memory(lease.record()).unwrap(), 16 * GIB);
-    }
+    assert_eq!(lock(&lease.raises).awaited, Some(16 * GIB));
 }
 
 /// A run that borrows takes its usual part first, with the memory for it. When its limit does not go
 /// up, the loan goes as far as the memory the run has, and a limit that may still come stays charged.
 #[test]
 fn a_loan_neither_uses_a_promise_nor_drops_one_that_can_come_true() {
-    let asked = [
-        (false, None, Limit::Unreachable),
-        (true, Some(16 * GIB), Limit::Awaited),
-    ];
-    for (asked, promise, limit) in asked {
+    for (asked, promise) in [(false, None), (true, Some(16 * GIB))] {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path()).unwrap();
         let (lease, events) = sliceless(&store, true, 0);
@@ -174,7 +149,7 @@ fn a_loan_neither_uses_a_promise_nor_drops_one_that_can_come_true() {
             store
                 .write_launch(&admission, lease.run(), &promised)
                 .unwrap();
-            *lock(&events.limit) = Limit::Awaited;
+            lock(&lease.raises).awaited = promise;
         }
         let now = Use {
             width: 1,
@@ -182,7 +157,7 @@ fn a_loan_neither_uses_a_promise_nor_drops_one_that_can_come_true() {
         };
         let next = events.adjust(&lease, now, |_| Ok::<_, Box<fastgate_diag::Diagnostic>>(1));
         assert_eq!(next.unwrap(), 2, "4 GiB hold two threads");
-        assert_eq!(*lock(&events.limit), limit);
+        assert_eq!(lock(&lease.raises).awaited, promise);
         let record = store.registered_launch(&lease.registration()).unwrap();
         assert_eq!(
             (record.expanded_threads, record.promised_memory),
@@ -205,5 +180,5 @@ fn a_run_that_keeps_its_memory_takes_threads_alone() {
     assert_eq!(events.grow(&lease, 1, 8), 2);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.promised_memory, None);
-    assert_eq!(*lock(&events.limit), Limit::Fixed);
+    assert_eq!(*lock(&lease.raises), Raises::default());
 }

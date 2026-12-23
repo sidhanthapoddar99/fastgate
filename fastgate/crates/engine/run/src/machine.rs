@@ -6,6 +6,7 @@
 
 use fastgate_exec::capabilities::{PeakKind, Probed};
 use fastgate_exec::isolation::host;
+use fastgate_exec::process::room::Told;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,7 +14,7 @@ use std::time::Duration;
 
 /// The point where a run asks for its share of the machine.
 pub trait Machine {
-    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>>;
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share + '_>>;
 }
 
 /// Checks whether the queue can still start work for a held share.
@@ -26,6 +27,9 @@ pub type WorkCheck = Arc<
         + Send
         + Sync,
 >;
+
+/// Hears of the starts that wait for room.
+pub type Tell = Box<dyn Fn(Told<'_>) + Send + Sync>;
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
@@ -43,8 +47,9 @@ pub trait Share {
     fn lease_env(&self) -> &[(String, String)] {
         &[]
     }
-    /// The memory check to make before each producer or prepare command is started.
-    fn work_check(&self) -> Option<WorkCheck> {
+    /// The memory check to make before each producer or prepare command is started. `_tell` hears of
+    /// the waits of those that this check starts.
+    fn work_check(&self, _tell: Tell) -> Option<WorkCheck> {
         None
     }
     /// The unit the queue owns around the runner and all of its producer units, which also holds

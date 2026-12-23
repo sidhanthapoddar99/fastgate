@@ -83,6 +83,18 @@ impl MeasuredRun {
         Self::exited_sample(finished, code, measured)
     }
 
+    /// The sample as if the run had only its own memory. On a loan it did more at once than it has to,
+    /// so what it used of the loan is nothing that the next run has to wait for.
+    #[must_use]
+    pub fn without_loan(mut self, lease: &crate::Lease) -> Self {
+        if lease.raises() {
+            let own = lease.most_memory();
+            self.0.measured.peak = self.0.measured.peak.min(own);
+            self.0.used = self.0.used.map(|used| used.min(own));
+        }
+        self
+    }
+
     fn exited_sample(finished: &Finished, code: i32, measured: Option<Measured>) -> Option<Self> {
         let Ended::Exited(status) = finished.ended else {
             return None;

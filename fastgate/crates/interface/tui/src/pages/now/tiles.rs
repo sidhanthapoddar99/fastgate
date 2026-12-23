@@ -5,10 +5,12 @@ use super::live::{self, Left, Starts};
 use super::say;
 use crate::cx::{Cx, Gap};
 use crate::fmt;
+use crate::model::runs::outcome;
 use crate::pages::Tile;
 use crate::say::fitting;
 use crate::theme::{Role, Theme};
 use crate::widgets::gap;
+use fastgate_status::outcome::{FAILED, INTERRUPTED, NOT_RUN, PASSED};
 use fastgate_status::{Running, Waiting};
 use ratatui::text::{Line, Span};
 
@@ -143,14 +145,9 @@ fn today(cx: &Cx<'_>, room: usize) -> Words {
             Line::from(t.span(Role::Dim, "no run ended yet")),
         );
     }
-    let signs = [
-        ("✓", Role::Ok),
-        ("✗", Role::Bad),
-        ("!", Role::Warn),
-        ("–", Role::Dim),
-    ];
+    let signs = [PASSED, FAILED, NOT_RUN, INTERRUPTED].map(outcome);
     let mut context = Line::default();
-    for ((sign, role), n) in signs.iter().zip(ends).filter(|(_, n)| *n > 0) {
+    for ((sign, _, role), n) in signs.iter().zip(ends).filter(|(_, n)| *n > 0) {
         if !context.spans.is_empty() {
             context.push_span(Span::raw("  "));
         }

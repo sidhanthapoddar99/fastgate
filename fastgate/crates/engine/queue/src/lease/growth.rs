@@ -5,20 +5,21 @@
 
 mod lend;
 mod limit;
+mod loan;
 mod offer;
 
 pub use lend::Use;
+pub(super) use limit::Raises;
 
 use super::Lease;
 use crate::store::{Admission, LaunchRecord, Stage};
 use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use fastgate_schedule::model;
-use limit::Limit;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, Watcher};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -38,7 +39,8 @@ pub struct CapacityEvents {
     usual: u32,
     /// What [`Self::borrows`] says.
     borrowed: AtomicBool,
-    limit: Mutex<Limit>,
+    /// Whether more threads bring more memory of the run's own.
+    more_memory: bool,
 }
 
 impl Lease {
@@ -59,10 +61,8 @@ impl Lease {
         }
         let limits = limits.lending(limits.lends && self.may_borrow());
         let queue = crate::Queue::new(self.store.clone(), limits);
-        let events = self.subscribe(queue, ceiling, wake)?;
-        if !more_memory {
-            *lock(&events.limit) = Limit::Fixed;
-        }
+        let mut events = self.subscribe(queue, ceiling, wake)?;
+        events.more_memory = more_memory;
         Some(events)
     }
 
@@ -81,7 +81,7 @@ impl Lease {
     }
 
     /// Whether the run's memory may grow: its lease says so, and its limit is a slice's own.
-    fn raises(&self) -> bool {
+    pub(crate) fn raises(&self) -> bool {
         let grows = |growth: model::Growth| growth.live.is_some();
         self.record.ticket.ask.grow.is_some_and(grows)
             && self
@@ -122,13 +122,24 @@ impl Lease {
         if ceiling <= self.threads() {
             return None;
         }
+        self.watch(queue, (ceiling, budget.threads), lends, wake)
+    }
+
+    /// Hears of what the other runs take and free, and with `arrivals` of each new one too.
+    fn watch(
+        &self,
+        queue: crate::Queue,
+        (ceiling, usual): (u32, u32),
+        arrivals: bool,
+        wake: impl Fn() + Send + 'static,
+    ) -> Option<CapacityEvents> {
         let leases = self.store.dir("leases");
         let tickets = self.store.dir("tickets");
         let own = self.store.launch_path(self.run());
         let pending = Arc::new(AtomicBool::new(false));
         let sent = pending.clone();
         let handler = move |event: notify::Result<Event>| {
-            if event.map_or(true, |event| changed(&event, &own, lends))
+            if event.map_or(true, |event| changed(&event, &own, arrivals))
                 && !sent.swap(true, Ordering::AcqRel)
             {
                 wake();
@@ -145,16 +156,16 @@ impl Lease {
             queue,
             registration: self.registration(),
             ceiling,
-            usual: budget.threads,
+            usual,
             borrowed: AtomicBool::new(false),
-            limit: Mutex::new(Limit::Known),
+            more_memory: true,
         })
     }
 }
 
 /// Ignore reads from the capacity check itself, ticket heartbeats and our own publication. A new
-/// ticket matters only to a run that `lends`: it may wait for threads this one borrowed.
-fn changed(event: &Event, own: &std::path::Path, lends: bool) -> bool {
+/// run matters only with `arrivals`: it may wait for what this one borrowed.
+fn changed(event: &Event, own: &std::path::Path, arrivals: bool) -> bool {
     if event.need_rescan() {
         return true;
     }
@@ -177,7 +188,7 @@ fn changed(event: &Event, own: &std::path::Path, lends: bool) -> bool {
             }
             EventKind::Create(_) => path
                 .extension()
-                .is_some_and(|ext| ext == "run" || lends && ext == "json"),
+                .is_some_and(|ext| ext == "run" || arrivals && ext == "json"),
             _ => false,
         }
     })
@@ -220,7 +231,8 @@ impl CapacityEvents {
         if width >= ceiling || self.registration != lease.registration() {
             return Ok(width);
         }
-        self.ask_again(lease);
+        let mut raises = lock(&lease.raises);
+        self.ask_again(lease, *raises);
         let store = &lease.store;
         let admission = lease.admission_while(runs)?;
         let registration = lease.registration();
@@ -231,25 +243,27 @@ impl CapacityEvents {
         {
             return Ok(width);
         }
-        self.settle(lease, &admission, &mut record, width)?;
+        self.settle(lease, &admission, &mut record, (width, &mut raises))?;
         let held = lease.runner_memory();
-        let raises = record.raises() && *lock(&self.limit) == Limit::Known;
+        let known = raises.awaited.is_none() && !raises.refused;
+        let grows = self.more_memory && record.raises() && known;
         let (next, memory) = self
-            .offer(store, &admission, (width, ceiling), (held, raises))
+            .offer(store, &admission, (width, ceiling), (held, grows))
             .unwrap_or((width, held));
         if next <= width {
             return Ok(width);
         }
+        let awaited = (memory > held).then_some(memory).or(raises.awaited);
+        let more = Raises { awaited, ..*raises };
         record.expanded_threads = Some(next);
         record.borrowed |= self.lends() && next > lease.threads();
-        record.promised_memory = record
-            .promised_memory
-            .max((memory > held).then_some(memory));
+        record.promised_memory = more.promise(held);
         store.write_launch(&admission, lease.run(), &record)?;
+        *raises = more;
         admission
             .release()
             .map_err(|why| crate::store::unknown(lease.run(), &why.to_string()))?;
-        if memory > held && !self.raised(lease, (&record, memory), width) {
+        if memory > held && !self.raised(lease, &record, (width, next), &mut raises) {
             return Ok(width);
         }
         Ok(next)

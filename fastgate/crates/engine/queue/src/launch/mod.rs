@@ -174,6 +174,7 @@ pub struct Started {
     /// The launcher's scope, pinned once it was proved to hold the launcher, so its kills and
     /// systemd-oomd marks can still be read once the launcher is lost and the scope collected.
     launcher_scope: Option<crate::machine::units::Pin>,
+    disks: crate::disk::Watched,
 }
 
 #[derive(Default)]
@@ -379,6 +380,7 @@ impl Lease {
             owner_hold: None,
             progress: None,
             launcher_scope: None,
+            disks: Default::default(),
         })))
     }
 

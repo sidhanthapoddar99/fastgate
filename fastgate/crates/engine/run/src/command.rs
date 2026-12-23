@@ -148,10 +148,9 @@ impl CommandRunner<'_> {
             let why = "the target's time ran out before its command started";
             return Err(Diagnostic::error(&code::CANNOT_START, why).into());
         }
-        let within = |cap: Option<Duration>| Some(cap.map_or(left, |cap| cap.min(left)));
         let argv = gradle::cold(self.argv);
         if !self.junit {
-            return run_whole(ctx, on, &argv, (sink, within(ctx.case_cap())));
+            return run_whole(ctx, on, &argv, (sink, ctx.case_cap().min(left)));
         }
         // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
         // never removes a file it did not name.
@@ -163,7 +162,7 @@ impl CommandRunner<'_> {
             .map(|a| a.replace(JUNIT_PLACEHOLDER, &shown))
             .collect();
         let env = [(JUNIT_ENV.to_owned(), shown.clone())];
-        let ended = on.run(&argv, &env, within(ctx.target_cap()), &mut |_| true)?;
+        let ended = on.run(&argv, &env, ctx.target_cap().min(left), &mut |_| true)?;
         let report = read_report(&producer, ctx.folder, ctx.launcher, &shown);
         for c in report.rows().unwrap_or_default() {
             // A command's report is the only place its failures are told, so each goes to the
@@ -208,7 +207,7 @@ fn run_whole(
     ctx: &RunCtx<'_>,
     on: On<'_>,
     argv: &[String],
-    (sink, cap): (&mut dyn ResultSink, Option<Duration>),
+    (sink, cap): (&mut dyn ResultSink, Duration),
 ) -> fastgate_diag::Result<RunEnd> {
     let ended = capture_whole(on, ctx.target, argv, cap)?;
     for row in ended.report.rows().unwrap_or_default() {
@@ -221,7 +220,7 @@ fn capture_whole(
     on: On<'_>,
     id: &str,
     argv: &[String],
-    cap: Option<Duration>,
+    cap: Duration,
 ) -> fastgate_diag::Result<RunEnd> {
     const STREAM_LIMIT: usize = 128 * 1024;
     let mut stdout = Output::<STREAM_LIMIT>::default();

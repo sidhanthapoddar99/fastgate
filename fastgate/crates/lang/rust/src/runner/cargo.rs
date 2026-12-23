@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Binary {
@@ -855,12 +855,10 @@ pub(super) fn run_build(
     deadline: Instant,
     (stdout, on_exit): (Watch, &dyn Fn(&Captured)),
 ) -> fastgate_diag::Result<Captured> {
-    let _runs = super::clock::running();
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);
     let run = |launcher: &Launcher| {
-        let began = Instant::now();
         let ran = super::lock_wait::watched(ctx, |watch| {
             let left = remaining(ctx, deadline)?;
             launcher.run_build(args, &env, left, MAX_OUTPUT, stdout, watch)
@@ -868,7 +866,8 @@ pub(super) fn run_build(
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
         if let Some(Placement::Lane(lane)) = ctx.placement {
             let passed = ended.is_some_and(|ran| ran.end.exit == Some(0));
-            crate::builds::lane::built(lane, began.elapsed(), passed);
+            let wall = ran.as_ref().map_or(Duration::ZERO, |ran| ran.end.wall);
+            crate::builds::lane::built(lane, wall, passed);
         }
         ended.into_iter().for_each(on_exit);
         ran

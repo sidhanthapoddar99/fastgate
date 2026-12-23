@@ -216,7 +216,7 @@ fn exact_leaf(packet: reports::Packet, part: Option<&str>) -> Result<reports::Pa
 
 pub(super) fn capture_fault(error: Failed) -> Failure {
     match error {
-        Failed::Refused(fault) => fault.into(),
+        Failed::Refused(fault) | Failed::NoRoom(fault) => fault.into(),
         other => fault(format!(
             "the selected worker could not be verified: {other:?}"
         )),

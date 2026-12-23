@@ -22,6 +22,27 @@ pub fn unix(at: SystemTime) -> Option<(i64, i64)> {
     Some((seconds, since.subsec_nanos().into()))
 }
 
+/// Milliseconds since this boot, including the time the machine slept. Every process of the machine
+/// reads the same, so a time on it can be told to another one.
+#[cfg(unix)]
+pub fn boot_ms() -> u64 {
+    // Only Linux stops its monotonic clock while the machine sleeps, and has another that runs on.
+    #[cfg(target_os = "linux")]
+    let clock = rustix::time::ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    let clock = rustix::time::ClockId::Monotonic;
+    let now = rustix::time::clock_gettime(clock);
+    (now.tv_sec as u64)
+        .saturating_mul(1_000)
+        .saturating_add((now.tv_nsec as u64) / 1_000_000)
+}
+
+/// Milliseconds since this boot, including the time the machine slept.
+#[cfg(windows)]
+pub fn boot_ms() -> u64 {
+    winsafe::GetTickCount64()
+}
+
 /// A name that no other call has, in this process or another one: the time in nanoseconds, this
 /// process's ID and a count. The time keeps it apart from what an earlier process of that ID left.
 pub fn unique() -> String {

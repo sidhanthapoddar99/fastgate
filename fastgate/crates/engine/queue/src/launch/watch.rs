@@ -4,6 +4,7 @@ use crate::machine;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::kernel_files;
 use fastgate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
+use fastgate_exec::process::room::Wait;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -112,14 +113,17 @@ pub(crate) fn check_start<T>(
     wait: bool,
     check: impl FnMut(Option<Instant>) -> GateResult<T>,
 ) -> GateResult<T> {
+    let mut quiet = Wait::new(&|_| {});
+    let wait = wait.then_some(&mut quiet);
     check_start_until(deadline, wait, &|| false, check)
 }
 
 /// Like [`check_start`], but refuses as cancelled before each attempt, the first included, once
 /// `stop` says the start is no longer wanted, so a run that stopped never waits for resources.
+/// `wait` hears what each attempt lacks; without one, the first attempt decides.
 pub(crate) fn check_start_until<T>(
     deadline: Option<Instant>,
-    wait: bool,
+    mut wait: Option<&mut Wait<'_>>,
     stop: &dyn Fn() -> bool,
     mut check: impl FnMut(Option<Instant>) -> GateResult<T>,
 ) -> GateResult<T> {
@@ -136,9 +140,10 @@ pub(crate) fn check_start_until<T>(
         if let Err(d) = &result
             && d.code.id == code::WOULD_WAIT.id
         {
-            if !wait {
+            let Some(wait) = wait.as_mut() else {
                 return result;
-            }
+            };
+            wait.lacks(crate::store::memory::lacking(&d.cause));
             why = Some(d.cause.clone());
         }
         check_time(deadline, why.as_deref())?;
@@ -292,7 +297,7 @@ mod tests {
         let began = Instant::now();
         let refused = check_start_until(
             Some(began + Duration::from_secs(30)),
-            true,
+            Some(&mut Wait::new(&|_| {})),
             &stop,
             |_| -> GateResult<()> {
                 attempts.set(attempts.get() + 1);
@@ -315,7 +320,7 @@ mod tests {
     #[test]
     fn a_start_asked_after_the_run_stopped_never_tries_for_admission() {
         let tried = std::cell::Cell::new(false);
-        let refused = check_start_until(None, true, &|| true, |_| -> GateResult<()> {
+        let refused = check_start_until(None, None, &|| true, |_| -> GateResult<()> {
             tried.set(true);
             Ok(())
         })

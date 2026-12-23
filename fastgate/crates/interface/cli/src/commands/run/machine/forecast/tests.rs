@@ -161,6 +161,7 @@ fn used(peak: u64) -> MeasuredRun {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     MeasuredRun::judged(&finished, 0).unwrap()
 }
@@ -245,6 +246,7 @@ fn stopped_again(kept: Option<u64>) -> (String, u64) {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     let limit = std::time::Duration::from_secs(3600);
     let told = after_stop(&queue, (&asked, limit), Some(&history), &finished, &lease);

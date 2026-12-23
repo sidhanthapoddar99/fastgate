@@ -380,6 +380,19 @@
       "if": { "properties": { "ok": { "const": true } } },
       "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }
     },
+    "start-wait": {
+      "type": "object",
+      "required": ["waited_ms", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "waited_ms": { "type": "integer", "minimum": 0 },
+        "why": {
+          "type": "string",
+          "description": "What the machine lacked at the end of the longest wait, with its numbers."
+        }
+      },
+      "description": "How long the start of its commands waited until the machine had room for them: enough free memory, and no memory pressure. No command's time or time limit holds the wait. Waits at the same time count once. Absent when none lasted a second."
+    },
     "stale-build-guard": {
       "type": "object",
       "description": "Present when the Rust stale-build guard emptied Cargo fingerprint hash files and ran Cargo once more because fresh first-party units could not be verified against their recorded inputs.",
@@ -505,6 +518,7 @@
           "description": "Whether a pass was looked up and kept, and why. Absent when no pass of the unit was looked for."
         },
         "millis": { "$ref": "#/$defs/check-count" },
+        "start_wait": { "$ref": "#/$defs/start-wait" },
         "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" },
         "waited_for_build_in": {
           "type": "string",

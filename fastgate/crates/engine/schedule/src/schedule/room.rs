@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 mod grow;
 mod lend;
-pub use grow::{live_growth, live_width};
+pub use grow::{live_growth, live_loan, live_width};
 pub use lend::{beside, even_part, lent_width, outside_threads};
 
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,

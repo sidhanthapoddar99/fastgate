@@ -1177,16 +1177,7 @@ fn inherited_start(limit: &str, blocked: bool) {
 
     // The reserve limits new leases. The live floor also gates producers
     // that already own a share. Change only this private fixture's record.
-    let root = s.runtime().join("fastgate/queue/v5");
-    let store = fastgate_queue::Store::at(root.parent().expect("queue")).expect("store");
-    let a = store.admission().expect("admission lock");
-    let path = root.join("leases/parent-reserve.json");
-    let mut doc: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
-    doc["kept"][limit] = Value::from(u64::MAX);
-    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease"))
-        .expect("change fixture limit");
-    a.release().expect("release admission");
+    s.keep_free("parent-reserve", limit, u64::MAX);
     let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
     assert_eq!(code(&out), 0, "{why}");
     let reason = &why["why"][0]["memory_start_block"];

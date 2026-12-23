@@ -93,6 +93,7 @@ mod tests {
             ended_ms: None,
             usual_ms: None,
             tests: None,
+            waits: None,
         };
         let two = [target("api"), target("web")];
         let shown = |label: &str, targets| of_run(label, targets).shown;

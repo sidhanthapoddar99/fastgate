@@ -9,6 +9,7 @@ use crate::contract::Filter;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
 use crate::verdict_cache;
+use fastgate_diag::room::Room;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -376,6 +377,9 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                     Some(_) => crate::process::busy::memory::both(combined.average, leaf.average),
                 };
                 combined.phases = combined.phases.and(leaf.phases);
+                // The parts ran one after another.
+                let waits = combined.start_wait.take().into_iter();
+                combined.start_wait = waits.chain(leaf.start_wait.take()).reduce(Room::and);
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
                 merge(combined, *leaf, reason)
             }

@@ -4,6 +4,7 @@ use super::fault;
 use crate::app::opened::{Opened, What};
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::runs::outcome;
 use crate::pages::{Detail, Side};
 use crate::say;
 use crate::theme::{Role, Theme};
@@ -85,9 +86,11 @@ fn cause(t: &Theme, failure: &CommandFailure, here: bool, width: u16) -> Line<'s
         None => String::new(),
     };
     // The end of a path says which file it is, so the cause is what gives way.
-    let (sign, none) = match failure.status.as_str() {
-        fastgate_status::outcome::NOT_RUN => (t.span(Role::Warn, "! "), ""),
-        _ => (t.span(Role::Bad, "✗ "), "no place kept"),
+    let (sign, _, role) = outcome(&failure.status);
+    let sign = t.span(role, format!("{sign} "));
+    let none = match failure.status.as_str() {
+        fastgate_status::outcome::NOT_RUN => "",
+        _ => "no place kept",
     };
     let place = say::tail(place.unwrap_or(none), usize::from(width / 2));
     let left = Line::from(vec![mark, sign, Span::raw(say::cause::of(failure))]);

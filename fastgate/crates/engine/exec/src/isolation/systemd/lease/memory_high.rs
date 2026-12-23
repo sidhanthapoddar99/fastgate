@@ -19,6 +19,15 @@ impl MemoryHigh {
         }
     }
 
+    /// The policy that the slice at `dir` was made with.
+    pub(super) fn of(dir: &Path) -> Result<Self, String> {
+        let line = read_memory_field(dir, "memory.high")?;
+        Ok(match line.trim() {
+            "max" => Self::Unlimited,
+            _ => Self::Gate,
+        })
+    }
+
     pub(super) fn verify(self, dir: &Path) -> Result<(), String> {
         let actual = read_memory_field(dir, "memory.high")?;
         let actual = actual.trim();

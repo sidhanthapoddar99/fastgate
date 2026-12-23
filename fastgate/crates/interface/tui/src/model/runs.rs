@@ -249,7 +249,8 @@ pub(crate) fn narrowed_in(cx: &Cx<'_>, window: Window) -> Option<u64> {
     (hidden > 0 || !c.days.is_empty()).then_some(hidden)
 }
 
-/// Sign, word and colour of `result` or of a target's `status`.
+/// Sign, word and colour of `result`, or of the `status` of a target or a failure: the one table for
+/// every page and for the summary of a run.
 pub(crate) fn outcome(word: &str) -> (&'static str, &'static str, Role) {
     match word {
         outcome::PASSED => ("✓", "passed", Role::Ok),

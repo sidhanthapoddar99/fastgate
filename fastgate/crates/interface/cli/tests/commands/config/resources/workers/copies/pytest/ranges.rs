@@ -98,6 +98,97 @@ fn killed_ranged_batch_recovers_recorded_count() {
     });
 }
 
+/// The target `holder` needs one of the run's four threads and ends once the pool's first copy has
+/// started. So three workers run beside it, with a copy each and one for their controller.
+#[test]
+fn a_range_starts_on_the_threads_that_are_free_with_a_copy_for_each() {
+    fixture(4, |p, root, log, env| {
+        ranged(p, log, "/bin/false");
+        let events = root.join("events");
+        let until = format!("until [ -s {} ]; do sleep 0.05; done", events.display());
+        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nthreads=1\n";
+        let holder = format!("{holder}timeout='20s'\ncommand=['sh','-c','{until}']\n");
+        common::write(p.dir.path(), ".fastgate/boundaries/beside.toml", &holder);
+        common::write(p.dir.path(), "beside.txt", "");
+        common::write(
+            p.dir.path(),
+            "fastgate.toml",
+            "[share]\ncpu='4'\n[cache]\nenv-mode='strict'\n",
+        );
+        common::commit(p.dir.path(), "a target beside the pool");
+        let grant = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "8192")]].concat();
+        let (doc, _) = p.json(&["run", "a", "holder", "--no-fail-fast", "--json"], &grant);
+        let holder = doc["targets"]
+            .as_array()
+            .and_then(|all| all.iter().find(|t| t["name"] == "holder"))
+            .unwrap_or_else(|| panic!("{doc}"));
+        assert_eq!(holder["status"], "passed", "{doc}");
+        assert_eq!(holder["in_run_queue_reason"], "setup", "{doc}");
+        let events = fs::read_to_string(events).unwrap();
+        assert_eq!(events.matches("start").count(), 4, "{events}");
+        assert_eq!(events.matches("stop").count(), 4, "{events}");
+    });
+}
+
+/// Two Rust cases hold two of the run's five threads until the pool's first copy has started. The
+/// pool could use four and needs three. The three targets before it hold those until both cases run,
+/// so it is ready with three threads free.
+#[test]
+fn a_range_starts_on_the_threads_that_rust_cases_leave_free() {
+    fixture(4, |p, root, log, env| {
+        ranged(p, log, "/bin/false");
+        let checkout = p.dir.path();
+        let pool = checkout.join(".fastgate/resources/team/web.yaml");
+        let text = fs::read_to_string(&pool).unwrap();
+        fs::write(pool, text.replace("min: 2", "min: 4")).unwrap();
+        let events = root.join("events");
+        fs::write(&events, "").unwrap();
+        let on = |name: &str| root.join(name).display().to_string();
+        let case = |name: &str| {
+            format!(
+                "#[test]\nfn {name}() {{\n    std::fs::write({:?}, \"\").unwrap();\n    \
+                 while std::fs::read({:?}).unwrap().is_empty() {{\n        \
+                 std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n}}\n",
+                on(name),
+                events.display()
+            )
+        };
+        let cases = format!("#![cfg(test)]\n{}{}", case("one"), case("two"));
+        common::cargo::write_workspace(checkout, &[("cases", "", &cases)]);
+        common::cargo::generate_lockfile(checkout);
+        let mut targets = String::from(
+            "paths=['cases','Cargo.toml','Cargo.lock']\n\
+             [target.cases]\nrunner='rust'\npackages=['cases']\ntimeout='60s'\n",
+        );
+        let until = format!("until [ -e {} ] && [ -e {} ]", on("one"), on("two"));
+        for name in ["x", "y", "z"] {
+            targets += &format!(
+                "[target.{name}]\nrunner='command'\ntimeout='60s'\n\
+                 command=['sh','-c','{until}; do sleep 0.05; done']\n"
+            );
+        }
+        common::write(checkout, ".fastgate/boundaries/beside.toml", &targets);
+        let config = "[share]\ncpu='5'\n[cache]\nenv-mode='strict'\n";
+        common::write(checkout, "fastgate.toml", config);
+        common::commit(checkout, "Rust cases beside the pool");
+        let homes = common::fixture::tool_homes();
+        let homes = homes
+            .iter()
+            .map(|(key, home)| (*key, home.to_str().unwrap()));
+        let queue = [common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "16384")];
+        let grant: Vec<_> = env.iter().copied().chain(queue).chain(homes).collect();
+        let args = "run x y z a cases --no-fail-fast --json";
+        let (doc, _) = p.json(&args.split(' ').collect::<Vec<_>>(), &grant);
+        let targets = doc["targets"].as_array();
+        let targets = targets.unwrap_or_else(|| panic!("{doc}"));
+        let cases = targets.iter().find(|t| t["name"] == "cases").unwrap();
+        assert_eq!(cases["status"], "passed", "{doc}");
+        let events = fs::read_to_string(events).unwrap();
+        assert_eq!(events.matches("start").count(), 4, "{events}");
+        assert_eq!(events.matches("stop").count(), 4, "{events}");
+    });
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn one_worker_runs_with_a_controller_and_late_loss_earns_no_pass() {

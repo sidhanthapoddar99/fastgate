@@ -11,6 +11,7 @@ mod prepare;
 mod proof;
 mod shared;
 pub use cleanup::recover_resource;
+pub use copies::copies_on;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;
 
@@ -85,6 +86,10 @@ pub trait ResourceGrant: Journal + Sync {
     fn home(&self) -> &std::path::Path;
     fn runner_memory(&self) -> Result<u64, String>;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
+    /// The check for a command that ends a service.
+    fn stop_check(&self) -> Result<crate::machine::WorkCheck, String> {
+        self.probe_check()
+    }
     fn cancelled(&self) -> bool;
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
@@ -103,6 +108,8 @@ pub(super) struct Workers {
     /// Hides what the resources published, also after the test took it.
     published: RefCell<Redactor>,
     generations: Vec<warm::Mask>,
+    /// The copies of the target's ranged pool, when it has one, its controller's included.
+    pub(super) pool: Option<u32>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -147,6 +154,7 @@ impl Workers {
             secrets: Vec::new(),
             published: RefCell::default(),
             generations: Vec::new(),
+            pool: None,
             exports: Default::default(),
             held: Vec::new(),
             until,
@@ -303,6 +311,7 @@ pub(super) fn prepare(
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers::new(capture, until);
+    workers.pool = loaded.copy_range(t.run).map(|_| count);
     let stage = if count > 1 {
         let path = workers
             .capture
@@ -314,7 +323,7 @@ pub(super) fn prepare(
     };
     grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
-    let batch = Batch::new(req, t, loaded, grant);
+    let batch = Batch::new(req, t, (loaded, grant), Some(count));
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
@@ -336,17 +345,23 @@ struct Batch<'a> {
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
     scratch: &'a fastgate_exec::scratch::Scratch,
+    /// How many copies a ranged pool gets. `None` for the cases of a target, which have no pool.
+    count: Option<u32>,
 }
 
 impl<'a> Batch<'a> {
     fn new(
         req: &Request<'a>,
         t: &In<'a>,
-        loaded: &'a fastgate_workspace::config::Loaded,
-        grant: &'a dyn ResourceGrant,
+        (loaded, grant): (
+            &'a fastgate_workspace::config::Loaded,
+            &'a dyn ResourceGrant,
+        ),
+        count: Option<u32>,
     ) -> Self {
         Self {
-            check: t.share.work_check(),
+            count,
+            check: t.share.work_check(Box::new(|_| {})),
             slice: t.slice.into(),
             checked: Default::default(),
             loaded,
@@ -435,7 +450,7 @@ impl<'a> Batch<'a> {
         )?;
         let count = spec
             .fixed_copies()
-            .or_else(|| self.grant.pool_copies(label))
+            .or(self.count)
             .ok_or("missing resource pool grant")?;
         let mut copies = copies::Copies::new(count, stage, &mut workers.exports)?;
         let until = workers.until;

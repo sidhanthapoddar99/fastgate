@@ -4,6 +4,8 @@
 
 use crate::runview::failures::Failure;
 use fastgate_base::progress::State;
+use fastgate_diag::room::Room;
+use fastgate_exec::process::room::Told;
 use fastgate_run::driver::{CaseEvent, Event};
 use fastgate_run::{Reported, TargetStatus};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,18 @@ pub(crate) enum Seen {
         part: Option<String>,
     },
     Case(Box<CaseSeen>),
+    /// A command of a target, or of a step it needs, waits until the machine has room for it.
+    Waits {
+        target: String,
+        part: Option<String>,
+        why: String,
+    },
+    /// Such a wait is over.
+    Waited {
+        target: String,
+        part: Option<String>,
+        room: Room,
+    },
     End {
         target: String,
         status: Ended,
@@ -86,6 +100,22 @@ impl Ended {
 }
 
 impl Seen {
+    /// The wait of a start in a target, or in its `part`.
+    pub(crate) fn told(told: Told<'_>, target: String, part: Option<String>) -> Self {
+        match told {
+            Told::Waits(why) => Self::Waits {
+                target,
+                part,
+                why: why.to_owned(),
+            },
+            Told::Over(room) => Self::Waited {
+                target,
+                part,
+                room: room.clone(),
+            },
+        }
+    }
+
     /// The runner's event as seen, with the failure filled in for a failed case while `failures`
     /// allows. `rerun` is how the run was started, for the failure's rerun command.
     pub(crate) fn of(event: Event<'_>, rerun: &str, failures: bool) -> Self {

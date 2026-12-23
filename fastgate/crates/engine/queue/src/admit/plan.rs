@@ -144,11 +144,7 @@ pub(crate) fn plan_budget(
                 continue;
             }
         };
-        if let Some(reason) = ticket
-            .disk
-            .as_ref()
-            .and_then(|policy| disk.blockages(std::iter::once(policy)))
-        {
+        if let Some(reason) = disk.holding(&ticket) {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
             }

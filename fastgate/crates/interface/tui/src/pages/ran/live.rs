@@ -4,10 +4,12 @@
 use super::{head, names_width, padded};
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::runs::outcome;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
 use crate::widgets::bar;
 use fastgate_base::progress::{State, Target};
+use fastgate_status::outcome;
 use ratatui::text::{Line, Span};
 
 /// The order they are listed in: what needs a look, what goes on, what comes, what is over.
@@ -75,13 +77,17 @@ fn place(state: State) -> usize {
 }
 
 fn sign(state: State) -> (&'static str, Role) {
+    let ended = |word| {
+        let (sign, _, role) = outcome(word);
+        (sign, role)
+    };
     match state {
-        State::Failed => ("✗", Role::Bad),
-        State::NotRun => ("!", Role::Warn),
+        State::Failed => ended(outcome::FAILED),
+        State::NotRun => ended(outcome::NOT_RUN),
         State::Running => ("▶", Role::Info),
         State::Building => ("▷", Role::Info),
         State::Queued => ("·", Role::Dim),
-        State::Passed => ("✓", Role::Ok),
+        State::Passed => ended(outcome::PASSED),
     }
 }
 

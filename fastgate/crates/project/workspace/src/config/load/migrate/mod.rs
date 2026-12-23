@@ -8,7 +8,7 @@ mod renames;
 
 use renames::Rename;
 pub(crate) use renames::canonical_key;
-pub(in crate::config) use renames::{OLD_TABLES, RENAMES, parts};
+pub(in crate::config) use renames::{OLD_BUILDS_SWITCH, OLD_TABLES, RENAMES, older_names, parts};
 
 use super::{Found, LayerKind};
 use crate::config::tree::source::Source;
@@ -74,13 +74,6 @@ pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Fou
         prune_empty_tables(tree, &path);
     }
 }
-
-/// The old Rust builds cleanup's switch, and the key that took its place, where 0 turns the
-/// cleanup off.
-pub(in crate::config) const OLD_BUILDS_SWITCH: (&str, &str) = (
-    "retention.clean-old-builds",
-    "retention.old-builds-after-days",
-);
 
 /// What the new key says in place of the old switch.
 pub(in crate::config) enum Switched {

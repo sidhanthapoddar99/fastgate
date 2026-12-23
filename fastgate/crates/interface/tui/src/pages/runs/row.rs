@@ -422,10 +422,7 @@ fn went(cx: &Cx<'_>, run: &CommandRun, cells: u16) -> Line<'static> {
 /// ` ✗ 3 of 60 api.rs:118`, as much of it as fits in `room` cells.
 fn failed(cx: &Cx<'_>, run: &CommandRun, first: &CommandFailure, room: u16) -> Line<'static> {
     let t = cx.theme;
-    let (sign, role) = match first.status.as_str() {
-        fastgate_status::outcome::NOT_RUN => ("!", Role::Warn),
-        _ => ("✗", Role::Bad),
-    };
+    let (sign, _, role) = outcome(&first.status);
     let much = much(run, first).map(|much| format!(" {much}"));
     // The folders say the least, and the detail has them.
     let place = first.location.as_deref().map(say::cause::place);

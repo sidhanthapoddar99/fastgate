@@ -151,6 +151,10 @@ impl RunServices {
             .map(|c| c.ready().into_iter().collect())
             .unwrap_or_default()
     }
+    /// Why the leaves that `allows` refuses wait.
+    pub fn stop(&self) -> Option<order::Stop> {
+        self.claims.as_ref().and_then(Claims::stop)
+    }
     pub fn allows(&self, id: &JobId, allowed: &BTreeSet<JobId>) -> bool {
         self.claims
             .as_ref()

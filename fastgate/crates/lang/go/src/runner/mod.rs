@@ -187,7 +187,7 @@ fn go_test(
     ctx: &RunCtx<'_>,
     options: &Options,
     argv: &[String],
-    cap: Option<Duration>,
+    cap: Duration,
     results: &mut Results,
     sink: &mut dyn ResultSink,
 ) -> fastgate_diag::Result<Ended> {

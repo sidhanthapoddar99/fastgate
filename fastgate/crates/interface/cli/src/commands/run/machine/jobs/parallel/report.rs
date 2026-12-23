@@ -412,13 +412,15 @@ fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     if let Some(ms) = broker {
         target["broker_wait_ms"] = json!(ms);
     }
-    let waits = merged.packets.iter();
-    let longest = waits
-        .map(|p| &p.worker.document["targets"][0]["left_running"])
-        .filter(|left| left.is_object())
-        .max_by_key(|left| left["waited_ms"].as_u64());
-    if let Some(left) = longest {
-        target["left_running"] = left.clone();
+    for wait in ["left_running", "start_wait"] {
+        let waits = merged.packets.iter();
+        let longest = waits
+            .map(|p| &p.worker.document["targets"][0][wait])
+            .filter(|wait| wait.is_object())
+            .max_by_key(|wait| wait["waited_ms"].as_u64());
+        if let Some(longest) = longest {
+            target[wait] = longest.clone();
+        }
     }
     // A split target starts when its first fresh part starts.
     if !merged.incomplete
@@ -729,6 +731,7 @@ mod tests {
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            waits: BTreeMap::new(),
             suites: Default::default(),
             places: BTreeMap::new(),
             interrupted: false,

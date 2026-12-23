@@ -17,12 +17,14 @@ use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
+use fastgate_base::time::{boot_ms, millis};
 use fastgate_run::machine::Allowance;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use table::{Answer, Ask, Long, Room, Table};
+pub use table::{Busy, Lack};
 pub(crate) use table::{Next, Takes};
 
 const FOLDER: &str = ".rust-build-turn";
@@ -50,6 +52,8 @@ pub struct Suite {
     /// Its place in the run's order.
     pub place: u32,
     pub slots: u32,
+    /// The fewest of those it can start on. It has a process less for each it does not get.
+    pub least: u32,
     /// Its processes, which take at most `each` bytes. Of no known size, it is charged none, and
     /// the run's hard limit alone holds it.
     pub processes: u32,
@@ -107,7 +111,7 @@ impl Grant {
     pub(crate) fn end(mut self) -> Result<(), String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
             Held::Build(_) => Ask::LongEnded,
-            Held::Launch(room) => Ask::CaseEnded { bytes: room.bytes },
+            Held::Launch(room) => Ask::CaseEnded { room },
             Held::Settled => return Ok(()),
         };
         let why = match self.turns.ask(&self.member, ask) {
@@ -319,7 +323,7 @@ impl Turns {
         };
         Ok(match self.ask(member, ask)? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
-            Answer::Wait => None,
+            Answer::Wait(_) => None,
         })
     }
 
@@ -328,12 +332,14 @@ impl Turns {
         self.ask(member, Ask::NoCase { place }).map(drop)
     }
 
-    /// Takes the slots and the memory of a suite. They are held until the coordinator settles
-    /// `member`. `false` while they are not free: the suite then stands in line under its name until
-    /// it asks again or leaves with [`Turns::no_suite`].
-    pub fn suite(&self, member: &str, suite: Suite) -> Result<bool, String> {
+    /// Takes the slots and the memory of a suite, and gives how many slots it got. They are held
+    /// until the coordinator settles `member`. While they are not free the inner error says what
+    /// lacks, and the suite stands in line under its name until it asks again or leaves with
+    /// [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
         let work = Long::Suite {
             slots: suite.slots,
+            least: suite.least,
             processes: suite.processes,
             each: suite.each,
         };
@@ -342,7 +348,10 @@ impl Turns {
             work,
             passes: suite.passes,
         };
-        Ok(self.ask(member, ask)? != Answer::Wait)
+        Ok(match self.ask(member, ask)? {
+            Answer::Granted(room) => Ok(room.slots),
+            Answer::Wait(lack) => Err(lack),
+        })
     }
 
     /// The suite `member` waits no more, so it keeps no room.
@@ -356,7 +365,31 @@ impl Turns {
     pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
         match self.ask("", Ask::Width { slots })? {
             Answer::Granted(room) => Ok(room.slots),
-            Answer::Wait => Err("the run's table did not say how many threads are in use".into()),
+            Answer::Wait(_) => {
+                Err("the run's table did not say how many threads are in use".into())
+            }
+        }
+    }
+
+    /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
+    /// is idle and its cases hold every slot, one more case than now may start. `None`, when nothing
+    /// could be measured, takes back what an earlier look allowed. Gives the loan that the run could
+    /// use beside its own memory, for what it holds and for that case.
+    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<u64, String> {
+        let until = boot_ms().saturating_add(millis(lasts));
+        self.loan(Ask::Look { busy, until })
+    }
+
+    /// The run may borrow `bytes` beside its own memory from now on. Gives how much of a loan its cases
+    /// use, which can be more until enough of them ended.
+    pub fn lend(&self, bytes: u64) -> Result<u64, String> {
+        self.loan(Ask::Lent { bytes })
+    }
+
+    fn loan(&self, ask: Ask<'_>) -> Result<u64, String> {
+        match self.ask("", ask)? {
+            Answer::Granted(room) => Ok(room.bytes),
+            Answer::Wait(_) => Err("the run's table did not say what loan the run uses".into()),
         }
     }
 
@@ -390,7 +423,8 @@ impl Turns {
         // Every look takes the lock: a file read without it may be the one a writer has just
         // replaced, which then has no name left and cannot be shown to be the run's own.
         let _lock = self.lock()?;
-        let table = self.read()?;
+        let mut table = self.read()?;
+        table.expire(boot_ms());
         let (next, answer) = table.next(member, ask)?;
         if table.refused().is_none()
             && let Some(why) = next.refused()

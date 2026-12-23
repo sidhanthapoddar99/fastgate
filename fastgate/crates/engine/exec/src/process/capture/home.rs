@@ -123,6 +123,7 @@ impl Session {
             marker: self.folder.path().join("ready"),
         };
         let home = Home::own(None, GRACE);
+        super::wait_for_room(check, limit)?;
         let started = Instant::now();
         let deadline = started + limit;
         let producer = start(&home, &spec, deadline, limit, check)?;
@@ -185,6 +186,9 @@ impl Session {
             marker: self.folder.path().join("ready"),
         };
         let home = Home::own(None, GRACE);
+        if let Err(why) = super::wait_for_room(Some(check), startup_limit) {
+            return failed(why);
+        }
         let started = Instant::now();
         let deadline = started + startup_limit;
         let producer = match start(&home, &spec, deadline, startup_limit, Some(check)) {
