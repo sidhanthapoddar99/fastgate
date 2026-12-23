@@ -16,16 +16,38 @@ fn insight(code: &str, target: &str, subject: Option<&str>) -> Insight {
     }
 }
 
-fn seen_once() -> Tracked {
-    let split = insight("FG6918", "cli-tests", None);
-    Tracked::new(key(&split), 1).moved(Event::Seen(1))
+/// The refresh of version 1 at this time.
+fn at(at_ms: u64) -> Refresh {
+    of_version("1.0.0", at_ms)
 }
 
-fn missed(mut entry: Tracked, times: u32) -> Tracked {
-    for at in 0..times {
-        entry = entry.moved(Event::Missed(10 + u64::from(at)));
+fn of_version(fastgate: &str, at_ms: u64) -> Refresh {
+    Refresh {
+        at_ms,
+        command: format!("c{at_ms}"),
+        fastgate: fastgate.into(),
+    }
+}
+
+fn seen_once() -> Tracked {
+    let split = insight("FG6918", "cli-tests", None);
+    Tracked::new(key(&split), 1).moved(Event::Seen(&at(1)))
+}
+
+fn missed(entry: Tracked, times: u32) -> Tracked {
+    missed_by("1.0.0", entry, times)
+}
+
+fn missed_by(fastgate: &str, mut entry: Tracked, times: u32) -> Tracked {
+    for time in 0..times {
+        let refresh = of_version(fastgate, 10 + u64::from(time));
+        entry = entry.moved(Event::Missed(&refresh));
     }
     entry
+}
+
+fn set_by(entry: &Tracked) -> Option<(SetBy, u64)> {
+    entry.set.as_ref().map(|set| (set.by, set.at_ms))
 }
 
 #[test]
@@ -36,12 +58,22 @@ fn a_key_names_the_detector_the_unit_and_the_subject_and_its_id_is_stable() {
     assert_eq!(id(&key(&one)), id("FG6910:test:core:slow test"));
     assert_eq!(id(&key(&one)).len(), 8);
     assert_ne!(id(&key(&one)), id("FG6910:test:core:other"));
+    assert!(is_key(&key(&one)));
+    for other in [
+        "",
+        "FG6910",
+        "FG69101:test:core:",
+        "sk-live:test:core:",
+        "FG6910:x:core:",
+    ] {
+        assert!(!is_key(other), "{other}");
+    }
 }
 
 #[test]
 fn seen_counts_each_refresh_and_when_it_was_last() {
     let entry = seen_once();
-    let again = entry.moved(Event::Seen(5));
+    let again = entry.moved(Event::Seen(&at(5)));
     assert_eq!(
         (again.seen, again.first_ms, again.last_seen_ms),
         (2, 1, Some(5))
@@ -59,25 +91,28 @@ fn a_suggestion_missed_long_enough_is_fixed_by_fastgate() {
     );
     let entry = missed(entry, 1);
     assert_eq!(entry.status, Status::Fixed);
-    assert!(matches!(entry.set, Some((SetBy::Fastgate, _))));
-    let working = seen_once().moved(Event::Set(Status::InProgress, 2));
+    assert!(matches!(set_by(&entry), Some((SetBy::Fastgate, _))));
+    let working = seen_once().moved(Event::Set(Status::InProgress, 2, "1.0.0"));
     assert_eq!(missed(working, FIXED_AFTER).status, Status::Fixed);
 }
 
 #[test]
 fn a_refresh_never_changes_what_a_person_dropped_or_called_fixed() {
     for status in [Status::Dropped, Status::Fixed] {
-        let set = seen_once().moved(Event::Set(status, 2));
+        let set = seen_once().moved(Event::Set(status, 2, "1.0.0"));
         let entry = missed(set, FIXED_AFTER * 2);
         assert_eq!(entry.status, status);
-        assert!(matches!(entry.set, Some((SetBy::Person, 2))));
+        assert!(matches!(set_by(&entry), Some((SetBy::Person, 2))));
     }
 }
 
 #[test]
 fn a_key_only_a_person_set_is_not_missed() {
-    let entry = Tracked::new("improve:reuse:p:test:core".into(), 1)
-        .moved(Event::Set(Status::InProgress, 1));
+    let entry = Tracked::new("improve:reuse:p:test:core".into(), 1).moved(Event::Set(
+        Status::InProgress,
+        1,
+        "1.0.0",
+    ));
     let entry = missed(entry, FIXED_AFTER);
     assert_eq!((entry.status, entry.missing), (Status::InProgress, 0));
 }
@@ -85,7 +120,7 @@ fn a_key_only_a_person_set_is_not_missed() {
 #[test]
 fn one_fastgate_called_fixed_that_comes_back_starts_again() {
     let fixed = missed(seen_once(), FIXED_AFTER);
-    let back = fixed.moved(Event::Seen(50));
+    let back = fixed.moved(Event::Seen(&at(50)));
     assert_eq!(
         (back.status, back.set, back.missing),
         (Status::NotStarted, None, 0)
@@ -94,9 +129,9 @@ fn one_fastgate_called_fixed_that_comes_back_starts_again() {
 
 #[test]
 fn one_a_person_called_fixed_that_comes_back_is_shown_not_addressed() {
-    let fixed = seen_once().moved(Event::Set(Status::Fixed, 3));
+    let fixed = seen_once().moved(Event::Set(Status::Fixed, 3, "1.0.0"));
     assert_eq!(fixed.shown(), "fixed");
-    let back = fixed.moved(Event::Seen(4));
+    let back = fixed.moved(Event::Seen(&at(4)));
     assert_eq!(back.status, Status::Fixed, "what the person set stays");
     assert_eq!(back.shown(), "not-addressed");
 }
@@ -106,8 +141,8 @@ fn observe_adds_new_suggestions_misses_the_rest_and_forgets_old_ones() {
     let a = insight("FG6918", "a", None);
     let b = insight("FG6918", "b", None);
     let mut tracked = Vec::new();
-    observe(&mut tracked, &[a.clone(), b.clone()], 1);
-    observe(&mut tracked, std::slice::from_ref(&a), 2);
+    observe(&mut tracked, &[a.clone(), b.clone()], &at(1));
+    observe(&mut tracked, std::slice::from_ref(&a), &at(2));
     let of = |tracked: &[Tracked], target: &str| {
         tracked
             .iter()
@@ -116,13 +151,13 @@ fn observe_adds_new_suggestions_misses_the_rest_and_forgets_old_ones() {
     };
     assert_eq!(of(&tracked, "a").map(|t| t.seen), Some(2));
     assert_eq!(of(&tracked, "b").map(|t| t.missing), Some(1));
-    observe(&mut tracked, &[a], 2 + FORGET_MS + DAY);
+    observe(&mut tracked, &[a], &at(2 + FORGET_MS + DAY));
     assert!(
         of(&tracked, "b").is_none(),
         "b was neither seen nor set for 92 days"
     );
     let twice = [b.clone(), b];
-    observe(&mut tracked, &twice, 3 + FORGET_MS + DAY);
+    observe(&mut tracked, &twice, &at(3 + FORGET_MS + DAY));
     assert_eq!(
         of(&tracked, "b").map(|t| t.seen),
         Some(1),
@@ -134,18 +169,67 @@ fn observe_adds_new_suggestions_misses_the_rest_and_forgets_old_ones() {
 fn a_person_sets_a_known_id_or_any_key() {
     let mut tracked = vec![seen_once()];
     let known = tracked[0].id();
-    let set = set(&mut tracked, Named::Id(&known), Status::Dropped, 9).expect("known");
+    let set = set(
+        &mut tracked,
+        Named::Id(&known),
+        Status::Dropped,
+        (9, "1.0.0"),
+    )
+    .expect("known");
     assert_eq!(
-        (set.status, set.set),
+        (set.status, set_by(&set)),
         (Status::Dropped, Some((SetBy::Person, 9)))
     );
-    assert!(super::set(&mut tracked, Named::Id("00000000"), Status::Fixed, 9).is_none());
+    assert!(
+        super::set(
+            &mut tracked,
+            Named::Id("00000000"),
+            Status::Fixed,
+            (9, "1.0.0")
+        )
+        .is_none()
+    );
     let new = super::set(
         &mut tracked,
         Named::Key("improve:unused:p"),
         Status::InProgress,
-        9,
+        (9, "1.0.0"),
     );
     assert_eq!(new.map(|t| t.status), Some(Status::InProgress));
     assert_eq!(tracked.len(), 2);
+}
+
+#[test]
+fn a_suggestion_names_the_commands_that_first_and_last_held_it_and_their_versions() {
+    let entry = seen_once().moved(Event::Seen(&of_version("2.0.0", 5)));
+    let named = |by: &Option<ShownBy>| {
+        by.as_ref()
+            .map(|by| (by.command.clone(), by.fastgate.clone()))
+    };
+    let first = named(&entry.first);
+    assert_eq!(first, Some(("c1".into(), "1.0.0".into())));
+    assert_eq!(named(&entry.last), Some(("c5".into(), "2.0.0".into())));
+    let unknown = Tracked {
+        first: None,
+        ..entry
+    };
+    let again = unknown.moved(Event::Seen(&at(9)));
+    assert_eq!(again.first, None, "a later refresh is not the first one");
+}
+
+#[test]
+fn one_that_stops_with_another_version_is_gone_and_not_fixed() {
+    let entry = missed_by("2.0.0", seen_once(), FIXED_AFTER - 1);
+    assert_eq!(entry.shown(), "not-started", "one quiet run says nothing");
+    let entry = missed_by("2.0.0", entry, 1);
+    assert_eq!((entry.status, entry.shown()), (Status::Fixed, GONE));
+    let same = missed(seen_once(), FIXED_AFTER);
+    assert_eq!(same.shown(), "fixed", "the version that held it looked");
+    let unknown = Tracked {
+        last: None,
+        ..entry.clone()
+    };
+    assert_eq!(unknown.shown(), "fixed");
+    let back = entry.moved(Event::Seen(&of_version("2.0.0", 90)));
+    assert_eq!(back.shown(), "not-started");
 }

@@ -341,6 +341,40 @@ Example: `fastgate analyze run 4f2a9c` when two runs have an ID that starts with
     next: Some("fastgate last --json"),
 };
 
+pub const PROJECT_NOT_ONE: Code = Code {
+    id: "FG1034",
+    exit: ExitClass::Usage,
+    title: "the name means no one project",
+    explain: "`fastgate projects remove` takes a project's ID, or its name without the hash that \
+most IDs end with, when only one project has that name. fastgate keeps nothing of the project that \
+was named, or several projects have the name, and then the notes list their IDs, so give one of \
+them. Nothing was removed.",
+    next: Some("fastgate projects"),
+};
+
+pub const PROJECT_ACTIVE: Code = Code {
+    id: "FG1035",
+    exit: ExitClass::CouldNotRun,
+    title: "a project that is in use can not be removed",
+    explain: "A run or a kept service of the project is alive, or a command writes its log, so its \
+files are in use. An entry of the queue that can not be read counts too, because it may be a run of \
+any project, and so does another command that removes projects at the same time. Nothing of the \
+project was removed. Wait for what `fastgate queue` shows to end, stop a kept service with \
+`fastgate resources gc`, and give the command again.",
+    next: Some("fastgate queue"),
+};
+
+pub const PROJECT_LEFT: Code = Code {
+    id: "FG1036",
+    exit: ExitClass::CouldNotRun,
+    title: "a project could not be removed whole",
+    explain: "A file or a row that fastgate keeps of the project could not be deleted, often for \
+lack of permission or because the store was busy. The cause names it. What was removed is gone, and \
+the rest stays listed. Once the cause is fixed, the next `fastgate projects remove` with `--apply` \
+finishes this removal too.",
+    next: Some("fastgate projects"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -372,6 +406,9 @@ pub const ALL: &[&Code] = &[
     &UPDATE_NOT_PLACED,
     &EXPORT_FAILED,
     &RUN_NOT_NAMED,
+    &PROJECT_NOT_ONE,
+    &PROJECT_ACTIVE,
+    &PROJECT_LEFT,
     &PANIC,
     &INTERNAL,
 ];

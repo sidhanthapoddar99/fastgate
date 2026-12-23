@@ -2,11 +2,9 @@
 //! folders, and the blocks each folder allocates. `doctor` and the status views read it.
 
 use crate::doc::{Builds, WorktreeBuild};
+use fastgate_base::fs::size::allocated;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, Metadata};
-use std::io;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Every worktree of the repositories that hold `roots`, each repository listed once. A root git
@@ -50,40 +48,6 @@ pub fn build_folders(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// The bytes the tree at `root` allocates on its own filesystem. A hard link counts once, and a
-/// link is never followed.
-#[cfg(unix)]
-pub fn allocated(root: &Path, root_meta: &Metadata) -> io::Result<u64> {
-    let mut bytes = 0u64;
-    let mut pending = vec![(root.to_path_buf(), root_meta.clone())];
-    let mut seen = BTreeSet::new();
-    while let Some((path, meta)) = pending.pop() {
-        if meta.dev() != root_meta.dev() || !seen.insert(meta.ino()) {
-            continue;
-        }
-        bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-        if meta.is_dir() {
-            for entry in fs::read_dir(&path)? {
-                let entry = entry?;
-                match entry.path().symlink_metadata() {
-                    Ok(meta) => pending.push((entry.path(), meta)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-    }
-    Ok(bytes)
-}
-
-#[cfg(windows)]
-pub fn allocated(_: &Path, _: &Metadata) -> io::Result<u64> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "allocated build blocks are not measured on Windows",
-    ))
-}
-
 /// Measures the build folders of every worktree of the repositories in `roots`, each named by the
 /// project whose run named it. A worktree with a folder that cannot be measured has no size, and
 /// the folder is listed, so a partial sum never reads as the whole.
@@ -101,7 +65,7 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
         }
         let mut bytes = Some(0u64);
         for folder in build_folders(&worktree) {
-            match fs::symlink_metadata(&folder).and_then(|meta| allocated(&folder, &meta)) {
+            match allocated(&folder) {
                 Ok(n) => bytes = bytes.map(|b| b.saturating_add(n)),
                 Err(error) => {
                     builds
@@ -134,31 +98,6 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_inventory_counts_hard_links_once_and_never_walks_symlinks() {
-        let temp = tempfile::tempdir().expect("fixture");
-        let root = temp.path().join("target");
-        fs::create_dir(&root).expect("target directory");
-        let artifact = root.join("artifact");
-        fs::write(&artifact, [1; 8192]).expect("allocate artifact");
-        fs::hard_link(&artifact, root.join("same-artifact")).expect("hard link");
-        let elsewhere = temp.path().join("elsewhere");
-        fs::create_dir(&elsewhere).expect("another directory");
-        fs::write(elsewhere.join("other"), [1; 16384]).expect("allocate unrelated output");
-        let link = root.join("outside");
-        std::os::unix::fs::symlink(elsewhere, &link).expect("external link");
-        let metadata = root.symlink_metadata().expect("directory allocation");
-        let file_blocks = artifact
-            .symlink_metadata()
-            .expect("artifact allocation")
-            .blocks();
-        let link_blocks = link.symlink_metadata().expect("link allocation").blocks();
-        assert_eq!(
-            allocated(&root, &metadata).expect("inventory"),
-            (metadata.blocks() + file_blocks + link_blocks) * 512
-        );
-    }
 
     #[test]
     fn an_unreadable_build_folder_is_listed_not_counted_as_empty() {

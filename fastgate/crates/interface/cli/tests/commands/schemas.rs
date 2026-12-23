@@ -219,6 +219,8 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     cache: "cache";
     cache_status: "cache status";
     cache_prune: "cache prune";
+    projects: "projects";
+    projects_remove: "projects remove";
     db: "db";
     db_status: "db status";
     db_gc: "db gc";

@@ -1,5 +1,5 @@
 use super::{SHOP, reused, run};
-use crate::{Filter, is_named};
+use crate::Filter;
 use fastgate_base::starter::Starter;
 
 #[test]
@@ -129,13 +129,4 @@ fn a_starter_without_a_name_is_found_by_its_kind_alone() {
     assert!(asks("person").keeps(&by_hand));
     assert!(!asks("").keeps(&by_hand));
     assert!(!asks("claude").keeps(&by_hand));
-}
-
-#[test]
-fn a_name_means_a_project_with_or_without_its_hash_and_no_longer_name() {
-    assert!(is_named(SHOP, "shop"));
-    assert!(is_named("shop", "shop"));
-    assert!(!is_named("shop-front-4f2a9c01d7be", "shop"));
-    assert!(!is_named("shop-front", "shop"));
-    assert!(!is_named("shop-4f2a9c01d7bz", "shop"));
 }

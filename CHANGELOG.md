@@ -9,12 +9,16 @@ Added
 - **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
+- **`fastgate projects` lists what fastgate keeps of each project,** with its folder, last run and size, and `fastgate projects remove` removes it: by name, or all with `--temporary`, `--gone` or `--unused 30d`. It shows first what would go, and removes only with `--apply`. A project's own folder is never touched, and a project in use stays.
+- **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 
 Changed
 
 - **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
 - **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
 - The live view's page Slop guard is called AI slop guard.
+- **What is kept of a project in a temporary folder goes by itself** seven days after its last run. Other projects keep their records as before.
+- **A run's details start with its run ID** and the copy sign, also in a small panel, and show the fastgate version it ran with.
 
 Fixed
 

@@ -2,8 +2,9 @@
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
-use crate::runview::{retained, started};
+use crate::runview::retained;
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_store::logs::started;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "last",

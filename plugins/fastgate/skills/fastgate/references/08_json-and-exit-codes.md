@@ -57,6 +57,7 @@ The fields of `run` in detail:
 | Field | Holds |
 |---|---|
 | `short_id` | from 0.7.1, the run's ID that a person sees and copies, for `fastgate analyze run` and `fastgate why --run`. Also in a gate's document, in the `report` that `fastgate last --json` gives, and in each run of `fastgate status --machine --json`. Absent when nothing of the run was kept, as in a project without a home |
+| `fastgate` | from 0.7.1, the version of fastgate that made the document of a run or a gate. In `fastgate queue --json` and `fastgate status --json`, each run that goes on has the version it runs with; a run of an older fastgate has none |
 | `verdict.state` | `green`, `red`, `could_not_run` or `no_work` |
 | `verdict.reason` | why the run is not green, in one line |
 | `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |

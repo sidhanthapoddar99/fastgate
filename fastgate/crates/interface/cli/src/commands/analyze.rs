@@ -6,7 +6,7 @@ mod args;
 mod change;
 mod kept;
 mod page;
-mod period;
+pub(super) mod period;
 mod source;
 mod story;
 mod summary;

@@ -5,7 +5,8 @@
 //! failures of each worktree are read.
 
 use super::{Passed, Place, Seen, lines};
-use crate::commands::Cause;
+use crate::commands::{Cause, ShownBy, shown, shown_columns};
+use crate::store::SUMMARIES_SCHEMA;
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// How many of a cause's newest failures in one worktree are read: a pass between two of them
@@ -19,7 +20,7 @@ struct Met {
     ended_ms: i64,
     commit: Option<String>,
     filter: Option<String>,
-    command: String,
+    by: ShownBy,
     status: String,
     cases: Vec<String>,
     /// How many tests met it, with those whose names were not kept.
@@ -68,20 +69,24 @@ impl Chosen {
     }
 }
 
-/// Where the causes are read from: the commands that started before `before_ms`, and whether
-/// each failure carries its command's project, worktree and start (step 16). A store the build
-/// before wrote is read through each failure's command until this build's first write moves it
-/// on.
+/// Where the causes are read from: the commands that started before `before_ms`.
 pub(in crate::commands) struct At<'a> {
     pub(in crate::commands) conn: &'a Connection,
     pub(in crate::commands) before_ms: i64,
-    pub(in crate::commands) placed: bool,
+    /// The store's schema.
+    pub(in crate::commands) written: u32,
 }
 
 impl At<'_> {
+    /// Whether each failure carries its command's project, worktree and start (step 16). An older
+    /// store is read through each failure's command until this build's first write moves it on.
+    fn placed(&self) -> bool {
+        self.written >= SUMMARIES_SCHEMA
+    }
+
     /// The table that holds a failure's project, worktree and start.
     fn of(&self) -> &'static str {
-        if self.placed { "f" } else { "c" }
+        if self.placed() { "f" } else { "c" }
     }
 }
 
@@ -136,7 +141,7 @@ fn chosen(
     cause: Cause,
     first_ms: i64,
 ) -> rusqlite::Result<Option<Chosen>> {
-    let mut counted = at.conn.prepare_cached(&counted_sql(at.placed))?;
+    let mut counted = at.conn.prepare_cached(&counted_sql(at.placed()))?;
     let worktrees: Vec<(String, i64, u32)> = counted
         .query_map(params![project, key, at.before_ms], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -210,11 +215,13 @@ fn met(
     let of = at.of();
     let mut statement = at.conn.prepare_cached(&format!(
         "SELECT c.worktree, c.started_ms, c.commit_id, c.filter, c.id, f.status, f.case_id,
-           f.same_cause, f.same_cases, f.rerun, f.log, c.started_ms + c.whole_ns / 1000000
+           f.same_cause, f.same_cases, f.rerun, f.log, c.started_ms + c.whole_ns / 1000000,
+           c.fastgate, {}
          FROM command_failure f CROSS JOIN command_run c ON c.id = f.command_id
          WHERE f.cause_key = ?2 AND {of}.project = ?1 AND {of}.worktree = ?3
            AND {of}.started_ms {start} ?4 AND (?5 IS NULL OR f.command_id = ?5)
-         ORDER BY {of}.started_ms {order}, f.command_id {order}, f.rowid {order} LIMIT ?6"
+         ORDER BY {of}.started_ms {order}, f.command_id {order}, f.rowid {order} LIMIT ?6",
+        shown_columns("c", at.written)
     ))?;
     let args = params![project, key, worktree, when, command, limit];
     let mut out: Vec<Met> = statement
@@ -239,7 +246,11 @@ fn one(row: &rusqlite::Row<'_>) -> rusqlite::Result<Met> {
         started_ms: row.get(1)?,
         commit: row.get(2)?,
         filter: row.get(3)?,
-        command: row.get(4)?,
+        by: ShownBy {
+            command: row.get(4)?,
+            fastgate: row.get(12)?,
+            short_id: shown(row, 13)?,
+        },
         status: row.get(5)?,
         cases,
         count,
@@ -256,7 +267,7 @@ fn one(row: &rusqlite::Row<'_>) -> rusqlite::Result<Met> {
 /// so it costs that worktree's runs up to that pass, not the history. A store from before step 16
 /// has no such index, and is read along what it has until this build's first write.
 fn pass_sql(at: &At<'_>, order: &str) -> String {
-    let along = if at.placed {
+    let along = if at.placed() {
         "INDEXED BY command_run_by_worktree"
     } else {
         ""
@@ -288,7 +299,9 @@ fn told(at: &At<'_>, chosen: Chosen) -> rusqlite::Result<Seen> {
         first_commit: None,
         last_ms: last.ended_ms,
         commands: chosen.commands,
-        last_command: last.command.clone(),
+        // The oldest failure still kept is the first there was only when it ended at that time.
+        first: (chosen.first.ended_ms == chosen.first_ms).then(|| chosen.first.by.clone()),
+        last: last.by.clone(),
         cases: Vec::new(),
         case_count: 0,
         rerun: None,
@@ -298,7 +311,7 @@ fn told(at: &At<'_>, chosen: Chosen) -> rusqlite::Result<Seen> {
     if chosen.first.started_ms <= seen.first_ms {
         seen.first_commit.clone_from(&chosen.first.commit);
     }
-    let of_last = MetAsk::Of(&last.command, last.started_ms);
+    let of_last = MetAsk::Of(&last.by.command, last.started_ms);
     let work = (
         chosen.project.as_str(),
         chosen.key.as_str(),

@@ -50,6 +50,8 @@ impl Saved {
             || internal.to_owned(),
             |short| format!("{internal}, ID {short}"),
         );
+        let version = self.report["fastgate"].as_str();
+        let version = version.map_or_else(String::new, |v| format!(", fastgate {v}"));
         let command = self.report["command"].as_str().unwrap_or("run");
         let availability = if self.log_available {
             ""
@@ -57,7 +59,7 @@ impl Saved {
             " (unavailable)"
         };
         format!(
-            "{command} {id}\nlog: {}{availability}\n{}",
+            "{command} {id}{version}\nlog: {}{availability}\n{}",
             self.log_path.display(),
             // A gate's report holds its own text.
             self.report["text"].as_str().map_or_else(

@@ -7,6 +7,7 @@ use super::command::coloured;
 use super::{APART, plain};
 use crate::fmt;
 use crate::theme::{Role, Theme};
+use fastgate_status::ShownBy;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -87,6 +88,46 @@ pub(crate) fn run_id(t: &Theme, id: &str) -> Vec<Span<'static>> {
     spans.push(Span::raw(" ".repeat(APART)));
     spans.extend(Button::CopyId.spans(t, true));
     spans
+}
+
+/// The line of a run's ID with its name in `names` cells. In a narrow box the name gives way first,
+/// and then the end of the ID, so the button is always there to click.
+pub(crate) fn run_id_line(t: &Theme, id: &str, (width, names): (u16, u16)) -> Line<'static> {
+    const NAME: &str = "Run ID";
+    let beside = |names| super::label(t, NAME, names, run_id(t, id));
+    let close = u16::try_from(NAME.len() + 1).unwrap_or(names);
+    [beside(names), beside(close), Line::from(run_id(t, id))]
+        .into_iter()
+        .find(|line| line.width() <= usize::from(width))
+        .unwrap_or_else(|| {
+            let mut spans = Button::CopyId.spans(t, true);
+            spans.push(Span::raw(" "));
+            spans.extend(clickable(Button::CopyId, Line::raw(id.to_owned())));
+            Line::from(spans)
+        })
+}
+
+/// Which run showed something and with which version of fastgate, the ID first, so it is never cut.
+/// `copies`: the ID has its copy button, because `i` copies this one.
+pub(crate) fn shown_by(t: &Theme, by: Option<&ShownBy>, copies: bool) -> Vec<Span<'static>> {
+    let Some(by) = by else {
+        return vec![t.span(Role::Dim, fmt::UNKNOWN)];
+    };
+    let version = format!("by {}", by.fastgate);
+    match &by.short_id {
+        Some(id) => {
+            let mut spans = match copies {
+                true => run_id(t, id),
+                false => vec![Span::raw(id.clone())],
+            };
+            spans.push(Span::raw(format!("  {version}")));
+            spans
+        }
+        None => vec![
+            Span::raw(version),
+            t.span(Role::Dim, ", its run is no longer kept"),
+        ],
+    }
 }
 
 /// Stands, without a cell of its own, before and after the text that belongs to this button on its

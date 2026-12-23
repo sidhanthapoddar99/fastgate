@@ -4,6 +4,7 @@
 
 use super::{Out, argument_secrets};
 use fastgate_analytics::commands::{SHORT_ID_LEN, is_short_id};
+use fastgate_analytics::insights::track::is_key as is_suggestion_key;
 use fastgate_base::secret::{Always, MASK, hides};
 use serde_json::{Map, Value};
 
@@ -149,6 +150,10 @@ fn piece(key: Option<&str>, text: String) -> Piece {
     }
     if key == Some("cause_key") {
         return Piece::Cause(text);
+    }
+    // It names a detector, a target and a test, not a secret, and says what was found.
+    if key == Some("key") && is_suggestion_key(&text) {
+        return Piece::Text(text);
     }
     if key.is_some_and(|k| hides(k, &text, Always::Commands)) && text != MASK {
         return Piece::Secret;

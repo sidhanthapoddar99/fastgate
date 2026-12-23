@@ -212,7 +212,7 @@ fn what_was_not_recorded_is_said_and_is_no_zero() {
 
 #[test]
 fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_top() {
-    let low = (190, 30);
+    let low = (190, 31);
     let mut runs = stage(story(), low);
     runs.press("2");
     let top = runs.screen(low.0, low.1);

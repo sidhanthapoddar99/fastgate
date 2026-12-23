@@ -1,7 +1,8 @@
-# The documents of `fastgate status`.
+# The documents of `fastgate status`, and the projects that fastgate keeps something of.
 # Paths count from the repository's root.
 paths = [
     "fastgate/crates/data/status/**",
+    "fastgate/crates/data/projects/**",
 ]
 uses = ["shared", "project", "data", "machine", "checks"]
 env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
@@ -11,4 +12,4 @@ wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
 runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
-packages = ["fastgate-status"]
+packages = ["fastgate-status", "fastgate-projects"]

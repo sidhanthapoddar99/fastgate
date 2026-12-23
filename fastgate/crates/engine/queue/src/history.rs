@@ -169,8 +169,7 @@ impl Store {
             .history_key()
             .map(|kind| format!(".{kind}"))
             .unwrap_or_default();
-        self.dir("peaks")
-            .join(safe(project))
+        project_folder(&self.dir("peaks"), project)
             .join(format!("{}.{class}{kind}.json", safe(target)))
     }
 }
@@ -259,6 +258,16 @@ fn round_mib(bytes: u64) -> u64 {
 
 fn with_headroom(bytes: u64) -> u64 {
     bytes.saturating_add(bytes.div_ceil(4))
+}
+
+/// Where the queue folder of a home at `kept` keeps what the runs of `project` measured, whether or
+/// not any did.
+pub fn of_project(kept: &Path, project: &str) -> PathBuf {
+    project_folder(&crate::store::kept_folder(kept, "peaks"), project)
+}
+
+fn project_folder(peaks: &Path, project: &str) -> PathBuf {
+    peaks.join(safe(project))
 }
 
 /// A name as one file name: letters, digits, `-`, `_` and `.` kept, anything else as `_`, and a

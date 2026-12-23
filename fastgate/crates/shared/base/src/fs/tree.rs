@@ -12,6 +12,7 @@ use rustix::path::Arg;
 use std::ffi::{CStr, CString};
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
 pub const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -27,13 +28,21 @@ pub const WITHIN: ResolveFlags = ResolveFlags::BENEATH
 /// Removes everything in `directory`. It goes on after an entry it cannot remove, and gives the
 /// first error.
 pub fn clear(directory: &impl AsFd) -> io::Result<()> {
+    clear_until(directory, None)
+}
+
+/// As [`clear`], and at `until` it stops with [`io::ErrorKind::TimedOut`].
+fn clear_until(directory: &impl AsFd, until: Option<Instant>) -> io::Result<()> {
     let mut result = Ok(());
     for entry in Dir::read_from(directory)? {
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let cleared = entry.map_err(io::Error::from).and_then(|entry| {
             if matches!(entry.file_name().to_bytes(), b"." | b"..") {
                 Ok(())
             } else {
-                remove_entry(directory, &entry)
+                remove_entry(directory, &entry, until)
             }
         });
         result = result.and(cleared);
@@ -41,18 +50,18 @@ pub fn clear(directory: &impl AsFd) -> io::Result<()> {
     result
 }
 
-fn remove_entry(parent: &impl AsFd, entry: &DirEntry) -> io::Result<()> {
+fn remove_entry(parent: &impl AsFd, entry: &DirEntry, until: Option<Instant>) -> io::Result<()> {
     let name = entry.file_name();
     if matches!(entry.file_type(), FileType::Directory | FileType::Unknown) {
-        return remove_in(parent, name);
+        return remove_in(parent, name, until);
     }
     unlink(parent, name, AtFlags::empty())
 }
 
-fn remove_in(parent: &impl AsFd, name: &CStr) -> io::Result<()> {
+fn remove_in(parent: &impl AsFd, name: &CStr, until: Option<Instant>) -> io::Result<()> {
     match open_to_clear(parent, name) {
         Ok(directory) => {
-            clear(&directory)?;
+            clear_until(&directory, until)?;
             unlink(parent, name, AtFlags::REMOVEDIR)
         }
         Err(Errno::NOENT) => Ok(()),
@@ -63,12 +72,17 @@ fn remove_in(parent: &impl AsFd, name: &CStr) -> io::Result<()> {
 
 /// Removes the file or folder at `path`. One that is gone already is no error.
 pub fn remove(path: &Path) -> io::Result<()> {
+    remove_until(path, None)
+}
+
+/// As [`remove`], and at `until` it stops with [`io::ErrorKind::TimedOut`].
+pub fn remove_until(path: &Path, until: Option<Instant>) -> io::Result<()> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let name = CString::new(name.as_encoded_bytes())?;
     match open(parent, DIRECTORY - OFlags::NOFOLLOW, Mode::empty()) {
-        Ok(parent) => remove_in(&parent, &name),
+        Ok(parent) => remove_in(&parent, &name, until),
         Err(Errno::NOENT | Errno::NOTDIR) => Ok(()),
         Err(why) => Err(why.into()),
     }

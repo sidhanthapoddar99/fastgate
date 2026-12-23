@@ -15,7 +15,7 @@ pub use period::{first_of_version, newest_end, project_of, projects, started_in}
 pub use window::{Anchor, By, Find, Window, WindowAsk, window};
 
 use super::disk::Last;
-use super::{Cause, Command, Measured, Parts};
+use super::{Cause, Command, Measured, Parts, ShownBy};
 use crate::Reader;
 use crate::commands::sums::{self, Source};
 use crate::store::{COMMANDS_SCHEMA, SUMMARIES_SCHEMA};
@@ -90,8 +90,10 @@ pub struct Seen {
     pub last_ms: i64,
     /// How many commands met it.
     pub commands: u32,
+    /// The command that met it first. `None` when the store no longer keeps that.
+    pub first: Option<ShownBy>,
     /// The newest command that met it.
-    pub last_command: String,
+    pub last: ShownBy,
     /// The tests that met it in that command, and how many there were.
     pub cases: Vec<String>,
     pub case_count: u32,
@@ -244,7 +246,7 @@ fn read_rows(
             &causes::At {
                 conn,
                 before_ms: today.ends_ms,
-                placed: written >= SUMMARIES_SCHEMA,
+                written,
             },
             causes,
         )?,

@@ -24,10 +24,11 @@
  │ ·     │ │ Project      harbor                                                                  ▐
  │ ·     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                     ▐
  │ ·     │ │ Started      14:27, by Claude Code                                                   ▐
- │       │ │ Ran on       this machine, dev-desktop                                               ▐
- │ ?     │ │ System       Ubuntu 24.04.1 LTS · x86_64                                             ▐
- │ ·     │ │ Time         2m 41s  no usual time yet                                               ▐
- │       │ │ Project ID   harbor-3c1d2e4f5a6b                                                     ▐
+ │       │ │ Fastgate     0.1.230                                                                 ▐
+ │ ?     │ │ Ran on       this machine, dev-desktop                                               ▐
+ │ ·     │ │ System       Ubuntu 24.04.1 LTS · x86_64                                             ▐
+ │       │ │ Time         2m 41s  no usual time yet                                               │
+ │       │ │ Project ID   harbor-3c1d2e4f5a6b                                                     │
  │       │ │ Reused       4 of 5                                                                  │
  │       │ │ ── Run it again ──────────────────────────────────────────────────────────────── ⧉ c │
  │       │ │ fastgate gate --all                                                                  │
@@ -35,8 +36,7 @@
  │       │ │ ── Where the time went ─────────────────────────────────────────────── 2m 41s in all │
  │       │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
  │       │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s                │
- │       │ │ ▒ finished up 5s                                                                     │
- ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+ ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 17 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range     ? explain  q quit
 === Runs at 150 by 45 ===
@@ -70,19 +70,19 @@
  │ Integrations     · │ │ Project      harbor                                                                                                       ▐
  │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                                          ▐
  │ Machine            │ │ Started      14:27, by Claude Code                                                                                        ▐
- │ Processor      72% │ │ Ran on       this machine, dev-desktop                                                                                    ▐
- │ ━━━━━━━━━━╸━━╸──── │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                  ▐
- │ 18.8/23.1/32       │ │ Time         2m 41s  no usual time yet                                                                                    ▐
- │                    │ │ Project ID   harbor-3c1d2e4f5a6b                                                                                          ▐
- │ Memory         65% │ │ Reused       4 of 5                                                                                                       │
- │ ━━━━━━━━━━━╸────── │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
- │ 18.6/41.3/64.0 GiB │ │ fastgate gate --all                                                                                                       │
- │                    │ │                                                                                                                           │
- │ Writes    212 MB/s │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
- │                    │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
- │ fastgate slot-3    │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                  │
- │ ○ this project     │ │                                                                                                                           │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 15 below, J or the wheel ─╯
+ │ Processor      72% │ │ Fastgate     0.1.230                                                                                                      ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Ran on       this machine, dev-desktop                                                                                    ▐
+ │ 18.8/23.1/32       │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                  ▐
+ │                    │ │ Time         2m 41s  no usual time yet                                                                                    ▐
+ │ Memory         65% │ │ Project ID   harbor-3c1d2e4f5a6b                                                                                          │
+ │ ━━━━━━━━━━━╸────── │ │ Reused       4 of 5                                                                                                       │
+ │ 18.6/41.3/64.0 GiB │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │ fastgate gate --all                                                                                                       │
+ │ Writes    212 MB/s │ │                                                                                                                           │
+ │                    │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
+ │ fastgate slot-3    │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
+ │ ○ this project     │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                  │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                       ? explain  q quit
 === Runs at 220 by 60 ===
@@ -99,21 +99,22 @@
  │ Remote CI        · │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │ │ Project      harbor                                                                 │
  │                    │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░░▓▓▓▓▓▓▓▓▓██████████████▒ ✗ 1 of 183 │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                    │
  │ Analytics          │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ Started      14:27, by Claude Code                                                  │
- │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████▒ │ │ Ran on       this machine, dev-desktop                                              │
- │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ System       Ubuntu 24.04.1 LTS · x86_64                                            │
- │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ Time         2m 41s  no usual time yet                                              │
- │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Project ID   harbor-3c1d2e4f5a6b                                                    │
- │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ Reused       4 of 5                                                                 │
- │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
- │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │ fastgate gate --all                                                                 │
- │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │                                                                                     │
- │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
- │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
- │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ▒ finished up 5s                                                                    │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │                                                                                     │
- │ Help             ? │ │                                                                                                         │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
- │ Integrations     · │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
+ │ Analytics        · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████▒ │ │ Fastgate     0.1.230                                                                │
+ │ Improve          7 │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Ran on       this machine, dev-desktop                                              │
+ │ Vulnerable    !2 · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                            │
+ │ AI slop guard    · │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Time         2m 41s  no usual time yet                                              │
+ │ Code quality     · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ Project ID   harbor-3c1d2e4f5a6b                                                    │
+ │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ Reused       4 of 5                                                                 │
+ │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ fastgate gate --all                                                                 │
+ │ Global        !1 9 │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │                                                                                     │
+ │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
+ │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
+ │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ▒ finished up 5s                                                                    │
+ │ Help             ? │ │                                                                                                         │ │                                                                                     │
+ │ Integrations     · │ │                                                                                                         │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
  │                    │ │                                                                                                         │ │ Idle         60% of the thread time it held, 32m 23s in all                         │
  │                    │ │                                                                                                         │ │ Memory       ━━━━━━━━━━──────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │                    │ │                                                                                                         │ │ Written      8.4 GB to disk                                                         │
@@ -127,7 +128,6 @@
  │                    │ │                                                                                                         │ │ ✓ db-migrations reused, saved 49s                                                   │
  │                    │ │                                                                                                         │ │ ✓ types         reused, saved 1m 00s                                                │
  │                    │ │                                                                                                         │ │                 ▓ Build   █ Test                                                    │
- │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
@@ -183,8 +183,8 @@
  │       │ │                                                                                      │
  │       │ │ Met       once                                                                       │
  │       │ │                                                                                      │
- │       │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log             │
- ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
+ │       │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                              │
+ ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
 
  ↑↓ select  Enter open log  / find  c copy  o its run  p project  t range         ? explain  q quit
 === Errors at 150 by 45 ===
@@ -209,16 +209,16 @@
  │                    │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate      Fri │ │                                                      │
  │ Settings           │ │ ✓  10 Dec     failed     case                ● types         Thu │ │ Met       once                                       │
  │ In force         8 │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
- │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230              │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
- │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────────────────── ⧉ c │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ fastgate run --no-fail-fast web --case 'sidebar:     │
- │                    │ │                                                                  │ │ keeps its width'                                     │
- │ Help             ? │ │                                                                  │ │                                                      │
- │ Integrations     · │ │                                                                  │ │ ── Open the run ───────────────────── [open] o opens │
- │                    │ │                                                                  │ │ 14:24: harbor · web in slot-3                        │
- │ Machine            │ │                                                                  │ │                                                      │
- │ Processor      72% │ │                                                                  │ │                                                      │
+ │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │                                                      │
+ │                    │ │                                                                  │ │ ── Run it again ──────────────────────────────── ⧉ c │
+ │ Help             ? │ │                                                                  │ │ fastgate run --no-fail-fast web --case 'sidebar:     │
+ │ Integrations     · │ │                                                                  │ │ keeps its width'                                     │
+ │                    │ │                                                                  │ │                                                      │
+ │ Machine            │ │                                                                  │ │ ── Open the run ───────────────────── [open] o opens │
+ │ Processor      72% │ │                                                                  │ │ 14:24: harbor · web in slot-3                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │                                                      │
  │ 18.8/23.1/32       │ │                                                                  │ │                                                      │
  │                    │ │                                                                  │ │                                                      │
@@ -232,7 +232,7 @@
  │ ○ this project     │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                   ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range                                        ? explain  q quit
 === Errors at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -255,15 +255,15 @@
  │                    │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │                                                                                     │
  │ Settings           │ │ ✓  10 Dec     failed     case                ● harbor · types       —                         2     Thu │ │ Met       once                                                                      │
  │ In force         8 │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
- │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
+ │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                                             │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
- │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                   │
- │                    │ │                                                                                                         │ │                                                                                     │
- │ Help             ? │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
- │ Integrations     · │ │                                                                                                         │ │ 14:24: harbor · web in slot-3                                                       │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │ Help             ? │ │                                                                                                         │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                   │
+ │ Integrations     · │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
+ │                    │ │                                                                                                         │ │ 14:24: harbor · web in slot-3                                                       │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -293,7 +293,7 @@
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                                                                                         ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  i copy ID  o its run  p project  t range                                                                                                              ? explain  q quit
 === Speed at 100 by 40 ===
   ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Speed   What is slow, and is it getting slower?

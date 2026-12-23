@@ -7,6 +7,7 @@
 //! to open the store or start a write.
 
 mod full_runs;
+mod holders;
 mod short_ids;
 mod summaries;
 
@@ -44,6 +45,7 @@ pub(crate) const SUMMARIES_SCHEMA: u32 = 16;
 pub(crate) const TRACKED_SCHEMA: u32 = 17;
 pub(crate) const FULL_RUNS_SCHEMA: u32 = 18;
 pub(crate) const SHORT_ID_SCHEMA: u32 = 19;
+pub(crate) const HOLDERS_SCHEMA: u32 = 20;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -141,6 +143,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: SHORT_ID_SCHEMA,
         sql: short_ids::SHORT_IDS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: HOLDERS_SCHEMA,
+        sql: holders::HOLDERS,
         oldest_usable: 4,
     },
 ];

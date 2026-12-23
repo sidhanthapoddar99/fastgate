@@ -85,6 +85,9 @@ fn the_queue_names_who_started_what_runs() {
     let queue: Value = serde_json::from_str(&read("queue.json")).expect("a document");
     conforms(&project.sample, &["queue"], &queue);
     is_by(&queue["queue"]["running"][0]["started_by"], "Codex");
+    // The version stands beside it, for the live view's details of a run that goes on.
+    let version = &queue["queue"]["running"][0]["fastgate"];
+    assert_eq!(*version, crate::common::product_version());
     let text = read("queue.txt");
     assert!(text.contains(", started by Codex"), "{text}");
 }

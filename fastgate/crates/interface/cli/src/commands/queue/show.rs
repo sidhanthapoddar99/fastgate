@@ -305,6 +305,7 @@ mod tests {
             class: Class::Suite,
             priority: Priority::Normal,
             started_by: Starter::Person,
+            fastgate: None,
             threads: 4,
             memory: 3 << 29,
             memory_now: None,

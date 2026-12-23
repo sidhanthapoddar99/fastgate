@@ -129,6 +129,7 @@ fn started(
         class: w.class.clone(),
         priority: w.priority.clone(),
         started_by: w.started_by.clone(),
+        fastgate: Some("0.1.230".into()),
         threads,
         memory: w.memory,
         memory_now: Some((held * ramp * GIB) as u64),

@@ -75,6 +75,20 @@ boundary = 'lane-t'
         status["status"]["insights"]["projects"][0]["suggestions"],
         doc["insights"]
     );
+
+    // Every reader names the runs that found it, and the version of fastgate they ran.
+    let (gate, out) = sample.json(&["gate", "--test-all"]);
+    assert_eq!(code(&out), 0, "{gate}");
+    let (improve, _) = sample.json(&["improve"]);
+    check(&validator(&bundled("improve.json")), &improve, "followed");
+    let (status, _) = sample.json(&["status", "--machine"]);
+    let version = &status["status"]["fast_gate"];
+    let by = |doc: &Value| json!({"fastgate": version, "short_id": doc["short_id"]});
+    let project = &status["status"]["insights"]["projects"][0];
+    for tracked in [&improve["tracked"][0], &project["tracked"][0]] {
+        assert_eq!(tracked["first"], by(&doc), "{tracked}");
+        assert_eq!(tracked["last"], by(&gate), "{tracked}");
+    }
 }
 
 /// The id of the one suggestion `tracked_sample` stores, which the `improve set` example names.
@@ -133,8 +147,10 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     assert_eq!(doc["tracked"][0]["id"], SPLIT_ID);
     assert_eq!(doc["tracked"][0]["seen"], 3);
     let shown = crate::common::stdout(&sample.run(&["improve"]));
+    // Written before fastgate kept which run found it.
     let line = format!(
-        "{SPLIT_ID}  not-started        3  Split cli-tests into smaller targets by its test groups\n"
+        "{SPLIT_ID}  not-started        3  unknown    unknown    Split cli-tests into smaller \
+         targets by its test groups\n"
     );
     assert!(shown.contains(&line), "{shown}");
 

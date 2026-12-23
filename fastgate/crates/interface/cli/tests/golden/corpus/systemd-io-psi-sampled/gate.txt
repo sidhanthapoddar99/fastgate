@@ -49,6 +49,7 @@ exit: Some(0)
   "base": null,
   "root": "<project>",
   "short_id": <live>,
+  "fastgate": "<version>",
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -395,6 +396,7 @@ exit: Some(0)
   "base": null,
   "root": "<project>",
   "short_id": <live>,
+  "fastgate": "<version>",
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -728,6 +730,7 @@ exit: Some(1)
   "base": null,
   "root": "<project>",
   "short_id": <live>,
+  "fastgate": "<version>",
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
@@ -1081,6 +1084,7 @@ exit: Some(3)
   "base": null,
   "root": "<project>",
   "short_id": <live>,
+  "fastgate": "<version>",
   "started_by": "<starter>",
   "checkout": {
     "folder": ".<project-name>",
