@@ -165,7 +165,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse
     let why = target(&after, "alpha")["cache"]["why"]
         .as_str()
         .unwrap_or_default();
-    assert!(why.contains("disabled"), "{after}");
+    assert!(why.contains("reuses none for 30 days"), "{after}");
 }
 
 /// A `PATH` whose `cargo`, once `arm` in `tools` exists, runs `edit` the first time a target with

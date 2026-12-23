@@ -59,9 +59,7 @@ impl Run<'_> {
             if found.moved() {
                 moved.push(key.clone());
             }
-            let (attempt, decision) = found.into_attempt().map_err(|_| {
-                "the cache is disabled or its generation could not be read".to_owned()
-            })?;
+            let (attempt, decision) = found.into_attempt()?;
             let old = matches!(decision, Lookup::Hit(_))
                 .then(|| self.too_old(target, key))
                 .flatten();

@@ -13,7 +13,7 @@ use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -200,7 +200,7 @@ impl Results {
         let marker = self
             .folder
             .join(format!("input-warning-{}", checkout_id(&root)));
-        with_ordinary(&marker, LockMode::TryShared, |path| {
+        with_ordinary(&marker, LockMode::Shared, |path| {
             fs::File::create_new(path).is_ok()
         })
         .unwrap_or(false)
@@ -223,7 +223,7 @@ impl Results {
 
     pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
         attempt.check_store(self).is_ok()
-            && with_ordinary(&attempt.marker, LockMode::TryShared, |marker| {
+            && with_ordinary(&attempt.marker, LockMode::Shared, |marker| {
                 !lookup::disabled(marker)
             })
             .unwrap_or(false)
@@ -243,7 +243,9 @@ impl Results {
             .confirm_verdict(attempt)
             .then(|| self.receipt(&key.selector))
             .flatten()
-            .ok_or("the cache generation changed during lookup")?;
+            .ok_or(
+                "the pass was deleted during the lookup, or the target's reuse was turned off",
+            )?;
         if require_local
             && fastgate_base::path::canonical(root)
                 .ok()
@@ -461,22 +463,41 @@ fn fact_parts(
     }
 }
 
-/// Deletes every stored pass of `target`. The caller holds the folder's lock.
-pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
+/// For the name of each stored pass that was read, whether it is one of a given target. No two
+/// targets have a pass of one name.
+pub(super) type Owned = HashMap<OsString, bool>;
+
+/// Reads each pass in `folder` that `known` does not name, to tell whether it is one of `target`.
+pub(super) fn owned(folder: &Path, target: &str, known: &Owned) -> io::Result<Owned> {
+    let mut found = Owned::new();
     for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        if entry
-            .file_name()
+        let name = entry?.file_name();
+        let pass = name
             .to_str()
-            .is_some_and(crate::maintenance::automatic::pass)
-            && super::read::<Receipt>(&entry.path())
-                .hint()
-                .is_some_and(|row| row.verdict.target == target)
+            .is_some_and(crate::maintenance::automatic::pass);
+        if pass
+            && !known.contains_key(&name)
+            && let Some(row) = super::read::<Receipt>(&folder.join(&name)).hint()
         {
-            let len = entry.metadata()?.len();
-            fs::remove_file(entry.path())?;
-            crate::maintenance::automatic::removed(folder, len);
+            found.insert(name, row.verdict.target == target);
         }
+    }
+    Ok(found)
+}
+
+/// Deletes every stored pass of `target`. The caller holds the folder's lock, and read what
+/// `known` holds before it took it, because thousands of passes take long to read.
+pub(super) fn purge(folder: &Path, target: &str, known: &Owned) -> io::Result<()> {
+    let since = owned(folder, target, known)?;
+    for (name, _) in known.iter().chain(&since).filter(|(_, own)| **own) {
+        let path = folder.join(name);
+        let len = match fs::symlink_metadata(&path) {
+            Ok(entry) => entry.len(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        fs::remove_file(path)?;
+        crate::maintenance::automatic::removed(folder, len);
     }
     Ok(())
 }
