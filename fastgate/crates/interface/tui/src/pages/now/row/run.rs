@@ -15,6 +15,7 @@ use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, told, wrapped};
 use fastgate_base::progress::{State, Target};
+use fastgate_diag::room::ROOM;
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
 use ratatui::text::{Line, Span};
@@ -104,6 +105,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines.extend(uses(cx, r, room.width));
     let said = [
         does(r),
+        waits(r),
         waited_for(cx, q, r),
         inside(cx, r),
         last_runs(cx, r),
@@ -130,6 +132,15 @@ fn does(r: &Running) -> Fact {
         _ => return None,
     };
     Some(("Does", text.to_owned()))
+}
+
+/// The targets that wait for room to start a command, and what the machine lacks.
+fn waits(r: &Running) -> Fact {
+    let targets = r.targets.iter().flatten();
+    let said = targets.filter_map(|t| Some((t.name.as_str(), t.waits.as_ref()?)));
+    let (names, whys): (Vec<_>, Vec<_>) = said.unzip();
+    let text = format!("{} for {ROOM}: {}", list(&names), whys.last()?);
+    Some(("Waits", text))
 }
 
 /// A line's name and its words, which wrap under it in a narrow detail.

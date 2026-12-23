@@ -1,7 +1,8 @@
 //! A target's own clock, which its deadline is read against. It stands still while the target waits
 //! for the builds of others, or for the memory they hold, and runs nothing itself: that time
 //! belongs to the others, which have limits of their own. While anything of the target runs, the
-//! clock goes on, so a build or a case that hangs still meets the deadline.
+//! clock goes on, so a build or a case that hangs still meets the deadline. A command that waits
+//! until the machine has room to start it waits for others too.
 
 use fastgate_base::sync::lock;
 use std::sync::Mutex;
@@ -31,12 +32,13 @@ impl Work {
             self.stood += now.duration_since(since);
         }
         change(self);
-        self.since = (self.waiting > 0 && self.running == 0).then_some(now);
+        let stands = self.waiting > 0 && self.running == 0;
+        self.since = stands.then_some(now);
     }
 }
 
 /// Now, on the target's clock.
-pub(super) fn now() -> Instant {
+pub fn now() -> Instant {
     let work = lock(&TARGET);
     let now = work.since.unwrap_or_else(Instant::now);
     now.checked_sub(work.stood).unwrap_or(now)
@@ -44,16 +46,16 @@ pub(super) fn now() -> Instant {
 
 /// The moment `deadline`, which is on the target's clock, comes if the clock goes on from here. A
 /// check outside the target reads the machine's clock, so it takes this one.
-pub(super) fn real(deadline: Instant) -> Instant {
+pub fn real(deadline: Instant) -> Instant {
     let left = deadline.saturating_duration_since(now());
     Instant::now() + left
 }
 
 /// Something of the target runs until this is dropped.
 #[derive(Debug)]
-pub(super) struct Running(());
+pub struct Running(());
 
-pub(super) fn running() -> Running {
+pub fn running() -> Running {
     lock(&TARGET).change(|work| work.running += 1);
     Running(())
 }
@@ -65,9 +67,9 @@ impl Drop for Running {
 }
 
 /// The target waits for others until this is dropped.
-pub(super) struct Waiting(());
+pub struct Waiting(());
 
-pub(super) fn waiting() -> Waiting {
+pub fn waiting() -> Waiting {
     lock(&TARGET).change(|work| work.waiting += 1);
     Waiting(())
 }
@@ -79,13 +81,13 @@ impl Drop for Waiting {
 }
 
 /// Sleeps for `time` as a target that waits for others.
-pub(super) fn wait(time: Duration) {
+pub fn wait(time: Duration) {
     let _waiting = waiting();
     std::thread::sleep(time);
 }
 
 #[test]
-fn the_clock_stands_still_only_while_the_target_waits_and_runs_nothing() {
+fn the_clock_stands_still_while_the_target_waits_and_runs_nothing() {
     let mut work = Work {
         running: 0,
         waiting: 0,

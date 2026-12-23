@@ -7,6 +7,7 @@
 //! machine. A reading can also be too old to show how busy the other runs of fastgate are. Then the
 //! new run waits for a window itself, after it has released the admission lock.
 
+mod cores;
 #[cfg(test)]
 pub(crate) mod fake;
 mod idle;
@@ -19,6 +20,7 @@ use fastgate_schedule::schedule::{Live, cpu_shares, machine_charge};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use cores::{Busy, Cores};
 pub use idle::note_start;
 
 const FILE: &str = "cpu.json";
@@ -206,12 +208,19 @@ fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
     if let Some(set) = fake::reading(leases) {
         return Ok(set);
     }
+    reading_with(|| lease_counters(leases))
+}
+
+/// One reading of the machine, with what `counters` gives just before and just after it.
+fn reading_with(
+    counters: impl Fn() -> BTreeMap<String, u64>,
+) -> fastgate_diag::Result<(Reading, Option<u32>)> {
     let own_us = machine::own_cpu_us();
-    let before = lease_counters(leases);
+    let before = counters();
     let since_ms = Some(boot_ms());
     let (ticks, running) = machine::cpu_ticks_and_running()?;
     let boot_ms = boot_ms();
-    let after = lease_counters(leases);
+    let after = counters();
     Ok((
         Reading {
             since_ms,

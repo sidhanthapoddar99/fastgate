@@ -387,7 +387,7 @@ impl Setup<'_> {
             self.guard,
             &workers.capture,
             Some(true),
-            |_| self.grant.probe_check(),
+            |_| self.grant.stop_check(),
         )
     }
 }

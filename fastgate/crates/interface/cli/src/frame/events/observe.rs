@@ -5,7 +5,8 @@
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
-use fastgate_base::progress::Target;
+use fastgate_base::progress::{Target, waits_for_room};
+use fastgate_exec::process::room;
 use fastgate_queue::store::Board;
 use fastgate_status::wait::QueueWait;
 use serde_json::{Value, json};
@@ -238,7 +239,10 @@ impl Live {
             return;
         }
         state.progress.news = Some(now);
-        if matches!(seen, Seen::Start { .. } | Seen::Case(_)) {
+        if matches!(
+            seen,
+            Seen::Start { .. } | Seen::Waits { .. } | Seen::Case(_)
+        ) {
             admitted(&mut state.progress, now);
         }
         match seen {
@@ -253,6 +257,17 @@ impl Live {
                     named(&target, part.as_deref())
                 );
                 self.log(now, text);
+            }
+            Seen::Waits { target, part, why } => {
+                self.update(&mut state, |m| m.waits(&target, &why));
+                self.announce(&mut state, now);
+                let who = named(&target, part.as_deref());
+                self.log(now, waits_for_room(&who, &why));
+            }
+            Seen::Waited { target, part, room } => {
+                self.update(&mut state, |m| m.waited(&target));
+                let who = named(&target, part.as_deref());
+                self.log(now, format!("{who}: {}", room::said(&room)));
             }
             Seen::End { target, status } => {
                 self.update(&mut state, |m| m.end(&target, status.state(), now));

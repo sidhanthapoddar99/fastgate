@@ -52,6 +52,8 @@ pub struct Finished {
     pub handoff_wait: Option<HandoffWait>,
     /// Why `measured` is `None`, when that is known.
     pub unmeasured: Option<String>,
+    /// What a disk that fell below its floor while the command ran had left, and that floor.
+    pub disk_low: Option<String>,
 }
 
 impl Finished {
@@ -66,8 +68,17 @@ impl Finished {
             if self.hard_memory_limit || why.starts_with(MEMORY_BUDGET_KILLED))
     }
 
-    /// The warning a run earns when it reached its memory limit and still ended with `success`.
-    pub fn limit_warning(&self, success: i32) -> Option<Diagnostic> {
+    /// The warnings a run earns: a disk fell below its floor, or the run reached its memory limit
+    /// and still ended with `success`.
+    pub fn warnings(&self, success: i32) -> impl Iterator<Item = Diagnostic> {
+        let low = self
+            .disk_low
+            .as_ref()
+            .map(|low| Diagnostic::warning(&code::DISK_LOW, format!("{low}. The run went on")));
+        low.into_iter().chain(self.limit_warning(success))
+    }
+
+    fn limit_warning(&self, success: i32) -> Option<Diagnostic> {
         let passed = matches!(&self.ended, Ended::Exited(status) if status.code() == Some(success));
         (passed && self.memory_max_events > 0).then(|| {
             Diagnostic::warning(

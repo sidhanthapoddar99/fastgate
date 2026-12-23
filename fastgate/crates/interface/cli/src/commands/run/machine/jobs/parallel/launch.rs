@@ -6,13 +6,18 @@ use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Settled,
     TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
 };
+use crate::frame::events::seen::Seen;
 use crate::frame::worker::{LeafWork, Task};
+use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
+use fastgate_diag::room::Room;
 use fastgate_exec::process::capture::Sink;
+use fastgate_exec::process::room::Told;
 use fastgate_lang_rust::builds::turn::Turns;
 use fastgate_workspace::config::{JobId, RunKind};
 use std::fs::File;
 use std::sync::{
+    Mutex,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
@@ -23,6 +28,8 @@ pub(super) struct Launched {
     pub(super) report: File,
     /// Whether the worker's own program was seen running.
     pub(super) verified_exec: bool,
+    /// How long its start waited until the machine had room for it.
+    pub(super) waited: Option<Room>,
 }
 
 pub(super) type Serve<'a> =
@@ -30,10 +37,7 @@ pub(super) type Serve<'a> =
 
 /// What a worker run reports to: the run's events, and whether the run stopped it.
 pub(super) struct Watch<'a> {
-    pub(super) demand: Option<(
-        std::sync::Mutex<Option<super::services::Demand>>,
-        &'a Serve<'a>,
-    )>,
+    pub(super) demand: Option<(Mutex<Option<super::services::Demand>>, &'a Serve<'a>)>,
     pub(super) send: &'a mpsc::Sender<WorkerEvent>,
     pub(super) abort: &'a AtomicBool,
     pub(super) unretired: &'a std::cell::Cell<Option<String>>,
@@ -53,11 +57,16 @@ impl Driver<'_, '_> {
             exit,
             report,
             verified_exec,
+            waited,
         } = self.launch(job, Task::Leaf(Box::new(leaf)), Some(id), watch)?;
         match exit {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
-                .map(|packet| Settled::Judged(Box::new(packet))),
+                .map(|mut packet| {
+                    let row = packet.worker.document.pointer_mut("/targets/0");
+                    crate::runview::waited::add(row, waited);
+                    Settled::Judged(Box::new(packet))
+                }),
             Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
                 Ok(Settled::Stopped(self.stopped_by()))
             }
@@ -66,6 +75,7 @@ impl Driver<'_, '_> {
             Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
                 Ok(Settled::NotRun(diag.cause))
             }
+            Err(Failed::NoRoom(diag)) => Ok(Settled::Expired(diag.cause)),
             Err(Failed::Timeout(_)) => {
                 Ok(Settled::Expired("the worker start deadline expired".into()))
             }
@@ -105,9 +115,17 @@ impl Driver<'_, '_> {
         // A start that waits for resources ends as soon as the run stops, and the start is
         // asked once more under admission, just before the worker begins.
         let (abort, table) = (watch.abort, watch.table.as_ref());
+        let waited = Mutex::new(None);
+        let tell = |told: Told<'_>| {
+            if let Told::Over(room) = told {
+                *lock(&waited) = Some(room.clone());
+            }
+            let seen = Seen::told(told, job.target.clone(), job.part.clone());
+            self.publish(&job.run, seen);
+        };
         let check = self
             .lease
-            .work_check_until(|| self.refuses_start(job, abort, table));
+            .work_check_telling(|| self.refuses_start(job, abort, table), tell);
         let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             check(phase, deadline, &mut || {
                 if self.refuses_start(job, abort, table) {
@@ -134,7 +152,7 @@ impl Driver<'_, '_> {
                 if let Some(tick) = birth {
                     read(pid, tick);
                     if let Some((demand, serve)) = &watch.demand {
-                        let mut pending = fastgate_base::sync::lock(demand);
+                        let mut pending = lock(demand);
                         if let Some(reply) =
                             pending.as_ref().and_then(|d| d.listener.accept(pid, tick))
                             && let Some(d) = pending.take()
@@ -178,6 +196,7 @@ impl Driver<'_, '_> {
             exit: run.exit,
             report,
             verified_exec,
+            waited: lock(&waited).take(),
         })
     }
 
@@ -213,7 +232,7 @@ impl Driver<'_, '_> {
     /// too, because memory it may hold for live processes is not known.
     fn refuses_start(&self, job: &TargetJob, abort: &AtomicBool, table: Option<&Turns>) -> bool {
         let stopped = || {
-            let stop = fastgate_base::sync::lock(&self.stop);
+            let stop = lock(&self.stop);
             self.interrupt.requested()
                 || abort.load(Ordering::Acquire)
                 || stop.as_ref().is_some_and(|trigger| trigger != &job.run)

@@ -158,10 +158,7 @@ pub(super) fn of_failure(
     width: u16,
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
-    let (sign, role) = match first.status.as_str() {
-        fastgate_status::outcome::NOT_RUN => ("!", Role::Warn),
-        _ => ("✗", Role::Bad),
-    };
+    let (sign, _, role) = outcome(&first.status);
     let mut head = Line::from(Span::styled(
         format!("{sign} {broke}"),
         t.style(role).patch(strong()),

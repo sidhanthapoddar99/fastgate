@@ -179,10 +179,7 @@ fn each_profile_starts_a_producer_in_the_order_its_platform_places_one() {
     assert_eq!(ending, Ending::Exited(0));
     let placement = fixture.home.placement();
     confirm_started(placement, &fixture.marker(), false).expect("the producer is shown placed");
-    assert_eq!(
-        *PHASES.lock().expect("phases"),
-        [WorkPhase::Preflight, WorkPhase::Handoff]
-    );
+    assert_eq!(*PHASES.lock().expect("phases"), [WorkPhase::Handoff]);
     let id = fixture.unit();
     let expected = match placement {
         // Creation places the producer at once, so nothing may exist before the handoff.

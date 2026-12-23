@@ -8,6 +8,7 @@ pub use apart::Apart;
 mod ask;
 pub mod busy;
 mod charges;
+pub mod clock;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub(crate) use file_launch::finish_case_group;
@@ -27,7 +28,7 @@ pub(crate) mod scope {
     pub(crate) use fastgate_exec::producer::Slice;
 }
 use fastgate_exec::isolation::{HoldEvidence, Unit};
-use fastgate_exec::process::{Retire, left::Left, owned};
+use fastgate_exec::process::{Retire, left::Left, owned, room};
 use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
 use fastgate_exec::producer::{Home, Producer, Sharing};
 
@@ -87,6 +88,8 @@ pub struct Launcher {
     /// The longest wait for what a command or a case left running.
     left: Mutex<Option<Left>>,
     work_check: Option<crate::machine::WorkCheck>,
+    /// How long all the starts of the target together may wait until the machine has room for them.
+    room_limit: Duration,
     lease_slice: Option<PathBuf>,
     hold_unit: Option<HoldEvidence>,
     /// A log write failed, so the log the output points at is not whole.
@@ -248,6 +251,7 @@ impl Launcher {
             faults: Mutex::new(Vec::new()),
             left: Mutex::new(None),
             work_check: None,
+            room_limit: Duration::MAX,
             lease_slice: None,
             hold_unit: None,
             log_failed: AtomicBool::new(false),
@@ -321,8 +325,22 @@ impl Launcher {
         self
     }
 
-    pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
-        self.work_check = check;
+    /// Every start waits until the machine has room for it by the check of the run's `share`, and all
+    /// of them together for `limit` at most, the target's own timeout. No time of the target need
+    /// show such a wait, so its log says it.
+    pub(crate) fn with_share(mut self, share: &dyn crate::machine::Share, limit: Duration) -> Self {
+        // The log is published once no launcher holds it any more, so this does not hold it.
+        let (work, log) = (Arc::clone(&self.work), Arc::downgrade(&self.log));
+        self.work_check = share.work_check(Box::new(move |told| {
+            work.waits.hear(told);
+            if let room::Told::Over(room) = told
+                && let Some(log) = log.upgrade()
+            {
+                // The next line that cannot be written is a fault of the target.
+                let _ = writeln!(lock(&log), "{}", room::said(room));
+            }
+        }));
+        self.room_limit = limit;
         self
     }
 
@@ -395,7 +413,7 @@ impl Launcher {
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
-        cap: Option<Duration>,
+        cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         self.run_observed(argv, extra_env, cap, on_line, &mut |_| {})
@@ -405,7 +423,7 @@ impl Launcher {
     pub fn run_tool(
         &self,
         argv: &[String],
-        cap: Option<Duration>,
+        cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         self.run_lines(argv, Binding::Tool, cap, on_line, &mut |_| {})
@@ -415,7 +433,7 @@ impl Launcher {
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
-        cap: Option<Duration>,
+        cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
@@ -451,7 +469,7 @@ impl Launcher {
         &self,
         argv: &[String],
         env: Binding<'_>,
-        cap: Option<Duration>,
+        cap: Duration,
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
@@ -480,7 +498,7 @@ impl Launcher {
         stop: Option<Stop<'_>>,
     ) -> fastgate_diag::Result<Captured> {
         let output = RunOutput::bounded(bytes, None, err, stop);
-        self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
+        self.run_producer(argv, Binding::Test(extra_env, None), cap, output)
     }
 
     /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
@@ -495,36 +513,34 @@ impl Launcher {
         err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
         let output = RunOutput::bounded(bytes, Some(out), err, None);
-        self.run_producer(argv, Binding::Build(extra_env), Some(cap), output)
+        self.run_producer(argv, Binding::Build(extra_env), cap, output)
     }
 
     fn run_producer(
         &self,
         argv: &[String],
         binding: Binding<'_>,
-        cap: Option<Duration>,
+        cap: Duration,
         output: RunOutput<'_>,
     ) -> fastgate_diag::Result<Captured> {
         let Some(program) = argv.first() else {
             return Err(Diagnostic::error(&code::CANNOT_START, texts::NO_EXECUTABLE).boxed());
         };
         let exec = self.wrap.first().unwrap_or(program);
+        self.wait_for_room()?;
+        let _runs = clock::running();
         let started = Instant::now();
-        let cap = match self.resource_deadline {
-            Some(until) => {
-                let left = until.saturating_duration_since(started);
-                Some(cap.map_or(left, |cap| cap.min(left)))
-            }
-            None => cap,
-        };
+        let cap = self.resource_deadline.map_or(cap, |until| {
+            cap.min(until.saturating_duration_since(started))
+        });
         let limits = drain::Limits {
-            cap,
+            cap: Some(cap),
             grace: self.grace,
         };
         limits
             .check()
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
-        let deadline = cap.and_then(|cap| started.checked_add(cap));
+        let deadline = started.checked_add(cap);
         self.note(&format!("$ {program}"));
         // Marked before the start: a start can fail after its process began, so the freeze checks
         // the home rather than trusting that nothing ran.
@@ -615,6 +631,17 @@ impl Launcher {
             stdout,
             stderr,
         })
+    }
+
+    /// Waits until the machine has room for the next start.
+    fn wait_for_room(&self) -> fastgate_diag::Result<()> {
+        let _waits = clock::waiting();
+        let left = self.room_limit.saturating_sub(self.work.waits.total());
+        let until = Instant::now().checked_add(left);
+        // The target's services end at their own deadline, whatever its command waits for.
+        let until = until.into_iter().chain(self.resource_deadline).min();
+        let check = self.work_check.as_deref().map(|check| check as _);
+        (self.work.waits).during(|| room::wait_for_room(check, until))
     }
 
     fn start_producer(

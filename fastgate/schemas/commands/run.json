@@ -139,7 +139,8 @@
               },
               "log": {
                 "type": "string"
-              }
+              },
+              "start_wait": { "$ref": "envelope.json#/$defs/start-wait" }
             }
           }
         },
@@ -781,14 +782,15 @@
           },
           "description": "The longest wait for a process that the target or one of its cases left running. Absent when each ended by itself within a second."
         },
+        "start_wait": { "$ref": "envelope.json#/$defs/start-wait" },
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,
           "description": "From the run's grant to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and when the run has no grant time of its own."
         },
         "in_run_queue_reason": {
-          "enum": ["setup", "threads", "serial"],
-          "description": "The first group starts after setup. Later groups waited for threads or serial execution. The reason describes dispatch, not every millisecond of the interval."
+          "enum": ["setup", "threads", "memory", "copies", "serial"],
+          "description": "The first group starts after setup. Later groups waited for threads, for the run's memory, for a free copy of a kept service, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
         },
         "idle_ms": {
           "type": ["integer", "null"],

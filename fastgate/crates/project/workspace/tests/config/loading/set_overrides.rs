@@ -160,6 +160,11 @@ fn set_refuses_disallowed_legacy_machine_nonexistent_target_and_malformed_values
         ("rust.build-once=false", "rust.test.build-once"),
         ("rust.test-profile.debug=0", "rust.test.profile.debug"),
         ("general.id=other", "cannot be set with `--set`"),
+        ("project.id=other", "cannot be set with `--set`"),
+        (
+            "retention.clean-old-builds=false",
+            "cannot be set with `--set`",
+        ),
         ("target.api.runner=go", "budget`, `threads` or `timeout`"),
         ("target.missing.budget=5s", "no target is called `missing`"),
         ("no_equals_here", "expected `<key>=<value>`"),

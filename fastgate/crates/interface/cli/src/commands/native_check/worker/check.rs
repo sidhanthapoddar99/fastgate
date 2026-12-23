@@ -8,7 +8,7 @@ use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::O
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
-use fastgate_exec::process::capture::Session;
+use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
 use fastgate_lang_rust::clippy;
 use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::run::BuildReads;
@@ -172,7 +172,6 @@ pub(in crate::commands::native_check) fn check(
             pick.kind.name()
         ))
     })?;
-    let work_check = lease.capture_check(serial);
     let build_reads = BuildReads::default();
     let build_folders = clippy::of_tests(
         &loaded.root,
@@ -188,7 +187,6 @@ pub(in crate::commands::native_check) fn check(
             home: Some(home),
             project: Some(project),
             session: Some(&session),
-            before_child: Some(&work_check),
             build_reads: Some(&build_reads),
             build_folders: Some(&build_folders),
             ..Control::default()
@@ -243,8 +241,19 @@ pub(in crate::commands::native_check) fn check(
                 .and_then(|check| check.threads)
                 .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
             job_ctx.threads = capped;
-            let ended = run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0);
-            if let Some(unit) = &ended {
+            let waits = Waits::default();
+            let starts = lease.capture_check(serial, |told| waits.hear(told));
+            let check =
+                |phase, until, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| match phase {
+                    WorkPhase::Preflight => waits.during(|| starts(phase, until, allow)),
+                    WorkPhase::Handoff => starts(phase, until, allow),
+                };
+            job_ctx.control.before_child = Some(&check);
+            let mut ended = run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0);
+            if let Some(unit) = &mut ended {
+                unit.start_wait = waits.whole();
+                let waited = unit.start_wait.as_ref().map_or(0, |room| room.waited_ms);
+                unit.millis = unit.millis.saturating_sub(waited);
                 open.ended(unit, &twins);
             }
             ended

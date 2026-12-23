@@ -9,6 +9,7 @@ fn target(name: &str, state: State) -> Target {
         ended_ms: None,
         usual_ms: None,
         tests: Some(3),
+        waits: None,
     }
 }
 

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// What one piece of work holds of the run: test slots, memory, and the compiler jobs of a build.
+/// `again` counts the cases that failed the last time.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -11,6 +12,18 @@ pub(crate) struct Room {
     pub(crate) slots: u32,
     pub(crate) bytes: u64,
     pub(crate) jobs: u32,
+    pub(crate) again: u32,
+}
+
+/// The cores that worked in the time since the last look, in hundredths of a core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy {
+    /// Those that the programs of the run itself kept busy.
+    pub run: u32,
+    /// Those of the whole machine: other programs, and the servers that the cases wait for.
+    pub machine: u32,
+    /// The threads that all the runs of the machine share.
+    pub usual: u32,
 }
 
 /// Work that takes long, so it waits in line for all it needs and then keeps it until it ends.
@@ -32,10 +45,13 @@ pub(crate) enum Long {
         /// one builds first if it asks too.
         yields: bool,
     },
-    /// A suite of another runner, or the run's shared steps: all of `slots`, and the memory of
-    /// `processes` that take at most `each` bytes, or all the run has when that is less.
+    /// A suite of another runner, or the run's shared steps: `slots`, and the memory of `processes`
+    /// that take at most `each` bytes, or all the run has when that is less. A suite that can start
+    /// smaller takes what is free, no less than `least` slots, and has a process less for each slot
+    /// that it does not get.
     Suite {
         slots: u32,
+        least: u32,
         processes: u32,
         each: u64,
     },
@@ -91,13 +107,20 @@ pub(crate) enum Ask<'a> {
         each: u64,
         job: Option<u64>,
     },
-    /// A launch that was given `bytes` is gone with every process of it.
-    CaseEnded { bytes: u64 },
+    /// A launch that was given `room` is gone with every process of it.
+    CaseEnded { room: Room },
     /// The member has no launch to start now, so it holds back no other.
     NoCase { place: u32 },
     /// How many threads are in use, as the answer's slots. With `slots`, the run has that many from
     /// now on. More can be in use until enough of the work that holds them ended.
     Width { slots: Option<u32> },
+    /// So many cores were busy. When a core of the run is idle although its cases hold every slot,
+    /// one more case may start until the time `until`. `None` when nothing could be measured. The
+    /// answer's bytes are the loan that the run's work could use.
+    Look { busy: Option<Busy>, until: u64 },
+    /// The run may borrow so many bytes beside its own memory. The answer's bytes are those of a loan
+    /// that its work uses, which can be more until enough of it ended.
+    Lent { bytes: u64 },
     /// The coordinator has shown that every process of the member is gone.
     Gone,
     /// The coordinator could not show that, so the member's room never comes back.
@@ -109,5 +132,14 @@ pub(crate) enum Answer {
     /// The asker holds this now. Empty for what only gives back.
     Granted(Room),
     /// Not now.
-    Wait,
+    Wait(Lack),
+}
+
+/// What work that waits needs first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    /// Threads, or its turn.
+    Threads,
+    /// Memory alone: the threads for it are free.
+    Memory,
 }

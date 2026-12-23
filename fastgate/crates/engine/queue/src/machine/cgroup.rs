@@ -29,11 +29,6 @@ pub fn memory(dir: &Path) -> fastgate_diag::Result<Option<CgroupMemory>> {
         .map_err(|why| unreadable(dir, &why.to_string()))
 }
 
-pub(crate) fn pinned_memory(dir: Pin) -> std::io::Result<Option<CgroupMemory>> {
-    fastgate_base::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
-        .map(|reading| reading.map(limit_and_use))
-}
-
 fn limit_and_use(reading: fastgate_exec::isolation::types::MemoryReading) -> CgroupMemory {
     CgroupMemory {
         max: reading.max,

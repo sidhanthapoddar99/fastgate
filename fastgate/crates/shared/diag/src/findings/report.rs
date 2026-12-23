@@ -3,6 +3,7 @@
 
 use super::finding::{Finding, Level};
 use crate::findings::result::{Status, UnitResult};
+use crate::room::{ROOM, Room};
 use crate::{Diagnostic, ExitClass};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -84,6 +85,9 @@ pub fn write_text(out: &mut impl Write, results: &[UnitResult], verb: &str) -> s
         writeln!(out, "{}", unit_line(r))?;
         if let Some(folder) = &r.waited_for_build_in {
             writeln!(out, "  waited for another Cargo build in {folder}")?;
+        }
+        if let Some(Room { waited_ms, why }) = &r.start_wait {
+            writeln!(out, "  fastgate waited {waited_ms} ms for {ROOM}: {why}")?;
         }
         if let Some(guard) = &r.stale_build_guard {
             let suffix = if guard.retried { " (retried)" } else { "" };

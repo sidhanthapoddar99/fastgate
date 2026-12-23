@@ -9,12 +9,18 @@ Added
 - **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.
+- A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
 
 Changed
 
 - **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
 - **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
 - The live view's page Slop guard is called AI slop guard.
+- A disk that falls below its floor no longer stops a run that has started. The run warns once (`FG8036`) and goes on, down to a last 1 % or 512 MiB, where it starts nothing more (`FG8037`). New runs still wait.
+- While cores are idle, a run starts more Rust cases than it has threads, as far as its memory goes (Linux with systemd). `threads` sets the most.
+- A pytest suite with a range of copies starts on the threads that are free, at least half of what it could use.
+- `in_run_queue_reason` can also be `memory` or `copies`.
+- A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.
 
 Fixed
 
@@ -23,6 +29,10 @@ Fixed
 - **A warning of uv no longer stops a lint or typecheck unit** with `launcher = ["uv", "run"]`. uv writes one for a project without `requires-python`, for example, and the unit ended with exit 3 and `FG9003`.
 - **The live view no longer crashes on the page Global** when the settings could not be read, or came later than the choices of `fastgate setup`.
 - **An export keeps which failures share a cause,** and the names of its columns.
+- `fastgate config explain` and an unknown-key error now name the key that took an older key's place, and `fastgate setup` reads and replaces every older key.
+- A target that did not run shows `!` in the summary of a run, as in the live view.
+- A question that a program asks without a line break now shows at once under `fastgate queue exec` when its two outputs share one pipe.
+- A run that gives threads back starts no extra test case from an older reading, and an extra case then counts its full memory.
 
 ## 0.7.0
 

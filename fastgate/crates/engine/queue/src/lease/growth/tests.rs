@@ -1,6 +1,8 @@
 #[cfg(all(test, target_os = "linux"))]
 mod late;
 #[cfg(all(test, target_os = "linux"))]
+mod loan;
+#[cfg(all(test, target_os = "linux"))]
 mod nested;
 mod raise;
 mod waiters;

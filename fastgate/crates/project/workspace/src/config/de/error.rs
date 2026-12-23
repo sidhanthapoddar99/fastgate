@@ -1,5 +1,6 @@
 //! [`DeError`]: one fault in one value, with its place, its key and the diagnostic it becomes.
 
+use crate::config::load::migrate::canonical_key;
 use crate::config::tree::join_key;
 use crate::config::tree::source::Source;
 use fastgate_diag::{Diagnostic, codes};
@@ -79,6 +80,9 @@ impl DeError {
             diag = diag.next(next);
         }
         if let Kind::UnknownKey { allowed } = &self.kind {
+            if let Some(new) = canonical_key(&self.key) {
+                diag = diag.note(format!("`{}` is now `{new}`", self.key));
+            }
             let field = self.key.rsplit('.').next().unwrap_or(&self.key);
             if let Some(near) = closest(field, allowed) {
                 diag = diag.note(format!("did you mean `{near}`?"));
