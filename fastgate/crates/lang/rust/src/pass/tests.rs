@@ -538,14 +538,48 @@ fn programs_around_the_compiler_and_the_tests_are_keyed() {
     ] {
         assert!(found.files.contains(&root.join(name)), "{name}: {found:?}");
     }
-    let programs = |found: &PassInputs| {
-        let fact = found.facts.iter().find(|fact| fact.name() == "programs");
-        fact.unwrap().value().to_owned()
-    };
-    assert!(programs(&found).contains("not-installed is absent"));
+    assert!(says(&found, "not-installed is absent", &root), "{found:?}");
     workspace.program("bin/not-installed");
     let (later, _) = workspace.inputs(&["a"], &[], &env).unwrap();
-    assert_ne!(programs(&found), programs(&later));
+    assert!(!says(&later, "not-installed is absent", &root), "{later:?}");
+}
+
+/// Whether the facts hold what the settings say of one program. A fact keeps only the digest.
+fn says(found: &PassInputs, said: &str, root: &Path) -> bool {
+    let fact = Fact::set_by_a_person("program", said, root);
+    found.facts.contains(&fact)
+}
+
+/// A runner's words can hold a credential, as in `env TOKEN=… run`.
+#[test]
+fn no_word_of_a_runner_stands_in_the_facts() {
+    let workspace = Workspace::new();
+    let runner = "sh TOKEN=s3cr3t-sentinel";
+    let config = format!("[target.'cfg(unix)']\nrunner = '{runner}'\n");
+    workspace.write(".cargo/config.toml", &config);
+    let env = [
+        ("PATH", "/bin"),
+        ("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER", runner),
+    ];
+    let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    let absent = "TOKEN=s3cr3t-sentinel is absent";
+    assert!(says(&found, absent, &workspace.root()), "{found:?}");
+    assert!(!format!("{found:?}").contains("s3cr3t"), "{found:?}");
+}
+
+/// The passes that a home holds stay good for a target whose settings name no program.
+#[test]
+fn a_target_without_a_runner_or_a_wrapper_keeps_its_facts_as_they_were() {
+    let (found, _) = Workspace::new().inputs(&["a"], &[], &[]).unwrap();
+    let facts: Vec<_> = found.facts.iter().map(|f| (f.name(), f.value())).collect();
+    let targets = "a a lib\na build-script-build custom-build\n\
+                   shared build-script-build custom-build\nshared shared lib";
+    let as_they_were = [
+        ("cargo", "cargo 1.100.1 (fixture)\n"),
+        ("rustc", "rustc 1.100.1 (fixture)\n"),
+        ("build targets", targets),
+    ];
+    assert_eq!(facts, as_they_were);
 }
 
 /// The system starts the first candidate on the search path that it may execute, so a file before
@@ -572,27 +606,23 @@ fn a_program_on_the_search_path_is_the_first_one_the_system_can_start() {
     let path = std::env::join_paths([root.join("first"), root.join("second")]).unwrap();
     let path = path.to_str().unwrap();
     let env = [("PATH", path), ("RUSTC_WRAPPER", "testwrap")];
-    let programs = |found: &PassInputs| {
-        let fact = found.facts.iter().find(|fact| fact.name() == "programs");
-        fact.unwrap().value().to_owned()
-    };
     let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
     for name in ["testrun", "testwrap"] {
         let runs = root.join("second").join(name);
         assert!(found.files.contains(&runs), "{name}: {found:?}");
         assert!(!found.files.contains(&root.join("first").join(name)));
         let named = format!("{name} is {}", runs.display());
-        assert!(programs(&found).contains(&named), "{}", programs(&found));
+        assert!(says(&found, &named, &root), "{named}: {found:?}");
     }
     // With no candidate the system can start, the setting names no program, and one that appears
     // later changes what the settings say.
     workspace.mode("second/testrun", 0o644);
     let (none, _) = workspace.inputs(&["a"], &[], &env).unwrap();
-    assert!(programs(&none).contains("testrun is absent"));
+    assert!(says(&none, "testrun is absent", &root), "{none:?}");
     workspace.mode("first/testrun", 0o755);
     let (later, _) = workspace.inputs(&["a"], &[], &env).unwrap();
     let named = format!("testrun is {}", root.join("first/testrun").display());
-    assert!(programs(&later).contains(&named), "{}", programs(&later));
+    assert!(says(&later, &named, &root), "{named}: {later:?}");
 }
 
 #[test]
@@ -662,12 +692,10 @@ fn a_program_in_the_cargo_home_is_keyed_beside_the_one_on_the_search_path() {
         ("RUSTC_WRAPPER", "testwrap"),
     ];
     let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
-    let fact = found.facts.iter().find(|fact| fact.name() == "programs");
-    let programs = fact.unwrap().value();
     for copy in [tools.join("testwrap"), home.join("bin/testwrap")] {
         assert!(found.files.contains(&copy), "{copy:?}: {found:?}");
         let named = format!("testwrap is {}", copy.display());
-        assert!(programs.contains(&named), "{programs}");
+        assert!(says(&found, &named, &root), "{named}: {found:?}");
     }
 }
 

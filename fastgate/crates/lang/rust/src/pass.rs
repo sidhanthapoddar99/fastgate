@@ -104,10 +104,8 @@ pub fn inputs(
         local::build_targets(&members, &found.folders),
     ));
     facts.extend(group.map(|targets| Fact::plain("group targets", targets)));
-    if !found.programs.is_empty() {
-        let programs: Vec<_> = found.programs.into_iter().collect();
-        facts.push(Fact::plain("programs", programs.join("\n")));
-    }
+    let programs = found.programs.iter();
+    facts.extend(programs.map(|said| Fact::set_by_a_person("program", said, root)));
     // A parallel worker may see the build folder before Cargo creates
     // its cache markers. Use the output paths Cargo already reported.
     let target = test
