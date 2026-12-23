@@ -95,6 +95,9 @@ fn lifecycle_live() {
     setup::a_target_waiting_for_room_lets_the_build_turn_go(root);
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     broker::a_close_past_the_deadline_waits_for_a_busy_place(root);
+    broker::cases_that_hold_their_room_copy_at_once(root);
+    broker::a_copy_that_uses_all_its_room_is_dropped_on_a_brokers_place(root);
+    broker::a_full_server_refuses_no_case_beside_many_copies(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

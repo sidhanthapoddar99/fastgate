@@ -67,13 +67,14 @@ enum SignIn {
 /// An open, signed-in connection.
 pub struct Conn {
     stream: Box<dyn Stream>,
-    _admission: Option<crate::lock::Held>,
+    /// The broker's place it is opened on, until a case's room pays for it.
+    place: Option<crate::lock::Held>,
 }
 
 impl Conn {
     /// Signs in to `target`. The broker's own sign-ins take one of its places first.
     pub fn connect(target: &Target) -> Result<Self, PgError> {
-        let mut admission = None;
+        let mut place = None;
         if target.user == crate::server::USER {
             use crate::server::admin::Traffic;
             let traffic = if target.database == crate::ident::MANAGEMENT_DB {
@@ -81,10 +82,10 @@ impl Conn {
             } else {
                 Traffic::Schema
             };
-            let place = crate::server::admin::take(target.port, traffic, target.until);
-            admission = Some(place.map_err(PgError::of_wait)?);
+            let taken = crate::server::admin::take(target.port, traffic, target.until);
+            place = Some(taken.map_err(PgError::of_wait)?);
         }
-        Self::open(target, admission)
+        Self::open(target, place)
     }
 
     /// Signs in to `target` as a project's own tool does, such as a migration in a template build
@@ -94,7 +95,19 @@ impl Conn {
         Self::open(target, None)
     }
 
-    fn open(target: &Target, admission: Option<crate::lock::Held>) -> Result<Self, PgError> {
+    /// Signs in to `target` as the broker on a connection of a case's own room, which takes none
+    /// of the broker's places. Only for a case whose room is reserved and not in use yet.
+    pub(crate) fn connect_in_room(target: &Target) -> Result<Self, PgError> {
+        Self::open(target, None)
+    }
+
+    /// Lets the broker's place go, because the room of a case pays for this connection from now
+    /// on: the room is reserved, and the case does not use all of it.
+    pub(crate) fn move_into_room(&mut self) {
+        self.place = None;
+    }
+
+    fn open(target: &Target, place: Option<crate::lock::Held>) -> Result<Self, PgError> {
         let (host, port) = (target.host.as_str(), target.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
@@ -106,7 +119,7 @@ impl Conn {
         stream.set_write_timeout(Some(target.timeout))?;
         let mut conn = Self {
             stream: Box::new(stream),
-            _admission: admission,
+            place,
         };
         conn.start(target)?;
         Ok(conn)
@@ -369,7 +382,7 @@ mod tests {
             stream: Box::new(Scripted {
                 input: io::Cursor::new(script),
             }),
-            _admission: None,
+            place: None,
         };
         conn.sign_in(Some("secret"))
     }
@@ -423,7 +436,7 @@ mod tests {
             stream: Box::new(Scripted {
                 input: io::Cursor::new(message(b'E', &body)),
             }),
-            _admission: None,
+            place: None,
         };
         let refused = conn.until_ready(&mut Vec::new());
         assert!(

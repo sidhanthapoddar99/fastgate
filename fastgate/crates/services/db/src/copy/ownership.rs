@@ -13,6 +13,9 @@ pub(crate) struct Ownership {
     pub published: bool,
     pub role_owns_other_databases: bool,
     pub standby: bool,
+    /// The copy is a case's and uses fewer connections than it may, so the room its case still
+    /// holds has one for the broker.
+    pub has_room: bool,
 }
 
 pub(crate) fn marker(copy: &Copy) -> String {
@@ -37,7 +40,8 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
          ), selected_database AS (
            SELECT COALESCE(pg_get_userbyid(datdba) = current_user
                     AND shobj_description(oid, 'pg_database') = {mark}, false) AS marked,
-                  datallowconn
+                  datallowconn,
+                  datallowconn AND pg_stat_get_db_numbackends(oid) < datconnlimit AS has_room
              FROM pg_database WHERE datname = {name}
          )
          SELECT EXISTS(SELECT FROM owned_role),
@@ -46,7 +50,8 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
                 EXISTS(SELECT FROM pg_database d JOIN owned_role r ON d.datdba = r.oid
                        WHERE d.datname <> {name}),
                 EXISTS(SELECT FROM owned_role WHERE NOT rolcanlogin)
-                AND EXISTS(SELECT FROM selected_database WHERE marked AND NOT datallowconn)",
+                AND EXISTS(SELECT FROM selected_database WHERE marked AND NOT datallowconn),
+                EXISTS(SELECT FROM selected_database WHERE marked AND has_room)",
         name = literal(&copy.name),
         mark = literal(&marker(copy)),
     ))?;
@@ -60,6 +65,7 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
         published: flag(2),
         role_owns_other_databases: flag(3),
         standby: flag(4),
+        has_room: flag(5),
     })
 }
 

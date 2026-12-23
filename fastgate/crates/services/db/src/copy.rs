@@ -97,6 +97,8 @@ pub(crate) struct Options {
     pub createdb: bool,
     pub standby: bool,
     pub defer_rename: bool,
+    /// The case of this copy holds its room, which pays for the connections that make the copy.
+    pub in_room: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -139,7 +141,13 @@ pub(crate) fn create_with_options(
     .map_err(|e| failed(name, "give it its own role", &e))?;
     if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
-            let mut conn = Conn::connect(&copy_target(name))?;
+            let inside = copy_target(name);
+            // This is the second connection of the room. A case of one connection has a room of
+            // two, and must leave one of them free as every other case does.
+            let mut conn = match options.in_room && options.limit > Some(1) {
+                true => Conn::connect_in_room(&inside),
+                false => Conn::connect(&inside),
+            }?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
             if options.createdb {
                 conn.execute(&format!(
@@ -278,6 +286,9 @@ fn drop_owned(
     timings: &mut DropTimings,
 ) -> Result<(), crate::wire::PgError> {
     let proof = proved(mgmt, copy, disposable)?;
+    if proof.has_room {
+        mgmt.move_into_room();
+    }
     let keep_role = proof.role_owns_other_databases;
     if proof.published {
         if let Some(inside) = inside {

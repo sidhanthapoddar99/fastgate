@@ -104,3 +104,133 @@ pub(super) fn a_close_past_the_deadline_waits_for_a_busy_place(root: &Path) {
         );
     });
 }
+
+/// The test's own connection as a project's tool, which stops every `CREATE DATABASE` and
+/// `DROP DATABASE` on the server where it writes the list of databases, so how many are under way
+/// at once is counted and not timed.
+struct Halted(Conn);
+
+impl Halted {
+    fn new(port: u16, dir: &Path) -> Self {
+        let password = fastgate_db::server::read_password(dir).expect("the server's password");
+        let target = fastgate_db::server::target(port, &password, ident::MANAGEMENT_DB);
+        let mut conn = Conn::connect_as_project(&target).expect("signs in");
+        conn.execute("BEGIN; LOCK TABLE pg_database IN SHARE MODE")
+            .expect("holds the list of databases");
+        Self(conn)
+    }
+
+    /// How many statements that start with `verb` wait for the list of databases now.
+    fn under_way(&mut self, verb: &str) -> usize {
+        // A transaction sees the activity it read first until it asks for a new reading.
+        self.0
+            .execute("SELECT pg_stat_clear_snapshot()")
+            .expect("cleared");
+        let ask =
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE";
+        let rows = (self.0.query(&format!("{ask} '{verb} DATABASE%'"))).expect("counted");
+        rows[0][0].as_deref().unwrap().parse().unwrap()
+    }
+
+    fn go_on(mut self) {
+        self.0.execute("COMMIT").expect("lets the list go");
+    }
+}
+
+/// A session of cases with `connections` each and no hooks, on a lease of its own.
+fn plain_cases(root: &Path, connections: u32) -> (fastgate_queue::Lease, Target) {
+    let (_, mut db) = scenario(root);
+    (db.after_copy, db.before_drop) = (None, None);
+    db.connections_per_case = connections;
+    let lease = common::admit(&db_dir(), root);
+    let target = open(&db, &lease).expect("the session opens");
+    (lease, target)
+}
+
+/// Every case whose room is held makes and drops its copy beside the others, however many they
+/// are: its room pays for its connections to the server, so none of them waits for the broker's few
+/// own places.
+pub(super) fn cases_that_hold_their_room_copy_at_once(root: &Path) {
+    const CASES: usize = 6;
+    let (_lease, target) = plain_cases(root, 2);
+    let (port, dir) = server_of(&target);
+    let target = &target;
+    let mut halted = Halted::new(port, &dir);
+    let names: Vec<String> = std::thread::scope(|scope| {
+        let making: Vec<_> = (0..CASES)
+            .map(|_| scope.spawn(|| target.copy(HELPER).expect("a copy").0))
+            .collect();
+        wait_until(
+            || (halted.under_way("CREATE") == CASES).then_some(()),
+            || format!("fewer than {CASES} cases made their copies at once"),
+        );
+        halted.go_on();
+        making.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut halted = Halted::new(port, &dir);
+    std::thread::scope(|scope| {
+        for name in &names {
+            scope.spawn(move || target.drop(name).expect("dropped"));
+        }
+        wait_until(
+            || (halted.under_way("DROP") == CASES).then_some(()),
+            || format!("fewer than {CASES} cases dropped their copies at once"),
+        );
+        halted.go_on();
+    });
+    assert!(target.close().is_empty());
+}
+
+/// A copy whose connections are all still open has none of its room left for the broker, so its
+/// drop keeps one of the broker's own places: more drops at once than places would otherwise take
+/// connections that other cases were promised.
+pub(super) fn a_copy_that_uses_all_its_room_is_dropped_on_a_brokers_place(root: &Path) {
+    let (_lease, target) = plain_cases(root, 1);
+    let (port, dir) = server_of(&target);
+    let copies: Vec<_> = (0..3)
+        .map(|_| target.copy(HELPER).expect("a copy"))
+        .collect();
+    let _open: Vec<_> = (copies.iter())
+        .map(|(_, bound)| connect(&bound.set["DATABASE_URL"]))
+        .collect();
+    let mut halted = Halted::new(port, &dir);
+    std::thread::scope(|scope| {
+        for (name, _) in &copies {
+            scope.spawn(|| target.drop(name).expect("dropped"));
+        }
+        wait_until(
+            || (halted.under_way("DROP") == 2 && management_waiters(port) > 0).then_some(()),
+            || "the third drop did not wait for a place".into(),
+        );
+        assert_eq!(halted.under_way("DROP"), 2);
+        halted.go_on();
+    });
+    assert!(target.close().is_empty());
+}
+
+/// The server is full of cases that use every connection they were promised, while more of them
+/// come and go than the broker has places: none is ever refused a connection.
+pub(super) fn a_full_server_refuses_no_case_beside_many_copies(root: &Path) {
+    const CONNECTIONS: u32 = 2;
+    let (_, mut db) = scenario(root);
+    (db.after_copy, db.before_drop) = (None, None);
+    db.connections_per_case = CONNECTIONS;
+    // Five for the superuser, one for the registration, and room for five cases of two.
+    db.server.max_connections = 21;
+    let lease = common::admit(&db_dir(), root);
+    let target = open(&db, &lease).expect("the session opens");
+    std::thread::scope(|scope| {
+        for _ in 0..10 {
+            scope.spawn(|| {
+                for _ in 0..8 {
+                    let (name, bound) = target.copy(HELPER).expect("a copy");
+                    let url = &bound.set["DATABASE_URL"];
+                    let held: Vec<_> = (0..CONNECTIONS).map(|_| connect(url)).collect();
+                    drop(held);
+                    target.drop(&name).expect("dropped");
+                }
+            });
+        }
+    });
+    assert!(target.close().is_empty());
+}

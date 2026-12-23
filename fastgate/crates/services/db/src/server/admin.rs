@@ -2,6 +2,13 @@
 //!
 //! Two places serve the management database. One permits a secondary connection for schema
 //! preparation and scanning. One is held for a template builder's own PostgreSQL client.
+//!
+//! The places are for connections that no reservation counts. The server keeps one connection for
+//! each of them back from the cases, so the broker is never refused, and every connection beyond
+//! them could take one that a case was promised. The room a case reserves counts one connection
+//! for the broker, so a connection that works for one case leaves its place once that room is
+//! reserved ([`crate::wire::Conn::move_into_room`]). As many copies are then made and dropped at
+//! once as cases run, and a place is held only while a case asks for its room.
 
 use crate::lock::{self, Held, Mode};
 use std::cell::Cell;

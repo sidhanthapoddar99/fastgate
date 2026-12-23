@@ -51,6 +51,7 @@ fn draw_copy(
             createdb: isolated.is_some(),
             standby: false,
             defer_rename,
+            in_room: true,
         };
         if create_reserved(rf, &lease, &planned, options, timings)? {
             return Ok(lease);
@@ -68,6 +69,9 @@ pub(super) fn create_reserved(
 ) -> fastgate_diag::Result<bool> {
     let shard = lease.shard;
     let mut mgmt = reserve_connections(rf, lease, timings)?;
+    if options.in_room {
+        mgmt.move_into_room();
+    }
     let target = |d: &str| rf.target(shard, d);
     match copy::create_with_options(
         &mut mgmt,
