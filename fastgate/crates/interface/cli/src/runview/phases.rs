@@ -100,6 +100,7 @@ mod tests {
             build: Some(Duration::from_millis(900)),
             test: Some(Duration::from_millis(2_000)),
             lock_wait: Some(Duration::from_millis(400)),
+            jobs: None,
         };
         assert_eq!(
             of(&target)["build_cpu_ms"],

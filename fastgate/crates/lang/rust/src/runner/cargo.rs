@@ -858,10 +858,11 @@ pub(super) fn run_build(
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);
+    let opening = funded.opening(ctx);
     let run = |launcher: &Launcher| {
         let ran = super::lock_wait::watched(ctx, |watch| {
             let left = remaining(ctx, deadline)?;
-            launcher.run_build(args, &env, left, MAX_OUTPUT, stdout, watch)
+            launcher.run_build((&opening, args), &env, left, MAX_OUTPUT, stdout, watch)
         });
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
         if let Some(Placement::Lane(lane)) = ctx.placement {
@@ -875,8 +876,9 @@ pub(super) fn run_build(
     let until = super::clock::real(deadline);
     funded.launching();
     let Apart { ran, retired } = ctx.launcher.apart(until, run);
-    if let Err(why) = funded.settle(&retired) {
-        return Err(incomplete(ctx, why));
+    match funded.settle(&retired) {
+        Ok(jobs) => ctx.launcher.compiled(jobs),
+        Err(why) => return Err(incomplete(ctx, why)),
     }
     let ran = ran?;
     if retired? != Retire::Clean {

@@ -1,7 +1,8 @@
 //! The one build turn and the one amount of memory of a run, as a table of the run.
 //!
-//! Cargo reads its job count once, when it starts, so a build is given the run's whole width and
-//! the run's builds go one at a time. The kernel shares the cores: a build has a lower priority
+//! A build is given the run's whole width, and the run's builds go one at a time. When the run gets
+//! wider while a build runs, so does the build, through its jobserver ([`tokens`]): Cargo reads its
+//! job count only once, when it starts. The kernel shares the cores: a build has a lower priority
 //! than the test cases beside it. What cannot be shared is memory, so everything that runs beside
 //! a build is charged in the same table: a build for each of its compiler jobs, a case for itself,
 //! and a suite of another runner what its language charges for its processes.
@@ -14,6 +15,7 @@
 mod rule;
 mod store;
 mod table;
+mod tokens;
 
 pub use store::Place;
 use store::{Locked, MOST_BYTES, Store};
@@ -23,12 +25,13 @@ use fastgate_base::sync::lock;
 use fastgate_base::time::{boot_ms, millis};
 use fastgate_run::machine::Allowance;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use table::{Answer, Ask, Long, Room, Table};
 pub use table::{Busy, Lack};
 pub(crate) use table::{Next, Takes};
+use tokens::{Pipe, Tokens};
 
 /// The first refusal's reason, written once and never replaced, so it is read without the lock.
 const REFUSED: &str = "refused";
@@ -78,6 +81,8 @@ pub(crate) struct Grant {
     pub(crate) turns: Turns,
     member: String,
     held: Held,
+    /// The tokens of a build whose jobs can change.
+    tokens: Option<Pipe>,
     holds: rule::Holding,
 }
 
@@ -98,16 +103,27 @@ impl Grant {
         }
     }
 
+    /// The named pipe with a token for each job of a build beyond its first, when its jobs can change.
+    pub(crate) fn tokens(&self) -> Option<&Path> {
+        self.tokens.as_ref().map(|pipe| pipe.path.as_path())
+    }
+
     /// Gives it back: every process of it is gone, or none started. A return that cannot be
     /// written stops the run, because the memory then stays charged with no one left to free it.
-    pub(crate) fn end(mut self) -> Result<(), String> {
+    pub(crate) fn end(self) -> Result<(), String> {
+        self.end_build().map(drop)
+    }
+
+    /// [`Self::end`], with the most compiler jobs that a build had.
+    pub(crate) fn end_build(mut self) -> Result<u32, String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
             Held::Build(_) => Ask::LongEnded,
             Held::Launch(room) => Ask::CaseEnded { room },
-            Held::Settled => return Ok(()),
+            Held::Settled => return Ok(0),
         };
         let why = match self.turns.ask(&self.member, ask) {
-            Ok(_) => return Ok(()),
+            Ok(Answer::Granted(room)) => return Ok(room.jobs),
+            Ok(Answer::Wait(_)) => return Ok(0),
             Err(why) => format!("its memory could not be given back: {why}"),
         };
         Err(self.turns.fault(&self.member, &why))
@@ -183,17 +199,22 @@ impl Line<'_> {
             each: JOB_BYTES,
             beside: self.beside,
             yields: self.since.elapsed() < GIVES_WAY,
+            grows: true,
         };
         let ask = Ask::Long {
             place: self.place,
             work,
             passes: false,
         };
-        let Answer::Granted(room) = self.turns.ask(self.member, ask)? else {
+        let Changed { answer, pipe, .. } =
+            self.turns.change(|table| table.next(self.member, ask))?;
+        let Answer::Granted(room) = answer else {
             return Ok(None);
         };
         self.granted = true;
-        Ok(Some(self.turns.grant(self.member, Held::Build(room))))
+        let mut grant = self.turns.grant(self.member, Held::Build(room));
+        grant.tokens = pipe;
+        Ok(Some(grant))
     }
 }
 
@@ -207,6 +228,15 @@ impl Drop for Line<'_> {
             self.turns.fault(self.member, &why);
         }
     }
+}
+
+/// What one change of the table brought.
+struct Changed {
+    answer: Answer,
+    /// The pipe of a build that starts.
+    pipe: Option<Pipe>,
+    /// The jobs that the running build gave back, after the answer was made.
+    taken: u32,
 }
 
 impl Turns {
@@ -228,13 +258,8 @@ impl Turns {
     /// The run got more memory, and its work shares `allowance` from now on. Every wait for memory
     /// looks at the table again, so none has to be told.
     pub fn raise(&self, allowance: Allowance) -> Result<(), String> {
-        let held = self.store.lock()?;
-        let table = read(&held)?;
-        let next = table.raised(allowance);
-        if next != table {
-            write(&held, &next)?;
-        }
-        Ok(())
+        self.change(|table| Ok((table.raised(allowance), Answer::Granted(Room::default()))))
+            .map(drop)
     }
 
     /// Every wait for something that another part of the run may hold asks here first, and again
@@ -349,11 +374,13 @@ impl Turns {
     }
 
     /// The threads that the run's work uses now. With `slots`, the run has that many from now on:
-    /// no test process starts above it and no build starts wider, and what runs goes on, so more
-    /// can be in use for a while.
+    /// no test process starts above it, and the build that runs gets no wider and gives back each job
+    /// that no compiler uses. What runs goes on, so more can be in use for a while.
     pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
-        match self.ask("", Ask::Width { slots })? {
-            Answer::Granted(room) => Ok(room.slots),
+        let Changed { answer, taken, .. } =
+            self.change(|table| table.next("", Ask::Width { slots }))?;
+        match answer {
+            Answer::Granted(room) => Ok(room.slots.saturating_sub(taken)),
             Answer::Wait(_) => {
                 Err("the run's table did not say how many threads are in use".into())
             }
@@ -404,26 +431,63 @@ impl Turns {
             turns: self.clone(),
             member: member.to_owned(),
             held,
+            tokens: None,
             holds: rule::Holding::here(),
         }
     }
 
     fn ask(&self, member: &str, ask: Ask<'_>) -> Result<Answer, String> {
+        let changed = self.change(|table| table.next(member, ask))?;
+        Ok(changed.answer)
+    }
+
+    /// Changes the table by one `step`, and the tokens of the running build with it.
+    fn change(
+        &self,
+        step: impl FnOnce(&Table) -> Result<(Table, Answer), String>,
+    ) -> Result<Changed, String> {
         // Every look takes the lock: a file read without it may be the one a writer has just
         // replaced, which then has no name left and cannot be shown to be the run's own.
         let held = self.store.lock()?;
         let mut table = read(&held)?;
         table.expire(boot_ms());
-        let (next, answer) = table.next(member, ask)?;
+        let (mut next, answer) = step(&table)?;
         if table.refused().is_none()
             && let Some(why) = next.refused()
         {
             self.store.folder.write_once(REFUSED, why.as_bytes())?;
         }
+        let tokens = Tokens::of(self.store.folder.path());
+        let (mut pipe, mut taken) = (None, 0);
+        match (table.jobs(), next.jobs()) {
+            // Without a pipe the build keeps the jobs it starts with.
+            (None, Some(jobs)) => match tokens.make(jobs.saturating_sub(1)) {
+                Ok(made) => pipe = Some(made),
+                Err(_) => next.fixed(),
+            },
+            (Some(_), None) => tokens.remove(),
+            (Some(jobs), Some(_)) if next.over() > 0 => {
+                // What cannot be taken stays charged.
+                taken = tokens.take(next.over()).unwrap_or(0);
+                next.resize(jobs.saturating_sub(taken));
+            }
+            _ => {}
+        }
         if next != table {
             write(&held, &next)?;
         }
-        Ok(answer)
+        // Only what the table charges by now may start.
+        if let (Some(before), Some(now)) = (table.jobs(), next.jobs())
+            && now > before
+        {
+            // Without them the build is narrower than it is charged for, which is safe.
+            let _ = tokens.add(now - before);
+        }
+        Ok(Changed {
+            answer,
+            pipe,
+            taken,
+        })
     }
 }
 

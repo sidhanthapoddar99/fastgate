@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod grow;
 mod idle;
 mod order;
 
@@ -35,6 +36,7 @@ fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: false,
+        grows: true,
     };
     long(place, build)
 }
@@ -47,6 +49,7 @@ fn yielding(place: u32, width: u32) -> Ask<'static> {
         each: JOB,
         beside: CASE,
         yields: true,
+        grows: true,
     };
     long(place, build)
 }
@@ -160,8 +163,10 @@ struct World {
     at: Vec<At>,
     workers: BTreeMap<&'static str, Worker>,
     lost: bool,
-    /// The threads of the run's lease before it shrinks.
+    /// The most threads that the run's lease has at any time.
     threads: u32,
+    /// The threads and the memory that the lease still gets, before it shrinks.
+    gets: Option<(u32, u64)>,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
     looks: Looks,
@@ -193,6 +198,7 @@ impl World {
     fn new(table: Table, actors: &[Actor], looks: Looks) -> Self {
         Self {
             threads: table.slots,
+            gets: None,
             table,
             at: vec![At::Asks; actors.len()],
             workers: actors.iter().map(|(m, _)| (*m, Worker::Lives)).collect(),
@@ -201,6 +207,31 @@ impl World {
             looks,
             charged: 0,
         }
+    }
+
+    /// The world of a run that gets wider, up to `threads` and `memory`, at any time.
+    fn growing(self, (threads, memory): (u32, u64)) -> Self {
+        Self {
+            threads,
+            gets: Some((threads, memory)),
+            ..self
+        }
+    }
+
+    /// The world in which the running build's compilers use every job that the table gives it.
+    fn uses_its_jobs(mut self, actors: &[Actor]) -> Self {
+        let Some(turn) = &self.table.turn else {
+            return self;
+        };
+        for ((member, ask), at) in actors.iter().zip(&mut self.at) {
+            if let At::Runs(room) = at
+                && is_build(ask)
+                && turn.member == *member
+            {
+                *room = turn.room;
+            }
+        }
+        self
     }
 
     /// The world after the work `n` asked, and whether it got an answer other than "not now".
@@ -300,12 +331,26 @@ impl World {
         if self.looks == Looks::Lend {
             worlds.push(self.lent(if self.charged > 0 { 0 } else { CASE }));
         }
-        if self.wide {
-            let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
-            next.wide = false;
+        if let Some((slots, memory)) = self.gets {
+            let mut next = self.clone();
+            next.gets = None;
+            next.table = next.table.raised(gate(memory));
+            worlds.push(next.told("coordinator", Ask::Width { slots: Some(slots) }));
+        }
+        // A compiler ends, and the token it had goes to the run instead of the next one.
+        if self.table.over() > 0 {
+            let mut next = self.clone();
+            let jobs = next.table.jobs().expect("a build that can change");
+            next.table.resize(jobs - 1);
             worlds.push(next);
         }
-        worlds
+        if self.wide {
+            let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
+            (next.wide, next.gets) = (false, None);
+            worlds.push(next);
+        }
+        let used = worlds.into_iter();
+        used.map(|world| world.uses_its_jobs(actors)).collect()
     }
 
     /// Whether some work still asks although nothing that runs or is settled later can help it.
@@ -375,7 +420,11 @@ impl World {
 
 /// Visits every world that `actors` can reach, and returns them.
 fn walk(table: Table, actors: &[Actor], looks: Looks) -> BTreeSet<World> {
-    let start = World::new(table, actors, looks);
+    walk_from(World::new(table, actors, looks), actors)
+}
+
+/// [`walk`] from the world `start`.
+fn walk_from(start: World, actors: &[Actor]) -> BTreeSet<World> {
     let mut seen = BTreeSet::from([start.clone()]);
     let mut left = vec![start];
     while let Some(world) = left.pop() {
@@ -405,6 +454,8 @@ fn holds(actors: &[Actor]) {
         }
     }
     walk(Table::new(amounts[2], 2), actors, Looks::Idle);
+    let narrow = World::new(Table::new(amounts[1], 1), actors, Looks::Nothing);
+    walk_from(narrow.growing((3, 9216 * MIB)), actors);
 }
 
 fn small(place: u32) -> Ask<'static> {
@@ -553,7 +604,8 @@ fn no_order_of_loans_breaks_a_rule() {
 }
 
 /// A run that became narrower holds the builds of workers it started before to its new width. A
-/// build that runs keeps its jobs, and a wider run lets the next one be wider again.
+/// build that runs keeps its jobs until its compilers end, and a wider run lets the next one be wider
+/// again.
 #[test]
 fn a_build_starts_within_the_width_the_run_has_by_then() {
     let mut table = table(64 * JOB, 16);

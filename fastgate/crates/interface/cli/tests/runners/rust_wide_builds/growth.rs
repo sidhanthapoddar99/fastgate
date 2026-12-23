@@ -6,11 +6,18 @@ use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A run of one Rust target of `cases` cases that starts while `peer` holds eleven of the twelve
-/// threads, with the memory `settings` give it. `peer` ends once the first case is done. Gives the
-/// cases that ran and when `peer` had ended.
+/// A run of one Rust target of `cases` cases beside [`a_peer_that_ends`] once the first case is
+/// done. Gives the cases that ran and when the peer had ended.
 fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span>, f64) {
     let sample = workspace(&rust("big"), &[("big", 0, cases)]);
+    let (_, ended) = a_peer_that_ends(&sample, "case-times", settings);
+    (spans(sample.dir.path(), "case-times"), ended)
+}
+
+/// A run of `big` in `sample` that starts while `peer` holds eleven of the twelve threads, with the
+/// memory `settings` give it. `peer` ends once `begun` tells of the first work that is done. Gives
+/// the run's report and when `peer` had ended.
+fn a_peer_that_ends(sample: &Sample, begun: &str, settings: &[(&str, &str)]) -> (Value, f64) {
     let root = sample.dir.path();
     let args = [
         "queue",
@@ -26,7 +33,7 @@ fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span
         "-c",
         &hold_script(),
     ];
-    let peer = Bg::held(&sample, &args, &[FIXED_QUEUE]);
+    let peer = Bg::held(sample, &args, &[FIXED_QUEUE]);
     let mut run = sample.kept_command();
     let run = run
         .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
@@ -37,7 +44,7 @@ fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span
         .spawn()
         .expect("the run starts");
     let end = Instant::now() + Duration::from_secs(60);
-    while !root.join("case-times").exists() && Instant::now() < end {
+    while !root.join(begun).exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
     drop(peer);
@@ -45,7 +52,72 @@ fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span
     let output = run.wait_with_output().expect("the run ends");
     let (doc, exit) = crate::common::document(&output);
     assert_eq!(exit, 0, "{doc}");
-    (spans(root, "case-times"), ended)
+    (doc, ended)
+}
+
+/// The memory of one compiler job for the thread that a run starts with, and for each it takes later.
+const JOB_MEMORY: [(&str, &str); 2] = [
+    ("FG_TEST_COLD_MEMORY_MIB", "2048"),
+    ("FG_TEST_THREAD_MEMORY_MIB", "2048"),
+];
+
+/// The build scripts of `sample` that ran, with how many ran at once before and after `peer` ended.
+fn a_build_beside_a_peer(sample: &Sample) -> (Value, usize, usize, Vec<Span>) {
+    let (doc, ended) = a_peer_that_ends(sample, "build-times", &JOB_MEMORY);
+    let jobs = spans(sample.dir.path(), "build-times");
+    let before: Vec<_> = jobs.iter().filter(|job| job.to < ended).cloned().collect();
+    (doc, most(&before, 0.0), most(&jobs, ended), jobs)
+}
+
+/// Cargo starts on the one thread that is free. Its build takes the others while it runs, as cases
+/// do, and the report says how wide it was.
+#[test]
+fn a_build_that_runs_takes_the_threads_that_a_peer_gives_back() {
+    if guard_off() {
+        return;
+    }
+    let sample = workspace(&rust("big"), &[("big", 40, 1)]);
+    let (doc, before, after, jobs) = a_build_beside_a_peer(&sample);
+    assert_eq!((jobs.len(), before), (40, 1), "{jobs:?}");
+    assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
+    let told = &target(&doc, "big")["compiler_jobs"];
+    assert_eq!(told["start"], 1, "{doc}");
+    assert!(
+        told["most"].as_u64() >= Some(after as u64),
+        "{after}: {doc}"
+    );
+}
+
+/// A project that asks for fewer compiler jobs than the run has threads by then gets those.
+#[test]
+fn a_build_grows_no_further_than_the_job_count_of_the_project() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n", rust("big"));
+    let sample = workspace(&config, &[("big", 24, 1)]);
+    let (_, before, after, jobs) = a_build_beside_a_peer(&sample);
+    assert_eq!((jobs.len(), before, after), (24, 1, 3), "{jobs:?}");
+}
+
+/// The words of `wrap` start before Cargo and can close every descriptor they do not know. The build
+/// grows all the same, and no compiler warns of a jobserver that it cannot reach.
+#[test]
+fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
+    if guard_off() {
+        return;
+    }
+    let config = format!(
+        "{}wrap = ['bash', '-c', 'for n in {{3..20}}; do exec {{n}}>&-; done; exec \"$@\"', 'bash']\n",
+        rust("big")
+    );
+    let sample = workspace(&config, &[("big", 40, 1)]);
+    let (doc, before, after, jobs) = a_build_beside_a_peer(&sample);
+    assert_eq!((jobs.len(), before), (40, 1), "{jobs:?}");
+    assert!((4..=12).contains(&after), "{after} at once: {jobs:?}");
+    let log = target(&doc, "big")["log"].as_str().expect("a log");
+    let log = std::fs::read_to_string(log).expect("the target's log");
+    assert!(!log.contains("jobserver"), "{log}");
 }
 
 /// A focused run has one target and so no coordinator. It starts on the one thread its peer leaves

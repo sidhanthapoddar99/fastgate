@@ -390,3 +390,56 @@ fn a_silent_target_holds_up_a_build_for_a_moment_only() {
     let build = late.ready(1, 0).unwrap();
     build.expect("it waited").end().unwrap();
 }
+
+/// Cargo's side of the pipe of `build`: takes at most `tokens`, as its compilers do.
+#[cfg(target_os = "linux")]
+fn compilers(build: &Grant) -> Tokens {
+    let folder = build.tokens().and_then(Path::parent).expect("a pipe");
+    Tokens::of(folder)
+}
+
+/// The tokens follow the table: a wider run adds some, and a narrower one takes those that no
+/// compiler has. What a compiler has stays charged until it puts it back.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_tokens_of_a_build_follow_the_threads_of_its_run() {
+    let (_dir, _run, turns) = turns(64 * GIB);
+    turns.width(Some(1)).unwrap();
+    let build = turns.line("a", 0).ready(16, 0).unwrap().expect("free");
+    assert_eq!(build.jobs(), Some(1));
+    let cargo = compilers(&build);
+    assert_eq!(cargo.take(9).unwrap(), 0, "its one job is Cargo's own");
+    assert_eq!(turns.width(Some(8)), Ok(8));
+    assert_eq!(cargo.take(5).unwrap(), 5, "five compilers start");
+    assert_eq!(turns.width(Some(2)), Ok(6), "two tokens were free");
+    assert_eq!(cargo.take(9).unwrap(), 0);
+    cargo.add(3).unwrap();
+    assert_eq!(turns.width(None), Ok(3), "three compilers ended");
+    cargo.add(2).unwrap();
+    assert_eq!(turns.width(None), Ok(2));
+    assert_eq!(cargo.take(9).unwrap(), 1, "one for its second job");
+    assert_eq!(build.end_build(), Ok(8));
+}
+
+/// A killed Cargo takes the tokens of its compilers along. They go with its build, so the next one
+/// gets every job and the memory is whole. Its pipe is gone too, for whoever reads the run's folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_build_takes_no_job_from_the_next_one() {
+    let (_dir, _run, turns) = turns(17 * GIB + GIB / 2);
+    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("free");
+    assert_eq!(build.jobs(), Some(8));
+    let pipe = build.tokens().expect("a pipe").to_owned();
+    // A program that outlives its build still has the pipe open.
+    let held = std::fs::File::options().read(true).write(true).open(&pipe);
+    let held = held.expect("open");
+    assert_eq!(compilers(&build).take(7).unwrap(), 7);
+    build.end().unwrap();
+    assert!(!pipe.exists());
+    let next = turns.line("b", 1).ready(8, 0).unwrap().expect("free again");
+    assert_eq!(next.jobs(), Some(8));
+    assert_eq!(compilers(&next).take(9).unwrap(), 7, "a pipe of its own");
+    drop(held);
+    next.end().unwrap();
+    assert!(!full(&turns));
+}

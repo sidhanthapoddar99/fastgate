@@ -8,9 +8,11 @@
 
 use crate::builds::turn::{Grant, Place, Turns};
 use crate::jobs::Funding;
+use crate::jobserver;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
 use fastgate_run::contract::RunCtx;
+use fastgate_run::process::CompilerJobs;
 use std::time::{Duration, Instant};
 
 /// How often a call that waits looks again.
@@ -63,17 +65,29 @@ impl Funded {
         self.jobs.map(crate::jobs::variable).into_iter().collect()
     }
 
-    /// Gives all of it back once the call's processes are gone, as `retired` says. Otherwise they
-    /// may still run, so it stays held, however the call itself ended, and the error says why.
+    /// The words that start right before the call's own, so that its jobs can change while it runs:
+    /// none when they cannot.
+    pub(in crate::runner) fn opening(&self, ctx: &RunCtx<'_>) -> Vec<String> {
+        let tokens = self.grant.as_ref().and_then(Grant::tokens);
+        tokens.map_or_else(Vec::new, |pipe| jobserver::opening(pipe, &ctx.run.env))
+    }
+
+    /// Gives all of it back once the call's processes are gone, as `retired` says, and gives the jobs
+    /// that the call had. Otherwise they may still run, so it stays held, however the call itself
+    /// ended, and the error says why.
     pub(in crate::runner) fn settle(
         mut self,
         retired: &fastgate_diag::Result<Retire>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<CompilerJobs>, String> {
+        let had = |most| {
+            let jobs = |start| CompilerJobs { start, most };
+            self.jobs.map(jobs)
+        };
         let Some(grant) = self.grant.take() else {
-            return Ok(());
+            return Ok(had(self.jobs.unwrap_or_default()));
         };
         match retired {
-            Ok(Retire::Clean | Retire::Killed) => grant.end(),
+            Ok(Retire::Clean | Retire::Killed) => grant.end_build().map(had),
             Ok(Retire::Unknown) => Err(grant.keep("its call's processes could not be shown gone")),
             Err(why) => Err(grant.keep(&format!("its call could not be retired: {}", why.cause))),
         }

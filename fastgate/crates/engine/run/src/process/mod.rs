@@ -22,7 +22,7 @@ mod texts;
 mod work;
 use charges::Charges;
 pub use on::On;
-pub use work::Phases;
+pub use work::{CompilerJobs, Phases};
 /// A target's cgroup slice, as the platform has one; where none does, no target holds one.
 pub(crate) mod scope {
     pub(crate) use fastgate_exec::producer::Slice;
@@ -154,8 +154,9 @@ pub type Stop<'a> = &'a dyn Fn() -> bool;
 enum Binding<'a> {
     Tool,
     Test(&'a [(String, String)], Option<&'a Copy>),
-    /// A build of the tests, which yields the CPU to the cases beside it.
-    Build(&'a [(String, String)]),
+    /// A build of the tests, which yields the CPU to the cases beside it, and the words that start
+    /// right before its own, after those of the wrap.
+    Build(&'a [(String, String)], &'a [String]),
 }
 
 enum RunOutput<'a> {
@@ -502,10 +503,11 @@ impl Launcher {
     }
 
     /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
-    /// run beside it. `out` sees its stream as it comes too, so a runner can act on its records.
+    /// run beside it. `out` sees its stream as it comes too, so a runner can act on its records. The
+    /// words of `opening` start after the target's wrap and right before `argv`, which they become.
     pub fn run_build(
         &self,
-        argv: &[String],
+        (opening, argv): (&[String], &[String]),
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
@@ -513,7 +515,7 @@ impl Launcher {
         err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
         let output = RunOutput::bounded(bytes, Some(out), err, None);
-        self.run_producer(argv, Binding::Build(extra_env), cap, output)
+        self.run_producer(argv, Binding::Build(extra_env, opening), cap, output)
     }
 
     fn run_producer(
@@ -651,13 +653,16 @@ impl Launcher {
         binding: Binding<'_>,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
-        let low = matches!(binding, Binding::Build(_));
+        let (low, opening) = match binding {
+            Binding::Build(_, opening) => (true, opening),
+            Binding::Tool | Binding::Test(..) => (false, &[][..]),
+        };
         let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
             Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
-            Binding::Build(extra_env) => self.bound_env(extra_env, None),
+            Binding::Build(extra_env, _) => self.bound_env(extra_env, None),
         };
-        let args = self.command_line(argv, env, &removed, low)?;
+        let args = self.command_line((opening, argv), env, &removed, low)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),
             Err(error) => {

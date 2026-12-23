@@ -9,6 +9,10 @@
 //!   it. While something longer holds what it needs, the cases go on in the slots that are left.
 //! - A build leaves a free turn for a moment to a target that the run started before it and that has
 //!   not asked for anything yet, because that one may be about to build. It keeps no room meanwhile.
+//! - A build that runs holds what one that started now would get, as far as that is free
+//!   ([`Table::grow`]). So it gets wider with its run, and what a running case holds is never taken
+//!   from it. A launch that waits for memory goes first. When the run gets narrower, the build gives
+//!   back each job that no compiler uses ([`Table::over`]).
 //! - Among the cases a free slot goes to the target whose next case comes first in the one order of
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
 //!   with the fewest running, so no target waits until another has started all of its own. A target
@@ -35,7 +39,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// Another version's table is a fault, never an empty one.
-pub(super) const VERSION: u32 = 4;
+pub(super) const VERSION: u32 = 5;
 
 /// A whole core, in the unit of [`Busy`].
 const CORE: u32 = 100;
@@ -48,8 +52,8 @@ pub(super) struct Table {
     allowance: Allowance,
     /// The bytes that the run borrows beside those.
     lent: u64,
-    /// The run's threads: how many test processes may run at once, and the most compiler jobs a
-    /// build may start with. When it falls below what is held, nothing that needs a slot starts
+    /// The run's threads: how many test processes may run at once, and the most compiler jobs of a
+    /// build. When it falls below what is held, nothing that needs a slot starts
     /// until enough of it ended.
     slots: u32,
     /// What each member's cases and other launches hold, one slot for each launch.
@@ -57,7 +61,7 @@ pub(super) struct Table {
     /// What each suite of another runner, and the shared steps, hold for as long as they run.
     suites: BTreeMap<String, Room>,
     /// The one build that runs.
-    turn: Option<(String, Room)>,
+    turn: Option<Turn>,
     /// The long work that waits, by its place, with whether it may pass an earlier suite.
     line: BTreeMap<u32, (String, Long, bool)>,
     /// The targets that the run started and that have not asked for anything yet, by their place.
@@ -72,6 +76,28 @@ pub(super) struct Table {
     beyond: u32,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
+}
+
+/// The build that has the turn.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Turn {
+    member: String,
+    room: Room,
+    /// What it asked for, while its jobs can change.
+    grows: Option<Jobs>,
+    /// The most jobs it had.
+    most: u32,
+}
+
+/// The compiler jobs that a build asks for: at most `width`, of `each` bytes, with `beside` bytes
+/// left free for a case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Jobs {
+    width: u32,
+    each: u64,
+    beside: u64,
 }
 
 /// Cases may start beyond the run's slots while fewer than `slots` are held, and until `until`.
@@ -109,6 +135,7 @@ impl Table {
             let more = allowance.memory - next.allowance.memory;
             next.lent = next.lent.saturating_sub(more);
             next.allowance = allowance;
+            next.grow();
         }
         next
     }
@@ -134,16 +161,13 @@ impl Table {
         // Whatever it asks, it is silent no more.
         next.silent.retain(|_, silent| silent != member);
         let nothing = Answer::Granted(Room::default());
-        let answer = match ask {
+        let mut answer = match ask {
             Ask::Starts { place } => {
                 next.silent.insert(place, member.to_owned());
                 nothing
             }
             Ask::Quiet => nothing,
-            Ask::LongEnded => {
-                next.long_ended(member);
-                nothing
-            }
+            Ask::LongEnded => Answer::Granted(next.long_ended(member)),
             Ask::CaseEnded { room } => {
                 next.case_ended(member, room)?;
                 nothing
@@ -160,7 +184,10 @@ impl Table {
                 next.refused.get_or_insert_with(|| why.to_owned());
                 nothing
             }
-            Ask::Width { slots } => next.width(slots),
+            Ask::Width { slots } => {
+                next.width(slots);
+                nothing
+            }
             Ask::Look { busy, until } => {
                 let idle = next.looked(busy, until);
                 next.borrows(idle)
@@ -182,6 +209,10 @@ impl Table {
                 job,
             } => next.case(member, (place, first), (each, job))?,
         };
+        next.grow();
+        if let Ask::Width { .. } = ask {
+            answer = next.in_use();
+        }
         Ok((next, answer))
     }
 
@@ -191,6 +222,7 @@ impl Table {
         (place, work): (u32, Long),
         passes: bool,
     ) -> Result<Answer, String> {
+        let asked = work;
         let work = self.fundable(member, work)?;
         let waits = self
             .line
@@ -206,8 +238,17 @@ impl Table {
         };
         self.line.remove(&place);
         match work {
-            Long::Build { .. } => {
-                self.turn = Some((member.to_owned(), room));
+            Long::Build { each, beside, .. } => {
+                self.turn = Some(Turn {
+                    member: member.to_owned(),
+                    room,
+                    grows: grows(asked).map(|width| Jobs {
+                        width,
+                        each,
+                        beside,
+                    }),
+                    most: room.jobs,
+                });
                 // It waited for them once, so no later build does again.
                 self.silent.retain(|silent, _| *silent > place);
             }
@@ -235,7 +276,7 @@ impl Table {
             )),
             // One target builds one thing at a time, so it kept this one itself, because it could
             // not show that build ended.
-            Long::Build { .. } if self.turn.as_ref().is_some_and(|(who, _)| who == member) => {
+            Long::Build { .. } if self.turn.as_ref().is_some_and(|turn| turn.member == member) => {
                 Err("the processes of an earlier build could not be shown to have ended".into())
             }
             // A build of no width still compiles, with one job, and none starts wider than the run
@@ -246,12 +287,14 @@ impl Table {
                 each,
                 beside,
                 yields,
+                grows,
             } => Ok(Long::Build {
                 width: width.min(self.slots).max(1),
                 slots: slots.min(self.slots),
                 each,
                 beside: self.allowance.charge(beside),
                 yields,
+                grows,
             }),
             Long::Suite { .. } if self.suites.contains_key(member) => {
                 Err("a suite took its room twice".into())
@@ -336,9 +379,7 @@ impl Table {
                 beside,
                 ..
             } => {
-                let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
-                let left = self.allowance.memory.saturating_sub(suites);
-                let jobs = build_jobs(width, left, (each, beside));
+                let jobs = self.compiles(width, (each, beside));
                 Room {
                     bytes: u64::from(jobs) * each,
                     jobs,
@@ -372,6 +413,71 @@ impl Table {
         (some && room.slots <= free.slots && room.bytes <= free.bytes).then_some(room)
     }
 
+    /// The jobs of a compile of at most `width`. It gets what the suites leave, so it never starts
+    /// narrower because of the cases that run, which end soon.
+    fn compiles(&self, width: u32, (each, beside): (u64, u64)) -> u32 {
+        let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
+        let left = self.allowance.memory.saturating_sub(suites);
+        build_jobs(width, left, (each, beside))
+    }
+
+    /// Gives the running build the jobs that one which starts now would get, as far as their memory
+    /// is free. The room that long work in line keeps is not, and neither is what the launches that
+    /// wait could start on.
+    fn grow(&mut self) {
+        let Some((room, jobs)) = self.growing() else {
+            return;
+        };
+        if self.refused.is_some() || self.keeper().is_some() {
+            return;
+        }
+        let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));
+        let free = self.free(true);
+        let waits = self.waiting.values().map(|(.., each)| *each).max();
+        let first = self.waiting.len().min(free.slots as usize) as u64;
+        let first = first.saturating_mul(self.allowance.charge(waits.unwrap_or(0)));
+        let fits = free.bytes.saturating_sub(first) / jobs.each.max(1);
+        let more = wanted.saturating_sub(room.jobs);
+        self.resize(room.jobs + more.min(u32::try_from(fits).unwrap_or(more)));
+    }
+
+    /// What the running build holds and asks for, while its jobs can change.
+    fn growing(&self) -> Option<(Room, Jobs)> {
+        let turn = self.turn.as_ref()?;
+        Some((turn.room, turn.grows?))
+    }
+
+    /// The jobs that the running build has now, while they can change.
+    pub(super) fn jobs(&self) -> Option<u32> {
+        self.growing().map(|(room, _)| room.jobs)
+    }
+
+    /// The jobs that the running build has beyond the run's threads. It keeps each, with its memory,
+    /// until no compiler uses it.
+    pub(super) fn over(&self) -> u32 {
+        self.growing().map_or(0, |(room, jobs)| {
+            room.jobs.saturating_sub(jobs.width.min(self.slots).max(1))
+        })
+    }
+
+    /// Sets the jobs of the running build.
+    pub(super) fn resize(&mut self, jobs: u32) {
+        if let Some(turn) = &mut self.turn
+            && let Some(Jobs { each, .. }) = turn.grows
+        {
+            turn.room.jobs = jobs;
+            turn.room.bytes = each.saturating_mul(jobs.into());
+            turn.most = turn.most.max(jobs);
+        }
+    }
+
+    /// The jobs of the running build never change: nothing could tell its compilers.
+    pub(super) fn fixed(&mut self) {
+        if let Some(turn) = &mut self.turn {
+            turn.grows = None;
+        }
+    }
+
     /// The memory of `processes` that take at most `each` bytes, or all the run has.
     fn suite_bytes(&self, processes: u32, each: u64) -> u64 {
         let all = self.allowance.charge(each).saturating_mul(processes.into());
@@ -381,7 +487,10 @@ impl Table {
     /// All that is held now, or by anything but cases.
     fn held(&self, with_cases: bool) -> Room {
         let cases = self.cases.values().filter(|_| with_cases);
-        let long = self.suites.values().chain(self.turn.iter().map(|(_, r)| r));
+        let long = self
+            .suites
+            .values()
+            .chain(self.turn.iter().map(|turn| &turn.room));
         long.chain(cases).fold(Room::default(), |sum, room| Room {
             slots: sum.slots.saturating_add(room.slots),
             bytes: sum.bytes.saturating_add(room.bytes),
@@ -539,19 +648,19 @@ impl Table {
         Ok(())
     }
 
-    /// Sets the run's threads to `slots`, when given, and answers how many are in use: a slot for
-    /// each test process that has one, and the compiler jobs of the build beyond the slots it holds
-    /// itself.
-    fn width(&mut self, slots: Option<u32>) -> Answer {
+    /// Sets the run's threads to `slots`, when given.
+    fn width(&mut self, slots: Option<u32>) {
         let slots = slots.map_or(self.slots, |slots| slots.max(1));
         // A core that was idle for more threads says nothing for fewer.
         self.more.take_if(|_| slots < self.slots);
         self.slots = slots;
         self.within();
-        let build = self
-            .turn
-            .as_ref()
-            .map_or(Room::default(), |(_, room)| *room);
+    }
+
+    /// How many threads are in use, as the answer's slots: a slot for each test process that has one,
+    /// and the compiler jobs of the build beyond the slots it holds itself.
+    pub(super) fn in_use(&self) -> Answer {
+        let build = self.turn.as_ref().map_or(Room::default(), |turn| turn.room);
         let jobs = build.jobs.saturating_sub(build.slots);
         let slots = self.held(true).slots.saturating_sub(self.beyond);
         Answer::Granted(Room {
@@ -570,10 +679,15 @@ impl Table {
         }
     }
 
-    fn long_ended(&mut self, member: &str) {
-        self.turn.take_if(|(who, _)| who == member);
+    /// Takes back what the long work of `member` holds, and says the most jobs that a build had.
+    fn long_ended(&mut self, member: &str) -> Room {
+        let turn = self.turn.take_if(|turn| turn.member == member);
         self.suites.remove(member);
         self.line.retain(|_, (who, ..)| who != member);
+        Room {
+            jobs: turn.map_or(0, |turn| turn.most),
+            ..Room::default()
+        }
     }
 
     fn gone(&mut self, member: &str) {
@@ -586,8 +700,7 @@ impl Table {
 
 /// The jobs, of `each` bytes, of a build of at most `width` on `left` bytes: what these hold beside
 /// the `beside` bytes of one case, so a case of another target can still start beside it. At least
-/// one job when there is room for it. A compile gets what the suites leave, so it never starts
-/// narrower because of the cases that run: it could not grow after.
+/// one job when there is room for it.
 fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
     if left < each {
         return 0;
@@ -599,6 +712,20 @@ fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
 /// Whether `next` is a case that failed the last time, so this run repeats it.
 fn failed(next: Next) -> bool {
     matches!(next, Next::Case { failed: true, .. })
+}
+
+/// The most jobs that a build asks for, when they can change while it runs. A call that also runs
+/// what it builds holds a slot for each job, and those tests know the width they started with.
+fn grows(work: Long) -> Option<u32> {
+    match work {
+        Long::Build {
+            width,
+            slots: 0,
+            grows: true,
+            ..
+        } => Some(width),
+        _ => None,
+    }
 }
 
 fn is_suite(work: Long) -> bool {
