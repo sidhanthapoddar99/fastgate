@@ -23,6 +23,7 @@ use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_run::width::test_width;
 use fastgate_run::{CaseId, CaseResult};
 use fastgate_workspace::config::{Suite, SuiteTool};
+use std::path::Path;
 use std::time::Instant;
 use stop::{Proof, Stop, Watched, left};
 
@@ -130,7 +131,7 @@ impl Runner for PytestRunner<'_> {
 
     /// A parameter can be made while pytest collects, and a run with a worker database takes no
     /// filter.
-    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
+    fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
         let takes = || filter.takes_always(case, '[');
         self.capabilities().filter.then(takes).flatten()
     }
@@ -185,7 +186,7 @@ impl PytestRunner<'_> {
         let mut records = Records::load(self.records, ctx.target);
         // The scan of the change ends with the run, before the bench's folder goes.
         let (mut jobs, _near) = match (self.schedule, filter) {
-            (Schedule::Around(cases), _) => (vec![plan::around(ctx.root, cases)], None),
+            (Schedule::Around(cases), _) => (vec![plan::of_cases(ctx.root, cases)], None),
             (_, Some(filter)) => (vec![plan::filtered(ctx.root, filter)], None),
             (_, None) => self.plan(ctx, &records, &bench.near()),
         };

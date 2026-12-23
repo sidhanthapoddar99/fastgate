@@ -20,6 +20,7 @@ use fastgate_cache::ordinary::{CaseNames, PassCounts};
 use fastgate_workspace::config::{Loaded, Run as TargetRun, RunKind};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::path::Path;
 
 /// What a reason calls the cases that the run keeps a target to.
 pub(super) const CHOSEN: &str = "the chosen cases";
@@ -110,10 +111,16 @@ impl<'a> Reads<'a> {
         }
     }
 
-    /// Whether `filter` takes `case` of `target`, by [`Runner::recalls`].
-    fn takes(&self, target: &str, filter: &Filter, case: &CaseId, skipped: bool) -> Option<bool> {
+    /// Whether `filter` takes `case` of the target `at`, by [`Runner::recalls`].
+    fn takes(
+        &self,
+        at: (&Path, &str),
+        filter: &Filter,
+        case: &CaseId,
+        skipped: bool,
+    ) -> Option<bool> {
         match self {
-            Self::Runner(runner) => runner.recalls(target, filter, case, skipped),
+            Self::Runner(runner) => runner.recalls(at, filter, case, skipped),
             Self::Files => Some(filter.takes(Grain::File, case)),
         }
     }
@@ -138,11 +145,12 @@ impl Run<'_> {
         let reads = self.reads(target).ok_or(UNSURE)?;
         let names = pass.names.as_ref().ok_or(UNNAMED)?;
         let names = self.store.case_names(names).ok_or(UNNAMED)?;
+        let at = (self.loaded.root.as_path(), target);
         let taken = |cases: &[String], skipped| -> Result<Vec<CaseId>, &'static str> {
             let mut taken = Vec::new();
             for case in cases {
                 let case = CaseId(case.clone());
-                if (reads.takes(target, filter, &case, skipped)).ok_or(UNSURE)? {
+                if (reads.takes(at, filter, &case, skipped)).ok_or(UNSURE)? {
                     taken.push(case);
                 }
             }
@@ -219,7 +227,8 @@ impl Run<'_> {
                 return true;
             };
             let case = CaseId((*entry).to_owned());
-            reads.takes(target, filter, &case, true) != Some(false)
+            let at = (self.loaded.root.as_path(), target);
+            reads.takes(at, filter, &case, true) != Some(false)
         };
         entries.filter(kept).map(str::to_owned).collect()
     }

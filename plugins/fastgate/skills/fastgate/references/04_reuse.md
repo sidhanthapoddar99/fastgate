@@ -111,7 +111,7 @@ The runner's own rule for filters says which cases of the stored pass a filter t
 | `rust` | the target sets its own `filter`, because the one on the command line replaces it; or the filter takes a doctest and is `--case` or holds a space, which rustdoc cannot take |
 | `pytest` | the filter takes a case by what stands in its `[…]`, because a test can make those names while pytest collects. A target with a database for each worker takes no filter at all (FG6024) |
 | `dotnet` | the filter takes a case by the arguments in its `(…)` |
-| `vitest`, `jest`, `bun` | the filter takes a case that the whole run skipped, because a name pattern in the project's config can have left it out |
+| `vitest`, `jest`, `bun` | the filter takes a case that the whole run skipped, because a name pattern in the project's config can have left it out; or it takes the case only by its file, its project or the `#2` of a second case of one name, which these tools do not look at |
 | `go`, `cmake`, `command` | never. A filter on `go` reads the top-level test, so a subtest is no case of its own, and a `command` without `per-file` runs whole or not at all |
 
 A pass from a fastgate before 0.7.1 does not hold the names of its cases, so it answers no filter.

@@ -28,37 +28,27 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
                 ..Job::default()
             };
         }
-        Filter::Case(id) => &id.0,
+        Filter::Case(id) => id,
     };
-    let (file, name) = file_and_name(root, id);
     Job {
         exact_filter: true,
-        cases: Some(vec![(file.to_owned(), name.to_owned())]),
-        ..Job::only(vec![file.to_owned()])
+        ..of_cases(root, std::slice::from_ref(id))
     }
 }
 
-/// The job of some cases near a first failure.
-pub(super) fn around(root: &Path, cases: &[CaseId]) -> Job {
-    let cases = cases.iter().map(|id| file_and_name(root, &id.0));
-    let cases: Vec<_> = cases
-        .map(|(file, name)| (file.to_owned(), name.to_owned()))
-        .collect();
-    let files: BTreeSet<_> = cases.iter().map(|(file, _)| file.clone()).collect();
+/// The job of `cases` alone, in the files that they can be in. pytest compares whole IDs, because
+/// only it knows which file a case is in. A file that is not there holds no case, and the filter
+/// takes none.
+pub(super) fn of_cases(root: &Path, cases: &[CaseId]) -> Job {
+    let files = |id: &CaseId| match id.in_files(root) {
+        files if files.is_empty() => vec![id.0.clone()],
+        files => files.iter().map(|(file, _)| (*file).to_owned()).collect(),
+    };
+    let files: BTreeSet<_> = cases.iter().flat_map(files).collect();
     Job {
-        cases: Some(cases),
+        cases: Some(cases.iter().map(|id| id.0.clone()).collect()),
         ..Job::only(files.into_iter().collect())
     }
-}
-
-/// A file's own name may hold a space, so the part of an ID before one is the file only when that
-/// file is there. Without a file pytest finds no case, and the filter takes none.
-fn file_and_name<'a>(root: &Path, id: &'a str) -> (&'a str, &'a str) {
-    let mut cuts = id
-        .match_indices(' ')
-        .map(|(at, _)| (&id[..at], &id[at + 1..]));
-    let found = cuts.find(|(file, _)| root.join(file).is_file());
-    found.unwrap_or((id, ""))
 }
 
 /// One job per group. The first takes every file that no other has, so a file that nobody listed

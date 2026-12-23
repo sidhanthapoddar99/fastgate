@@ -7,6 +7,7 @@ pub mod trx;
 use fastgate_exec::process::left::Left;
 use serde::Serialize;
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
 /// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`:
@@ -22,6 +23,16 @@ impl CaseId {
         self.0
             .split_once(' ')
             .map_or(self.0.as_str(), |(_, name)| name)
+    }
+
+    /// Each way to read the ID as that of a case in a test file: the file below `root`, and the
+    /// rest, which is empty for the file itself. A path may hold a space, and the part of it before
+    /// one may be a file too, so there can be several, the one with the shortest file first.
+    pub fn in_files(&self, root: &Path) -> Vec<(&str, &str)> {
+        let spaces = self.0.match_indices(' ');
+        let cuts = spaces.map(|(at, _)| (&self.0[..at], &self.0[at + 1..]));
+        let all = cuts.chain([(self.0.as_str(), "")]);
+        all.filter(|(file, _)| root.join(file).is_file()).collect()
     }
 
     /// The group, such as the test program, when the ID has one.

@@ -256,3 +256,23 @@ fn another_value_that_the_wrap_sets_runs_the_suite_again() {
     let ran = suite.run(&[]);
     assert_eq!(ran.exit, 1, "{:#}", ran.doc);
 }
+
+/// The part of an ID before a space can be a file that is there, and still not the case's own.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn one_case_of_a_file_whose_name_begins_like_another_runs_as_it_is_reused() {
+    let suite = Suite::new(&[
+        (
+            "pytest.ini",
+            "[pytest]\npython_files = *.py\naddopts = --import-mode=importlib\n",
+        ),
+        ("test_a.py", "def test_short():\n    pass\n"),
+        ("test_a.py extra.py", "def test_long():\n    pass\n"),
+    ]);
+    suite.run(&[]).reused(false, "the whole suite");
+    let case = ["--case", "test_a.py extra.py test_long"];
+    suite.run(&case).reused(true, "the case is in the pass");
+    let fresh = suite.run(&[&case[..], &["--no-cache"]].concat());
+    fresh.reused(false, "the same case by itself");
+    assert_eq!(fresh.doc["cases"]["passed"], 1, "{:#}", fresh.doc);
+}

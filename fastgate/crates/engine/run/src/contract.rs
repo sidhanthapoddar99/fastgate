@@ -368,11 +368,18 @@ pub trait Runner {
         sink: &mut dyn ResultSink,
     ) -> Executed;
 
-    /// Whether a run of `target` with `filter` takes `case`, which a pass of the whole target
+    /// Whether a run of a target with `filter` takes `case`, which a pass of the whole target
     /// holds: by the rule that [`Runner::execute`] keeps to. `skipped` says that the whole run
     /// left the case out. `None` when its name does not tell, so the target has to run.
-    fn recalls(&self, target: &str, filter: &Filter, case: &CaseId, skipped: bool) -> Option<bool> {
-        let _ = (target, skipped);
+    /// `at` is the checkout and the target.
+    fn recalls(
+        &self,
+        at: (&Path, &str),
+        filter: &Filter,
+        case: &CaseId,
+        skipped: bool,
+    ) -> Option<bool> {
+        let _ = (at, skipped);
         Some(filter.takes(self.capabilities().grain, case))
     }
 }

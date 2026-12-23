@@ -307,3 +307,29 @@ fn a_filtered_reuse_that_is_drawn_runs_and_is_compared() {
     cases.mark("draw", false);
     cases.run(&WHOLE, &CASES);
 }
+
+/// A text that is given twice is one text, for a run that starts as for one that a pass answers.
+#[test]
+fn a_text_given_twice_ends_as_it_does_once() {
+    let cases = Cases::rust(RUST);
+    cases.0.configure(
+        "[target.smoke]\nrunner = 'command'\njunit = true\ncommand = ['sh', 'report']\n\
+         cache-inputs = 'declared'\nreads = ['report']\n",
+    );
+    let report = "echo '<testsuite><testcase name=\"adds\" time=\"0\"/></testsuite>'";
+    let report = format!("{report} > \"$FASTGATE_JUNIT\"\n");
+    cases.0.write("report", &report);
+    commit(cases.0.root(), "a command");
+    let ends = |words: &[&str]| {
+        let words = [&["run", "--json", "smoke"], words].concat();
+        let out = cases.command().args(&words).output();
+        let (report, exit) = document(&out.expect("the binary runs"));
+        (target(&report, "smoke")["reused"].is_null(), exit)
+    };
+    assert_eq!(ends(&[]), (true, 0));
+    for words in [&["--filter", "smoke"][..], &["--filter", "smoke"].repeat(2)] {
+        assert_eq!(ends(words), (false, 0), "{words:?}");
+        let fresh = [words, &["--no-cache"]].concat();
+        assert_eq!(ends(&fresh), (true, 0), "{words:?}");
+    }
+}

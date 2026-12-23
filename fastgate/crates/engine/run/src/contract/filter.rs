@@ -3,6 +3,7 @@
 use super::Grain;
 use crate::case::CaseId;
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// Which cases of a target a run keeps.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,17 +17,19 @@ pub enum Filter {
 
 impl Filter {
     /// The filter of the texts `--filter` gave, each a case's name may hold, or `None` without one.
-    pub fn holds(texts: Vec<String>) -> Option<Self> {
+    /// A text that was given twice counts once.
+    pub fn holds(mut texts: Vec<String>) -> Option<Self> {
+        let mut seen = HashSet::new();
+        texts.retain(|text| seen.insert(text.clone()));
         (!texts.is_empty()).then_some(Self::Holds(texts))
     }
 
-    /// The same filter whatever the order of its texts, each once.
+    /// The same filter whatever the order of its texts.
     pub fn ordered(&self) -> Cow<'_, Self> {
         match self {
-            Self::Holds(texts) if !texts.is_sorted_by(|a, b| a < b) => {
+            Self::Holds(texts) if !texts.is_sorted() => {
                 let mut texts = texts.clone();
                 texts.sort_unstable();
-                texts.dedup();
                 Cow::Owned(Self::Holds(texts))
             }
             _ => Cow::Borrowed(self),
@@ -237,8 +240,12 @@ fn a_text_is_an_error_only_when_no_target_took_a_case_with_it() {
 #[cfg(test)]
 #[test]
 fn a_filter_is_one_thing_whatever_the_order_of_its_texts() {
-    let holds = |texts: &[&str]| Filter::Holds(texts.iter().map(|t| (*t).to_owned()).collect());
+    let holds = |texts: &[&str]| {
+        let texts = texts.iter().map(|t| (*t).to_owned()).collect();
+        Filter::holds(texts).expect("texts")
+    };
     let one = holds(&["a", "b"]);
+    assert_eq!(holds(&["b", "a", "b"]).texts(), ["b", "a"]);
     for same in [&["a", "b"][..], &["b", "a"], &["b", "a", "b"]] {
         assert_eq!(*holds(same).ordered(), one);
     }

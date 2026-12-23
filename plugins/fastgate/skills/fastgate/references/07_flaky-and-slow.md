@@ -25,7 +25,7 @@ Run it many times with `--no-cache`:
 for i in $(seq 20); do fastgate run core --case 'core parser::reads_a_line' --no-cache || break; done
 ```
 
-Without `--no-cache` only the first run starts the case. Each later one answers from that pass, and its line says `reused from the last pass, nothing ran`. Twenty such answers are one run. The same holds for `--filter`, and for a whole target.
+Without `--no-cache` only the first run starts the case. Each later one answers from that pass, and its line says `reused from the last pass, nothing ran`. Twenty such answers are one run. The same holds for `--filter`, and for a whole target. It also holds for a case whose name is another one in each run, such as a pytest parameter made from a random number: the same filter answers from its last green run, although a fresh run might find no such case.
 
 Add it too when you ask whether a case passes alone. The pass of the whole target says that the case passed among the others, and one that needs what another case left behind can still fail by itself.
 

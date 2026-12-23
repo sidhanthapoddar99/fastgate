@@ -340,3 +340,27 @@ fn a_targets_own_program_starts_behind_its_launcher() {
         ["x", own.to_str().unwrap()]
     );
 }
+
+/// The tool matches a pattern against no project, so a filter that only the project's name holds
+/// starts it, although the ID in the pass of the whole target holds the text.
+#[test]
+fn a_text_that_only_the_projects_name_holds_is_not_answered_from_the_whole_pass() {
+    let project = Project::narrow("runner = 'jest'\nthreads = 1");
+    let root = project.sample.dir.path();
+    for args in [&["add", "-A"][..], &["commit", "-qm", "web"]] {
+        git_command(root, args).status().expect("git");
+    }
+    let adds = case("adds", "passed", 1);
+    let adds = adds.replace(r#""name""#, r#""project":"orchid","name""#);
+    project.reports(&[&adds]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 0, "{doc:#}");
+    let (doc, exit) = project.run(&["--filter", "add"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert!(!doc["targets"][0]["reused"].is_null(), "{doc:#}");
+    // Jest leaves out what its pattern does not take, and says so.
+    project.reports(&[&adds.replace("passed", "skipped")]);
+    let (doc, _) = project.run(&["--filter", "orchid"]);
+    assert!(doc["targets"][0]["reused"].is_null(), "{doc:#}");
+    assert!(project.told("args").contains("--testNamePattern=orchid"));
+}

@@ -3,12 +3,21 @@ use crate::install::tests::checkout;
 use fastgate_run::CaseId;
 
 fn of(id: &str, paths: &[&str]) -> Option<(Option<String>, Option<String>)> {
-    let dir = checkout(&[("web/a.test.ts", ""), ("web/with space.test.ts", "")]);
+    let both = "web/a.test.ts more.test.ts";
+    let dir = checkout(&[
+        ("web/a.test.ts", ""),
+        ("web/with space.test.ts", ""),
+        (both, ""),
+    ]);
     let paths: Vec<_> = paths.iter().map(|path| (*path).to_owned()).collect();
     let filter = Filter::Case(CaseId(id.to_owned()));
     let chosen = Chosen::of(dir.path(), &dir.path().join("web"), &paths, Some(&filter))?;
     let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
-    Some((chosen.file.map(name), chosen.pattern))
+    let files: Vec<_> = chosen.files.into_iter().map(name).collect();
+    Some((
+        (!files.is_empty()).then(|| files.join(", ")),
+        chosen.pattern,
+    ))
 }
 
 fn some(file: Option<&str>, pattern: Option<&str>) -> Option<(Option<String>, Option<String>)> {
@@ -29,6 +38,14 @@ fn one_case_runs_its_own_file_alone() {
         some(a, Some("deep(?: >)? adds$"))
     );
     assert_eq!(of("web/lost.test.ts adds", &[]), None);
+    // Both files can hold the case, and its whole ID decides.
+    assert_eq!(
+        of("web/a.test.ts more.test.ts adds", &[]),
+        some(
+            Some("a.test.ts, a.test.ts more.test.ts"),
+            Some("(?:^more\\.test\\.ts adds$)|(?:^adds$)")
+        )
+    );
 }
 
 #[test]

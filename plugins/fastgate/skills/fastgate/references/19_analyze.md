@@ -313,7 +313,7 @@ The runs that chose some of the cases
 
 | Reason | What it means | What to do |
 |---|---|---|
-| the command chose some of the cases | `--case` or `--filter` was given to a fastgate before 0.7.1, which answered such a run from no pass. A newer one gives the reasons below for it too | update fastgate |
+| the command chose some of the cases | `--case` or `--filter` was given to a fastgate before 0.7.1, which answered such a run from no pass. A newer one gives the reasons below for it too, unless `[cache] reuse = false` turns passes off | update fastgate, or take that line out |
 | the command asked for new runs | `--no-cache` | leave it out |
 | changed: files | a file that the target counts was different | nothing, when the target tests that file. Else narrow what it counts (`fastgate why <target>` names it) |
 | changed: tools, toolchain, configuration, environment | something beside the code was different. Several names mean that all of them were | look for what changes it between runs, such as a variable that each session sets anew |

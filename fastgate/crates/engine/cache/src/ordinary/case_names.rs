@@ -2,7 +2,7 @@
 //! them. The pass holds a digest, and the list stands beside it under that digest. So the passes of
 //! many states of the files share one list, and a run of the whole target never reads it.
 
-use super::{MAX_ENTRY, Results, Stored, read, sealed};
+use super::{MAX_ENTRY, Results, sealed};
 use crate::maintenance::automatic::{self, NAMES};
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::fs::regular;
@@ -33,7 +33,7 @@ impl Results {
         if data.len() > MAX_ENTRY {
             return None;
         }
-        let digest = hex::encode(self.keys.for_result(&Sha256::digest(&data).into()));
+        let digest = self.names_digest(&data);
         let bytes = sealed::seal(&data);
         with_ordinary(&self.names(&digest), LockMode::Shared, |path| {
             keep(path, &bytes)
@@ -43,12 +43,17 @@ impl Results {
         .map(|()| digest)
     }
 
-    /// The names that `digest` finds, unless they are gone or damaged.
+    /// The names that `digest` finds, unless they are gone, damaged or those of another pass.
     pub fn case_names(&self, digest: &str) -> Option<CaseNames> {
-        match read(&self.names(digest)) {
-            Stored::Kept(names) => Some(names),
-            Stored::Nothing | Stored::Unreadable => None,
-        }
+        let bytes = regular::read(&self.names(digest), sealed::HEAD + MAX_ENTRY);
+        let bytes = bytes.ok().flatten()?;
+        let data = sealed::open(&bytes)?;
+        let own = self.names_digest(data) == digest;
+        own.then(|| serde_json::from_slice(data).ok()).flatten()
+    }
+
+    fn names_digest(&self, data: &[u8]) -> String {
+        hex::encode(self.keys.for_result(&Sha256::digest(data).into()))
     }
 
     fn names(&self, digest: &str) -> std::path::PathBuf {
@@ -91,6 +96,12 @@ mod tests {
         let same = store.keep_names(names(&["a", "b"]));
         assert_eq!(same.as_ref(), Some(&digest), "in any order");
         assert!(fs::metadata(&path).unwrap().modified().unwrap() > old);
+
+        // A whole list in the place of another one is not the list of that pass.
+        let other = store.keep_names(names(&["c"])).expect("kept");
+        fs::copy(store.names(&other), &path).unwrap();
+        assert_eq!(store.case_names(&digest), None);
+        store.keep_names(names(&["a", "b"])).expect("kept again");
 
         let len = fs::metadata(&path).unwrap().len() as usize;
         fs::write(&path, vec![0; len]).unwrap();

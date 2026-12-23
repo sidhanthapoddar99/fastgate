@@ -64,9 +64,17 @@ impl Runner for WebRunner<'_> {
     /// A filter takes the place of the name pattern that the project's config or the target's own
     /// words hold. The tool reports each case that such a pattern left out as skipped, so nobody
     /// knows whether a skipped one runs under the filter.
-    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, skipped: bool) -> Option<bool> {
-        let takes = filter.matches(case);
-        (!takes || !skipped).then_some(takes)
+    fn recalls(
+        &self,
+        (root, _): (&Path, &str),
+        filter: &Filter,
+        case: &CaseId,
+        skipped: bool,
+    ) -> Option<bool> {
+        match filter.matches(case) {
+            true => (!skipped && chosen::surely(root, filter, case)).then_some(true),
+            false => Some(false),
+        }
     }
 }
 
@@ -127,9 +135,12 @@ impl Start<'_> {
     /// The whole command line: what starts the tool, the files, `ours` and then the target's own
     /// words. The files come first, because a flag of Jest takes every word after it.
     fn argv(&self, program: &[String], ours: Vec<String>) -> Vec<String> {
-        let files = match &self.chosen.file {
-            Some(file) => vec![file.to_string_lossy().into_owned()],
-            None => self.paths.to_vec(),
+        let files: Vec<_> = match self.chosen.files.as_slice() {
+            [] => self.paths.to_vec(),
+            files => files
+                .iter()
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect(),
         };
         let pattern = (self.chosen.pattern.iter()).map(|one| format!("--testNamePattern={one}"));
         let (launcher, program) = match self.suite.driver() {

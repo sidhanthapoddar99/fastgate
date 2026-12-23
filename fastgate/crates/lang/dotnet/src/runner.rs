@@ -42,7 +42,7 @@ impl Runner for DotnetRunner<'_> {
     }
 
     /// The arguments of a theory can come from data that the tests make.
-    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
+    fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
         filter.takes_always(case, '(')
     }
 }
