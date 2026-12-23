@@ -10,13 +10,15 @@
 //!
 //! A guest of the group names its own kinds, and the members' call takes Cargo's default ones. It
 //! makes that same call beside a member that runs, where Cargo's metadata says the call builds every
-//! test the guest names, and else no call of the group.
+//! test the guest names, and else no call of the group. [`tests_from`] says which, to the runner and
+//! to the look for a stored pass.
 
 use super::{Unit, expected, library};
 use crate::builds::group::extend_once;
 use crate::metadata::runner::Metadata;
 use crate::runner::cargo::Artifact;
 use fastgate_run::contract::RunCtx;
+use fastgate_run::language::TestsFrom;
 use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare, RustTargets};
 use std::collections::BTreeSet;
 
@@ -32,16 +34,33 @@ pub(super) struct Call<'g> {
     pub build_settings: BuildSettings,
 }
 
-/// The call the target `ctx.target` of `group` makes, or `None` for a guest that runs beside no
-/// member or whose tests the members' call may lack.
+/// Which build gives a guest its tests in this run, by the `group` it plans, the packages and kinds
+/// it names and Cargo's metadata. `None` for a target that is no guest.
+pub(crate) fn tests_from(
+    group: &RustGroup,
+    (packages, targets): (&[String], &RustTargets),
+    metadata: &Metadata,
+) -> Option<TestsFrom> {
+    let beside = !group.guests.is_empty();
+    group.guest.then(|| match group.only_held {
+        _ if !beside || !holds(metadata, packages, targets) => TestsFrom::OwnBuild,
+        true => TestsFrom::HeldBuild,
+        false => TestsFrom::GroupBuild,
+    })
+}
+
+/// The call the target `ctx.target` of `group` makes, or `None` for a guest that takes its tests
+/// from its own build.
 pub(super) fn of<'g>(
     ctx: &RunCtx<'_>,
     metadata: &Metadata,
     group: &'g RustGroup,
 ) -> Option<Call<'g>> {
     let named = |shares: &'g [RustShare]| shares.iter().find(|share| share.name == ctx.target);
-    if let Some(share) = named(&group.guests) {
-        return holds(metadata, share).then(|| whole(group, share));
+    if group.guest {
+        let share = named(&group.guests)?;
+        let from = tests_from(group, (&share.packages, &share.targets), metadata)?;
+        return (from != TestsFrom::OwnBuild).then(|| whole(group, share));
     }
     let share = named(&group.shares)?;
     if !widens(metadata, group) {
@@ -82,16 +101,16 @@ fn whole<'g>(group: &RustGroup, share: &'g RustShare) -> Call<'g> {
 
 /// Whether Cargo's default kinds build every test the guest names, whatever the features. A name
 /// that no test of its packages has is a no, because Cargo's own error says what is wrong with it.
-fn holds(metadata: &Metadata, guest: &RustShare) -> bool {
-    let Some(own) = exact(metadata, &guest.packages) else {
+fn holds(metadata: &Metadata, packages: &[String], targets: &RustTargets) -> bool {
+    let Some(own) = exact(metadata, packages) else {
         return false;
     };
-    let tests = expected(metadata, &own, &guest.targets);
+    let tests = expected(metadata, &own, targets);
     let is_test = |unit: &Unit, name: &String| unit.name == *name && unit.kind == ["test"];
     let has = |name: &String| tests.iter().any(|unit| is_test(unit, name));
     tests.iter().all(|unit| unit.required)
-        && (!guest.targets.lib || tests.iter().any(|unit| library(&unit.kind)))
-        && guest.targets.named.iter().all(has)
+        && (!targets.lib || tests.iter().any(|unit| library(&unit.kind)))
+        && targets.named.iter().all(has)
 }
 
 /// Whether the group's kinds give some member a test harness its own kinds would not, or whether
@@ -279,7 +298,10 @@ mod tests {
             bins: true,
             ..kinds(false, true)
         };
-        let ask = |metadata: &Metadata, targets| holds(metadata, &share("g", "a", targets, &[]));
+        let of = |metadata: &Metadata, package: &str, targets| {
+            holds(metadata, &[package.to_owned()], &targets)
+        };
+        let ask = |metadata: &Metadata, targets| of(metadata, "a", targets);
         let plain = metadata();
         assert!(ask(&plain, kinds(true, false)) && ask(&plain, named("it")));
         assert!(ask(&plain, kinds(false, true)));
@@ -290,9 +312,42 @@ mod tests {
         off.packages[0].targets[0].test = false;
         off.packages[0].targets[1].required_features = vec!["x".into()];
         assert!(!ask(&off, kinds(true, false)) && !ask(&off, named("it")));
-        assert!(!holds(
-            &plain,
-            &share("g", "nowhere", kinds(true, false), &[])
-        ));
+        assert!(!of(&plain, "nowhere", kinds(true, false)));
+    }
+
+    /// The runner makes its call by this answer, and a stored pass answers by it.
+    #[test]
+    fn a_guests_build_is_known_before_the_run_but_where_the_folder_decides() {
+        let metadata = metadata();
+        let guest = share("g", "a", kinds(true, false), &[]);
+        let host = group(vec![share("a", "a", RustTargets::default(), &[])]);
+        let from = |(guests, only_held): (&[RustShare], bool), targets: &RustTargets| {
+            let group = RustGroup {
+                guests: guests.to_vec(),
+                only_held,
+                guest: true,
+                ..host.clone()
+            };
+            tests_from(&group, (&guest.packages, targets), &metadata)
+        };
+        let beside = std::slice::from_ref(&guest);
+        let lib = &guest.targets;
+        assert_eq!(from((beside, false), lib), Some(TestsFrom::GroupBuild));
+        assert_eq!(from((beside, true), lib), Some(TestsFrom::HeldBuild));
+        for only_held in [false, true] {
+            let alone = Some(TestsFrom::OwnBuild);
+            assert_eq!(from((&[], only_held), lib), alone, "no member runs");
+            let unknown = RustTargets {
+                named: vec!["nowhere".into()],
+                ..RustTargets::default()
+            };
+            assert_eq!(
+                from((beside, only_held), &unknown),
+                alone,
+                "a test may lack"
+            );
+        }
+        let member = (&guest.packages[..], &guest.targets);
+        assert_eq!(tests_from(&host, member, &metadata), None, "no guest");
     }
 }

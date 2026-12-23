@@ -185,35 +185,193 @@ fn changed(manifest: &str, guest: &str) -> Sample {
     sample
 }
 
-/// The members' call can leave out the library's own tests, so the guest then builds them alone.
-/// Its pass says which build it came from, and every run of the guest asks for either.
+/// A run of `names` that keeps its passes and answers from them.
+fn kept(sample: &Sample, names: &[&str]) -> Value {
+    let mut run = sample.kept_command();
+    run.envs([crate::common::FIXED_QUEUE]);
+    run.arg("run").args(names);
+    run.args(["--json", "--no-fail-fast"]);
+    document(&run.output().expect("run")).0
+}
+
+/// A source written too recently has a time that cannot be trusted yet.
+fn settle() {
+    std::thread::sleep(std::time::Duration::from_secs(3));
+}
+
+/// `core-it` ran and passed its two cases in a build of this mode.
+fn ran_in(doc: Value, build: &str) {
+    assert!(target(&doc, "core-it")["reused"].is_null(), "{doc}");
+    let ran = Ran { doc, calls: vec![] };
+    ran.passed_two_cases("core-it", build);
+}
+
+const EVERY: [&str; 3] = ["core", "app", "core-it"];
+
+/// Each build has a pass of its own, which answers the runs that make that build and no other. The
+/// members' call can leave out the library's own tests, so every run of the guest then builds alone.
 #[test]
-fn a_guests_pass_from_either_build_is_reused_beside_a_member_and_alone() {
-    for (manifest, build) in [
-        ("# as it was\n", "group"),
-        ("[lib]\ntest = false\n", "alone"),
-    ] {
-        let sample = changed(manifest, "lib = true\ntest = ['it']");
-        commit(sample.dir.path(), "the manifest");
-        let go = |names: &[&str]| {
-            let mut run = sample.kept_command();
-            run.envs([crate::common::FIXED_QUEUE]);
-            run.arg("run").args(names);
-            run.args(["--json", "--no-fail-fast"]);
-            let (doc, exit) = document(&run.output().expect("run"));
-            assert_eq!(exit, 0, "{doc}");
-            doc
-        };
-        let every = ["core", "app", "core-it"];
-        let doc = go(&every);
-        let first = Ran { doc, calls: vec![] };
-        first.passed_two_cases("core-it", build);
-        // A source written too recently has a time that cannot be trusted yet.
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        for names in [&every[2..], &every] {
-            assert_reused(&go(names), &["core-it"]);
+fn a_guests_pass_answers_only_the_runs_that_make_its_build() {
+    let sample = changed("# as it was\n", "lib = true\ntest = ['it']");
+    commit(sample.dir.path(), "the manifest");
+    settle();
+    ran_in(kept(&sample, &EVERY), "group");
+    ran_in(kept(&sample, &["core-it"]), "alone");
+    for names in [&EVERY[2..], &EVERY] {
+        assert_reused(&kept(&sample, names), &["core-it"]);
+    }
+
+    let sample = changed("[lib]\ntest = false\n", "lib = true\ntest = ['it']");
+    commit(sample.dir.path(), "the manifest");
+    settle();
+    ran_in(kept(&sample, &EVERY), "alone");
+    for names in [&EVERY[2..], &EVERY] {
+        assert_reused(&kept(&sample, names), &["core-it"]);
+    }
+}
+
+/// With one member of several, the build folder decides, and the run has no build folder yet when it
+/// looks for passes. So no pass answers the guest, whichever build made it, and the member keeps its
+/// own. Where the config decides, the guest's pass answers too.
+#[test]
+fn a_guest_beside_one_member_runs_each_time_unless_the_config_says_which_build() {
+    let sample = workspace();
+    settle();
+    let names = ["core", "core-it"];
+    ran_in(kept(&sample, &names), "alone");
+    let again = kept(&sample, &names);
+    assert_reused(&again, &["core"]);
+    let why = target(&again, "core-it")["cache"]["why"].as_str();
+    let why = why.expect("a reason").to_owned();
+    assert!(why.contains("the build folder decides"), "{why}");
+    ran_in(again, "alone");
+
+    for (one_target, build) in [("group", "group"), ("alone", "alone")] {
+        let sample = workspace();
+        let rust = format!("[rust.test]\none-target = '{one_target}'\n{TARGETS}");
+        let config = crate::common::bounded(rust);
+        write(sample.dir.path(), "fastgate.toml", &config);
+        commit(sample.dir.path(), "the config");
+        settle();
+        ran_in(kept(&sample, &names), build);
+        assert_reused(&kept(&sample, &names), &names);
+    }
+}
+
+/// Runs, one after the other, in a workspace where a test of `core-it` passes on one state of the
+/// feature that `app` turns on. The last run answers from the passes of those before it.
+struct Order {
+    rust: &'static str,
+    /// Whether the test needs the feature on.
+    on: bool,
+    runs: &'static [&'static [&'static str]],
+    ends: &'static str,
+}
+
+impl Order {
+    /// The last run says of `core-it` what a run that reuses nothing says, for the whole target and
+    /// for the cases of a filter.
+    #[track_caller]
+    fn holds(&self) {
+        for filter in [&[][..], &["--filter", "it"]] {
+            let sample = workspace();
+            let root = sample.dir.path();
+            let more = "[target.other]\nrunner = 'rust'\npackages = ['other']\n";
+            let config = crate::common::bounded(format!("{}{TARGETS}{more}", self.rust));
+            write(root, "fastgate.toml", &config);
+            let needs = if self.on { "" } else { "!" };
+            let test = format!("#[test]\nfn it() {{ assert!({needs}core::on()); }}\n");
+            write(root, "core/tests/it.rs", &test);
+            commit(root, "a test that needs one state of the feature");
+            settle();
+            let (last, before) = self.runs.split_last().expect("a run");
+            for names in before {
+                kept(&sample, names);
+            }
+            let words = [last, filter].concat();
+            let answer = kept(&sample, &words);
+            let fresh = judged(&sample, &words).doc;
+            for doc in [&fresh, &answer] {
+                let row = target(doc, "core-it");
+                assert_eq!(row["status"], self.ends, "{words:?}: {doc}");
+            }
+            assert_eq!(answer["exit_code"], fresh["exit_code"], "{words:?}");
         }
     }
+}
+
+#[test]
+fn a_guests_own_pass_does_not_answer_beside_two_other_members() {
+    Order {
+        rust: "",
+        on: false,
+        runs: &[&["core-it"], &["app", "other", "core-it"]],
+        ends: "failed",
+    }
+    .holds();
+}
+
+#[test]
+fn a_guests_own_pass_does_not_answer_where_the_folder_holds_the_members_build() {
+    Order {
+        rust: "",
+        on: false,
+        runs: &[&["core-it"], &["app", "core"], &["app", "core-it"]],
+        ends: "failed",
+    }
+    .holds();
+}
+
+#[test]
+fn a_guests_pass_from_the_members_build_does_not_answer_it_alone() {
+    Order {
+        rust: "",
+        on: true,
+        runs: &[&["app", "core", "core-it"], &["core-it"]],
+        ends: "failed",
+    }
+    .holds();
+}
+
+#[test]
+fn a_guests_pass_beside_two_other_members_does_not_answer_it_alone() {
+    Order {
+        rust: "",
+        on: true,
+        runs: &[&["app", "other", "core-it"], &["core-it"]],
+        ends: "failed",
+    }
+    .holds();
+}
+
+#[test]
+fn a_guests_own_pass_does_not_answer_where_the_config_asks_for_the_members_build() {
+    Order {
+        rust: "[rust.test]\none-target = 'group'\n",
+        on: false,
+        runs: &[&["core-it"], &["app", "core-it"]],
+        ends: "failed",
+    }
+    .holds();
+}
+
+/// In a folder that does not hold the members' build, one member and a guest each build alone.
+#[test]
+fn a_guest_beside_one_member_in_a_cold_folder_ends_as_it_does_alone() {
+    Order {
+        rust: "",
+        on: false,
+        runs: &[&["core-it"], &["app", "core-it"]],
+        ends: "passed",
+    }
+    .holds();
+    Order {
+        rust: "",
+        on: true,
+        runs: &[&["app", "core-it"], &["core-it"]],
+        ends: "failed",
+    }
+    .holds();
 }
 
 #[test]

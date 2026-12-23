@@ -219,7 +219,7 @@ pub(super) fn built_other_than_keyed(
     match &rust.build.group {
         None => false,
         // Either build may be made, and each has its own key.
-        Some(group) if group.either => !matches!(built, Some("group" | "alone")),
+        Some(group) if group.either() => !matches!(built, Some("group" | "alone")),
         Some(_) => built != Some("group"),
     }
 }

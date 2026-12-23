@@ -11,6 +11,7 @@
 
 use super::Run;
 use super::filtered::CHOSEN;
+use crate::language::TestsFrom;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass};
 use fastgate_workspace::config::{Reuse, RunKind};
@@ -41,12 +42,47 @@ pub(super) struct Keys {
     pub(super) own: Builds,
     /// For the whole target, when the run makes only a part.
     pub(super) whole: Option<Builds>,
+    /// Which build the run makes, when a pass of the other one says nothing of it. `None` when both
+    /// may answer.
+    pub(super) tests_from: Option<TestsFrom>,
     /// For a failure of the target, in whole or in part and in whichever build. Those above find
     /// no pass from before the last one.
     pub(super) failed: VerdictKey,
 }
 
+/// How a pass of one build stands to a run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// The run makes that build, so the pass answers it wherever it was made, and the run can
+    /// repeat it.
+    Same,
+    /// The run may make that build, where this checkout's build folder holds it.
+    Held,
+    /// The run makes another build, or nobody knows which, for this reason.
+    Other(&'static str),
+}
+
+const OF_OWN: &str = "it is of a build of the target's own packages, and this run takes the tests \
+                      from the build of the whole group";
+const OF_GROUP: &str = "it is of the build of the whole group, and this run builds the target's own \
+                        packages alone";
+const OF_EITHER: &str = "the build folder decides whether this run takes the tests from the build of \
+                         the whole group, whose features can differ, and the run has no build \
+                         folder yet";
+
 impl Keys {
+    /// How a pass of the group's build, when `grouped`, or else of the target's own stands to the
+    /// run.
+    fn stands(&self, grouped: bool) -> Stands {
+        match (self.tests_from, grouped) {
+            (Some(TestsFrom::OwnBuild), true) => Stands::Other(OF_GROUP),
+            (Some(TestsFrom::GroupBuild), false) => Stands::Other(OF_OWN),
+            (Some(TestsFrom::HeldBuild), _) => Stands::Other(OF_EITHER),
+            (None, true) => Stands::Held,
+            _ => Stands::Same,
+        }
+    }
+
     /// Every key that a pass is looked for under.
     pub(super) fn passes(&self) -> impl Iterator<Item = &VerdictKey> {
         self.own
@@ -84,8 +120,9 @@ pub(super) struct Found {
 impl Run<'_> {
     /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
     /// that of what the run makes. Of each, one that the target built alone comes before one that
-    /// this checkout made with the target's group, whose build its folder holds. A pass drawn for a
-    /// check is one that the run can repeat.
+    /// this checkout made with the target's group, whose build its folder holds, but where the run's
+    /// build is known, only a pass of that build answers. A pass drawn for a check is one that the
+    /// run can repeat.
     pub(super) fn find(
         &self,
         target: &str,
@@ -103,9 +140,13 @@ impl Run<'_> {
                 return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
             }
             for (key, grouped) in builds.each().zip([false, true]) {
-                let checkable = !grouped && (!whole || filtered);
+                let stands = keys.stands(grouped);
+                let checkable = stands == Stands::Same && (!whole || filtered);
+                // The run needs one look of its own, also where no pass can answer it.
+                let own_look = !whole && !grouped;
                 // Shadow mode runs the target to compare it with the pass.
-                if !checkable && self.shadow.is_some() || grouped && !self.store.made_in(root, key)
+                if !checkable && !own_look && self.shadow.is_some()
+                    || stands == Stands::Held && !self.store.made_in(root, key)
                 {
                     continue;
                 }
@@ -115,6 +156,9 @@ impl Run<'_> {
                 }
                 let (attempt, decision) = found.into_attempt()?;
                 let decision = match decision {
+                    Lookup::Hit(_) | Lookup::Sample(_) if let Stands::Other(why) = stands => {
+                        Lookup::Miss(why.to_owned())
+                    }
                     Lookup::Hit(_) if let Some(old) = self.too_old(target, key) => {
                         Lookup::Miss(old)
                     }
@@ -138,7 +182,7 @@ impl Run<'_> {
                     }
                     decision => {
                         refused = refused.or_else(|| decision.refused().map(str::to_owned));
-                        if !whole && !grouped {
+                        if own_look {
                             own = Some((attempt, decision, place));
                         }
                     }

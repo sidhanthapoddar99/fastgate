@@ -1,6 +1,7 @@
 //! What a worker gets of the look that its coordinator took at a target.
 
 use super::{Facts, Snapshot, until};
+use crate::language::TestsFrom;
 use fastgate_cache::declared::{Place, RunInputs, RunInputsHandoff};
 use fastgate_cache::files::Files;
 use fastgate_cache::outputs::{Outputs, OutputsHandoff};
@@ -19,6 +20,8 @@ pub(in crate::verdict_cache) struct SnapshotHandoff {
     #[serde(deserialize_with = "Option::deserialize")]
     test_files: Option<Vec<String>>,
     leads_back: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    tests_from: Option<TestsFrom>,
     pub(in crate::verdict_cache) inputs: RunInputsHandoff,
     facts: Facts,
     outputs: OutputsHandoff,
@@ -37,6 +40,7 @@ impl Snapshot {
             computed,
             test_files,
             leads_back,
+            tests_from,
             files,
             inputs,
             facts,
@@ -60,6 +64,7 @@ impl Snapshot {
             computed: computed.clone(),
             test_files: test_files.clone(),
             leads_back: *leads_back,
+            tests_from: *tests_from,
             inputs: inputs.to_handoff(files, target, max_bytes)?,
             facts: facts.clone(),
             outputs: outputs.to_handoff(),
@@ -80,6 +85,7 @@ impl Snapshot {
             computed,
             test_files,
             leads_back,
+            tests_from,
             inputs,
             facts,
             outputs,
@@ -93,6 +99,7 @@ impl Snapshot {
             computed,
             test_files,
             leads_back,
+            tests_from,
             ..Self::new(warning, Arc::clone(files), inputs, facts, outputs)
         })
     }

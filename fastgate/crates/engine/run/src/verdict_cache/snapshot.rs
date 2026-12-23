@@ -9,7 +9,7 @@ use super::around::{self, Beside};
 use super::inside::{self, Launch, Under};
 use super::reach::{Allowed, Reach, reach};
 use super::{Check, Run, containers, outside, python, tools};
-use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
+use crate::language::{Ignored, Languages, PassInputs, TestsFrom, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees, Which},
@@ -67,6 +67,8 @@ pub(super) struct Snapshot {
     /// Whether fastgate's own program starts under the target's `wrap`, on the files of this run and
     /// with the arguments it is given.
     pub(super) leads_back: bool,
+    /// Which build gives the target its tests in this run, where that is known to matter.
+    pub(super) tests_from: Option<TestsFrom>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     /// What counts because a step names no `inputs`. The pass rests on it, and [`Self::key`], the
@@ -100,6 +102,7 @@ impl Snapshot {
             test_files: None,
             unbuilt: Vec::new(),
             leads_back: false,
+            tests_from: None,
             files,
             unsaid: None,
             inputs: inputs.into(),
@@ -462,6 +465,7 @@ impl Reader<'_> {
             ignored,
             warning,
             whole_reach,
+            tests_from,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
@@ -622,6 +626,7 @@ impl Reader<'_> {
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         snapshot.leads_back = leads_back;
+        snapshot.tests_from = tests_from;
         snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
         Ok(snapshot)
     }

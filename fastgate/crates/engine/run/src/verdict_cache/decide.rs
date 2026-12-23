@@ -589,6 +589,7 @@ impl<'a> Run<'a> {
         let mut keys = Keys {
             own: builds(part.unwrap_or(run), &chosen)?,
             whole: narrowed.then(|| builds(run, &[])).flatten(),
+            tests_from: before.tests_from,
             failed: match self.always_runs(target) {
                 true => self.always_failed(target),
                 false => {
