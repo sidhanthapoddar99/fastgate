@@ -106,11 +106,11 @@ const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
 
 /// A look at cores that nothing uses.
 const IDLE: Ask<'static> = Ask::Look {
-    busy: Busy {
+    busy: Some(Busy {
         run: 0,
         machine: 0,
         usual: 0,
-    },
+    }),
     until: 0,
 };
 

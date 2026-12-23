@@ -43,16 +43,13 @@ impl Suites {
     /// Takes the room of the suite whose worker's run is `run`, and gives its slots. The inner
     /// error says what lacks while the room is not free.
     pub(super) fn begin(&mut self, run: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
-        if self.turns.is_none() {
-            return Err("a target cannot start before the run's memory is known".into());
-        }
+        let closed = self.closed()?;
+        let unknown = "a target cannot start before the run's memory is known";
+        let turns = self.turns.as_ref().ok_or(unknown)?;
         // The run ends once its last worker did, and this suite then counts as not run.
-        if self.closed()? {
+        if closed {
             return Ok(Err(Lack::Memory));
         }
-        let Some(turns) = &self.turns else {
-            return Ok(Err(Lack::Memory));
-        };
         turns.suite(run, suite)
     }
 

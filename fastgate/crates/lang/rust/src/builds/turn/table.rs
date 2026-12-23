@@ -15,8 +15,7 @@
 //!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
 //! - A case that waits for a timer or a server holds a slot and uses no core. So while the cores are
 //!   seen idle, one case at a time starts beyond the slots ([`Table::looked`]). It is charged its
-//!   whole memory as any other, so the memory says how many there can be. It never starts beside
-//!   work other than cases, which may have time limits or repeat a failed test by itself, and never
+//!   whole memory, so the memory says how many there can be. It never starts beside work other than cases, which may have time limits or repeat a failed test by itself, and never
 //!   beside a case that failed the last time, because that one should meet less load, not more.
 //!
 //! Room belongs to a row and never to a process. A worker gives back what it holds once it has
@@ -60,7 +59,8 @@ pub(super) struct Table {
     /// The targets that the run started and that have not asked for anything yet, by their place.
     /// Any of them may be about to build.
     silent: BTreeMap<u32, String>,
-    /// The targets that have a launch waiting, by their place, with what it is and its bytes.
+    /// The targets that have a launch waiting, by their place, with what it is and the most bytes
+    /// that it takes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
     /// The room for one more case than ran at the last look, which found a core idle.
     more: Option<More>,
@@ -105,10 +105,9 @@ impl Table {
         next
     }
 
-    /// Forgets a look at the cores that is too old at the time `now`, or when that is not known.
-    pub(super) fn expire(&mut self, now: Option<u64>) {
-        let old = |more: &mut More| now.is_none_or(|now| more.until < now);
-        self.more.take_if(old);
+    /// Forgets a look at the cores that is too old at the time `now`.
+    pub(super) fn expire(&mut self, now: u64) {
+        self.more.take_if(|more| more.until < now);
     }
 
     pub(super) fn known(&self) -> bool {
@@ -395,8 +394,7 @@ impl Table {
         (place, next): (u32, Next),
         (each, job): (u64, Option<u64>),
     ) -> Result<Answer, String> {
-        let bytes = self.allowance.charge(each);
-        if bytes > self.allowance.memory {
+        if self.allowance.charge(each) > self.allowance.memory {
             let each = each >> 20;
             return Err(format!(
                 "the run's memory cannot fund a launch of {each} MiB"
@@ -408,12 +406,19 @@ impl Table {
         let mut now = self.free(true);
         let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
         now.slots += u32::from(beyond);
+        // A process counts for less than it takes only so that no thread of the run stays idle, and
+        // a case beyond the threads has none.
+        let charge = |each| match beyond {
+            true => each,
+            false => self.allowance.charge(each),
+        };
+        let bytes = charge(each);
         let turn = self.turn_of(member, place, next);
-        let first = !self.waiting.iter().any(|(place, (member, next, bytes))| {
-            self.turn_of(member, *place, *next) > turn && fits(now, *bytes)
+        let first = !self.waiting.iter().any(|(place, (member, next, each))| {
+            self.turn_of(member, *place, *next) > turn && fits(now, charge(*each))
         });
         if self.keeper().is_some() || !first || !fits(now, bytes) {
-            self.waiting.insert(place, (member.to_owned(), next, bytes));
+            self.waiting.insert(place, (member.to_owned(), next, each));
             return Ok(Answer::Wait(match now.slots {
                 0 => Lack::Threads,
                 _ => Lack::Memory,
@@ -453,12 +458,15 @@ impl Table {
     /// Lets one more case than runs now start until `until`, when a case waits although a whole core
     /// was idle. Both the run and the machine must have left one: the run of its own threads, and the
     /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
-    /// Otherwise no more start beyond the slots, and those that did run on.
-    fn looked(&mut self, busy: Busy, until: u64) {
+    /// Otherwise, and when a look measured nothing, no more start beyond the slots, and those that
+    /// did run on.
+    fn looked(&mut self, busy: Option<Busy>, until: u64) {
         let one_of =
             |threads: u32, busy: u32| busy.saturating_add(CORE) <= threads.saturating_mul(CORE);
-        let shared = busy.usual.max(self.slots);
-        let idle = one_of(self.slots, busy.run) && one_of(shared, busy.machine);
+        let idle = busy.is_some_and(|busy| {
+            let shared = busy.usual.max(self.slots);
+            one_of(self.slots, busy.run) && one_of(shared, busy.machine)
+        });
         let held = self.held(true).slots;
         let waits = held >= self.slots && !self.waiting.is_empty() && self.only_cases();
         self.more = (idle && waits).then_some(More {
@@ -499,7 +507,10 @@ impl Table {
     /// each test process that has one, and the compiler jobs of the build beyond the slots it holds
     /// itself.
     fn width(&mut self, slots: Option<u32>) -> Answer {
-        self.slots = slots.map_or(self.slots, |slots| slots.max(1));
+        let slots = slots.map_or(self.slots, |slots| slots.max(1));
+        // A core that was idle for more threads says nothing for fewer.
+        self.more.take_if(|_| slots < self.slots);
+        self.slots = slots;
         self.within();
         let build = self
             .turn

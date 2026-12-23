@@ -84,12 +84,18 @@ fn a_look_at_idle_cores_counts_for_its_time() {
         most: None,
     };
     let coordinator = Turns::open(&run, allowance, 8).expect("the same table");
-    for (lasts, starts) in [(Duration::ZERO, false), (Duration::from_secs(60), true)] {
+    let minute = Duration::from_secs(60);
+    for (busy, lasts, starts) in [
+        (Some(idle), Duration::ZERO, false),
+        (None, minute, false),
+        (Some(idle), minute, true),
+    ] {
         assert!(launch().is_none(), "it waits");
-        coordinator.look(idle, lasts).unwrap();
+        coordinator.look(Some(idle), lasts).unwrap();
+        coordinator.look(busy, lasts).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         let more = launch();
-        assert_eq!(more.is_some(), starts, "{lasts:?}");
+        assert_eq!(more.is_some(), starts, "{busy:?} {lasts:?}");
         more.into_iter().for_each(|grant| grant.end().unwrap());
     }
     first.end().unwrap();

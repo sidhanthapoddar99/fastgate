@@ -190,23 +190,6 @@ pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path,
     fastgate_base::process::boot_id().map_err(|e| (std::path::Path::new("the boot ID"), e))
 }
 
-/// Milliseconds since boot, including suspend. `sysinfo` counts whole seconds, which is longer than
-/// the shortest window that the CPU is measured over.
-#[cfg(windows)]
-pub(crate) fn boot_ms() -> u64 {
-    winsafe::GetTickCount64()
-}
-
-/// Milliseconds since boot, including suspend. `sysinfo` counts whole seconds, which is longer than
-/// the shortest window that the CPU is measured over.
-#[cfg(unix)]
-pub(crate) fn boot_ms() -> u64 {
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    (now.tv_sec as u64)
-        .saturating_mul(1_000)
-        .saturating_add((now.tv_nsec as u64) / 1_000_000)
-}
-
 /// Directory watchers on these hosts have no close event. Touch the exact
 /// unlocked file so subscribers wake after the lock has gone.
 pub(crate) fn close_lease(
@@ -254,7 +237,7 @@ mod tests {
     #[test]
     fn it_counts_from_the_same_moment_as_whole_seconds_do() {
         let seconds = sysinfo::System::uptime().expect("the uptime") * 1_000;
-        let off = super::boot_ms().abs_diff(seconds);
+        let off = crate::clock::boot_ms().abs_diff(seconds);
         assert!(off <= 3_000, "{off} ms apart");
     }
 }

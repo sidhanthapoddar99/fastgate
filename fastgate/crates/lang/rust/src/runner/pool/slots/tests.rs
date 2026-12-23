@@ -87,7 +87,9 @@ fn idle_cores_take_a_target_beyond_the_runs_threads_to_its_cap() {
     };
     for _ in 0..2 {
         assert!(got(&asker).is_none());
-        turns.look(idle, Duration::from_secs(60)).expect("written");
+        turns
+            .look(Some(idle), Duration::from_secs(60))
+            .expect("written");
         all.extend(got(&asker));
     }
     assert_eq!(all.len(), 3);

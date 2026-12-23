@@ -15,11 +15,11 @@ fn full(memory: u64, slots: u32) -> Table {
 /// A look that found so many hundredths of a core busy, on a machine whose runs share `usual`
 /// threads.
 fn look(table: &mut Table, (run, machine, usual): (u32, u32, u32)) {
-    let busy = Busy {
+    let busy = Some(Busy {
         run,
         machine,
         usual,
-    };
+    });
     assert!(starts(table, "run", Ask::Look { busy, until: 100 }));
 }
 
@@ -75,12 +75,24 @@ fn no_case_goes_beyond_the_slots_when_one_reading_shows_no_idle_core() {
 
 #[test]
 fn a_look_that_is_too_old_counts_as_none() {
-    for (now, goes) in [(Some(100), true), (Some(101), false), (None, false)] {
+    for (now, goes) in [(100, true), (101, false)] {
         let mut table = full(64 * CASE, 2);
         look(&mut table, (0, 0, 2));
         table.expire(now);
-        assert_eq!(starts(&mut table, "b", case(2)), goes, "{now:?}");
+        assert_eq!(starts(&mut table, "b", case(2)), goes, "{now}");
     }
+}
+
+#[test]
+fn a_look_that_measured_nothing_takes_back_the_one_before() {
+    let mut table = full(64 * CASE, 2);
+    look(&mut table, (0, 0, 2));
+    let nothing = Ask::Look {
+        busy: None,
+        until: 100,
+    };
+    assert!(starts(&mut table, "run", nothing));
+    assert!(!starts(&mut table, "b", case(2)));
 }
 
 #[test]
@@ -194,6 +206,56 @@ fn a_case_beyond_the_slots_holds_no_thread_of_the_run() {
     assert!(starts(&mut table, "b", case(2)));
     granted(&mut table, "run", Ask::Width { slots: Some(4) });
     assert_eq!(in_use(&mut table), 3, "there is a thread for each");
+}
+
+/// A core that was idle for three threads says nothing for two, so a new look decides.
+#[test]
+fn a_look_from_before_the_run_lost_a_thread_starts_no_case() {
+    let mut table = full(64 * CASE, 3);
+    look(&mut table, (0, 0, 3));
+    assert!(starts(&mut table, "b", case(2)));
+    assert!(!starts(&mut table, "b", case(2)));
+    look(&mut table, (0, 0, 3));
+    let mut lost = table.clone();
+    // The coordinator says its width again and again, and only a smaller one changes anything.
+    granted(&mut table, "run", Ask::Width { slots: Some(3) });
+    assert!(starts(&mut table, "b", case(2)));
+
+    granted(&mut lost, "run", Ask::Width { slots: Some(2) });
+    granted(&mut lost, "a", CASE_ENDED);
+    assert_eq!((lost.held(true).slots, in_use(&mut lost)), (3, 2));
+    assert!(!starts(&mut lost, "b", case(2)));
+    look(&mut lost, (0, 0, 3));
+    assert!(starts(&mut lost, "b", case(2)));
+}
+
+/// A case may count for less than it takes only so that no thread stays idle for want of memory. A
+/// case beyond the threads has none, so it counts in full, also when the run had more threads.
+#[test]
+fn a_case_beyond_the_slots_counts_in_full_after_the_run_lost_threads() {
+    let part = 3 * CASE / 4;
+    let allowance = Allowance {
+        memory: 3 * CASE,
+        most: Some(part),
+    };
+    let mut table = Table::new(allowance, 4);
+    let mut rooms = Vec::new();
+    for _ in 0..4 {
+        rooms.push(granted(&mut table, "a", case(1)).expect("its thread's part"));
+    }
+    assert!(!starts(&mut table, "b", case(2)));
+    granted(&mut table, "run", Ask::Width { slots: Some(2) });
+    for room in rooms.drain(..2) {
+        assert_eq!(room.bytes, part);
+        granted(&mut table, "a", Ask::CaseEnded { room });
+    }
+    look(&mut table, (0, 0, 2));
+    let beyond = granted(&mut table, "b", case(2)).expect("half of the memory is free");
+    assert_eq!(beyond.bytes, CASE);
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "b", case(2)), "a third of it is left");
+    granted(&mut table, "b", Ask::CaseEnded { room: beyond });
+    assert_eq!(table.held(true).bytes, 2 * part);
 }
 
 /// A suite that waits keeps the room that comes free, so no look lets a case pass it.

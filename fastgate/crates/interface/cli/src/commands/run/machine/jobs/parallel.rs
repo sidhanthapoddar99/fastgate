@@ -29,7 +29,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
-use fastgate_workspace::config::{JobId, Run};
+use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -292,7 +292,9 @@ impl Driver<'_, '_> {
             .suites
             .open(&dir, allowance, batch.width)
             .map_err(fault)?;
-        let looks = self.looks(&batch);
+        let targets = batch.graph.nodes().map(JobId::run_name);
+        let config = &self.work.loaded.config;
+        let looks = Looks::start(self.lease, config, targets, || batch.suites.table());
         let driven = self.drive(&mut batch, &dir, steps);
         drop(looks);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
@@ -329,13 +331,6 @@ impl Driver<'_, '_> {
             batch.warnings.extend(builds::settle(cache, passed));
         }
         report::render_selection(self, &dir, &mut batch)
-    }
-
-    /// The looks at the run's cores, when one of its targets starts its cases by the run's table.
-    fn looks(&self, batch: &Batch) -> Option<Looks> {
-        let starts_cases = batch.graph.nodes().any(|id| self.is_rust(id));
-        let turns = batch.suites.table().filter(|_| starts_cases)?;
-        Looks::start(self.lease, turns)
     }
 
     /// Ends the older pass of each started leaf that used a shared service, in a run that could not
@@ -745,7 +740,7 @@ impl Driver<'_, '_> {
                 passes: order::passes(batch, id, &window),
             };
             if let Some((run, got)) = batch.suites.start(id, suite).map_err(fault)? {
-                if (least..slots).contains(&got) {
+                if got < slots {
                     *threads = got;
                 }
                 runs.insert(id.clone(), run);
@@ -795,24 +790,22 @@ impl Driver<'_, '_> {
     /// The fewest of its `slots` that the suite `id` starts on beside the cases that run now: all of
     /// them, or fewer with a range of copies.
     fn least_slots(&self, id: &JobId, slots: u32) -> u32 {
-        let name = id.run_name();
-        let copies = self.copies(name);
-        copies.map_or(slots, |count| {
-            let run = &self.work.loaded.config.runs[name];
-            self.range_start(run, count - 1).min(slots)
-        })
+        self.range_start(id.run_name())
+            .map_or(slots, |least| least.min(slots))
     }
 
     fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {
         self.ctx.run_worker.as_ref().and_then(|p| p.databases())
     }
 
-    /// The fewest threads a suite with a range of copies starts on, when the run's plan funds
-    /// `workers` of them beside the controller. It keeps the number of workers it starts with, so
-    /// it takes at least half of them, and never fewer than its range allows.
-    fn range_start(&self, run: &Run, workers: u32) -> u32 {
-        let range = self.work.loaded.copy_range(run);
-        range.map_or(workers, |(min, _)| workers.div_ceil(2).max(min - 1))
+    /// The fewest threads the pool `name` starts on, when the run planned its copies. With a range
+    /// of them it keeps the number of workers it starts with, so it takes at least half of those that
+    /// the plan funds beside the controller, and never fewer than its range allows.
+    fn range_start(&self, name: &str) -> Option<u32> {
+        let workers = self.copies(name)? - 1;
+        let loaded = self.work.loaded;
+        let range = loaded.copy_range(&loaded.config.runs[name]);
+        Some(range.map_or(workers, |(min, _)| workers.div_ceil(2).max(min - 1)))
     }
 
     /// The copies of the pool `name`, its controller's included, when the run planned them.
@@ -885,10 +878,8 @@ impl Driver<'_, '_> {
                 id.clone(),
                 kind,
                 order::service_share(self.work.loaded, &batch.times, id),
-                self.copies(name).map_or_else(
-                    || self.work.loaded.copy_width(&config.runs[name]),
-                    |count| self.range_start(&config.runs[name], count - 1),
-                ),
+                self.range_start(name)
+                    .unwrap_or_else(|| self.work.loaded.copy_width(&config.runs[name])),
             )
         });
         let mut widths =

@@ -17,6 +17,7 @@ use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
+use fastgate_base::time::{boot_ms, millis};
 use fastgate_run::machine::Allowance;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -371,11 +372,10 @@ impl Turns {
     }
 
     /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
-    /// is idle and its cases hold every slot, one more case than now may start.
-    pub fn look(&self, busy: Busy, lasts: Duration) -> Result<(), String> {
-        let Some(until) = now().and_then(|now| now.checked_add(millis(lasts)?)) else {
-            return Ok(());
-        };
+    /// is idle and its cases hold every slot, one more case than now may start. `None`, when nothing
+    /// could be measured, takes back what an earlier look allowed.
+    pub fn look(&self, busy: Option<Busy>, lasts: Duration) -> Result<(), String> {
+        let until = boot_ms().saturating_add(millis(lasts));
         self.ask("", Ask::Look { busy, until }).map(drop)
     }
 
@@ -410,7 +410,7 @@ impl Turns {
         // replaced, which then has no name left and cannot be shown to be the run's own.
         let _lock = self.lock()?;
         let mut table = self.read()?;
-        table.expire(now());
+        table.expire(boot_ms());
         let (next, answer) = table.next(member, ask)?;
         if table.refused().is_none()
             && let Some(why) = next.refused()
@@ -446,15 +446,6 @@ impl Turns {
         let bytes = serde_json::to_vec(table).map_err(|why| why.to_string())?;
         self.folder.replace(TABLE, &bytes)
     }
-}
-
-/// The time in milliseconds on the clock that all processes of this machine share.
-fn now() -> Option<u64> {
-    fastgate_base::deadline::monotonic_now().and_then(millis)
-}
-
-fn millis(time: Duration) -> Option<u64> {
-    u64::try_from(time.as_millis()).ok()
 }
 
 #[cfg(test)]
