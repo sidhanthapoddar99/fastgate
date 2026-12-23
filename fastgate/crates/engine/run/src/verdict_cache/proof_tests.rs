@@ -35,7 +35,7 @@ fn a_complete_zero_retry_pass_is_proved_with_its_cases() {
     let (counts, names) = judged_pass(&passed(vec![case("a one"), case("a two")])).unwrap();
     assert_eq!(counts.passed.get(), 2);
     assert_eq!(counts.skipped, 1);
-    assert_eq!(names, ["Passed:a one", "Passed:a two"]);
+    assert_eq!(names, ["a one", "a two"]);
 }
 
 #[test]
@@ -84,6 +84,7 @@ fn a_failed_empty_or_reused_target_is_never_proved() {
         origin: "earlier".into(),
         passed: 1,
         after_steps: None,
+        chosen: None,
     });
     assert!(judged_pass(&reused).is_none());
 }
@@ -118,7 +119,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                         guests: Vec::new(),
                         build_settings: Default::default(),
                         only_held: false,
-                        either: false,
+                        guest: false,
                     })
                 }),
             },
@@ -156,7 +157,7 @@ fn a_pass_built_alone_is_never_stored_under_its_group_key() {
     assert!(!built_other_than_keyed(Some(&lone), Some("alone")));
     let mut either = rust_run(true);
     if let fastgate_workspace::config::RunKind::Rust(rust) = &mut either.kind {
-        rust.build.group.as_mut().expect("a group").either = true;
+        rust.build.group.as_mut().expect("a group").guest = true;
     }
     assert!(!built_other_than_keyed(Some(&either), Some("alone")));
     assert!(!built_other_than_keyed(Some(&either), Some("group")));

@@ -11,7 +11,6 @@ use fastgate_lang_unity::Unity;
 use fastgate_lang_web::Web;
 use fastgate_queue::Lease;
 use fastgate_run::language::Languages;
-use fastgate_run::verdict_cache::toolset;
 use fastgate_store::{CacheShare, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 
@@ -26,19 +25,17 @@ pub(crate) fn answers() -> Vec<u8> {
         fastgate_lang_rust::cargo::answers(),
         FLAGS.answers(),
         fastgate_workspace::git::ignore::answers(),
-        toolset::answers(),
     ];
     let told = records.iter().rposition(|record| !record.is_empty());
     records[..told.map_or(0, |last| last + 1)].join(&b'\n')
 }
 
 pub(crate) fn receive(answers: &[u8]) {
-    let mut records = answers.splitn(4, |byte| *byte == b'\n');
+    let mut records = answers.splitn(3, |byte| *byte == b'\n');
     let mut next = || records.next().unwrap_or_default();
     fastgate_lang_rust::cargo::receive(next());
     FLAGS.receive(next());
     fastgate_workspace::git::ignore::receive(next());
-    toolset::receive(next());
 }
 
 /// The language lint registers, which builds no tests.

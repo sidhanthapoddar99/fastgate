@@ -340,7 +340,12 @@ impl PageModel for Setup {
         let text = match self.place(at) {
             Some(Place::Ability(at)) => match &self.abilities[at] {
                 a if a.state == Switch::On => return nothing("It is on already."),
-                a => match &a.enable {
+                a if a.waits.is_some() => {
+                    return nothing(
+                        "Its command has done its part. It works after your next login.",
+                    );
+                }
+                a => match a.repair() {
                     Some(command) => command.clone(),
                     None => return nothing("No command turns it on."),
                 },
@@ -362,6 +367,13 @@ impl PageModel for Setup {
             text,
             folder: None,
             note: None,
+        }
+    }
+
+    fn repair(&self, _: &Cx<'_>, at: usize) -> Option<String> {
+        match self.place(at)? {
+            Place::Ability(at) => self.abilities[at].repair().cloned(),
+            _ => None,
         }
     }
 

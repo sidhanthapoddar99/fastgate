@@ -50,6 +50,8 @@ pub(super) struct Does {
     pub(super) back: std::sync::Mutex<String>,
     /// Every place that was kept.
     pub(super) kept: std::sync::Mutex<Vec<String>>,
+    /// Every command that had the terminal. None of them starts here.
+    pub(super) ran: std::sync::Mutex<Vec<String>>,
 }
 
 impl Actions for Does {
@@ -140,6 +142,10 @@ impl Actions for Does {
         std::thread::sleep(Duration::from_millis(100));
         lock(&self.kept).push(place.to_owned());
     }
+    fn run_here(&self, command: &str) -> Result<(), String> {
+        lock(&self.ran).push(command.to_owned());
+        Ok(())
+    }
     fn restart(&self, back: &str) -> String {
         *lock(&self.back) = back.to_owned();
         self.restarts.fetch_add(1, Ordering::Relaxed);
@@ -179,9 +185,13 @@ impl<F: FnMut(&str)> Screen for Frames<F> {
         self.sent.push(codes.to_owned());
         Ok(())
     }
-    fn hand_over(&mut self, restart: &dyn Fn() -> String) -> std::io::Result<String> {
+    fn hand_over<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T> {
         self.handed += 1;
-        Ok(restart())
+        Ok(work())
+    }
+    fn aside<T>(&mut self, work: impl FnOnce() -> T) -> std::io::Result<T> {
+        self.handed += 1;
+        Ok(work())
     }
 }
 

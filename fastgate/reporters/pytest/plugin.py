@@ -179,12 +179,12 @@ class Plugin:
         mine = [(self.key(item), item) for item in items]
         mine = self.nearest_first([(key, item) for key, item in mine if self.owns(key[0])])
         if self.cases is not None:
-            asked = {tuple(case) for case in self.cases}
-            config.hook.pytest_deselected(items=[item for key, item in mine if key not in asked])
-            mine = [(key, item) for key, item in mine if key in asked]
+            asked = set(self.cases)
+            config.hook.pytest_deselected(items=[item for key, item in mine if "%s %s" % key not in asked])
+            mine = [(key, item) for key, item in mine if "%s %s" % key in asked]
             if not self.exact_filter:
-                for file, name in sorted(asked - {key for key, _ in mine}):
-                    self.send("fault", message="pytest found no case %s in %s" % (name, file))
+                for case in sorted(asked - {"%s %s" % key for key, _ in mine}):
+                    self.send("fault", message="pytest found no case %s" % case)
         if self.holds is not None:
             # The name a filter reads is all after the first space of an ID; it holds one of the texts.
             held = lambda name: any(text in name for text in self.holds)

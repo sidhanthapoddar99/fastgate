@@ -10,6 +10,8 @@ A command whose stored passes answer everything never joins the queue, so it end
 
 The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
 
+What other programs keep busy beyond the reserve comes off the threads that runs can get. On a full machine even a run that needs 1 thread waits, although no run or only idle ones hold threads. From 0.7.1 the line then says who takes them: `it needs 1 thread and 0 are free; other programs use 30 of 32 cores, fastgate's runs 2`. A build or a test started without fastgate counts as another program. Start it through fastgate, or wait for it. A smaller `threads` on a run that holds idle threads does not help here. `fastgate analyze run <ID>` still shows the line afterwards. It names nobody while fastgate has no measured load yet, or when the runs alone fill the budget.
+
 A long suite that is offered only few threads waits up to 10 s for more (§ Limits for one project or target).
 
 A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
@@ -52,7 +54,7 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 `fastgate doctor` shows what fastgate can measure on this machine: whether disk writes are counted, the memory Rust builds may keep, and the disk space each checkout takes. Run it when a run stops for memory or for disk, or when `fastgate status` shows writes as `unknown`, and read its advice to the user.
 
 - `fastgate doctor --ram-retained-mib <n> --ram-peak-mib <n> --ram-checkouts <n>` says whether that many checkouts' kept builds fit beside one active build. Use it to choose `[ram] budget`, which only the user sets, in the home's file.
-- `fastgate doctor --fix io-accounting` changes the user's systemd settings and asks on the terminal. Only the user runs it.
+- `fastgate doctor --fix io-accounting` lets systemd count the bytes each run writes. Without it, most runs show `not recorded` for what they wrote, because fastgate can count it only while one target runs alone. It shows the change, asks for a yes, and `sudo` asks for the password. It works after the user's next login. Only the user runs it: in a terminal, or on the live view's page Global, where `f` on the row that is off, or a click on its button, runs the same command. The view steps aside for it, passes on what is typed and keeps none of it, and the command ends with the view.
 
 ## Limits for one project or target
 

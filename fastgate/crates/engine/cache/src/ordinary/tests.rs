@@ -189,11 +189,7 @@ fn a_pass_a_power_cut_tore_is_no_pass() {
     };
     let key = store.verdict_key(scope, "t", run);
     let remember = || {
-        let pass = VerdictPass {
-            origin: "first".into(),
-            counts: counts(),
-            cases: store.verdict_cases(["case"]),
-        };
+        let pass = VerdictPass::new("first", counts(), store.verdict_cases(["case"]));
         let attempt = attempt(store, root, "t", &key);
         store
             .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()])

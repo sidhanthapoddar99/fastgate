@@ -11,11 +11,17 @@ use std::collections::BTreeMap;
 const MOST: usize = 5;
 
 /// The target's `skip_list`, or `None` when the list left nothing out. A reused pass has no rows
-/// to say it, and left out every case that the list names today, because its key holds them.
+/// to say it, and left out every case that the list names today, because its key holds them. In a
+/// run that keeps to some cases it says those of them alone.
 pub(super) fn document(target: &TargetReport, runs: &BTreeMap<String, Run>) -> Option<Value> {
     let mut skipped: Vec<SkipEntry> = target.skip_list.skipped.clone();
-    for (leaf, ..) in target.reused_leaves(&[]) {
-        let entries = runs.get(leaf).into_iter().flat_map(Run::left_out).cloned();
+    for (leaf, _, pass) in target.reused_leaves(&[]) {
+        let kept = |entry: &&SkipEntry| {
+            let chosen = pass.chosen.as_ref();
+            chosen.is_none_or(|chosen| chosen.left_out.contains(&entry.case))
+        };
+        let entries = runs.get(leaf).into_iter().flat_map(Run::left_out);
+        let entries = entries.filter(kept).cloned();
         skipped.extend(entries.map(|mut entry| {
             if !target.parts.is_empty() {
                 entry.case = format!("{leaf}::{}", entry.case);

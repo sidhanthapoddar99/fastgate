@@ -7,7 +7,6 @@ use crate::updates::{self, UpgradeMove};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
-use ratatui::crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind, read};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -15,46 +14,6 @@ use std::time::Duration;
 pub(super) fn thread(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     let builder = std::thread::Builder::new().name(name.into());
     builder.spawn(run).map(drop)
-}
-
-/// Waits for keys and changes of the window's size.
-pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
-    let mail = links.mail.clone();
-    thread("fastgate-tui-keys", move || {
-        loop {
-            let sent = match read() {
-                Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => {
-                    mail.send(Mail::Said(Msg::Key(key)))
-                }
-                Ok(Event::Mouse(event)) if wanted(event.kind) => {
-                    mail.send(Mail::Said(Msg::Mouse(event)))
-                }
-                Ok(Event::Resize(width, height)) => {
-                    mail.send(Mail::Said(Msg::Resized(width, height)))
-                }
-                Ok(_) => Ok(()),
-                Err(error) => {
-                    let why = format!("no more keys can be read: {error}");
-                    drop(mail.send(Mail::Ended(why)));
-                    return;
-                }
-            };
-            if sent.is_err() {
-                return;
-            }
-        }
-    })
-}
-
-/// A click, the wheel, or a move, which can start or end a hover. Drags ask for nothing here.
-fn wanted(kind: MouseEventKind) -> bool {
-    matches!(
-        kind,
-        MouseEventKind::Down(MouseButton::Left)
-            | MouseEventKind::Moved
-            | MouseEventKind::ScrollDown
-            | MouseEventKind::ScrollUp
-    )
 }
 
 /// Where the reader leaves documents. However the reader ends, a panic included, the screen

@@ -1,7 +1,10 @@
 //! What a run did, told in full where a detail scrolls: where its time went, what it used of the
 //! machine, and each of its targets. A run that goes on tells what each target does now. Every
-//! bar and every target says all that is known of it under the mouse.
+//! bar and every target says all that is known of it under the mouse. One that ended tells last why
+//! it did not pass.
 
+mod broke;
+mod ended;
 mod live;
 mod targets;
 mod used;
@@ -12,6 +15,7 @@ use crate::fmt;
 use crate::model::runs::silent;
 use crate::pages::said::Said;
 use crate::theme::Role;
+pub(crate) use ended::{Rows, ended};
 use fastgate_status::CommandRun;
 pub(crate) use live::doing;
 use ratatui::text::Line;
@@ -22,7 +26,7 @@ pub(crate) use went::{means, whole};
 pub(crate) const NOT_KEPT: &str = "not recorded";
 
 /// All that is kept of what a run did. Nothing for one that was stopped before it could say.
-pub(crate) fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {
+fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> Said {
     let mut said = Said::default();
     if silent(run).is_some() {
         return said;

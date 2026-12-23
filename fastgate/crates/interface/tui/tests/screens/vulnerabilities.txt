@@ -432,12 +432,12 @@
  │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            row                                           │
  │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ D          Global: list every recommended option not     │
  │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            taken, and take them all                      │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ Space      Global: choose the project of the row, or     │
- │                    │ │ ·         in a small chart: no run that day                            │ │            leave it out again                            │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ a          Global: choose every temporary project, or    │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            none of them                                  │
- │ fastgate slot-3    │                                                                            │ X          Global: show what removing the chosen         │
- │ ○ this project     │                                                                            │            projects takes, and ask                       │
- ╰────────────────────╯                                                                            │ u          Vulnerabilities: read the lists again from    │
+ │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ f          Global: turn on what the row says is off,     │
+ │                    │ │ ·         in a small chart: no run that day                            │ │            here, with the command it names               │
+ │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ Space      Global: choose the project of the row, or     │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            leave it out again                            │
+ │ fastgate slot-3    │                                                                            │ a          Global: choose every temporary project, or    │
+ │ ○ this project     │                                                                            │            none of them                                  │
+ ╰────────────────────╯                                                                            │ X          Global: show what removing the chosen         │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

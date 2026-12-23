@@ -12,20 +12,10 @@ use crate::widgets::{ends, filled};
 use fastgate_status::CommandFailure;
 use ratatui::text::{Line, Span};
 
-/// What the command is called that does the run or its failure again.
-const AGAIN: &str = "Run it again";
-
-/// The command that `c` copies now, under what failed: the failure in view again, else the whole
+/// The command that `c` copies now, in a box of its own: the failure in view again, else the whole
 /// run.
-pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16, short: bool) -> Vec<Line<'static>> {
-    let rows = if short { 1 } else { crate::pages::Room::ALL };
-    let room = crate::pages::Room { width, rows };
-    opened.rerun().block_in(cx, AGAIN, room)
-}
-
-/// The same in a box of its own, for a run with nothing else to say there.
-pub(super) fn again_alone(cx: &Cx<'_>, opened: &Opened, width: u16) -> Detail {
-    opened.rerun().boxed(cx, AGAIN, width)
+pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16) -> Detail {
+    opened.rerun().boxed(cx, "Run it again", width)
 }
 
 /// The failures of the selected target when there is more to say than the first one, which stands

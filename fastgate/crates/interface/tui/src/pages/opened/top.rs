@@ -133,10 +133,7 @@ pub(super) fn failed(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'sta
             let t = cx.theme;
             let (sign, _, role) = outcome(&run.result);
             let role = t.style(role).patch(strong());
-            let why = match run.result.as_str() {
-                fastgate_status::outcome::NOT_RUN => "  Why it could not run was not kept.",
-                _ => "  No cause and no file was kept for it.",
-            };
+            let why = format!("  {}", words::no_cause(run));
             vec![
                 Line::from(Span::styled(format!("{sign} {broke}"), role)),
                 Line::from(t.span(Role::Dim, why)),

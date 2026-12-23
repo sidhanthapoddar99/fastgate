@@ -13,6 +13,7 @@ pub(crate) mod fixture;
 pub(crate) mod go_seed;
 mod history;
 pub(crate) mod interrupt;
+pub(crate) mod io_host;
 pub(crate) mod looks;
 pub(crate) mod manager;
 pub(crate) mod recorder;
@@ -20,6 +21,7 @@ pub(crate) mod sample_repo;
 mod scripts;
 mod step_logs;
 pub(crate) mod terminal;
+pub(crate) mod tools;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;
@@ -263,11 +265,12 @@ impl Sample {
     }
 
     pub(crate) fn command(&self) -> Command {
-        let mut cmd = command(
-            Path::new(env!("CARGO_BIN_EXE_fastgate")),
-            self.home.path(),
-            self.runtime.path(),
-        );
+        self.command_of(Path::new(env!("CARGO_BIN_EXE_fastgate")))
+    }
+
+    /// `program` with the environment that the sample gives fastgate.
+    pub(crate) fn command_of(&self, program: &Path) -> Command {
+        let mut cmd = command(program, self.home.path(), self.runtime.path());
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .env("FG_TEST_VIEW_RUNTIME", self.views.path());

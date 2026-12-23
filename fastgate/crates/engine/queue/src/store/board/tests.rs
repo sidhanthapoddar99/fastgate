@@ -7,6 +7,7 @@ fn target(name: &str, state: State) -> Target {
         state,
         started_ms: Some(5),
         ended_ms: None,
+        filter: None,
         usual_ms: None,
         tests: Some(3),
         waits: None,

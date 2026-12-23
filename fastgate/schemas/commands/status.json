@@ -949,9 +949,19 @@
           "type": "string",
           "description": "The version of fastgate it runs with. A run of an older fastgate does not say it."
         },
+        "filter": {
+          "type": "string",
+          "description": "The filter of a run that was given --filter or --case. Absent for a full run, and for one that does not say it."
+        },
         "threads": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Its share of the machine: how many threads, such as tests, it may start at once. It is no hard limit, because a test can start programs of its own."
+        },
+        "threads_max": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The most it asked for."
         },
         "memory": {
           "type": "integer",
@@ -1024,8 +1034,9 @@
               "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
               "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
               "ended_ms": {"type": "integer", "minimum": 0},
-              "usual_ms": {"type": "integer", "minimum": 0},
-              "tests": {"type": "integer", "minimum": 0},
+              "filter": {"type": "string", "description": "The filter of a run that was given --filter or --case."},
+              "usual_ms": {"type": "integer", "minimum": 0, "description": "The median time of its full runs, or of those with the same filter. Absent when it is not known."},
+              "tests": {"type": "integer", "minimum": 0, "description": "The tests that the newest of those runs judged."},
               "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."}
             }
           }
@@ -2074,6 +2085,10 @@
               "type": "null"
             }
           ]
+        },
+        "waits_for": {
+          "type": "string",
+          "description": "What a person still has to do, when `enable`'s command has done its part and the ability is off until then."
         }
       }
     },

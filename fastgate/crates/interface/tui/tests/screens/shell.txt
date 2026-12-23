@@ -105,12 +105,12 @@
  │ ·     │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
  │ ·     │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
  │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
+ │ 9 !1  │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
- │ ·     │ │ Time         58s  no usual time yet                              │
- │ ·     │ │ Why          timed out after 30s waiting for .sidebar            │
- │ ?     │ │              tests/sidebar.spec.ts:31                            │
- │ ·     │ │ Project      harbor                                              │
+ │ ·     │ │ Run it again  fastgate run web  ⧉ c                              │
+ │ ·     │ │ ── Why it failed ─────────────────────── ✗ 1 of 183 tests failed │
+ │ ?     │ │ timed out after 30s waiting for .sidebar                         │
+ │ ·     │ │ tests/sidebar.spec.ts:31                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
@@ -135,7 +135,7 @@
  │ ·     │ │ Time         2m 41s  no usual time yet                           │
  │ ·     │ │ Project      harbor                                              │
  │ ?     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
- │ ·     │ │ Started      14:27, by Claude Code                               │
+ │ ·     │ │ Run it again  fastgate gate --all  ⧉ c                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit

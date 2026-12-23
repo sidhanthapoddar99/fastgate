@@ -55,15 +55,15 @@ fn a_target_whose_packages_the_default_kinds_test_is_a_guest_of_their_group() {
     assert!(named.guests.is_empty());
 }
 
-/// A guest plans the group in every run, so each run asks for a pass of either build. It takes part
-/// in the group's build beside a member alone, on the member's own terms: with one member that
+/// A guest plans the group in every run, so each run makes the keys of both builds. It takes part in
+/// the group's build beside a member alone, on the member's own terms: with one member that
 /// runs, only a folder that holds the build already saves compiling the others' packages.
 #[test]
 fn a_guest_builds_with_the_members_beside_one_and_alone_in_every_other_run() {
     let alone = "[rust]\none-target = \"alone\"\n";
     let group = "[rust]\none-target = \"group\"\n";
     let as_guest = |member: &RustGroup| RustGroup {
-        either: true,
+        guest: true,
         ..member.clone()
     };
     for (rust, selection, only_held) in [
@@ -73,7 +73,8 @@ fn a_guest_builds_with_the_members_beside_one_and_alone_in_every_other_run() {
         (alone, &["app", "core", "core-it"], false),
     ] {
         let member = planned(rust, selection, "core").expect("the group");
-        assert_eq!((member.only_held, member.either), (only_held, only_held));
+        assert_eq!((member.only_held, member.guest), (only_held, false));
+        assert_eq!(member.either(), only_held);
         assert_eq!(guests(&member), ["core-it"]);
         let beside = planned(rust, selection, "core-it").expect("the group");
         assert_eq!(beside, as_guest(&member), "one build: {rust} {selection:?}");
@@ -88,7 +89,7 @@ fn a_guest_builds_with_the_members_beside_one_and_alone_in_every_other_run() {
     for selection in without {
         for rust in ["", group] {
             let planned = planned(rust, selection, "core-it").expect("the group");
-            assert!(planned.either && planned.guests.is_empty(), "{selection:?}");
+            assert!(planned.guest && planned.guests.is_empty(), "{selection:?}");
         }
         assert_eq!(planned(alone, selection, "core-it"), None);
     }

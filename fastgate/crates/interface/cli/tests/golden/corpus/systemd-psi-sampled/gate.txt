@@ -198,7 +198,7 @@ exit: Some(0)
             "peak_bytes": <live>,
             "peak_scope": "cgroup slice",
             "write_bytes": 0,
-            "write_source": "getrusage",
+            "write_source": <host counter>,
             "write_reason": null,
             "build_placement": "disk",
             "build_placement_reason": "this runner has no managed native Cargo entry",
@@ -569,7 +569,8 @@ exit: Some(0)
             },
             "reused": {
               "origin": "<gate-run>",
-              "passed": 1
+              "passed": 1,
+              "says": "reused from the last pass, nothing ran, `--no-cache` runs fresh"
             },
             "cache": {
               "state": "reused",
@@ -886,7 +887,7 @@ exit: Some(1)
             "peak_bytes": <live>,
             "peak_scope": "cgroup slice",
             "write_bytes": 0,
-            "write_source": "getrusage",
+            "write_source": <host counter>,
             "write_reason": null,
             "build_placement": "disk",
             "build_placement_reason": "this runner has no managed native Cargo entry",

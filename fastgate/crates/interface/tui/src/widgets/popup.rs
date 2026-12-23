@@ -103,6 +103,8 @@ pub(crate) fn draw(
 ) {
     let area = area(over, popup.lines.len());
     dim(t, buf, area);
+    // A cell of the page keeps its bold under a text that sets no weight of its own.
+    ratatui::widgets::Widget::render(ratatui::widgets::Clear, area, buf);
     let head = Head::new(popup.title.clone()).focused(true);
     let inner = panel::draw(t, buf, area, &head);
     let lines = Rect {
@@ -135,6 +137,25 @@ pub(crate) fn at(over: Rect, popup: &Popup, at: Position) -> Option<Option<usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_of_the_page_under_the_box_shines_through() {
+        let t = Theme::exact(Scheme::Violet);
+        let over = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(over);
+        buf.set_style(over, t.bold().add_modifier(Modifier::UNDERLINED));
+        let popup = Popup {
+            title: Line::raw("Title"),
+            lines: vec![Line::raw("plain words")],
+            tags: vec![None],
+            keys: Line::default(),
+        };
+        draw(&t, &mut buf, over, &popup, None);
+        let inner = panel::inner(area(over, 1));
+        let heavy = (inner.x..inner.x + 11).filter(|x| !buf[(*x, inner.y)].modifier.is_empty());
+        assert_eq!(heavy.count(), 0);
+    }
+
     use crate::shell::layout::Frame;
     use crate::theme::Scheme;
     use ratatui::style::{Color, Modifier, Style};

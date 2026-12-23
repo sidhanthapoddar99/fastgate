@@ -66,13 +66,22 @@ pub struct Running {
     /// The version of fastgate it runs with. `None` for a run of an older one, which does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fastgate: Option<String>,
+    /// The filter of a run that was given `--filter` or `--case`. `None` for a full run, and for
+    /// one that does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    /// Its share of the machine: how many threads, such as tests, it may start at once.
     pub threads: u32,
+    /// The most it asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads_max: Option<u32>,
     pub memory: u64,
     /// What its slice uses now, when it has one that could be read.
     pub memory_now: Option<u64>,
     pub cpu_threads: Option<f64>,
     pub running_ms: u64,
-    /// The target's median time from the store, when it has one.
+    /// The median time of its target's full runs, or of those with the same filter, when it is
+    /// known.
     pub usual_ms: Option<u64>,
     pub pid: u32,
     /// False once the process that took the lease has exited.

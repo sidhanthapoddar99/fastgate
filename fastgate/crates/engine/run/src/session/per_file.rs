@@ -309,7 +309,8 @@ fn report(
     TargetReport {
         left_running: target::longest_wait(samples.left, &verdict.cases),
         cases: verdict.cases,
-        skipped: verdict.skipped,
+        skipped: verdict.skipped.len(),
+        skipped_cases: verdict.skipped,
         skip_list: list.map(&show),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,

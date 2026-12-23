@@ -1,6 +1,9 @@
 //! Which cases of a target a run keeps: the one rule every runner shares.
 
+use super::Grain;
 use crate::case::CaseId;
+use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// Which cases of a target a run keeps.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -14,16 +17,59 @@ pub enum Filter {
 
 impl Filter {
     /// The filter of the texts `--filter` gave, each a case's name may hold, or `None` without one.
-    pub fn holds(texts: Vec<String>) -> Option<Self> {
+    /// A text that was given twice counts once.
+    pub fn holds(mut texts: Vec<String>) -> Option<Self> {
+        let mut seen = HashSet::new();
+        texts.retain(|text| seen.insert(text.clone()));
         (!texts.is_empty()).then_some(Self::Holds(texts))
+    }
+
+    /// The same filter whatever the order of its texts.
+    pub fn ordered(&self) -> Cow<'_, Self> {
+        match self {
+            Self::Holds(texts) if !texts.is_sorted() => {
+                let mut texts = texts.clone();
+                texts.sort_unstable();
+                Cow::Owned(Self::Holds(texts))
+            }
+            _ => Cow::Borrowed(self),
+        }
     }
 
     /// One rule for every runner, so the cases fastgate expects are the cases the runner was
     /// asked for.
     pub fn matches(&self, id: &CaseId) -> bool {
+        self.takes(Grain::Case, id)
+    }
+
+    /// The same rule for a runner that lists its cases at `grain`.
+    pub fn takes(&self, grain: Grain, id: &CaseId) -> bool {
         match self {
-            Self::Holds(texts) => texts.iter().any(|text| id.name().contains(text.as_str())),
-            Self::Case(c) => c == id,
+            Self::Holds(texts) => {
+                let name = self.reads(grain, id);
+                texts.iter().any(|text| name.contains(text.as_str()))
+            }
+            Self::Case(case) => case == id,
+        }
+    }
+
+    /// What the filter reads of a case: its whole ID, for one exact case or a runner that lists
+    /// files, or only its own name.
+    pub(crate) fn reads<'a>(&self, grain: Grain, id: &'a CaseId) -> &'a str {
+        match grain == Grain::File || matches!(self, Self::Case(_)) {
+            true => &id.0,
+            false => id.name(),
+        }
+    }
+
+    /// Whether the filter takes the case `id` in every run over the same files, for a runner whose
+    /// tests make the end of their names while they run, from the first `opens` on. `None` when
+    /// it takes the case by that end, which another run can make another way.
+    pub fn takes_always(&self, id: &CaseId, opens: char) -> Option<bool> {
+        let written = |id: &CaseId| id.0.split(opens).next().map(|name| CaseId(name.to_owned()));
+        match self.matches(id) {
+            true => written(id).filter(|name| self.matches(name)).map(|_| true),
+            false => Some(false),
         }
     }
 
@@ -189,4 +235,36 @@ fn a_text_is_an_error_only_when_no_target_took_a_case_with_it() {
     assert!(causes(&[(false, &left_b), (false, &all)]).is_empty());
     // Every target missed: each target's own miss is the error.
     assert!(causes(&[(true, &[]), (true, &[])]).is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_filter_is_one_thing_whatever_the_order_of_its_texts() {
+    let holds = |texts: &[&str]| {
+        let texts = texts.iter().map(|t| (*t).to_owned()).collect();
+        Filter::holds(texts).expect("texts")
+    };
+    let one = holds(&["a", "b"]);
+    assert_eq!(holds(&["b", "a", "b"]).texts(), ["b", "a"]);
+    for same in [&["a", "b"][..], &["b", "a"], &["b", "a", "b"]] {
+        assert_eq!(*holds(same).ordered(), one);
+    }
+    assert_ne!(*holds(&["a"]).ordered(), one);
+    let case = Filter::Case(CaseId("b a".into()));
+    assert_eq!(*case.ordered(), case);
+}
+
+#[cfg(test)]
+#[test]
+fn a_name_that_a_run_makes_decides_nothing_about_another_run() {
+    let holds = |text: &str| Filter::Holds(vec![text.to_owned()]);
+    let made = CaseId("tests/a.py test_data[at 0x7f]".into());
+    assert_eq!(holds("test_data").takes_always(&made, '['), Some(true));
+    assert_eq!(holds("other").takes_always(&made, '['), Some(false));
+    assert_eq!(holds("0x7f").takes_always(&made, '['), None);
+    let exact = Filter::Case(made.clone());
+    assert_eq!(exact.takes_always(&made, '['), None);
+    let plain = CaseId("tests/a.py test_plain".into());
+    let exact = Filter::Case(plain.clone());
+    assert_eq!(exact.takes_always(&plain, '['), Some(true));
 }

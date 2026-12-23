@@ -305,3 +305,82 @@ fn cases_that_two_targets_judged_are_said_to_overlap() {
         assert!(!screen.contains("overlap"), "{screen}");
     }
 }
+
+/// The boxes of the page by their titles, from the top, each with its lines.
+fn boxed(screen: &str) -> Vec<(String, String)> {
+    let mut boxes: Vec<(String, String)> = Vec::new();
+    for line in screen.lines() {
+        if let Some((_, title)) = line.rsplit_once("╭ ") {
+            boxes.push((title.to_owned(), String::new()));
+        } else if let (Some((_, lines)), Some(text)) = (boxes.last_mut(), inside(line)) {
+            lines.push_str(text.trim());
+            lines.push('\n');
+        }
+    }
+    boxes
+}
+
+#[test]
+fn a_failed_run_has_its_command_in_a_box_of_its_own_as_one_that_passed() {
+    let passed = friday(|run| {
+        run.result = "passed".into();
+        run.edited = None;
+        run.failures.clear();
+    });
+    for size in [FULL, WIDE, (200, 60)] {
+        let screen = opened(friday(|_| ()), size, None).screen(size.0, size.1);
+        let boxes = boxed(&screen);
+        let at = boxes
+            .iter()
+            .position(|(title, _)| title.starts_with("Failures ─"));
+        let at = at.unwrap_or_else(|| panic!("no failures\n{screen}"));
+        assert!(boxes[at].0.contains("Run ID "), "{screen}");
+        assert!(!boxes[at].1.contains("Run it again"), "{screen}");
+        assert!(!boxes[at].1.contains('⧉'), "{screen}");
+        let (title, lines) = &boxes[at + 1];
+        assert!(title.starts_with("Run it again ─"), "{screen}");
+        assert!(title.ends_with("⧉ c ─╮"), "{screen}");
+        assert!(lines.starts_with("fastgate run "), "{screen}");
+        assert!(boxes[at + 2].0.starts_with("Time line ─"), "{screen}");
+        let screen = opened(passed.clone(), size, None).screen(size.0, size.1);
+        assert!(!screen.contains("Failures"), "{screen}");
+        assert!(screen.contains("╭ Run it again ─"), "{screen}");
+    }
+}
+
+#[test]
+fn the_box_of_the_command_is_copied_by_its_icon_its_text_and_its_key() {
+    let mut stage = opened(friday(|_| ()), FULL, None);
+    let screen = stage.screen(120, 40);
+    let place = |text: &str| {
+        let found = screen.lines().zip(0u16..).find_map(|(line, y)| {
+            let x = line[..line.find(text)?].chars().count();
+            Some((u16::try_from(x).ok()?, y))
+        });
+        found.unwrap_or_else(|| panic!("no {text:?}\n{screen}"))
+    };
+    stage.did.clear();
+    stage.press("c");
+    let keyed = format!("{:?}", stage.did);
+    assert!(keyed.contains("--case"), "{keyed}");
+    for at in ["⧉ c", "fastgate run --no-fail-fast"] {
+        stage.did.clear();
+        let click = MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left);
+        stage.mouse(click, place(at));
+        assert_eq!(format!("{:?}", stage.did), keyed, "{at}");
+    }
+}
+
+#[test]
+fn what_failed_nothing_is_not_headed_failures() {
+    let edited = friday(|run| {
+        run.result = "passed".into();
+        run.failures.clear();
+    });
+    let screen = opened(edited, FULL, None).screen(120, 40);
+    says(&screen, &["╭ For older code ─", "2 files changed"]);
+    assert!(!screen.contains("Failures"), "{screen}");
+    let screen = opened(friday(stopped::older), FULL, None).screen(120, 40);
+    says(&screen, &["╭ How far it got ─", "╭ Run it again ─"]);
+    assert!(!screen.contains("Failures"), "{screen}");
+}

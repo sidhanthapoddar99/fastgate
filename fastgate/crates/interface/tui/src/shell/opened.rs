@@ -1,5 +1,5 @@
 //! An opened run in its boxes: the verdict in the title row, the key numbers, what failed, the
-//! time line, and the log, which has the keys. Drawing and the keys that scroll the log both ask
+//! command that does it again, the time line, and the log, which has the keys. Drawing and the keys that scroll the log both ask
 //! [`Plan::of`], so they never disagree.
 
 use super::bars;
@@ -25,9 +25,8 @@ const TILES: u16 = 4;
 /// Where each box of an opened run stands. A box without room is empty.
 pub(crate) struct Plan {
     pub(crate) tiles: Rect,
-    fault: Rect,
-    /// What the box of failures says.
-    failed: Detail,
+    /// What failed, then the command that does it again. Nothing failed in a run that passed.
+    told: Vec<(Rect, Detail)>,
     pub(crate) timeline: Rect,
     pub(crate) log: Rect,
 }
@@ -39,8 +38,7 @@ impl Plan {
         if opened.pane == Pane::LogOnly {
             return Self {
                 tiles: none,
-                fault: none,
-                failed: Detail::default(),
+                told: Vec::new(),
                 timeline: none,
                 log: page,
             };
@@ -70,27 +68,22 @@ impl Plan {
         let inner = page.width.saturating_sub(SIDES);
         let log = log_least(rest.height);
         let free = rest.height.saturating_sub(log);
-        // `one`: the command stands on one line.
-        let shared = |one: bool| {
-            let failed = opened::fault(cx, opened, (inner, one));
-            let rows = u16::try_from(failed.lines.len()).unwrap_or(u16::MAX);
-            let (fault, timeline) = shares(free, rows.saturating_add(EDGE_ROWS), wanted);
-            // The table comes whole or with fewer rows, so the box may leave a line to the log.
-            (fault, filled(opened, timeline), failed)
-        };
-        let one = shared(true);
-        // The command takes lines of its own only on a page with room for the key numbers, and
-        // where that costs the time line none of its rows.
-        let own = (!short).then(|| shared(false)).filter(|own| own.1 >= one.1);
-        let (fault, timeline, failed) = own.unwrap_or(one);
-        let after = down(rest, fault);
+        let (failed, again) = opened::boxes(cx, opened, inner);
+        let boxes: Vec<Detail> = failed.into_iter().chain([again]).collect();
+        let rows: Vec<u16> = boxes.iter().map(rows_of).collect();
+        let (heights, timeline) = shares(free, &rows, wanted);
+        // The table comes whole or with fewer rows, so the box may leave a line to the log.
+        let timeline = filled(opened, timeline);
+        let mut after = rest;
+        let told = heights.into_iter().zip(boxes).map(|(height, detail)| {
+            let area = Rect { height, ..after };
+            after = down(after, height);
+            (area, detail)
+        });
+        let told = told.collect();
         Self {
             tiles,
-            fault: Rect {
-                height: fault,
-                ..rest
-            },
-            failed,
+            told,
             timeline: Rect {
                 height: timeline,
                 ..after
@@ -104,16 +97,21 @@ impl Plan {
         inner_room(self.log)
     }
 
-    /// The button under `at` in the box of what failed: on its edge, or in its lines.
+    /// The button under `at` in the box of what failed or of the command: on its edge, or in its
+    /// lines.
     pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
-        if !self.fault.contains(at) {
-            return None;
-        }
-        let head = head_of(&self.failed);
-        let edge = panel::note(self.fault, &head)
+        let (area, detail) = self.told.iter().find(|(area, _)| area.contains(at))?;
+        let head = head_of(detail);
+        let edge = panel::note(*area, &head)
             .and_then(|note| on_button(note, std::slice::from_ref(&head.note), 0, at));
-        edge.or_else(|| on_button(panel::inner(self.fault), &self.failed.lines, 0, at))
+        edge.or_else(|| on_button(panel::inner(*area), &detail.lines, 0, at))
     }
+}
+
+/// The rows of a box that shows all its lines.
+fn rows_of(detail: &Detail) -> u16 {
+    let lines = u16::try_from(detail.lines.len()).unwrap_or(u16::MAX);
+    lines.saturating_add(EDGE_ROWS)
 }
 
 /// The rows of the time line's box in at most `rows`, without a line that would stay empty.
@@ -136,23 +134,29 @@ fn timeline_least(wanted: u16) -> u16 {
     }
 }
 
-/// The rows of what failed and of the time line in `free`, which is what the log leaves. What
-/// failed keeps its first line, then the time line has its least or gives way whole, so neither
-/// takes the log's rows; what is left goes to what failed, then to the time line.
-fn shares(free: u16, fault: u16, timeline: u16) -> (u16, u16) {
-    let one = EDGE_ROWS + 1;
+/// The rows of each box in `boxes`, which wants so many, and of the time line in `free`, which is
+/// what the log leaves. The first box keeps its first line, then the time line has its least or
+/// gives way whole, so neither takes the log's rows. What is left goes to the first box, then to
+/// the next where it fits whole, then to the time line.
+fn shares(free: u16, boxes: &[u16], timeline: u16) -> (Vec<u16>, u16) {
+    let first = boxes.first().copied().unwrap_or(0);
+    let given = first.min(EDGE_ROWS + 1).min(free);
     let least = timeline_least(timeline);
-    let fault_least = fault.min(one).min(free);
-    let free = free - fault_least;
-    if free < least {
-        return (fault.min(fault_least + free).max(fault_least), 0);
+    let least = if free - given < least { 0 } else { least };
+    let mut spare = free - given - least;
+    let more = (first - given).min(spare);
+    spare -= more;
+    let mut heights = vec![given + more];
+    for wants in boxes.iter().skip(1) {
+        let height = if *wants <= spare { *wants } else { 0 };
+        spare -= height;
+        heights.push(height);
     }
-    let spare = free - least;
-    let fault_more = fault.saturating_sub(fault_least).min(spare);
-    let timeline_more = (timeline + EDGE_ROWS)
-        .saturating_sub(least)
-        .min(spare - fault_more);
-    (fault_least + fault_more, least + timeline_more)
+    let more = match least {
+        0 => 0,
+        _ => (timeline + EDGE_ROWS).saturating_sub(least).min(spare),
+    };
+    (heights, least + more)
 }
 
 /// `over`: the button under the mouse, whose whole text shows that a click takes it.
@@ -177,12 +181,12 @@ pub(super) fn draw(
     if plan.tiles.height > 0 {
         bars::tiles(cx, opened::tiles(cx, opened), buf, plan.tiles);
     }
-    if plan.fault.height > 0 {
-        let head = head_of(&plan.failed);
-        let inside = panel::draw(t, buf, plan.fault, &head);
-        panel::fill(buf, inside, plan.failed.lines.iter().cloned());
-        details::highlight(t, buf, inside, (&plan.failed.lines, 0), over);
-        if let Some(edge) = panel::note(plan.fault, &head) {
+    for (area, detail) in plan.told.iter().filter(|(area, _)| area.height > 0) {
+        let head = head_of(detail);
+        let inside = panel::draw(t, buf, *area, &head);
+        panel::fill(buf, inside, detail.lines.iter().cloned());
+        details::highlight(t, buf, inside, (&detail.lines, 0), over);
+        if let Some(edge) = panel::note(*area, &head) {
             details::highlight(t, buf, edge, (&[head.note], 0), over);
         }
     }

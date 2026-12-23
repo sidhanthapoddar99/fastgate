@@ -3,7 +3,7 @@
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{
-    Silent, cases_of, reuses_none, run_usual, run_written, runs_like, silent,
+    FRESH, Silent, asked_fresh, cases_of, run_usual, run_written, runs_like, silent,
 };
 use crate::model::speed::middle;
 use crate::model::sum::{Ratio, Sum, ratio};
@@ -82,13 +82,12 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let passed = format!("{} passed", fmt::number(sum(|c| c.passed)));
     let mut context = others_in_words(cx, &others);
     if context.is_empty() {
-        let why = reuses_none(run).map_or_else(Vec::new, |flag| {
-            vec![
-                format!("all of them; {flag} reuses no pass"),
-                format!("{flag} reuses no pass"),
-                format!("{flag}, no reuse"),
-            ]
-        });
+        let why = [
+            format!("all of them; {FRESH} reuses no pass"),
+            format!("{FRESH} reuses no pass"),
+            format!("{FRESH}, no reuse"),
+        ];
+        let why = why.into_iter().filter(|_| asked_fresh(run));
         let fits = why.into_iter().find(|why| fmt::cells(why) <= cells);
         context.push(Span::raw(fits.unwrap_or_else(|| "all of them".into())));
     }

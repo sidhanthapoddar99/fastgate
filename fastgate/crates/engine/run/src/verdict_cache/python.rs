@@ -12,6 +12,7 @@ use fastgate_cache::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 /// Tools that run a command in an environment of their own, and the words that make them say where
@@ -42,6 +43,8 @@ struct Found {
     environments: BTreeSet<PathBuf>,
     /// Where each Python that is in no environment lies.
     system: BTreeSet<PathBuf>,
+    /// The version managers whose own program the search for them rests on.
+    managers: Mutex<BTreeSet<PathBuf>>,
 }
 
 /// The facts that the key holds for the packages of each Python that `required`, the programs a
@@ -99,6 +102,11 @@ impl Place<'_> {
     /// What each Python in `found` has installed.
     fn state_of(&self, found: Found, until: Instant) -> Result<Vec<(String, String)>, Unkeyable> {
         let mut facts = Vec::new();
+        for manager in (found.managers.into_inner()).unwrap_or_else(PoisonError::into_inner) {
+            let state = super::tools::toolset::identity(&manager)
+                .ok_or_else(|| Unkeyable::new("a version manager could not be read".into()))?;
+            facts.push((format!("version manager {}", manager.display()), state));
+        }
         for home in &found.environments {
             facts.push(self.packages(home, until)?);
         }
@@ -136,7 +144,10 @@ impl Place<'_> {
     /// Finds the Python that runs `program`: the one it is, the one whose environment holds it, or
     /// the one that the first line of its script names.
     fn trace(&self, program: &str, found: &mut Found, depth: u8) -> Result<(), Unkeyable> {
-        let Some(path) = declared::program(self.cwd, self.search, program, self.which)? else {
+        let which = declared::noting(self.which, &found.managers);
+        let path = declared::program(self.cwd, self.search, program, &which)?;
+        drop(which);
+        let Some(path) = path else {
             return Ok(());
         };
         let real = fastgate_base::path::canonical(&path)

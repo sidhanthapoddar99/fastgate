@@ -47,6 +47,14 @@ pub(crate) fn reused_names(run: &CommandRun) -> String {
     names.join(", ")
 }
 
+/// What is said of a run that broke and kept no cause.
+pub(crate) fn no_cause(run: &CommandRun) -> &'static str {
+    match run.result.as_str() {
+        fastgate_status::outcome::NOT_RUN => "Why it could not run was not kept.",
+        _ => "No cause and no file was kept for it.",
+    }
+}
+
 /// What happened to a run that was stopped before it told what it did.
 pub(crate) fn stopped(run: &CommandRun, silent: Silent) -> String {
     match silent {

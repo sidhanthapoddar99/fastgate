@@ -14,6 +14,7 @@ mod containers;
 mod coordinator;
 mod created;
 mod environment;
+mod filtered;
 mod first_here;
 mod git_calls;
 #[cfg(unix)]
@@ -22,6 +23,7 @@ mod holes;
 mod left_behind;
 #[cfg(target_os = "linux")]
 mod lost_ends;
+mod managers;
 mod memory_cap;
 mod moved;
 mod narrowed;

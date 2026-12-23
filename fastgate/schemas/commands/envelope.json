@@ -685,7 +685,7 @@
       "properties": {
         "why": {
           "type": "string",
-          "description": "`chosen`: the command chose some of the cases, which answers from no pass. `no_cache`: the command asked for new runs. `changed`: something that a pass counts was different. `first`: this checkout had no earlier run of it. `no_pass`: no pass was there, and the run named no change. `refused`: a rule or a setting let no pass count. `checked`: a pass matched, and the run was to check it. `parts`: its parts ran for different reasons. A newer fastgate can have other words."
+          "description": "`chosen`: the command chose some of the cases, and its fastgate, one before 0.7.1, answered such a run from no pass. `no_cache`: the command asked for new runs. `changed`: something that a pass counts was different. `first`: this checkout had no earlier run of it. `no_pass`: no pass was there, and the run named no change. `refused`: a rule or a setting let no pass count. `checked`: a pass matched, and the run was to check it. `parts`: its parts ran for different reasons. A newer fastgate can have other words."
         },
         "changed": {
           "type": "array",

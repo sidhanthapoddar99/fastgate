@@ -242,12 +242,12 @@ fn case_args() -> Vec<Arg> {
             .long("filter")
             .value_name("TEXT")
             .action(clap::ArgAction::Append)
-            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error [default: every case]"),
+            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error. Unchanged cases answer from their last pass, as without it; --no-cache runs them [default: every case]"),
         Arg::new("case")
             .long("case")
             .value_name("ID")
             .conflicts_with("filter")
-            .help("Select the case with this whole ID [default: every case]"),
+            .help("Select the case with this whole ID. It answers from its last pass when nothing changed; --no-cache runs it [default: every case]"),
         Arg::new("max-output")
             .long("max-output")
             .value_name("LINES")
@@ -379,8 +379,10 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
                 .flatten()
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
         });
+        let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
+        let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
-            targets: runview::expected(s.home, s.project, &s.picked.targets),
+            targets: runview::expected(s.home, s.project, &s.picked.targets, filter.as_deref()),
             header: s.picked.header.clone(),
             log,
             theme: theme.flatten(),
@@ -724,12 +726,6 @@ fn run_targets(
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
-    // A worker runs one leaf, so only the coordinator sees whether another target took a text.
-    if let (None, Some(filter)) = (run.job, filter) {
-        let show = session::run_redactor(config, Some(filter));
-        let missed = report.missed_texts(filter, |text| show.apply(text));
-        report.diagnostics.extend(missed);
-    }
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
@@ -739,6 +735,13 @@ fn run_targets(
         verdicts.finish(&report, clear)
     });
     diags.append(&mut finished.wrong);
+    // A worker runs one leaf, so only the coordinator sees whether another target took a text.
+    // One that none took is an error of the command line and says nothing against the passes.
+    if let (None, Some(filter)) = (run.job, filter) {
+        let show = session::run_redactor(config, Some(filter));
+        let missed = report.missed_texts(filter, |text| show.apply(text));
+        report.diagnostics.extend(missed);
+    }
     if let Some(folder) = audit {
         audit::leave(folder, &finished.audits)?;
     }

@@ -9,6 +9,7 @@ mod preparation;
 
 pub use preparation::{PreparationChange, PreparationOutcome, Unverified};
 
+use super::verdict::CHOSEN;
 use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
 use fastgate_base::hex;
@@ -159,11 +160,12 @@ impl Retained {
 }
 
 /// The names that `now` and `was` hold different values for, or that only one of them holds, sorted.
+/// Another filter is another question and no change of the target.
 fn differing(now: &BTreeMap<String, String>, was: &BTreeMap<String, String>) -> Vec<String> {
     let names: BTreeSet<_> = now.keys().chain(was.keys()).collect();
     let names = names.into_iter();
     names
-        .filter(|name| now.get(*name) != was.get(*name))
+        .filter(|name| now.get(*name) != was.get(*name) && *name != CHOSEN)
         .cloned()
         .collect()
 }
@@ -238,7 +240,10 @@ impl Results {
     ) -> Result<(), Unkeyable> {
         let path = self.note_path(root, target);
         let (parts, environment) = match key {
-            Some(key) => (Some(key.parts), Some(key.environment)),
+            Some(mut key) => {
+                key.parts.remove(CHOSEN);
+                (Some(key.parts), Some(key.environment))
+            }
             None => (None, None),
         };
         // Another run can have stored a pass since this decision, so the name in the file stays.

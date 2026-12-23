@@ -1,5 +1,7 @@
 //! What this process can tell about the terminal it runs on, and the stop that a shell offers.
 
+pub mod inner;
+
 /// Whether this process leads the foreground job of the terminal on stdin: it heads its own process
 /// group and that group holds the terminal. An interactive shell gives each command typed at its
 /// prompt such a group; a command a script runs stays in the script's group. `None` where the
@@ -50,6 +52,14 @@ pub fn typed() -> Typed {
 pub fn stop_here() -> std::io::Result<()> {
     #[cfg(unix)]
     nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP)?;
+    Ok(())
+}
+
+/// Tells this process that the size of its terminal changed, which ends a wait for the next key in
+/// a program that listens for it.
+#[cfg(unix)]
+pub fn say_resized() -> std::io::Result<()> {
+    nix::sys::signal::raise(nix::sys::signal::Signal::SIGWINCH)?;
     Ok(())
 }
 

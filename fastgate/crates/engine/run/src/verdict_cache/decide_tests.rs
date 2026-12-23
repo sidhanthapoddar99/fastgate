@@ -8,9 +8,9 @@ use super::key::{Built, action, settings, written_environment};
 use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
 use super::{Run, Scope, around};
 use crate::contract::{Runner, Schedule};
-use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, ToolQuery};
+use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, TestsFrom, ToolQuery};
 use crate::verdict::{CaseStatus, TargetStatus};
-use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::{fs::claimed::Claimed as Folder, test_git::git};
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
 };
@@ -239,6 +239,8 @@ struct StubRust {
     /// The folders that a build writes: of every target, or of the package `builds_for`.
     builds: Vec<std::path::PathBuf>,
     builds_for: Option<&'static str>,
+    /// Which build gives every target its tests.
+    tests_from: Option<TestsFrom>,
 }
 
 impl Language for StubRust {
@@ -290,6 +292,7 @@ impl Language for StubRust {
                 _ => self.builds.clone(),
             },
             ignored: Ignored::OwnPackages,
+            tests_from: self.tests_from,
             ..PassInputs::default()
         }))
     }
@@ -355,9 +358,9 @@ fn keys_and_each_build(
     let target = job.target.as_str();
     let keys = run.keys(target, &job.effective, &before).expect("keys");
     let made = [
-        Some(&keys.own),
-        keys.grouped.as_ref(),
-        keys.whole.as_ref(),
+        Some(&keys.own.alone),
+        keys.own.grouped.as_ref(),
+        keys.whole.as_ref().map(|whole| &whole.alone),
         Some(&keys.failed),
     ];
     let whole = &loaded.config.runs[target];
@@ -392,6 +395,86 @@ fn keys_and_each_build(
     (made.map(|key| key.map(bytes)), each)
 }
 
+/// Lets `t` take its tests from one build of `t` and `u` or from its own.
+fn share_a_build(loaded: &mut Loaded) {
+    let held = loaded.config.runs.get_mut("t").expect("t");
+    let RunKind::Rust(rust) = &mut held.kind else {
+        panic!("a Rust target");
+    };
+    rust.build.group = Some(Box::new(RustGroup {
+        members: vec!["t".into(), "u".into()],
+        packages: vec!["t".into(), "u".into()],
+        features: Vec::new(),
+        targets: RustTargets::default(),
+        shares: Vec::new(),
+        guests: Vec::new(),
+        build_settings: Default::default(),
+        only_held: true,
+        guest: false,
+    }));
+}
+
+/// A pass is stored under the build that made it. It answers a run that surely makes that build, in
+/// any worktree. Where the language says nothing, the group's pass answers in its own alone.
+#[test]
+fn a_pass_answers_only_a_run_that_makes_its_build() {
+    use TestsFrom::{GroupBuild, HeldBuild, OwnBuild};
+    for (made, here, elsewhere) in [
+        ("alone", [None, Some(OwnBuild)], [None, Some(OwnBuild)]),
+        ("group", [None, Some(GroupBuild)], [Some(GroupBuild); 2]),
+    ] {
+        let names = ["t", "u"].map(str::to_owned).to_vec();
+        let mut checkout = Checkout::new(names, |_| "read.txt");
+        share_a_build(&mut checkout.loaded);
+        let one = &checkout.names[..1];
+        let languages = |tests_from| StubRust {
+            tests_from,
+            ..StubRust::default()
+        };
+        let lang = languages(Some(HeldBuild));
+        let known = Languages::new().with(&lang);
+        let dir = checkout.claim("made");
+        let mut run = checkout.run(&checkout.home, &dir, &known);
+        run.decide_all(&checkout.asked(one));
+        let mut report = passing_report(one);
+        report.targets[0].build_mode = Some(made);
+        assert_eq!(run.finish(&report, Ok(())).stored.len(), 1);
+
+        let worktree = checkout.dir.path().join("worktree");
+        let place = worktree.to_str().expect("a path");
+        let add = ["worktree", "add", "-q", "--detach", place];
+        git(&checkout.loaded.root, &add);
+        let mut other = load(&LoadOptions::files_only(Find::Upward(worktree))).expect("loads");
+        share_a_build(&mut other);
+        for (loaded, answered) in [(&checkout.loaded, here), (&other, elsewhere)] {
+            for from in [None, Some(OwnBuild), Some(GroupBuild), Some(HeldBuild)] {
+                let lang = languages(from);
+                let languages = Languages::new().with(&lang);
+                let dir = checkout.claim(&format!("{from:?}-{}", loaded.root.ends_with("repo")));
+                let whole = scope(
+                    loaded,
+                    (&checkout.home, &checkout.project),
+                    &dir,
+                    &languages,
+                );
+                let mut run = drawn_run(whole);
+                let reused = run.decide_all(&checkout.asked(one)).reused;
+                let expected = answered.contains(&from);
+                assert_eq!(reused.contains_key("t"), expected, "{made} {from:?}");
+                if let (false, Some(from)) = (expected, from) {
+                    let why = &run.decisions["t"].1.why;
+                    let says = match from {
+                        HeldBuild => "the build folder decides",
+                        OwnBuild => "this run builds the target's own packages alone",
+                        GroupBuild => "takes the tests from the build of the whole group",
+                    };
+                    assert!(why.contains(says), "{why}");
+                }
+            }
+        }
+    }
+}
+
 /// Every key of a target is hashed from one look at its inputs, and each is the key that the store
 /// makes for that build by itself: for the part of a target that a run narrows to, and for a target
 /// whose build folder decides whether it takes its group's build.
@@ -412,21 +495,7 @@ fn keys_equal_one_verdict_key_per_build() {
     assert_ne!(part, each.alone, "a part and its whole target key apart");
     assert_eq!(made, [Some(part), None, Some(each.alone), Some(each.any)]);
 
-    let held = checkout.loaded.config.runs.get_mut("t").expect("t");
-    let RunKind::Rust(rust) = &mut held.kind else {
-        panic!("a Rust target");
-    };
-    rust.build.group = Some(Box::new(RustGroup {
-        members: vec!["t".into(), "u".into()],
-        packages: vec!["t".into(), "u".into()],
-        features: Vec::new(),
-        targets: RustTargets::default(),
-        shares: Vec::new(),
-        guests: Vec::new(),
-        build_settings: Default::default(),
-        only_held: true,
-        either: true,
-    }));
+    share_a_build(&mut checkout.loaded);
     let dir = checkout.claim("keys-held");
     let mut run = checkout.run(&checkout.home, &dir, &languages);
     let (made, each) = keys_and_each_build(&mut run, &asked);

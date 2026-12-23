@@ -181,16 +181,9 @@ fn selected(
     }
 }
 
-/// Whether the filter reads a case's whole ID, as for one exact case or a runner that lists files,
-/// or only its own name.
-fn by_id(filter: &Filter, grain: Grain) -> bool {
-    grain == Grain::File || matches!(filter, Filter::Case(_))
-}
-
 /// The texts of a filter of several that take none of `cases`, by the same rule as [`narrow`].
 pub(crate) fn left_over(cases: &[CaseId], filter: &Filter, grain: Grain) -> Vec<String> {
-    let by_id = by_id(filter, grain);
-    filter.unmatched(cases, |id| filter_name(id, by_id))
+    filter.unmatched(cases, |id| filter.reads(grain, id))
 }
 
 /// The cases `filter` takes, or an error that names the closest ones: by name for a text filter,
@@ -201,15 +194,8 @@ pub(crate) fn narrow(
     filter: &Filter,
     grain: Grain,
 ) -> fastgate_diag::Result<Vec<CaseId>> {
-    let by_id = by_id(filter, grain);
-    let hits: Vec<CaseId> = cases
-        .iter()
-        .filter(|id| match filter {
-            Filter::Holds(texts) => texts.iter().any(|t| filter_name(id, by_id).contains(t)),
-            Filter::Case(c) => c == *id,
-        })
-        .cloned()
-        .collect();
+    let taken = cases.iter().filter(|id| filter.takes(grain, id));
+    let hits: Vec<CaseId> = taken.cloned().collect();
     if !hits.is_empty() {
         return Ok(hits);
     }
@@ -222,7 +208,7 @@ pub(crate) fn narrow(
     };
     let mut scored: Vec<(f64, &CaseId)> = cases
         .iter()
-        .map(|c| (nearest(filter_name(c, by_id)), c))
+        .map(|c| (nearest(filter.reads(grain, c)), c))
         .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut d = Diagnostic::error(
@@ -237,10 +223,6 @@ pub(crate) fn narrow(
         d = d.note(format!("closest: {}", c.0));
     }
     Err(Box::new(d))
-}
-
-fn filter_name(id: &CaseId, by_id: bool) -> &str {
-    if by_id { &id.0 } else { id.name() }
 }
 
 #[cfg(test)]

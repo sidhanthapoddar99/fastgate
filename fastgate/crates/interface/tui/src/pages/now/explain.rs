@@ -14,7 +14,8 @@ pub(super) const ABOUT: &str = "What runs on this machine right now, from every 
 pub(super) const WORDS: &[(&str, &str)] = &[
     (
         "Usual time",
-        "The middle of the target's last runs. The bar fills as the run comes near it.",
+        "The middle of the target's last full runs, or of those with the same filter for a run \
+         that has one. The bar fills as the run comes near it.",
     ),
     (
         "Left",
@@ -30,6 +31,15 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Waiting",
         "Runs wait in line so that they never overload the machine. The first in line starts as \
          soon as what it needs is free.",
+    ),
+    ("Cores", "How many cores the run keeps busy now."),
+    (
+        "Share",
+        "How many threads, such as tests, the run may start at once. It is no hard limit: a test \
+         can start programs of its own, so a run can use more cores than its share. A run gets \
+         less than the others when they hold the rest, when its project has a [share], or when \
+         it asks for no more, as threads in its target's settings says. Most test tools keep the \
+         share that they start with.",
     ),
     (
         "Holds and uses",
@@ -72,6 +82,12 @@ fn running(q: &QueueView, r: &Running, said: &mut Said) {
              of each target."
                 .into(),
         ),
+        (Left::Unknown, None) if r.filter.is_some() => add(
+            "Left",
+            "No run with the same filter has ended here yet, so its usual time is not known. The \
+             time of the whole target would say nothing of it."
+                .into(),
+        ),
         (Left::Unknown, None) => add(
             "Left",
             "This target has not finished often enough here to have a usual time.".into(),
@@ -95,7 +111,7 @@ fn running(q: &QueueView, r: &Running, said: &mut Said) {
         } else {
             "On this machine the use of one run cannot be measured. Setup says why."
         };
-        add("Threads", format!("{}: {why}", fmt::UNKNOWN));
+        add("Cores", format!("{}: {why}", fmt::UNKNOWN));
     }
     if r.memory_now.is_none() {
         let why = "the memory of this run could not be read.";

@@ -38,7 +38,14 @@ fn children_only_debit_the_parent_and_concurrent_offers_cannot_spend_the_same_ro
         granted(&plan),
         vec![("a".into(), 2), ("b".into(), 2), ("elsewhere".into(), 16)]
     );
-    assert_eq!(reason(&plan, "c"), Reason::Threads { need: 1, free: 0 });
+    assert_eq!(
+        reason(&plan, "c"),
+        Reason::Threads {
+            need: 1,
+            free: 0,
+            outside: None
+        }
+    );
 
     let plan = run(
         &machine(),
@@ -46,7 +53,14 @@ fn children_only_debit_the_parent_and_concurrent_offers_cannot_spend_the_same_ro
         vec![c, other],
     );
     assert_eq!(granted(&plan), vec![("elsewhere".into(), 16)]);
-    assert_eq!(reason(&plan, "c"), Reason::Threads { need: 1, free: 0 });
+    assert_eq!(
+        reason(&plan, "c"),
+        Reason::Threads {
+            need: 1,
+            free: 0,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -113,7 +127,11 @@ fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
     );
     assert_eq!(
         reason(&plan, "elsewhere"),
-        Reason::Threads { need: 20, free: 16 }
+        Reason::Threads {
+            need: 20,
+            free: 16,
+            outside: None
+        }
     );
 }
 
@@ -187,5 +205,12 @@ fn a_child_cannot_spend_the_threads_a_parent_returned_to_the_machine() {
     let mut active = live(outer, 4);
     active.remaining_threads = Some(2);
     let plan = run(&machine(), &[active], vec![nested]);
-    assert_eq!(reason(&plan, "inner"), Reason::Threads { need: 3, free: 2 });
+    assert_eq!(
+        reason(&plan, "inner"),
+        Reason::Threads {
+            need: 3,
+            free: 2,
+            outside: None
+        }
+    );
 }

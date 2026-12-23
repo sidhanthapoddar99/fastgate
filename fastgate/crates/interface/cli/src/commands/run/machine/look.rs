@@ -24,17 +24,17 @@ use std::collections::BTreeMap;
 const CARRIED: usize = 20 << 10;
 
 impl Work<'_> {
-    /// What the run's stored passes answer now. Nothing for a run that keeps only some cases, reuses
-    /// nothing or runs in another run's grant.
+    /// What the run's stored passes answer now. Nothing for a run that reuses nothing or runs in
+    /// another run's grant.
     pub(in crate::commands::run) fn look(
         &self,
         home: &Home,
         queue: &Queue,
         inspected: impl FnOnce(&fastgate_cache::files::Files),
     ) -> Answered {
-        let whole = self.filter.is_none() && self.write_cap.is_none();
         let nested = queue.child_memory_budget().is_some();
-        let may = whole && !nested && Results::holds_a_pass(home, self.project);
+        let may = self.write_cap.is_none() && !nested;
+        let may = may && Results::holds_a_pass(home, self.project);
         let Some(args) = self.reuse.filter(|_| may) else {
             return Answered::default();
         };
@@ -71,7 +71,10 @@ impl Work<'_> {
             }
             let mut answered = verdicts.answer(&self.picked.targets, &asked, inspected);
             if !answered.left(&self.picked.targets).is_empty() {
-                answered.keep_within(CARRIED);
+                // Only all the targets together tell whether a text of a filter took no case, so one
+                // process judges them.
+                let most = if self.filter.is_some() { 0 } else { CARRIED };
+                answered.keep_within(most);
             }
             answered
         })
@@ -119,6 +122,7 @@ impl Work<'_> {
             ..*d
         });
         diagnostics.extend(keys.as_ref().err().cloned());
+        diagnostics.extend(report.diagnostics.iter().cloned());
         let outcome = output::outcome(&shown)
             .field("root", &self.loaded.root)
             .diagnostics(diagnostics)
@@ -140,6 +144,12 @@ pub(in crate::commands::run) fn finished(
     let dir = run_dir(home, work.project, work.run_id)?;
     let (mut report, mut notes) = (reused_run(Vec::new()), Notes::new());
     merge(answered, work.selection, &dir, (&mut report, &mut notes))?;
+    if let Some(filter) = work.filter {
+        let show = session::run_redactor(&work.loaded.config, Some(filter));
+        report.filter = Some(session::kept_filter(&work.loaded.config, filter));
+        let missed = report.missed_texts(filter, |text| show.apply(text));
+        report.diagnostics.extend(missed);
+    }
     let (outcome, row) = work.reused_outcome(home, (&dir, work.run_id), &report, &notes);
     tell(ctx, work, answered);
     let mut outcome = outcome

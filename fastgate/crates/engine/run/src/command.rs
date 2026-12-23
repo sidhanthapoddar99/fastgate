@@ -18,6 +18,7 @@ use fastgate_base::env::JUNIT_ENV;
 use fastgate_base::process::ending::{crash, signal_name};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::RunKind;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// The argument text a command's report path replaces.
@@ -131,6 +132,17 @@ impl Runner for CommandRunner<'_> {
             vec![Self::whole(ctx.target)]
         };
         Executed::new(Listing::Cases(cases), Some(ended), faults)
+    }
+
+    /// The filter names the target, and then every case of its report runs.
+    fn recalls(
+        &self,
+        (_, target): (&Path, &str),
+        filter: &Filter,
+        _: &CaseId,
+        _: bool,
+    ) -> Option<bool> {
+        Some(filter.matches(&Self::whole(target)))
     }
 }
 

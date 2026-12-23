@@ -306,14 +306,14 @@ Why they ran
   and 6 more reasons
 
 The runs that chose some of the cases
-  9704 runs took 57h16m (43 unknown) after the wait in line. No pass answers for such a run and it leaves none, which is a choice and no fault
+  9704 runs took 57h16m (43 unknown) after the wait in line. Since fastgate 0.7.1 an earlier pass can answer for such a run, of the whole target or of the same choice
   91 of them came after the same command was green at the same commit, with no newer uncommitted file: 18m34s
   2063 of them do not say in what state they ran, so whether they repeated a green one is unknown
 ```
 
 | Reason | What it means | What to do |
 |---|---|---|
-| the command chose some of the cases | `--case` or `--filter` was given, and such a run answers from no pass | nothing, when the cases were wanted. To check a whole change, run the target without it, because only that pass can be used again |
+| the command chose some of the cases | `--case` or `--filter` was given to a fastgate before 0.7.1, which answered such a run from no pass. A newer one gives the reasons below for it too, unless `[cache] reuse = false` turns passes off | update fastgate, or take that line out |
 | the command asked for new runs | `--no-cache` | leave it out |
 | changed: files | a file that the target counts was different | nothing, when the target tests that file. Else narrow what it counts (`fastgate why <target>` names it) |
 | changed: tools, toolchain, configuration, environment | something beside the code was different. Several names mean that all of them were | look for what changes it between runs, such as a variable that each session sets anew |

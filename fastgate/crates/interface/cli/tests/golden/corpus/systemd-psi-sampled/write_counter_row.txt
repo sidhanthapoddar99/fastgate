@@ -1,0 +1,27 @@
+== off
+{
+  "name": "io-accounting",
+  "title": "Bytes written, from the cgroup",
+  "state": "off",
+  "detail": "the user manager does not expose `io`: measured with the per-tree counter",
+  "enable": "fastgate doctor --fix io-accounting"
+}
+
+== waits
+{
+  "name": "io-accounting",
+  "title": "Bytes written, from the cgroup",
+  "state": "off",
+  "detail": "the user manager does not expose `io`: measured with the per-tree counter",
+  "enable": null,
+  "waits_for": "restart the computer, or log out of every session and in again"
+}
+
+== on
+{
+  "name": "io-accounting",
+  "title": "Bytes written, from the cgroup",
+  "state": "on",
+  "detail": "measured from the cgroup's `io.stat`",
+  "enable": null
+}

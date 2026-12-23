@@ -434,7 +434,7 @@ fn ordinary(c: &Checkout, look: &str, name: &str, languages: &Languages<'_>) -> 
         .remove(0)
         .expect("a snapshot");
     let keys = run.keys(name, &jobs[0].effective, &before).expect("keys");
-    keys.own.parts
+    keys.own.alone.parts
 }
 
 type Parts = BTreeMap<String, String>;

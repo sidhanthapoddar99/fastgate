@@ -7,7 +7,14 @@ fn the_edit_loop_goes_ahead_of_a_suite_that_asked_first() {
     let p = run(&m, &full, vec![suite("a", "p", 0), edit("b", "p", 500)]);
     assert_eq!(names(&p), vec!["b", "a"]);
     assert_eq!(granted(&p), vec![("b".into(), 2)]);
-    assert_eq!(reason(&p, "a"), Reason::Threads { need: 4, free: 2 });
+    assert_eq!(
+        reason(&p, "a"),
+        Reason::Threads {
+            need: 4,
+            free: 2,
+            outside: None
+        }
+    );
 }
 
 #[test]
@@ -80,6 +87,13 @@ fn a_short_suite_uses_returned_cpu_before_a_wider_waiter_can_start() {
     short.expected_ms = Some(8_000);
     let p = run(&machine(), &[running], vec![first, short]);
     assert_eq!(names(&p), vec!["wide", "short"]);
-    assert_eq!(reason(&p, "wide"), Reason::Threads { need: 4, free: 2 });
+    assert_eq!(
+        reason(&p, "wide"),
+        Reason::Threads {
+            need: 4,
+            free: 2,
+            outside: None
+        }
+    );
     assert_eq!(granted(&p), vec![("short".into(), 2)]);
 }

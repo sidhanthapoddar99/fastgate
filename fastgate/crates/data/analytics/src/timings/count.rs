@@ -15,7 +15,18 @@ pub fn last_case_count(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<usize>> {
-    let counted = newest_run(reader, project, target)?.map(|(cases, _)| cases);
+    last_narrowed_count(reader, project, target, None)
+}
+
+/// As [`last_case_count`], in the newest run that was given this very `filter`, as the store keeps
+/// its text. `None` stands for the full runs.
+pub fn last_narrowed_count(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+    filter: Option<&str>,
+) -> fastgate_diag::Result<Option<usize>> {
+    let counted = newest_run(reader, project, target, filter)?.map(|(cases, _)| cases);
     Ok(counted
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| *n > 0))
@@ -28,24 +39,26 @@ pub fn longest_case(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<Duration>> {
-    let longest = newest_run(reader, project, target)?.and_then(|(_, longest)| longest);
+    let longest = newest_run(reader, project, target, None)?.and_then(|(_, longest)| longest);
     Ok(longest.map(nanos))
 }
 
-/// How many first attempts of cases the target's newest full run with a case recorded, and the
-/// longest one's time in nanoseconds.
+/// How many first attempts of cases the target's newest run under `filter` with a case recorded,
+/// and the longest one's time in nanoseconds. `None` stands for the full runs.
 fn newest_run(
     reader: &Reader,
     project: &str,
     target: &str,
+    filter: Option<&str>,
 ) -> fastgate_diag::Result<Option<(i64, Option<i64>)>> {
-    reader.in_one_snapshot(|reader| newest_run_now(reader, project, target))
+    reader.in_one_snapshot(|reader| newest_run_now(reader, project, target, filter))
 }
 
 fn newest_run_now(
     reader: &Reader,
     project: &str,
     target: &str,
+    filter: Option<&str>,
 ) -> fastgate_diag::Result<Option<(i64, Option<i64>)>> {
     let written = reader.schema().written;
     let completion = if written >= COMPLETION_SCHEMA {
@@ -74,14 +87,14 @@ fn newest_run_now(
         &format!(
             "SELECT r.id, {counts} FROM run r JOIN target_run t ON t.run_id = r.id {packed}
              WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
-             AND r.filter IS NULL {completion}
+             AND r.filter IS ?3 {completion}
              AND ({has_case} EXISTS (
                  SELECT 1 FROM ({older}) k
                  WHERE k.run_id = r.id AND k.target = ?2 AND k.attempt = 1
              ))
              ORDER BY r.started_ms DESC, r.id DESC LIMIT 1"
         ),
-        &[project, target],
+        &[Some(project), Some(target), filter],
         |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let Some((run, packed, longest)) = newest.into_iter().next() else {
@@ -125,6 +138,10 @@ mod tests {
         record(&mut store, &filtered, &[target(1)], &[case("a", 1)], 5).expect("record");
         assert_eq!(last_case_count(&reader(), "p", "t").unwrap(), Some(3));
         assert_eq!(last_case_count(&reader(), "p", "other").unwrap(), None);
+        let narrowed = |filter| last_narrowed_count(&reader(), "p", "t", filter).unwrap();
+        assert_eq!(narrowed(Some("a")), Some(1), "the same filter");
+        assert_eq!(narrowed(Some("b")), None, "another filter says nothing");
+        assert_eq!(narrowed(None), Some(3));
     }
 
     #[test]

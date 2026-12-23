@@ -91,6 +91,7 @@ mod tests {
             state: fastgate_base::progress::State::Queued,
             started_ms: None,
             ended_ms: None,
+            filter: None,
             usual_ms: None,
             tests: None,
             waits: None,

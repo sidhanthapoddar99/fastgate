@@ -69,8 +69,8 @@ pub trait Source: Send + 'static {
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);
 }
 
-/// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,
-/// so it may be slow.
+/// What the view may ask of the program. Everything but `stop_asked` and what takes the
+/// terminal runs on a thread of its own, so it may be slow.
 pub trait Actions: Send + Sync + 'static {
     /// At most the last `max` bytes of a log, from wherever they begin.
     fn log(&self, path: &Path, max: usize) -> Result<LogText, String>;
@@ -124,6 +124,10 @@ pub trait Actions: Send + Sync + 'static {
     /// arguments, folder and environment, and with `back` in [`VIEW_ENV`], which says where the
     /// person was. It returns only when that could not be done, with why.
     fn restart(&self, back: &str) -> String;
+    /// Runs `command`, one that the view shows, where the view's screen was, and comes back once
+    /// the person has read what it said. The terminal is in raw mode and stays so. A Ctrl-C ends
+    /// the command and not the view. Why it did not do its part, if so.
+    fn run_here(&self, command: &str) -> Result<(), String>;
     /// Keeps where the person is for a later view that opens there, in place of what was kept
     /// before. A place that cannot be kept is not worth a word, so it says nothing.
     fn keep_place(&self, place: &str);

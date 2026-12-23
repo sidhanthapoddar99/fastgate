@@ -30,15 +30,16 @@ fn a_finished_run_is_a_row_that_enter_opens() {
         // From the first in line: the other one that waits, the newest run, the one before it.
         stage.press("down down down");
         let screen = stage.screen(width, height);
-        // The row has the sign; the detail's title says it in a word.
         let marked = line(&screen, "▌✗");
         assert!(
             marked.contains("web") && marked.contains("14:24"),
             "{screen}"
         );
-        assert!(screen.contains("✗ failed"), "{screen}");
         assert!(screen.contains("Enter open "), "{screen}");
-        assert!(screen.contains("tests/sidebar.spec.ts:31"), "{screen}");
+        let told = stage.screens(width, height);
+        for said in ["timed out after 30s", "tests/sidebar.spec.ts:31"] {
+            assert!(told.contains(said), "{told}");
+        }
         stage.press("enter");
         assert_eq!(opened(&mut stage), "1a24177b0c5-42d1e");
     }
@@ -188,7 +189,7 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     stage.styled(160, 48);
     stage.press("down down");
     let screen = stage.screen(160, 48);
-    assert!(line(&screen, "╭ Details").contains("✓ passed"), "{screen}");
+    assert!(!stage.screens(160, 48).contains("── Why"), "it passed");
     assert!(screen.contains("│ Project      notes"), "{screen}");
     assert!(
         line(&screen, "│ Folder ").contains("~/projects/notes"),
@@ -263,11 +264,8 @@ fn a_target_keeps_the_letters_of_its_name() {
     let mut stage = Stage::new(doc);
     stage.styled(120, 40);
     stage.press("down");
-    let screen = stage.screen(120, 40);
-    assert!(
-        line(&screen, "What broke").contains("  broken "),
-        "{screen}"
-    );
+    let screen = stage.screens(120, 40);
+    assert!(screen.contains("✗ broken failed"), "{screen}");
 }
 
 #[test]
@@ -284,11 +282,12 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
         "Started",
         "this machine, dev-desktop",
         "Ubuntu 24.04.1 LTS",
-        "Threads",
+        "Cores",
+        "Share",
     ] {
         assert!(running.contains(said), "{said}\n{running}");
     }
-    // The first run that failed says its result on the edge and still how long it took.
+    // The first run that failed says why under all else and still how long it took.
     let mut failed = stage.screen(120, 40);
     for _ in 0..12 {
         if failed.lines().any(|l| l.contains("│▌✗")) {
@@ -297,7 +296,9 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
         stage.press("down");
         failed = stage.screen(120, 40);
     }
-    assert!(line(&failed, "╭ Details").contains("✗ failed"), "{failed}");
+    assert!(line(&failed, "╭ Details").ends_with("─╮"), "{failed}");
+    let told = stage.screens(120, 40);
+    assert!(told.contains("── Why it failed ─"), "{told}");
     // The list's row alone, without the detail beside it: its time stands before its hour.
     let pieces = line(&failed, "│▌✗").split("│ │");
     let row = pieces

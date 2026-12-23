@@ -79,7 +79,7 @@ fastgate gate --all                        # the whole project, with lint and ty
 - Name the change set, the changes a command checks, every time, because a bare `fastgate gate` checks only uncommitted changes and so passes on a clean tree having tested nothing. On `run`, `--changed HEAD` names your uncommitted work and `--changed <branch>` all work since that branch. On `gate`, name branch work with `--delta <branch>`, because its `--changed` takes no branch.
 - Prove a change with `fastgate gate`, not `fastgate lint` and `fastgate typecheck`, because only the gate runs the project's command units. Read `references/03_commands.md` § `fastgate gate` when it exits 3 with FG9016.
 - Answer each `fastgate drift` finding in your reply: say why a test changed, or undo the change.
-- Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself. One case needs a fresh run: before a release, run each target with `cache-inputs = "never"` by name, because a gate with nothing else to run answers for it from its green run in a gate of the last 24 hours.
+- Leave out `--no-cache`, because a reused pass counts and fastgate already reruns a sample of reused targets to check itself. Two cases need a fresh run. When you look for a flaky test, add `--no-cache` to each run, because an unchanged `--filter` or `--case` answers from its last pass and starts nothing. Before a release, run each target with `cache-inputs = "never"` by name, because a gate with nothing else to run answers for it from its green run in a gate of the last 24 hours.
 - Report green only for exit 0 over a named change set. Name the command that proved it, so the user can run it again.
 
 ## When you run this skill

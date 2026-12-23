@@ -147,9 +147,13 @@ fn tip(target: &Target, now_ms: u64) -> Tip {
     } else {
         "So far"
     };
+    let last = match target.filter {
+        Some(_) => "the last run with the same filter",
+        None => "its last full run",
+    };
     let tests = target
         .tests
-        .map(|n| format!("{} in its last full run", fmt::number(n)));
+        .map(|n| format!("{} in {last}", fmt::number(n)));
     Tip::new(format!("{} {} {word}", sign(target.state).0, target.name))
         .fact("Now", means)
         .maybe(time_name, time)

@@ -16,9 +16,10 @@ pub(crate) struct Job {
     pub until: Vec<String>,
     /// It may be told while it runs where to end.
     pub stops: bool,
-    /// The only cases to run, each by its file and the rest of its ID.
+    /// Whether `cases` are what a person asked for, so that one which is not there is no fault.
     pub exact_filter: bool,
-    pub cases: Option<Vec<(String, String)>>,
+    /// The only cases to run, each by its whole ID.
+    pub cases: Option<Vec<String>>,
     /// The texts of which a case's name must hold one.
     pub holds: Option<Vec<String>>,
     /// Its place among the processes beside it, and their number.

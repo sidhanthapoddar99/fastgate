@@ -118,6 +118,10 @@ pub struct Capability {
     pub detail: String,
     /// The command that turns it on, when one exists and it is off.
     pub enable: Option<String>,
+    /// What a person still has to do, when that command has done its part and it is off until
+    /// then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

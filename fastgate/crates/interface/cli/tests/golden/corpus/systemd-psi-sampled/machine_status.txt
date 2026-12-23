@@ -217,7 +217,7 @@ exit: Some(0)
               "writes": {
                 "state": "read",
                 "bytes": 0,
-                "source": "io.stat"
+                "source": <host counter>
               },
               "cpu": {
                 "state": "read",
@@ -1039,9 +1039,9 @@ exit: Some(0)
       {
         "name": "io-accounting",
         "title": "Bytes written, from the cgroup",
-        "state": "on",
-        "detail": "measured from the cgroup's `io.stat`",
-        "enable": null
+        "state": "off",
+        "detail": "the user manager does not expose `io`: measured with the per-tree counter",
+        "enable": "fastgate doctor --fix io-accounting"
       },
       {
         "name": "pressure",

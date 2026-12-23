@@ -471,7 +471,10 @@ pub fn io_available() -> bool {
 /// Whether the user manager's cgroup delegates `io`, or why that could not be read, for a reader
 /// that must not take an unread answer for "no".
 pub fn io_state() -> Result<bool, String> {
-    delegates("io")
+    match io_accounting::stand_in() {
+        Some(host) => lists(&host.join("manager"), "io"),
+        None => delegates("io"),
+    }
 }
 
 /// Whether the user manager's cgroup delegates `cpu`, which holds a slice's CPU weight, or why
@@ -494,9 +497,15 @@ pub fn swap_state() -> Result<bool, String> {
 /// Whether the user manager's cgroup lists `controller` as one it has, or why that could not be
 /// read.
 fn delegates(controller: &str) -> Result<bool, String> {
-    let dir = manager::manager_dir()?;
-    let path = dir.join("cgroup.controllers");
-    let controllers = std::fs::read_to_string(&path)
+    lists(
+        &manager::manager_dir()?.join("cgroup.controllers"),
+        controller,
+    )
+}
+
+/// Whether the controller list in the file `path` has `controller`.
+fn lists(path: &Path, controller: &str) -> Result<bool, String> {
+    let controllers = std::fs::read_to_string(path)
         .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
     Ok(controllers
         .split_whitespace()

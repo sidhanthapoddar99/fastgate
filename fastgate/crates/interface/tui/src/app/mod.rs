@@ -205,6 +205,7 @@ impl App {
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
             Msg::Updates(step) => self.updates_came(step),
             Msg::NotRestarted(why) => self.not_restarted(&why),
+            Msg::RanHere { command, ended } => effects = self.ran_here(&command, ended),
             Msg::CameBack(said) => self.come_back(&said),
             Msg::Export(step) => self.export_came(step),
             Msg::Projects(answer) => effects = self.projects_came(answer),

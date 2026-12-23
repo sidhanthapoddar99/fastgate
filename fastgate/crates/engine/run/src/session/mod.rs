@@ -28,10 +28,11 @@ pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetComplet
 pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason, reused_part};
+pub(crate) use resources::resource_order::filter_of;
 pub use reuse::{keyed_environment, may_reuse, reused_report};
 pub use steps::Prepared;
 
-use crate::case::Reported;
+use crate::case::{CaseId, Reported};
 use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
@@ -108,6 +109,8 @@ pub struct TargetReport {
     pub reused: Option<ReusedPass>,
     /// Cases the runner reported as skipped.
     pub skipped: usize,
+    /// Their IDs, in a target that ran.
+    pub skipped_cases: Vec<CaseId>,
     /// What the project's skip list did in a target that ran. A reused pass left out every case
     /// that the list leaves out today, because its key names them.
     pub skip_list: SkipList,
@@ -189,6 +192,17 @@ pub struct ReusedPass {
     /// The content of the ignored files that its steps left, where the pass rests on it. No report
     /// shows it.
     pub after_steps: Option<String>,
+    /// In a run that keeps to some cases, what else its report says of them.
+    pub chosen: Option<ChosenCases>,
+}
+
+/// What a reused pass says of the cases that a filter takes, beside their counts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChosenCases {
+    /// The texts of a filter of several that took none of the target's cases.
+    pub unmatched: Vec<String>,
+    /// The cases among them that the project's skip list leaves out.
+    pub left_out: Vec<String>,
 }
 
 impl TargetReport {
@@ -205,6 +219,7 @@ impl TargetReport {
             cases: Vec::new(),
             reused: None,
             skipped: 0,
+            skipped_cases: Vec::new(),
             skip_list: SkipList::default(),
             diagnostics: Vec::new(),
             filter_missed: false,
@@ -238,7 +253,9 @@ impl TargetReport {
         Self {
             cases: self.cases.clone(),
             skipped: self.skipped,
+            skipped_cases: self.skipped_cases.clone(),
             skip_list: self.skip_list.clone(),
+            unmatched: self.unmatched.clone(),
             diagnostics: self.diagnostics.clone(),
             build_mode: self.build_mode,
             shared_build: self.shared_build.clone(),
@@ -386,6 +403,8 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
     cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> fastgate_diag::Result<Report> {
+    // The passes of a run of other cases say nothing of this one.
+    let cache = cache.filter(|cache| cache.keeps_to(req.filter));
     verify_assignment(req)?;
     graph::verify_serial_recipe(
         &req.config.graph,
@@ -651,7 +670,6 @@ fn each_target(
 ) -> (Vec<TargetReport>, Option<Stopped>) {
     let mut shares_passes = req.shares_passes;
     if req.targets.len() > 1
-        && req.filter.is_none()
         && req.part.is_none()
         && let Some(cache) = cache.as_deref_mut()
     {
@@ -790,15 +808,11 @@ fn launch(
     stage: &mut Stage<'_>,
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
-    let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| {
-        let looked = cache.is_some_and(|cache| cache.mark(t.name, mark));
-        if !looked {
-            (req.mark)(&[t.name], mark);
-        }
-        looked
-    };
     let since = Some(SystemTime::now());
-    let looked = mark(cache.as_deref_mut(), Mark::Start);
+    let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
+    if !looked {
+        (req.mark)(&[t.name], Mark::Start);
+    }
     let mut failing = false;
     let progress = &mut *stage.progress;
     let mut watched = |event: Event<'_>| {
@@ -819,9 +833,12 @@ fn launch(
     if looked {
         stage.serial.settled(t.name);
     }
-    if ended_red(&leaf.report) {
-        mark(cache, Mark::Red { since });
+    let red = Mark::Red { since };
+    let ended_red = ended_red(&leaf.report);
+    if ended_red && !cache.is_some_and(|cache| cache.mark(t.name, red)) {
+        (req.mark)(&[t.name], red);
     } else if !looked {
+        // A red end is in the store by now, so what the run noted at the start is over.
         (req.mark)(&[t.name], Mark::Kept);
     }
     leaf
@@ -852,7 +869,7 @@ fn start(
     cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     // An audit also watches leaves that were never eligible for a pass.
-    let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
+    let mut cache = cache.filter(|cache| cache.auditing() || may_reuse(t.name, t.run, cache));
     let mut workers = match resources::prepare(req, t, cache.as_deref(), stage.serial) {
         Ok(workers) => workers,
         Err(why) => return resources::blocked(req, t, why),
@@ -975,7 +992,8 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
     let v = crate::verdict::decide(&crate::judge::evidence::Evidence::stopped(name, d));
     TargetReport {
         cases: v.cases,
-        skipped: v.skipped,
+        skipped: v.skipped.len(),
+        skipped_cases: v.skipped,
         diagnostics: v.diagnostics,
         filter_missed: v.filter_missed,
         ..TargetReport::unmeasured(name, v.status, log, NOTHING_STARTED)

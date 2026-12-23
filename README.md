@@ -196,7 +196,7 @@ The scripts are in [`scripts/bench/`](scripts/bench/).
 
 - **The first run** builds and tests everything, so it often takes about as long as your own command. In C and C++ it also fills the compile cache that fastgate's worktrees share, which makes abseil's next worktree 5.3× faster.
 - **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. vite and metro do not: after an edit vite takes 18 to 45% longer, and metro up to 21%. In Go, a small edit in prometheus takes 9.2 s against 7.5 s. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
-- **C# may not run on Linux with 0.7.0.** With .NET's new test platform, a run ends with exit 3 and `FG6021`, because the path of the temporary folder is too long for a socket. The next release fixes it. So Polly, a C# project, is not in the table.
+- **C# is not in the table.** Up to 0.7.0 a run with .NET's new test platform could end with exit 3 and `FG6021` on Linux, because the path of the temporary folder was too long for a socket. 0.7.1 repairs that, and Polly, a C# project, is measured with a later release.
 - **`__FILE__` in a C or C++ header names a relative path** in a CMake build, such as `../fastgate-checkout/include/log.h`, because that is how worktrees share their compiled files. A test that opens a file through a header's `__FILE__` may not find it, and then fails. Set `share-compiles = false` on such a target. A source file that names `__FILE__` itself keeps its whole path.
 - **Four worktrees at once** run one after another, which keeps the machine inside its memory. metro finishes sooner side by side.
 
@@ -251,7 +251,7 @@ Every run and every gate compares the exact versions in your lockfiles with the 
 
 ## One screen for the person watching over them
 
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve, Vulnerabilities and Setup) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It changes nothing by itself: you can edit settings and remove old projects there, and it asks before it does. Its pages (Now, Runs, Errors, Speed, Disk, Activity, Improve, Vulnerabilities and the settings) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
 
 **Now** shows every run on the machine, how far it is, and why one waits:
 
@@ -267,23 +267,23 @@ When agents run the tests on their own, you still need to see what the whole mac
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows where its time went, what it wrote and the command that runs it again.">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows who started it and where, the command that runs it again, and where its time went.">
   </picture>
 </p>
 
-**Analytics** adds up the runs kept, by day and by who started them:
+**Activity** adds up the runs kept, by day and by who started them:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-analytics-dark.svg">
-    <img src="assets/tui-analytics-light.svg" width="880" alt="fastgate's live view, page Analytics: a bar for each of the last seven days, split by the agent or person that started its runs, the week's runs, tests and time against the week before, and the numbers of the selected day.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-activity-dark.svg">
+    <img src="assets/tui-activity-light.svg" width="880" alt="fastgate's live view, page Activity: a bar for each of the last seven days, split by the agent or person that started its runs, the week's runs, tests and time against the week before, and the numbers of the selected day.">
   </picture>
 </p>
 
 The view has nine colour themes, three of them on pure black. Here is Now in `onyx`:
 
 <p align="center">
-  <img src="assets/tui-now-onyx.svg" width="880" alt="fastgate's live view, page Now, in the theme onyx: silver text on a pure black ground, with thin grey edges around the side menu and each box. Three runs work, one past its usual time, two wait in line, and the six last finished runs stand below.">
+  <img src="assets/tui-now-onyx.svg" width="880" alt="fastgate's live view, page Now, in the theme onyx: silver text on a pure black ground, with thin grey edges around the side menu and each box. Three runs work, one past its usual time, two wait in line, and the last finished runs stand below.">
 </p>
 
 The pictures show sample data.
@@ -303,6 +303,8 @@ The commands you and your agents use most:
 | `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
 | `fastgate why <target>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
+| `fastgate analyze` | Says where the time of the last seven days went, and what is worth doing about it. `analyze compare --fastgate 0.7.0 0.7.1` sets two versions side by side, and `analyze run <id>` explains one run |
+| `fastgate projects` | Lists every project with its runs and disk use. `projects remove` cleans up old and temporary ones; it shows what would go and deletes only with `--apply` |
 | `fastgate tui` | Opens the live view |
 | `fastgate report draft` | Writes a redacted report about a problem in fastgate itself, for you to read. `fastgate report send <file>` then posts exactly that file as an issue on fastgate's GitHub, after your yes |
 

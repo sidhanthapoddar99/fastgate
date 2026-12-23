@@ -72,7 +72,7 @@ fn pytest_runs_exactly_the_cases_that_were_asked_for() {
     let test =
         "import pytest\n@pytest.mark.parametrize('x', ['a::b', 'c d', 'e'])\ndef test_x(x): ...\n";
     let project = Project::new(&[("test_a.py", test), ("test_b.py", test)]);
-    let asked = json!({ "cases": [["test_a.py", "test_x[a::b]"], ["test_b.py", "test_x[c d]"]] });
+    let asked = json!({ "cases": ["test_a.py test_x[a::b]", "test_b.py test_x[c d]"] });
     let ran = project.run_pytest(asked, &[]);
     assert!(ran.end.is_ok());
     ran.has(&[
@@ -80,11 +80,11 @@ fn pytest_runs_exactly_the_cases_that_were_asked_for() {
         ("test_b.py test_x[c d]", Passed, Some(0)),
     ]);
     let ran = project.run_pytest(
-        json!({ "cases": [["test_a.py", "test_x[e]"], ["test_a.py", "test_gone"]] }),
+        json!({ "cases": ["test_a.py test_x[e]", "test_a.py test_gone"] }),
         &[],
     );
     ran.has(&[("test_a.py test_x[e]", Passed, Some(0))]);
-    ran.faulty("found no case test_gone in test_a.py");
+    ran.faulty("found no case test_a.py test_gone");
 }
 
 #[test]

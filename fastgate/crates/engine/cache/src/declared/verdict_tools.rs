@@ -3,17 +3,27 @@
 use super::programs::resolve;
 use super::{Request, refusal};
 use crate::Unkeyable;
+use crate::input::InputKind;
 use crate::probe;
 use fastgate_base::forbidden;
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
-pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let mut exact = BTreeSet::new();
+/// Each of those programs whole, and each manager whose own program the choice of one rests on.
+pub(super) fn paths(
+    request: &Request<'_>,
+    until: Instant,
+) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
+    let (mut exact, mut beside) = (BTreeSet::new(), BTreeSet::new());
     for name in request.tools {
-        exact.extend(interpreter_chain(name, until, |name| {
-            resolve(request, name, &mut BTreeSet::new())
-        })?);
+        let chain = interpreter_chain(name, until, |name| resolve(request, name, &mut beside))?;
+        exact.extend(
+            chain
+                .into_iter()
+                .map(|path| (path, InputKind::NativeContent)),
+        );
     }
+    beside.retain(|(_, kind)| *kind == InputKind::Executable);
+    exact.append(&mut beside);
     Ok(exact)
 }
 

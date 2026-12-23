@@ -279,8 +279,9 @@
               "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"]},
               "started_ms": {"type": "integer", "minimum": 0, "description": "When its first work began, in Unix milliseconds. A target that ended without one was reused."},
               "ended_ms": {"type": "integer", "minimum": 0},
-              "usual_ms": {"type": "integer", "minimum": 0},
-              "tests": {"type": "integer", "minimum": 0},
+              "filter": {"type": "string", "description": "The filter of a run that was given --filter or --case."},
+              "usual_ms": {"type": "integer", "minimum": 0, "description": "The median time of its full runs, or of those with the same filter. Absent when it is not known."},
+              "tests": {"type": "integer", "minimum": 0, "description": "The tests that the newest of those runs judged."},
               "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."}
             }
           }

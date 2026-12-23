@@ -44,6 +44,7 @@ pub(super) fn scope<'a>(
     Scope {
         loaded,
         scoped: &NONE,
+        filters: super::Filters::default(),
         home,
         project,
         run_id: "test-run",

@@ -335,12 +335,15 @@ pub(crate) fn last_times<'a>(
     }
 }
 
-/// What the store expects of each target: its median time and its newest full run's case count.
-/// History is a help, never a need: what cannot be read is unknown.
+/// What the store expects of each target: the median time of its full runs and the case count of the
+/// newest. A narrowed run is held against those with the same `filter` alone, because a few cases
+/// say nothing of the whole target, nor it of them. History is a help, never a need: what cannot
+/// be read is unknown.
 pub(crate) fn expected(
     home: &Home,
     project: &ProjectId,
     targets: &[String],
+    filter: Option<&str>,
 ) -> Vec<model::Planned> {
     let reader = fastgate_analytics::timings::open_reader(home)
         .ok()
@@ -349,15 +352,17 @@ pub(crate) fn expected(
         .iter()
         .map(|name| {
             let read = |reader: &Reader| {
+                let project = project.as_str();
                 let stats =
-                    fastgate_analytics::timings::target_stats(reader, project.as_str(), name);
+                    fastgate_analytics::timings::narrowed_stats(reader, project, name, filter);
                 let cases =
-                    fastgate_analytics::timings::last_case_count(reader, project.as_str(), name);
+                    fastgate_analytics::timings::last_narrowed_count(reader, project, name, filter);
                 (stats.ok().flatten(), cases.ok().flatten())
             };
             let (stats, cases) = reader.as_ref().map(read).unwrap_or_default();
             model::Planned {
                 name: name.clone(),
+                filter: filter.map(str::to_owned),
                 median: stats.map(|s| std::time::Duration::from_secs_f64(s.p50_ms / 1000.0)),
                 cases,
             }

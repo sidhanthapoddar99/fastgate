@@ -144,7 +144,8 @@ fn isolation(kind: &str, first: &str, second: &str) {
         assert!(out.status.success(), "{hit}");
         common::assert_reused(&hit, &["a"]);
         assert_eq!(fs::read_to_string(log).unwrap(), text);
-        let (filtered, out) = p.json(&["run", "a", "--json", "--filter", "one"], env);
+        let one = ["run", "a", "--json", "--no-cache", "--filter", "one"];
+        let (filtered, out) = p.json(&one, env);
         assert!(out.status.success(), "{filtered}");
         let all = fs::read_to_string(log).unwrap();
         let tail = all.strip_prefix(&text).unwrap();

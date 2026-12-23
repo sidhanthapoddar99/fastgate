@@ -3,45 +3,62 @@
 //! is kept by its exit code; one that shows a retry never is.
 
 use super::Run;
-use crate::CaseResult;
 use crate::session::TargetReport;
+use crate::{CaseResult, Reported};
 use fastgate_cache::{
     input::{InputKind, InputStamp, declared_input},
-    ordinary::{PassCounts, VerdictPass},
+    ordinary::{CaseNames, PassCounts, VerdictPass},
 };
 use fastgate_workspace::config::RunKind;
 use std::num::NonZeroUsize;
 
+/// What the report of a target proves.
+pub(super) struct Proved {
+    pub(super) pass: VerdictPass,
+    /// The report file that proves it, when the target's command writes one.
+    pub(super) report: Option<InputStamp>,
+    /// The cases of a test target.
+    pub(super) names: CaseNames,
+}
+
 impl Run<'_> {
-    /// The pass a target's report proves, and the report file that proves it when its command
-    /// writes one. Every other runner's judged cases are the proof.
-    pub(super) fn proved_pass(
-        &self,
-        target: &TargetReport,
-    ) -> Option<(VerdictPass, Option<InputStamp>)> {
+    /// The pass that a target's report proves. The judged cases are the proof, but for a command
+    /// that writes a report.
+    pub(super) fn proved_pass(&self, target: &TargetReport) -> Option<Proved> {
         let run = self.loaded.config.runs.get(&target.name)?;
         if self.checked.contains_key(&target.name) {
-            return Some((self.checked_pass(&target.name)?, None));
+            return Some(Proved {
+                pass: self.checked_pass(&target.name)?,
+                report: None,
+                names: CaseNames::default(),
+            });
         }
         if matches!(run.kind, RunKind::Command { junit: true, .. }) {
-            let (pass, stamp) = self.reported_pass(target)?;
-            return Some((pass, Some(stamp)));
+            return self.reported_pass(target);
         }
         // A JUnit report has no field of its own for a retry; every other runner counts them.
         let once = match &run.kind {
             RunKind::PerFile(per_file) if per_file.junit => CaseResult::shows_no_retry,
             _ => CaseResult::retry_free,
         };
-        let (counts, names) = judged_pass(target, once)?;
-        let pass = VerdictPass {
-            origin: self.run_id.into(),
-            counts,
-            cases: self.store.verdict_cases(names.iter().map(String::as_str)),
-        };
-        Some((pass, None))
+        let (counts, passed) = judged_pass(target, once)?;
+        Some(Proved {
+            pass: VerdictPass::new(self.run_id, counts, self.passed_cases(&passed)),
+            report: None,
+            names: CaseNames {
+                passed,
+                skipped: target.skipped_cases.iter().map(|id| id.0.clone()).collect(),
+            },
+        })
     }
 
-    fn reported_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
+    /// What a pass says of the cases `passed`, whose results are all that proves it.
+    pub(super) fn passed_cases(&self, passed: &[String]) -> String {
+        let rows: Vec<_> = passed.iter().map(|id| row(Reported::Passed, id)).collect();
+        self.store.verdict_cases(rows.iter().map(String::as_str))
+    }
+
+    fn reported_pass(&self, target: &TargetReport) -> Option<Proved> {
         let counts = pass_counts(target, CaseResult::shows_no_retry)?;
         // The target's folder lies beside its log, which for a part is below its parent's folder.
         let folder = target.log.parent()?.join(&target.name);
@@ -56,7 +73,7 @@ impl Run<'_> {
         let rows: Vec<ReportRow> = serde_json::from_slice(&bytes).ok()?;
         if rows
             .iter()
-            .filter(|row| row.reported == crate::Reported::Passed)
+            .filter(|row| row.reported == Reported::Passed)
             .count()
             != counts.passed.get()
             || rows.len().checked_sub(counts.passed.get())? != counts.skipped
@@ -65,26 +82,32 @@ impl Run<'_> {
         {
             return None;
         }
-        let names: Vec<_> = rows
-            .iter()
-            .map(|row| format!("{:?}:{}", row.reported, row.id.0))
-            .collect();
-        let cases = self.store.verdict_cases(names.iter().map(String::as_str));
-        Some((
-            VerdictPass {
-                origin: self.run_id.into(),
-                counts,
-                cases,
+        let all: Vec<_> = rows.iter().map(|r| row(r.reported, &r.id.0)).collect();
+        let cases = self.store.verdict_cases(all.iter().map(String::as_str));
+        let (passed, skipped) = rows
+            .into_iter()
+            .partition::<Vec<_>, _>(|row| row.reported == Reported::Passed);
+        let names = |rows: Vec<ReportRow>| rows.into_iter().map(|row| row.id.0).collect();
+        Some(Proved {
+            pass: VerdictPass::new(self.run_id, counts, cases),
+            report: Some(stamp),
+            names: CaseNames {
+                passed: names(passed),
+                skipped: names(skipped),
             },
-            stamp,
-        ))
+        })
     }
+}
+
+/// How a pass counts one case.
+fn row(reported: Reported, id: &str) -> String {
+    format!("{reported:?}:{id}")
 }
 
 #[derive(serde::Deserialize)]
 struct ReportRow {
     id: crate::CaseId,
-    reported: crate::Reported,
+    reported: Reported,
     retries: Option<usize>,
     #[serde(default)]
     retry_count_unknown: bool,
@@ -92,7 +115,6 @@ struct ReportRow {
 
 impl ReportRow {
     fn shows_no_retry(&self) -> bool {
-        use crate::Reported;
         !self.id.0.is_empty()
             && !self.retry_count_unknown
             && matches!(self.reported, Reported::Passed | Reported::Skipped)
@@ -100,8 +122,8 @@ impl ReportRow {
     }
 }
 
-/// The counts and case names of a complete pass judged from the target's own cases: every case
-/// passed or skipped, and each ran `once`.
+/// The counts of a complete pass judged from the target's own cases, and the names of those that
+/// passed: every case passed or skipped, and each ran `once`.
 pub(super) fn judged_pass(
     target: &TargetReport,
     once: fn(&CaseResult) -> bool,
@@ -110,19 +132,15 @@ pub(super) fn judged_pass(
         return None;
     }
     let counts = pass_counts(target, once)?;
-    let names = target
-        .cases
-        .iter()
-        .map(|row| format!("{:?}:{}", row.result.reported, row.result.id.0))
-        .collect();
-    Some((counts, names))
+    let passed = target.cases.iter().map(|row| row.result.id.0.clone());
+    Some((counts, passed.collect()))
 }
 
 /// The counts of a target whose every case passed, each `once` by what its runner said of it.
 fn pass_counts(target: &TargetReport, once: fn(&CaseResult) -> bool) -> Option<PassCounts> {
     let passed = |row: &crate::verdict::Judged| {
         let result = &row.result;
-        !result.id.0.is_empty() && result.reported == crate::Reported::Passed && once(result)
+        !result.id.0.is_empty() && result.reported == Reported::Passed && once(result)
     };
     if target.exit() != 0 || !target.parts.is_empty() || !target.cases.iter().all(passed) {
         return None;
@@ -201,7 +219,7 @@ pub(super) fn built_other_than_keyed(
     match &rust.build.group {
         None => false,
         // Either build may be made, and each has its own key.
-        Some(group) if group.either => !matches!(built, Some("group" | "alone")),
+        Some(group) if group.either() => !matches!(built, Some("group" | "alone")),
         Some(_) => built != Some("group"),
     }
 }

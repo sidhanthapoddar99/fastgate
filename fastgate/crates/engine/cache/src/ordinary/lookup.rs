@@ -26,7 +26,16 @@ pub enum Lookup<T = String> {
 /// Why a lookup that found no stored pass at all missed.
 const NONE_STORED: &str = "no previous pass for this command, tools and environment";
 
+/// Why a target reuses nothing after its stored passes were wrong twice.
+pub(super) const REUSE_OFF: &str = "fresh runs of the target disagreed with its stored passes twice, \
+                                    so it reuses none for 30 days";
+
 impl<T> Lookup<T> {
+    /// What a lookup finds when the store holds no pass under the key.
+    pub fn none() -> Self {
+        Self::Miss(NONE_STORED.into())
+    }
+
     /// Why a stored pass that was found does not count, or `None` when none was found or it does.
     pub fn refused(&self) -> Option<&str> {
         match self {
@@ -54,7 +63,7 @@ impl<T> BoundLookup<T> {
         match (self.attempt, self.decision) {
             (Some(attempt), decision) => Ok((attempt, decision)),
             (None, Lookup::Miss(why)) => Err(why),
-            _ => Err("a sampled verdict disagreed, so the target's cache is disabled".into()),
+            _ => Err(REUSE_OFF.into()),
         }
     }
 
@@ -74,12 +83,21 @@ impl Results {
     ) -> BoundLookup<T> {
         let marker = self.disabled(target);
         let moved = candidate.as_ref().is_err_and(|refusal| refusal.differs);
-        let state = with_ordinary(&marker, LockMode::TryShared, |locked_marker| {
+        let refused = |decision| BoundLookup {
+            decision,
+            attempt: None,
+            moved: false,
+        };
+        let unread = |error: std::io::Error| {
+            let why = format!("the store of passes could not be read: {error}");
+            refused(Lookup::Miss(why))
+        };
+        // Whoever holds the store alone does it for a moment, and a refusal would cost the pass.
+        let state = with_ordinary(&marker, LockMode::Shared, |locked_marker| {
             if disabled(locked_marker) {
-                return BoundLookup {
-                    decision: Lookup::Disabled,
-                    attempt: None,
-                    moved: false,
+                return match std::fs::symlink_metadata(locked_marker) {
+                    Ok(_) => refused(Lookup::Disabled),
+                    Err(error) => unread(error),
                 };
             }
             let decision = match candidate {
@@ -96,14 +114,7 @@ impl Results {
                 moved,
             }
         });
-        match state {
-            Ok(bound) => bound,
-            Err(_) => BoundLookup {
-                decision: Lookup::Miss("the target's cache state could not be locked".into()),
-                attempt: None,
-                moved: false,
-            },
-        }
+        state.unwrap_or_else(unread)
     }
 }
 

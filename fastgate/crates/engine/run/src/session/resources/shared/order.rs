@@ -1,8 +1,10 @@
 //! A run reserves service memory only for a complete order. A started
 //! service stays charged through its last remaining consumer.
 mod search;
+use crate::contract::Filter;
 use fastgate_base::format;
 use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Services by name, each with the bytes it is charged.
@@ -350,28 +352,40 @@ impl Claims {
 }
 
 /// Match dispatch before reserving either fixed or ranged copies.
-pub fn selected(loaded: &Loaded, id: &JobId, filter: Option<&crate::contract::Filter>) -> bool {
+pub fn selected(loaded: &Loaded, id: &JobId, filter: Option<&Filter>) -> bool {
+    filter.is_none_or(|filter| filter_of(loaded, id, filter).is_some())
+}
+
+/// The filter that the job `id` runs with in a run that keeps to `filter`: a part reads a case's ID
+/// without its own name before it. `None` when nothing of the job runs, because the filter takes
+/// another part's case or not the one case of a command.
+pub(crate) fn filter_of<'f>(
+    loaded: &Loaded,
+    id: &JobId,
+    filter: &'f Filter,
+) -> Option<Cow<'f, Filter>> {
     use crate::session::parts::Selection;
-    let Some(filter) = filter else { return true };
     let part = match id {
         JobId::Part { name, .. } => Selection::for_part(name, Some(filter)),
         _ => Selection::All,
     };
-    let effective = match &part {
-        Selection::All => filter,
-        Selection::Case(f) => f,
-        Selection::Excluded => return false,
+    let own = match part {
+        Selection::All => Cow::Borrowed(filter),
+        Selection::Case(own) => Cow::Owned(own),
+        Selection::Excluded => return None,
     };
-    !matches!(
+    let command = matches!(
         loaded.config.runs[id.run_name()].kind,
         fastgate_workspace::config::RunKind::Command { .. }
-    ) || effective.matches(&crate::command::CommandRunner::whole(id.run_name()))
+    );
+    let taken = !command || own.matches(&crate::command::CommandRunner::whole(id.run_name()));
+    taken.then_some(own)
 }
 
 pub fn requests(
     loaded: &Loaded,
     jobs: impl Iterator<Item = JobId>,
-    filter: Option<&crate::contract::Filter>,
+    filter: Option<&Filter>,
 ) -> Vec<(JobId, Claim)> {
     jobs.filter_map(|id| {
         if !selected(loaded, &id, filter) {

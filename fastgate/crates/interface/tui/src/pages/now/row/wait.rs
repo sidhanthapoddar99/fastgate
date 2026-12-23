@@ -50,8 +50,12 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     lines.extend(starts);
     lines.extend(copied);
     let left = rows.saturating_sub(lines.len());
-    let of = super::history::target(&w.project, &w.target);
-    lines.extend(super::history::lines(cx, &w.target, &of, room.width, left).lines);
+    // A narrowed run does not say its filter while it waits, and runs of the whole target would
+    // promise the wrong time.
+    if w.class != "edit" {
+        let of = super::history::target((&w.project, None), &w.target);
+        lines.extend(super::history::lines(cx, &w.target, &of, room.width, left).lines);
+    }
     lines.truncate(rows);
     let by = starter::by(&w.started_by).map(|by| format!("started {by}"));
     if let Some(by) = by.filter(|_| lines.len() < rows) {

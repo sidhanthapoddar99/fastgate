@@ -13,6 +13,7 @@
 //! another target's feature on in the target's own package.
 
 mod call;
+pub(crate) use call::tests_from;
 
 use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget};
 use super::held::Held;

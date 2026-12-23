@@ -255,7 +255,7 @@ impl CapacityEvents {
         }
         let awaited = (memory > held).then_some(memory).or(raises.awaited);
         let more = Raises { awaited, ..*raises };
-        record.expanded_threads = Some(next);
+        record.set_width(Some(next), record.remaining_threads);
         record.borrowed |= self.lends() && next > lease.threads();
         record.promised_memory = more.promise(held);
         store.write_launch(&admission, lease.run(), &record)?;
@@ -271,6 +271,16 @@ impl CapacityEvents {
 }
 
 impl LaunchRecord {
+    /// Sets the threads the run is charged for beyond its grant, or those that are left of it, and
+    /// notes when they changed.
+    pub(super) fn set_width(&mut self, expanded: Option<u32>, remaining: Option<u32>) {
+        let had = (self.expanded_threads, self.remaining_threads);
+        if had != (expanded, remaining) {
+            (self.expanded_threads, self.remaining_threads) = (expanded, remaining);
+            self.width_since_ms = Some(crate::clock::boot_ms());
+        }
+    }
+
     /// Both new workers and the queue use the same registered, memory-bounded ceiling.
     pub(crate) fn apply_width(&self, lease: &mut model::Lease) -> Result<()> {
         let (threads, memory) = (self.effective_width(lease)?, self.expanded_memory);

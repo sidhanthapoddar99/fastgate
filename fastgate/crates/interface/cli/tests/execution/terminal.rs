@@ -3,6 +3,7 @@
 
 mod last_page;
 mod projects;
+mod turned_on;
 
 use crate::common::Sample;
 use crate::common::terminal::pair;
@@ -127,15 +128,19 @@ impl View {
 
     /// Starts it with these arguments and does not wait for anything it shows.
     fn start(sample: Arc<Sample>, args: &[&str]) -> Self {
+        let mut command = sample.command();
+        // As a shell starts a command typed at its prompt.
+        command.args(args).process_group(0);
+        Self::of(sample, command)
+    }
+
+    /// Starts `command`, which becomes the view, at a terminal.
+    fn of(sample: Arc<Sample>, mut command: Command) -> Self {
         let (master, slave) = pair(Some((40, 120)));
         let before = tcgetattr(&slave).expect("its modes");
         let own = |fd: &OwnedFd| fd.as_fd().try_clone_to_owned().expect("one more handle");
-        let child = sample
-            .command()
-            .args(args)
+        let child = command
             .env("TERM", "xterm-256color")
-            // As a shell starts a command typed at its prompt.
-            .process_group(0)
             .stdin(own(&slave))
             .stdout(own(&slave))
             .stderr(own(&slave))

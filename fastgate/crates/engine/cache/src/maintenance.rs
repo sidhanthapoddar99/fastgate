@@ -111,7 +111,6 @@ pub struct Disable {
 pub(crate) enum LockMode {
     Shared,
     Exclusive,
-    TryShared,
     TryExclusive,
 }
 

@@ -1,6 +1,7 @@
 //! The corpus cases: one test per command family, each over a fixture project.
 
-use super::{Recorder, check};
+use super::{Recorder, check, compare};
+use crate::common::io_host::{IoHost, State};
 use crate::common::{LIGHT_JOBS, Sample, git};
 use std::fs;
 use std::process::Stdio;
@@ -223,17 +224,37 @@ fn machine_status() {
     let mut r = Recorder::new(&sample);
     sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
     r.host();
+    r.on(IoHost::new(State::Off));
     r.text(&["status", "--machine", "--json"], &[]);
     check("machine_status", &r);
+}
+
+/// What the live view offers for the write counter: to turn it on, to wait, or nothing.
+#[test]
+fn the_write_counters_row_in_each_state() {
+    let sample = Sample::new();
+    let rows = State::ALL.map(|state| {
+        let io = IoHost::new(state);
+        let (doc, out) = sample.json_env(&["status", "--machine"], &[io.env()]);
+        assert_eq!(out.status.code(), Some(0), "{doc}");
+        let rows = doc["status"]["capabilities"].as_array().expect("rows");
+        let row = rows.iter().find(|row| row["name"] == "io-accounting");
+        let row = serde_json::to_string_pretty(row.expect("the counter's row")).expect("JSON");
+        format!("== {}\n{row}\n", state.name())
+    });
+    compare("write_counter_row", &rows.join("\n"));
 }
 
 #[test]
 fn doctor() {
     let sample = targets_on_disk();
-    let mut r = Recorder::new(&sample);
-    r.host();
-    r.both(&["doctor"], &[]);
-    check("doctor", &r);
+    for state in State::ALL {
+        let mut r = Recorder::new(&sample);
+        r.host();
+        r.on(IoHost::new(state));
+        r.both(&["doctor"], &[]);
+        check(&format!("doctor_write_counter_{}", state.name()), &r);
+    }
 }
 
 #[test]

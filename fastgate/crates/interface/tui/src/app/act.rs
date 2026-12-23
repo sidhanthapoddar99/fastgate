@@ -10,6 +10,7 @@ mod mark;
 mod mouse;
 mod moves;
 mod projects;
+mod repair;
 mod setting;
 mod updates;
 
@@ -59,6 +60,8 @@ pub(crate) enum Act {
     Advice,
     /// List every recommended option that is not taken, to take them all.
     AllAdvice,
+    /// Turn on what the selected row says is off, with its command.
+    TurnOn,
     /// Read the lists of known vulnerabilities again.
     ReadLists,
     Copy,
@@ -153,6 +156,7 @@ impl App {
             Act::Mark => return self.mark(),
             Act::Advice => return self.take_advice(),
             Act::AllAdvice => self.preview_advice(),
+            Act::TurnOn => return self.turn_on(),
             Act::ReadLists => return self.read_lists(),
             Act::Copy => return self.copy(),
             Act::CopyId => return self.copy_id(),

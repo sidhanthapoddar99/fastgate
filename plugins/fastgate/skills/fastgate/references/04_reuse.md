@@ -6,6 +6,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
 - A target runs every time?
 - What is reused
+- A run with `--filter` or `--case`
 - What counts as a change
 - The reads table (`.fastgate/reads.toml`)
 - Targets that always run
@@ -69,7 +70,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a native Clippy or rustfmt unit | yes (§ Lint, format and typecheck units) |
 | a native `ruff`, `oxlint` or `oxfmt` unit | yes, until any file that counts changes (§ Lint, format and typecheck units) |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
-| a run with `--filter` or `--case` | no |
+| a run with `--filter` or `--case` | yes, from a pass of the whole target or from an earlier green run of the same filter (§ A run with `--filter` or `--case`) |
 
 | To turn reuse off for | Use |
 |---|---|
@@ -82,6 +83,38 @@ Look at the other targets too. A target that writes into a shared folder makes e
 - On Linux, a target in which the kernel recorded an out-of-memory event stores no pass, even when no process was killed. `cache.why` says so.
 - fastgate looks for a pass before it starts the steps in `needs`, so a reused target starts no step.
 - A run whose targets are all reused takes no share of the machine. It ends at once, also on a full machine, and reports `width` 0.
+
+## A run with `--filter` or `--case`
+
+Such a run looks for a pass as every run does, by the same files, settings and tools. Two kinds of pass answer it:
+
+| The pass is of | It answers |
+|---|---|
+| the whole target | each filter that takes at least one of its cases, with those cases counted |
+| an earlier green run of the same filter | that filter alone, whatever the order of its texts. It never answers for the whole target or for another filter, not even for one that takes fewer cases |
+
+```text
+$ fastgate run t --filter beta
+fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh
+```
+
+- `cache.why` says which of the two it was: `a verified pass of the whole target, which covers the chosen cases`, or `a verified pass of the chosen cases alone, not of the whole target`. `reused.origin` names the run that earned it, and `reused.says` has the words of the line above.
+- **A reused answer proves nothing about a flaky test, because no test ran.** Add `--no-cache` each time you look for one (`07_flaky-and-slow.md` § A case that passes only sometimes).
+- A red case ends every pass over the same files: that of the whole target and that of every filter, also of one that does not take the case. A run of some cases that you stop, that runs over its cap or that leaves a process behind stores nothing.
+- A filter that takes no case of the target runs, and says so with exit 2. Over several targets, each target that has no such case starts to find that out.
+- `[cache] reuse = "whole"` keeps no pass of a filter. A pass of the whole target still answers one.
+
+The runner's own rule for filters says which cases of the stored pass a filter takes. Where the stored names cannot tell, the pass of the whole target does not answer, and only an earlier run of the same filter does:
+
+| Runner | The whole target does not answer when |
+|---|---|
+| `rust` | the target sets its own `filter`, because the one on the command line replaces it; or the filter takes a doctest and is `--case` or holds a space, which rustdoc cannot take |
+| `pytest` | the filter takes a case by what stands in its `[…]`, because a test can make those names while pytest collects. A target with a database for each worker takes no filter at all (FG6024) |
+| `dotnet` | the filter takes a case by the arguments in its `(…)` |
+| `vitest`, `jest`, `bun` | the filter takes a case that the whole run skipped, because a name pattern in the project's config can have left it out; or it takes the case only by its file, its project or the `#2` of a second case of one name, which these tools do not look at |
+| `go`, `cmake`, `command` | never. A filter on `go` reads the top-level test, so a subtest is no case of its own, and a `command` without `per-file` runs whole or not at all |
+
+A pass from a fastgate before 0.7.1 does not hold the names of its cases, so it answers no filter.
 
 ## What counts as a change
 
@@ -180,7 +213,7 @@ Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` woul
 - the target’s settings and effective environment, including any thread count set by the project. A scheduling grant alone leaves the key unchanged.
 - for each step that runs before the target, its own or one of the `parts` target above it, the value it inherits for each variable that the target's own `env` sets and the step's own `env` does not. The target's value hides the inherited one from the target, but the step still reads it, so a change to it alone runs the target and its step again. A step that sets the variable in its own `env` keeps the pass;
 - for a step that starts in another context than its target, what the step finds in its own: the programs on its own search path, the modules a variable adds, the settings in its own home and the container images in the engine it reaches. A step starts in another context when its environment differs from its target's, such as when the target sets its own `PATH`, `NODE_PATH`, `HOME` or `DOCKER_HOST`, or when the target sets `cwd` and the step runs at the project root, because a version manager can choose by folder and a relative path such as `PYTHONPATH = '../ext'` then names another folder. A script that two steps run in two contexts counts in each. A module folder outside the checkout that only the step's context names makes the target run each time, as one in the target's own does;
-- the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
+- the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts. For mise, its own program counts too, because fastgate looks for a program in the folders that `mise bin-paths` lists. After a fresh run it asks `mise which` for each program, and stores no pass when one answer is another; `cache.why` names it;
 - each variable that a `wrap` sets, changes or takes away, for a target and for a step. fastgate starts itself once under the `wrap` to see them, and looks for every program and setting where they lead. So another compiler, search path or flag from the version manager's own config runs the target again. The values go only into one hash together: no report, log or message holds one. A value that is another one at each start, such as a new temporary folder, counts by its name only, so a pass does not notice a change to such a value. The umask that a `wrap` sets and the arguments that it adds or changes count too. A `wrap` that decides by the name of the program it starts cannot be seen this way, so let it treat every program alike. A `wrap` that leads to another folder, a container or another machine, or that starts as another user or group or apart from the network, keeps no pass, because fastgate cannot see what the programs see there, and FG4026 says what to do;
 - the version of the runner's own tool, such as `cargo`, `rustc`, `bun`, `node` or `go`. fastgate asks the tool with the variables that the runner starts it with, also those that the target's `wrap` sets, so the version that ran is the one that counts. On a new machine where a version manager has yet to install the tool, `fastgate run` and `gate` start it once before the tests, so it is installed, and the first run already stores its pass. One run at a time on the machine does so, each start may take as long as the target's `timeout` and at most 10 minutes, and the run says what it waits for. `plan`, `why` and `check` install nothing. A Rust toolchain is never installed: the run ends with exit 3 and names it. When a tool gives no answer, the tests still run, no pass that depends on it is stored, and FG4026 names the tool once with what it said;
 - a script that the command names, as in `sh build/test.sh`, also in a folder that Git ignores. In an ignored folder only the words of the command itself count, not what a script or a `sh -c` line starts, and a file that a step writes counts by the step's `inputs`. Name any other such script in `reads`, and also this one when a step of the target lists no `outputs`;
@@ -480,10 +513,10 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 | FG2048, warning | a test opened an ignored file that no input names. Its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it |
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
-- In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
+- In about one run in a hundred, fastgate runs one reused target again, or the chosen cases of one, and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that starts and does not end green loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`: a failed case, a crash, a time cap, a process left running, a shared service that died, a fastgate process that was killed under it, or a failed step it needs. A lint or type check does too.
-- When one of its files changed during such a run, a target loses its passes for the files at the start and for those at the end. Under `--no-cache`, `--filter` or `--case` it loses every pass, because nobody knows the files it began with.
-- A run with `--no-cache`, `--filter` or `--case` that ends green, or that you stop before a case of its target failed, leaves the pass as it was. A lint or type check that you stop can lose its pass. A `--cache-shadow` run that you stop leaves none for the target it had started.
+- When one of its files changed during such a run, a target loses its passes for the files at the start and for those at the end. Under `--no-cache` it loses every pass, because nobody knows the files it began with.
+- A run with `--no-cache`, `--filter` or `--case` that ends green, or that you stop before a case of its target failed, leaves the pass of the whole target as it was. A lint or type check that you stop can lose its pass. A `--cache-shadow` run that you stop leaves none for the target it had started.
 - `fastgate run --cache-shadow` runs every selected target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
 
 ## Runs over a change: Rust and Go packages

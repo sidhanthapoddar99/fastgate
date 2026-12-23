@@ -126,14 +126,18 @@ fn an_older_run_that_chose_cases_or_asked_for_new_runs_says_so_itself() {
     chose.filter = Some("login".into());
     let mut asked = run("2", 2);
     asked.args = Some(vec!["api".into(), "--no-cache".into()]);
-    let runs = [chose, asked, run("3", 3)];
+    // A run that keeps to some cases and asks for a new run ran because of the second.
+    let mut both = asked.clone();
+    (both.id, both.filter) = ("4".into(), Some("login".into()));
+    let runs = [chose, asked, run("3", 3), both];
     let whys: Vec<_> = answer(&runs, None, 10)
         .reasons
         .into_iter()
         .map(|r| r.why)
         .collect();
     let said = |why: &str| Some(why.to_owned());
-    assert_eq!(whys, [None, said(WhyRan::CHOSEN), said(WhyRan::NO_CACHE)]);
+    // The one of the most runs first.
+    assert_eq!(whys, [said(WhyRan::NO_CACHE), None, said(WhyRan::CHOSEN)]);
 }
 
 #[test]

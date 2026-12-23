@@ -47,6 +47,9 @@ struct Nothing {
 }
 
 impl Actions for Nothing {
+    fn run_here(&self, _: &str) -> Result<(), String> {
+        Err("nothing runs here".into())
+    }
     fn log(&self, _: &Path, _: usize) -> Result<LogText, String> {
         Err("the story has no logs".to_owned())
     }

@@ -62,14 +62,21 @@ impl App {
     }
 
     /// Saves the open choice at its pick and closes. A pop-up without options only closes. In a
-    /// setting's editor, Enter does what the selected row offers.
+    /// setting's editor, Enter does what the selected row offers, and in the words of a row whose
+    /// command turns something on, it runs that.
     pub(super) fn save_pick(&mut self) -> Vec<Effect> {
-        let Mode::Setting(page) = &mut self.mode else {
+        let Mode::Setting(page) = &self.mode else {
             return Vec::new();
         };
         if matches!(page, SettingPage::Removal(_)) {
             return self.answer_removal();
         }
+        if matches!(page, SettingPage::Words) && self.repair().is_some() {
+            return self.turn_on();
+        }
+        let Mode::Setting(page) = &mut self.mode else {
+            return Vec::new();
+        };
         let save = match page {
             SettingPage::Editor(editor) => {
                 let change = editor.enter();
@@ -108,8 +115,10 @@ impl App {
             return self.act(Act::Move(by));
         }
         let at = Position::new(event.column, event.row);
-        if self.button_at(at) == Some(Button::Copy) {
-            return self.act(Act::Copy);
+        match self.button_at(at) {
+            Some(Button::Copy) => return self.act(Act::Copy),
+            Some(Button::TurnOn) => return self.act(Act::TurnOn),
+            _ => {}
         }
         let hit = self.cx().and_then(|cx| {
             let (over, popup, _) = crate::shell::over::setting::popup(self, &cx)?;

@@ -437,7 +437,7 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
     });
     let whole = ["run", "--json", "--no-cache", "t"];
     let parts = ["run", "--json", "--no-cache", "all"];
-    let filtered = ["run", "--json", "--filter", "other", "t"];
+    let filtered = ["run", "--json", "--no-cache", "--filter", "other", "t"];
     for (project, args, ended) in [
         (&command, &whole[..], 1),
         (&command, &parts, 1),

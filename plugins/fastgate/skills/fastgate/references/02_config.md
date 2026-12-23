@@ -678,6 +678,8 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
 
 - In a shared build, a package can get features that another target turns on, as in one `cargo test` over the workspace. A target whose `features` would change another target's tests builds alone.
+- A target that names its tests (`lib = true`, `test = [...]`) takes them from the shared build beside a target that tests the same package without naming any, and builds alone in every other run. Each build has its own pass, because features can make a test end differently in the two. So the first run in the other way runs again.
+- Run with only one of the several targets of the shared build, such a target runs each time under `one-target = "auto"`, because the build folder decides which build it gets. Run two of them with it, or set `"group"` or `"alone"`, and its pass is reused.
 - Try a value for one run first, as in `--set rust.test.share-builds=false`.
 - A panic prints its own file and line also with `debug = 0`.
 - Plain `cargo` in a worktree builds in that worktree's own `target/`, so its first build compiles everything.

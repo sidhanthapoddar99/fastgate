@@ -11,7 +11,7 @@ use fastgate_lang_rust::cargo::scoped_runs;
 use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
     language::Languages,
-    verdict_cache::{self, Always, Mark},
+    verdict_cache::{self, Always, Filters, Mark},
 };
 use fastgate_workspace::config::{Config, Loaded, Run};
 use std::{borrow::Cow, collections::BTreeMap};
@@ -27,7 +27,7 @@ pub(super) fn args() -> [Arg; 5] {
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target fresh, also an unchanged one, which otherwise answers from its last pass. In a gate that is also a target with `cache-inputs = \"never\". It saves no pass, so the next run answers only from passes saved before"),
+            .help("Run every target and chosen case fresh, such as to look for a flaky test. An unchanged one otherwise answers from its last pass and starts nothing. In a gate that is also a target with `cache-inputs = \"never\". It saves no pass, so the next run answers only from passes saved before"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)
@@ -109,6 +109,7 @@ impl Stands {
 pub(super) struct Keyed<'a> {
     pub(super) planned: Cow<'a, Loaded>,
     pub(super) scoped: BTreeMap<String, Run>,
+    selection: Vec<String>,
     languages: &'a Languages<'a>,
     work: &'a super::machine::Work<'a>,
     home: &'a Home,
@@ -129,6 +130,7 @@ impl super::machine::Work<'_> {
         Keyed {
             planned,
             scoped,
+            selection: selection.to_vec(),
             languages,
             work: self,
             home,
@@ -142,6 +144,7 @@ impl<'a> Keyed<'a> {
         let scope = verdict_cache::Scope {
             loaded: &self.planned,
             scoped: &self.scoped,
+            filters: Filters::of(&self.planned, &self.selection, self.work.filter),
             home: self.home,
             project: self.work.project,
             run_id: self.work.run_id,

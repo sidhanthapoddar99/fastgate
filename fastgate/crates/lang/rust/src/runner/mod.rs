@@ -4,6 +4,7 @@ pub(crate) mod args;
 mod cargo;
 mod docs;
 mod group;
+pub(crate) use group::tests_from;
 mod harness;
 mod held;
 pub mod ids;
@@ -29,6 +30,7 @@ use fastgate_run::process::clock;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub struct RustRunner<'a> {
@@ -163,6 +165,14 @@ impl Runner for RustRunner<'_> {
             Ok(executed) => executed,
             Err(why) => Executed::stopped(*why),
         }
+    }
+
+    /// A filter takes the place of the target's own, which kept some of its cases out of the whole
+    /// run and out of its names.
+    fn recalls(&self, _: (&Path, &str), filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
+        let named = self.settings.filter.is_none();
+        let asked = || (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case));
+        named.then(asked).flatten()
     }
 }
 

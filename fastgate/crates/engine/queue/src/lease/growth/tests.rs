@@ -215,6 +215,20 @@ fn new_threads_of_a_grown_run_are_not_lent_before_it_could_use_them() {
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert_eq!(events.grow(&lease, 1, 6), 6);
     assert!(!idle());
+    let rewrite = |since: Option<u64>| {
+        let mut record = store.registered_launch(&lease.registration()).unwrap();
+        record.width_since_ms = since;
+        let admission = store.admission().unwrap();
+        store
+            .write_launch(&admission, lease.run(), &record)
+            .unwrap();
+    };
+    // The record is new, and its width is not.
+    rewrite(Some(crate::clock::boot_ms().saturating_sub(2_000)));
+    assert!(idle());
+    // An older version does not write since when, so there the time of the file says it.
+    rewrite(None);
+    assert!(!idle());
     let record = std::fs::OpenOptions::new()
         .write(true)
         .open(store.launch_path(lease.run()))
@@ -464,6 +478,7 @@ fn populated_parent() -> LaunchRecord {
         promised_memory: None,
         remaining_threads: Some(4),
         gave_way: true,
+        width_since_ms: Some(12),
         borrowed: true,
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
@@ -492,6 +507,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         promised_memory: None,
         remaining_threads: None,
         gave_way: false,
+        width_since_ms: None,
         borrowed: false,
         external_memory: None,
         external_services: Default::default(),

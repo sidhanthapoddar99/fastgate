@@ -334,6 +334,10 @@ pub(crate) trait PageModel {
     fn linked_run(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
         None
     }
+    /// The command that turns on what the row says is off. The view runs it where the person is.
+    fn repair(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
 }

@@ -19,6 +19,7 @@ fn theme() -> Theme {
 fn planned(name: &str, median_s: Option<u64>, cases: Option<usize>) -> Planned {
     Planned {
         name: name.into(),
+        filter: None,
         median: median_s.map(Duration::from_secs),
         cases,
     }

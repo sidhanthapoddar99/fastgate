@@ -1,6 +1,7 @@
 //! The detail of a running run: what it uses of what it was given, what its last runs took, and
 //! who waits for it.
 
+use super::share;
 use super::wait::{NAME, block};
 use crate::cx::Cx;
 use crate::fmt;
@@ -13,7 +14,7 @@ use crate::pages::{Detail, Room};
 use crate::say::{fitting, list};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
-use crate::widgets::{label, told, wrapped};
+use crate::widgets::{label, told, told_in, wrapped};
 use fastgate_base::progress::{State, Target};
 use fastgate_diag::room::ROOM;
 use fastgate_status::outcome;
@@ -53,12 +54,16 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
     let names = several(r).map(names_of);
     let last = match &names {
         Some(names) => {
-            let of = super::history::same(&r.project, names);
+            let of = super::history::same((&r.project, r.filter.as_deref()), names);
             super::history::lines(cx, "the same targets", &of, room.width, left)
         }
         None => {
-            let of = super::history::target(&r.project, &r.target);
-            super::history::lines(cx, &r.target, &of, room.width, left)
+            let of = super::history::target((&r.project, r.filter.as_deref()), &r.target);
+            let name = match &r.filter {
+                Some(_) => format!("{} with its filter", r.target),
+                None => r.target.clone(),
+            };
+            super::history::lines(cx, &name, &of, room.width, left)
         }
     };
     said.join(last);
@@ -103,8 +108,9 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     };
     let mut lines = block(cx, q, room);
     lines.extend(trouble(cx, r, room));
-    lines.extend(uses(cx, r, room.width));
+    lines.extend(uses(cx, q, r, room));
     let said = [
+        asked(r),
         does(r),
         waits(r),
         waited_for(cx, q, r),
@@ -116,6 +122,16 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
         lines.extend(told(cx.theme, name, &text, room.width, NAME));
     }
     lines
+}
+
+/// The filter of a narrowed run, which is held against runs with the same one alone.
+fn asked(r: &Running) -> Fact {
+    let filter = r.filter.as_ref()?;
+    let text = match (r.usual_ms, live::is_several(r)) {
+        (None, false) => format!("{filter}, whose usual time is not known yet"),
+        _ => filter.clone(),
+    };
+    Some(("Asked for", text))
 }
 
 /// What the only target of the run does now, or that nothing says it of several.
@@ -215,14 +231,14 @@ fn trouble(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines
 }
 
-/// What it uses of the threads and the memory that it was given, as two bars of one length. In a
-/// narrow detail the words wrap and each bar stands under them.
-fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> Vec<Line<'static>> {
-    let t = cx.theme;
+/// The cores that it uses now against its share, what that share is, and the memory it uses of
+/// what it holds. The two bars have one length. In a narrow detail the words wrap and each bar
+/// stands under them.
+fn uses(cx: &Cx<'_>, q: &QueueView, r: &Running, room: Room) -> Vec<Line<'static>> {
+    let (t, width) = (cx.theme, room.width);
     let given = f64::from(r.threads);
-    let threads = r.cpu_threads.map(|n| {
-        let of = fmt::count(u64::from(r.threads), "thread", "threads");
-        let text = format!("{} busy of the {of} it holds", fmt::threads(n));
+    let cores = r.cpu_threads.map(|n| {
+        let text = format!("{} busy now", fmt::threads(n));
         (n / given.max(1.0), text)
     });
     let memory = r.memory_now.map(|n| {
@@ -234,13 +250,18 @@ fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> Vec<Line<'static>> {
         used.as_ref()
             .map_or(unknown.to_owned(), |(_, text)| text.clone())
     };
-    let longest = [&threads, &memory].map(|used| fmt::cells(&text(used)));
+    let longest = [&cores, &memory].map(|used| fmt::cells(&text(used)));
     let taken = usize::from(NAME) + 2 + longest[0].max(longest[1]);
     let free = usize::from(width).saturating_sub(taken);
     let cells = u16::try_from(free).unwrap_or(BAR).min(BAR);
     let under = cells < SHORTEST;
     let mut lines = Vec::new();
-    for (name, used) in [("Threads", threads), ("Memory", memory)] {
+    for (name, used) in [("Cores", cores), ("Memory", memory)] {
+        if name == "Memory" {
+            let most = share_rows(room);
+            let says = share::says(q, r);
+            lines.extend(told_in(t, ("Share", &says), (width, NAME), most));
+        }
         let role = if used.is_some() {
             Role::Text
         } else {
@@ -261,6 +282,15 @@ fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
+/// The lines that the words of the share may take: a box with few rows keeps them for the rest.
+fn share_rows(room: Room) -> usize {
+    match room.rows {
+        _ if room.scrolls() => usize::MAX,
+        0..12 => 1,
+        _ => 4,
+    }
+}
+
 /// A bar shorter than this says too little beside its words, so it goes under them.
 const SHORTEST: u16 = 8;
 
@@ -271,10 +301,10 @@ fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Fact {
     (!names.is_empty()).then(|| ("Holds up", list(&names)))
 }
 
-/// The same target's last runs that passed: when each began and what it took after its wait in
+/// The same target's last runs that passed, under the same filter if it has one: when each began and what it took after its wait in
 /// line, the newest first.
 fn before(c: &Commands, r: &Running) -> Vec<(i64, u64)> {
-    let same = |run: &&CommandRun| run.project == r.project && run.filter.is_none();
+    let same = |run: &&CommandRun| run.project == r.project && run.filter == r.filter;
     let time = |run: &CommandRun| {
         if run.command == r.target {
             let took = run_worked(run).filter(|_| run.result == outcome::PASSED)?;

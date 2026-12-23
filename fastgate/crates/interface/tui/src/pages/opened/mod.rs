@@ -13,6 +13,7 @@ pub(crate) mod words;
 
 use crate::app::opened::{Opened, What};
 use crate::cx::Cx;
+use crate::model::runs::silent;
 use crate::pages::{Detail, Room, Tile};
 use crate::theme::Role;
 use crate::widgets::{APART, details};
@@ -23,6 +24,8 @@ pub(crate) use timebox::TimeBox;
 pub(crate) const TIMELINE: usize = 3;
 /// At most this many rows say what else failed.
 const CAUSES: usize = 4;
+/// What heads the words of a run that was stopped before anything failed.
+pub(crate) const HOW_FAR: &str = "How far it got";
 /// The cells of a box's edge that no title and no note may take.
 const EDGE_ENDS: usize = 4;
 
@@ -39,11 +42,17 @@ pub(crate) fn tiles(cx: &Cx<'_>, opened: &Opened) -> Vec<Tile> {
     }
 }
 
-/// What failed and where, the other causes, and the command that repeats the one in view. For a
-/// run that passed, only that command, in a box of its own.
-/// `short`: the page has no room to spare, so the command stands on one line where it fits.
-pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -> Detail {
-    let t = cx.theme;
+/// What failed and where with the other causes, and the command that repeats the one in view, each
+/// in a box of its own. A run with nothing to say of a failure has only the command's.
+pub(crate) fn boxes(cx: &Cx<'_>, opened: &Opened, width: u16) -> (Option<Detail>, Detail) {
+    let again = chosen::again(cx, opened, width);
+    match failures(cx, opened, width) {
+        Some(failures) => (Some(with_id(cx, opened, failures, width)), again),
+        None => (None, with_id(cx, opened, again, width)),
+    }
+}
+
+fn failures(cx: &Cx<'_>, opened: &Opened, width: u16) -> Option<Detail> {
     let mut lines = match &opened.what {
         What::Run(run) => {
             let mut lines = top::failed(cx, run, width);
@@ -57,18 +66,20 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -
         lines.push(Line::default());
     }
     lines.extend(causes);
-    if lines.is_empty() {
-        let alone = chosen::again_alone(cx, opened, width);
-        return with_id(cx, opened, alone, width);
-    }
-    lines.extend(chosen::again(cx, opened, width, short));
-    let failed = Detail {
-        title: Line::from(t.span(Role::Bad, "Failures")),
+    let (title, role) = match &opened.what {
+        What::Run(run) if fault::broke(run).is_none() => match silent(run) {
+            Some(_) => (HOW_FAR, Role::Warn),
+            // All it has to say is that the code changed since.
+            None => ("For older code", Role::Warn),
+        },
+        _ => ("Failures", Role::Bad),
+    };
+    (!lines.is_empty()).then(|| Detail {
+        title: Line::from(cx.theme.span(role, title)),
         right: note,
         lines,
         hints: Vec::new(),
-    };
-    with_id(cx, opened, failed, width)
+    })
 }
 
 /// The run's ID with its copy button on the box's edge, where it costs the page no row, and the

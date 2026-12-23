@@ -8,6 +8,7 @@ use crate::theme::{Scheme, Theme};
 use fastgate_status::{Capability, Part, Status, Switch};
 
 mod advice;
+mod here;
 mod lists;
 mod look;
 mod scroll;

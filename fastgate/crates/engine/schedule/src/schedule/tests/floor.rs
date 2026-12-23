@@ -60,6 +60,7 @@ fn narrow(within_ms: u64) -> Reason {
         need: 2,
         free: 1,
         within_ms,
+        outside: None,
     }
 }
 
@@ -123,7 +124,7 @@ fn it_waits_past_its_settle_time_for_a_lease_that_gets_it_done_sooner() {
     let holder = [ending_soon()];
     let plan = plan_at(0.0, &holder, vec![lane("p", 0, Some(POLLY))], 60_000);
     assert!(
-        matches!(reason(&plan, "p"), Reason::Threads { need, free: 1 } if need >= 2),
+        matches!(reason(&plan, "p"), Reason::Threads { need, free: 1, .. } if need >= 2),
         "{plan:?}"
     );
     // When that lease has ended, it starts on every thread.

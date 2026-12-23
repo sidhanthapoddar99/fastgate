@@ -131,7 +131,7 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(digest)
     };
-    if super::super::automatic::pass(name) {
+    if super::super::automatic::counts(name) {
         Some(Lane::Ordinary)
     } else if tagged("stat-", ".json")
         || tagged("files-", ".idx")

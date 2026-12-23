@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::declared::Stamps;
+use crate::maintenance::{LockMode, with_ordinary};
 
 /// One verdict target over a single declared file, with a report that stays unchanged.
 struct Verdict {
@@ -118,11 +119,7 @@ impl Verdict {
             &self.root,
             attempt,
             key,
-            VerdictPass {
-                origin: origin.into(),
-                counts: counts(),
-                cases: self.fixture.store.verdict_cases(["case"]),
-            },
+            VerdictPass::new(origin, counts(), self.fixture.store.verdict_cases(["case"])),
             vec![self.report.clone()],
         )
     }
@@ -580,4 +577,85 @@ fn a_lookup_says_when_a_file_beside_the_key_moved() {
     let file = v.root.join(v.report.key().0);
     fs::write(&file, "another text").unwrap();
     assert_eq!(moved(), (true, true), "another text");
+}
+
+/// A start, a red end and the clean-up hold the store for a moment. Whoever reads or notes a pass
+/// meanwhile waits for them, because a refusal would cost the target its pass.
+#[test]
+fn a_hold_of_the_store_delays_a_lookup_and_refuses_nothing() {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let key = v.key(&v.inputs(&["input"], "same"));
+    let bound = attempt(store, &v.root, "t", &key);
+    v.remember(&bound, &key, "a").unwrap();
+    let hit = || matches!(v.decision(&key), Lookup::Hit(_));
+    let confirms = || store.confirm_verdict(&bound);
+    let warns = || store.claim_input_warning(&v.root);
+    let asks: [(&str, &(dyn Fn() -> bool + Sync)); 3] = [
+        ("a lookup", &hit),
+        ("its confirmation", &confirms),
+        ("a warning", &warns),
+    ];
+    std::thread::scope(|scope| {
+        let (done, answers) = channel();
+        with_ordinary(&store.disabled("t"), LockMode::Exclusive, |_| {
+            for (what, ask) in asks {
+                let done = done.clone();
+                scope.spawn(move || done.send((what, ask())));
+            }
+            let early = answers.recv_timeout(Duration::from_millis(200));
+            assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        })
+        .unwrap();
+        for _ in asks {
+            let (what, kept) = answers.recv().unwrap();
+            assert!(kept, "{what}");
+        }
+    });
+}
+
+/// A person who reads why a target ran can act on it, so a store that cannot be asked is not
+/// called one whose reuse is off.
+#[test]
+fn a_refused_lookup_says_whether_reuse_is_off_or_the_store_cannot_be_read() {
+    let v = Verdict::new();
+    let key = v.key(&v.inputs(&["input"], "same"));
+    let bound = attempt(&v.fixture.store, &v.root, "t", &key);
+    let why = || {
+        let store = &v.fixture.store;
+        let found = store.lookup_verdict(&v.root, "t", &key, &Stamps::default(), SampleRate(0));
+        found.into_attempt().err().expect("no attempt")
+    };
+    v.disable(&bound);
+    assert_eq!(why(), lookup::REUSE_OFF);
+    let folder = v.fixture.store.folder();
+    fs::rename(folder, folder.with_file_name("elsewhere")).unwrap();
+    let why = why();
+    assert!(
+        why.starts_with("the store of passes could not be read: "),
+        "{why}"
+    );
+}
+
+/// The passes are read before the lock is taken, so one that another run stored meanwhile is read
+/// under it.
+#[test]
+fn a_purge_deletes_the_passes_that_came_after_its_first_look() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let inputs = v.inputs(&["input"], "same");
+    let keep = |target: &str, action: &str| {
+        let key = v.target_key(target, &[action.into()], &inputs);
+        v.remember(&attempt(store, &v.root, target, &key), &key, "a")
+            .unwrap();
+        store.entry(&key.selector)
+    };
+    let (gone, other) = (keep("t", "one"), keep("u", "one"));
+    let known = verdict::owned(store.folder(), "t", &Default::default()).unwrap();
+    assert_eq!(known.len(), 2);
+    let later = [keep("t", "two"), keep("u", "two")];
+    verdict::purge(store.folder(), "t", &known).unwrap();
+    assert!(!gone.exists() && !later[0].exists());
+    assert!(other.exists() && later[1].exists());
 }

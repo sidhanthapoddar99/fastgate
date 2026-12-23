@@ -60,7 +60,7 @@ pub fn searched(search: &OsStr, name: &str) -> Option<PathBuf> {
 }
 
 /// The errors on which the system's search goes on to the next folder.
-fn passed_over(kind: std::io::ErrorKind) -> bool {
+pub fn passed_over(kind: std::io::ErrorKind) -> bool {
     use std::io::ErrorKind::{NotADirectory, NotFound, PermissionDenied};
     matches!(kind, NotFound | NotADirectory | PermissionDenied)
 }

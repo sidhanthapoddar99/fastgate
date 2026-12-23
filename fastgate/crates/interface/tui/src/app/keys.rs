@@ -301,6 +301,12 @@ pub(crate) const TABLE: &[Key] = &[
         &[(Char('D'), Act::AllAdvice)],
     ),
     key(
+        &[Where::Page, Where::Setting],
+        "f",
+        "Global: turn on what the row says is off, here, with the command it names",
+        &[(Char('f'), Act::TurnOn)],
+    ),
+    key(
         PAGE,
         "Space",
         "Global: choose the project of the row, or leave it out again",

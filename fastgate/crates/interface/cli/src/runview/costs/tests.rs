@@ -492,16 +492,15 @@ fn a_target_keeps_why_no_pass_answered_for_it() {
 }
 
 #[test]
-fn a_target_that_looked_for_no_pass_keeps_no_reason_of_its_own() {
+fn a_filtered_target_that_ran_keeps_its_reason_and_one_that_never_started_keeps_none() {
     let mut target = cached(&json!({"state": "fresh", "why": "a rule"}));
-    assert!(why_ran(&target, None).is_some());
-    assert_eq!(
-        why_ran(&target, Some("login")),
-        None,
-        "the command's row says it"
-    );
+    let whole = why_ran(&target, None);
+    assert!(whole.is_some());
+    assert_eq!(why_ran(&target, Some("login")), whole);
     target["wall_ms"] = json!(0.0);
-    assert_eq!(why_ran(&target, None), None, "it never started");
+    for filter in [None, Some("login")] {
+        assert_eq!(why_ran(&target, filter), None, "it never started");
+    }
 }
 
 #[test]

@@ -93,7 +93,7 @@ fn every_unknown_of_the_selected_row_has_its_reason() {
         stage.screen(120, 40)
     };
     let running = read("up ?");
-    for text in ["not finished often enough", "Threads  ", "Memory  "] {
+    for text in ["not finished often enough", "Cores  ", "Memory  "] {
         assert!(running.contains(text), "{text}\n{running}");
     }
     assert!(read("down ?").contains("nobody knows: a run that holds it"));

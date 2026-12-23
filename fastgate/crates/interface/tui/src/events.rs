@@ -2,6 +2,7 @@
 //! a thread of their own, so a slow read never holds up a key, and the screen is drawn at most
 //! once for everything that waited.
 
+mod keys;
 mod threads;
 
 use crate::app::log::{Log, MOST};
@@ -12,11 +13,12 @@ use crate::updates::UpgradeMove;
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
+use keys::Keys;
+pub(crate) use keys::read_keys;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-pub(crate) use threads::read_keys;
 use threads::{Outbox, do_work, documents, keep_places, thread};
 
 /// The screen looks at the clock this long after its second. The reader starts on the second, so
@@ -54,6 +56,7 @@ pub(crate) struct Links {
     keeping: u32,
     /// A newer fastgate is being put in place.
     installing: bool,
+    keys: Arc<Keys>,
 }
 
 impl Links {
@@ -91,6 +94,7 @@ impl Links {
             saving: 0,
             keeping: 0,
             installing: false,
+            keys: Arc::default(),
         };
         Ok((links, inbox))
     }
@@ -123,10 +127,19 @@ impl Links {
                 // The next look asks a file that came since the last one. A start to ask it here
                 // would hold up the screen and the keys.
                 let why = match actions.still_in_place() {
-                    true => screen.hand_over(&|| actions.restart(&back))?,
+                    true => screen.hand_over(|| actions.restart(&back))?,
                     false => "the program in its place just changed".to_owned(),
                 };
                 drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
+            }
+            Effect::RunHere(command) => {
+                let actions = &self.actions;
+                // The command reads the keys of its own questions, so nobody else may.
+                let ended = match self.keys.hold() {
+                    Ok(_held) => screen.aside(|| actions.run_here(&command))?,
+                    Err(why) => Err(why),
+                };
+                drop(self.mail.send(Mail::Said(Msg::RanHere { command, ended })));
             }
             Effect::KeepPlace(place) => {
                 self.keeping += u32::from(self.places.send(place).is_ok());

@@ -11,6 +11,7 @@ pub use inputs::{check_resource_inputs, resource_changes};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -114,6 +115,8 @@ impl Run<'_> {
             .collect();
         let ask = super::around::which(&self.answers, root, (&effective, &lookup.env));
         let which = lookup.which(&*ask);
+        let managers = Mutex::default();
+        let which = declared::noting(&which, &managers);
         let search = declared::search(&effective);
         let words = crate::resource_command::evidence_words(cmd, &vars);
         let mut tools = super::inner_tools(root, &search, &words)?;
@@ -128,6 +131,12 @@ impl Run<'_> {
             .map_err(|e| e.0)?;
             paths.extend(chain);
         }
+        drop(which);
+        paths.extend(
+            managers
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         Ok(())
     }
 
@@ -388,7 +397,8 @@ pub struct DeferredPass {
     failed: super::VerdictKey,
     pass: super::VerdictPass,
     artifacts: Vec<super::InputStamp>,
-    record: Box<Record>,
+    /// What the pass counts, for one of the whole target.
+    record: Option<Box<Record>>,
 }
 
 impl std::fmt::Debug for DeferredPass {
@@ -413,7 +423,7 @@ impl Run<'_> {
         pending: &super::Pending,
         key: &super::VerdictKey,
         pass: super::VerdictPass,
-        (artifacts, record): (Vec<super::InputStamp>, Record),
+        (artifacts, record): (Vec<super::InputStamp>, Option<Record>),
     ) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
@@ -422,7 +432,7 @@ impl Run<'_> {
             failed: pending.choice.failed.clone(),
             pass,
             artifacts,
-            record: Box::new(record),
+            record: record.map(Box::new),
         });
     }
 
@@ -449,7 +459,7 @@ impl Run<'_> {
                         .remember_verdict(root, &attempt, key, pass, artifacts)
                         .ok()
                 };
-                let _ = store.keep_counted((root, &target), &proof.record, stored);
+                let _ = self.keep_counted(&target, proof.record.as_deref(), stored);
             }
         }
     }

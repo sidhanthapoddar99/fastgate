@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Planned {
     pub name: String,
-    /// The median of its full runs' times; `None` with no history.
+    /// What it was asked for, when it runs only some cases.
+    pub filter: Option<String>,
+    /// The median time of its full runs, or of those with the same filter; `None` with no history.
     pub median: Option<Duration>,
-    /// The cases its newest full run judged; `None` with no history.
+    /// The cases that the newest of those runs judged; `None` with no history.
     pub cases: Option<usize>,
 }
 
@@ -202,6 +204,7 @@ impl Model {
             state: t.state,
             started_ms: t.started.map(at),
             ended_ms: t.ended.map(at),
+            filter: t.plan.filter.clone(),
             usual_ms: t.plan.median.map(millis),
             tests: t.plan.cases.and_then(|n| u64::try_from(n).ok()),
             waits: t.waits.last().cloned(),

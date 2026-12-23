@@ -290,3 +290,68 @@ fn bun_names_a_broken_file_and_says_why_it_found_no_test() {
 }
 
 mod reads_table;
+
+/// The tool reads a filter against the names of suites and cases alone. A case's ID holds more:
+/// its file, its project and the number that tells two cases of one name apart. So a text that is
+/// only in those answers the same with a pass of the whole target as without one.
+fn a_filter_ends_as_it_does_without_a_pass(runner: &str, modules: &str, more: &[(&str, &str)]) {
+    let import = |text: &str| match runner {
+        "jest" => text.to_owned(),
+        "bun" => format!("import {{ test }} from 'bun:test';\n{text}"),
+        _ => format!("import {{ test }} from 'vitest';\n{text}"),
+    };
+    // Bun does not say whether the second of two cases of one name is a second try.
+    let twice = runner != "bun";
+    let a = import(&"test('adds', () => {});\n".repeat(1 + usize::from(twice)));
+    let spaced = import("test('holds', () => {});\n");
+    // Bun has no projects, and keeps no pass of a file whose name holds a space.
+    let (other, case) = match runner {
+        "bun" => ("space.test.js", "space.test.js holds"),
+        _ => ("with space.test.js", "with space.test.js |orchid| holds"),
+    };
+    let files = [("a.test.js", &*a), (other, &*spaced)];
+    let sample = project(runner, modules, &[&files, more].concat());
+    let (exit, passed, .., doc) = run(&sample, &[]);
+    assert_eq!((exit, passed), (0, 2 + u64::from(twice)), "{doc:#}");
+    for (words, reused) in [
+        (["--filter", "orchid"], false),
+        (["--filter", "space"], false),
+        (["--filter", "2"], false),
+        (["--filter", "add"], true),
+        (["--filter", "adds#2"], twice),
+        (["--filter", "holds"], true),
+        (["--case", case], true),
+    ] {
+        let (exit, passed, .., doc) = run(&sample, &words);
+        let fresh = run(&sample, &[&words[..], &["--no-cache"]].concat());
+        assert_eq!((exit, passed), (fresh.0, fresh.1), "{words:?}: {doc:#}");
+        let row = &doc["targets"][0];
+        assert_eq!(!row["reused"].is_null(), reused, "{words:?}: {doc:#}");
+    }
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn a_vitest_filter_ends_as_it_does_without_a_pass() {
+    let named = (
+        "vitest.config.mjs",
+        "export default { test: { name: 'orchid' } };\n",
+    );
+    a_filter_ends_as_it_does_without_a_pass("vitest", "FG_WEB_VITEST", &[named]);
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn a_jest_filter_ends_as_it_does_without_a_pass() {
+    let named = (
+        "jest.config.js",
+        "module.exports = { displayName: 'orchid' };\n",
+    );
+    a_filter_ends_as_it_does_without_a_pass("jest", "FG_WEB_JEST", &[named]);
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn a_bun_filter_ends_as_it_does_without_a_pass() {
+    a_filter_ends_as_it_does_without_a_pass("bun", "", &[]);
+}
