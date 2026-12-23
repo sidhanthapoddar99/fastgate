@@ -114,6 +114,8 @@ pub struct Whole {
     kept: Arc<Kept>,
     preparation: Option<(Arc<Directories>, Arc<Entries>)>,
     parent_scope: Option<Box<super::Scopes>>,
+    /// The listed files that count by a stamp of their own, relative to the checkout's top.
+    stamped: BTreeSet<PathBuf>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -159,7 +161,7 @@ impl super::RunInputs {
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
-        derived: &Derived<'_>,
+        (derived, stamped): (&Derived<'_>, BTreeSet<PathBuf>),
         listing: &Listing<'_>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
@@ -170,7 +172,8 @@ impl Whole {
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let wanted = wanted(request, listing, (folders, &links), until)?;
+        let mut wanted = wanted(request, listing, (folders, &links), until)?;
+        wanted.stamped.clone_from(&stamped);
         let ignored = ignored(listing, request, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
@@ -180,6 +183,7 @@ impl Whole {
             opens,
             reach_all: false,
             parent_scope: None,
+            stamped,
             preparation: Some((
                 Arc::clone(&listing.whole.directories),
                 entries(listing, until)?,
@@ -490,6 +494,7 @@ fn wanted(
         also: rewrites(request),
         reads: kept::required(request),
         whole,
+        stamped: BTreeSet::new(),
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
@@ -531,7 +536,9 @@ fn ignored(
     let files = listing.files();
     let entries = entries(listing, until)?;
     let target = request.targets.first().copied().filter(|_| {
-        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
+        (files.is_scoped() || request.around.own)
+            && request.targets.len() == 1
+            && request.around.opens.is_none()
     });
     // Scope::new uses the owning boundary and its transitive dependencies.
     // A different leaf in that boundary needs the same walk if every other

@@ -324,6 +324,11 @@ impl Files {
         }))
     }
 
+    /// Where `path` stands in the list.
+    pub(crate) fn place(&self, path: &str) -> Option<usize> {
+        self.table.position(path)
+    }
+
     /// Whether a listed file lies in the folder at `path`.
     pub fn holds_folder(&self, path: &Path) -> bool {
         !self.listed_under(path).is_empty()

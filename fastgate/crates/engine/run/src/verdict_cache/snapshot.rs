@@ -426,7 +426,8 @@ impl Reader<'_> {
         let own = reach.unlisted.iter().filter(|(at, _)| *at >= steps.len());
         let scripts = own.map(|(_, path)| path.as_path());
         beside.count_scripts((listing.files().root(), &loaded.root), &steps, scripts)?;
-        let all = computed || reach.needs_checkout || everything;
+        let checkout = computed || everything;
+        let all = checkout || reach.needs_checkout;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
@@ -440,9 +441,14 @@ impl Reader<'_> {
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
+        let alone = || {
+            let ask = || listing.alone(&loaded.project, ([target], whole_reach), until());
+            (!checkout).then(ask).transpose()
+        };
         if check.is_none()
             && run.kind.suite().is_some()
-            && let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+            && let Some(extra) =
+                super::suites::inputs(run, (listing, alone), environment, python.as_deref())
         {
             files.extend(extra);
         }
@@ -465,6 +471,7 @@ impl Reader<'_> {
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
                 reach_all: whole_reach,
+                own: check.is_none() && !checkout,
                 elsewhere: &elsewhere,
             },
             over: match ignored {

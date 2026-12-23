@@ -70,6 +70,26 @@ impl<'a> Listing<'a> {
     }
 }
 
+impl Listing<'_> {
+    /// Whether a look for `targets` alone, each reaching every file its boundaries own when
+    /// `whole`, reads the listed file at a path relative to the checkout's top. This look may
+    /// hold more, for the targets beside them, and no key may depend on those.
+    pub fn alone<'t>(
+        &self,
+        project: &ProjectFile,
+        (targets, whole): (impl IntoIterator<Item = &'t str>, bool),
+        until: Instant,
+    ) -> Result<impl Fn(&str) -> bool, Unkeyable> {
+        let files = Arc::clone(&self.files);
+        let scope = Scopes::of(&self.place, project, (targets, whole))?;
+        let given = files.given(scope.owned(), until)?;
+        Ok(move |path: &str| {
+            scope.needs(Path::new(path), files.tracking(path))
+                || files.place(path).is_some_and(&given)
+        })
+    }
+}
+
 impl Scopes {
     /// The scopes of `targets` and the files their units read, each reaching every file its
     /// boundaries own when `whole`.

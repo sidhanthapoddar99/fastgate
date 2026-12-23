@@ -186,6 +186,7 @@ impl Whole {
             kept: Kept::new(&files, without),
             preparation: None,
             parent_scope: None,
+            stamped: BTreeSet::new(),
             made,
             ignored: Arc::new(Ignored::from_handoff(handoff.ignored)),
             moved: Arc::new(Vec::new()),

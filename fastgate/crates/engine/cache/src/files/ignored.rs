@@ -29,6 +29,7 @@ use output::Output;
 use packages::Packages;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -57,6 +58,9 @@ pub struct Wanted {
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
     /// reaches into no folder of a known kind, and into nothing that `.fastignore` names.
     pub reads: Vec<Pattern>,
+    /// The listed files among them that the config does not name for the target itself, relative to
+    /// the checkout's top.
+    pub stamped: BTreeSet<PathBuf>,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
@@ -436,11 +440,14 @@ fn collect(
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
     // Only a config that names something can name a counted file. A folder's entry ends with a
-    // slash and names no file.
+    // slash and names no file. Git shows an edit of a listed one.
+    let listed = |path: &str| wanted.stamped.contains(Path::new(path));
     let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
     let named = (names || globs.scoped()).then(|| {
-        let named = read.files.keys();
-        let named = named.filter(|path| !path.ends_with('/') && globs.named(path));
+        let named = read
+            .files
+            .keys()
+            .filter(|path| !path.ends_with('/') && !listed(path) && globs.named(path));
         named.cloned().collect()
     });
     let named = named.unwrap_or_default();

@@ -93,7 +93,7 @@ impl RunInputs {
         let made = |name: &str, path: &Path| {
             files.is_untracked(name) && outputs.untracked(path).is_some() && !lane.scope.reads(path)
         };
-        let mut kept = lane.partition(files, &made, whole.until)?;
+        let mut kept = lane.partition(files, (&made, &whole.stamped), whole.until)?;
         for path in sources {
             let name =
                 fastgate_base::path::slashes(path).ok_or_else(|| refusal("invalid source path"))?;
@@ -112,6 +112,9 @@ impl RunInputs {
         Ok(())
     }
 }
+
+/// Whether the listed file of this name, at this path, is an output.
+type Made<'a> = &'a dyn Fn(&str, &Path) -> bool;
 
 struct Lane {
     /// The project's folder, relative to the checkout's top.
@@ -153,12 +156,12 @@ impl Lane {
         })
     }
 
-    /// The listed files the key counts. `made` says that a listed file is an output, which it
-    /// does not count.
+    /// The listed files the key counts: none that is `made`, and none of those `beside`, which
+    /// count by a stamp of their own.
     fn partition(
         &self,
         files: &Files,
-        made: &dyn Fn(&str, &Path) -> bool,
+        (made, beside): (Made<'_>, &BTreeSet<PathBuf>),
         until: Instant,
     ) -> Result<Vec<PathBuf>, Unkeyable> {
         let mut refused = files.refused();
@@ -190,6 +193,7 @@ impl Lane {
                 None if fastgate_base::forbidden(path) => {}
                 None | Some(Kind::File) if !needs() => {}
                 None if self.stamped.contains(path) => {}
+                Some(Kind::File) if beside.contains(path) => {}
                 None => return Err(Unkeyable::new(format!("missing boundary input `{name}`"))),
                 _ => kept.push(path.to_owned()),
             }
