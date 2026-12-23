@@ -116,6 +116,35 @@ fn everything_the_build_rests_on_changes_the_facts() {
     assert_eq!(Some(&last), seen.last());
 }
 
+/// A value that a person sets can hold a credential, so the facts hold none, whatever its name.
+#[test]
+fn no_value_that_a_person_sets_stands_in_the_facts() {
+    const SECRET: &str = "s3cr3t-sentinel";
+    let mut machine = Machine::new();
+    let flags = format!("-DKEY={SECRET}");
+    for name in ["CMAKE_ANYTHING", "LIBRARY_ROOT", "CFLAGS", "LDFLAGS"] {
+        machine.env.insert(name.into(), flags.clone());
+    }
+    let inputs = machine.inputs(&suite(&[&flags], None)).expect("the inputs");
+    let shown = format!("{inputs:?}");
+    assert!(shown.contains("LIBRARY_ROOT"), "{shown}");
+    assert!(!shown.contains(SECRET), "{shown}");
+}
+
+/// A pass of one worktree answers in another, so a path of the checkout counts alike in each word.
+#[test]
+fn a_checkout_path_in_any_word_of_configure_counts_alike_in_every_worktree() {
+    let configured = |sub: &str| {
+        let machine = Machine::new();
+        let path = format!("{}/{sub}", machine.root.path().display());
+        let inputs = machine.inputs(&suite(&["-S", &path, "-DA=1"], None));
+        let mut facts = inputs.expect("the inputs").facts.into_iter();
+        facts.find(|fact| fact.name() == "configure")
+    };
+    assert_eq!(configured("sub"), configured("sub"));
+    assert_ne!(configured("sub"), configured("other"));
+}
+
 /// fastgate gives CMake each build folder in its home, so the folder that holds them is named
 /// before the first configure call makes any of them.
 #[test]

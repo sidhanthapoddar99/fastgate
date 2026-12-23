@@ -10,7 +10,7 @@ use crate::goflags;
 use crate::listed::{self, Listed};
 use crate::settings::Settings;
 use fastgate_base::executable::{candidates, is_executable};
-use fastgate_run::language::{Ask, Ignored, PassInputs, SettledAnswer, Settles, ToolQuery};
+use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, SettledAnswer, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,7 +74,7 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     };
     let mut found = PassInputs {
         build_outputs: settings.outputs(cwd),
-        facts: vec![("go".to_owned(), version?), settings.fact()],
+        facts: vec![Fact::plain("go", version?), settings.fact(root)],
         ignored: Ignored::OwnPackages,
         ..PassInputs::default()
     };
@@ -182,7 +182,7 @@ fn compilers(
     settings: &Settings,
     (top, cwd, search): (&Path, &Path, &OsStr),
     question: &Question<'_>,
-    facts: &mut Vec<(String, String)>,
+    facts: &mut Vec<Fact>,
 ) -> Compilers {
     let mut found = Compilers::default();
     for (name, setting) in settings.compilers() {
@@ -201,7 +201,7 @@ fn compilers(
         asked.push("--version");
         // Without one, Go builds no C code and says so.
         let told = question(program, &asked).unwrap_or_default();
-        facts.push((name.to_owned(), told));
+        facts.push(Fact::plain(name, told));
         let mut lines = Vec::new();
         for path in candidates(cwd, search, program).filter(|path| path.is_file()) {
             let kind = if is_executable(&path) {
@@ -220,7 +220,7 @@ fn compilers(
             }
             found.files.push(real);
         }
-        facts.push((format!("{name} found"), lines.join("\n")));
+        facts.push(Fact::plain(format!("{name} found"), lines.join("\n")));
     }
     found
 }
@@ -466,8 +466,8 @@ fn vendored_files(listed: &Listed, vendor: Option<&Path>) -> Vec<PathBuf> {
 /// The settings that `go env -json` printed, as a key holds them. Text that is not settings counts
 /// whole.
 fn counted_settings(printed: &str) -> String {
-    let fact = Settings::read(printed).map(|settings| settings.fact().1);
-    fact.unwrap_or_else(|_| printed.to_owned())
+    let counted = Settings::read(printed).map(|settings| settings.counted());
+    counted.unwrap_or_else(|_| printed.to_owned())
 }
 
 /// The folders of the person's own modules that the tests are built from and the files that they
@@ -510,7 +510,7 @@ fn own(
         .cloned()
         .collect::<Vec<_>>()
         .join("\n");
-    found.facts.push(("modules".to_owned(), releases));
+    found.facts.push(Fact::plain("modules", releases));
     found.folders = folders.into_iter().collect();
     found.files = files.into_iter().collect();
     Ok(())

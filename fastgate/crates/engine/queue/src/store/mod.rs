@@ -61,6 +61,8 @@ pub(crate) use identity::private_runtime;
 use identity::queue_path;
 pub(crate) use launch::{AttachedTree, LaunchMove, illegal, stop_recorded};
 pub use launch::{LaunchPhase, LaunchRecord, Stage};
+pub(crate) use reclaim::HANDED;
+pub use reclaim::is_handed;
 #[cfg(test)]
 pub(crate) use reclaim::orphan::SWEEPS;
 

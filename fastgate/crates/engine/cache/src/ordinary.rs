@@ -29,6 +29,7 @@ pub use doubt::Distrust;
 #[cfg(target_os = "linux")]
 pub(crate) use doubt::remembered;
 pub use lookup::{BoundLookup, Lookup};
+pub use recipe::text_digest;
 pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };

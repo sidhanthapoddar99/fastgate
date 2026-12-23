@@ -374,9 +374,9 @@ pub(super) fn changed_from(
     })
 }
 
-/// `plan` with each target that a file Git never lists reaches, and whether there was none. Such a
-/// target runs whole, after narrowing, and no tool's saved answer may stand in for what the change
-/// set does not show.
+/// `plan` with each target that a file Git never lists reaches, and whether there was no such file
+/// for any target, named or not. Such a target runs whole, after narrowing, and no tool's saved
+/// answer may stand in for what the change set does not show.
 fn with_unseen(
     loaded: &Loaded,
     candidates: &selection::unseen::Candidates<'_>,
@@ -395,12 +395,13 @@ fn with_unseen(
             rust_scopes,
         ));
     }
-    unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
+    // Rust narrows a part by itself, and a pass counts its files under the part's own name.
     for (name, _) in &unseen {
         rust_scopes.remove(name);
     }
     let none = unseen.is_empty();
-    let plan = fastgate_workspace::select::with_unseen(&loaded.compiled, plan, rung, unseen);
+    let compiled = &loaded.compiled;
+    let plan = fastgate_workspace::select::with_unseen(compiled, plan, (rung, limit), unseen);
     (plan, none)
 }
 

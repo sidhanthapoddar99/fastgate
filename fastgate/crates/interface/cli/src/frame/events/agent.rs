@@ -1,7 +1,7 @@
 //! The run as an agent reads it: one start line, a heartbeat only after a minute with no line,
 //! and at the end one verdict line, what stopped a target before its cases, each failure in at most
-//! six lines, or seven where its headline folded a value, `next`, and the log's
-//! path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
+//! six lines, one more where its headline folded a value and one where its case left a process
+//! running, `next`, and the log's path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
 //! log takes the same lines, and the headless mode prints none of them.
 
 use super::seen::CaseSeen;
@@ -157,7 +157,7 @@ fn status(snap: &Snapshot) -> String {
 
 /// One failure in at most six lines: its place and first cause, two more cause lines, the cases
 /// that failed the same way, and the command that reruns it. A first cause the headline folded
-/// stands whole as a seventh.
+/// stands whole as one more, and so does what the case left running.
 pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     let mark = if f.status == fastgate_run::CaseStatus::Failed {
         "✗"
@@ -166,6 +166,7 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     };
     let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
     lines.extend(more_cause(f).map(|l| format!("  {}", single_line(l.trim()))));
+    lines.extend(f.left_running.as_ref().map(|left| format!("  {left}")));
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more",

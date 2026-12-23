@@ -27,6 +27,7 @@ fn case_in(target: &str, part: Option<&str>) -> Seen {
             location: None,
             cause: vec!["a reported failure".into()],
             cause_cut: false,
+            left_running: None,
             same_cause: Vec::new(),
             same_cause_count: 0,
             rerun: "fastgate run target".into(),

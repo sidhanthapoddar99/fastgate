@@ -22,11 +22,22 @@ pub struct Model {
     pub groups: BTreeMap<String, Group>,
     /// Targets, by name. A name is either a target or a group, never both.
     pub targets: BTreeMap<String, Target>,
+    /// Each target that runs others in its place, with those, its parts.
+    pub parts: BTreeMap<String, Vec<String>>,
     /// Untracked paths that never count as changed, such as installer output.
     pub ignore_untracked: Vec<Pattern>,
     /// The project paths each test database that a target names is built and served from, by the
     /// database's name.
     pub databases: BTreeMap<String, DatabasePaths>,
+}
+
+impl Model {
+    /// The names a run of `target` can be asked by: its own, and each target it is a part of.
+    pub fn run_as<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
+        let holds = move |parts: &Vec<String>| parts.iter().any(|part| part == target);
+        let wholes = self.parts.iter().filter(move |(_, parts)| holds(parts));
+        std::iter::once(target).chain(wholes.map(|(name, _)| name.as_str()))
+    }
 }
 
 /// The project paths a test database is built and served from. A change to one selects every

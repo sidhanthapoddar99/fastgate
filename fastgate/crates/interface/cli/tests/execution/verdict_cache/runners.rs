@@ -113,7 +113,7 @@ fn a_hit_does_not_start_the_step_and_a_changed_step_misses() {
     project.run(0);
     assert_eq!((project.ran("s"), project.ran("t")), (2, 2));
     project.configure(&config.replace("'note', 's'", "'note', 's', 'again'"));
-    project.run(0);
+    assert_moved(&project.run(0), "t", "action");
     assert_eq!((project.ran("s"), project.ran("t")), (3, 3));
     project.prime();
 }
@@ -134,7 +134,7 @@ fn a_changed_wrapper_misses() {
     let project = Project::new(&format!("{COMMAND}wrap = ['env']\n"));
     project.prime();
     project.configure(&format!("{COMMAND}wrap = ['env', 'WRAPPED=1']\n"));
-    project.run(0);
+    assert_moved(&project.run(0), "t", "action");
     assert_eq!(project.ran("t"), 2);
 }
 
@@ -241,6 +241,7 @@ fn a_target_bound_to_its_checkout_reuses_its_pass_there_and_nowhere_else() {
     let out = command.output().unwrap();
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(report["targets"][0]["reused"].is_null(), "{report}");
+    assert_moved(&report, "t", "action");
 }
 
 #[test]

@@ -417,6 +417,7 @@ impl Case {
         let mut row = row?;
         row.cpu = output.cpu;
         row.peak_bytes = output.peak_bytes;
+        row.left = output.left;
         folder
             .remove(OUTCOME_FILE)
             .map_err(|why| incomplete(ctx, why))?;

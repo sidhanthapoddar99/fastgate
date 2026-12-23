@@ -377,7 +377,8 @@ impl Driver<'_, '_> {
         steps: Option<(JobId, SharedSteps)>,
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
-        let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(dir);
+        let hand_over = || self.lease.hand_over();
+        let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(&hand_over);
         let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
@@ -659,10 +660,13 @@ impl Driver<'_, '_> {
                         },
                     ),
                     sample: batch.sampled.contains(id.run_name()),
-                    shared_metadata: handoff.and_then(|files| files.metadata.clone()),
+                    shared_metadata: handoff
+                        .and_then(|files| files.metadata.as_ref())
+                        .map(|file| file.seal.clone()),
                     before_handoff: handoff
                         .filter(|_| initial_wave)
-                        .and_then(|files| files.looks.clone()),
+                        .and_then(|files| files.looks.as_ref())
+                        .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
                 };

@@ -368,7 +368,7 @@ impl Reader<'_> {
             folders,
             build_outputs,
             mut files,
-            mut facts,
+            facts,
             python,
             ignored,
             warning,
@@ -379,6 +379,7 @@ impl Reader<'_> {
                 .derived(target, from, (environment, launched), listing)?
                 .unwrap_or_default(),
         };
+        let mut facts: Facts = facts.into_iter().map(Into::into).collect();
         // The key of a target that may read any listed file in its reach needs the bytes of each.
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.

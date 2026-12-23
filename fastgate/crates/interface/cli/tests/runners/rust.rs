@@ -7,6 +7,8 @@ use std::fs;
 mod borrowed;
 mod cancelled;
 #[cfg(target_os = "linux")]
+mod left;
+#[cfg(target_os = "linux")]
 mod listing;
 #[cfg(target_os = "linux")]
 mod pooled;

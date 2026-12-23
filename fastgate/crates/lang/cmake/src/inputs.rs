@@ -3,7 +3,7 @@
 
 use crate::project::{COMPILERS, Project, compiler, read_env};
 use crate::sharing;
-use fastgate_run::language::{Ask, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Fact, PassInputs, ToolQuery};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -24,9 +24,9 @@ pub(crate) fn of(
         hides_a_compiler(file)?;
     }
     let mut facts = vec![
-        fact("configure", project.words.join("\0")),
-        fact("preset", project.preset.unwrap_or_default()),
-        fact("build type", project.build_type.unwrap_or_default()),
+        Fact::set_by_a_person("configure", &project.words.join("\0"), root),
+        Fact::plain("preset", project.preset.unwrap_or_default()),
+        Fact::plain("build type", project.build_type.unwrap_or_default()),
     ];
     let version = |program: &Path| {
         ask(&ToolQuery::new(
@@ -35,7 +35,7 @@ pub(crate) fn of(
             cwd,
         ))
     };
-    facts.push(fact("cmake", version(Path::new("cmake"))?));
+    facts.push(Fact::plain("cmake", version(Path::new("cmake"))?));
     facts.push(generator(project, cwd, &get, &version)?);
     let compilers = COMPILERS.map(|row| (row.0, compiler(project, row, cwd, &get)));
     if compilers.iter().all(|(_, program)| program.is_none()) {
@@ -50,15 +50,17 @@ pub(crate) fn of(
             }
             None => "none".into(),
         };
-        facts.push(fact(&format!("{language} compiler"), said));
+        facts.push(Fact::plain(format!("{language} compiler"), said));
     }
     // A build whose store could not be used is the compiler's own work, so it may answer for one
     // that used it.
     if sharing::wanted(project, root, cwd, &get) {
-        facts.push(fact("shared compiles", sharing::identity()));
+        facts.push(Fact::plain("shared compiles", sharing::identity()));
     }
     let read = read_env(env.clone().into_iter());
-    facts.extend(read.map(|(name, value)| fact(&format!("env {name}"), value)));
+    facts.extend(
+        read.map(|(name, value)| Fact::set_by_a_person(format!("env {name}"), &value, root)),
+    );
     Ok(PassInputs {
         folders: vec![root.to_owned()],
         build_outputs: builds.into_iter().collect(),
@@ -73,10 +75,6 @@ fn real(program: &Path) -> Result<PathBuf, String> {
     fastgate_base::path::canonical(program).map_err(unread)
 }
 
-fn fact(name: &str, value: impl Into<String>) -> (String, String) {
-    (name.to_owned(), value.into())
-}
-
 /// The generator and the version of its build tool. Without a name CMake takes its own default,
 /// which its version settles.
 fn generator(
@@ -84,13 +82,13 @@ fn generator(
     cwd: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     version: &dyn Fn(&Path) -> Result<String, String>,
-) -> Result<(String, String), String> {
+) -> Result<Fact, String> {
     let name = project.generator(cwd, env);
     let tool = match name {
         Some(_) => version(Path::new("ninja"))?,
         None => String::new(),
     };
-    Ok(fact(
+    Ok(Fact::plain(
         "generator",
         format!("{}\n{tool}", name.unwrap_or_default()),
     ))

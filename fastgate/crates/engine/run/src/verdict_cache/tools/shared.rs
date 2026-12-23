@@ -235,8 +235,10 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
 
 /// Whether failing to stamp `query` (other than a `<manager> which` probe handled via a keyed
 /// [`ManagerCheck`] on `BeforeHandoff`) means a coordinator's before-snapshot cannot safely be
-/// handed to workers (for example, a script or mise-delegated `rustc`, Go version/env probes that
-/// depend on parent `go.work`, or a container daemon).
+/// handed to workers: a script or mise-delegated `rustc`, a container daemon, or Go. Go's answers
+/// rest on files outside the checkout that nothing stamps, such as a `go.work` in a folder above
+/// and Go's own settings file. One that changed and was put back between the coordinator's look
+/// and the worker's next one would go unseen.
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;

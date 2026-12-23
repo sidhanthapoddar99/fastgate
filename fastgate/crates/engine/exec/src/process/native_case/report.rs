@@ -1,16 +1,18 @@
 //! A case supervisor's outcome as one line of seven fields: the raw wait status, the wall in
 //! nanoseconds, the timeout, leak and survivor bits, then the CPU in nanoseconds and the peak in
-//! bytes, each `-` when unknown. A one-shot supervisor leaves it in a file; a long-lived one sends
-//! it on its control socket.
+//! bytes, each `-` when unknown. What it left running follows as JSON, when it left something. A
+//! one-shot supervisor leaves the outcome in a file; a long-lived one sends it on its control
+//! socket.
 
+use super::Left;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// The longest outcome line either side accepts.
-pub(super) const LIMIT: u64 = 128;
+/// The longest outcome line either side accepts: a command's every byte may take six in JSON.
+pub(super) const LIMIT: u64 = 3400;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Outcome {
     pub(super) cpu: Option<Duration>,
     pub(super) peak_bytes: Option<u64>,
@@ -18,13 +20,14 @@ pub(super) struct Outcome {
     pub(super) wall: Duration,
     pub(super) timed_out: bool,
     pub(super) leaked: bool,
+    pub(super) left: Option<Left>,
     pub(super) survivors: bool,
 }
 
 impl Outcome {
     pub(super) fn line(&self) -> String {
         format!(
-            "{} {} {} {} {} {} {}\n",
+            "{} {} {} {} {} {} {}{}\n",
             self.raw_status,
             self.wall.as_nanos(),
             u8::from(self.timed_out),
@@ -34,6 +37,10 @@ impl Outcome {
                 .map_or("-".into(), |time| time.as_nanos().to_string()),
             self.peak_bytes
                 .map_or("-".into(), |bytes| bytes.to_string()),
+            self.left.as_ref().map_or(String::new(), |left| format!(
+                " {}",
+                serde_json::to_string(left).expect("plain fields serialize")
+            )),
         )
     }
 
@@ -41,13 +48,15 @@ impl Outcome {
         if bytes.len() as u64 > LIMIT {
             return Err(io::Error::other("the case receipt exceeds its size limit"));
         }
-        let [a, b, c, d, e, cpu, rss] = std::str::from_utf8(bytes)
+        let mut parts = std::str::from_utf8(bytes)
             .ok()
             .and_then(|text| text.strip_suffix('\n'))
             .filter(|text| !text.contains(['\r', '\n']))
-            .map(|text| text.split(' ').collect::<Vec<_>>())
-            .and_then(|parts| <[_; 7]>::try_from(parts).ok())
-            .ok_or_else(|| io::Error::other("invalid case supervisor report"))?;
+            .map(|text| text.splitn(8, ' ').collect::<Vec<_>>())
+            .unwrap_or_default();
+        let left = (parts.len() == 8).then(|| parts.pop()).flatten();
+        let [a, b, c, d, e, cpu, rss] = <[_; 7]>::try_from(parts)
+            .map_err(|_| io::Error::other("invalid case supervisor report"))?;
         let bad = || io::Error::other("invalid case supervisor report field");
         let bit = |text| match text {
             "0" => Ok(false),
@@ -65,6 +74,7 @@ impl Outcome {
             wall: Duration::from_nanos(b.parse().map_err(|_| bad())?),
             timed_out: bit(c)?,
             leaked: bit(d)?,
+            left: left.map(serde_json::from_str).transpose()?,
             survivors: bit(e)?,
         })
     }
@@ -72,7 +82,7 @@ impl Outcome {
 
 /// What a one-shot supervisor left: the case's outcome, or that the case gave none but every process
 /// it started is shown gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Receipt {
     Outcome(Outcome),
     Retired,
@@ -147,10 +157,21 @@ mod tests {
             wall: Duration::from_nanos(987_654),
             timed_out: false,
             leaked: true,
+            left: None,
             survivors: false,
         };
         assert_eq!(outcome.line(), "256 987654 0 1 0 1234000 -\n");
         assert_eq!(Outcome::parse(outcome.line().as_bytes()).unwrap(), outcome);
+        // The longest command there is, of bytes that JSON spells longest.
+        let left = Left {
+            waited_ms: u64::MAX,
+            command: Some("\u{1}".repeat(512)),
+        };
+        let left = Outcome {
+            left: Some(left),
+            ..outcome.clone()
+        };
+        assert_eq!(Outcome::parse(left.line().as_bytes()).unwrap(), left);
         assert!(Outcome::parse(b"256 987654 0 1 0 1234000 -").is_err());
         assert!(Outcome::parse(b"256 987654 2 1 0 - -\n").is_err());
     }

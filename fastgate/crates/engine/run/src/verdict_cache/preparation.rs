@@ -2,11 +2,12 @@
 //! A worker always decides from the full digest. It opens a diagnostic
 //! index only after a mismatch, to name current inputs in the refusal.
 use super::snapshot::handoff;
-use super::{Run, SealedFile, Snapshot, around};
-use fastgate_base::fs::claimed::Claimed;
+use super::{Handed, Run, SealedFile, Snapshot, around};
 use fastgate_cache::declared::{Preparation, Unindexed};
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use std::collections::BTreeMap;
+use std::io;
+use tempfile::NamedTempFile;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Revision {
@@ -68,18 +69,19 @@ pub struct Seal {
 /// Share one temporary diagnostic index across workers with identical
 /// inputs. Missing details cannot change the admission decision.
 pub struct Evidence<'a> {
-    dir: &'a Claimed,
+    /// Makes a file that this process hands its workers.
+    hand_over: &'a dyn Fn() -> io::Result<NamedTempFile>,
     remaining: usize,
-    files: BTreeMap<[u8; 32], Result<SealedFile, Unindexed>>,
+    files: BTreeMap<[u8; 32], Result<Handed, Unindexed>>,
 }
 
 /// What all of a run's indexes may take together.
 const BUDGET: usize = 32 << 20;
 
 impl<'a> Evidence<'a> {
-    pub fn new(dir: &'a Claimed) -> Self {
+    pub fn new(hand_over: &'a dyn Fn() -> io::Result<NamedTempFile>) -> Self {
         Self {
-            dir,
+            hand_over,
             // One run can have many distinct proofs. Bound all attempts,
             // including an index whose write fails partway through.
             remaining: BUDGET,
@@ -91,15 +93,15 @@ impl<'a> Evidence<'a> {
         let digest = paths.digest();
         seal.folders = Some(digest);
         if !seal.blocked() {
-            let next = self.files.len();
             let index = self.files.entry(digest).or_insert_with(|| {
-                let name = format!(".prepared-{next}.bin");
                 let bytes = paths.worker_details(&mut self.remaining)?;
-                SealedFile::write(self.dir, &name, &bytes)
-                    .map_err(|error| Unindexed::Unwritten { error })
+                let file = (self.hand_over)().and_then(|file| Handed::write(file, &bytes));
+                file.map_err(|why| Unindexed::Unwritten {
+                    error: why.to_string(),
+                })
             });
             (seal.details, seal.unindexed) = match index {
-                Ok(file) => (Some(file.clone()), None),
+                Ok(file) => (Some(file.seal.clone()), None),
                 Err(why) => (None, Some(why.clone())),
             };
         }
@@ -109,18 +111,13 @@ impl<'a> Evidence<'a> {
 #[cfg(test)]
 impl<'a> Evidence<'a> {
     /// Evidence whose indexes may take only `bytes` together.
-    pub(crate) fn with_budget(dir: &'a Claimed, bytes: usize) -> Self {
-        let mut evidence = Self::new(dir);
+    pub(crate) fn with_budget(
+        hand_over: &'a dyn Fn() -> io::Result<NamedTempFile>,
+        bytes: usize,
+    ) -> Self {
+        let mut evidence = Self::new(hand_over);
         evidence.remaining = bytes;
         evidence
-    }
-}
-
-impl Drop for Evidence<'_> {
-    fn drop(&mut self) {
-        for file in self.files.values().flatten() {
-            let _ = std::fs::remove_file(self.dir.path().join(&file.file));
-        }
     }
 }
 
@@ -229,13 +226,7 @@ impl Run<'_> {
 
     /// An edit after the coordinator's last check supersedes any retry
     /// note for this worker alone. A shared refusal already has its note.
-    pub(crate) fn blocked_preparation(
-        &mut self,
-        target: &str,
-        step: &str,
-        seal: &Seal,
-        dir: &Claimed,
-    ) -> String {
+    pub(crate) fn blocked_preparation(&mut self, target: &str, step: &str, seal: &Seal) -> String {
         if seal.blocked()
             && let Some(change) = &seal.change
         {
@@ -253,7 +244,7 @@ impl Run<'_> {
             unnamed,
             new_folders,
         } = match row {
-            Some(row) => self.named_changes(&row.paths, seal, dir),
+            Some(row) => self.named_changes(&row.paths, seal),
             None => Named::none(None),
         };
         let mut note = super::preparation_note::change(
@@ -311,7 +302,7 @@ impl Run<'_> {
     }
 
     /// The paths that differ from the coordinator's index, or why none can be named.
-    fn named_changes(&self, current: &Preparation, seal: &Seal, dir: &Claimed) -> Named {
+    fn named_changes(&self, current: &Preparation, seal: &Seal) -> Named {
         let none = |why: String| Named::none(Some(why));
         if seal.folders == Some(current.digest()) {
             return none(
@@ -321,7 +312,7 @@ impl Run<'_> {
             );
         }
         let bytes = match (&seal.details, &seal.unindexed) {
-            (Some(file), _) => file.read_checked(dir, Preparation::MAX_DETAILS),
+            (Some(file), _) => file.read_checked(Preparation::MAX_DETAILS),
             (None, Some(why)) => return none(self.unindexed(why, current)),
             (None, None) => Err("the coordinator sent none"),
         };

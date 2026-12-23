@@ -978,6 +978,23 @@
           "type": "boolean",
           "description": "Lines or characters of the cause were left out; the log holds them."
         },
+        "left_running": {
+          "type": "object",
+          "required": ["waited_ms"],
+          "additionalProperties": false,
+          "properties": {
+            "waited_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How long the run waited after the case's own process had ended. duration_ms does not hold it."
+            },
+            "command": {
+              "type": "string",
+              "description": "The first of the processes, shortened and with secrets masked: its command line on Linux, its name on macOS. Absent where the system does not name it, as on Windows."
+            }
+          },
+          "description": "Present when the case left processes running, which fastgate waited for and then killed."
+        },
         "same_cause": {
           "type": "array",
           "items": {

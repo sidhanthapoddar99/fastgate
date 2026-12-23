@@ -2,7 +2,7 @@
 //! change of the project. Any other file counts as always, and so does one that Git tracks.
 
 use super::whole::{COMMAND, NOTE, Project, RUST};
-use crate::common::commit;
+use crate::common::{assert_moved, commit};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::process::{Command, Stdio};
@@ -159,7 +159,8 @@ fn an_output_that_git_tracks_counts() {
     project.write("out.txt", "committed");
     commit(project.root(), "a file that Git tracks");
     assert_eq!(project.sending(&["run"], Sent::Both, "out.txt"), 1);
-    project.fresh_once("out.txt holds the last run's output");
+    let report = project.fresh_once("out.txt holds the last run's output");
+    assert_moved(&report, "t", "files");
     assert_eq!(project.picked(Some("out.txt")), ["t"]);
 }
 

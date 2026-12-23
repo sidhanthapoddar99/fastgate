@@ -1,11 +1,9 @@
 use super::*;
 use crate::contract::{Runner, Schedule};
-use crate::language::{Ask, Language, Languages, PassInputs};
-use crate::verdict_cache::snapshot::until;
+use crate::language::{Ask, Fact, Language, Languages, PassInputs};
 use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{PassCounts, VerdictPass};
-use fastgate_cache::outputs::Outputs;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
 use fastgate_workspace::config::{Loaded, Run as TargetConfig};
@@ -79,6 +77,8 @@ impl Fixture {
 #[derive(Default)]
 struct CountingLang {
     calls: AtomicUsize,
+    /// One fact more than the usual one.
+    fact: Option<Fact>,
 }
 
 impl Language for CountingLang {
@@ -104,7 +104,10 @@ impl Language for CountingLang {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Some(Ok(PassInputs {
             folders: vec![root.join("alpha")],
-            facts: vec![("stub".into(), "1".into())],
+            facts: [Fact::plain("stub", "1")]
+                .into_iter()
+                .chain(self.fact.clone())
+                .collect(),
             ..PassInputs::default()
         }))
     }
@@ -326,52 +329,37 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
     );
 }
 
+/// The fact of Go's settings holds the credentials of a private proxy. No list says so: its language
+/// does, as it makes the fact.
 #[test]
-fn s1_go_env_fact_is_never_exported_in_before_handoff() {
+fn s1_a_value_that_a_person_set_is_never_in_the_file_and_a_worker_takes_the_look() {
     const SENTINEL: &str = "https://user:s3cr3t-goproxy-sentinel@proxy.internal";
     let fixture = Fixture::alpha();
-    let coord_lang = CountingLang::default();
+    let root = &fixture.loaded.root;
+    let lang = || CountingLang {
+        fact: Some(Fact::set_by_a_person("go env", SENTINEL, root)),
+        ..CountingLang::default()
+    };
+    let coord_lang = lang();
     let coord_langs = Languages::new().with(&coord_lang);
     let coord_dir = fixture.claim("coord");
     let mut coord = fixture.run(&coord_dir, &coord_langs);
     let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let handoff = coord.before_handoff().expect("coordinator exports handoff");
+    let bytes = handoff.to_bytes().expect("encode");
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("go env"));
+    assert!(!text.contains("s3cr3t"), "{text}");
 
-    assert!(coord.before_handoff().is_some());
-    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
-    let mut facts = pending.before.facts().to_vec();
-    facts.push(("go env".to_owned(), format!("GOPROXY={SENTINEL}\nGOWORK=")));
-    pending.before = Snapshot::new(
-        pending.before.warning.clone(),
-        Arc::clone(&pending.before.files),
-        fastgate_cache::declared::RunInputs::from_handoff(
-            pending
-                .before
-                .inputs()
-                .to_handoff(&pending.before.files, "alpha", BeforeHandoff::MAX_BYTES)
-                .unwrap(),
-            &pending.before.files,
-            None,
-            "alpha",
-            &coord.place,
-            &coord.loaded.project,
-            until(),
-        )
-        .unwrap(),
-        facts,
-        Outputs::from_handoff(
-            pending.before.outputs.to_handoff(),
-            pending.before.files.root(),
-            Path::new(&coord.place.repo.prefix),
-            &coord.place.exclude,
-            &coord.loaded.root,
-        )
-        .unwrap(),
-    );
-
-    assert!(
-        coord.before_handoff().is_none(),
-        "raw go env credentials must never appear in .before-handoff.bin"
-    );
+    let worker_lang = lang();
+    let worker_langs = Languages::new().with(&worker_lang);
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &worker_langs);
+    worker.with_before_handoff(handoff);
+    let _ = worker.decide_all(&fixture.asked(&["alpha"]));
+    assert_eq!(worker_lang.calls.load(Ordering::SeqCst), 0);
+    let before = |run: &Run<'_>| run.pending["alpha"].before.key().to_owned();
+    assert_eq!(before(&worker), before(&coord));
 }
 
 /// Each field holds what no default gives, so one that is lost on the way shows.
@@ -444,13 +432,16 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    let fields = whole["choice"].as_object().unwrap();
-    assert_eq!(fields.len(), 9);
-    for field in fields.keys() {
-        let mut half = whole.clone();
-        half["choice"].as_object_mut().unwrap().remove(field);
-        let read = serde_json::from_value::<TargetHandoff>(half);
-        assert!(read.is_err(), "a decision without `{field}` was read");
+    for (part, count) in [("", 7), ("/choice", 9), ("/before", 6)] {
+        let fields = whole.pointer(part).unwrap().as_object().unwrap();
+        assert_eq!(fields.len(), count, "{part}");
+        for field in fields.keys() {
+            let mut half = whole.clone();
+            let fields = half.pointer_mut(part).unwrap().as_object_mut().unwrap();
+            fields.remove(field);
+            let read = serde_json::from_value::<TargetHandoff>(half);
+            assert!(read.is_err(), "an entry without `{part}/{field}` was read");
+        }
     }
 
     let mut older = handoff.to_bytes().expect("encode");

@@ -8,7 +8,7 @@
 //! is caught by `Listing::after` against the handed-off `Files` look and stores no pass.
 
 mod sealed;
-pub use sealed::SealedFile;
+pub use sealed::{Handed, SealedFile};
 
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
@@ -89,6 +89,7 @@ impl From<CheckoutIdentity> for CheckoutIdentityDto {
     }
 }
 
+/// What the coordinator decided of one target. A field that is missing is an error, an `Option` too.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TargetHandoff {
@@ -101,6 +102,7 @@ struct TargetHandoff {
     /// The note's baseline of the ignored files at the last pass, which the note never writes out
     /// because no report holds it. The worker that keeps the miss compares against it to name the
     /// ignored files that changed.
+    #[serde(deserialize_with = "Option::deserialize")]
     ignored_pass: Option<ignored::Baseline>,
 }
 

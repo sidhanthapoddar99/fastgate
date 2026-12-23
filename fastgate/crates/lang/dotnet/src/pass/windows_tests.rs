@@ -2,6 +2,7 @@
 
 use super::inputs;
 use crate::AFTER_SDK;
+use fastgate_run::language::Fact;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -37,6 +38,6 @@ fn a_mixed_case_name_counts_in_the_folded_environment() {
     let held = inputs(&root, &root, &env).unwrap();
     assert!(held.files.contains(&at("after/end.targets")), "{held:?}");
     let config = at("x86").join("NuGet/Config");
-    let named = |(name, _): &(String, String)| Path::new(name) == config;
+    let named = |fact: &Fact| Path::new(fact.name()) == config;
     assert!(held.facts.iter().any(named), "{held:?}");
 }

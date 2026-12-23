@@ -61,6 +61,7 @@ fn another_text_that_gives_the_same_value_is_another_key() {
     let root = fastgate_base::path::canonical(f.root()).unwrap();
     let before = f.count();
     f.configure(&config.replace("-I{root}/x", &format!("-I{}/y", root.display())));
-    f.run("one");
+    let report = f.run("one");
     assert_eq!(f.count(), before + 1);
+    assert_moved(&report, "t", "environment");
 }

@@ -8,7 +8,7 @@ use super::key::{Built, action, settings, written_environment};
 use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
 use super::{Run, Scope, around};
 use crate::contract::{Runner, Schedule};
-use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
+use crate::language::{Ask, Fact, Ignored, Language, Languages, PassInputs, ToolQuery};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
@@ -257,7 +257,7 @@ impl Language for StubRust {
             warning: self.warning.map(str::to_owned),
             folders: vec![root.join(pkg)],
             files: Vec::new(),
-            facts: vec![("rustc".into(), version)],
+            facts: vec![Fact::plain("rustc", version)],
             build_outputs: match self.builds_for {
                 Some(name) if name != pkg => Vec::new(),
                 _ => self.builds.clone(),

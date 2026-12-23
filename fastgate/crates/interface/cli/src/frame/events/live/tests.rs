@@ -192,6 +192,15 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"
     );
+    let mut left = settled("red", true);
+    left["failures"][0]["left_running"] = json!({"waited_ms": 10_003, "command": "sleep 600"});
+    let left = text(&run::summary(&summary(&left, None), 120, &theme()));
+    assert!(
+        left.contains(
+            "left 3, right 4\n     fastgate waited 10s for `sleep 600`, which the case left running\n"
+        ),
+        "{left}"
+    );
     let green = summary(&settled("green", false), None);
     let lines = text(&run::summary(&green, 120, &theme()));
     assert!(

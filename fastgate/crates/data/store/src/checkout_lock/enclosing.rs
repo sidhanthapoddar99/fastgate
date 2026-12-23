@@ -31,6 +31,7 @@ fn held_from(
     holds: impl Fn(u32) -> bool,
 ) -> Result<bool, String> {
     proc::climb(me, look, |&link| link, |pid, _| holds(pid).then_some(true))
+        .map(proc::Climbed::known)
         .map_err(|why| format!("whether its holder started this run cannot be told: {why}"))
 }
 

@@ -164,6 +164,33 @@ fn a_change_that_is_not_known_in_full_runs_the_package() {
     assert!(server.rested(CHANGED, 0));
 }
 
+/// Git does not show the file, and the pass of another target does. So the change holds more than
+/// Go source, whichever target the run names.
+#[test]
+fn an_ignored_file_that_another_target_opened_runs_the_package() {
+    let go = "[boundary.module]\npaths = ['go.mod', '**/*.go', 'server/**']\n\
+              [target.go]\nboundary = 'module'\n";
+    let note = "[boundary.notes]\npaths = ['notes/**']\n[target.note]\nboundary = 'notes'\n\
+                runner = 'command'\ncommand = ['sh', '-c', 'cat notes/dist/a.txt || true']\n";
+    let config = CONFIG.replace("[target.go]\n", go) + note;
+    let mut server = Server::new(&config, SERVER);
+    server.write(".gitignore", "/notes/dist/\n");
+    server.write("notes/dist/a.txt", "one");
+    commit(server.sample.dir.path(), "an ignored folder");
+    let first = server.run(&["note"], 0);
+    let why = target(&first, "note")["cache"]["why"].as_str();
+    assert!(why.unwrap_or_default().contains("was stored"), "{why:?}");
+    // The named run comes first: side by side, the file would count for both targets.
+    for args in [&["go", "--changed", "HEAD"][..], CHANGED] {
+        server.edit_other();
+        assert!(server.rested(args, 0), "{args:?}: nothing else moved");
+        server.edit_other();
+        server.write("notes/dist/a.txt", &format!("{} edits", server.edits));
+        assert!(!server.rested(args, 0), "{args:?}: the ignored file moved");
+        server.run(&["note"], 0);
+    }
+}
+
 #[test]
 fn a_run_of_named_cases_runs_the_package() {
     let mut server = Server::new(CONFIG, SERVER);

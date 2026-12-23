@@ -37,10 +37,26 @@ pub fn look<T>(
 /// How many walks one question may take before it has no answer.
 const WALKS: usize = 16;
 
+/// What a climb came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Climbed {
+    /// What `found` said, or no when the climb passed the top of the tree without an answer.
+    Answer(bool),
+    /// This process, above the first one, is hidden, so nothing says who runs above it.
+    Hidden(u32),
+}
+
+impl Climbed {
+    /// The answer of a caller to whom "nothing says so" is a no.
+    pub fn known(self) -> bool {
+        self == Self::Answer(true)
+    }
+}
+
 /// How one walk up from a process ended.
 #[derive(PartialEq)]
 enum End {
-    Answer(bool),
+    Answer(Climbed),
     /// A process ended while the one above it was looked at, or that one ended.
     Broken,
     /// A process, by its ID and its start, that names parent 0.
@@ -48,16 +64,15 @@ enum End {
 }
 
 /// Climbs from `pid` through its parents, as `look` shows each, until `found` answers for one of
-/// them. `link` gives the parent and the start of a process. The top of the tree answers no. A
-/// hidden process answers no too, because nothing says who runs above it. A process that ends
-/// during a walk has left its children to another one, so the walk begins again. An error when that
-/// goes on, never a no.
+/// them. `link` gives the parent and the start of a process. A process that ends during a walk has
+/// left its children to another one, so the walk begins again. An error when that goes on, never a
+/// no.
 pub fn climb<T>(
     pid: u32,
     mut look: impl FnMut(u32) -> Result<Seen<T>, String>,
     link: impl Fn(&T) -> (u32, u64),
     found: impl Fn(u32, &T) -> Option<bool>,
-) -> Result<bool, String> {
+) -> Result<Climbed, String> {
     let mut ends = Vec::new();
     for _ in 0..WALKS {
         match walk(pid, &mut look, &link, &found)? {
@@ -69,7 +84,7 @@ pub fn climb<T>(
     // one whose parent is outside this container. Only the second is there at every walk.
     ends.dedup();
     match ends[..] {
-        [End::NoParent(..)] => Ok(false),
+        [End::NoParent(..)] => Ok(Climbed::Answer(false)),
         _ => Err(format!("the parents of process {pid} kept ending")),
     }
 }
@@ -86,9 +101,12 @@ fn walk<T>(
     let (mut at, mut child) = (pid, None);
     loop {
         let (named, answer) = match look(at)? {
-            Seen::Here(process) => (link(&process), found(at, &process)),
-            _ if at == pid => return Ok(End::Answer(false)),
-            Seen::Hidden => ((0, 0), Some(false)),
+            Seen::Here(process) => {
+                let answer = found(at, &process).map(Climbed::Answer);
+                (link(&process), answer)
+            }
+            _ if at == pid => return Ok(End::Answer(Climbed::Answer(false))),
+            Seen::Hidden => ((0, 0), Some(Climbed::Hidden(at))),
             Seen::Gone => return Ok(End::Broken),
         };
         let (below, before) = child.unwrap_or((at, named));
@@ -98,7 +116,7 @@ fn walk<T>(
         let (parent, started) = named;
         match answer {
             Some(answer) => return Ok(End::Answer(answer)),
-            None if at == 1 => return Ok(End::Answer(false)),
+            None if at == 1 => return Ok(End::Answer(Climbed::Answer(false))),
             None if parent == 0 => return Ok(End::NoParent(at, started)),
             None => (child, at) = (Some((at, named)), parent),
         }
@@ -131,6 +149,10 @@ mod tests {
     /// Whether process 30 runs below the root, when each look finds the next of `looks`. Every one
     /// of them must be taken.
     fn asked(looks: &[Look]) -> Result<bool, String> {
+        climbed(looks).map(Climbed::known)
+    }
+
+    fn climbed(looks: &[Look]) -> Result<Climbed, String> {
         let mut left = looks.iter();
         let look = |pid| {
             let &(expected, found) = left.next().expect("a look too many");
@@ -186,16 +208,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_process_answers_no_at_once() {
+    fn a_hidden_process_ends_the_climb_at_once() {
         let hidden = |pid| (pid, Seen::Hidden);
-        assert_eq!(asked(&[hidden(30)]), Ok(false));
-        assert_eq!(asked(&whole(&[CHILD, hidden(20)])), Ok(false));
+        assert_eq!(climbed(&[hidden(30)]), Ok(Climbed::Answer(false)));
+        assert_eq!(
+            climbed(&whole(&[CHILD, hidden(20)])),
+            Ok(Climbed::Hidden(20))
+        );
         let further = [CHILD, here(20, 15, 4), hidden(15)];
-        assert_eq!(asked(&whole(&further)), Ok(false));
+        assert_eq!(climbed(&whole(&further)), Ok(Climbed::Hidden(15)));
+        assert!(!Climbed::Hidden(15).known());
         // Gone in one walk and hidden in the next, then hidden in one and gone in the next.
         let gone = [&whole(&[CHILD]), &[(20, Seen::Gone)][..]].concat();
         let looks = [&gone[..], &whole(&[CHILD, hidden(20)])].concat();
-        assert_eq!(asked(&looks), Ok(false));
+        assert_eq!(climbed(&looks), Ok(Climbed::Hidden(20)));
         let ended = [&whole(&[CHILD]), &[hidden(20), ADOPTED][..]].concat();
         let looks = [&ended[..], &gone, &whole(&[ADOPTED])].concat();
         assert_eq!(asked(&looks), Ok(true));
