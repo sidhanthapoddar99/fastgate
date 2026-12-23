@@ -119,6 +119,63 @@
               "description": "The runs that took the longest, first, as many as --top says."
             }
           }
+        },
+        "findings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first",
+            "more",
+            "temporary"
+          ],
+          "description": "What is worth doing about the time of these runs.",
+          "properties": {
+            "first": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "$ref": "#/$defs/finding"
+              },
+              "description": "The one with the most time first."
+            },
+            "more": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many more there are, each with less time. One below a hundredth of the time of the runs is none."
+            },
+            "temporary": {
+              "description": "The projects in folders for temporary files, which no finding is about. Null when the answer is about one project, or is made from an export.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "projects",
+                    "runs",
+                    "time_ms"
+                  ],
+                  "properties": {
+                    "projects": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "From command to verdict, added up over their runs."
+                    }
+                  }
+                }
+              ]
+            }
+          }
         }
       },
       "if": {
@@ -207,6 +264,99 @@
           ],
           "minimum": 0,
           "description": "The most memory it took at once in any run."
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "project",
+        "target",
+        "time_ms",
+        "runs",
+        "counted_before_ms",
+        "message",
+        "evidence",
+        "sure",
+        "why",
+        "next"
+      ],
+      "properties": {
+        "rule": {
+          "enum": [
+            "sets_the_end",
+            "waited_for_threads",
+            "waited_for_memory",
+            "threads_unused",
+            "memory_unused",
+            "never_reused",
+            "same_cause",
+            "red_and_green",
+            "got_slower",
+            "repeated"
+          ],
+          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. threads_unused, memory_unused: the part of these waits in which other runs held enough of it unused. never_reused: a test that ran again with nothing changed and never reused a pass. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: the red runs of a target that was green too with nothing changed. got_slower: for each run since that day, how much longer the middle run took than before. repeated: green commands run again with nothing changed."
+        },
+        "project": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Null for what is not about one target."
+        },
+        "time_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "What it cost from command to verdict, added up over its runs."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many runs it counts time of."
+        },
+        "counted_before_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much of the time the findings before this one can count too, at most."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sure": {
+          "enum": [
+            "measured",
+            "at_most",
+            "likely"
+          ],
+          "description": "measured: so much time went there. at_most: no change to what it names wins back more. likely: worked out from records that do not say it themselves."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the time is, and what the records do not say of it."
+        },
+        "next": {
+          "type": "array",
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "const": "fastgate"
+            }
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The command that shows more, and its arguments."
         }
       }
     }

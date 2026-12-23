@@ -2,6 +2,7 @@
 //! over one run. The rules of the numbers are tested in `fastgate-analyze`.
 
 mod change;
+mod findings;
 
 use crate::common::{Sample, code, conforms, stderr, stdout, write};
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};

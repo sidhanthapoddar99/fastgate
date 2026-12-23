@@ -40,10 +40,7 @@ pub struct Before {
 type Spanned<'a> = (&'a TargetCost, (Duration, Duration));
 
 pub(super) fn of(run: &Command) -> Option<End> {
-    let mut spans: Vec<Spanned<'_>> = (run.targets.iter())
-        .filter_map(|target| Some((target, target.span?)))
-        .collect();
-    spans.sort_by_key(|(_, (_, end))| *end);
+    let spans = spans(run);
     let (last, others) = spans.split_last()?;
     let before = others.last().map(|(target, (_, end))| Before {
         target: target.target.clone(),
@@ -53,6 +50,23 @@ pub(super) fn of(run: &Command) -> Option<End> {
         way: way(*last, others),
         before,
     })
+}
+
+/// The targets that say when they ran, the one that ended last at the end.
+fn spans(run: &Command) -> Vec<Spanned<'_>> {
+    let mut spans: Vec<Spanned<'_>> = (run.targets.iter())
+        .filter_map(|target| Some((target, target.span?)))
+        .collect();
+    spans.sort_by_key(|(_, (_, end))| *end);
+    spans
+}
+
+/// The target that ended last, and how long it still ran after every other one had ended.
+pub(crate) fn alone_at_the_end(run: &Command) -> Option<(&TargetCost, Duration)> {
+    let spans = spans(run);
+    let ((target, (start, end)), others) = spans.split_last()?;
+    let others = others.last().map_or(Duration::ZERO, |(_, (_, end))| *end);
+    Some((*target, end.saturating_sub(others.max(*start))))
 }
 
 /// The way to `last` through `others`.

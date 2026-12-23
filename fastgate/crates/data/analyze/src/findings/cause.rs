@@ -1,0 +1,87 @@
+//! The same red cause again and again. What counts is each run that met it after the first one, and
+//! a run that met several counts for the one that most runs met.
+
+use super::{Claim, Found, Next, Part, Rule, Sure, count, id};
+use crate::compare::FEW;
+use crate::numbers::past_wait;
+use crate::story::known_key;
+use fastgate_analytics::commands::{Command, Failed};
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+struct Met<'a> {
+    key: String,
+    failed: &'a Failed,
+    /// Oldest first.
+    runs: Vec<&'a Command>,
+}
+
+pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
+    let mut met: HashMap<String, Met<'a>> = HashMap::new();
+    for run in runs.iter().copied() {
+        for failed in &run.failures {
+            let Some(key) = known_key(failed, run) else {
+                continue;
+            };
+            let met = met.entry(key.clone()).or_insert(Met {
+                key,
+                failed,
+                runs: Vec::new(),
+            });
+            if met.runs.last().is_none_or(|last| last.id != run.id) {
+                met.runs.push(run);
+            }
+        }
+    }
+    let mut met: Vec<Met<'a>> = met.into_values().collect();
+    met.sort_by(|a, b| (Reverse(a.runs.len()), &a.key).cmp(&(Reverse(b.runs.len()), &b.key)));
+    let mut counted = HashSet::new();
+    let mut found = Vec::new();
+    for met in met.iter().take_while(|met| met.runs.len() >= FEW) {
+        let claim = |run: &&'a Command| {
+            let time = past_wait(run)?;
+            counted.insert(run.id.as_str()).then_some(Claim {
+                run,
+                part: Part::PastTheWait,
+                time,
+            })
+        };
+        let claims: Vec<Claim<'a>> = met.runs.iter().skip(1).filter_map(claim).collect();
+        found.extend(told(met, claims));
+    }
+    found
+}
+
+/// The longest line of a cause that a finding repeats.
+const LONGEST: usize = 120;
+
+fn clip(line: &str) -> String {
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
+fn told<'a>(met: &Met<'a>, claims: Vec<Claim<'a>>) -> Option<Found<'a>> {
+    let cause = &met.failed.cause;
+    let (target, last) = (cause.target.clone(), claims.last()?.run);
+    let line = cause.lines.iter().find(|line| !line.is_empty());
+    let line = line.or(cause.location.as_ref()).map(|line| clip(line));
+    let (all, name) = (met.runs.len(), target.clone());
+    Some(Found {
+        rule: Rule::SameCause,
+        target: (!target.is_empty()).then_some(target),
+        message: Box::new(move |time| {
+            format!(
+                "{} of {name} were red for one cause, and those after the first took {time}",
+                count(all, "run")
+            )
+        }),
+        evidence: format!("it says: {}", line.unwrap_or_default()),
+        sure: Sure::AtMost,
+        why: "a run that was red for several causes counts whole, for the one that most runs met"
+            .to_owned(),
+        next: Next::Run(id(last)),
+        claims,
+    })
+}

@@ -6,6 +6,8 @@ Added
 
 - **`fastgate analyze` says where the time of your runs went:** core time, the time to the verdict, what was waited, built and tested, and the targets and runs that cost the most. `fastgate analyze run <ID>` tells why one run took that long or failed. Both read another machine's export with `--from <zip>`.
 - **`fastgate analyze compare` says whether something got faster:** this week against the week before, one version of fastgate against another (`--fastgate 0.6.2 0.7.0`), or two runs by their IDs. It holds only like against like, keeps core time and threads used apart, and says "no clear difference" for few runs or a difference inside the usual spread.
+- **`fastgate analyze` ends with what is worth doing:** at most five findings, the most hours first. Examples are a target that sets the end of most runs, waiting for threads, the same red cause again and again, and a target that got slower. Each has its hours, the evidence, how sure it is and the command that shows more, and says when an earlier finding counts the same hours.
+- **`fastgate improve` shows how much time each suggestion can win** in the runs of the last 7 days, by the same rules, and lists the most first.
 - **`fastgate analyze trend <target>`** shows a target's times per day and per version of fastgate, and the days on which they changed.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 - **`fastgate tui --last-page` opens the live view where you left it:** the page, its tab, the time range, the project, the search and the open run. This also works after its terminal was closed. `fastgate` and `fastgate tui` still open on Now.

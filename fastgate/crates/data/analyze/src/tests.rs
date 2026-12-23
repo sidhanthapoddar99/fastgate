@@ -2,6 +2,7 @@
 
 mod compare;
 mod filters;
+mod findings;
 mod stories;
 mod sums;
 mod trends;

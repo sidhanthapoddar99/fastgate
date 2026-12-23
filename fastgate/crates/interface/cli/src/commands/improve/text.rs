@@ -2,10 +2,11 @@
 
 use super::Row;
 use fastgate_analytics::insights::track;
+use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
 use std::fmt::Write as _;
 
-/// One line per suggestion: its id, status, how many refreshes saw it, its first and last run, and
+/// One line per suggestion: its id, status, what it can win, how many refreshes saw it, its first and last run, and
 /// what to change. One the last gate no longer found shows its key. The closed ones stand apart,
 /// after those still open. `mine` is the version that is installed.
 pub(super) fn text(rows: &[Row], mine: &str) -> String {
@@ -16,29 +17,39 @@ pub(super) fn text(rows: &[Row], mine: &str) -> String {
     let wide = rows.iter().flat_map(runs).map(|run| run.len());
     let wide = wide.max().unwrap_or(0).max("first run".len());
     let mut body = format!(
-        "{:<8}  {:<13}  {:>5}  {:<wide$}  {:<wide$}  suggestion\n",
-        "id", "status", "seen", "first run", "last run"
+        "{:<8}  {:<13}  {:>8}  {:>5}  {:<wide$}  {:<wide$}  suggestion\n",
+        "id", "status", "time", "seen", "first run", "last run"
     );
     let (closed, open): (Vec<&Row>, _) = rows.iter().partition(|row| closed(&row.tracked.status));
     for (at, row) in open.iter().chain(&closed).enumerate() {
         if at == open.len() {
             body.push_str("closed:\n");
         }
-        let Row { tracked, message } = row;
+        let Row {
+            tracked,
+            message,
+            time_ms,
+        } = row;
+        let time = time_ms.map_or_else(|| "unknown".to_owned(), duration);
         let said = message.as_deref().map_or(tracked.key.as_str(), headline);
         let [first, last] = runs(row);
         let _ = writeln!(
             body,
-            "{:<8}  {:<13}  {:>5}  {first:<wide$}  {last:<wide$}  {said}{}",
+            "{:<8}  {:<13}  {time:>8}  {:>5}  {first:<wide$}  {last:<wide$}  {said}{}",
             tracked.id,
             tracked.status,
             tracked.seen,
             gone(tracked)
         );
     }
+    if rows.iter().any(|row| row.time_ms.is_some()) {
+        body.push_str(TIME);
+    }
     body.push_str(&not_looked(&open, mine));
     body
 }
+
+const TIME: &str = "time: what the runs of the last 7 days could win by it at most; suggestions about one target share one time. `fastgate analyze` shows what else cost time\n";
 
 /// The version and the ID of a run, as the table shows them.
 fn named(by: Option<&ShownBy>) -> String {
@@ -51,7 +62,7 @@ fn named(by: Option<&ShownBy>) -> String {
     }
 }
 
-fn closed(status: &str) -> bool {
+pub(super) fn closed(status: &str) -> bool {
     matches!(status, "fixed" | "dropped" | track::GONE)
 }
 
@@ -110,6 +121,7 @@ mod tests {
                 }),
             },
             message: message.map(str::to_owned),
+            time_ms: Some(90_000),
         }
     }
 
@@ -122,7 +134,7 @@ mod tests {
         let said = text(&rows, "1.1.0");
         for what in ["FG6918:test:cli-tests:", "Split it"] {
             let line = format!(
-                "1a2b3c4d  in-progress       12  1.0.0 not kept      1.1.0 {FIRST}  {what}\n"
+                "1a2b3c4d  in-progress       1m30s     12  1.0.0 not kept      1.1.0 {FIRST}  {what}\n"
             );
             assert!(said.contains(&line), "{line}\n{said}");
         }
@@ -136,8 +148,9 @@ mod tests {
                 ..row("fixed", None).tracked
             },
             message: None,
+            time_ms: None,
         };
-        assert!(text(&[unknown], "1.1.0").contains("  12  unknown  "));
+        assert!(text(&[unknown], "1.1.0").contains("   unknown     12  unknown  "));
         assert!(text(&[], "1.1.0").starts_with("no suggestions yet"));
     }
 

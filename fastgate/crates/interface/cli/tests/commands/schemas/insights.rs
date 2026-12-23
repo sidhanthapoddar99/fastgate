@@ -149,7 +149,7 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
     let shown = crate::common::stdout(&sample.run(&["improve"]));
     // Written before fastgate kept which run found it.
     let line = format!(
-        "{SPLIT_ID}  not-started        3  unknown    unknown    Split cli-tests into smaller \
+        "{SPLIT_ID}  not-started     unknown      3  unknown    unknown    Split cli-tests into smaller \
          targets by its test groups\n"
     );
     assert!(shown.contains(&line), "{shown}");
@@ -179,4 +179,39 @@ fn a_person_sets_a_suggestions_status_and_every_reader_sees_it() {
             .contains("no suggestion of this project has the id"),
         "{doc}"
     );
+}
+
+#[test]
+fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
+    let (sample, project) = tracked_sample();
+    let mut run = crate::commands::analyze::run(&project, "/code/shop", "aaaa00000001", 9);
+    run.targets[0].target = "cli-tests".into();
+    sample.keep(&[run]);
+    // One about a target that never ran, and seen later.
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    fastgate_analytics::Store::open(&home)
+        .unwrap()
+        .batch(|tx| {
+            tx.execute(
+                "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
+                 VALUES (?1, 'FG6911:test:docs:', 1, 9, 3, 0, 'not-started')",
+                [&project],
+            )
+        })
+        .unwrap();
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    check(&validator(&bundled("improve.json")), &doc, "with a time");
+    let rows = doc["tracked"].as_array().expect("rows");
+    let ran = &sample.json(&["analyze"]).0["findings"]["first"][0];
+    assert_eq!(ran["rule"], "sets_the_end", "{ran}");
+    assert_eq!(rows[0]["id"], SPLIT_ID);
+    assert_eq!(rows[0]["time_ms"], ran["time_ms"], "one rule gives both");
+    assert_eq!(rows[1]["time_ms"], Value::Null, "{doc}");
+    let text = crate::common::stdout(&sample.run(&["improve"]));
+    assert!(text.contains("last 7 days"), "{text}");
 }

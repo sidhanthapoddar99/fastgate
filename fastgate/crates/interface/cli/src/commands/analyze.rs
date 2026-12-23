@@ -4,6 +4,7 @@
 
 mod args;
 mod change;
+mod findings;
 mod kept;
 mod page;
 pub(super) mod period;
@@ -146,13 +147,20 @@ fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
     let runs: Vec<&commands::Command> = asked.runs.iter().collect();
     let read = fastgate_analyze::Read::of(&runs);
     let summary = fastgate_analyze::summary(&runs, &asked.filter, asked.top);
+    let findings = findings::Told::of(&source, &asked, &read, m)?;
     Ok(Outcome::new()
-        .text(summary::text(&source.told, &asked, &read, &summary))
+        .text(summary::text(
+            &source.told,
+            &asked,
+            &read,
+            (&summary, &findings),
+        ))
         .field("source", &source.told)
         .field("period", asked.period)
         .field("filter", &asked.filter)
         .field("read", &read)
-        .field("summary", &summary))
+        .field("summary", &summary)
+        .field("findings", &findings))
 }
 
 /// The kept run that `id` names, of any project.

@@ -60,6 +60,8 @@ pub(super) struct Asked {
     pub(super) period: Period,
     pub(super) top: usize,
     pub(super) runs: Vec<Command>,
+    /// The other runs of the same time.
+    pub(super) others: Vec<Command>,
 }
 
 impl Asked {
@@ -68,13 +70,14 @@ impl Asked {
         let since = text(m, "since").unwrap_or_default();
         let period = Period::of(source, &since, text(m, "until").as_deref())?;
         let within = (period.since_ms, period.until_ms);
-        let mut runs = source.runs(None, within)?;
-        runs.retain(|run| filter.keeps(run));
+        let runs = source.runs(None, within)?.into_iter();
+        let (runs, others) = runs.partition(|run| filter.keeps(run));
         Ok(Self {
             filter,
             period,
             top: top(m),
             runs,
+            others,
         })
     }
 }
