@@ -13,6 +13,7 @@ pub(super) use worker::Scoped;
 
 use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
+use crate::selection::unseen::{Seen, Sight};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::findings::{Summary, UnitResult, report};
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
@@ -190,17 +191,17 @@ fn scan_failed(why: &std::io::Error, loaded: &Loaded) -> Failure {
 fn load_pick(
     kind: Kind,
     m: &ArgMatches,
-    reference: &str,
+    (reference, sight): (&str, Sight<'_>),
     base: &mut Option<String>,
     notices: Option<&mut Vec<Diagnostic>>,
-) -> Result<(Loaded, Repo, pick::Pick), Failure> {
+) -> Result<(Loaded, Repo, pick::Pick, Option<Seen>), Failure> {
     let mut loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
-    let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
+    let (pick, seen) = pick::pick(kind, (&loaded, &repo, sight), &changed, &inventory, target)?;
     let mut pick = pick.require_native(kind)?;
     let chosen = crate::selection::checkers(&mut loaded, &pick.names())?;
     pick.warnings.extend(chosen.notes);
@@ -213,7 +214,7 @@ fn load_pick(
             Some(&inventory.tracked),
         )?);
     }
-    Ok((loaded, repo, pick))
+    Ok((loaded, repo, pick, seen))
 }
 
 fn comparison(kind: Kind, reference: &str, base: Option<&str>, text: &str) -> Outcome {

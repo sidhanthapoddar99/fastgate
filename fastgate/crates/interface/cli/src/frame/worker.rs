@@ -1,6 +1,6 @@
 //! The selected work a supervised worker may replay.
 
-use crate::selection::unseen::{Seen, told};
+use crate::selection::unseen::{Seen, Sight};
 use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
@@ -23,9 +23,6 @@ struct Handed<P> {
     /// The files that the command a person started writes its own output to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     own_output: Vec<FileId>,
-    /// What the command found out about the ignored files.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seen: Option<Seen>,
 }
 
 /// The file that hands a worker its plan, which only this account can read. The command line names
@@ -43,11 +40,7 @@ impl PlanFile {
     ) -> io::Result<Self> {
         let mut writer = io::BufWriter::new(lease.hand_over()?);
         let own_output = own_output.to_vec();
-        let handed = Handed {
-            plan,
-            own_output,
-            seen: told::last(),
-        };
+        let handed = Handed { plan, own_output };
         serde_json::to_writer(&mut writer, &handed)?;
         let file = writer
             .into_inner()
@@ -60,14 +53,9 @@ impl PlanFile {
     }
 }
 
-/// In the worker: the plan in the file at `path`, and the files of the command's own output. Keeps
-/// what the command found out about the ignored files. A target's worker does not look at them
-/// itself, because the run it belongs to is already under way.
+/// In the worker: the plan in the file at `path`, and the files of the command's own output.
 pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<FileId>)> {
     let handed: Handed<WorkerPlan> = serde_json::from_slice(&std::fs::read(path)?)?;
-    if let Some(seen) = handed.seen {
-        told::keep(seen, handed.plan.target().is_none());
-    }
     Ok((handed.plan, handed.own_output))
 }
 
@@ -123,12 +111,17 @@ pub(crate) enum WorkerPlan {
         /// each runs fresh.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         drawn: BTreeSet<String>,
+        /// What the starter's selection found out about the files that Git does not list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Seen>,
     },
     Native {
         binding: String,
         /// The units that the check's starter drew for a verification sample: each runs fresh.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         drawn: BTreeSet<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Seen>,
     },
     Run {
         targets: Vec<String>,
@@ -146,6 +139,8 @@ pub(crate) enum WorkerPlan {
         /// Whether it is a rung of a gate that may borrow the threads the reserve keeps free.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         borrows: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Seen>,
     },
     Target {
         job: Box<TargetJob>,
@@ -188,6 +183,8 @@ pub(crate) struct TargetJob {
     /// The memory that all of the run's builds and test processes share.
     pub allowance: fastgate_run::machine::Allowance,
     pub logs: LogDirectory,
+    /// What the run's selection found out about the files that Git does not list.
+    pub seen: Seen,
 }
 
 /// What the coordinator hands the worker of a leaf beside its job.
@@ -364,6 +361,18 @@ impl WorkerPlan {
         }
     }
 
+    /// How a command, or its worker with a `plan`, learns what changed that Git does not list. A
+    /// worker looks again, because the command may have waited, but not once targets run.
+    pub(crate) fn sight(plan: Option<&Self>) -> Sight<'_> {
+        match plan {
+            Some(Self::Target { job, .. }) => Sight::Told(&job.seen),
+            Some(Self::Gate { seen, .. } | Self::Native { seen, .. } | Self::Run { seen, .. }) => {
+                Sight::Save(seen.as_ref())
+            }
+            None => Sight::Save(None),
+        }
+    }
+
     pub(crate) fn target(&self) -> Option<&TargetJob> {
         match self {
             Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
@@ -474,9 +483,8 @@ mod tests {
         assert_eq!(BuildFolder::Disk("no RAM".into()).leaves(10), 10);
     }
 
-    #[test]
-    fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
-        let job = TargetJob {
+    fn job() -> TargetJob {
+        TargetJob {
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
             part: None,
@@ -497,7 +505,13 @@ mod tests {
             run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
             logs: LogDirectory::Invocation((5, 8)),
-        };
+            seen: Seen::default(),
+        }
+    }
+
+    #[test]
+    fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
+        let job = job();
         let plan = |target: &str, leaf| WorkerPlan::Target {
             job: Box::new(TargetJob {
                 target: target.into(),
@@ -539,12 +553,33 @@ mod tests {
             lane: None,
             borrows: false,
             answered: Answered::default(),
+            seen: None,
         };
         let written = serde_json::to_string(&plan).unwrap();
         let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();
         assert!(decoded.matches_run_selection(&current));
         assert!(!decoded.matches_run_selection(&current[..1]));
         assert!(serde_json::from_str::<WorkerPlan>(r#"["first","second"]"#).is_err());
+    }
+
+    /// What the run saw is sealed with a target's job, and its worker looks at nothing.
+    #[test]
+    fn a_target_is_told_what_the_run_saw() {
+        let target = |job: TargetJob| WorkerPlan::Target {
+            job: Box::new(job),
+            task: Task::Leaf(Box::default()),
+        };
+        let mut seen = Seen::default();
+        seen.settled.insert("first".into());
+        let told = target(TargetJob {
+            seen: seen.clone(),
+            ..job()
+        });
+        let seal = |plan: &WorkerPlan| Recipe([0; 32]).bind(plan).expect("a seal").0;
+        assert_ne!(seal(&told), seal(&target(job())));
+        let sight = WorkerPlan::sight(Some(&told));
+        assert!(matches!(sight, Sight::Told(told) if *told == seen));
+        assert!(matches!(WorkerPlan::sight(None), Sight::Save(None)));
     }
 }
 

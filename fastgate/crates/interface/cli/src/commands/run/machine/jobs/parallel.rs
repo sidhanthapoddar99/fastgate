@@ -528,6 +528,7 @@ impl Driver<'_, '_> {
             builds: builds.clone(),
             allowance,
             logs,
+            seen: self.work.picked.seen.clone().unwrap_or_default(),
         })
     }
 

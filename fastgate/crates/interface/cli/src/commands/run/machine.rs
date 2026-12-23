@@ -578,6 +578,7 @@ pub(super) fn gate_launch(
         lane: None,
         borrows,
         answered: work.answered.cloned().unwrap_or_default(),
+        seen: work.picked.seen.clone(),
     };
     let report =
         crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)

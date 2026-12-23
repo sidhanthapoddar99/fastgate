@@ -5,8 +5,8 @@
 //! looked up because a new one may count. One whose record cannot be read is looked up too.
 
 use fastgate_cache::files::ignored::{Counted, Recheck};
+use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::counted::Record;
-use fastgate_cache::ordinary::{Results, Stored};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
@@ -15,9 +15,9 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use told::Found;
-pub(crate) use told::Seen;
+pub(crate) use told::{Seen, Sight};
 
-pub(crate) mod told;
+mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
@@ -57,30 +57,26 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Whether a selection may save what it settles in the checkout's records: a command that runs
-/// targets may, and `fastgate plan`, which only reads, may not.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Settle {
-    Save,
-    ReadOnly,
-}
-
 /// The targets that a file Git never lists gives a reason to look up, and those whose records show
-/// no change, together with what this process was told when it started. With [`Settle::Save`], a
-/// recorded file that moved but holds the recorded content selects nothing, and the record keeps
-/// its revision now, so later looks read it no more.
+/// no change.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
-    settle: Settle,
+    sight: Sight<'_>,
 ) -> Seen {
-    told::with(|| look(loaded, candidates, changes, settle))
+    let look = |save| look(loaded, candidates, changes, save);
+    match sight {
+        Sight::ReadOnly => look(false),
+        Sight::Save(None) => look(true),
+        Sight::Save(Some(first)) => first.clone().and(look(true)),
+        Sight::Told(seen) => seen.clone(),
+    }
 }
 
-fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle: Settle) -> Seen {
+fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, save: bool) -> Seen {
     let repo = candidates.repo;
-    let store = store(loaded, repo);
+    let store = crate::runview::kept_results(loaded, Some(repo));
     let records = records(loaded, store.as_ref());
     let mut seen = Seen {
         found: declared(loaded, candidates, &records),
@@ -96,25 +92,30 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         return seen;
     };
     let redactor = OnceCell::new();
-    // A plan reads no file, because it could not keep what it found out.
-    let save = settle == Settle::Save;
     let recheck = Recheck::new(&repo.top, &loaded.project.fastignore, save);
     for (target, record) in &records {
         if seen.finds(target) {
             continue;
         }
-        let refresh = |was: Option<&Record>, counted| {
-            if save {
-                store.refresh_counted((&loaded.root, target), was, counted);
-            }
-        };
         let listed = |counted: &Counted| {
             let linked = counted.behind_link(&from_top);
             linked
                 .map(|path| (path, Unseen::Linked))
                 .or_else(|| in_reach(loaded, target, counted, &changes.paths))
         };
-        let reason = reason(record.as_ref(), &recheck, refresh, listed);
+        let reason = match &record.counted {
+            // With no list, any file may have changed.
+            None => Some((None, Unseen::Moved)),
+            Some(counted) => {
+                let (moved, fresh) = counted.moved(&recheck);
+                if save {
+                    let found = (moved.is_some(), fresh);
+                    store.refresh_counted((&loaded.root, target), record, found);
+                }
+                let moved = moved.map(|path| (path, Unseen::Moved));
+                moved.or_else(|| listed(counted).map(|(path, by)| (Some(path), by)))
+            }
+        };
         if let Some((path, by)) = reason {
             let shown = path.and_then(|name| {
                 redactor
@@ -132,34 +133,6 @@ fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle:
         }
     }
     seen
-}
-
-/// Why a target with this record is looked up, with the path when there is one to show: a file it
-/// counts is not as it was, or `listed` finds one that Git names. With no list, any file may have
-/// changed. `refresh` keeps what the look found out, and marks a record that cannot be read, so
-/// that the pass found by the target's key replaces it.
-fn reason<'a>(
-    record: Option<&'a Record>,
-    look: &Recheck,
-    refresh: impl Fn(Option<&Record>, Option<Counted>),
-    listed: impl Fn(&Counted) -> Option<(&'a str, Unseen)>,
-) -> Option<(Option<&'a str>, Unseen)> {
-    let unknown = Some((None, Unseen::Moved));
-    let Some(record) = record else {
-        refresh(None, None);
-        return unknown;
-    };
-    let Some(counted) = record.counted() else {
-        return unknown;
-    };
-    let (moved, fresh) = counted.moved(look);
-    if fresh.is_some() {
-        refresh(Some(record), fresh);
-    }
-    match moved {
-        Some(path) => Some((path, Unseen::Moved)),
-        None => listed(counted).map(|(path, by)| (Some(path), by)),
-    }
 }
 
 /// The targets that count a changed path by a link that Git tracks, or because every target does.
@@ -208,18 +181,13 @@ fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>)
     let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
-        let globs = spelled_inputs(loaded, name);
-        if globs.is_empty() {
-            return false;
-        }
+        let mut globs = spelled_inputs(loaded, name);
         // A literal input already in the pass has its own revision check below.
         // A glob can acquire a new ignored file without Git naming a change.
-        let recorded = records
-            .get(name)
-            .and_then(|record| record.as_ref()?.counted());
-        let known =
-            |p: &Pattern| recorded.is_some_and(|r| r.holds(&format!("{}{}", repo.prefix, p.glob)));
-        if globs.iter().all(known) {
+        if let Some(counted) = records.get(name).and_then(|record| record.counted.as_ref()) {
+            globs.retain(|p| !counted.holds(&format!("{}{}", repo.prefix, p.glob)));
+        }
+        if globs.is_empty() {
             return false;
         }
         let Some(entries) = candidates.ignored() else {
@@ -289,31 +257,13 @@ impl<'a> Kept<'a> {
     }
 }
 
-/// The project's store, or none when there is no home or no store yet. A home that is not there is
-/// not made.
-fn store(loaded: &Loaded, repo: &Repo) -> Option<Results> {
-    let located = fastgate_store::locate().ok()?;
-    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
-        return None;
-    }
-    let home = fastgate_store::Home::open(&located).ok()?;
-    let common = || Ok(repo.common_dir()?);
-    let project = crate::runview::project_id_with(loaded, common).ok()?;
-    Results::open_read_only(&home, &project).ok()
-}
-
-/// What the last pass of each target counts that Git does not list. `None` for a record that
-/// cannot be read, and no entry for a target that has none.
-type Records<'a> = BTreeMap<&'a str, Option<Record>>;
+/// The record of each target that passed in this checkout.
+type Records<'a> = BTreeMap<&'a str, Record>;
 
 fn records<'a>(loaded: &'a Loaded, store: Option<&Results>) -> Records<'a> {
     let targets = loaded.config.model.targets.keys();
-    let read = targets.filter_map(|target| match store?.counted(&loaded.root, target) {
-        Stored::Nothing => None,
-        Stored::Kept(record) => Some((target.as_str(), Some(record))),
-        Stored::Unreadable => Some((target.as_str(), None)),
-    });
-    read.collect()
+    let read = |target: &'a String| Some((target.as_str(), store?.counted(&loaded.root, target)?));
+    targets.filter_map(read).collect()
 }
 
 /// The changed paths relative to the checkout's top, where a record's paths begin.

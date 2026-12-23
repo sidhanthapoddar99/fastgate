@@ -6,7 +6,7 @@ use super::native_check::pick::ChangedConfigs;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
-use crate::selection::unseen::Settle;
+use crate::selection::unseen::{Seen, Sight};
 use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
@@ -191,6 +191,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// A plan and what it was made from.
 pub(crate) struct Made {
     pub(crate) plan: Plan,
+    /// What the selection found out about the files that Git does not list, with --changed.
+    pub(crate) seen: Option<Seen>,
     /// Reuse the index already read for a changed plan in the starter’s warnings.
     pub(crate) tracked: Option<Vec<String>>,
     pub(crate) header: String,
@@ -210,10 +212,11 @@ pub(crate) struct Made {
 fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-        return changed(loaded, reference, rung(m), &repo, (None, Settle::ReadOnly));
+        return changed(loaded, reference, rung(m), &repo, (None, Sight::ReadOnly));
     }
     Ok(Made {
         plan: for_rung(compiled, full(compiled)?, rung(m))?,
+        seen: None,
         tracked: None,
         header: "with no change set".to_owned(),
         base: None,
@@ -275,7 +278,7 @@ pub(crate) fn changed(
     reference: &str,
     rung: Rung,
     repo: &fastgate_workspace::git::Repo,
-    (limit, settle): (Option<&[String]>, Settle),
+    (limit, sight): (Option<&[String]>, Sight<'_>),
 ) -> Result<Made, Failure> {
     let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
@@ -288,7 +291,7 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        (limit, &ChangedConfigs::new(), settle),
+        (limit, &ChangedConfigs::new(), sight),
     )?;
     made.tracked = tracked;
     Ok(made)
@@ -301,7 +304,7 @@ pub(super) fn changed_from(
     repo: &fastgate_workspace::git::Repo,
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
-    (limit, configs, settle): (Option<&[String]>, &ChangedConfigs, Settle),
+    (limit, configs, sight): (Option<&[String]>, &ChangedConfigs, Sight<'_>),
 ) -> Result<Made, Failure> {
     let compiled = &loaded.compiled;
     let _span = fastgate_base::trace::span("selection");
@@ -352,17 +355,18 @@ pub(super) fn changed_from(
     } else {
         (plan, Default::default())
     };
-    let (plan, seen) = with_unseen(
+    let (plan, seen, none) = with_unseen(
         loaded,
         &candidates,
         &changes,
-        (rung, limit, settle),
+        (rung, limit, sight),
         plan,
         &mut rust_scopes,
     );
-    let only_go_source = only_go_source && seen;
+    let only_go_source = only_go_source && none;
     Ok(Made {
         plan,
+        seen: Some(seen),
         tracked: None,
         header: format!("for the changes since {reference}"),
         base: Some(changed.base),
@@ -374,18 +378,18 @@ pub(super) fn changed_from(
     })
 }
 
-/// `plan` with each target that a file Git never lists reaches, and whether there was no such file
-/// for any target, named or not. Such a target runs whole, after narrowing, and no tool's saved
-/// answer may stand in for what the change set does not show.
+/// `plan` with each target that a file Git never lists reaches, what the look found, and whether
+/// there was no such file for any target, named or not. Such a target runs whole, after narrowing,
+/// and no tool's saved answer may stand in for what the change set does not show.
 fn with_unseen(
     loaded: &Loaded,
     candidates: &selection::unseen::Candidates<'_>,
     changes: &Changes,
-    (rung, limit, settle): (Rung, Option<&[String]>, Settle),
+    (rung, limit, sight): (Rung, Option<&[String]>, Sight<'_>),
     plan: Plan,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
-) -> (Plan, bool) {
-    let seen = selection::unseen::unseen(loaded, candidates, changes, settle);
+) -> (Plan, Seen, bool) {
+    let mut seen = selection::unseen::unseen(loaded, candidates, changes, sight);
     let mut unseen = seen.reasons();
     if rung == Rung::Test && !loaded.project.resource.is_empty() {
         unseen.extend(selection::resources::unproved(
@@ -394,6 +398,7 @@ fn with_unseen(
             changes,
             limit,
             rust_scopes,
+            (sight, &mut seen),
         ));
     }
     // Rust narrows a part by itself, and a pass counts its files under the part's own name.
@@ -405,7 +410,7 @@ fn with_unseen(
     let asked = (rung, limit);
     let plan =
         fastgate_workspace::select::with_unseen(compiled, plan, asked, unseen, &seen.settled);
-    (plan, none)
+    (plan, seen, none)
 }
 
 fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {

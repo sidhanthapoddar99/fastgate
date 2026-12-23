@@ -45,13 +45,7 @@ pub(super) fn inspect(
 
 /// The last walk already established which folder crossed the limit. Never repeat it here.
 fn last_hints(loaded: &Loaded) -> Option<std::collections::BTreeSet<String>> {
-    let location = fastgate_store::locate().ok()?;
-    if !location.path.is_dir() {
-        return None;
-    }
-    let home = fastgate_store::Home::open(&location).ok()?;
-    let id = crate::runview::project_id(loaded).ok()?;
-    let results = fastgate_cache::ordinary::Results::open_read_only(&home, &id).ok()?;
+    let results = crate::runview::kept_results(loaded, None)?;
     Some(
         loaded
             .config

@@ -29,14 +29,16 @@ pub(crate) mod stopped;
 pub(crate) mod verdict;
 
 use crate::frame::spec::Failure;
-use crate::selection::Times;
+use crate::selection::{Times, unseen};
 use clap::ArgMatches;
 use fastgate_analytics::Reader;
+use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_run::machine::Seen;
 use fastgate_run::session::Report;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,6 +61,8 @@ pub(crate) struct Picked {
     pub(crate) only_go_source: bool,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(crate) warnings: Vec<Diagnostic>,
+    /// What the selection found out about the files that Git does not list, over a change set.
+    pub(crate) seen: Option<unseen::Seen>,
 }
 
 impl Picked {
@@ -151,6 +155,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         only_go_source: false,
         warnings: Vec::new(),
         tracked: None,
+        seen: None,
     })
 }
 
@@ -191,6 +196,7 @@ pub(crate) fn from_plan(
         only_go_source: false,
         warnings: Vec::new(),
         tracked: None,
+        seen: None,
         reasons: plan
             .run
             .iter()
@@ -242,6 +248,23 @@ pub(crate) fn project_id_of(
         Some(id) => ProjectId::explicit(id)?,
         None => ProjectId::from_git_common_dir(&common_dir()?),
     })
+}
+
+/// The home and the project's ID in it, for a command that only reads. `None` when there is no home
+/// yet, or none that this build can read. `repo` saves opening the repository again.
+pub(crate) fn kept_home(loaded: &Loaded, repo: Option<&Repo>) -> Option<(Home, ProjectId)> {
+    let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
+    let project = match repo {
+        Some(repo) => project_id_with(loaded, || Ok(repo.common_dir()?)),
+        None => project_id(loaded),
+    };
+    Some((home, project.ok()?))
+}
+
+/// The project's stored passes, notes and records there.
+pub(crate) fn kept_results(loaded: &Loaded, repo: Option<&Repo>) -> Option<Results> {
+    let (home, project) = kept_home(loaded, repo)?;
+    Results::open_read_only(&home, &project).ok()
 }
 
 /// Lets Cargo's answers reach later commands through the project's cache folder in the home, once
@@ -412,6 +435,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked.tracked = made.tracked;
     picked.only_go_source = made.only_go_source;
     picked.warnings = made.warnings;
+    picked.seen = made.seen;
     picked.rust_scopes.retain(|leaf, _| {
         let contains = |target: &String| {
             let run = &loaded.config.runs[target];
@@ -426,12 +450,13 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked
 }
 
-/// The targets the command line names, or those `--changed` selects in `opened`, or every
-/// default target.
+/// The targets the command line names, or those `--changed` selects in `opened` by `sight`, or
+/// every default target.
 pub(crate) fn pick(
     loaded: &Loaded,
     opened: &crate::commands::queue::project::Checkout,
     m: &ArgMatches,
+    sight: unseen::Sight<'_>,
 ) -> Result<Picked, Failure> {
     let names: Vec<String> = m
         .get_many::<String>("targets")
@@ -452,18 +477,13 @@ pub(crate) fn pick(
     let changed = m.get_one::<String>("changed").map(String::as_str);
     if !names.is_empty() {
         let _span = fastgate_base::trace::span("selection");
-        let mut picked = boundaries::explicit(loaded, opened, &names, changed)?;
+        let mut picked = boundaries::explicit(loaded, opened, &names, (changed, sight))?;
         if !one_case {
             covered::leave_out(loaded, &mut picked, &names);
         }
         return Ok(picked);
     }
-    choose(
-        loaded,
-        opened,
-        changed,
-        crate::selection::unseen::Settle::Save,
-    )
+    choose(loaded, opened, changed, sight)
 }
 
 /// The targets `changed` selects in `opened`, which is opened only then, or every default target.
@@ -471,7 +491,7 @@ pub(crate) fn choose(
     loaded: &Loaded,
     opened: &crate::commands::queue::project::Checkout,
     changed: Option<&str>,
-    settle: crate::selection::unseen::Settle,
+    sight: unseen::Sight<'_>,
 ) -> Result<Picked, Failure> {
     let compiled = &loaded.compiled;
     if let Some(reference) = changed {
@@ -480,7 +500,7 @@ pub(crate) fn choose(
             reference,
             fastgate_workspace::select::Rung::Test,
             opened.repo()?,
-            (None, settle),
+            (None, sight),
         )?;
         return Ok(from_changed(loaded, made));
     }
@@ -575,6 +595,7 @@ mod tests {
             only_go_source: false,
             warnings: Vec::new(),
             tracked: None,
+            seen: None,
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

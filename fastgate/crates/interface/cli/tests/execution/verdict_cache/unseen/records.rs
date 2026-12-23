@@ -110,6 +110,25 @@ fn a_pass_with_no_record_is_looked_up_once() {
     finds_the_edit(&project, "B");
 }
 
+/// fastgate 0.6 beside this version stores its pass and leaves the record of the pass before it. A
+/// file that is as that record has it is then not as the last pass counted it.
+#[test]
+fn a_record_beside_a_later_pass_of_an_older_version_hides_no_edit() {
+    let project = lane();
+    project.fresh_once("the first run");
+    let read = |path: PathBuf| (fs::read(&path).expect("a record"), path);
+    let records = records_of(&project, "\"pass\"").into_iter().map(read);
+    let records: Vec<_> = records.collect();
+    assert!(!records.is_empty(), "the pass left a record");
+    finds_the_edit(&project, "B");
+    for (text, record) in &records {
+        fs::write(record, text).expect("the record of before");
+    }
+    finds_the_edit(&project, "A");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "the new record is whole: {report}");
+}
+
 /// A second worktree of the project, at its commit, with the ignored `files`.
 fn worktree(project: &Project, files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
     let beside = tempfile::tempdir().expect("a folder");
@@ -226,6 +245,64 @@ fn an_install_selects_its_targets_only_when_it_changed_something() {
     assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
 }
 
+/// uv, pip and Bun leave no one file that speaks for all their packages. A package that is new,
+/// gone or updated selects who can load it. One that was installed again as it was costs one look,
+/// and no run.
+#[test]
+fn a_package_that_is_new_gone_or_updated_selects_its_targets() {
+    let python = |name: &str, version: &str| {
+        let site = ".venv/lib/python3.13/site-packages";
+        let list = format!("{site}/{name}-{version}.dist-info/RECORD");
+        (list, format!("{name}/__init__.py,,\n"))
+    };
+    let bun = |name: &str, version: &str| {
+        let own = format!("node_modules/{name}/package.json");
+        (own, format!(r#"{{"version":"{version}"}}"#))
+    };
+    type Package = fn(&str, &str) -> (String, String);
+    let installers: [(&str, Package); 2] = [(".venv", python), ("node_modules", bun)];
+    for (home, package) in installers {
+        let project = lane();
+        project.write(".gitignore", "/data/dist/\n/.venv/\n/node_modules/\n");
+        commit(project.root(), "ignore the packages");
+        project.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+        let install = |name, version| {
+            let (path, text) = package(name, version);
+            project.write(&path, &text);
+        };
+        let remove = |name, version| {
+            let path = project.root().join(package(name, version).0);
+            fs::remove_dir_all(path.parent().expect("a folder")).expect("removed");
+        };
+        let finds = |what: &str| {
+            let before = project.ran();
+            let (report, exit) = changed(&project);
+            assert_eq!(
+                (exit, project.ran()),
+                (0, before + 1),
+                "{home}: {what}: {report}"
+            );
+        };
+        install("one", "1.0");
+        project.fresh_once("the first run");
+        install("one", "1.0");
+        // From then on the revisions of the files say that they are the same.
+        std::thread::sleep(fastgate_base::fs::file::QUIET * 11 / 10);
+        let before = project.ran();
+        let (report, _) = changed(&project);
+        assert_eq!(project.ran(), before, "{home}: installed again: {report}");
+        let (report, exit) = changed(&project);
+        assert_eq!(exit, 3, "{home}: once more: {report}");
+        install("two", "1.0");
+        finds("a new package");
+        remove("one", "1.0");
+        install("one", "2.0");
+        finds("an updated one");
+        remove("two", "1.0");
+        finds("one is gone");
+    }
+}
+
 /// `cache prune` may drop what a checkout noted, but not silently what its passes count.
 #[cfg(target_os = "linux")]
 #[test]
@@ -325,6 +402,27 @@ fn a_run_keeps_its_selection_when_a_look_repairs_a_record() {
     let (report, exit) = changed(&project);
     assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
     assert!(!target(&report, "a")["reused"].is_null(), "{report}");
+}
+
+/// The gate answers every target from its pass, which leaves whole records, and then selects again
+/// to see that nothing moved during its look.
+#[test]
+fn a_gate_keeps_its_selection_when_its_look_repairs_a_record() {
+    let project = sharing("[gate]\nwithout = ['lint', 'typecheck']\n");
+    for record in records_of(&project, OPENED) {
+        fs::write(record, b"").expect("damaged");
+    }
+    let gate = || {
+        let out = project
+            .sample
+            .kept_command()
+            .args(["gate", "--json"])
+            .output();
+        document(&out.expect("the binary runs"))
+    };
+    let before = project.ran();
+    let (report, exit) = gate();
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
 }
 
 /// An edit that lands while the run waits for the machine changes what the run was asked to check.

@@ -2,6 +2,7 @@
 //! boundary. A change set can narrow that union, never expand it.
 
 use super::{Failure, Picked, from_changed, named};
+use crate::selection::unseen::Sight;
 use fastgate_diag::{Diagnostic, codes::run::UNKNOWN_TARGET};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Outcome, Plan, Rung, SelectionKind};
@@ -11,7 +12,7 @@ pub(super) fn explicit(
     loaded: &Loaded,
     opened: &crate::commands::queue::project::Checkout,
     names: &[String],
-    changed: Option<&str>,
+    (changed, sight): (Option<&str>, Sight<'_>),
 ) -> Result<Picked, Failure> {
     let mut selected = Vec::new();
     for name in names {
@@ -44,7 +45,7 @@ pub(super) fn explicit(
         base,
         Rung::Test,
         opened.repo()?,
-        (Some(&scope.targets), crate::selection::unseen::Settle::Save),
+        (Some(&scope.targets), sight),
     )?;
     Ok(from_changed(loaded, made))
 }

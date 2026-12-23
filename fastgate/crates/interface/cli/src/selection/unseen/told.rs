@@ -1,15 +1,14 @@
-//! What a command's first look at the ignored files and at the resources found, for the processes
-//! that it starts.
+//! What a look at the ignored files and at the resources found, for the selections that the same
+//! command makes later.
 //!
 //! A run changes the answers while it goes on: each pass renews the record of its target, which
-//! then shows no change, and proves its resources. A process that starts later and looks for itself
-//! would select fewer targets than the run it belongs to. So each process is told what the one
-//! before it found.
+//! then shows no change, and proves its resources. A later selection that only looked for itself
+//! would hold fewer targets than the run it belongs to. So each one is told what the one before it
+//! found, also in the processes that the command starts.
 
 use fastgate_workspace::select::{Pattern, Reason, Unseen, Why};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The outcome of one look.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,7 +18,7 @@ pub(crate) struct Seen {
     pub(crate) settled: BTreeSet<String>,
     /// The targets and parts that passed with their resources as they are, when somebody asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) proved: Option<BTreeSet<String>>,
+    pub(in crate::selection) proved: Option<BTreeSet<String>>,
 }
 
 /// A target to look up, and why.
@@ -48,65 +47,28 @@ impl Seen {
     }
 
     /// What was found first, and each target that only the `later` look found. A target that shows
-    /// no change any more has passed since, and still belongs to the command.
+    /// no change any more has passed since, and still belongs to the command. One that both looks
+    /// settled is settled.
     pub(super) fn and(mut self, mut later: Self) -> Self {
         later.found.retain(|found| !self.finds(&found.target));
         self.found.append(&mut later.found);
+        self.settled = &self.settled & &later.settled;
         self
     }
 }
 
-/// What the process that started this one found.
-#[derive(Debug, Clone)]
-struct Told {
-    seen: Seen,
-    /// Whether this process looks too, because the command may have waited since the first look.
-    looks: bool,
-}
-
-static TOLD: OnceLock<Told> = OnceLock::new();
-static LAST: Mutex<Option<Seen>> = Mutex::new(None);
-
-/// Keeps what this process was told when it started.
-pub(crate) fn keep(seen: Seen, looks: bool) {
-    let _ = TOLD.set(Told { seen, looks });
-}
-
-/// What a process that this one starts is told, when a look was made.
-pub(crate) fn last() -> Option<Seen> {
-    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    last.clone()
-        .or_else(|| TOLD.get().map(|told| told.seen.clone()))
-}
-
-/// The outcome of `look` together with what this process was told.
-pub(super) fn with(look: impl FnOnce() -> Seen) -> Seen {
-    let seen = match TOLD.get().cloned() {
-        Some(told) if !told.looks => return told.seen,
-        Some(told) => told.seen.and(look()),
-        None => look(),
-    };
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    let proved = last.take().and_then(|last| last.proved);
-    *last = Some(Seen {
-        proved: proved.or_else(|| seen.proved.clone()),
-        ..seen.clone()
-    });
-    seen
-}
-
-/// The targets and parts that `look` finds proven, and that were so when the command began.
-pub(in crate::selection) fn proved(look: impl FnOnce() -> BTreeSet<String>) -> BTreeSet<String> {
-    let told = TOLD.get();
-    let first = told.and_then(|told| Some((told.seen.proved.as_ref()?, told.looks)));
-    let proved = match first {
-        Some((first, false)) => return first.clone(),
-        Some((first, true)) => first & &look(),
-        None => look(),
-    };
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    last.get_or_insert_default().proved = Some(proved.clone());
-    proved
+/// How a selection learns what changed that Git does not list.
+#[derive(Clone, Copy)]
+pub(crate) enum Sight<'a> {
+    /// It looks for a command that only reads, such as `fastgate plan`. It reads no recorded file
+    /// whose revision can speak for it, because it could not keep what it found out.
+    ReadOnly,
+    /// It looks for a command that runs targets. A recorded file that moved but holds the recorded
+    /// content selects nothing, and the record keeps its revision now, so later looks read it no
+    /// more. What an earlier selection of the command found stays.
+    Save(Option<&'a Seen>),
+    /// It takes what the run found and looks at nothing, because the run is under way.
+    Told(&'a Seen),
 }
 
 #[cfg(test)]
@@ -133,8 +95,8 @@ mod tests {
         let passed = seen(&[], &["a", "b", "c"]);
         assert_eq!(first.clone().and(passed), first);
         let edited = seen(&[("a", "two"), ("b", "two")], &["c"]);
-        let both = seen(&[("a", "one"), ("b", "two")], &["b", "c"]);
-        assert_eq!(first.and(edited), both);
+        let both = seen(&[("a", "one"), ("b", "two")], &["c"]);
+        assert_eq!(first.and(edited), both, "`b` is settled no more");
     }
 
     #[test]

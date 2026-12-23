@@ -480,9 +480,10 @@ fn a_run_settles_a_file_that_moved_with_its_content_so_the_next_plan_does_not_pi
     let project = lane("cat data/dist/*.bin > /dev/null\n");
     let path = "data/dist/package.bin";
     project.write(path, "one");
+    // A plan reads a file again that was written right before the pass.
+    std::thread::sleep(fastgate_base::fs::file::QUIET * 11 / 10);
     quiet_run(&project, &["run", "t", "--json"]);
     assert_eq!(project.ran(), 1);
-    std::thread::sleep(Duration::from_millis(20));
     project.write(path, "one");
     assert!(picks(&project));
     assert!(

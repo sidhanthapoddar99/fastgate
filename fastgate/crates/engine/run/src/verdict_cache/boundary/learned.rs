@@ -11,8 +11,8 @@ use crate::verdict_cache::{Pending, Run, snapshot::Snapshot};
 use fastgate_base::fs::inspect::Identity;
 use fastgate_cache::files::ignored::{Counted, Recheck};
 use fastgate_cache::input::{InputKind, InputStamp, WatchedEntry};
-use fastgate_cache::ordinary::Stored;
 use fastgate_cache::ordinary::counted::Record;
+use fastgate_cache::ordinary::ignored::Baseline;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub(in crate::verdict_cache) struct Recorded {
     /// The target's record when the run was decided. `None` when there was none.
-    record: Option<Stored<Record>>,
+    record: Option<Record>,
     /// Each file the record says a test opened, with its revision at the look before the run.
     before: Vec<(String, Option<Identity>)>,
     /// When that look began.
@@ -54,16 +54,12 @@ impl Run<'_> {
         // The clock a change time is told by, so a later change never shows a time before the look.
         let looked = fastgate_base::fs::file::stamped_now();
         let top = &self.place.repo.top;
-        let opened = match &record {
-            Stored::Kept(record) => record.counted().map(|counted| &counted.opened),
-            Stored::Nothing | Stored::Unreadable => None,
-        };
-        let before = opened.into_iter().flatten();
+        let before = record.iter().flat_map(|record| &record.opened);
         pending.learned = Recorded {
             before: before
                 .map(|path| (path.clone(), revision(top, path)))
                 .collect(),
-            record: Some(record),
+            record,
             looked,
             opened: BTreeSet::new(),
         };
@@ -71,13 +67,11 @@ impl Run<'_> {
 
     /// Only a completed snapshot can vouch for the commands a target starts.
     pub(in crate::verdict_cache) fn inspected_replay(&self, target: &str) -> Option<ToolReplay> {
-        let same = match &self.pending.get(target)?.learned.record {
-            None | Some(Stored::Nothing) => true,
-            Some(Stored::Unreadable) => false,
-            Some(Stored::Kept(record)) => record
-                .counted()
-                .is_some_and(|counted| counted.moved(&self.recheck(false)).0.is_none()),
-        };
+        let record = self.pending.get(target)?.learned.record.as_ref();
+        let same = record.is_none_or(|record| {
+            let counted = record.counted.as_ref();
+            counted.is_some_and(|counted| counted.moved(&self.recheck(false)).0.is_none())
+        });
         Some(match same {
             true => ToolReplay::Allow,
             false => ToolReplay::Forget,
@@ -137,13 +131,38 @@ impl Run<'_> {
         None
     }
 
-    /// What a pass of `target` counts that Git does not list: all that its key counts at the look
-    /// `at`, and each file that it checks beside its key, which are its `artifacts`. `None` when
-    /// a file with a stamp of its own changed at or after `since`, or could not be read.
-    pub(in crate::verdict_cache) fn counts(
+    /// The record of `pass`, one of `target` that counts what the look `at` found and that checks
+    /// the `artifacts` beside its key. Its tests opened the files `opened`, and what an earlier
+    /// pass learned stays, as far as this one counts it.
+    pub(in crate::verdict_cache) fn record(
         &self,
         (target, at): (&str, &Snapshot),
-        (artifacts, opened): (&[InputStamp], BTreeSet<String>),
+        (artifacts, mut opened): (&[InputStamp], BTreeSet<String>),
+        since: (i64, i64),
+        pass: Option<Baseline>,
+    ) -> Record {
+        let mut counted = self.counts(at, artifacts, since);
+        if let Some(known) = self.store.counted(&self.loaded.root, target) {
+            opened.extend(known.opened);
+            // A pass of one part says nothing of what the rest of the target counts.
+            if self.scoped.contains_key(target) {
+                let both = counted.zip(known.counted);
+                counted = both.and_then(|(own, whole)| own.beside(whole));
+            }
+        }
+        if let Some(counted) = &counted {
+            opened.retain(|path| counted.holds(path));
+        }
+        Record::new(pass, counted, opened)
+    }
+
+    /// What a pass counts that Git does not list: all that its key counts at the look `at`, and
+    /// each of its `artifacts`. `None` when a file with a stamp of its own changed at or after
+    /// `since`, or could not be read.
+    fn counts(
+        &self,
+        at: &Snapshot,
+        artifacts: &[InputStamp],
         since: (i64, i64),
     ) -> Option<Counted> {
         let look = self.recheck(true);
@@ -156,17 +175,7 @@ impl Run<'_> {
                 return None;
             }
         }
-        counted.opened = opened;
-        counted.trace(&look);
-        if !self.scoped.contains_key(target) {
-            return Some(counted);
-        }
-        // A pass of one part says nothing of what the rest of the target counts.
-        match self.store.counted(&self.loaded.root, target) {
-            Stored::Nothing => Some(counted),
-            Stored::Kept(whole) => Some(counted.beside(whole.counted()?.clone())),
-            Stored::Unreadable => None,
-        }
+        counted.trace(&look, since)
     }
 
     /// The files in the checkout that have a stamp in `stamps`, by path from its top, those of a

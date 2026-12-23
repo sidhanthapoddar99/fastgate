@@ -311,7 +311,7 @@ fn write_ordinary(path: &Path, data: &[u8]) -> io::Result<()> {
 
 /// What a file of the store says. A file that is not there and one that cannot be read are two
 /// answers, so a caller has to say what each of them means to it.
-pub enum Stored<T> {
+enum Stored<T> {
     Nothing,
     Kept(T),
     /// Damaged, too long, or of another shape.

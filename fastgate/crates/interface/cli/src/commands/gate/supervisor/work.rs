@@ -215,7 +215,7 @@ impl Work<'_, '_> {
 
     fn verify_test_selection(&self, binding: &str) -> Result<(), Failure> {
         // Native checkers have finished. Check the original selection before test work starts.
-        if Inputs::binding_now(self.args, self.mode)? != binding {
+        if self.inputs.binding_now(self.args, self.mode)? != binding {
             return Err(fault("the gate plan changed before its test rung"));
         }
         Ok(())
@@ -275,7 +275,7 @@ impl Work<'_, '_> {
     ) -> Row {
         let stands = || {
             let unread = |_| "they could not be read again".to_owned();
-            let current = Inputs::load(self.args, self.mode).map_err(unread)?;
+            let current = self.inputs.again(self.args, self.mode).map_err(unread)?;
             let (checked, _) = current.chosen(lint).map_err(unread)?;
             let reference = self.mode.reference().unwrap_or("all");
             clippy.confirm(reference, &checked, &current.repo)
@@ -324,7 +324,7 @@ impl Work<'_, '_> {
             self.scope(),
             clippy,
             (self.moved.get(), || {
-                let current = Inputs::load(self.args, self.mode)?;
+                let current = self.inputs.again(self.args, self.mode)?;
                 let pick = current.native(kind)?;
                 let (checked, _) = current.chosen(&pick)?;
                 Ok((checked, current.repo, pick))

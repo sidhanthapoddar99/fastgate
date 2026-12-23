@@ -11,10 +11,18 @@ fn recheck(fixture: &Fixture) -> Recheck {
     Recheck::new(&fixture.root, &fixture.exclude, true)
 }
 
+/// The time now as the looks of this test tell it, a tick after what the test wrote.
+fn moment() -> (i64, i64) {
+    sleep(Duration::from_millis(10));
+    let (seconds, rest) = fastgate_base::fs::file::stamped_now();
+    let ahead = AHEAD.get().as_secs();
+    (seconds.saturating_add_unsigned(ahead), rest)
+}
+
 fn record(fixture: &Fixture, wanted: &Wanted) -> Counted {
-    let mut counted = ignored(fixture, wanted).record(|_| false);
-    counted.trace(&recheck(fixture));
-    counted
+    let since = moment();
+    let counted = ignored(fixture, wanted).record(|_| false);
+    counted.trace(&recheck(fixture), since).expect("a record")
 }
 
 /// The first path that is not as recorded, with an empty name for one that is gone.
@@ -95,6 +103,7 @@ fn a_link_that_leads_elsewhere_is_told() {
 #[cfg(unix)]
 #[test]
 fn a_file_written_again_with_its_content_is_the_same() {
+    super::later();
     let fixture = kinds(&FILES);
     let counted = record(&fixture, &all());
     sleep(Duration::from_millis(10));
@@ -113,6 +122,7 @@ fn a_file_written_again_with_its_content_is_the_same() {
 /// Without a mark, a package counts by a part of its manifest. A new revision of that asks the key.
 #[test]
 fn a_manifest_written_again_is_looked_up() {
+    super::later();
     let manifest = "node_modules/vite/package.json";
     let fixture = ignoring("node_modules\n");
     fixture.write(manifest, r#"{"version":"8.0.0"}"#);
@@ -121,6 +131,149 @@ fn a_manifest_written_again_is_looked_up() {
     sleep(Duration::from_millis(10));
     fixture.write(manifest, r#"{"version":"8.0.0"}"#);
     assert_eq!(moved(&fixture, &counted).as_deref(), Some(manifest));
+}
+
+/// A file system can give two saves in a row one time. A file that was written so shortly before
+/// the look is read again, also by a plan, and once more time has passed its revision vouches.
+#[test]
+fn a_file_saved_right_before_the_pass_counts_by_its_content() {
+    let fixture = ignoring("data\n");
+    let path = "data/table";
+    fixture.write(path, "one");
+    let mut counted = record(&fixture, &all());
+    // The digest of its revision stands behind that of its content.
+    let vouches = |counted: &Counted| {
+        let row = serde_json::to_value(counted).expect("text")["files"][path].clone();
+        row.as_str().expect("a row").len() == 128
+    };
+    assert!(!vouches(&counted), "saved a moment ago");
+    let plan = Recheck::new(&fixture.root, &fixture.exclude, false);
+    assert_eq!(counted.moved(&plan).0, None);
+    fixture.write(path, "two");
+    assert_eq!(counted.moved(&plan).0, Some(Some(path)));
+    fixture.write(path, "one");
+    super::later();
+    let (moved, fresh) = counted.moved(&recheck(&fixture));
+    assert_eq!(moved, None);
+    counted = fresh.expect("its revision now");
+    assert!(vouches(&counted));
+    assert_eq!(counted.moved(&recheck(&fixture)), (None, None));
+}
+
+/// A pass of one part and the pass of the whole can stand over two contents of one file. Then no
+/// pass counted all of what a joined record would list.
+#[test]
+fn two_passes_over_two_contents_make_no_record() {
+    let fixture = ignoring("data\n.venv\n");
+    let site = ".venv/lib/python3.13/site-packages";
+    fixture.write(".venv/pyvenv.cfg", "home = /usr/bin\n");
+    fixture.write(&format!("{site}/one-1.0.dist-info/RECORD"), "");
+    fixture.write("data/shared", "one");
+    let whole = record(&fixture, &all());
+    let part = |files: &[&str]| {
+        let mut part = serde_json::to_value(record(&fixture, &all())).expect("text");
+        let rows = part["files"].as_object_mut().expect("rows");
+        rows.retain(|path, _| files.contains(&path.as_str()));
+        serde_json::from_value::<Counted>(part).expect("a list")
+    };
+    fixture.write("data/own", "own");
+    let joined = part(&["data/own"]).beside(whole.clone()).expect("a record");
+    assert!(joined.holds("data/own") && joined.holds("data/shared"));
+    fixture.write("data/shared", "two");
+    assert_eq!(part(&["data/shared"]).beside(whole.clone()), None);
+    fixture.write(&format!("{site}/two-1.0.dist-info/RECORD"), "");
+    assert_eq!(part(&["data/own"]).beside(whole), None, "other packages");
+}
+
+/// The files of one package at one version, with their texts.
+type Package = fn(&str, &str) -> Vec<(String, String)>;
+
+/// What uv, pip and Bun leave of the package `name` at `version`, below their folder.
+const INSTALLS: [(&str, &str, Package); 2] = [
+    (".venv", ".venv/pyvenv.cfg", |name, version| {
+        let site = ".venv/lib/python3.13/site-packages";
+        let list = format!("{site}/{name}-{version}.dist-info/RECORD");
+        let code = format!("{site}/{name}/__init__.py");
+        vec![
+            (list, format!("{name}/__init__.py,,\n")),
+            (code, version.into()),
+        ]
+    }),
+    (
+        "node_modules",
+        "node_modules/.bun/.keep",
+        |name, version| {
+            let manifest = format!(r#"{{"version":"{version}"}}"#);
+            let own = format!("node_modules/{name}/package.json");
+            let kept = format!("node_modules/.bun/{name}@{version}/package.json");
+            vec![(own, manifest.clone()), (kept, manifest)]
+        },
+    ),
+];
+
+/// No file of an installer speaks for these folders. A package that is new, gone or updated shows
+/// by the names in them, and what a tool hides there does not.
+#[test]
+fn a_package_that_is_new_gone_or_updated_is_told() {
+    super::later();
+    for (home, first, package) in INSTALLS {
+        let install = |fixture: &Fixture, name: &str, version: &str| {
+            for (path, text) in package(name, version) {
+                fixture.write(&path, &text);
+            }
+        };
+        let remove = |fixture: &Fixture, name: &str, version: &str| {
+            for (path, _) in package(name, version) {
+                let folder = fixture.root.join(path);
+                fs::remove_dir_all(folder.parent().expect("a folder")).expect("removed");
+            }
+        };
+        let fixture = ignoring(&format!("{home}\n"));
+        fixture.write(first, "home = /usr/bin\n");
+        install(&fixture, "one", "1.0");
+        install(&fixture, "two", "1.0");
+        let counted = record(&fixture, &all());
+        assert_eq!(moved(&fixture, &counted), None, "{home}");
+        fixture.write(&format!("{home}/.cache/one"), "a tool's own");
+        let plan = Recheck::new(&fixture.root, &fixture.exclude, false);
+        let (same, fresh) = counted.moved(&plan);
+        assert_eq!(same, None, "{home}: a cache");
+        assert!(fresh.is_some(), "{home}: the revision of now");
+        let told = |what: &str| {
+            let moved = moved(&fixture, &counted).unwrap_or_default();
+            assert!(
+                moved.starts_with(home) && moved.ends_with('/'),
+                "{home}: {what}: {moved}"
+            );
+        };
+        install(&fixture, "three", "1.0");
+        told("a new one");
+        remove(&fixture, "three", "1.0");
+        assert_eq!(moved(&fixture, &counted), None, "{home}: as it was");
+        remove(&fixture, "two", "1.0");
+        told("one is gone");
+        install(&fixture, "two", "1.0");
+        remove(&fixture, "one", "1.0");
+        install(&fixture, "one", "2.0");
+        assert!(moved(&fixture, &counted).is_some(), "{home}: updated");
+    }
+}
+
+/// `uv venv` leaves an environment with no package in it.
+#[test]
+fn the_first_package_of_an_environment_is_told() {
+    super::later();
+    let (_, config, package) = INSTALLS[0];
+    let site = ".venv/lib/python3.13/site-packages";
+    let fixture = ignoring(".venv\n");
+    fixture.write(config, "home = /usr/bin\n");
+    fs::create_dir_all(fixture.root.join(site)).expect("a folder");
+    let counted = record(&fixture, &all());
+    assert_eq!(moved(&fixture, &counted), None);
+    for (path, text) in package("one", "1.0") {
+        fixture.write(&path, &text);
+    }
+    assert_eq!(moved(&fixture, &counted), Some(format!("{site}/")));
 }
 
 /// The files of a folder that became a link are other files, whatever they hold. A link that the
@@ -141,7 +294,7 @@ fn a_link_above_a_file_counts_only_where_the_pass_read_through_it() {
     let look = recheck(&fixture);
     assert!(through.add(&look, "dist/data/a".into(), later()));
     assert_eq!(moved(&fixture, &through).as_deref(), Some("dist/data/a"));
-    through.trace(&look);
+    let through = through.trace(&look, moment()).expect("a record");
     assert_eq!(moved(&fixture, &through), None);
 }
 

@@ -91,7 +91,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
                 &loaded,
                 &opened,
                 changed,
-                crate::selection::unseen::Settle::ReadOnly,
+                crate::selection::unseen::Sight::ReadOnly,
             )?;
             explain::Selection::from_pick(&pick, name).map(|selection| explain::Target {
                 selection,

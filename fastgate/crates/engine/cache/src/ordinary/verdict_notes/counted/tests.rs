@@ -9,83 +9,100 @@ fn list(name: &str) -> Counted {
     counted
 }
 
+/// The pass that the run `origin` stored.
+fn pass(origin: &str) -> Baseline {
+    let pass = serde_json::json!({"origin": origin, "part": "", "count": 0});
+    serde_json::from_value(pass).expect("a pass")
+}
+
+fn record(origin: &str, counted: Option<Counted>) -> Record {
+    Record::new(Some(pass(origin)), counted, BTreeSet::new())
+}
+
+/// Leaves the note of a run of `target` whose last pass is `origin`'s.
+fn note(store: &Results, root: &Path, target: &str, origin: Option<&str>) {
+    let mut note = serde_json::json!({"note": {"state": "fresh", "why": ""}, "parts": null});
+    if let Some(origin) = origin {
+        note["ignored_pass"] = serde_json::to_value(pass(origin)).expect("a pass");
+    }
+    let path = store.note_path(root, target);
+    super::super::write_ordinary(&path, note.to_string().as_bytes()).expect("a note");
+}
+
+fn keep(store: &Results, root: &Path, target: &str, record: &Record) {
+    let kept = store.keep_counted((root, target), record, || Some(()));
+    kept.expect("kept").expect("the pass is stored");
+}
+
 /// The list kept for `target`, or a word for what stands in its place.
 fn kept(store: &Results, root: &Path, target: &str) -> Result<Counted, &'static str> {
-    match store.counted(root, target) {
-        Stored::Nothing => Err("nothing"),
-        Stored::Kept(record) => record.counted().cloned().ok_or("unknown"),
-        Stored::Unreadable => Err("unreadable"),
-    }
+    let record = store.counted(root, target).ok_or("nothing")?;
+    record.counted.ok_or("unknown")
+}
+
+fn speaks_for(store: &Results, root: &Path, target: &str, origin: &str) -> bool {
+    let record = store.counted(root, target);
+    record.is_some_and(|record| record.speaks_for(Some(&pass(origin))))
 }
 
 #[test]
 fn each_target_keeps_its_own_record() {
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
-    let keep = |target: &str, pass: &str, counted| {
-        let ran = store.keep_counted((root, target), (pass, Some(counted)), || true);
-        assert!(ran.expect("kept"), "the pass is stored");
-    };
     assert_eq!(kept(store, root, "t"), Err("nothing"));
-    keep("t", "one", Counted::default());
-    assert_eq!(kept(store, root, "t"), Ok(Counted::default()));
-    keep("u", "two", list("b"));
-    keep("t", "three", list("c"));
-    assert_eq!(kept(store, root, "t"), Ok(list("c")));
-    assert_eq!(kept(store, root, "u"), Ok(list("b")));
-    assert!(store.counts_for(root, "t", "three") && !store.counts_for(root, "t", "one"));
-    assert!(!store.counts_for(root, "t", "thre"), "the whole name");
-}
-
-/// A version that keeps no record leaves a note of its pass, or its own file for all targets.
-#[test]
-fn a_pass_of_an_older_version_has_no_record() {
-    let Fixture { root, store, .. } = &Fixture::new();
-    let root = root.path();
-    let note = store.note_path(root, "t");
-    let write = |path: &Path, text: &str| super::super::write_ordinary(path, text.as_bytes());
-    let of = |pass: &str| format!(r#"{{"note":{{"state":"fresh","why":""}},"parts":null{pass}}}"#);
-    write(&note, &of("")).unwrap();
+    keep(store, root, "t", &record("one", Some(Counted::default())));
     assert_eq!(
         kept(store, root, "t"),
-        Err("nothing"),
-        "it never passed here"
+        Ok(Counted::default()),
+        "before the first note"
     );
-    let pass = r#","ignored_pass":{"origin":"one","part":"","count":0}"#;
-    write(&note, &of(pass)).unwrap();
-    assert_eq!(kept(store, root, "t"), Err("unreadable"));
-    assert_eq!(kept(store, root, "u"), Err("nothing"));
-    let keep = || store.keep_counted((root, "t"), ("two", Some(list("a"))), || ());
-    keep().expect("kept");
-    assert_eq!(kept(store, root, "t"), Ok(list("a")));
-    std::thread::sleep(std::time::Duration::from_millis(10));
-    write(&store.memo_path(root, OLDER), "{}").unwrap();
-    assert_eq!(kept(store, root, "t"), Err("unreadable"));
-    std::thread::sleep(std::time::Duration::from_millis(10));
-    keep().expect("kept");
-    assert_eq!(kept(store, root, "t"), Ok(list("a")), "looked up once");
+    keep(store, root, "u", &record("two", Some(list("b"))));
+    keep(store, root, "t", &record("three", Some(list("c"))));
+    assert_eq!(kept(store, root, "t"), Ok(list("c")));
+    assert_eq!(kept(store, root, "u"), Ok(list("b")));
+    assert!(speaks_for(store, root, "t", "three") && !speaks_for(store, root, "t", "one"));
 }
 
-/// A run can end between the two writes, so the record speaks for the pass before it is stored.
+/// A version that keeps no record leaves a note of its pass.
 #[test]
-fn the_record_is_there_before_its_pass() {
+fn a_record_speaks_only_for_the_pass_that_the_note_names() {
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
-    let seen = |pass, counted| {
-        let publish = || kept(store, root, "t");
-        let seen = store.keep_counted((root, "t"), (pass, counted), publish);
-        seen.expect("kept")
-    };
-    assert_eq!(seen("one", Some(list("a"))), Ok(list("a")));
-    assert_eq!(seen("two", None), Err("unknown"));
-    assert!(
-        !store.counts_for(root, "t", "two"),
-        "the pass still gives it a list"
-    );
-    assert_eq!(
-        seen("three", Some(Counted::default())),
-        Ok(Counted::default())
-    );
+    note(store, root, "t", None);
+    let never = kept(store, root, "t");
+    assert_eq!(never, Err("nothing"), "it never passed here");
+    note(store, root, "t", Some("one"));
+    assert_eq!(kept(store, root, "t"), Err("unknown"));
+    assert_eq!(kept(store, root, "u"), Err("nothing"));
+    let mut two = record("two", Some(list("a")));
+    two.opened.insert("a".into());
+    keep(store, root, "t", &two);
+    assert_eq!(kept(store, root, "t"), Ok(list("a")), "named at once");
+    note(store, root, "t", Some("three"));
+    assert_eq!(kept(store, root, "t"), Err("unknown"));
+    let opened = store.counted(root, "t").expect("a record").opened;
+    assert_eq!(opened, two.opened, "a hint for the next fresh run");
+    assert!(!speaks_for(store, root, "t", "two") && !speaks_for(store, root, "t", "three"));
+}
+
+/// A run can end between the writes, and its pass can fail to be stored. The record is there
+/// first, and it speaks for no pass until then.
+#[test]
+fn a_record_whose_pass_was_not_stored_speaks_for_none() {
+    let Fixture { root, store, .. } = &Fixture::new();
+    let root = root.path();
+    keep(store, root, "t", &record("one", Some(list("a"))));
+    note(store, root, "t", Some("one"));
+    let two = record("two", Some(list("b")));
+    let seen = store.keep_counted((root, "t"), &two, || {
+        assert!(matches!(read::<Record>(&store.counted_path(root, "t")),
+            Stored::Kept(now) if now.pass == two.pass));
+        None::<()>
+    });
+    assert_eq!(seen.expect("the record is kept"), None);
+    assert_eq!(kept(store, root, "t"), Err("unknown"));
+    keep(store, root, "t", &two);
+    assert_eq!(kept(store, root, "t"), Ok(list("b")));
 }
 
 #[test]
@@ -93,39 +110,34 @@ fn a_damaged_record_is_not_a_missing_one() {
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
     let path = store.counted_path(root, "t");
-    let shape = sealed::seal(br#"{"pass":"one","counted":{"files":{},"later":1}}"#);
+    let whole = |rest: &str| format!(r#"{{"pass":null,"opened":[],"stale":false{rest}}}"#);
+    let shape =
+        crate::ordinary::sealed::seal(whole(r#","counted":{"files":{},"later":1}"#).as_bytes());
     for bytes in [&b""[..], b"torn", &shape] {
-        let kept_one = store.keep_counted((root, "t"), ("one", Some(list("a"))), || ());
-        kept_one.expect("kept");
+        keep(store, root, "t", &record("one", Some(list("a"))));
         fs::write(&path, bytes).unwrap();
-        assert_eq!(kept(store, root, "t"), Err("unreadable"));
-        store.refresh_counted((root, "t"), None, None);
         assert_eq!(kept(store, root, "t"), Err("unknown"));
-        assert!(!store.counts_for(root, "t", "one"));
+        assert!(!speaks_for(store, root, "t", "one"));
     }
 }
 
 /// A selection that read a record before a run stored another one leaves that one alone.
 #[test]
-fn new_revisions_replace_only_the_record_they_were_read_from() {
+fn what_a_look_found_goes_to_the_record_it_read() {
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
-    let keep = |pass: &str, counted| {
-        let place = (root, "t");
-        store
-            .keep_counted(place, (pass, Some(counted)), || ())
-            .expect("kept");
-    };
-    keep("one", list("a"));
-    let Stored::Kept(was) = store.counted(root, "t") else {
-        panic!("kept");
-    };
-    store.refresh_counted((root, "t"), Some(&was), Some(list("a now")));
+    keep(store, root, "t", &record("one", Some(list("a"))));
+    let was = store.counted(root, "t").expect("a record");
+    store.refresh_counted((root, "t"), &was, (false, Some(list("a now"))));
     assert_eq!(kept(store, root, "t"), Ok(list("a now")));
-    assert!(store.counts_for(root, "t", "one"), "still that pass");
-    keep("two", list("b"));
-    store.refresh_counted((root, "t"), Some(&was), Some(list("a later")));
+    assert!(speaks_for(store, root, "t", "one"), "still that pass");
+    store.refresh_counted((root, "t"), &was, (true, None));
+    assert_eq!(kept(store, root, "t"), Ok(list("a now")));
+    assert!(!speaks_for(store, root, "t", "one"), "made new by a pass");
+    keep(store, root, "t", &record("two", Some(list("b"))));
+    store.refresh_counted((root, "t"), &was, (true, Some(list("a later"))));
     assert_eq!(kept(store, root, "t"), Ok(list("b")));
+    assert!(speaks_for(store, root, "t", "two"));
 }
 
 /// A list that is too long to read again is never written, and the record says so. The records of
@@ -134,32 +146,36 @@ fn new_revisions_replace_only_the_record_they_were_read_from() {
 fn a_list_past_the_size_limit_is_unknown() {
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
-    let beside = store.keep_counted((root, "u"), ("two", Some(list("b"))), || ());
-    beside.expect("kept");
+    keep(store, root, "u", &record("two", Some(list("b"))));
     let long = list(&"x".repeat(MAX_ENTRY));
-    let stored = store.keep_counted((root, "t"), ("one", Some(long)), || true);
-    assert!(stored.expect("the pass is stored"));
+    keep(store, root, "t", &record("one", Some(long)));
     assert_eq!(kept(store, root, "t"), Err("unknown"));
-    assert!(
-        store.counts_for(root, "t", "one"),
-        "no look makes it shorter"
-    );
+    let same = speaks_for(store, root, "t", "one");
+    assert!(same, "no look makes it shorter");
+    keep(store, root, "t", &record("two", None));
+    assert!(!speaks_for(store, root, "t", "two"), "a pass can make it");
     assert_eq!(kept(store, root, "u"), Ok(list("b")));
 }
 
-/// On a disk that takes no new file, the pass is not stored, and the older record says nothing.
+/// On a disk that takes no new file, the pass is not stored, and the older one keeps its record. A
+/// pass that is reused there has none.
 #[cfg(unix)]
 #[test]
 fn a_record_that_cannot_be_written_stores_no_pass() {
     use std::os::unix::fs::PermissionsExt;
     let Fixture { root, store, .. } = &Fixture::new();
     let root = root.path();
-    let keep = |pass: &str| store.keep_counted((root, "t"), (pass, Some(list(pass))), || ());
-    keep("one").expect("kept");
+    keep(store, root, "t", &record("one", Some(list("one"))));
+    note(store, root, "t", Some("one"));
     let mode = |mode| fs::set_permissions(&store.folder, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o500);
-    let refused = keep("two");
+    let two = record("two", Some(list("two")));
+    let refused = store.keep_counted((root, "t"), &two, || -> Option<()> {
+        panic!("no pass is stored")
+    });
     mode(0o700);
-    refused.expect_err("no pass is stored");
-    assert_eq!(kept(store, root, "t"), Err("unreadable"));
+    refused.expect_err("no record");
+    assert_eq!(kept(store, root, "t"), Ok(list("one")));
+    note(store, root, "t", Some("two"));
+    assert_eq!(kept(store, root, "t"), Err("unknown"));
 }

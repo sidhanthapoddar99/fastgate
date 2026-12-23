@@ -314,7 +314,7 @@ impl Coordinator<'_, '_> {
         before: Option<&Selected>,
         binding: &str,
     ) -> Result<bool, Failure> {
-        let now = Inputs::load(self.args, self.mode)?;
+        let now = self.inputs.again(self.args, self.mode)?;
         let again = now.tests(self.mode);
         let digest = now.binding(again.as_ref().ok())?;
         if limits::bind(&digest, self.mode, self.admission.cap) != binding {

@@ -13,6 +13,7 @@ use super::{Kind, header, history, pick::Pick};
 use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
+use crate::selection::unseen::Seen;
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
@@ -159,7 +160,14 @@ pub(super) fn run(
                 wait,
             };
             let began = SystemTime::now();
-            let settled = start(ctx, reference, pick, &queue, resources, (binding, drawn));
+            let settled = start(
+                ctx,
+                reference,
+                pick,
+                &queue,
+                resources,
+                (binding, drawn, &observed.seen),
+            );
             let exit = settled.as_ref().map(|done| done.report.exit_code(ctx.json));
             if !matches!(exit, Ok(0)) {
                 let left = scope.open_ends().left(matches!(exit, Ok(130)));
@@ -251,7 +259,7 @@ fn start(
     pick: &Pick,
     queue: &Queue,
     resources: Resources,
-    (binding, drawn): (&str, BTreeSet<String>),
+    (binding, drawn, seen): (&str, BTreeSet<String>, &Option<Seen>),
 ) -> Result<Settled, Failure> {
     let Resources {
         mut request,
@@ -280,6 +288,7 @@ fn start(
     let plan = crate::frame::WorkerPlan::Native {
         binding: binding.to_owned(),
         drawn,
+        seen: seen.clone(),
     };
     let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
