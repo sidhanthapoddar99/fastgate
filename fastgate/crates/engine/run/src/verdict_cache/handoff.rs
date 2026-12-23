@@ -13,7 +13,7 @@ pub use sealed::{Handed, SealedFile};
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Snapshot, SnapshotHandoff};
-use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
+use super::tools::{ManagerCheck, env_digest, is_checked_again, manager_answer_digest};
 use super::{CheckoutIdentity, Choice, Pending, Run, around, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
 use fastgate_base::fs::file::FileId;
@@ -351,9 +351,8 @@ impl Run<'_> {
             && bundle.exclude == self.place.exclude
     }
 
-    /// Re-runs every recorded version-manager `which` probe for each matched target's effective
-    /// environment and working directory, rejecting the handoff unless every manager still selects
-    /// the coordinator's exact answer.
+    /// Asks every recorded [`ManagerCheck`] again for each matched target's environment, folder and
+    /// `wrap`, rejecting the handoff unless each still gives the coordinator's exact answer.
     fn verify_manager_checks(
         &self,
         matched: &[MatchedHandoff<'_>],
@@ -372,17 +371,25 @@ impl Run<'_> {
             // parent folder belongs to a target with steps, whose worker looks for itself.
             let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
-            for check in checks
-                .iter()
-                .filter(|c| c.env_digest == env_dig && c.cwd == target_cwd)
-            {
+            // A question to the runner's own tool is asked as the runner starts it.
+            let start = self.languages.tool_start(run);
+            let (start_effective, start_launched) = start.around((effective, launched));
+            let start_dig = env_digest(keys, &start_effective);
+            for check in checks.iter().filter(|c| c.cwd == target_cwd) {
                 let query = check.query();
-                if !is_manager_which(&query)
-                    || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()
-                {
+                let wrapped = !query.wrap.is_empty();
+                let (dig, asked) = match wrapped {
+                    true => (&start_dig, (&start_effective[..], &start_launched)),
+                    false => (&env_dig, (&effective[..], launched)),
+                };
+                if check.env_digest != *dig || (wrapped && query.wrap != run.wrap) {
+                    continue;
+                }
+                let found = || fastgate_base::path::resolve_guarded(Path::new(&query.program));
+                if !is_checked_again(&query) || (!wrapped && found().is_none()) {
                     return false;
                 }
-                let current = self.answers.ask(&query, effective, launched);
+                let current = self.answers.ask(&query, asked.0, asked.1);
                 if manager_answer_digest(keys, &current).as_deref()
                     != Some(check.answer_digest.as_str())
                 {

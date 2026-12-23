@@ -480,7 +480,7 @@ fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
         let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];
         git(project.root(), &empty);
         project.fresh_once("a commit without a change is another version");
-        project.write("tool", "#!/bin/sh\ndocker ps\n\"$@\"\n");
+        project.write("tool", "#!/bin/sh\ndocker ps >&2\n\"$@\"\n");
         let why = {
             let out = project
                 .sample

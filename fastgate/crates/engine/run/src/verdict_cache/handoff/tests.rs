@@ -520,6 +520,7 @@ mod manager_handoff {
     use super::*;
     use std::{path::PathBuf, process::Command};
 
+    use crate::language::{ToolQuery, ToolStart};
     use crate::verdict_cache::{decide::Decided, test_path};
 
     impl Fixture {
@@ -777,5 +778,80 @@ mod manager_handoff {
             vec!["pkg-a".to_owned()],
             "worker for ta must verify only pkg-a's manager check, not pkg-b's"
         );
+    }
+
+    /// Asks `tool`, which its runner starts with a variable of its own.
+    struct Asks;
+
+    impl Language for Asks {
+        fn runs(&self, _: &TargetConfig) -> bool {
+            true
+        }
+
+        fn runner<'a>(
+            &'a self,
+            _: &'a TargetConfig,
+            _: Schedule<'a>,
+        ) -> Option<Box<dyn Runner + 'a>> {
+            None
+        }
+
+        fn tool_start(&self, _: &TargetConfig) -> ToolStart {
+            ToolStart {
+                env: &[("CI", "true")],
+                ..ToolStart::default()
+            }
+        }
+
+        fn pass_inputs(
+            &self,
+            root: &Path,
+            _: &TargetConfig,
+            _: &BTreeMap<String, String>,
+            ask: &Ask<'_>,
+        ) -> Option<Result<PassInputs, String>> {
+            let said = ask(&ToolQuery::new("tool", ["--version"], root));
+            Some(said.map(|said| PassInputs {
+                facts: vec![Fact::plain("tool", said)],
+                ..PassInputs::default()
+            }))
+        }
+    }
+
+    /// A worker takes the look only while the tool under its target's `wrap`, started as the runner
+    /// starts it, still says what it said to the coordinator.
+    #[test]
+    fn a_worker_asks_the_tool_under_the_wrap_before_it_takes_the_look() {
+        let mut fixture = Fixture::new(
+            &[("a.txt", "a\n")],
+            "[boundary.b]\npaths = ['a.txt']\n\
+             [target.t]\nboundary = 'b'\nrunner = 'vitest'\nwrap = ['inside']\n",
+        );
+        fixture.program("bin/tool", "#!/bin/sh\necho \"tool $CI $INSIDE\"\n");
+        fixture.program("bin/inside", "#!/bin/sh\nINSIDE=1 exec \"$@\"\n");
+        fixture.search(&["bin"]);
+        let langs = Languages::new().with(&Asks);
+        let asked = fixture.asked(&["t"]);
+        let d1 = fixture.claim("coord");
+        let mut coord = fixture.run(&d1, &langs);
+        coord.record_shared_metadata();
+        let _ = coord.decide_all(&asked);
+        let handoff = coord.before_handoff().expect("the look, with its check");
+        let bytes = handoff.to_bytes().expect("encode");
+        let checks = &handoff.bundle.manager_checks;
+        assert_eq!(checks.len(), 1);
+        let keys = coord.answers.keys();
+        let said = manager_answer_digest(keys, &Ok("tool true 1\n".into()));
+        assert_eq!(Some(&checks[0].answer_digest), said.as_ref());
+
+        let takes = |name: &str| {
+            let folder = fixture.claim(name);
+            let mut worker = fixture.run(&folder, &langs);
+            worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+            worker.try_apply_handoff(&asked, &mut Decided::default())
+        };
+        assert!(takes("same"));
+        fixture.program("bin/inside", "#!/bin/sh\nINSIDE=2 exec \"$@\"\n");
+        assert!(!takes("another"));
     }
 }

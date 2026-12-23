@@ -41,14 +41,19 @@ const UNSTAMPABLE_DELEGATORS: [&str; 8] = [
 #[serde(deny_unknown_fields)]
 pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
+    /// The digests of the questions whose tool the coordinator already started once, so that no
+    /// worker starts it again for its key.
+    pub(super) started: Vec<String>,
 }
 
-/// Keyed verification record for a version-manager `which` probe captured by a coordinator.
+/// Keyed verification record for a version-manager `which` probe, or a question under a target's
+/// `wrap`, captured by a coordinator.
 /// Workers importing a before-snapshot re-run each matching query fresh and reject the handoff
 /// unless the manager still selects the same answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::verdict_cache) struct ManagerCheck {
+    pub(in crate::verdict_cache) wrap: Vec<String>,
     pub(in crate::verdict_cache) program: String,
     pub(in crate::verdict_cache) args: Vec<String>,
     pub(in crate::verdict_cache) cwd: PathBuf,
@@ -62,6 +67,7 @@ impl ManagerCheck {
             program: self.program.clone(),
             args: self.args.clone(),
             cwd: self.cwd.clone(),
+            wrap: self.wrap.clone(),
         }
     }
 }
@@ -104,7 +110,7 @@ impl SharedMetadata {
 
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.started.is_empty()
     }
 
     /// Returns a matching shared answer if the keyed query/environment digest, resolved executable
@@ -183,15 +189,22 @@ impl SharedMetadata {
     }
 }
 
+/// Whether each worker asks `query` again before it takes the coordinator's look: a version manager
+/// chooses its answer, or the `wrap` of a target, and neither can be stamped.
+pub(in crate::verdict_cache) fn is_checked_again(query: &ToolQuery) -> bool {
+    !query.wrap.is_empty() || is_manager_which(query)
+}
+
 /// Whether `query` is a `<manager> which <tool>` probe for a known version manager.
-pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
+pub(super) fn is_manager_which(query: &ToolQuery) -> bool {
     let Some(stem) = Path::new(&query.program)
         .file_stem()
         .and_then(OsStr::to_str)
     else {
         return false;
     };
-    Path::new(&query.program).is_absolute()
+    query.wrap.is_empty()
+        && Path::new(&query.program).is_absolute()
         && query.args.len() == 2
         && query.args[0] == "which"
         && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
@@ -233,7 +246,7 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
     Some(fastgate_base::hex::encode(keys.for_result(&raw)))
 }
 
-/// Whether failing to stamp `query` (other than a `<manager> which` probe handled via a keyed
+/// Whether failing to stamp `query` (other than one that [`is_checked_again`], handled via a keyed
 /// [`ManagerCheck`] on `BeforeHandoff`) means a coordinator's before-snapshot cannot safely be
 /// handed to workers: a script or mise-delegated `rustc`, a container daemon, or Go. Go's answers
 /// rest on files outside the checkout that nothing stamps, such as a `go.work` in a folder above
@@ -396,6 +409,10 @@ fn verify_entry(
 }
 
 fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
+    // A `wrap` decides what starts, and nothing here can stamp that.
+    if !query.wrap.is_empty() {
+        return None;
+    }
     let stem = Path::new(&query.program)
         .file_stem()
         .and_then(OsStr::to_str)?;
@@ -418,6 +435,10 @@ pub(super) fn key_digest(
     effective: &[(OsString, OsString)],
 ) -> String {
     let mut hasher = Sha256::new();
+    hash_len(&mut hasher, query.wrap.len());
+    for word in &query.wrap {
+        hash_bytes(&mut hasher, word.as_bytes());
+    }
     hash_bytes(&mut hasher, query.program.as_bytes());
     hash_bytes(&mut hasher, query.cwd.as_os_str().as_encoded_bytes());
     hash_len(&mut hasher, query.args.len());

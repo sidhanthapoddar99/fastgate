@@ -29,13 +29,13 @@ fn reading(read: &str, share: &str, leaf: &str, cargo: Option<&str>) -> Checkout
     })
 }
 
-fn stored(doc: &Value, name: &str) -> bool {
+pub(super) fn stored(doc: &Value, name: &str) -> bool {
     let why = target(doc, name)["cache"]["why"].as_str();
     why.is_some_and(|why| why.contains("a verified pass was stored"))
 }
 
 /// The first run of `names` stores every pass, and the next one builds nothing.
-fn assert_first_run_counts(checkout: &Checkout, names: &[&str]) {
+pub(super) fn assert_first_run_counts(checkout: &Checkout, names: &[&str]) {
     let (first, exit) = checkout.run(names);
     assert_eq!(exit, 0, "{first}");
     assert_no_stale_warning(&first);

@@ -249,6 +249,7 @@ impl Language for StubRust {
                 program: "git".into(),
                 args: vec!["--version".into()],
                 cwd: root.to_path_buf(),
+                wrap: Vec::new(),
             })
         } else {
             Ok("rustc 1.100.1".into())

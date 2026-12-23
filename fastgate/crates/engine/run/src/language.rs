@@ -8,6 +8,7 @@ use crate::machine::Share;
 use crate::placement::Placement;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// A folder of the project in fastgate's home, made when first asked for.
@@ -52,6 +53,8 @@ pub struct ToolQuery {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
+    /// The words before `program`: the `wrap` of the target that the question is about.
+    pub wrap: Vec<String>,
 }
 
 impl ToolQuery {
@@ -65,7 +68,67 @@ impl ToolQuery {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
             cwd: cwd.into(),
+            wrap: Vec::new(),
         }
+    }
+
+    /// This question under the `wrap` of a target.
+    pub(crate) fn under(mut self, wrap: &[String]) -> Self {
+        self.wrap = wrap.to_vec();
+        self
+    }
+
+    /// The whole command.
+    pub(crate) fn words(&self) -> Vec<String> {
+        wrapped(&self.wrap, std::iter::once(&self.program).chain(&self.args))
+    }
+}
+
+/// The words of a target's process: its `wrap`, then `argv`. Every start of a target and every
+/// question about its tools is made of these, because a `wrap` such as `mise exec --` decides which
+/// program runs.
+pub(crate) fn wrapped<'w>(
+    wrap: &'w [String],
+    argv: impl IntoIterator<Item = &'w String>,
+) -> Vec<String> {
+    wrap.iter().chain(argv).cloned().collect()
+}
+
+/// How a runner starts its language's tool, beside the target's own `wrap` and environment. A
+/// question about the tool is asked the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolStart {
+    /// The variables it sets that can decide what starts, such as `CI`, with which mise takes a
+    /// config file that nobody trusted yet.
+    pub env: &'static [(&'static str, &'static str)],
+    /// Whether this start lets a version manager install a tool that is missing.
+    pub installs: bool,
+}
+
+impl Default for ToolStart {
+    fn default() -> Self {
+        Self {
+            env: &[],
+            installs: true,
+        }
+    }
+}
+
+impl ToolStart {
+    /// The environment `launched` of a target, and the part `effective` of it that names a
+    /// question, with the variables of this start.
+    pub(crate) fn around(
+        &self,
+        (effective, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> (Vec<(OsString, OsString)>, BTreeMap<String, String>) {
+        let own = |name: &OsString| self.env.iter().any(|(own, _)| name == own);
+        let mut effective = effective.to_vec();
+        effective.retain(|(name, _)| !own(name));
+        let set = self.env.iter();
+        effective.extend(set.clone().map(|(name, value)| (name.into(), value.into())));
+        let mut launched = launched.clone();
+        launched.extend(set.map(|&(name, value)| (name.to_owned(), value.to_owned())));
+        (effective, launched)
     }
 }
 
@@ -250,6 +313,11 @@ pub trait Language: Sync {
         &[]
     }
 
+    /// How the runner of the target starts the tool that `pass_inputs` asks.
+    fn tool_start(&self, _run: &Run) -> ToolStart {
+        ToolStart::default()
+    }
+
     /// What a pass of the target depends on beyond its declared inputs, so the pass is reused
     /// only while all of it holds: `None` when the language offers no such proof, an error when
     /// it cannot be sure. `env` is the environment the target runs with, and `ask` runs one of
@@ -398,6 +466,12 @@ impl<'a> Languages<'a> {
             .flat_map(|language| language.inherited_env().iter().copied())
     }
 
+    /// How the target's runner starts its language's tool.
+    pub(crate) fn tool_start(&self, run: &Run) -> ToolStart {
+        self.of(run)
+            .map_or_else(ToolStart::default, |language| language.tool_start(run))
+    }
+
     /// What the target's language adds to its declared inputs for this snapshot.
     pub(crate) fn snapshot_inputs(
         &self,
@@ -417,8 +491,13 @@ impl<'a> Languages<'a> {
 
     /// The questions that settle the answer to `query` for the target, from its own language.
     pub fn settled_by(&self, run: &Run, query: &ToolQuery) -> Vec<Settles> {
-        self.of(run)
-            .map_or_else(Vec::new, |language| language.settled_by(query))
+        let mut all = self
+            .of(run)
+            .map_or_else(Vec::new, |language| language.settled_by(query));
+        for by in &mut all {
+            by.query.wrap.clone_from(&query.wrap);
+        }
+        all
     }
 
     /// Checkout paths that an earlier `answer` to `query` rests on, from its own language.

@@ -37,6 +37,7 @@ impl StubGo {
             program: "sh".into(),
             args: vec!["-c".into(), script],
             cwd: cwd.to_owned(),
+            wrap: Vec::new(),
         }
     }
 

@@ -5,7 +5,7 @@ use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::database::Databases;
-use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs};
+use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs, ToolStart};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
@@ -94,6 +94,14 @@ impl Language for Rust<'_> {
     fn unexported_env(&self) -> &'static [&'static str] {
         // Package binary names may contain hyphens, and Cargo names a binary's path after it.
         &["CARGO_BIN_EXE_"]
+    }
+
+    /// No Cargo of a run installs a toolchain, as `runner::cargo::asking_only` says.
+    fn tool_start(&self, _run: &Run) -> ToolStart {
+        ToolStart {
+            installs: false,
+            ..ToolStart::default()
+        }
     }
 
     fn pass_inputs(

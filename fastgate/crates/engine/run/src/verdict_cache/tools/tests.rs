@@ -11,6 +11,7 @@ fn many_threads_asking_the_same_question_run_the_tool_once() {
         program: "git".into(),
         args: vec!["--version".into()],
         cwd: dir.path().to_owned(),
+        wrap: Vec::new(),
     };
     let path = crate::verdict_cache::test_path::host();
     let mut env = BTreeMap::new();

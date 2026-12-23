@@ -35,6 +35,9 @@ Fixed
 - **A Ruff unit reads the debug notes of every Ruff release.** With Ruff 0.17.7, a project with `requires-python` and no `[tool.ruff]` ended with exit 3 and `FG9004`, because one note had new words. fastgate now reads only the files that Ruff names and their count, which must match.
 - **A warning of uv no longer stops a lint or typecheck unit** with `launcher = ["uv", "run"]`. uv writes one for a project without `requires-python`, for example, and the unit ended with exit 3 and `FG9003`.
 - **The live view no longer crashes on the page Global** when the settings could not be read, or came later than the choices of `fastgate setup`.
+- **The first run on a new machine stores its passes.** fastgate asked `cargo`, `bun` and other tools for their version in another way than it then started them: without the target's `wrap`, and for Bun without `CI=true`. In a checkout that mise did not trust yet, the question failed and the tests still ran, so no pass was stored, for Bun not even later. A tool that mise had yet to install gave no answer either. Now fastgate asks the tool as the runner starts it, and a run installs a missing tool before it asks.
+- **A target with a `wrap` runs again when the `wrap` chooses another version of its tool.** Before, an old pass could be reused, because its key named the tool that `PATH` shows without the `wrap`.
+- **When a tool does not say its version, the run says so once** (`FG4026`), with the tool's name and what it printed. Before, only the target's note said why no pass was stored.
 - **An export keeps which failures share a cause,** and the names of its columns.
 - `fastgate config explain` and an unknown-key error now name the key that took an older key's place, and `fastgate setup` reads and replaces every older key.
 - A target that did not run shows `!` in the summary of a run, as in the live view.

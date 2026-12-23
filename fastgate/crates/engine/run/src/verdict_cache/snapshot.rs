@@ -727,21 +727,24 @@ impl Reader<'_> {
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
             return Ok(None);
         }
+        // The key asks the very tool that the runner starts: under the same `wrap`, with the same
+        // variables.
+        let start = self.languages.tool_start(run);
+        let (environment, launched) = start.around((environment, launched));
+        let launch = (&environment[..], &launched);
         let ask = |query: &ToolQuery| {
-            let query = &*moved(query, from);
+            let query = &moved(query, from).into_owned().under(&run.wrap);
             let settled_by = self.languages.settled_by(run, query);
             let place = (listing, &settled_by[..]);
-            self.answers.ask_settled_at(
-                query,
-                (environment, launched),
-                place,
-                |answer, settlers| {
+            let answer = self
+                .answers
+                .ask_settled_at(query, launch, place, |answer, settlers| {
                     let sub_ask = |sub: &ToolQuery| {
-                        let sub = &*moved(sub, from);
+                        let sub = &moved(sub, from).into_owned().under(&run.wrap);
                         let sub_by = self.languages.settled_by(run, sub);
                         self.answers.ask_settled_at(
                             sub,
-                            (environment, launched),
+                            launch,
                             (listing, &sub_by[..]),
                             |sub_ans, sub_set| {
                                 self.languages
@@ -753,11 +756,12 @@ impl Reader<'_> {
                     };
                     self.languages
                         .settled_answer(run, query, answer, settlers, &sub_ask)
-                },
-            )
+                });
+            self.answers.note_unanswered(query, launch, &start, &answer);
+            answer
         };
         self.languages
-            .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
+            .snapshot_inputs(&self.loaded.root, run, &launched, &ask, self.audit)
             .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable::new)

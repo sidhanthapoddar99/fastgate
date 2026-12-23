@@ -55,6 +55,7 @@ impl Fixture {
             program: "sh".into(),
             args: vec!["-c".into(), format!("cat {name}")],
             cwd: self.dir.path().to_owned(),
+            wrap: Vec::new(),
         }
     }
 
@@ -65,6 +66,7 @@ impl Fixture {
             program: "sh".into(),
             args: vec!["-c".into(), "echo listed".into()],
             cwd: self.root(),
+            wrap: Vec::new(),
         };
         let counted: fn(&str) -> String = |told| {
             let lines = told.lines().filter(|line| !line.starts_with("TEMP="));
