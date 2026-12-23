@@ -4,7 +4,7 @@
 use crate::lock;
 use crate::runfile::RunFile;
 use crate::server::{Server, sql_error};
-use crate::wire::{Conn, PgError};
+use crate::wire::{Conn, PgError, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_schedule::{Ask, connection_pool};
 use serde::{Deserialize, Serialize};
@@ -28,14 +28,54 @@ impl Capacity {
     }
 }
 
-const AVAILABLE: &str = "current_setting('max_connections')::int
-    - current_setting('superuser_reserved_connections')::int
-    - COALESCE(current_setting('reserved_connections', true)::int, 0)";
+/// The holds that a run of its own counts beside its rooms: its starter's and its command's. A
+/// session inside a run has one, and takes it before it registers.
+const OWN_HOLDS: u32 = 2;
 
-/// The room a registration keeps for another target's first case: half the server, so a session
-/// that opens beside many others still leaves room for a large case of theirs.
-fn others_case(available: u32) -> u32 {
-    (available.saturating_sub(1) / 2).saturating_sub(1)
+/// What one shard has for the runs and what they have taken, in connections.
+#[derive(Debug, Clone, Copy)]
+struct Shares {
+    /// Every connection that a process may get while the broker has all of its own open, so the
+    /// server refuses no case: PostgreSQL turns a user away once all connections together, the
+    /// superusers' included, reach `max_connections` less those it keeps back.
+    pool: u32,
+    /// Those that processes hold the server with now ([`crate::owners`]).
+    held: u32,
+    /// Those the runs have reserved.
+    reserved: u32,
+}
+
+impl Shares {
+    fn read(conn: &mut Conn) -> Result<Self, PgError> {
+        let rows = conn.query(&format!(
+            "SELECT greatest(0, current_setting('max_connections')::int
+                      - current_setting('superuser_reserved_connections')::int
+                      - COALESCE(current_setting('reserved_connections', true)::int, 0) - {own}),
+                    (SELECT count(*) FROM pg_stat_activity WHERE usename = {holder}),
+                    (SELECT COALESCE(sum(connections), 0) FROM fastgate_runs)",
+            own = crate::server::admin::OWN_CONNECTIONS,
+            holder = literal(crate::owners::HOLDER),
+        ))?;
+        Ok(Self {
+            pool: count(&rows, 0)?,
+            held: count(&rows, 1)?,
+            reserved: count(&rows, 2)?,
+        })
+    }
+
+    fn free(self) -> u32 {
+        self.pool.saturating_sub(self.held + self.reserved)
+    }
+}
+
+fn shares(conn: &mut Conn) -> fastgate_diag::Result<Shares> {
+    Shares::read(conn).map_err(|e| sql_error("read the server's connection reservations", &e))
+}
+
+/// The room a hold keeps for another target's first case: half the server, so a session that opens
+/// beside many others still leaves room for a large case of theirs.
+fn others_case(pool: u32) -> u32 {
+    (pool.saturating_sub(1) / 2).saturating_sub(1)
 }
 
 /// How long a command's session waits for the cases that hold the server's connections now.
@@ -45,9 +85,6 @@ pub(crate) struct Grant {
     pub(crate) reserved: u32,
     pub(crate) limit: u32,
     pub(crate) width: u32,
-    /// For a session whose cases reserve their own connections as they start: the connections one
-    /// case may hold, which its registration keeps room for beside the broker's.
-    pub(crate) case: Option<u32>,
 }
 
 impl Grant {
@@ -65,27 +102,24 @@ impl Grant {
             limit: reserved - 1,
             width: u32::try_from(server.record.shards.len())
                 .map_err(|_| rejected("too many worker shards"))?,
-            case: None,
         })
     }
 
-    /// The grant of a session whose cases reserve their own connections: its record alone. Each
-    /// case gets the `per_case` the database declares, whatever the run's width, so a case passes
-    /// or fails the same on every machine; a server with too few runs fewer cases at once.
-    pub(crate) fn per_case(server: &Server, per_case: u32) -> fastgate_diag::Result<Self> {
-        let pool = pool(server)?;
-        fits(pool, per_case)?;
-        Ok(Self {
-            reserved: 1,
+    /// The grant of a session whose cases reserve their own connections as they start, so it
+    /// reserves none. Each case gets the `per_case` the database declares, whatever the run's
+    /// width, so a case passes or fails the same on every machine; a server with too few runs
+    /// fewer cases at once.
+    pub(crate) fn per_case(per_case: u32) -> Self {
+        Self {
+            reserved: 0,
             limit: per_case,
             width: u32::MAX,
-            case: Some(per_case),
-        })
+        }
     }
 }
 
-/// A case of `per_case` connections fits beside its registration and its broker's connection on a
-/// server whose runs can reserve `pool`. No case ending makes room on a server that is too small,
+/// A case of `per_case` connections fits beside its session's hold and its broker's connection on
+/// a server whose runs can reserve `pool`. No case ending makes room on a server that is too small,
 /// so this is no wait but a fault the config must fix.
 fn fits(pool: u32, per_case: u32) -> fastgate_diag::Result<()> {
     if per_case.saturating_add(2) <= pool {
@@ -96,7 +130,7 @@ fn fits(pool: u32, per_case: u32) -> fastgate_diag::Result<()> {
         &code::CASE_CONNECTIONS,
         format!(
             "each case may hold {per_case} database connections, but the test server leaves \
-             room for {room} beside the target's registration and the broker's own"
+             room for {room} beside the target's own and the broker's"
         ),
     )
     .note(
@@ -113,16 +147,21 @@ fn pool(server: &Server) -> fastgate_diag::Result<u32> {
     }
     let mut pool = u32::MAX;
     for shard in 0..server.record.shards.len() {
-        let available = server
+        let mut conn = server
             .management(shard)
-            .and_then(|mut conn| {
-                let rows = conn.query(&format!("SELECT {AVAILABLE}"))?;
-                count(&rows, 0)
-            })
             .map_err(|e| sql_error("read a shard's available connections", &e))?;
+        let available = shares(&mut conn)?.pool;
         pool = pool.min(available);
     }
     Ok(pool)
+}
+
+/// [`when_free`] for a process that has no session yet, until `until` or for a minute.
+pub(crate) fn when_free_by<T>(
+    until: Option<Instant>,
+    take: impl FnMut() -> fastgate_diag::Result<T>,
+) -> fastgate_diag::Result<T> {
+    wait_for_room(until, take, fastgate_exec::process::owned::stopping)
 }
 
 /// Runs `take` until the server has room for what it reserves. Room returns as cases end, so a full
@@ -176,7 +215,7 @@ pub(crate) fn take(rf: &RunFile, conn: &mut Conn, has_room: bool) -> fastgate_di
     if per_case(rf) {
         let case = rf.connection_limit + 1;
         let _held = lock_admissions(&rf.server_dir())?;
-        check(conn, case, None)?;
+        check(conn, case)?;
         crate::records::add_connections(conn, &rf.run, i64::from(case))
             .map_err(|e| sql_error("reserve the case's connections", &e))?;
     }
@@ -184,6 +223,12 @@ pub(crate) fn take(rf: &RunFile, conn: &mut Conn, has_room: bool) -> fastgate_di
         conn.leave_place();
     }
     Ok(())
+}
+
+/// Ends a connection that a case's room pays for, before all of the room goes to someone else.
+pub(crate) fn leave_room(conn: Conn) -> fastgate_diag::Result<()> {
+    conn.leave_room()
+        .map_err(|e| sql_error("end a connection of the case's room", &e))
 }
 
 /// Returns what [`take`] reserved, once the case's copy is gone. The next case can use the room at
@@ -214,12 +259,13 @@ pub(crate) fn claim(
 ) -> fastgate_diag::Result<(Ask, Grant)> {
     let pool = pool(server)?;
     // An undeclared width may use the whole pool, but cannot compete with another run.
-    let (reserved, limit, width) = match capacity {
+    let (rooms, limit, width) = match capacity {
         Some(c) => (c.connections()?, c.connections_per_case, c.test_threads),
-        None if pool >= 2 => {
+        None if pool >= OWN_HOLDS + 2 => {
             // Leave room for a broker connection per case, even with no declared case width.
-            let limit = (pool - 1).min(4);
-            (pool, limit, pool / (limit + 1))
+            let rooms = pool - OWN_HOLDS;
+            let limit = (rooms - 1).min(4);
+            (rooms, limit, rooms / (limit + 1))
         }
         None => {
             return Err(rejected(
@@ -227,15 +273,16 @@ pub(crate) fn claim(
             ));
         }
     };
-    if reserved > pool {
+    let whole = pool.saturating_sub(OWN_HOLDS);
+    if rooms > whole {
         return Err(rejected(format!(
-            "the run needs {reserved} connections per shard; the pool has {pool}"
+            "the run needs {rooms} connections per shard; the pool has {whole}"
         )));
     }
     // A raw CREATEDB run owns each of its isolated clusters until the SQL run row is retired.
-    let reserved = if exclusive { pool } else { reserved };
+    let rooms = if exclusive { whole } else { rooms };
     let identity = server.identity.as_str();
-    ask = ask.connections(identity, reserved, pool)?;
+    ask = ask.connections(identity, rooms + OWN_HOLDS, pool)?;
     ask.slots
         .get_mut(&connection_pool(identity))
         .expect("the pool was added")
@@ -243,10 +290,10 @@ pub(crate) fn claim(
     Ok((
         ask,
         Grant {
-            reserved,
+            // The starter holds the server already; its command will.
+            reserved: rooms + OWN_HOLDS - 1,
             limit,
             width,
-            case: None,
         },
     ))
 }
@@ -255,49 +302,40 @@ fn rejected(message: impl Into<String>) -> Box<Diagnostic> {
     Diagnostic::error(&code::SERVER_FULL, message).boxed()
 }
 
-/// The caller locks admissions for the server until it has written the reservation on every shard.
-/// `first_case` is the connections one case of a registering session may hold, when its cases
-/// reserve their own as they start.
-pub(crate) fn check(
-    conn: &mut Conn,
-    requested: u32,
-    first_case: Option<u32>,
-) -> fastgate_diag::Result<()> {
-    let rows = conn
-        .query(&format!(
-            "SELECT {AVAILABLE}, COALESCE(sum(connections), 0),
-                       count(*) FILTER (WHERE connections IS NULL), count(*) FROM fastgate_runs"
-        ))
-        .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
-    let [available, reserved, unreserved_runs, registrations] = counts(&rows)
-        .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
-    if unreserved_runs > 0 {
-        return Err(rejected("an active unsized run holds this server"));
-    }
-    // Even when every case finishes, registrations stay charged until close. Leave room for this
-    // session's own case, or another's large one, and its broker beside those persistent charges.
-    if let Some(case) = first_case
-        && registrations + 2 + case.max(others_case(available)) > available
-    {
+/// Whether `requested` more connections can be reserved. The caller locks admissions for the
+/// server until it has written the reservation on every shard.
+pub(crate) fn check(conn: &mut Conn, requested: u32) -> fastgate_diag::Result<()> {
+    let shares = shares(conn)?;
+    if requested > shares.free() {
+        let Shares {
+            pool,
+            held,
+            reserved,
+        } = shares;
         return Err(rejected(format!(
-            "{registrations} active runs leave no room for another run and its first case"
-        )));
-    }
-    if requested > available.saturating_sub(reserved) {
-        return Err(rejected(format!(
-            "the run needs {requested} connections per shard; {reserved} of {available} are reserved already"
+            "the run needs {requested} connections per shard; of {pool}, {reserved} are reserved \
+             already and {held} hold the server"
         )));
     }
     Ok(())
 }
 
-fn counts(rows: &[Vec<Option<String>>]) -> Result<[u32; 4], PgError> {
-    Ok([
-        count(rows, 0)?,
-        count(rows, 1)?,
-        count(rows, 2)?,
-        count(rows, 3)?,
-    ])
+/// Whether one more process can hold the server. The caller locks admissions until it does. `case`
+/// is the connections that one case of its session may hold, when its cases reserve their own.
+///
+/// Even when every case finishes, the holds stay until their sessions close. So this one leaves
+/// room beside them for its own first case, or another session's large one, and its broker.
+pub(crate) fn check_hold(conn: &mut Conn, case: Option<u32>) -> fastgate_diag::Result<()> {
+    let shares = shares(conn)?;
+    case.map_or(Ok(()), |case| fits(shares.pool, case))?;
+    let first_case = case.unwrap_or(0).max(others_case(shares.pool));
+    if shares.held + 2 + first_case > shares.pool {
+        return Err(rejected(format!(
+            "{} processes hold the server and leave no room for another run and its first case",
+            shares.held
+        )));
+    }
+    check(conn, 1)
 }
 
 fn count(rows: &[Vec<Option<String>>], index: usize) -> Result<u32, PgError> {

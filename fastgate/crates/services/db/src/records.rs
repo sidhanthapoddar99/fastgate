@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS fastgate_runs (
   project_root text NOT NULL,
   queue_run text NOT NULL,
   pid integer NOT NULL,
-  connections integer CHECK (connections > 0),
+  connections integer NOT NULL CHECK (connections >= 0),
   started_at timestamptz NOT NULL DEFAULT now()
 );";
 

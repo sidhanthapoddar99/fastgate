@@ -72,3 +72,8 @@ pub fn fill_pool(file: &crate::RunFile) -> impl FnOnce() -> fastgate_diag::Resul
     let mut worker = worker.expect("a run with a pool");
     move || worker.close()
 }
+
+/// How many copies the run of `file` may have in use at once.
+pub fn width_of(file: &crate::RunFile) -> u32 {
+    file.active_width
+}

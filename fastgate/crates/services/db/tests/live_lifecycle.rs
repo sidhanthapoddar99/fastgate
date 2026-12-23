@@ -21,6 +21,7 @@ use std::time::Duration;
 
 mod broker;
 mod cleanup;
+mod full;
 mod setup;
 
 const HELPER: &str = "live_lifecycle::helper";
@@ -101,7 +102,9 @@ fn lifecycle_live() {
     broker::a_standby_copy_that_fails_is_dropped_on_a_brokers_place(root);
     broker::a_copy_takes_no_connection_once_its_drop_uses_its_room(root);
     broker::a_client_still_signing_in_uses_its_copys_room(root);
-    broker::a_full_server_refuses_no_case_beside_many_copies(root);
+    full::every_case_of_a_full_server_opens_its_last_connection(root);
+    full::a_hold_on_the_server_takes_no_connection_of_a_case(root);
+    full::a_run_of_the_whole_server_leaves_room_for_both_its_holds(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

@@ -156,10 +156,17 @@ fn drop_copy(
     let dropped = copy::drop_timed(&mut mgmt, copy, room, on, timings);
     cleaned.drop_ms =
         (dropping.elapsed().as_micros() as u64 + timings.management_connect_us) / 1000;
-    dropped?;
+    if let Err(e) = dropped {
+        // The next try may give the room on.
+        let _ = capacity::leave_room(mgmt);
+        return Err(e);
+    }
     // A session that reserved for its whole run hands the case's room on with the lease, so the
-    // connection that the room paid for ends first.
-    let mut mgmt = capacity::per_case(rf).then_some(mgmt);
+    // connection that the room paid for leaves it first.
+    let mut mgmt = match capacity::per_case(rf) {
+        true => Some(mgmt),
+        false => capacity::leave_room(mgmt).map(|()| None)?,
+    };
     elapsed(&mut timings.lease_remove_us, || {
         retire_lease(rf, &copy.name)
     })?;

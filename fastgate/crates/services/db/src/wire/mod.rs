@@ -6,6 +6,7 @@
 //! comes back as text, as the simple protocol sends it.
 
 pub mod base64;
+mod end;
 mod error;
 #[cfg(test)]
 pub(crate) mod fake_server;
@@ -50,8 +51,21 @@ impl std::fmt::Debug for Target {
 /// One result row; `None` is SQL NULL.
 pub type Row = Vec<Option<String>>;
 
-trait Stream: io::Read + io::Write + Send {}
-impl<T: io::Read + io::Write + Send> Stream for T {}
+trait Stream: io::Read + io::Write + Send {
+    /// Bounds each read and each write from here on, where they could wait at all.
+    fn wait_at_most(&self, _: Duration) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Stream for TcpStream {
+    fn wait_at_most(&self, limit: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(limit))?;
+        self.set_write_timeout(Some(limit))
+    }
+}
+
+impl Stream for io::Empty {}
 
 /// Where a sign-in stands. Each step is allowed only from the one before it.
 #[derive(PartialEq, Eq)]
@@ -73,6 +87,8 @@ pub struct Conn {
     place: Option<crate::lock::Held>,
     /// Where such a place is taken; `None` for a connection that never needs one.
     place_at: Option<PlaceAt>,
+    /// Whether the server let go of it, once its end was waited for.
+    ended: Option<bool>,
 }
 
 /// The server's port, the traffic, and the deadline of a wait for the place.
@@ -126,14 +142,6 @@ impl Conn {
         Ok(())
     }
 
-    /// Ends the connection and returns once the server no longer counts it, which its end of the
-    /// stream shows. A server that does not answer within the target's timeout is not waited for
-    /// any longer. The drop's own goodbye then meets a closed stream.
-    pub(crate) fn end(mut self) {
-        let _ = self.stream.write_all(&message(b'X', &[]));
-        let _ = io::copy(&mut self.stream, &mut io::sink());
-    }
-
     fn open(target: &Target, place_at: Option<PlaceAt>) -> Result<Self, PgError> {
         let place = place_at
             .map(|(port, traffic, until)| crate::server::admin::take(port, traffic, until))
@@ -146,12 +154,12 @@ impl Conn {
         let stream = TcpStream::connect_timeout(&addr, target.timeout)
             .map_err(|e| PgError::Io(format!("{host}:{port}: {e}")))?;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(target.timeout))?;
-        stream.set_write_timeout(Some(target.timeout))?;
+        stream.wait_at_most(target.timeout)?;
         let mut conn = Self {
             stream: Box::new(stream),
             place,
             place_at,
+            ended: None,
         };
         conn.start(target)?;
         Ok(conn)
@@ -298,17 +306,6 @@ impl Conn {
 
     fn read(&mut self) -> Result<(u8, Vec<u8>), PgError> {
         frame::read(&mut self.stream)
-    }
-}
-
-/// The server is told, and its answer is not waited for: it closes the stream only once its process
-/// has ended, about 2 ms later, and counts the connection until shortly before. On a server with one
-/// slot left, the next connection found that slot free every time on a quiet machine. With two busy
-/// loops a core, 38 to 50 of 400 were refused, for 10 to 13 ms in the median and 24 ms at most. A
-/// connection whose slot is needed at once, such as one inside a copy, ends with [`Conn::end`].
-impl Drop for Conn {
-    fn drop(&mut self) {
-        let _ = self.stream.write_all(&message(b'X', &[]));
     }
 }
 

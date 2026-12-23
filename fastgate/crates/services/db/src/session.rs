@@ -102,14 +102,14 @@ impl Session {
         let mut borrowers = Borrowers::new(lease.store(), maintenance);
         let isolated = createdb_cases.len();
         borrowers.funding = (isolated != 0).then_some(lease);
-        let server = server::ensure_with_isolation(
-            db_dir,
-            &db.server,
-            db.idle_stop,
-            isolated,
-            Some(borrowers),
-        )?;
-        crate::gc::ended_runs(&server, borrowers);
+        let coming = crate::owners::Coming {
+            idle: db.idle_stop,
+            // A server of its own hosts the cases that create databases.
+            case: (isolated == 0).then_some(db.connections_per_case),
+            until: Some(within.until),
+        };
+        let server =
+            server::ensure_with_isolation(db_dir, &db.server, coming, isolated, Some(borrowers))?;
         let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
         let (file, opened) = match start {
             Ok(ready) => ready,
@@ -136,7 +136,7 @@ impl Session {
         createdb_cases: Vec<String>,
     ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let grant = if createdb_cases.is_empty() {
-            Grant::per_case(server, db.connections_per_case)?
+            Grant::per_case(db.connections_per_case)
         } else {
             Grant::workers(server)?
         };
@@ -218,16 +218,20 @@ impl Session {
             return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
+        let coming = crate::owners::Coming {
+            idle: db.idle_stop,
+            case: None,
+            until: None,
+        };
         let server = server::ensure_with_isolation(
             db_dir,
             &db.server,
-            db.idle_stop,
+            coming,
             isolated.len(),
             Some(borrowers),
         )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
-        crate::gc::ended_runs(&server, borrowers);
         let (ask, grant) =
             crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
         request.ask = ask;
@@ -273,7 +277,7 @@ impl Session {
         if within.is_none() {
             lease.retain_tree()?;
         }
-        let room = (grant.reserved, grant.case);
+        let room = grant.reserved;
         let until = within.as_ref().map(|within| within.until);
         crate::capacity::when_free(within.as_ref(), || record(server, &row, room, until))?;
         let (mut file, run_file) = match write_run_file(

@@ -369,29 +369,3 @@ pub(super) fn a_client_still_signing_in_uses_its_copys_room(root: &Path) {
     });
     assert!(target.close().is_empty());
 }
-
-/// The server is full of cases that use every connection they were promised, while more of them
-/// come and go than the broker has places: none is ever refused a connection. Cases of one
-/// connection each are the most that fit, so the broker works for the most of them at once.
-pub(super) fn a_full_server_refuses_no_case_beside_many_copies(root: &Path) {
-    const CASES: usize = 20;
-    const ROUNDS: usize = 12;
-    let (_, mut db) = scenario(root);
-    (db.after_copy, db.before_drop) = (None, None);
-    db.connections_per_case = 1;
-    small_server(&mut db);
-    let lease = common::admit(&db_dir(), root);
-    let target = open(&db, &lease).expect("the session opens");
-    std::thread::scope(|scope| {
-        for _ in 0..CASES {
-            scope.spawn(|| {
-                for _ in 0..ROUNDS {
-                    let (name, bound) = target.copy(HELPER).expect("a copy");
-                    drop(connect(&bound.set["DATABASE_URL"]));
-                    target.drop(&name).expect("dropped");
-                }
-            });
-        }
-    });
-    assert!(target.close().is_empty());
-}

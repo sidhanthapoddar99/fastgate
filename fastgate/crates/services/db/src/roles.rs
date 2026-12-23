@@ -6,8 +6,8 @@
 //! `fastgate_owner` and may connect only to its own copy.
 //!
 //! A case therefore cannot open the management database, another case's copy or a template, even
-//! with a wrong database name. A non-superuser also cannot use the server's reserved superuser
-//! slots, which keep the broker able to sign in.
+//! with a wrong database name. The limit of its role keeps it within the room it reserved, which
+//! leaves the broker's own connections out.
 
 use crate::ident;
 use crate::wire::{Conn, PgError, ident as q, literal};

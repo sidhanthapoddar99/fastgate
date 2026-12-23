@@ -128,7 +128,10 @@ fn rename_as_borrower(rf: &RunFile, lease: &Lease) -> fastgate_diag::Result<()> 
     target.user = lease.name.clone();
     target.password = Some(rf.copy_password(&lease.name));
     Conn::connect(&target)
-        .and_then(|mut db| db.execute(&copy::rename_sql(&rf.schemas, &lease.schemas)))
+        .and_then(|mut db| {
+            db.execute(&copy::rename_sql(&rf.schemas, &lease.schemas))?;
+            db.end()
+        })
         .map_err(|e| crate::server::sql_error("rename the reserved schemas", &e))
 }
 

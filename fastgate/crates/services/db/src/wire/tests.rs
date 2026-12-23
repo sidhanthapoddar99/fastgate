@@ -2,6 +2,8 @@
 
 use super::*;
 
+impl Stream for Scripted {}
+
 /// A server that sends `script` and keeps what the client writes.
 struct Scripted {
     input: io::Cursor<Vec<u8>>,
@@ -35,6 +37,7 @@ fn sign_in_against(script: Vec<u8>) -> Result<(), PgError> {
         }),
         place: None,
         place_at: None,
+        ended: None,
     };
     conn.sign_in(Some("secret"))
 }
@@ -90,6 +93,7 @@ fn a_fatal_error_before_ready_is_the_servers_refusal() {
         }),
         place: None,
         place_at: None,
+        ended: None,
     };
     let refused = conn.until_ready(&mut Vec::new());
     assert!(

@@ -159,8 +159,7 @@ pub(crate) fn create_with_options(
             }
             // The copy's limit counts this connection too, so a case that opens all of its own at
             // once would be refused while this one still ends.
-            conn.end();
-            Ok(())
+            conn.end()
         })
         .map_err(|e| failed(name, "rename its schemas", &e))?;
     }
@@ -347,8 +346,7 @@ fn roll_back(inside: &Target, gids: &[String]) -> Result<(), crate::wire::PgErro
         conn.execute(&format!("ROLLBACK PREPARED {}", literal(gid)))?;
     }
     // A hook that comes next may need every connection of the copy.
-    conn.end();
-    Ok(())
+    conn.end()
 }
 
 /// One `DO` block: rename each schema, then re-pin each function or procedure whose `search_path`

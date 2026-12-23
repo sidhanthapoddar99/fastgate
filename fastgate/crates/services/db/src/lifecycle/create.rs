@@ -79,7 +79,14 @@ pub(super) fn create_reserved(
         options,
         timings,
     ) {
-        Ok(Created::Made) => Ok(true),
+        // The case may use every connection of its room from here on.
+        Ok(Created::Made) => match capacity::leave_room(mgmt) {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                discard(rf, lease, None, planned);
+                Err(e)
+            }
+        },
         Ok(Created::Taken) => {
             capacity::give_back(rf, &mut mgmt)?;
             drop(mgmt);
@@ -94,8 +101,8 @@ pub(super) fn create_reserved(
 
 /// Drops a copy whose creation failed after its room was charged, and gives the room back. The
 /// creation's own connection may be what failed, so a failed step drops its connection and the
-/// next opens a new one. A session that reserved for its whole run hands the room on with the lease,
-/// so there the drop's connection ends first.
+/// next opens a new one. The room goes on with the lease where the session reserved for its whole
+/// run, so there the drop's connection leaves it first.
 fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy) {
     let shard = lease.shard;
     let room = lease.has_room().then_some(rf.connection_limit);
@@ -109,10 +116,11 @@ fn discard(rf: &RunFile, lease: &Lease, held: Option<Conn>, planned: &copy::Copy
         };
         let open = slot.insert(open);
         let done = work(open);
-        if done.is_err() || !gives_back {
-            *slot = None;
-        }
-        done
+        let left = match slot.take_if(|_| done.is_err() || !gives_back) {
+            Some(open) => capacity::leave_room(open),
+            None => Ok(()),
+        };
+        done.and(left)
     };
     discard_with(
         rf,

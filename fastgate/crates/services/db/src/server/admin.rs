@@ -3,9 +3,9 @@
 //! Two places serve the management database. One permits a secondary connection for schema
 //! preparation and scanning. One is held for a template builder's own PostgreSQL client.
 //!
-//! The places are for connections that no reservation counts. The server keeps one connection for
-//! each of them back from the cases, so the broker is never refused, and every connection beyond
-//! them could take one that a case was promised. The room a case reserves counts one connection
+//! The places are for connections that no reservation counts. The rooms of the cases leave one
+//! connection for each of them out ([`OWN_CONNECTIONS`]), and every connection beyond them could
+//! take one that a case was promised. The room a case reserves counts one connection
 //! for the broker, so a connection that works for one case leaves its place once that room is
 //! reserved, and holds a place again before the room is returned ([`crate::capacity::take`] and
 //! [`crate::capacity::give_back`]). As many copies are then made and dropped at once as cases run,
@@ -18,6 +18,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub(super) const SLOTS: u32 = 4;
+
+/// Every connection that no reservation counts: the places, and the idle watcher's in the container.
+pub(crate) const OWN_CONNECTIONS: u32 = SLOTS + 1;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Traffic {
