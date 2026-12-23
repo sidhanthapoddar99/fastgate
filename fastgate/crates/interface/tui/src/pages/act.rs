@@ -65,6 +65,15 @@ const GONE_SHORT: &str = "Its worktree is gone.";
 const NARROWED: &str = "How it was narrowed, such as with --all, is not kept.";
 
 impl Copied {
+    /// A text that runs nowhere, such as a path or an ID.
+    pub(crate) fn whole(text: String) -> Self {
+        Self::Text {
+            text,
+            folder: None,
+            note: None,
+        }
+    }
+
     /// The run again, or `own`, the command of one of its failures, in the worktree it ran in.
     pub(crate) fn run(run: &CommandRun, own: Option<String>) -> Self {
         // What a kept command line would say and this one cannot.

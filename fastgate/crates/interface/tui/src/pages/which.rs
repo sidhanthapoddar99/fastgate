@@ -3,13 +3,15 @@
 
 use crate::cx::Cx;
 use crate::theme::Role;
-use crate::widgets::{under, wrapped};
+use crate::widgets::{details, label, under, wrapped};
 use crate::{fmt, say};
 use fastgate_base::starter::Starter;
 use ratatui::text::Line;
 
 /// The facts of one run, a kept one or one in the queue.
 pub(crate) struct Which<'a> {
+    /// What names a kept run in every command. One in the queue has none yet.
+    pub(crate) run_id: Option<&'a str>,
     pub(crate) project: &'a str,
     pub(crate) worktree: &'a str,
     /// When it started; `None` when that is not known.
@@ -17,8 +19,8 @@ pub(crate) struct Which<'a> {
     pub(crate) by: &'a Starter,
 }
 
-/// Which run it is: the project, the folder, when and where it started, and the project's whole
-/// ID apart, because it comes after everything else.
+/// Which run it is: its ID, the project, the folder, when and where it started, and the project's
+/// whole ID apart, because it comes after everything else.
 pub(crate) struct Facts {
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) id: Vec<Line<'static>>,
@@ -39,18 +41,27 @@ pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) 
     let folder = folder
         .into_iter()
         .map(|l| Line::from(t.span(Role::Text, l)));
-    let label = words.project(which.project);
-    let mut lines = under(t, ("Project", names), wrapped(t, Role::Text, &label, cells));
+    let project = words.project(which.project);
+    let run_id = which.run_id.map(|id| details::run_id(t, id));
+    let mut lines: Vec<_> = run_id
+        .map(|spans| label(t, "Run ID", names, spans))
+        .into_iter()
+        .collect();
+    lines.extend(under(
+        t,
+        ("Project", names),
+        wrapped(t, Role::Text, &project, cells),
+    ));
     lines.extend(under(t, ("Folder", names), folder.collect()));
     for (name, text, role) in facts(cx, which) {
         lines.extend(under(t, (name, names), wrapped(t, role, &text, cells)));
     }
     // The whole ID, so the folder in fastgate's home can be found. A name a person chose is its
     // ID already.
-    let id = match label != which.project {
+    let id = match project != which.project {
         true => under(
             t,
-            ("ID", names),
+            ("Project ID", names),
             wrapped(t, Role::Dim, which.project, cells),
         ),
         false => Vec::new(),

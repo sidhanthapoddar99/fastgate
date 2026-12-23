@@ -137,7 +137,7 @@ impl Launch<'_> {
             self.junit(on, cap)
         } else {
             let argv = self.argv(None)?;
-            let end = capture_whole(on, self.file, &argv, Some(cap))?;
+            let end = capture_whole(on, self.file, &argv, cap)?;
             no_junit(self.file, end)
         }
     }
@@ -157,7 +157,7 @@ impl Launch<'_> {
         let shown = path.to_string_lossy();
         let argv = self.argv(Some(&shown))?;
         let env = [(JUNIT_ENV.to_owned(), shown.to_string())];
-        let ended = on.run(&argv, &env, Some(cap), &mut |_| true)?;
+        let ended = on.run(&argv, &env, cap, &mut |_| true)?;
         if ended.killed {
             let mut row = CaseResult::new(
                 CaseId(self.file.to_owned()),

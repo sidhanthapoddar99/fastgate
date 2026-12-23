@@ -1,22 +1,18 @@
 //! Share the projection onto an input set within one listing only. A
 //! confirmation gets a new listing, even when its Files index is unchanged.
 
-use super::{Ignored, Kept, Listing, Request};
+use super::{Ignored, Kept, Listing, Request, once::Once};
 use crate::{Unkeyable, declared::RunInputs, input::InputStamp, outputs::Outputs};
-use std::{
-    collections::BTreeSet,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
-};
+use fastgate_workspace::select::Leads;
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
-type Cell = Arc<OnceLock<Result<Arc<RunInputs>, Unkeyable>>>;
+pub(super) type Projections = Once<Key, Result<Arc<RunInputs>, Unkeyable>>;
 
-#[derive(Default)]
-pub(super) struct Projections(Mutex<Vec<(Key, Cell)>>);
-
-struct Key {
+pub(super) struct Key {
     ignored: Arc<Ignored>,
     kept: Arc<Kept>,
+    target: String,
+    /// The target's boundary, unless the whole checkout counts.
     boundary: Option<String>,
     reach_all: bool,
     sources: BTreeSet<PathBuf>,
@@ -24,11 +20,18 @@ struct Key {
 }
 
 impl Key {
-    fn same(&self, other: &Self) -> bool {
+    fn same(&self, other: &Self, leads: &Leads) -> bool {
+        // Targets of one boundary count the same files there. A rule can lead to one of them only.
+        // In the whole checkout a path of a database can still name what a tool makes.
+        let led = match self.boundary {
+            Some(_) => leads.alike(&self.target, &other.target),
+            None => leads.listed(&self.target).eq(leads.listed(&other.target)),
+        };
         // The ignored cell already distinguishes every read, rewrite,
         // output root, package folder and tool filter of this listing.
         Arc::ptr_eq(&self.ignored, &other.ignored)
             && self.boundary == other.boundary
+            && led
             && self.reach_all == other.reach_all
             && self.sources == other.sources
             && (Arc::ptr_eq(&self.kept, &other.kept) || self.kept.without() == other.kept.without())
@@ -59,28 +62,14 @@ impl Listing<'_> {
         let key = Key {
             ignored: Arc::clone(&whole.ignored),
             kept: Arc::clone(&whole.kept),
+            target: target.to_owned(),
             boundary,
             reach_all: request.around.reach_all,
             sources: sources.cloned().unwrap_or_default(),
             stamps: inputs.stamps().to_vec(),
         };
-        let cell = {
-            let mut cells = self
-                .whole
-                .projections
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            match cells.iter().find(|(known, _)| known.same(&key)) {
-                Some((_, cell)) => Arc::clone(cell),
-                None => {
-                    let cell = Cell::default();
-                    cells.push((key, Arc::clone(&cell)));
-                    cell
-                }
-            }
-        };
-        cell.get_or_init(|| {
+        let same = |known: &Key, key: &Key| known.same(key, request.compiled.leads());
+        self.whole.projections.get(key, same, |_| {
             fastgate_base::trace::record_input_snapshot();
             let _timer = fastgate_base::trace::target_span("cache_project_inputs", target);
             match sources {
@@ -89,6 +78,5 @@ impl Listing<'_> {
             }
             Ok(Arc::new(inputs))
         })
-        .clone()
     }
 }

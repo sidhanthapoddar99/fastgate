@@ -1,5 +1,5 @@
 //! A tour of the view over the moving story, as frames for a moving picture: Now, a run opened
-//! from Runs, Runs again while harbor's api fails, Errors, Analytics, then Setup steps through the
+//! from Runs, Runs again while harbor's api fails, Errors, Activity, then Setup steps through the
 //! themes to the one the tour ends in, and Now in it. It runs only when asked:
 //!
 //! `FASTGATE_PICTURES=<folder> FASTGATE_PICTURE=gif cargo test -p fastgate-tui pictures -- --ignored`

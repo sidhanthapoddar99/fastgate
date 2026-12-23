@@ -195,7 +195,13 @@ impl Scanner<'_> {
         if !may_list || !path.is_absolute() {
             return Err(invalid());
         }
-        let fd = at(path, open_directory(CWD, path))?;
+        let fd = match open_directory(CWD, path) {
+            // No tool of this user reads what lies in it.
+            Err(why) if fastgate_base::fs::file::shut(path, &why.into()) => {
+                return Ok(());
+            }
+            fd => at(path, fd)?,
+        };
         let meta = at(path, fstat(&fd))?;
         at(path, self.window.check(&meta))?;
         if !self

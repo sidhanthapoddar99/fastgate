@@ -12,6 +12,9 @@ use paths::{Inside, folders};
 use serde::Serialize;
 use std::path::Path;
 
+/// What stands for an absolute path that nothing else names.
+pub(crate) const PATH: &str = "<path>";
+
 /// One rule and how many times it replaced something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Redaction {

@@ -60,6 +60,14 @@ pub(super) fn cost(project: &str, run: &str, ran: &Ran) -> TargetCost {
     }
 }
 
+/// A short ID as the store gives one: 12 hexadecimal digits that the same run always has.
+fn short_id(id: &str) -> String {
+    let of = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+        (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{:012x}", of >> 16)
+}
+
 /// What most runs share. `parts` are seconds.
 pub(super) fn run(
     id: &str,
@@ -74,6 +82,7 @@ pub(super) fn run(
     let failed = targets.iter().any(|t| t.status == "failed");
     CommandRun {
         id: id.into(),
+        short_id: Some(short_id(id)),
         project: project.into(),
         worktree: tree(project, slot),
         worktree_gone: false,

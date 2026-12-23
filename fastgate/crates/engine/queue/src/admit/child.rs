@@ -280,7 +280,7 @@ pub(crate) fn verify_as(
     let supervisor = launch
         .supervisor
         .ok_or_else(|| refused(registration, "the enclosing supervisor is missing"))?;
-    let pin = crate::machine::cgroup::prove_membership(pin, supervisor)
+    let _pinned = crate::machine::cgroup::prove_membership(pin, supervisor)
         .map_err(|why| refused(registration, &why))?;
     let mut lease = store
         .read_lease(&store.lease_path(&registration.run))?
@@ -291,37 +291,13 @@ pub(crate) fn verify_as(
                 "the lease disappeared while proving membership",
             )
         })?;
-    // Only this local view is narrowed. Machine admission continues to charge the whole grant.
-    lease.grant.memory = usable_memory(store, registration, pin, launch, &lease)?;
+    launch
+        .verify_limit(&lease)
+        .map_err(|why| refused(registration, &why))?;
+    // Only this local view is narrowed, to what the run has. Machine admission continues to charge the
+    // whole grant.
+    lease.grant.memory = launch.runner_memory(&lease)?;
     Ok(lease)
-}
-
-/// The memory a command inside the run may use, once the kernel is shown to hold the run's slice at
-/// `pin` to what the queue charges. That can be more, because it goes up before the kernel's limit,
-/// and the limit before anyone may use it.
-fn usable_memory(
-    store: &Store,
-    registration: &Registration,
-    pin: crate::machine::units::Pin,
-    mut launch: LaunchRecord,
-    lease: &fastgate_schedule::model::Lease,
-) -> Result<u64> {
-    let max = crate::machine::cgroup::pinned_memory(pin)
-        .map_err(|error| refused(registration, &error.to_string()))?
-        .map(|memory| memory.max);
-    // Without the admission lock both can go up after `launch` was read. A record read after the
-    // limit covers it.
-    if max > Some(launch.charged_memory(lease)?) {
-        launch = store.registered_launch(registration)?;
-    }
-    let charged = launch.charged_memory(lease)?;
-    if max.is_none_or(|max| max > charged) {
-        return Err(refused(
-            registration,
-            "the kernel does not enforce the enclosing memory grant",
-        ));
-    }
-    launch.runner_memory(lease)
 }
 
 fn placement(parent: &Registration, dir: &Path, slice: Option<&crate::scope::Slice>) -> Result<()> {

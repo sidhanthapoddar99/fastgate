@@ -1,0 +1,753 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze run --json",
+  "description": "Everything about one run.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "run": {
+          "type": "object",
+          "required": [
+            "about",
+            "cost",
+            "stages",
+            "grant",
+            "end",
+            "targets",
+            "reused",
+            "usual",
+            "failures",
+            "later"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "about": {
+              "type": "object",
+              "description": "What it was and how it ended.",
+              "required": [
+                "short_id",
+                "run_id",
+                "project",
+                "command",
+                "args",
+                "result",
+                "started_ms",
+                "whole_ms",
+                "waited_ms",
+                "exit",
+                "ended_ms",
+                "worktree",
+                "commit",
+                "fastgate",
+                "started_by",
+                "wait_kind",
+                "wait_reason",
+                "edited"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "short_id": {
+                  "$ref": "envelope.json#/$defs/short_id_or_unknown"
+                },
+                "run_id": {
+                  "type": "string",
+                  "description": "Its internal ID."
+                },
+                "project": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "string",
+                  "description": "What was asked for, such as `run` or `gate`."
+                },
+                "args": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Its arguments without secrets. Null when they are not kept."
+                },
+                "result": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_run",
+                    "interrupted"
+                  ]
+                },
+                "started_ms": {
+                  "type": "integer",
+                  "description": "In milliseconds since the Unix epoch."
+                },
+                "whole_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "From the command to its verdict."
+                },
+                "waited_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "Of that, in line."
+                },
+                "exit": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ended_ms": {
+                  "type": "integer"
+                },
+                "worktree": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Null in an export that hides it."
+                },
+                "commit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fastgate": {
+                  "type": "string",
+                  "description": "The version that ran it."
+                },
+                "started_by": {
+                  "$ref": "envelope.json#/$defs/starter"
+                },
+                "wait_kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The queue's word for what held it the longest."
+                },
+                "wait_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The same as a sentence."
+                },
+                "edited": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "That files or the compiler changed while it ran."
+                }
+              }
+            },
+            "cost": {
+              "$ref": "envelope.json#/$defs/analyzed_cost"
+            },
+            "stages": {
+              "$ref": "envelope.json#/$defs/analyzed_stages"
+            },
+            "grant": {
+              "type": "object",
+              "description": "What it was given, and what its targets took of it.",
+              "required": [
+                "threads",
+                "threads_used",
+                "memory_bytes",
+                "peak_bytes",
+                "peak_target"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "threads": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "threads_used": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "How many were busy on average from its grant to its end."
+                },
+                "memory_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "peak_bytes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The most that one target took at once. What they took together is not measured."
+                },
+                "peak_target": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "way",
+                    "before"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "way": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/step"
+                      },
+                      "description": "From the target that started the way to the one that ended last."
+                    },
+                    "before": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "target",
+                            "earlier_ms"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "target": {
+                              "type": "string"
+                            },
+                            "earlier_ms": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The target that ended last before the last one of the way: making only the last one faster saves no more than `earlier_ms`."
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What set its end. Null when no target ran, or when nobody knows when they did."
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ran"
+              },
+              "description": "Those that ran, in the order they started."
+            },
+            "reused": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "target",
+                  "origin",
+                  "origin_short_id",
+                  "saved_ms"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  },
+                  "origin": {
+                    "type": "string",
+                    "description": "The internal ID of the run that earned the pass."
+                  },
+                  "origin_short_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Its short ID while it is kept."
+                  },
+                  "saved_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "How long the target ran there."
+                  }
+                }
+              },
+              "description": "The targets whose earlier pass stood in for a run."
+            },
+            "usual": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "runs",
+                    "time_ms",
+                    "this_ms",
+                    "targets"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many earlier green runs of the same command it comes from, at most the last 20."
+                    },
+                    "time_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "The middle of their times, each without its wait in line."
+                    },
+                    "this_ms": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "description": "The same of this run."
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "target",
+                          "usual_ms",
+                          "this_ms"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "target": {
+                            "type": "string"
+                          },
+                          "usual_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "this_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "description": "The one that makes the most of the difference first."
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Null below three such runs."
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/failure"
+              },
+              "description": "Each cause once."
+            },
+            "later": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "next",
+                    "green"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "next": {
+                      "anyOf": [
+                        {
+                          "$ref": "envelope.json#/$defs/analyzed_run"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The next run of the same command in its worktree."
+                    },
+                    "green": {
+                      "anyOf": [
+                        {
+                          "$ref": "envelope.json#/$defs/analyzed_run"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The first green one, when the next was not."
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Null when nobody knows its worktree."
+            }
+          }
+        },
+        "kept": {
+          "type": "object",
+          "description": "What it left on this machine beside its records.",
+          "required": [
+            "report",
+            "log",
+            "again"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "report": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The path of its report. Null when it is no longer kept, and for an export."
+            },
+            "log": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "again": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "target",
+                  "why"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Why a target ran although an earlier pass might have stood in for it. Empty without a report."
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "run"
+        ]
+      },
+      "then": {
+        "required": [
+          "source",
+          "run",
+          "kept"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "step": {
+      "type": "object",
+      "required": [
+        "target",
+        "only_build",
+        "start_ms",
+        "end_ms",
+        "built_ms",
+        "tested_ms",
+        "lock_wait_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "only_build": {
+          "type": "boolean",
+          "description": "Only its build was on the way, which the next target needed too."
+        },
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Both from the command's start."
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "built_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tested_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "lock_wait_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "ran": {
+      "type": "object",
+      "required": [
+        "target",
+        "kind",
+        "status",
+        "start_ms",
+        "time_ms",
+        "built_ms",
+        "tested_ms",
+        "lock_wait_ms",
+        "build_wait_ms",
+        "core_ms",
+        "threads_used",
+        "peak_bytes",
+        "passed",
+        "failed",
+        "skipped",
+        "not_run"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`test`, or the gate's step."
+        },
+        "status": {
+          "type": "string"
+        },
+        "start_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "From the command's start to its first own build or test."
+        },
+        "time_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All its time, with what it waited before that."
+        },
+        "built_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tested_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "lock_wait_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "For the build of another command."
+        },
+        "build_wait_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "For a build that served it too, in the time of another target of the run."
+        },
+        "core_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Its processor time."
+        },
+        "threads_used": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many were busy on average while it ran."
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "passed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "skipped": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "not_run": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "target",
+        "case",
+        "cases",
+        "status",
+        "location",
+        "cause",
+        "rerun",
+        "earlier_runs",
+        "first",
+        "last"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Empty for what failed before any target."
+        },
+        "case": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first case that met the cause."
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many cases met it."
+        },
+        "status": {
+          "type": "string",
+          "description": "`failed`, or `not_run` when nothing could be judged."
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`file:line:column`."
+        },
+        "cause": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rerun": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The command that runs it again."
+        },
+        "earlier_runs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many earlier kept runs of the project met it. Null when its cause is not known."
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "envelope.json#/$defs/analyzed_run"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first of them."
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "envelope.json#/$defs/analyzed_run"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last of them."
+        }
+      }
+    }
+  }
+}

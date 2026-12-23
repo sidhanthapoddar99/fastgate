@@ -12,7 +12,6 @@ use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::Ordering};
-use std::time::Instant;
 
 pub(crate) struct FileLog {
     file: Arc<Mutex<TextLog>>,
@@ -92,9 +91,8 @@ impl FileLog {
 }
 
 impl Launcher {
-    /// Verify the enclosing allocation once, before its native case pool starts. `deadline` is on
-    /// the target's [`super::clock`].
-    pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+    /// Verify the enclosing allocation once, before its native case pool starts.
+    pub fn authorize_native_cases(&self) -> fastgate_diag::Result<()> {
         let _auth = fastgate_base::trace::span("authorize_cases");
         if self.scoped() && self.lease_slice.is_none() {
             return Err(fastgate_exec::process::guard::unavailable(
@@ -103,8 +101,7 @@ impl Launcher {
         }
         // Native cases do not bracket a scope spawn, so this one check already verifies the
         // enclosing lease, disk space and memory floor without a redundant second pass.
-        let left = deadline.saturating_duration_since(super::clock::now());
-        self.wait_for_room(Some(left))?;
+        self.wait_for_room()?;
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;
         let backend = self.home.kind();
@@ -140,7 +137,8 @@ impl Launcher {
         if let Some(lease) = self.env.get(LEASE_ENV) {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
-        self.work.case_started(Instant::now());
+        let _runs = super::clock::running();
+        self.work.case_started(super::clock::now());
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             wrap: if own { 0 } else { self.wrap.len() },
@@ -158,18 +156,11 @@ impl Launcher {
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = ran.finished.as_ref().ok().and_then(|done| done.cpu);
-        self.work.case_ended(Instant::now(), cpu);
+        self.work.case_ended(super::clock::now(), cpu);
         let redacted =
             |why: String| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into();
-        let shown = |mut done: native_case::Finished| {
-            done.left = done.left.map(|left| left.shown(|text| self.redact(text)));
-            if let Some(left) = done.left.clone() {
-                self.keep_longest(left);
-            }
-            done
-        };
         NativeRan {
-            finished: ran.finished.map(shown).map_err(redacted),
+            finished: ran.finished.map_err(redacted),
             retired: ran.retired,
         }
     }

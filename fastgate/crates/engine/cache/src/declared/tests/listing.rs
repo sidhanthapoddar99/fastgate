@@ -3,15 +3,9 @@
 //! new listing, and it sees an added file and an edited one.
 
 use super::*;
-use crate::inventory::tests::MAPPED;
 
 fn inputs(request: &Request<'_>, listing: &Listing<'_>) -> RunInputs {
     collect_shared_verdict(request, &Derived::default(), listing, deadline()).unwrap()
-}
-
-/// The stamps of the key over declared files alone, whose list only the older tests here map.
-fn stamps(request: &Request<'_>, listing: &Listing<'_>) -> Vec<InputStamp> {
-    declared_alone(request, &Derived::default(), listing).unwrap()
 }
 
 #[test]
@@ -60,76 +54,6 @@ fn a_moved_listing_reads_only_the_files_that_moved() {
     let next = first.next(deadline()).unwrap();
     assert_eq!(next.moved().as_slice(), [PathBuf::from("test.sh")]);
     assert_eq!(next.files().hashed(), 1);
-}
-
-#[test]
-fn a_listing_that_maps_its_files_once_finds_what_a_fresh_mapping_finds() {
-    let fixture = Fixture::new("sub", "default", Some("test.sh"));
-    let root = fixture.project.root.clone();
-    let tools = [shell()];
-    let request = fixture.request(&root, &tools);
-    let fresh = stamps(&request, &look(&request).unwrap());
-    let mapped = look(&request).unwrap();
-    assert_eq!(stamps(&request, &mapped), fresh);
-    assert_eq!(stamps(&request, &mapped), fresh, "the kept mapping differs");
-}
-
-#[test]
-fn a_file_git_does_not_list_is_mapped_alone_and_the_rest_only_once() {
-    let fixture = owned_tree("", "", "");
-    let root = fixture.project.root.clone();
-    let tools = [shell()];
-    let request = fixture.request(&root, &tools);
-    let ignored = Path::new("app/node_modules-copy/source.txt");
-    let fresh = stamps(&request, &look(&request).unwrap());
-    assert!(fresh.iter().any(|stamp| stamp.key().0 == ignored));
-
-    let listing = look(&request).unwrap();
-    let mapped = || MAPPED.with(std::cell::Cell::get);
-    assert_eq!(stamps(&request, &listing), fresh);
-    let first = mapped();
-    assert_eq!(stamps(&request, &listing), fresh);
-    assert_eq!(mapped() - first, 1, "only the ignored file is mapped again");
-}
-
-#[test]
-fn second_look_reuses_mapping_for_equal_list_and_remaps_when_file_added() {
-    let fixture = Fixture::new("", "default", Some("*.txt"));
-    let root = fixture.project.root.clone();
-    let tools = [shell()];
-    let request = fixture.request(&root, &tools);
-
-    let first = look(&request).unwrap();
-    let first_stamps = stamps(&request, &first);
-    assert!(first.mapped_paths() > 0, "first look must map the checkout");
-    assert!(first.stamps.calls() > 0);
-
-    let second = first.next(deadline()).unwrap();
-    let second_stamps = stamps(&request, &second);
-    assert_eq!(second_stamps, first_stamps);
-    assert_eq!(
-        second.mapped_paths(),
-        0,
-        "second look must reuse the first mapping when the file list is equal"
-    );
-    assert!(
-        second.stamps.calls() > 0,
-        "second look must still re-stat every file beside the list"
-    );
-
-    fs::write(root.join("added.txt"), "added\n").unwrap();
-    let third = second.next(deadline()).unwrap();
-    let third_stamps = stamps(&request, &third);
-    assert!(
-        third.mapped_paths() > 0,
-        "second look must remap once a file is added to the checkout"
-    );
-    assert!(
-        third_stamps
-            .iter()
-            .any(|stamp| stamp.key().0 == Path::new("added.txt")),
-        "added file must reach the remapped target"
-    );
 }
 
 #[test]
@@ -254,19 +178,4 @@ fn a_timed_out_target_does_not_fail_another_sharing_the_listing() {
         .expect("a healthy target sharing the listing must still succeed");
     assert_eq!(ok.len(), 3);
     assert_eq!(listing.stamps.calls(), 3);
-}
-
-/// The text comparison keeps exactly the entries whose path starts with the folder.
-#[test]
-fn a_folder_holds_its_own_entries_and_none_of_a_neighbour_with_a_longer_name() {
-    let listed = ["a", "a-b/x", "a/", "a/b/x", "a/bc", "ab/x", "b/a/x", "x"].map(str::to_owned);
-    for folder in ["", "a", "a/b", "ab", "b", "x", "none"] {
-        let folder = Path::new(folder);
-        let kept: Vec<_> = crate::declared::listing::below(&listed, folder).collect();
-        let meant: Vec<_> = listed
-            .iter()
-            .filter(|entry| Path::new(entry).starts_with(folder))
-            .collect();
-        assert_eq!(kept, meant, "{}", folder.display());
-    }
 }

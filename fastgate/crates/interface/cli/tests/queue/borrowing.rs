@@ -6,7 +6,7 @@ use super::{Bg, held::hold_script, launched, sample};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{FIXED_QUEUE as FIXED, Sample, commit, stderr, stdout};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -33,6 +33,20 @@ impl Machine {
             signs,
             env: Vec::new(),
         }
+    }
+
+    /// All the runs of the machine share 21 GiB. One of 14 cases that use no core has 11 of them and
+    /// borrows 4.5 more.
+    fn shares_21_gib(&mut self) {
+        let global = self.sample.home.path().join("fastgate/fastgate.toml");
+        let text = std::fs::read_to_string(&global).unwrap();
+        let text = text.replace("memory = \"0%\"", "memory = \"107GiB\"");
+        std::fs::write(&global, text).unwrap();
+        self.env = vec![
+            ("FG_TEST_COLD_MEMORY_MIB", "1024"),
+            ("FG_TEST_THREAD_MEMORY_MIB", "1024"),
+            ("FG_TEST_BUSY_CORES", "0.5 0.5"),
+        ];
     }
 
     fn sign(&self, name: &str) -> PathBuf {
@@ -69,7 +83,7 @@ impl Machine {
             let cases: String = names.iter().map(case).collect();
             format!(
                 "#![cfg(test)]\nfn wait(sign: &str) {{\n\
-                 std::fs::write(format!(\"{{sign}}.on\"), \"\").unwrap();\n\
+                 std::fs::write(format!(\"{{sign}}.on\"), std::process::id().to_string()).unwrap();\n\
                  while !std::path::Path::new(&format!(\"{{sign}}.end\")).exists() {{\n\
                  std::thread::sleep(std::time::Duration::from_millis(20));\n}}\n}}\n{cases}"
             )
@@ -152,8 +166,13 @@ impl Machine {
 
     /// Another run, which waits for threads when this returns.
     fn peer(&self, script: &str) -> Bg {
-        let args = ["queue", "exec", "--run", "peer", "--threads", "1-16"];
-        let work = ["--memory", "64MiB", "--", "sh", "-c", script];
+        self.waits(("1-16", "64MiB"), script)
+    }
+
+    /// Another run, which waits for `threads` or `memory` when this returns.
+    fn waits(&self, (threads, memory): (&str, &str), script: &str) -> Bg {
+        let args = ["queue", "exec", "--run", "peer", "--threads", threads];
+        let work = ["--memory", memory, "--", "sh", "-c", script];
         let args = [&args[..], &work].concat();
         let peer = Bg::spawn(&self.sample, &args, &[FIXED], Stdio::null(), None);
         let limit = Instant::now() + PATIENCE;
@@ -161,6 +180,21 @@ impl Machine {
             std::thread::sleep(Duration::from_millis(10));
         }
         peer
+    }
+
+    /// Waits until the run has seen the one that waits and gave way to it. From then on no case of
+    /// its own takes a thread that comes free; before, it cannot know that somebody waits.
+    fn gives_way(&self) {
+        let gave_way = |entry: std::fs::DirEntry| {
+            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            let record = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+            record["gave_way"] == true
+        };
+        let limit = Instant::now() + PATIENCE;
+        while !self.sample.queue_entries("leases").any(gave_way) {
+            assert!(Instant::now() < limit, "the run never gave way");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -275,6 +309,111 @@ fn cases_that_leave_a_core_idle_let_more_of_them_start() {
     }
 }
 
+/// The memory of a run is used up before its cases are. While a core is idle it borrows more for each
+/// next one: as a run of one target, of two, and as the tests of a gate, which goes on after them.
+#[test]
+fn cases_that_leave_a_core_idle_start_on_borrowed_memory() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let tests = names('t');
+    let (one, two) = tests.split_at(7);
+    let run: &[&str] = &["run", "--no-cache", "--json"];
+    let gate: &[&str] = &["gate", "--test-all", "--no-cache", "--json"];
+    let whole: &[&str] = &["gate", "--all", "--no-cache", "--json"];
+    let after = "[target.after]\nrunner = \"command\"\nrung = \"check\"\ncommand = [\"true\"]\n\
+                 [gate]\nwithout = [\"lint\", \"typecheck\"]\n";
+    for (args, targets, more) in [
+        (run, &[("one", &tests[..])][..], ""),
+        (run, &[("one", one), ("two", two)], ""),
+        (whole, &[("one", &tests)], after),
+        (gate, &[("one", one), ("two", two)], ""),
+    ] {
+        let mut machine = Machine::new("keep");
+        machine.env = vec![
+            ("FG_TEST_COLD_MEMORY_MIB", "1024"),
+            ("FG_TEST_THREAD_MEMORY_MIB", "1024"),
+            ("FG_TEST_BUSY_CORES", "0.5 0.5"),
+        ];
+        machine.rust_targets(targets, more);
+        commit(machine.sample.dir.path(), "a project");
+        let started = machine.start(args);
+        assert_eq!(machine.at_once(&tests, 14), 14, "{args:?} {targets:?}");
+        machine.end(&tests);
+        passed(started);
+    }
+}
+
+/// The test worker of a gate is killed while its cases hold 15 of the 21 GiB that all runs share, some
+/// of them as a loan. The gate goes on with its next rung, and another run has room for its 8 GiB.
+#[test]
+fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let tests = names('t');
+    let mut machine = Machine::new("keep");
+    machine.shares_21_gib();
+    let after = machine.targets(&["after".to_owned()], "rung = \"check\"\n");
+    let gate = "[gate]\nwithout = [\"lint\", \"typecheck\"]\n";
+    machine.rust_targets(&[("one", &tests)], &(after + gate));
+    commit(machine.sample.dir.path(), "a project");
+    let first = machine.holds("first", "1");
+    let started = machine.start(&["gate", "--all", "--no-cache", "--json"]);
+    assert_eq!(machine.at_once(&tests, 10), 10, "1.5 GiB for each");
+    let case = std::fs::read_to_string(machine.sign("t1.on")).unwrap();
+    let worker = test_worker(case.parse().unwrap());
+    let killed = Command::new("kill").args(["-9", &worker]).status().unwrap();
+    assert!(killed.success());
+    let after = ["after".to_owned()];
+    assert_eq!(machine.at_once(&after, 1), 1, "the gate goes on");
+    drop(first);
+    let mut peer = machine.waits(("1", "8GiB"), "true");
+    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the gate");
+    machine.end(&after);
+    let out = started.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "the tests are not known");
+}
+
+/// The process that started the test case `pid` as a worker of a gate: the closest `fastgate run`
+/// above it.
+fn test_worker(mut pid: u32) -> String {
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let (_, fields) = stat.rsplit_once(')').unwrap();
+        pid = fields.split_whitespace().nth(1).unwrap().parse().unwrap();
+        assert!(pid > 1, "no worker above the case");
+        let words = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+        if words.split(|byte| *byte == 0).any(|word| word == b"run") {
+            return pid.to_string();
+        }
+    }
+}
+
+/// All the runs of the machine share 21 GiB, of which a run has 11 and borrows 4.5. Another one that
+/// needs 6 has a thread, and starts as soon as enough cases ended, not only when the whole run did.
+#[test]
+fn borrowed_memory_goes_back_to_a_run_that_waits() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let tests = names('t');
+    let mut machine = Machine::new("keep");
+    machine.shares_21_gib();
+    machine.rust_targets(&[("one", &tests)], "");
+    let first = machine.holds("first", "1");
+    let run = machine.start(&["run", "one", "--no-cache", "--json"]);
+    assert_eq!(machine.at_once(&tests, 14), 14);
+    let mut peer = machine.waits(("1", "6GiB"), "true");
+    drop(first);
+    let early = peer.wait_for_exit(Duration::from_millis(500));
+    assert!(early.is_none(), "5 GiB are left: {early:?}");
+    machine.end(&tests[..9]);
+    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
+    machine.end(&tests);
+    passed(run);
+}
+
 /// One target ends its cases while another still has some that wait. They take none of the threads
 /// that come free, because those go to the other run, which starts at once.
 #[test]
@@ -293,6 +432,7 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     let on = |name: &&String| machine.sign(&format!("{name}.on")).exists();
     let running: Vec<String> = long.iter().filter(on).cloned().collect();
     let mut peer = machine.peer("true");
+    machine.gives_way();
     machine.end(short);
     machine.end(&running[..running.len().saturating_sub(8)]);
     assert_eq!(

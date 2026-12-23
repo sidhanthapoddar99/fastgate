@@ -5,6 +5,7 @@ use super::kind::Child;
 use super::{Phase, Stop, Walk, too_much};
 use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir};
 use crate::files::stamp::{refused, unreadable};
+use fastgate_base::fs::file::shut;
 use std::time::Instant;
 use std::{fs, io};
 
@@ -111,7 +112,17 @@ impl Walk<'_> {
     ) -> Result<(), Stop> {
         self.check_time(path)?;
         let failed = |why| unreadable(path, &why);
-        for entry in read_dir(&self.look.root.join(path)).map_err(failed)? {
+        let full = self.look.root.join(path);
+        let listed = match read_dir(&full) {
+            // It counts by being shut, and its files join the key once they can be read. Where the
+            // config means this very folder, something else than a test may read it.
+            Err(why) if shut(&full, &why) && !self.globs.spells(path) => {
+                self.shut.insert(path.to_owned());
+                return Ok(());
+            }
+            listed => listed.map_err(failed)?,
+        };
+        for entry in listed {
             let entry = entry.map_err(failed)?;
             self.inspect(path, visits)?;
             let name = entry

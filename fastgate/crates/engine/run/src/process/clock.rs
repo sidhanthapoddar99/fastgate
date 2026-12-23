@@ -1,9 +1,8 @@
 //! A target's own clock, which its deadline is read against. It stands still while the target waits
 //! for the builds of others, or for the memory they hold, and runs nothing itself: that time
 //! belongs to the others, which have limits of their own. While anything of the target runs, the
-//! clock goes on, so a build or a case that hangs still meets the deadline. It stands still too
-//! while one of its commands waits until the machine has room to start it, whatever runs beside
-//! it, because no command's limit holds that wait.
+//! clock goes on, so a build or a case that hangs still meets the deadline. A command that waits
+//! until the machine has room to start it waits for others too.
 
 use fastgate_base::sync::lock;
 use std::sync::Mutex;
@@ -13,7 +12,6 @@ use std::time::{Duration, Instant};
 static TARGET: Mutex<Work> = Mutex::new(Work {
     running: 0,
     waiting: 0,
-    starts: 0,
     since: None,
     stood: Duration::ZERO,
 });
@@ -21,8 +19,6 @@ static TARGET: Mutex<Work> = Mutex::new(Work {
 struct Work {
     running: usize,
     waiting: usize,
-    /// The commands that wait for room to start.
-    starts: usize,
     /// When the clock stopped, while it stands still.
     since: Option<Instant>,
     /// How long it stood still before.
@@ -36,7 +32,7 @@ impl Work {
             self.stood += now.duration_since(since);
         }
         change(self);
-        let stands = self.starts > 0 || (self.waiting > 0 && self.running == 0);
+        let stands = self.waiting > 0 && self.running == 0;
         self.since = stands.then_some(now);
     }
 }
@@ -84,20 +80,6 @@ impl Drop for Waiting {
     }
 }
 
-/// A command of the target waits for room to start until this is dropped.
-pub(super) struct Starts(());
-
-pub(super) fn starts() -> Starts {
-    lock(&TARGET).change(|work| work.starts += 1);
-    Starts(())
-}
-
-impl Drop for Starts {
-    fn drop(&mut self) {
-        lock(&TARGET).change(|work| work.starts -= 1);
-    }
-}
-
 /// Sleeps for `time` as a target that waits for others.
 pub fn wait(time: Duration) {
     let _waiting = waiting();
@@ -105,11 +87,10 @@ pub fn wait(time: Duration) {
 }
 
 #[test]
-fn the_clock_stands_still_while_the_target_waits_and_runs_nothing_or_waits_for_room() {
+fn the_clock_stands_still_while_the_target_waits_and_runs_nothing() {
     let mut work = Work {
         running: 0,
         waiting: 0,
-        starts: 0,
         since: None,
         stood: Duration::ZERO,
     };
@@ -124,13 +105,5 @@ fn the_clock_stands_still_while_the_target_waits_and_runs_nothing_or_waits_for_r
     work.change(|work| work.waiting -= 1);
     assert!(stands(&work), "one still waits");
     work.change(|work| work.waiting -= 1);
-    assert!(!stands(&work));
-    work.change(|work| work.running += 1);
-    work.change(|work| work.starts += 1);
-    assert!(
-        stands(&work),
-        "a start waits for room beside a case that runs"
-    );
-    work.change(|work| work.starts -= 1);
     assert!(!stands(&work));
 }

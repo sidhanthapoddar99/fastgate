@@ -11,6 +11,7 @@ pub(crate) mod busy;
 pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod go_seed;
+mod history;
 pub(crate) mod interrupt;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;
@@ -289,6 +290,17 @@ impl Sample {
             .into_iter()
             .flatten()
             .flatten()
+    }
+
+    /// The ID of the one run that holds a lease. The claims of its workers lie beside the lease, and
+    /// keep nothing free.
+    pub(crate) fn running_lease(&self) -> String {
+        let lease = self.queue_entries("leases").find_map(|entry| {
+            let lease: Value = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            let run = lease["run"].as_str().filter(|_| lease["kept"].is_object());
+            run.map(str::to_owned)
+        });
+        lease.expect("the run's lease")
     }
 
     /// Sets one limit that `run` keeps free on the sample's machine, such as `floor`, and gives the
@@ -672,6 +684,32 @@ impl Sample {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// The file that a command by this name runs, as the system names a process's program: `dash` for
+/// `sh` on some systems.
+pub(crate) fn program(name: &str) -> String {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let found = std::env::split_paths(&path).find_map(|dir| dir.join(name).canonicalize().ok());
+    let file = found.as_deref().and_then(Path::file_name).expect(name);
+    file.to_str().expect("UTF-8").to_owned()
+}
+
+/// The files below `root` that hold `text`.
+pub(crate) fn files_with(root: &Path, text: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let holds = |path: &Path| {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    let below = |path: PathBuf| match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => files_with(&path, text),
+        Ok(meta) if meta.is_file() && holds(&path) => vec![path],
+        _ => Vec::new(),
+    };
+    files.flat_map(|entry| below(entry.path())).collect()
 }
 
 pub(crate) fn alive(pid: i32) -> bool {

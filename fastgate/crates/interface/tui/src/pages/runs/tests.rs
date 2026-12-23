@@ -135,7 +135,9 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
 
 #[test]
 fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
-    let screen = screen(story(), FULL, "down ".repeat(8).as_str());
+    // With its detail read a little further down.
+    let keys = "down ".repeat(8) + &"J ".repeat(3);
+    let screen = screen(story(), FULL, &keys);
     let row = row(&screen, "13:31");
     // The row says it where it has the columns, else the detail does.
     match screen.contains("REUSED") {

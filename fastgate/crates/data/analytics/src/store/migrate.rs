@@ -7,6 +7,7 @@
 //! to open the store or start a write.
 
 mod full_runs;
+mod short_ids;
 mod summaries;
 
 use super::open_error;
@@ -42,6 +43,7 @@ pub(crate) const OVERLAP_SCHEMA: u32 = 15;
 pub(crate) const SUMMARIES_SCHEMA: u32 = 16;
 pub(crate) const TRACKED_SCHEMA: u32 = 17;
 pub(crate) const FULL_RUNS_SCHEMA: u32 = 18;
+pub(crate) const SHORT_ID_SCHEMA: u32 = 19;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -134,6 +136,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: FULL_RUNS_SCHEMA,
         sql: full_runs::FULL_RUNS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: SHORT_ID_SCHEMA,
+        sql: short_ids::SHORT_IDS,
         oldest_usable: 4,
     },
 ];

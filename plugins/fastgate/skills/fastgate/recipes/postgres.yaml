@@ -4,13 +4,15 @@
 # `sudo apt-get install postgresql-client`. Each test's copy and drop then took 80 ms together on an
 # 8-core server, against 164 ms without it. With no `psql` on PATH the recipe still works: it falls
 # back to `docker exec` and the client in the server's own container.
-inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
+#
+# Copy postgres.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
+inputs: ["migrations/*.sql"]
 # The server runs this exact image. Pull it once: docker pull postgres:19.0-alpine
 identity:
   run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
 
-# What the server may use and what the queue reserves for it, its data folder in memory included.
-# From fastgate 0.5.2. A server that needs more is killed, and the run then names this key.
+# What the server may use, its data folder in memory included. fastgate reserves the same for it.
+# A server that needs more is killed, and the run then names this key.
 memory: 1GiB
 
 # Once for each set of inputs. DATABASE_URL reaches the steps after the server's.

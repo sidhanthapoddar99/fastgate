@@ -11,13 +11,13 @@ use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
-/// Every page with a list beside or under its detail, and each tab of Analytics, as the keys that
+/// Every page with a list beside or under its detail, and each tab of Activity, as the keys that
 /// open it.
 fn every_page() -> Vec<String> {
     let mut keys = Vec::new();
     for page in Page::ALL.into_iter().filter(|p| !p.is_setup()) {
         let Some(digit) = page.key() else { continue };
-        if page == Page::Analytics {
+        if page == Page::Activity {
             for n in 0..Tab::ALL.len() {
                 keys.push(format!("{digit}{}", " tab".repeat(n)));
             }
@@ -109,7 +109,7 @@ fn a_command_under_its_button_is_what_c_copies() {
             };
             let block: Vec<String> = lines[head + 1..]
                 .iter()
-                .take_while(|l| copied(l).is_some())
+                .take_while(|l| copied(l, Button::Copy).is_some())
                 .map(|l| plain(&l.spans))
                 .collect();
             assert_eq!(block.join(" "), text, "{keys}: row {at}");
@@ -131,7 +131,7 @@ fn a_click_on_the_copy_button_copies_as_c_does() {
         .skip(usize::from(inner.y))
         .find_map(|(y, line)| {
             let inside: String = line.chars().skip(usize::from(inner.x)).collect();
-            let x = inside.find(crate::widgets::details::COPY)?;
+            let x = inside.find("⧉ c")?;
             let x = inside[..x].chars().count();
             Some((inner.x + u16::try_from(x).ok()?, u16::try_from(y).ok()?))
         })
@@ -149,4 +149,66 @@ fn a_click_on_the_copy_button_copies_as_c_does() {
     };
     assert_eq!(copies(&clicked).len(), 1, "{screen}");
     assert_eq!(copies(&clicked), copies(&keyed));
+}
+
+/// The run's ID, from its line in a detail: the text between the name and the button.
+fn id_of(line: &str) -> Option<&str> {
+    line.strip_prefix("Run ID")?.trim().split("  ").next()
+}
+
+#[test]
+fn the_detail_of_every_run_that_ended_shows_the_id_that_i_copies() {
+    let mut pages = Vec::new();
+    for keys in every_page() {
+        let mut s = Stage::new(story());
+        s.press(&keys);
+        let app = s.app();
+        let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+        let shown = shown.expect("a page");
+        for at in 0..shown.fixed.items.len() {
+            let room = crate::pages::Room {
+                width: 60,
+                rows: crate::pages::Room::ALL,
+            };
+            let lines = shown.model.detail(&cx, at, room).lines;
+            let told = lines.iter().find(|l| button(l, Button::CopyId).is_some());
+            let told = told.map(|line| plain(&line.spans));
+            let id = shown.model.run_id(&cx, at);
+            assert_eq!(
+                told.as_deref().and_then(id_of),
+                id.as_deref(),
+                "{keys}: row {at}: {told:?}"
+            );
+            if id.is_some() && !pages.contains(&app.page) {
+                pages.push(app.page);
+            }
+        }
+    }
+    assert_eq!(pages, [Page::Now, Page::Runs]);
+}
+
+#[test]
+fn a_click_on_the_button_of_the_id_copies_it_as_i_does() {
+    for keys in ["2 down", "2 down enter", "2 down down down enter"] {
+        let mut s = Stage::new(story());
+        s.press(keys);
+        let screen = s.screen(120, 40);
+        let app = s.app();
+        let all = (0..40).flat_map(|y| (0..120).map(move |x| (x, y)));
+        let place = all
+            .into_iter()
+            .find(|at| app.button_at((*at).into()) == Some(Button::CopyId))
+            .unwrap_or_else(|| panic!("{keys}: no button\n{screen}"));
+        s.did.clear();
+        s.mouse(MouseEventKind::Down(MouseButton::Left), place);
+        let clicked = std::mem::take(&mut s.did);
+        s.press("i");
+        let keyed = std::mem::take(&mut s.did);
+        let [Effect::Copy(id)] = clicked.as_slice() else {
+            panic!("{keys}: {clicked:?}");
+        };
+        assert_eq!(id.len(), 12, "{id}");
+        assert!(screen.contains(id), "{keys}: {id}\n{screen}");
+        assert_eq!(clicked, keyed, "{keys}");
+    }
 }

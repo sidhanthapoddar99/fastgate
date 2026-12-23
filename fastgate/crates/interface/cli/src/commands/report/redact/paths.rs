@@ -97,7 +97,7 @@ pub(super) fn paths(text: &str) -> (String, usize) {
             if token.starts_with("///") {
                 out.push_str("//");
             }
-            out.push_str("<path>");
+            out.push_str(super::PATH);
             count += 1;
             before = Some('>');
             rest = &rest[end..];

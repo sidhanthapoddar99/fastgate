@@ -16,6 +16,8 @@ mod created;
 mod environment;
 mod first_here;
 mod git_calls;
+#[cfg(unix)]
+mod hidden;
 mod holes;
 mod left_behind;
 #[cfg(target_os = "linux")]
@@ -32,12 +34,15 @@ mod reads_table;
 mod red_ends;
 mod rewrites;
 mod rooted;
+#[cfg(unix)]
+mod routes;
 mod runners;
 mod rust;
 mod shadow;
 mod shadow_builds;
 mod stale_guard;
 mod step_context;
+mod step_reads;
 mod unseen;
 mod whole;
 #[cfg(unix)]

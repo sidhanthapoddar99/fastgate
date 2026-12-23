@@ -111,18 +111,28 @@ fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
 }
 
 /// The limit of a live slice goes up in the kernel, and the manager keeps the new number: it would
-/// write its own again at its next reload.
+/// write its own again at its next reload. The line of a gate, above which the kernel slows it down,
+/// goes up as well.
 #[test]
 fn a_live_slice_gets_a_higher_memory_limit() {
     if !cgroup::manager::available() {
         return;
     }
-    let slice = Slice::for_run(&fastgate_base::RunId::new("raised-limit").expect("run ID"));
-    let owner = slice.create("raised", 256 << 20, 100).expect("a slice");
+    raises_its_limit("raised-limit", super::super::MemoryHigh::Unlimited);
+    raises_its_limit("raised-gate", super::super::MemoryHigh::Gate);
+}
+
+fn raises_its_limit(run: &str, high: super::super::MemoryHigh) {
+    let slice = Slice::for_run(&fastgate_base::RunId::new(run).expect("run ID"));
+    let owner = slice
+        .create_held(None, "raised", 256 << 20, 100, high)
+        .expect("a slice");
     let owner = bind_live(&slice, &owner);
     let mut payload = start_payload(&slice);
     let raised = slice.raise_memory(512 << 20, client::deadline());
     let kernel = std::fs::read_to_string(slice.dir.join("memory.max"));
+    let line = high.verify(&slice.dir);
+    let kept = (slice.allows(256 << 20), slice.allows(513 << 20));
     let mut show = user_command("systemctl");
     show.args([
         "--user",
@@ -135,6 +145,8 @@ fn a_live_slice_gets_a_higher_memory_limit() {
     slice.stop_owned(&owner, false).expect("retire the slice");
     let _ = payload.wait();
     assert_eq!(raised, Ok(true));
+    assert_eq!(line, Ok(()));
+    assert_eq!(kept, (true, false));
     assert_eq!(kernel.expect("a limit").trim(), (512 << 20).to_string());
     assert_eq!(String::from_utf8_lossy(&manager).trim(), "536870912");
 }

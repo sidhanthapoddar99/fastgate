@@ -1,6 +1,7 @@
 //! Explain the current selection or a recorded run for a single target.
 
 use super::load_args::{CONFIG_VARS, load_args};
+use super::named_run;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::{
     runview::{self, explain},
@@ -27,8 +28,8 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Show the changed path and rule that reach t, when one does",
             },
             Example {
-                run: "fastgate why t --run old-run",
-                does: "Explain t from retained evidence, or report that the evidence is unavailable",
+                run: "fastgate why t --run 4f2a9c01d7be",
+                does: "Explain t from what that run kept, or say that nothing is kept",
             },
         ],
         failing: &[Example {
@@ -62,7 +63,7 @@ fn command() -> Command {
                 .long("run")
                 .value_name("ID")
                 .conflicts_with("changed")
-                .help("Read the explanation retained by this run"),
+                .help("Read the explanation that this run kept: its ID, or the first 6 characters or more"),
         )
         .args(load_args())
 }
@@ -76,10 +77,10 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     {
         return Ok(outcome);
     }
+    let run = run.map(|asked| internal(&loaded, asked)).transpose()?;
     let source = if run.is_some() { "recorded" } else { "current" };
-    let target = match run {
+    let target = match &run {
         Some(run) => {
-            fastgate_base::RunId::new(run)?;
             let project = runview::project_id(&loaded)?;
             explain::recorded(&loaded.root, &project, run, name)
         }
@@ -91,7 +92,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
                 &loaded,
                 &opened,
                 changed,
-                crate::selection::unseen::Settle::ReadOnly,
+                crate::selection::unseen::Sight::ReadOnly,
             )?;
             explain::Selection::from_pick(&pick, name).map(|selection| explain::Target {
                 selection,
@@ -116,6 +117,12 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("run_id", run)
         .field("explanation", target)
         .diagnostics(warnings))
+}
+
+/// The internal ID of the run that `asked` names, under which it left its explanation.
+fn internal(loaded: &fastgate_workspace::config::Loaded, asked: &str) -> Result<String, Failure> {
+    let run = named_run::of_project(loaded, asked)?;
+    Ok(run.map_or_else(|| asked.to_owned(), |run| run.id))
 }
 
 fn latest_cache(

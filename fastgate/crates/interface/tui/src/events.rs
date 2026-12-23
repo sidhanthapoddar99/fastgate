@@ -17,12 +17,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub(crate) use threads::read_keys;
-use threads::{Outbox, do_work, documents, thread};
+use threads::{Outbox, do_work, documents, keep_places, thread};
 
 /// The screen looks at the clock this long after its second. The reader starts on the second, so
 /// one frame shows the new document and the new time.
 const AFTER_MS: u64 = 50;
-/// How long a theme that is being saved may hold up the end.
+/// How long a theme or a place that is being saved may hold up the end.
 const SAVING: Duration = Duration::from_secs(1);
 /// How long an install that is under way may hold it up. Ctrl-C ends the wait before.
 const INSTALLING: Duration = Duration::from_secs(120);
@@ -31,6 +31,8 @@ pub(crate) enum Mail {
     Said(Msg),
     /// A document lies in the slot.
     Document,
+    /// So many of the places sent to be kept are dealt with.
+    Kept(u32),
     /// The view cannot go on, and this is why.
     Ended(String),
 }
@@ -45,8 +47,11 @@ pub(crate) struct Links {
     slot: Slot,
     asks: Sender<Ask>,
     work: Sender<Work>,
+    places: Sender<String>,
     actions: Arc<dyn Actions>,
     saving: u32,
+    /// How many places are still to be kept.
+    keeping: u32,
     /// A newer fastgate is being put in place.
     installing: bool,
 }
@@ -71,13 +76,20 @@ impl Links {
         })?;
         let (does, back) = (Arc::clone(&actions), mail.clone());
         thread("fastgate-tui-work", move || do_work(&*does, &todo, &back))?;
+        let (places, left) = channel();
+        let (keeps, kept) = (Arc::clone(&actions), mail.clone());
+        thread("fastgate-tui-place", move || {
+            keep_places(&*keeps, &left, &kept);
+        })?;
         let links = Self {
             mail,
             slot,
             asks,
             work,
+            places,
             actions,
             saving: 0,
+            keeping: 0,
             installing: false,
         };
         Ok((links, inbox))
@@ -116,6 +128,9 @@ impl Links {
                 };
                 drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
             }
+            Effect::KeepPlace(place) => {
+                self.keeping += u32::from(self.places.send(place).is_ok());
+            }
             Effect::Export => self.run_export()?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
@@ -136,6 +151,10 @@ impl Links {
                 let mut slot = lock(&self.slot);
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
+            Mail::Kept(places) => {
+                self.keeping = self.keeping.saturating_sub(places);
+                None
+            }
             Mail::Said(msg) => {
                 self.saving = self
                     .saving
@@ -148,8 +167,8 @@ impl Links {
         })
     }
 
-    /// A theme chosen just before the end is still saved, and an install that is under way ends
-    /// first, unless the person or a request to stop ends the wait.
+    /// A theme or a page chosen just before the end is still saved, and an install that is under
+    /// way ends first, unless the person or a request to stop ends the wait.
     fn finish(
         &mut self,
         app: &mut App,
@@ -182,7 +201,7 @@ impl Links {
         if self.installing && !self.actions.stop_asked() {
             return Some(INSTALLING);
         }
-        (self.saving > 0).then_some(SAVING)
+        (self.saving > 0 || self.keeping > 0).then_some(SAVING)
     }
 }
 

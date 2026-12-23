@@ -1,7 +1,7 @@
 //! An explicit reads promise may narrow one native suite. The import scan can only add
 //! inputs or make the whole checkout count again.
 
-use fastgate_cache::{declared::Listing, files::Kind};
+use fastgate_cache::{Unkeyable, declared::Listing, files::Kind};
 use fastgate_diag::{Diagnostic, codes::select::READS_TABLE_BAD};
 use fastgate_reuse::table::{Language, Table};
 use fastgate_workspace::{
@@ -51,7 +51,7 @@ pub(super) fn selected(
     listing: &Listing<'_>,
     files: &mut Vec<PathBuf>,
     facts: &mut Vec<(String, String)>,
-) -> Result<Option<Vec<String>>, fastgate_cache::Unkeyable> {
+) -> Result<Option<Vec<String>>, Unkeyable> {
     let Some(SuiteTool::Bun {
         files: Some(spec), ..
     }) = run.kind.suite().map(|s| &s.tool)
@@ -62,7 +62,7 @@ pub(super) fn selected(
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let selected = spec
         .select(root, cwd, listing.inventory())
-        .map_err(fastgate_cache::Unkeyable::new)?;
+        .map_err(Unkeyable::new)?;
     let directory = spec.directory(root, cwd);
     files.extend(selected.iter().map(|name| directory.join(name)));
     let digest = Sha256::digest(selected.join("\0"));
@@ -77,10 +77,11 @@ impl super::Run<'_> {
 }
 
 /// A scan never follows links, reads private files, or mixes sources from two snapshots.
-/// A project below the checkout root cannot account for imports from above it.
-pub(super) fn inputs(
+/// A project below the checkout root cannot account for imports from above it. `alone` asks which
+/// files a look for the target alone reads, or gives nothing for a target that counts every file.
+pub(super) fn inputs<A: Fn(&str) -> bool>(
     run: &Run,
-    listing: &Listing<'_>,
+    (listing, alone): (&Listing<'_>, impl FnOnce() -> Result<Option<A>, Unkeyable>),
     env: &[(OsString, OsString)],
     python: Option<&Path>,
 ) -> Option<Vec<PathBuf>> {
@@ -105,7 +106,9 @@ pub(super) fn inputs(
     {
         return None;
     }
-    let bytes = contents(scan, listing)?;
+    let alone = alone().ok()?;
+    let read = |path: &str| alone.as_ref().is_none_or(|alone| alone(path));
+    let bytes = contents(scan, listing, &read)?;
     let sources = Sources {
         files: listing
             .inventory()
@@ -129,14 +132,22 @@ pub(super) fn inputs(
 }
 
 /// Read at most 1 MiB per file and 32 MiB per checkout. A scan that would need
-/// more memory, or cannot verify a file against the listing, narrows nothing.
-fn contents<'a>(scan: Scan, listing: &'a Listing<'_>) -> Option<BTreeMap<&'a String, Vec<u8>>> {
+/// more memory, or cannot verify a file against the listing, narrows nothing, whatever the
+/// listing holds for the targets beside this one.
+fn contents<'a>(
+    scan: Scan,
+    listing: &'a Listing<'_>,
+    read: &dyn Fn(&str) -> bool,
+) -> Option<BTreeMap<&'a String, Vec<u8>>> {
     let root = listing.root();
     let mut bytes = BTreeMap::new();
     let mut remaining = 32 << 20;
     for path in listing.inventory() {
         if scan.reads(path) {
-            let state = listing.files().file(Path::new(path))?;
+            let state = listing
+                .files()
+                .file(Path::new(path))
+                .filter(|_| read(path))?;
             if state.kind != Kind::File || fastgate_base::forbidden(Path::new(path)) {
                 return None;
             }

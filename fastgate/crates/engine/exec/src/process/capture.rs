@@ -1,7 +1,6 @@
 //! Captures complete native reports privately, within the runner's process supervisor: on Linux
 //! in a slice or fastgate's own subreaped tree, elsewhere in a producer home of the session's own.
 
-use super::room::Checked;
 use super::{Retire, drain, owned};
 use fastgate_diag::{Diagnostic, codes};
 use std::time::{Duration, Instant};
@@ -84,23 +83,24 @@ pub type WorkCheck<'a> = &'a (
     owned::WorkPhase,
     Option<Instant>,
     &mut dyn FnMut() -> fastgate_diag::Result<()>,
-) -> Checked
+) -> fastgate_diag::Result<()>
             + Sync
     );
 
 /// Waits until the machine has room for the command, for at most `limit`. The command's own time
-/// and limit begin only after that. The check says what it waited.
+/// and limit begin only after that.
 fn wait_for_room(check: Option<WorkCheck<'_>>, limit: Duration) -> Result<(), Failed> {
-    let Some(check) = check else { return Ok(()) };
     let until = Instant::now().checked_add(limit);
-    match check(owned::WorkPhase::Preflight, until, &mut || Ok(())) {
-        Ok(_) => Ok(()),
-        Err(why) if owned::launches_blocked() || why.code.id == codes::run::CANNOT_START.id => {
-            Err(Failed::Start(why.cause))
+    let check = check.map(|check| check as _);
+    super::room::wait_for_room(check, until).map_err(|why| {
+        if owned::launches_blocked() || why.code.id == codes::run::CANNOT_START.id {
+            Failed::Start(why.cause)
+        } else if until.is_some_and(|until| Instant::now() >= until) {
+            Failed::NoRoom(why)
+        } else {
+            Failed::Refused(why)
         }
-        Err(why) if until.is_some_and(|until| Instant::now() >= until) => Err(Failed::NoRoom(why)),
-        Err(why) => Err(Failed::Refused(why)),
-    }
+    })
 }
 
 /// Where an observed workload's output goes. Its supervisor settles the exit without reading it, so

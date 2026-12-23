@@ -28,7 +28,7 @@ pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
     if !layout::fits(app.size) {
         return None;
     }
-    if app.button_at(at) == Some(Button::Copy) {
+    if matches!(app.button_at(at), Some(Button::Copy | Button::CopyId)) {
         return Some(Tip::new(COPIES));
     }
     if let Some((time, line)) = app.time_at(at) {

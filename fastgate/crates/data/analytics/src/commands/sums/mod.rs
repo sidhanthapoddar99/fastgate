@@ -94,7 +94,7 @@ pub(crate) fn fold(conn: &Connection, source: Source) -> rusqlite::Result<Added>
     Ok(added)
 }
 
-/// [`fold`] with the targets of the same commands: what the day lists need, and Analytics not.
+/// [`fold`] with the targets of the same commands: what the day lists need, and Activity not.
 pub(crate) fn fold_all(conn: &Connection, source: Source) -> rusqlite::Result<Added> {
     let mut added = fold(conn, source)?;
     targets::fold(conn, source, &mut added)?;

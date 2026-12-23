@@ -517,7 +517,9 @@ fn leaf_evidence(
         [session::PartReport::Result { reason, .. }] => *reason,
         _ => None,
     };
+    let mut reused = target.reused_leaves(&[]);
     outcome.job_evidence(Some(JobEvidence::Leaf(LeafEvidence {
+        after_steps: reused.find_map(|(.., pass)| pass.after_steps.clone()),
         reason,
         deferred,
         filter_missed: target.filter_missed,
@@ -704,7 +706,8 @@ fn run_targets(
         if leaf.sample {
             verdicts.sample_every_match();
         }
-        Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
+        let told = (job.leaf(), leaf.prepared.is_some());
+        Start::tell(leaf.start.as_ref(), told, verdicts);
         if let Some(metadata) = leaf.shared_metadata.as_ref().and_then(load_shared_metadata) {
             verdicts.with_shared_metadata(metadata);
         }

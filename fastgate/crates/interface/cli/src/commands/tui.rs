@@ -4,6 +4,7 @@
 
 mod catalogue;
 mod local;
+mod place;
 pub(crate) mod settings;
 
 use super::load_args::{
@@ -11,7 +12,7 @@ use super::load_args::{
 };
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::builder::PossibleValuesParser;
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_status::{Disk, Gatherer, Setup, Status};
 use fastgate_tui::Scheme;
@@ -33,6 +34,10 @@ pub(crate) const SPEC: Spec = Spec {
                 Example {
                     run: "fastgate tui --help",
                     does: "What the live view shows and its keys",
+                },
+                Example {
+                    run: "fastgate tui --last-page",
+                    does: "Open the view on the page it was left on",
                 },
                 Example {
                     run: "fastgate tui theme",
@@ -88,13 +93,28 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics, 7 Improve, \
-Vulnerabilities, and Remote CI and Slop guard, which are coming soon, and the settings: 8 In force, 9 Global, Project and \
-Project local. Keys: 1 to 9 or Tab to change page, arrows or j and k to select a row, Enter to open \
-it, Esc to go back, / to find, s to sort, p to show one project, t to change the time range, n to \
-show or hide narrowed runs, those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the command that the \
-row stands for, r to read everything again, R to restart at once into another fastgate installed in \
-this one's place, as the view does by itself once you pause for 10 seconds, ? to explain the page, q to quit.";
+const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors. Resources: 4 Speed, 5 Disk, 6 Activity, \
+Remote CI. Analytics: Analytics, 7 Improve, Vulnerabilities, AI slop guard, Code quality. \
+Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integrations. Remote CI, \
+Analytics, AI slop guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
+page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to find, s to \
+sort, p to show one project, t to change the time range, n to show or hide narrowed runs, \
+those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the \
+command that the row stands for, r to read everything again, R to restart at once into another \
+fastgate installed in this one's place, as the view does by itself once you pause for 10 \
+seconds, ? to explain the page, q to quit.";
+
+const LAST_PAGE: &str = "last-page";
+/// As a person writes it.
+pub(crate) const LAST_PAGE_FLAG: &str = "--last-page";
+
+/// Where the view opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opens {
+    Now,
+    /// Where it was left.
+    LastPage,
+}
 
 fn command() -> Command {
     let names: Vec<&'static str> = Scheme::ALL.iter().map(|s| s.name()).collect();
@@ -110,6 +130,19 @@ fn command() -> Command {
              script reads `fastgate status --machine --json` instead. Bare `fastgate` opens it \
              too when both are a terminal.\n\n{KEYS}"
         ))
+        .arg(
+            Arg::new(LAST_PAGE)
+                .long(LAST_PAGE)
+                .action(ArgAction::SetTrue)
+                .help("Open where the view was left [default: open on Now]")
+                .long_help(
+                    "Open where the live view was left: its page, tab, time range, project and \
+                     search, and the run that was open. The view keeps its place in `last-page` in \
+                     fastgate's home at each change, so it is there also after its terminal was \
+                     closed; of two views, the last change counts. With no place kept, or one that \
+                     cannot be read, it opens on Now [default: open on Now]",
+                ),
+        )
         .subcommand(
             Command::new("theme")
                 .about("Show or save the live view's colour theme")
@@ -131,7 +164,13 @@ fn command() -> Command {
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("theme", sub)) => theme(sub.get_one::<String>("name").map(String::as_str)),
-        _ => open(ctx.json),
+        _ => open(
+            ctx.json,
+            match m.get_flag(LAST_PAGE) {
+                true => Opens::LastPage,
+                false => Opens::Now,
+            },
+        ),
     }
 }
 
@@ -172,12 +211,12 @@ pub(crate) fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// Opens the view until the person quits.
-pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
-    Ok(Outcome::new().diagnostics(view(json)?))
+pub(crate) fn open(json: bool, opens: Opens) -> Result<Outcome, Failure> {
+    Ok(Outcome::new().diagnostics(view(json, opens)?))
 }
 
 /// Shows the view until the person quits, and returns the warnings about its settings.
-pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
+pub(crate) fn view(json: bool, opens: Opens) -> Result<Vec<Diagnostic>, Failure> {
     if !here(json) {
         return Err(Diagnostic::error(
             &code::NO_TERMINAL,
@@ -200,6 +239,10 @@ pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
         ),
         Err(_) => (None, None),
     };
+    let place = match (opens, &home) {
+        (Opens::LastPage, Ok(home)) => place::kept(home),
+        (Opens::LastPage, Err(_)) | (Opens::Now, _) => None,
+    };
     let source = Live(Gatherer::new(Setup {
         home: home.clone(),
         folder,
@@ -214,7 +257,7 @@ pub(crate) fn view(json: bool) -> Result<Vec<Diagnostic>, Failure> {
     let failed =
         |e: std::io::Error| Diagnostic::error(&code::TERMINAL, format!("the live view ended: {e}"));
     let actions = Arc::new(Local::new(located).map_err(failed)?);
-    fastgate_tui::run(source, actions, scheme, note).map_err(failed)?;
+    fastgate_tui::run(source, actions, scheme, note, place).map_err(failed)?;
     Ok(warnings)
 }
 

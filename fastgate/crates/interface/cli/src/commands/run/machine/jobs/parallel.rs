@@ -10,7 +10,7 @@ mod reused;
 mod services;
 
 use super::super::builds;
-use super::super::idle::Looks;
+use super::super::idle::{During, Looks};
 use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
@@ -236,6 +236,12 @@ fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
 }
 
 impl Driver<'_, '_> {
+    /// Whether the run may ask the queue for more, or give some back.
+    fn owns_grant(&self) -> bool {
+        let plan = self.ctx.run_worker.as_ref();
+        super::super::owns_grant(self.lease, plan, self.work.run_id)
+    }
+
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let mut batch = Batch {
@@ -294,9 +300,10 @@ impl Driver<'_, '_> {
             .map_err(fault)?;
         let targets = batch.graph.nodes().map(JobId::run_name);
         let config = &self.work.loaded.config;
-        let looks = Looks::start(self.lease, config, targets, || batch.suites.table());
-        let driven = self.drive(&mut batch, &dir, steps);
-        drop(looks);
+        let limits = self.owns_grant().then_some(self.limits);
+        let table = || batch.suites.table();
+        let looks = Looks::new((self.lease, limits), config, targets, table);
+        let driven = looks.during(|| self.drive(&mut batch, &dir, steps));
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
             batch
@@ -562,6 +569,7 @@ impl Driver<'_, '_> {
             builds: builds.clone(),
             allowance,
             logs,
+            seen: self.work.picked.seen.clone().unwrap_or_default(),
         })
     }
 

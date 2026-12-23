@@ -187,7 +187,7 @@ fn the_menu_counts_what_needs_a_person_and_stays_whole() {
         "▌Now ●3 1",
         "Errors ✗2 3",
         "Global !1 9",
-        "Analytics 6",
+        "Activity 6",
         "Help ?",
     ] {
         assert!(full.iter().any(|e| e == entry), "{entry} in {full:?}");

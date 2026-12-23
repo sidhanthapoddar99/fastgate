@@ -1,6 +1,7 @@
-//! Where the person is, as one fastgate tells the next that takes its place. It is text, with one
-//! `name=value` in each line. The two are of different versions and either may be the newer one,
-//! so a reader takes the names and values it knows and nothing depends on the rest.
+//! Where the person is, as one view tells the next: the fastgate that takes this one's place, or a
+//! later view that opens where this one was left. It is text, with one `name=value` in each line.
+//! The two may be of different versions and either may be the newer one, so a reader takes the
+//! names and values it knows and nothing depends on the rest.
 
 use super::mode::{Mode, Over, Step};
 use super::opened::{Opened, Pane, What};
@@ -17,6 +18,8 @@ use std::collections::BTreeMap;
 pub(super) struct Back {
     /// The version the view ran before.
     before: Option<String>,
+    /// The project in view, until a document says whether it is still there.
+    project: Option<String>,
     /// The selected row, and how far its detail was scrolled.
     row: Option<(RowKey, usize)>,
     run: Option<OpenRun>,
@@ -38,6 +41,10 @@ const DOCUMENTS: u8 = 5;
 /// A longer value is left out, because a system limits what a program may be started with.
 const LONGEST: usize = 4096;
 
+/// The lines that a later view is not told: what moves while a person reads or arrows through a
+/// page, and the version of a restart. So reading writes nothing to the disk.
+const MOVING: [&str; 4] = ["row", "read", "line", "before"];
+
 /// The values under names that both sides spell the same, and their one spelling.
 const RANGES: [Range; 3] = [Range::Today, Range::Week, Range::Month];
 const DAYS: [Days; 4] = [Days::Today, Days::Week, Days::Month, Days::Kept];
@@ -58,10 +65,10 @@ impl App {
     pub(super) fn leave_word(&self) -> String {
         let (scope, look) = (&self.scope, self.scope.look);
         let mut said = vec![
-            ("page", self.page.title().to_owned()),
+            ("page", self.page.handed_name().to_owned()),
             ("days", range(scope.range).to_owned()),
             ("graph-days", look.days.short().to_owned()),
-            ("tab", look.tab.name().to_owned()),
+            ("tab", look.tab.handed_name().to_owned()),
             ("measure", look.measure.name().to_owned()),
             ("colour", look.colour.name().to_owned()),
             ("find", self.state().find.clone()),
@@ -96,6 +103,39 @@ impl App {
             .collect()
     }
 
+    /// Where a later view opens: [`App::leave_word`] without what is [`MOVING`].
+    pub(super) fn resting_place(&self) -> String {
+        let said = self.leave_word();
+        let rests = |line: &&str| {
+            !MOVING
+                .iter()
+                .any(|name| line.split('=').next() == Some(*name))
+        };
+        said.split_inclusive('\n').filter(rests).collect()
+    }
+
+    /// Asks to keep the place once it changed. `person`: a key or a click came. `waited`: something
+    /// was still to be put back before this message. What comes back by itself is kept already, and
+    /// a place this version could not read stays for the one that can.
+    pub(super) fn keep_place(&mut self, person: bool, waited: bool) -> Option<Effect> {
+        let now = self.resting_place();
+        let comes_back = !person && (waited || self.back.is_some());
+        if comes_back || now == self.kept {
+            self.kept = now;
+            return None;
+        }
+        self.kept.clone_from(&now);
+        Some(Effect::KeepPlace(now))
+    }
+
+    /// The person goes on, so nothing is put back under their hand. A run that was still to be
+    /// opened is then no longer where they are, and the place is kept anew.
+    pub(super) fn wait_no_longer(&mut self) {
+        if self.back.take().is_some_and(|back| back.run.is_some()) {
+            self.kept.clear();
+        }
+    }
+
     /// Goes where the view before this one was. What needs a document waits for it.
     pub(super) fn come_back(&mut self, said: &str) {
         let given: BTreeMap<&str, &str> = said.lines().filter_map(|l| l.split_once('=')).collect();
@@ -108,15 +148,16 @@ impl App {
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
         let look = &mut scope.look;
         look.days = known(&DAYS, Days::short, said("graph-days")).unwrap_or(look.days);
-        look.tab = known(&Tab::ALL, Tab::name, said("tab")).unwrap_or(look.tab);
+        look.tab = known(&Tab::ALL, Tab::handed_name, said("tab")).unwrap_or(look.tab);
         look.measure = known(&MEASURES, Measure::name, said("measure")).unwrap_or(look.measure);
         look.colour = known(&COLOURS, Colour::name, said("colour")).unwrap_or(look.colour);
         let mut back = Back {
             before: owned("before"),
+            project: owned("project"),
             ..Back::default()
         };
         // The rows, the text and the run are of the page.
-        if let Some(page) = known(&Page::ALL, Page::title, said("page")) {
+        if let Some(page) = known(&Page::ALL, Page::handed_name, said("page")) {
             self.page = page;
             self.state_mut().find = owned("find").unwrap_or_default();
             if said("in") == Some("page") {
@@ -145,11 +186,20 @@ impl App {
         let Some(mut back) = self.back.take() else {
             return Vec::new();
         };
+        let mut effects = Vec::new();
         if let Some(before) = back.before.take_if(|_| whole)
             && before != now
             && self.notice.is_none()
         {
             self.say(&format!("Now fastgate {now}, before {before}"));
+        }
+        if let Some(project) = back.project.take_if(|_| whole && self.names_projects())
+            && !self.names_project(&project)
+        {
+            // Its records are gone, and its pages would all be empty.
+            self.scope.project = None;
+            self.need = Need::Person;
+            self.follow(self.page, &mut effects);
         }
         if let Some((key, read)) = back.row.take_if(|(key, _)| self.place_of(key).is_some()) {
             let at = self.place_of(&key).unwrap_or(0);
@@ -157,14 +207,31 @@ impl App {
             self.state_mut().read = (read > 0).then_some((key, read));
             self.scroll();
         }
-        let mut effects = Vec::new();
         if let Some(run) = back.run.take_if(|run| self.run_of(&run.id).is_some()) {
-            effects = self.open_again(&run);
+            effects.extend(self.open_again(&run));
         }
         back.came += u8::from(whole);
-        let waits = back.before.is_some() || back.row.is_some() || back.run.is_some();
+        let waits = back.before.is_some()
+            || back.project.is_some()
+            || back.row.is_some()
+            || back.run.is_some();
         self.back = Some(back).filter(|back| waits && back.came < DOCUMENTS);
         effects
+    }
+
+    /// The projects that the document in view names, by ID.
+    fn projects(&self) -> &[String] {
+        let held = self.held.as_ref();
+        held.map_or(&[], |held| held.facts.names.projects())
+    }
+
+    /// Whether the document can tell a project that is gone: the store was read and names some.
+    fn names_projects(&self) -> bool {
+        self.commands().is_some() && !self.projects().is_empty()
+    }
+
+    fn names_project(&self, id: &str) -> bool {
+        self.projects().iter().any(|known| known == id)
     }
 
     /// Where a row stands among the listed ones.

@@ -53,7 +53,7 @@ impl Ready {
         let ended = launcher.run_observed(
             &self.argv,
             &self.env,
-            Some(cap),
+            cap,
             &mut |line| keep(line),
             &mut errors,
         )?;
@@ -97,8 +97,9 @@ impl Ready {
             .map(|text| String::from_utf8_lossy(text))
             .join("\n");
         let mut said = end_of(&output).to_owned();
-        if let Some(left) = &ended.left {
+        if let Some(left) = ended.left {
             said.push_str(&format!("\n{}", left.said("the pytest process")));
+            launcher.keep_longest(left);
         }
         let end = Ended {
             exit: ended.exit,

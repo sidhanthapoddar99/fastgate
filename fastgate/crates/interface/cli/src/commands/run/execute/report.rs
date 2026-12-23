@@ -109,11 +109,15 @@ impl Plan<'_> {
         let mut progress = Progress::new(self.ctx, run_id, work.rerun, first);
         machine.tells(progress.teller());
         // The coordinator of a target's worker looks for the whole run.
-        let alone = job.is_none().then_some(&run.work);
-        let _looks = alone.and_then(|work| machine.looks(work, invocation_folder));
-        machine.growing(&run.work, invocation_folder, |most| {
-            targets(&run, most, self.guard, &mut progress, diags)
-        })
+        let mut growing = || {
+            machine.growing(&run.work, invocation_folder, |most| {
+                targets(&run, most, self.guard, &mut progress, diags)
+            })
+        };
+        if job.is_some() {
+            return growing();
+        }
+        machine.looking((&run.work, self.role.plan()), invocation_folder, growing)
     }
 
     fn append_results(

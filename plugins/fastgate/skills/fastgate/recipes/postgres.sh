@@ -36,7 +36,7 @@
 #   EACH         for `with`: 1 runs the command once for each schema, with that schema first
 #   INITDB       arguments for the image's initdb
 #   MEMORY       the server's memory limit (default 3g), only where the resource file sets no `memory`.
-#                Set `memory` there instead (fastgate 0.5.2): the server then gets what is reserved.
+#                Set `memory` there instead: the server then gets what is reserved.
 #   DATA         the size of its data folder, which is in memory (default 2g)
 #   IDLE         seconds the server lives on with no clone (default 1800). Its container then stays,
 #                stopped, until `release`.

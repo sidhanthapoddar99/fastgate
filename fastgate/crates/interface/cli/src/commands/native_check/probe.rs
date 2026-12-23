@@ -2,6 +2,7 @@
 
 use super::pick::Pick;
 use crate::frame::spec::Failure;
+use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
@@ -19,6 +20,8 @@ pub(super) struct Observation {
     pub(super) receipts: FileReceipts,
     pub(super) fresh_work: Cell<bool>,
     pub(super) history: RefCell<Option<super::history::Pending>>,
+    /// What a lone check's selection found out about the files that Git does not list.
+    pub(super) seen: Option<Seen>,
 }
 
 impl Observation {
@@ -63,6 +66,7 @@ impl Observation {
             receipts: Default::default(),
             fresh_work: Default::default(),
             history: Default::default(),
+            seen: None,
         })
     }
 
@@ -99,8 +103,9 @@ impl Observation {
         has_jobs: bool,
     ) -> Result<(), Failure> {
         let kind = pick.kind;
-        let (current_config, repo, current) = super::load_pick(kind, m, reference, &mut None, None)
-            .map_err(|_| {
+        let sight = Sight::Save(self.seen.as_ref());
+        let (current_config, repo, current, _) =
+            super::load_pick(kind, m, (reference, sight), &mut None, None).map_err(|_| {
                 drift(format!(
                     "the {} plan could not be verified after checking",
                     kind.name()

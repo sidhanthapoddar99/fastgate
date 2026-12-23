@@ -217,3 +217,22 @@ fn a_file_that_does_not_load_says_why_and_where() {
         assert_eq!(at, place, "{file}: {said}");
     }
 }
+
+/// No row of a case holds the wait for what one of several pytest processes left.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_process_that_one_of_several_pytest_processes_left_is_named() {
+    let leaves = "import subprocess\n\n\ndef test_a():\n    quiet = subprocess.DEVNULL\n    \
+                  subprocess.Popen(['sleep', '1.7'], stdin=quiet, stdout=quiet, stderr=quiet)\n";
+    let passes = "def test_b():\n    pass\n";
+    let suite = Suite::new(&[
+        ("test_a.py", &heavy(3, leaves)),
+        ("test_b.py", &heavy(3, passes)),
+    ]);
+    let ran = suite.run(&[]);
+    ran.is(0, 2).cases(2, &[]);
+    let left = &ran.doc["targets"][0]["left_running"];
+    let sleep = crate::common::program("sleep");
+    assert_eq!(left["program"], sleep, "{:#}", ran.doc);
+    assert_eq!(left["stopped"], false, "{:#}", ran.doc);
+}

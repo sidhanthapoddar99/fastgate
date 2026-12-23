@@ -8,6 +8,7 @@ use crate::launch::tests::{fixture_queue, fixture_request};
 use crate::launch::{Ended, Launch};
 use crate::store::LaunchRecord;
 use crate::{Lease, Store};
+use fastgate_exec::capabilities::Limit;
 use fastgate_schedule::{Wait, model};
 use std::path::Path;
 use std::time::Duration;
@@ -50,9 +51,11 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     assert_eq!(record.raise(8 * GIB, Duration::from_secs(10)), Ok(true));
     std::fs::write(root.path().join("promised"), "").unwrap();
     wait_for(&root.path().join("refused"));
-    written(&lease, |record| {
+    let record = written(&lease, |record| {
         (record.expanded_memory, record.promised_memory) = (Some(8 * GIB), None);
     });
+    // The run borrowed 4 GiB and gave them back, so the limit is above what it is charged for.
+    assert_eq!(record.raise(12 * GIB, Duration::from_secs(10)), Ok(true));
     std::fs::write(root.path().join("confirmed"), "").unwrap();
     let finished = started.wait().unwrap();
     assert!(
@@ -82,6 +85,11 @@ pub(super) fn private_queue(case: &str) -> Option<tempfile::TempDir> {
 
 /// A run on one of two threads, with 4 GiB that may grow to 16, and the peer that holds the other.
 pub(super) fn granted(root: &Path) -> (Lease, Lease) {
+    granted_on(root, 4 * GIB)
+}
+
+/// The same with `memory` for each thread of the run.
+pub(super) fn granted_on(root: &Path, memory: u64) -> (Lease, Lease) {
     use std::os::unix::fs::DirBuilderExt;
     let private = root.join("fastgate");
     let mut folder = std::fs::DirBuilder::new();
@@ -97,14 +105,14 @@ pub(super) fn granted(root: &Path) -> (Lease, Lease) {
     assert!(queue.enclosing_for_run(false).unwrap().is_none());
     let mut own = ask("grows", 2);
     own.ask.threads_min = 1;
-    own.ask.memory = 4 * GIB;
+    own.ask.memory = memory;
     own.ask.grow = Some(model::Growth {
-        per_thread: 4 * GIB,
+        per_thread: memory,
         most: 16 * GIB,
         ..Default::default()
     });
     let mut lease = queue.admit(own, Wait::No, &mut |_| {}).unwrap();
-    assert_eq!((lease.threads(), lease.memory()), (1, 4 * GIB));
+    assert_eq!((lease.threads(), lease.memory()), (1, memory));
     lease.launcher = Some(helper());
     (peer, lease)
 }
@@ -133,7 +141,7 @@ fn nested(root: &Path) {
     let before = store.registered_launch(&registration).unwrap();
     std::fs::write(root.join("runs"), "").unwrap();
     wait_for(&root.join("promised"));
-    // The record can be read just before the promise, and the limit just after it went up.
+    // The record was read before the promise, and the limit is up since.
     let dir = before.slice_dir.clone().unwrap();
     crate::admit::child::verify_as(&store, &registration, &dir, before).unwrap();
     may_use(&store, 1, 4 * GIB);
@@ -146,6 +154,12 @@ fn nested(root: &Path) {
     wait_for(&root.join("confirmed"));
     may_use(&store, 2, 8 * GIB);
     asks_six(&store, root).unwrap();
+    let held = scoped(&store).enclosing_for_run(true).unwrap().unwrap();
+    assert_eq!(held.slice_applied(&dir).memory, Limit::Kernel(12 * GIB));
+    // Only a host with swap keeps the builds out of RAM.
+    if let Err(why) = held.ram_builds(GIB, GIB) {
+        assert!(why.starts_with("the host has swap"), "{why}");
+    }
     // The run grows once more while a command inside it waits for the queue to start.
     let started = may_start(&lease, |held| {
         let mut record = store.registered_launch(&registration).unwrap();

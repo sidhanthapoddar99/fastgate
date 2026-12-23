@@ -1,12 +1,18 @@
-# What `fastgate init` does not write: lint, format and typecheck units, a folder that two
-# projects read, and files no test reads. The tree:
+# What `fastgate init` does not write: lint, format and typecheck units, files that two projects
+# read, and files no test reads. The tree:
 #   apps/web/        TypeScript, tested with bun
-#   services/api/    Python managed with uv, tested with pytest
+#   services/api/    Python managed with uv, tested with pytest; tests/recorded/ holds recorded
+#                    responses, of which the tests read only schema.json
 #   schema/          data files that both read
+#   .mise.toml       pins every tool, so each worktree checks with the same versions
+#   README.md        read by no test
 # Each boundary is a file in `.fastgate/boundaries/`, with the targets that test it. A test that
 # cannot pass for now goes in `.fastgate/skip.toml` with its last day.
 # Set each `version` to the exact version installed in that project. Each unit checks the changes
 # of the target it `follows`.
+
+[general]
+min-version = "0.4.2"        # raise it with the first key that needs a newer release
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.

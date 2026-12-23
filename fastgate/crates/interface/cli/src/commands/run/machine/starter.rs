@@ -248,6 +248,7 @@ impl Starter<'_> {
                     .map_err(Clone::clone)
             }),
             answered,
+            seen: work.picked.seen.clone(),
         };
         let output =
             crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
@@ -347,7 +348,7 @@ impl Starter<'_> {
             // Only a loan needs to know what each thread used.
             let threads = self.queue.limits.lends.then(|| lease.held_threads());
             let ran = (work.picked.targets.as_slice(), threads.flatten());
-            forecast::record(history, &finished, judged, ran);
+            forecast::record(history, &finished, judged, ran, lease);
         }
         if let Some(timing) = &mut timings
             && let [target] = work.picked.targets.as_slice()

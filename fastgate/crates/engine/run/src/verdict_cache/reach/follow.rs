@@ -3,7 +3,8 @@
 use super::recipes::reached;
 use super::{DEEPEST, Line, Origin, Reader, argv, base, expand, script, source::Source};
 
-use fastgate_cache::files::Kind;
+use fastgate_base::path::canonical;
+use fastgate_cache::files::{Files, Kind};
 use std::collections::BTreeSet;
 mod package;
 use std::path::{Component, Path, PathBuf};
@@ -134,18 +135,21 @@ impl Reader<'_> {
 
     /// The file that `word` names from the line's own folder, when Git does not list it.
     fn unlisted(&self, line: &Line, word: &str) -> Option<PathBuf> {
-        let path = joined(line.folders.first()?, word)?;
+        let path = joined(self.files, line.folders.first()?, word)?;
         let here = || self.files.root().join(&path).is_file();
         (!self.lists(&path) && !fastgate_base::forbidden(&path) && here()).then_some(path)
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
-        let Some(path) = joined(folder, word.trim_start_matches('/')) else {
+        // `$TOP/lib.sh` is `/lib.sh` here when only the run knows `TOP`.
+        let path = joined(self.files, folder, word)
+            .or_else(|| joined(self.files, folder, word.trim_start_matches('/')));
+        let Some(path) = path else {
             return;
         };
         if self.lists(&path) && self.is_script(&path) {
             self.read(&path, line, Mode::Script);
-        } else if word.starts_with('.')
+        } else if (word.starts_with('.') || Path::new(word).is_absolute())
             && path.extension().is_none()
             && matches!(base(&line.words[0]), "node" | "bun" | "deno")
         {
@@ -168,7 +172,7 @@ impl Reader<'_> {
         for own in &line.folders {
             for word in words {
                 let word = word.rsplit('=').next().unwrap_or(word);
-                if let Some(path) = joined(own, word)
+                if let Some(path) = joined(self.files, own, word)
                     && !folders.contains(&path)
                     && self.files.holds_folder(&path)
                 {
@@ -244,7 +248,7 @@ impl Reader<'_> {
                 && parent.depth == 0
                 && parent.inline == 0
                 && matches!(argv::action(&parent.words),argv::Action::Script(arg)
-                    if parent.folders.first().and_then(|cwd|joined(cwd,arg)).as_deref()==Some(path)),
+                    if parent.folders.first().and_then(|cwd|joined(self.files,cwd,arg)).as_deref()==Some(path)),
         };
         match source.as_ref() {
             Source::Package(scripts) if matches!(mode, Mode::Package) => {
@@ -347,11 +351,19 @@ fn includes_a_variable(text: &str) -> bool {
         .any(|line| takes(line) && line.contains('$'))
 }
 
-/// `word` as a path from `folder`, without `.` and `..`. `None` when it leaves the checkout.
-pub(super) fn joined(folder: &Path, word: &str) -> Option<PathBuf> {
-    let mut out = folder.to_owned();
+/// `word` as a path from `folder`, or from the checkout's top for the whole path of something in it,
+/// without `.` and `..`. `None` when it leaves the checkout.
+pub(super) fn joined(files: &Files, folder: &Path, word: &str) -> Option<PathBuf> {
     let word = Path::new(word);
-    for part in word.components() {
+    let of_top = |path: &Path| Some(path.strip_prefix(files.root()).ok()?.to_owned());
+    let (mut out, own) = if word.is_absolute() {
+        // A whole path may lead to the checkout through a link.
+        let own = of_top(word).or_else(|| of_top(&canonical(word).ok()?))?;
+        (PathBuf::new(), own)
+    } else {
+        (folder.to_owned(), word.to_owned())
+    };
+    for part in own.components() {
         match part {
             Component::Normal(name) => out.push(name),
             Component::CurDir => {}

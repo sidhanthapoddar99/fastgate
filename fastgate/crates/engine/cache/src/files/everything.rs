@@ -8,6 +8,7 @@ use super::stamp::Stamp;
 use super::{Files, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
+use fastgate_base::fs::file::shut;
 use sha2::{Digest, Sha256};
 use std::fs::{self, Metadata};
 use std::io;
@@ -60,7 +61,8 @@ impl Files {
             return Err(Stop::Late);
         }
         let mut names = Vec::new();
-        match fs::read_dir(self.root.join(folder)) {
+        let full = self.root.join(folder);
+        match fs::read_dir(&full) {
             Ok(entries) => {
                 for entry in entries {
                     names.push(entry.map_err(|why| unread(&why))?.file_name());
@@ -68,6 +70,8 @@ impl Files {
             }
             // It went away since its own folder was read, which the later look finds.
             Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+            // No command of this user reads what lies in it. Its mode counts with its own entry.
+            Err(why) if shut(&full, &why) => {}
             Err(why) => return Err(unread(&why)),
         }
         names.sort_unstable();

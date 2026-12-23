@@ -16,6 +16,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
+use std::path::Path;
 
 /// Where a gate's log and report go, and the ID that names them.
 pub(in crate::commands::gate) struct Kept {
@@ -34,6 +35,11 @@ impl Kept {
         let id = id.to_string();
         let place = runview::log_place(loaded, home, project, &id, None, false)?;
         Some(Self { id, place })
+    }
+
+    /// Where the report goes, when it has a place.
+    pub(super) fn report(&self) -> Option<&Path> {
+        Some(self.place.as_ref().ok()?.report())
     }
 
     /// `text` holds every failure, which the printed text may cut. `tests` is the test step.
@@ -106,6 +112,9 @@ impl Report {
         document["base_ref"] = json!(self.base_ref);
         document["base"] = json!(self.base);
         document["root"] = json!(self.root);
+        if let Some(short_id) = &self.short_id {
+            document["short_id"] = json!(short_id);
+        }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
             document["checkout"] = json!(Place::of(root));

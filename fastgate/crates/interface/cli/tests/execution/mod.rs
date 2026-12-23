@@ -11,6 +11,7 @@ mod learned_memory;
 mod parts;
 mod plan;
 mod run;
+mod run_ids;
 mod session_environment;
 mod stage_timers;
 mod start_room;

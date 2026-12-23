@@ -271,8 +271,10 @@ fn a_restored_folder_is_still_scanned() {
     assert!(cause.contains("changed during the check"), "{doc}");
 }
 
+/// A check runs as this user, so what lies in a folder that the user can neither list nor enter
+/// reaches none of its tools.
 #[test]
-fn an_undeclared_folder_the_user_cannot_search_fails_and_names_the_line_that_leaves_it_out() {
+fn an_undeclared_folder_shut_to_the_user_stops_no_check() {
     let sample = a_database_volume();
     let volume = sample.dir.path().join("pgdata");
     if close(&volume, 0o000) {
@@ -280,16 +282,11 @@ fn an_undeclared_folder_the_user_cannot_search_fails_and_names_the_line_that_lea
     }
     let (doc, out) = sample.json(&["lint"]);
     fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(code(&out), 3, "{doc}");
-    let cause = refusal(&doc);
-    assert!(cause.contains("permission denied at "), "{doc}");
-    assert!(cause.contains("pgdata"), "{doc}");
-    assert!(cause.contains("`/pgdata` to `.fastignore`"), "{doc}");
-    assert!(cause.contains("`!/pgdata`"), "{doc}");
+    assert_eq!(code(&out), 0, "{doc}");
 }
 
 #[test]
-fn a_folder_the_user_can_search_but_not_list_fails_the_command() {
+fn a_folder_the_user_can_search_but_not_list_fails_and_names_the_line_that_leaves_it_out() {
     let sample = a_database_volume();
     let volume = sample.dir.path().join("pgdata");
     if close(&volume, 0o100) {
@@ -298,13 +295,16 @@ fn a_folder_the_user_can_search_but_not_list_fails_the_command() {
     let (doc, out) = sample.json(&["lint"]);
     fs::set_permissions(&volume, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
     let text = doc.to_string();
+    assert!(text.contains("FG9013"), "{doc}");
     assert!(
         text.contains("scan refused: permission denied at "),
         "{doc}"
     );
-    assert!(text.contains("pgdata"), "{doc}");
+    let cause = refusal(&doc);
+    assert!(cause.contains("pgdata"), "{doc}");
+    assert!(cause.contains("`/pgdata` to `.fastignore`"), "{doc}");
+    assert!(cause.contains("`!/pgdata`"), "{doc}");
 }
 
 #[test]

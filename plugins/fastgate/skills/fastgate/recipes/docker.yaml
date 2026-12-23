@@ -6,11 +6,15 @@ inputs: []
 # The container runs this exact image. Pull it once: docker pull redis:8.6.10-alpine
 identity:
   run: [docker, image, inspect, --format, "{{{{.Id}}}}", "redis:8.6.10-alpine"]
+# What the container may use, its data folder included. fastgate reserves the same for it.
+memory: 256MiB
 start:
   # Docker picks a free port on 127.0.0.1, and the data lives in memory. `timeout` ends the server
-  # after an hour if nothing ever stops it, so give it longer than the target's own timeout.
-  - run: [docker, run, --detach, --rm, --pull, never, --name, "fg-{id}", --label, "fastgate.resource={id}",
-          --publish, "127.0.0.1::6379", --tmpfs, "/data:size=64m", --memory, 256m, "{identity}",
+  # after an hour if nothing ever stops it, so give it longer than the target's own timeout. No
+  # `--rm`, because `stop` asks Docker whether the server was killed for memory.
+  - run: [docker, run, --detach, --pull, never, --name, "fg-{id}", --label, "fastgate.resource={id}",
+          --publish, "127.0.0.1::6379", --tmpfs, "/data:size=64m", --memory, "{memory}",
+          --memory-swap, "{memory}", "{identity}",
           timeout, "3600", redis-server, --save, "", --appendonly, "no"]
 ready:
   - run: [docker, exec, "fg-{id}", sh, -c, "until redis-cli ping; do sleep 0.05; done"]

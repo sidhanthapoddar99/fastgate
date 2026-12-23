@@ -405,6 +405,12 @@ impl Store {
         Ok(crate::disk::ProbeSet::observe(own))
     }
 
+    /// Whether the disks of a live run have room for one more command inside it.
+    pub(crate) fn disks_have_room(&self, registration: &Registration) -> Result<()> {
+        let scan = self.scan()?;
+        crate::disk::has_room(crate::disk::policies_for(&scan.leases, registration, true))
+    }
+
     /// Recheck a held lease before starting another producer inside it. A disk below its floor
     /// does not hold it back, because a run that waits with its share frees nothing.
     pub(crate) fn resources_allow_start(

@@ -78,7 +78,7 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('3'), Act::Page(Page::Errors)),
             (Char('4'), Act::Page(Page::Speed)),
             (Char('5'), Act::Page(Page::Disk)),
-            (Char('6'), Act::Page(Page::Analytics)),
+            (Char('6'), Act::Page(Page::Activity)),
             (Char('7'), Act::Page(Page::Improve)),
             (Char('8'), Act::Page(Page::InForce)),
             (Char('9'), Act::Page(Page::Global)),
@@ -256,7 +256,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days, and on Analytics 92 days",
+        "today, 7 days, 30 days, and on Activity 92 days",
         &[(Char('t'), Act::Range)],
     ),
     key(
@@ -268,7 +268,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "Tab",
-        "Analytics: the next tab, and Shift+Tab the one before, also v and V",
+        "Activity: the next tab, and Shift+Tab the one before, also v and V",
         &[
             (Tab, Act::Tab(1)),
             (BackTab, Act::Tab(-1)),
@@ -303,16 +303,22 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "m",
-        "Analytics: count runs, tests run, time or processor hours",
+        "Activity: count runs, tests run, time or processor hours",
         &[(Char('m'), Act::Measure)],
     ),
     key(
         PAGE,
         "b",
-        "Analytics: colour the bars by who started them, by project or by result",
+        "Activity: colour the bars by who started them, by project or by result",
         &[(Char('b'), Act::Colour)],
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
+    key(
+        BOTH,
+        "i",
+        "copy the ID of the run, which `fastgate why --run` takes",
+        &[(Char('i'), Act::CopyId)],
+    ),
     key(
         PAGE,
         "o",

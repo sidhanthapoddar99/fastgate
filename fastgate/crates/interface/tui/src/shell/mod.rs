@@ -59,7 +59,7 @@ fn frame(app: &App, buf: &mut Buffer) {
             bars::title(app, buf, frame.title, "Help");
             help::draw(app, buf, frame.unfiltered(), *top);
         }
-        (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame, app.over_command()),
+        (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame, app.over_button()),
         (Mode::Picking(picker), _, Some(_)) => {
             bars::title(app, buf, frame.title, title);
             let head = Head::new("Projects").focused(true);
@@ -80,7 +80,7 @@ fn frame(app: &App, buf: &mut Buffer) {
     if let Some(cx) = app.cx()
         && let Some((over, popup, theme)) = over::setting::popup(app, &cx)
     {
-        widgets::popup::draw(&theme, buf, over, &popup, app.over_command());
+        widgets::popup::draw(&theme, buf, over, &popup, app.over_button());
     }
     foot::keys(app, buf, frame.keys);
     foot::notice(app, buf, frame.notice);
@@ -125,7 +125,7 @@ fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
     table::draw(app, cx, body, buf);
     if let Some(laid) = detail::Laid::of(app, cx, body.detail) {
         let mouse = app.pointed().filter(|_| body.sheet.is_none());
-        laid.draw(cx.theme, buf, (mouse, app.over_command()));
+        laid.draw(cx.theme, buf, (mouse, app.over_button()));
     }
     if body.below.height > 0
         && let Some(below) = shown.model.below(cx, inner_room(body.below))

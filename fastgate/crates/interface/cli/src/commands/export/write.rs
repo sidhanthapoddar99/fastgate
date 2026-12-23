@@ -36,6 +36,8 @@ struct Out<'a> {
     redactor: &'a Redactor,
     home: &'a Held,
     projects: &'a mut Projects,
+    /// The number of each failure cause that a table names.
+    causes: BTreeMap<String, usize>,
     names: HashSet<String>,
     withheld: BTreeMap<&'static str, u64>,
     redactions: BTreeMap<&'static str, usize>,
@@ -71,6 +73,7 @@ pub(super) fn zip(
         redactor,
         home,
         projects,
+        causes: BTreeMap::new(),
         names: HashSet::new(),
         withheld: BTreeMap::from([(BLOBS, 0)]),
         redactions: BTreeMap::new(),
@@ -195,7 +198,7 @@ impl Out<'_> {
                         ..Table::default()
                     };
                 }
-                let row = self.json(row);
+                let row = self.row(row);
                 table.rows.push_str(&row.to_string());
                 table.rows.push('\n');
                 if table.rows.len() >= CHUNK {

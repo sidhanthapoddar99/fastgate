@@ -102,11 +102,12 @@ fn gone(worktree: &str) -> bool {
 pub(crate) fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
+        short_id: c.short_id.clone(),
         project: c.project.clone(),
         worktree: c.worktree.clone(),
         worktree_gone: false,
         command: c.command.clone(),
-        result: result(c.exit).into(),
+        result: c.result().into(),
         started_ms: c.started_ms,
         commit: c.commit.clone(),
         filter: c.filter.clone(),
@@ -131,15 +132,6 @@ pub(crate) fn run(c: &kept::Command) -> CommandRun {
             })
             .collect(),
         failures: c.failures.iter().map(failure).collect(),
-    }
-}
-
-fn result(exit: u8) -> &'static str {
-    match exit {
-        0 => outcome::PASSED,
-        1 => outcome::FAILED,
-        130 => outcome::INTERRUPTED,
-        _ => outcome::NOT_RUN,
     }
 }
 

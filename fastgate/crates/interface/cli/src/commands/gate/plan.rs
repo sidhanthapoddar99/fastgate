@@ -9,7 +9,7 @@ use crate::commands::{
 };
 use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
-use crate::selection::unseen::Settle;
+use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::config::Loaded;
@@ -76,6 +76,9 @@ pub(super) struct Inputs {
     scope: Scope,
     /// The commit checked out, asked once for these inputs.
     head: OnceLock<Option<String>>,
+    /// What the gate's test selection found out about the files that Git does not list, for each
+    /// selection after it.
+    pub(super) seen: Option<Seen>,
 }
 
 enum Scope {
@@ -102,9 +105,20 @@ pub(super) struct Selection {
 impl Selection {
     /// Select in a repository that is already open. Opening asks Git only where the repository is;
     /// the changed paths, the inventory and the test plan are all read here.
-    pub(super) fn make(loaded: Loaded, repo: Repo, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let inputs = Inputs::select(loaded, repo, mode)?;
+    pub(super) fn make(
+        loaded: Loaded,
+        repo: Repo,
+        mode: &Mode<'_>,
+        sight: Sight<'_>,
+    ) -> Result<Self, Failure> {
+        let mut inputs = Inputs::select(loaded, repo, mode)?;
+        if let Sight::Save(seen) = sight {
+            inputs.seen = seen.cloned();
+        }
         let tests = inputs.tests(mode);
+        if let Ok(tests) = &tests {
+            inputs.seen.clone_from(&tests.seen);
+        }
         Ok(Self { inputs, tests })
     }
 }
@@ -129,7 +143,8 @@ impl Inputs {
             ));
         }
         let repo = Repo::open(&loaded.root)?;
-        let current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
+        let mut current = Self::select_at(loaded, repo, self.base().or(mode.reference()))?;
+        current.seen.clone_from(&self.seen);
         if current.base() != self.base() {
             return Err(super::supervisor::fault(
                 "the gate's comparison base is no longer an ancestor of HEAD",
@@ -150,6 +165,21 @@ impl Inputs {
         let loaded = crate::selection::load(args)?;
         let repo = Repo::open(&loaded.root)?;
         Self::select(loaded, repo, mode)
+    }
+
+    /// The inputs of a gate that begins now, which goes on from what this one found out.
+    pub(super) fn again(&self, args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
+        let mut again = Self::load(args, mode)?;
+        again.seen.clone_from(&self.seen);
+        Ok(again)
+    }
+
+    fn sight(&self) -> Sight<'_> {
+        Sight::Save(self.seen.as_ref())
+    }
+
+    fn place(&self) -> (&Loaded, &Repo, Sight<'_>) {
+        (&self.checked, &self.repo, self.sight())
     }
 
     /// The scope step: the changed paths and the inventory from one Git comparison, or every
@@ -183,6 +213,7 @@ impl Inputs {
             repo,
             scope,
             head: OnceLock::new(),
+            seen: None,
         })
     }
 
@@ -211,7 +242,7 @@ impl Inputs {
         pick::require_automatic(kind, &self.checked)?;
         match &self.scope {
             Scope::Changed(changed, inventory) => {
-                pick::gate_pick(kind, &self.checked, &self.repo, changed, inventory)
+                pick::gate_pick(kind, self.place(), changed, inventory)
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
             Scope::All { tracked } => {
@@ -227,7 +258,7 @@ impl Inputs {
         }
         match &self.scope {
             Scope::Changed(changed, inventory) => {
-                let [lint, types] = pick::pair(&self.checked, &self.repo, changed, inventory)?;
+                let [lint, types] = pick::pair(self.place(), changed, inventory)?;
                 Ok([
                     lint.require_gate_coverage(&self.checked)?,
                     types.require_gate_coverage(&self.checked)?,
@@ -272,7 +303,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                (None, &BTreeMap::new(), Settle::Save),
+                (None, &BTreeMap::new(), self.sight()),
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
@@ -356,7 +387,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                (None, configs, Settle::Save),
+                (None, configs, self.sight()),
             )?;
             let covered: Vec<_> = made
                 .plan
@@ -428,9 +459,13 @@ impl Inputs {
         Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
     }
 
-    /// The digest that a gate with `args` would have if it selected its checks again now.
-    pub(super) fn binding_now(args: &ArgMatches, mode: &Mode<'_>) -> Result<String, Failure> {
-        let current = Self::load(args, mode)?;
+    /// The digest that this gate would have if it selected its checks again now.
+    pub(super) fn binding_now(
+        &self,
+        args: &ArgMatches,
+        mode: &Mode<'_>,
+    ) -> Result<String, Failure> {
+        let current = self.again(args, mode)?;
         let tests = current.tests(mode);
         current.binding(tests.as_ref().ok())
     }

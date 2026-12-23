@@ -178,6 +178,14 @@ impl Leaf {
             retired: true,
         }
     }
+
+    pub(super) fn reused(report: TargetReport) -> Self {
+        Self {
+            report,
+            outcome: Outcome::Passed,
+            retired: true,
+        }
+    }
 }
 
 /// A part's observations name its parent target and the part, so whoever reads them by target,
@@ -577,10 +585,14 @@ fn launcher(
         t.share,
         &redactor,
     )?;
-    let launcher =
-        super::environment::equipped(launcher, (req.config, req.languages), t.share, &t.run.env)?
-            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-            .with_lease_slice(t.share.unit());
+    let launcher = super::environment::equipped(
+        launcher,
+        (req.config, req.languages),
+        t.share,
+        (&t.run.env, t.run.timeout),
+    )?
+    .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+    .with_lease_slice(t.share.unit());
     let launcher = if let Some(workers) = workers {
         if workers
             .exports

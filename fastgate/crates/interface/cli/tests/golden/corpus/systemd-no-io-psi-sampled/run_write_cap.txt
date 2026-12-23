@@ -186,7 +186,8 @@ exit: Some(0)
     "ignored_files_stamped": 0,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 

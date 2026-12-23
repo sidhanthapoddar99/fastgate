@@ -130,8 +130,8 @@ impl Home {
         }
     }
 
-    /// Only a Linux home can say which command it holds.
-    pub fn first_command(&self) -> Option<String> {
+    /// Only a Linux home can say which program it holds.
+    pub fn first_program(&self) -> Option<String> {
         None
     }
 

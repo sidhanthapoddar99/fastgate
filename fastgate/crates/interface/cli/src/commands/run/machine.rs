@@ -28,7 +28,7 @@ use fastgate_exec::process::room::Told;
 use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
-use fastgate_run::machine::{Allowance, Machine, Share};
+use fastgate_run::machine::{Allowance, Machine, Share, Tell};
 use fastgate_run::session::graph::Graph;
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::{Ask, Class, Request};
@@ -78,6 +78,16 @@ pub(super) type Teller = dyn Fn(Told<'_>) + Send + Sync;
 /// Whether `lease` is a native gate's own grant.
 fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
+}
+
+/// Whether the work of `lease` is its own to size: that of the run `run_id`, or of a rung of a gate
+/// that `plan` lets borrow. Another run inside an enclosing grant leaves that grant alone.
+fn owns_grant(lease: &Lease, plan: Option<&crate::frame::WorkerPlan>, run_id: &str) -> bool {
+    use crate::frame::WorkerPlan;
+    match is_gate(lease) {
+        true => matches!(plan, Some(WorkerPlan::Run { borrows: true, .. })),
+        false => lease.run().as_str() == run_id,
+    }
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -302,13 +312,10 @@ fn worker_dirs(lease: &Lease) -> Result<Option<(PathBuf, PathBuf)>, Failure> {
     Ok(Some((root, parent)))
 }
 
-struct ShareOf {
-    granted_at_ms: Option<u64>,
-    width: u32,
-    allowance: Option<Allowance>,
+struct ShareOf<'a> {
+    of: &'a Reserved,
     lease_env: Vec<(String, String)>,
     unit: Option<fastgate_exec::isolation::Unit>,
-    work_check: fastgate_run::machine::WorkCheck,
 }
 
 /// The lease's variables for a share of `width` threads: the variables that say the lease's width,
@@ -332,57 +339,49 @@ impl Reserved {
     pub(super) fn tells(&self, teller: Arc<Teller>) {
         let _ = self.tells.set(teller);
     }
-
-    fn telling_check(&self) -> fastgate_run::machine::WorkCheck {
-        let teller = self.tells.get().cloned();
-        let tell = move |told: Told<'_>| {
-            if let Some(teller) = &teller {
-                teller(told);
-            }
-        };
-        Arc::new(self.lease.work_check_telling(|| false, tell))
-    }
 }
 
 impl Machine for Reserved {
-    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
-        let width = self.width;
-        let env = width_env(&self.lease, width);
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share + '_>> {
         Ok(Box::new(ShareOf {
-            // A containing command may have held its lease long before this run began.
-            granted_at_ms: (!self.lease.is_explicit_share() && !is_gate(&self.lease))
-                .then_some(self.lease.record().grant.at_ms),
-            width,
-            allowance: self.allowance,
-            lease_env: env,
+            of: self,
+            lease_env: width_env(&self.lease, self.width),
             unit: self
                 .slice
                 .clone()
                 .and_then(|(root, dir)| lease_unit(&self.lease, &root, dir)),
-            work_check: self.telling_check(),
         }))
     }
 }
 
-impl Share for ShareOf {
+impl Share for ShareOf<'_> {
     fn granted_at_ms(&self) -> Option<u64> {
-        self.granted_at_ms
+        let lease = &self.of.lease;
+        // A containing command may have held its lease long before this run began.
+        (!lease.is_explicit_share() && !is_gate(lease)).then_some(lease.record().grant.at_ms)
     }
 
     fn width(&self) -> u32 {
-        self.width
+        self.of.width
     }
 
     fn allowance(&self) -> Option<Allowance> {
-        self.allowance
+        self.of.allowance
     }
 
     fn lease_env(&self) -> &[(String, String)] {
         &self.lease_env
     }
 
-    fn work_check(&self) -> Option<fastgate_run::machine::WorkCheck> {
-        Some(self.work_check.clone())
+    fn work_check(&self, tell: Tell) -> Option<fastgate_run::machine::WorkCheck> {
+        let teller = self.of.tells.get().cloned();
+        let tell = move |told: Told<'_>| {
+            tell(told);
+            if let Some(teller) = &teller {
+                teller(told);
+            }
+        };
+        Some(Arc::new(self.of.lease.work_check_telling(|| false, tell)))
     }
 
     fn unit(&self) -> Option<&fastgate_exec::isolation::Unit> {
@@ -603,6 +602,7 @@ pub(super) fn gate_launch(
         lane: None,
         borrows,
         answered: work.answered.cloned().unwrap_or_default(),
+        seen: work.picked.seen.clone(),
     };
     let report =
         crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
@@ -629,6 +629,8 @@ pub(super) fn gate_launch(
             &mut |_| interrupt.requested(),
         )
         .exit;
+    // However the worker ended. A queue that cannot be told now starts no later rung either.
+    let _ = lease.end_loans();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
         work.settle_open_ends(home, lease, interrupt.requested());

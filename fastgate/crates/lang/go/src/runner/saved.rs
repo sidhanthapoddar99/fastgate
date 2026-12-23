@@ -35,7 +35,7 @@ pub(super) fn run(
     }
     ctx.launcher.freeze()?;
     let argv = options.test(&selection.only(&again), None);
-    let second = go_test(ctx, options, &argv, Some(left), results, sink)?;
+    let second = go_test(ctx, options, &argv, left, results, sink)?;
     Ok(Ran {
         end: both(&end, second),
         again,

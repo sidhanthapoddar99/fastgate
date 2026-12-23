@@ -8,7 +8,7 @@ The results cache: it fingerprints the inputs of a check, which are the whole ch
 |---|---|
 | `input` | `InputStamp` and `InputKind`: one declared path, its kind and its SHA-256 digest. `declared_input` and `recheck_input` take a stamp. `verify_inputs_at` checks saved stamps |
 | `files` | `Files`: the list that Git gives of a checkout's files, with a digest of each one, kept in an index so an unchanged file is not read again. `look` takes it, `again` names what moved since, and `ignored` reads the folders and files that Git ignores, with the installed packages by their manager's own record. |
-| `declared` | `Place`, `Listing`, `Request`, `RunInputs`, `Whole`, `collect_shared_verdict`, `covered_units` and `search`: the inventory a run's changed-path selector and tools reach, taken before and after the command, so an input edited during the run refuses reuse. `default_excludes` and `ignored_hints` name the paths left out |
+| `declared` | `Place`, `Listing`, `Request`, `RunInputs`, `Whole`, `collect_shared_verdict`, `covered_units` and `search`: the checkout's files and the tools that a target's key counts, looked at before and after the command, so an input edited during the run refuses reuse. `ignored_hints` names the ignored files that a target's globs match |
 | `ordinary` | `Results`, the pass records of one project: `open_verdict`, `lookup_verdict`, `remember_verdict`, `confirm_verdict`, `distrust_verdict`, `verdict_key`, `verdict_cases`, the hints for files beside the index and the verdict notes. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState`, `PassCounts` `SampleRate`, which draws the one hit that a run checks, and `Distrust`, what a wrong pass costs its target |
 | `maintenance` | `status` and `prune`: inspect and retire only the cache files whose owner fastgate can verify. `Policy`, `Status`, `Pruned` and `Disable` |
 | `Unkeyable` | why a pass could not be keyed or reused, at the crate root. Its message never holds an input's value |
@@ -28,7 +28,7 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 
 ## Tests
 
-Unit tests sit beside the code. The larger suites are in `src/declared/tests/` and `src/ordinary/tests/` (the disable marker in `src/ordinary/tests/disabled.rs`), and `input/fingerprint.rs`, `inventory.rs`, `probe.rs`, `ordinary/lookup.rs` and the `maintenance` files hold their own. Run them with `fastgate run engine` from the repo root, or from `fastgate`:
+Unit tests sit beside the code. The larger suites are in `src/declared/tests/` and `src/ordinary/tests/` (the disable marker in `src/ordinary/tests/disabled.rs`), and `input/fingerprint.rs`, `probe.rs`, `ordinary/lookup.rs` and the `maintenance` files hold their own. Run them with `fastgate run engine` from the repo root, or from `fastgate`:
 
 ```sh
 cargo test -p fastgate-cache   # under the repository's memory guard, which AGENTS.md names

@@ -407,7 +407,10 @@ impl Queue {
         .into_iter()
         .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
-        crate::disk::policy(self.limits.disk_floor, paths)
+        let floor = self.limits.disk_floor;
+        #[cfg(feature = "test-queue")]
+        let floor = crate::store::private_disk_floor(floor);
+        crate::disk::policy(floor, paths)
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 

@@ -52,6 +52,19 @@ pub fn is_absent(why: &io::Error) -> bool {
     )
 }
 
+/// Whether the system denied the look that failed with `why` to this user. What fastgate starts
+/// runs as the same user, so what fastgate may not open, a test and a step may not open either.
+/// Windows also says so of a file that is being deleted, so there it proves nothing.
+pub fn denied(why: &io::Error) -> bool {
+    cfg!(unix) && why.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// Whether the folder at `path`, whose listing failed with `why`, is shut to this user, who can
+/// enter it no more than list it. One that can be entered still opens a file whose name is known.
+pub fn shut(path: &Path, why: &io::Error) -> bool {
+    denied(why) && std::fs::symlink_metadata(path.join(".")).is_err_and(|why| denied(&why))
+}
+
 /// Identity of this exact open handle, even if its name has been replaced.
 #[cfg(unix)]
 pub fn id_from_file(file: &File) -> io::Result<FileId> {

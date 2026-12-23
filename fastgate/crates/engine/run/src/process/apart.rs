@@ -82,6 +82,7 @@ impl Launcher {
             faults: Mutex::new(Vec::new()),
             left: Mutex::new(None),
             work_check: self.work_check.clone(),
+            room_limit: self.room_limit,
             lease_slice: self.lease_slice.clone(),
             hold_unit: self.hold_unit,
             log_failed: AtomicBool::new(false),

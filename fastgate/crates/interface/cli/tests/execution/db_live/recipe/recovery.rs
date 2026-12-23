@@ -86,6 +86,18 @@ fn a_server_over_its_limit_is_reported_when_it_is_released() {
         .output()
         .unwrap();
     assert!(!filled.status.success(), "512 MiB held 600 MB");
+    // Docker hears of the kill from the kernel a moment after the command has ended.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let knows = || {
+        let state = "{{.State.OOMKilled}}";
+        let asked = Command::new("docker")
+            .args(["inspect", "--format", state, &server.container()])
+            .output();
+        String::from_utf8_lossy(&asked.unwrap().stdout).contains("true")
+    };
+    while !knows() {
+        assert!(Instant::now() < deadline, "Docker never told of the kill");
+    }
     let out = run(&mut server.shared(&["release"]));
     let said = text(&out);
     assert!(said.contains("killed for memory"), "{said}");

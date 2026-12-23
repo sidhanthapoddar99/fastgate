@@ -144,11 +144,7 @@ pub(crate) fn plan_budget(
                 continue;
             }
         };
-        if let Some(reason) = ticket
-            .disk
-            .as_ref()
-            .and_then(|policy| disk.blockages(std::iter::once(policy)))
-        {
+        if let Some(reason) = disk.holding(&ticket) {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
             }
@@ -237,9 +233,9 @@ mod tests {
     use fastgate_base::RunId;
     use fastgate_base::amount::Amount;
     use fastgate_diag::codes::queue as code;
-    use fastgate_schedule::Wait;
     use fastgate_schedule::model::Machine;
     use fastgate_schedule::schedule;
+    use fastgate_schedule::{Limits, Wait};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -407,6 +403,21 @@ mod tests {
         assert!(!measures(&ticket), "its parent's grant holds it");
         // Only a host with CPU counters keeps readings.
         assert_eq!(measures(&own), crate::machine::CPU_COUNTERS);
+    }
+
+    /// A nearly full disk under the tests must not decide which of them can start.
+    #[test]
+    fn a_private_queue_keeps_disk_space_free_only_when_its_limits_name_a_floor() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 0);
+        for (named, kept) in [
+            (Limits::test_defaults().disk_floor, Amount::Count(1)),
+            (Amount::Percent(99), Amount::Percent(99)),
+        ] {
+            queue.limits.disk_floor = named;
+            let policy = queue.disk_policy(dir.path()).expect("absolute paths");
+            assert_eq!(policy.expect("a policy").floor(), kept, "{named:?}");
+        }
     }
 
     #[test]

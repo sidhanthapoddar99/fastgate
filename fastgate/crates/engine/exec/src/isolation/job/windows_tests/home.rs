@@ -7,7 +7,6 @@ use crate::isolation::spec::UnitSpec;
 use crate::isolation::{Backend, Unit};
 use crate::process::Retire;
 use crate::process::owned::WorkPhase;
-use crate::process::room::Checked;
 use crate::producer::{Check, Ending, Exited, Gate, Home, Placement, Producer, Sharing, Spec};
 use fastgate_base::process::{Alive, Identity};
 use fastgate_diag::{Diagnostic, codes};
@@ -120,7 +119,7 @@ fn a_producer_sits_suspended_in_its_job_until_the_handoff_releases_it() {
     let check = move |phase: WorkPhase,
                       _: Option<Instant>,
                       release: &mut dyn FnMut() -> fastgate_diag::Result<()>|
-          -> Checked {
+          -> fastgate_diag::Result<()> {
         seen.lock().unwrap().push(phase);
         if phase == WorkPhase::Handoff {
             let pid = at_handoff
@@ -134,7 +133,7 @@ fn a_producer_sits_suspended_in_its_job_until_the_handoff_releases_it() {
                 "the producer ran before the handoff released it"
             );
         }
-        release().map(|()| None)
+        release()
     };
     let mut producer = start(&home, "print", Some(&check), &placed).expect("started");
     let pid = placed.lock().unwrap().expect("placed");
@@ -165,9 +164,9 @@ fn a_refused_handoff_ends_the_producer_before_it_runs() {
     let check = |phase: WorkPhase,
                  _: Option<Instant>,
                  _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
-     -> Checked {
+     -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(None),
+            WorkPhase::Preflight => Ok(()),
             WorkPhase::Handoff => {
                 Err(Diagnostic::error(&codes::queue::FLOOR_BROKEN, "no room").boxed())
             }

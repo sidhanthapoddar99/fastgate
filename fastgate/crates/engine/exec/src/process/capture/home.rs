@@ -9,7 +9,6 @@ use super::{
 };
 use crate::process::Retire;
 use crate::process::owned::WorkPhase;
-use crate::process::room::Checked;
 use crate::producer::{Check, Exited, Gate, Home, Producer, Sharing, Spec};
 use fastgate_diag::codes;
 use std::collections::BTreeMap;
@@ -450,7 +449,11 @@ fn retire(
 /// only by reference, and it may be called from any thread.
 fn shareable<'a>(
     check: WorkCheck<'a>,
-) -> impl Fn(WorkPhase, Option<Instant>, &mut dyn FnMut() -> fastgate_diag::Result<()>) -> Checked
+) -> impl Fn(
+    WorkPhase,
+    Option<Instant>,
+    &mut dyn FnMut() -> fastgate_diag::Result<()>,
+) -> fastgate_diag::Result<()>
 + Send
 + Sync
 + 'a {

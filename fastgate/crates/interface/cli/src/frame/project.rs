@@ -91,6 +91,7 @@ mod tests {
         assert_eq!(
             anywhere,
             [
+                "analyze",
                 "cache",
                 "db",
                 "doctor",

@@ -13,6 +13,7 @@ members = [
   "crates/project/merge",
   "crates/data/store",
   "crates/data/analytics",
+  "crates/data/analyze",
   "crates/engine/exec",
   "crates/engine/link",
   "crates/services/db",
@@ -69,6 +70,7 @@ ctrlc = "=3.5.4"
 futures-core = "0.3.34"
 cvss = { version = "3.0.0", default-features = false, features = ["std", "v2", "v3", "v4"] }
 dirs-sys = "=0.5.0"
+fastgate-analyze = { path = "crates/data/analyze" }
 fastgate-analytics = { path = "crates/data/analytics", default-features = false }
 fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }

@@ -8,41 +8,43 @@ mod handoff;
 mod kept;
 mod linked;
 mod made;
+mod once;
 mod projected;
 mod scope;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
-use crate::files::ignored::{Entries, Ignored, Wanted, Where};
+use crate::files::ignored::{Counted, Entries, Ignored, Through, Wanted, Where};
 use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
 use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
+pub(super) use kept::unread;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
-pub use made::read_of;
+pub use made::makes;
+use once::Once;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
-type IgnoredKey = (Wanted, Option<String>);
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
 
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
 pub(super) struct Shared {
-    kept: OnceLock<Arc<Kept>>,
+    kept: OnceLock<Result<Arc<Kept>, Unkeyable>>,
     directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
-    ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
+    ignored: Once<(Wanted, Option<String>), Result<Arc<Ignored>, Unkeyable>>,
+    through: Once<linked::Reader, Result<Through, Unkeyable>>,
     projections: projected::Projections,
 }
 
@@ -107,6 +109,8 @@ pub struct Outputs {
     /// What every counted ignored path that appeared during the run comes to, over all of them,
     /// not only those the two lists above name.
     pub created: Created,
+    /// Whether only steps ran in between, which make ignored files for what runs after them.
+    pub by_steps: bool,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -114,6 +118,8 @@ pub struct Whole {
     kept: Arc<Kept>,
     preparation: Option<(Arc<Directories>, Arc<Entries>)>,
     parent_scope: Option<Box<super::Scopes>>,
+    /// The listed files that count by a stamp of their own, relative to the checkout's top.
+    stamped: BTreeSet<PathBuf>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -159,19 +165,24 @@ impl super::RunInputs {
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
-        derived: &Derived<'_>,
+        (derived, stamped): (&Derived<'_>, BTreeSet<PathBuf>),
         listing: &Listing<'_>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
-        let kept = kept(request, listing)?;
+        let kept = kept(request, listing, until)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable::new(why.into()));
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let wanted = wanted(request, listing, (folders, &links), until)?;
-        let ignored = ignored(listing, request, wanted, until)?;
+        let mut wanted = wanted(request, listing, (folders, &links), until)?;
+        wanted.stamped.clone_from(&stamped);
+        let one = request.targets.first().filter(|_| {
+            request.around.own && request.targets.len() == 1 && request.around.opens.is_none()
+        });
+        let own = one.map(|name| (request, *name));
+        let ignored = ignored(listing, own, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
@@ -180,6 +191,7 @@ impl Whole {
             opens,
             reach_all: false,
             parent_scope: None,
+            stamped,
             preparation: Some((
                 Arc::clone(&listing.whole.directories),
                 entries(listing, until)?,
@@ -222,15 +234,9 @@ impl Whole {
             .is_ok_and(|path| self.ignored.recorded(path))
     }
 
-    /// Whether the key counts every file that Git lists in the target's reach, docs included,
-    /// because its language cannot name which of them the target reads. An edit to any such file
-    /// can then change what the target proves.
-    pub fn counts_whole_reach(&self) -> bool {
-        self.reach_all
-    }
-
-    pub(crate) fn ignored_files(&self) -> &std::collections::BTreeMap<String, [u8; 32]> {
-        self.ignored.counted()
+    /// The ignored files the key counts.
+    pub fn ignored(&self) -> &Ignored {
+        &self.ignored
     }
 
     /// The ignored folders that nobody watches for this target.
@@ -238,10 +244,17 @@ impl Whole {
         &self.ignored.unwatched
     }
 
-    /// The ignored files the key counts because the config names them, relative to the checkout's
-    /// top. Git never shows an edit to one.
-    pub fn named_ignored(&self) -> &[String] {
-        self.ignored.named()
+    /// Everything a pass counts that Git does not list, with `ignored` for its ignored files, and
+    /// which listed files count that the config does not name. Git's changes lead to none of it.
+    pub fn unlisted(&self, ignored: &Ignored) -> Counted {
+        let files = &self.kept.files;
+        let mut counted = ignored.record(|path| files.lists(path), files.paths());
+        let folders = self.linked_folders().iter().chain(self.hidden_ends());
+        counted.destinations = folders
+            .filter_map(|folder| fastgate_base::path::slashes(folder))
+            .collect();
+        counted.reach = self.reach_all;
+        counted
     }
 
     /// Whether the regular file at `path`, an absolute path without links, is part of the key.
@@ -279,7 +292,10 @@ impl Whole {
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
+        let ignored = match out.by_steps {
+            true => Ok(()),
+            false => self.compare_ignored(after, out, publishing, visible, advice),
+        };
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -488,8 +504,12 @@ fn wanted(
         project: PathBuf::from(&listing.place.repo.prefix),
         // A file the run writes again counts at the start even where Git would leave it out.
         also: rewrites(request),
-        reads: kept::required(request),
+        reads: reads(request),
         whole,
+        stamped: BTreeSet::new(),
+        scripts: request.around.scripts.to_vec(),
+        // Only a walk over some folders leaves any out.
+        through: Through::default(),
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
@@ -521,22 +541,32 @@ fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
         .ok_or_else(|| refusal("no boundary for the requested target"))
 }
 
-/// The ignored state as `wanted` asks for it, read once for every target that asks the same.
+/// The ignored files that `request` counts in the whole checkout, whatever its boundary leaves out,
+/// without the rest of its inputs.
+pub fn only_ignored(
+    request: &Request<'_>,
+    listing: &Listing<'_>,
+    until: Instant,
+) -> Result<Arc<Ignored>, Unkeyable> {
+    let wanted = wanted(request, listing, (Vec::new(), &linked(listing)), until)?;
+    ignored(listing, None, wanted, until)
+}
+
+/// The ignored state as `wanted` asks for it, within the boundary of the target `own` or in the
+/// whole checkout, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
-    request: &Request<'_>,
+    own: Option<(&Request<'_>, &str)>,
     mut wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
-    let target = request.targets.first().copied().filter(|_| {
-        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
-    });
     // Scope::new uses the owning boundary and its transitive dependencies.
     // A different leaf in that boundary needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
-    let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    let boundary = own.map(|(request, name)| boundary(request, name));
+    let boundary = boundary.transpose()?;
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
@@ -550,26 +580,21 @@ fn ignored(
             Path::new(""),
         );
     }
-    let key = (wanted, boundary);
-    let cell = {
-        let cells = listing.whole.ignored.lock();
-        let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
-        match cells.iter().find(|(known, _)| *known == key) {
-            Some((_, cell)) => Arc::clone(cell),
-            None => {
-                let cell = IgnoredCell::default();
-                cells.push((key.clone(), Arc::clone(&cell)));
-                cell
-            }
-        }
-    };
-    let read = || {
-        let scope =
-            target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
+    if let Some(((request, target), boundary)) = own.zip(boundary.clone()) {
+        let leads = request.compiled.leads();
+        let reader = linked::Reader::new(target, boundary, &wanted);
+        let same = |known: &linked::Reader, reader: &linked::Reader| known.same(reader, leads);
+        let find = |_: &_| linked::through(listing, request, &linked(listing), &entries);
+        wanted.through = listing.whole.through.get(reader, same, find)?;
+    }
+    let read = |(wanted, _): &(Wanted, _)| {
+        let scope = own
+            .map(|(request, name)| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
-            .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
+            .ignored_for(&entries, wanted, until, (scope, &listing.observed))
             .map(Arc::new)
     };
-    cell.get_or_init(read).clone()
+    let question = (wanted, boundary);
+    listing.whole.ignored.get(question, PartialEq::eq, read)
 }

@@ -183,7 +183,7 @@ impl LinuxHome {
                     .map_err(not_placed)
             },
             |deadline, authorize| match check {
-                Some(check) => check(WorkPhase::Handoff, deadline, authorize).map(drop),
+                Some(check) => check(WorkPhase::Handoff, deadline, authorize),
                 None => authorize(),
             },
             fault,

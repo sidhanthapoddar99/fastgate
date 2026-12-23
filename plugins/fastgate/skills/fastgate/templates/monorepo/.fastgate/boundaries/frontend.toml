@@ -1,12 +1,5 @@
-# Both applications read the schema. Each boundary can include the same paths.
-
-paths = [
-    "apps/web/**",
-    "schema/**",
-    ".mise.toml",
-    "fastgate.toml",
-    ".fastgate/**",
-]
+paths = ["apps/web/**"]
+uses = ["shared"]
 
 [target.web]
 runner = "bun"
@@ -19,6 +12,14 @@ rung = "lint"
 root = "apps/web"
 executable = "node_modules/.bin/oxlint"
 version = "1.98.0"
+follows = ["web"]
+
+[target.web-oxfmt]
+runner = "oxfmt"
+rung = "format"
+root = "apps/web"
+executable = "node_modules/.bin/oxfmt"
+version = "0.83.0"
 follows = ["web"]
 
 [target.web-tsc]

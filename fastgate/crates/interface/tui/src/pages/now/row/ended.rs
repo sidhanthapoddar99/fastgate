@@ -24,6 +24,7 @@ pub(in crate::pages::now) const QUEUE: &str = "fastgate queue";
 pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Detail {
     let (sign, word, role) = outcome(&r.result);
     let which = Which {
+        run_id: r.short_id.as_deref(),
         project: &r.project,
         worktree: &r.worktree,
         started_ms: Some(r.started_ms),
@@ -116,7 +117,10 @@ fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     };
     let mut spans = vec![Span::styled(fmt::took(r.whole_ms), t.bold())];
     if let Some(waited) = waited {
-        let what = r.wait_kind.as_deref().and_then(crate::say::wait);
+        let what = r
+            .wait_kind
+            .as_deref()
+            .and_then(fastgate_status::wait::for_what);
         let what = what.map_or(String::new(), |what| format!(" {what}"));
         let rest = if against.is_empty() {
             ""

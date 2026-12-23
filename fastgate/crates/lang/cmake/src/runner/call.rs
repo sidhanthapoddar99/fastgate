@@ -181,9 +181,8 @@ impl CmakeRunner<'_> {
             "--output-junit".into(),
             file(REPORT),
         ];
-        if let Some(cap) = ctx.case_cap() {
-            words.extend(["--timeout".into(), format!("{:.3}", cap.as_secs_f64())]);
-        }
+        let cap = ctx.case_cap().as_secs_f64();
+        words.extend(["--timeout".into(), format!("{cap:.3}")]);
         if taken.len() < tests.ids().len() {
             let numbers = tests.numbers(taken);
             let kept = folder.replace(CHOSEN, numbers.as_bytes());

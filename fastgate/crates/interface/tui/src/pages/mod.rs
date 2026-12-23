@@ -2,7 +2,7 @@
 //! shell puts them on the screen, so every page looks alike and can be read as text in a test.
 
 mod act;
-mod analytics;
+mod activity;
 mod disk;
 mod errors;
 mod export;
@@ -34,7 +34,8 @@ pub enum Page {
     Errors,
     Speed,
     Disk,
-    Analytics,
+    /// Who runs fastgate and how often, by day, starter and project.
+    Activity,
     Improve,
     /// What the public lists say of each project's packages.
     Vulnerabilities,
@@ -51,22 +52,27 @@ pub enum Page {
     /// One zip of the logs, records and settings, to send when fastgate goes wrong.
     Export,
     RemoteCi,
+    /// Where the time and the machine went, and why.
+    Analytics,
     SlopGuard,
+    CodeQuality,
 }
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 18] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
         Page::Speed,
         Page::Disk,
+        Page::Activity,
+        Page::RemoteCi,
         Page::Analytics,
         Page::Improve,
         Page::Vulnerabilities,
-        Page::RemoteCi,
         Page::SlopGuard,
+        Page::CodeQuality,
         Page::InForce,
         Page::Global,
         Page::Project,
@@ -82,7 +88,7 @@ impl Page {
             Self::Errors => "Errors",
             Self::Speed => "Speed",
             Self::Disk => "Disk",
-            Self::Analytics => "Analytics",
+            Self::Activity => "Activity",
             Self::Improve => "Improve",
             Self::Vulnerabilities => "Vulnerabilities",
             Self::InForce => "In force",
@@ -92,7 +98,22 @@ impl Page {
             Self::Integrations => "Integrations",
             Self::Export => "Export",
             Self::RemoteCi => "Remote CI",
+            Self::Analytics => "Analytics",
+            Self::SlopGuard => "AI slop guard",
+            Self::CodeQuality => "Code quality",
+        }
+    }
+
+    /// Its name in the text that one fastgate hands to the next. It is part of that text's format
+    /// and never changes, so versions from before and after a page got its title of today open
+    /// the same page for it. The page Activity was called Analytics once, so the page Analytics
+    /// of today has a name that no older version knows as another page.
+    pub(crate) fn handed_name(self) -> &'static str {
+        match self {
+            Self::Activity => "Analytics",
+            Self::Analytics => "Analyzer",
             Self::SlopGuard => "Slop guard",
+            _ => self.title(),
         }
     }
 
@@ -112,7 +133,7 @@ impl Page {
             Self::Errors => "What fails, how often, and since when?",
             Self::Speed => "What is slow, and is it getting slower?",
             Self::Disk => "What writes to my disk, and how much?",
-            Self::Analytics => "How much is tested, at what cost, and by whom?",
+            Self::Activity => "Who runs fastgate, how often, and what?",
             Self::Improve => "What should I change first?",
             Self::Vulnerabilities => "Which packages have a known vulnerability?",
             Self::Global => "What may fastgate use on this machine?",
@@ -122,7 +143,9 @@ impl Page {
             Self::Integrations => "How do my coding agents learn fastgate?",
             Self::Export => "What do I send when fastgate goes wrong?",
             Self::RemoteCi => "Where else will these checks run?",
+            Self::Analytics => "Where did the time go, and why?",
             Self::SlopGuard => "Is agent-written code getting worse?",
+            Self::CodeQuality => "Is the code easy to read and well divided?",
         }
     }
 
@@ -138,7 +161,7 @@ impl Page {
 
     /// The cells inside its box the page's list needs for its core columns. The detail stands
     /// beside the list only where the list keeps them, and goes under it where it does not.
-    /// Now, Disk, Improve and Analytics have a narrow form made to stand beside the detail, which
+    /// Now, Disk, Improve and Activity have a narrow form made to stand beside the detail, which
     /// says what the form leaves out, so they need no more than a list beside it always has.
     pub(crate) fn least_list(self) -> u16 {
         match self {
@@ -162,11 +185,17 @@ impl Page {
         )
     }
 
-    /// Whether `t` means something: Runs, Errors, Speed, Disk and Analytics.
+    /// Whether the page is still a plan: it says what it will show, and has no rows, no numbers,
+    /// no days and no filter.
+    pub(crate) fn is_soon(self) -> bool {
+        soon::plan(self).is_some()
+    }
+
+    /// Whether `t` means something: Runs, Errors, Speed, Disk and Activity.
     pub(crate) fn has_range(self) -> bool {
         matches!(
             self,
-            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Analytics
+            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Activity
         )
     }
 
@@ -185,7 +214,7 @@ impl Page {
             Page::Errors => '3',
             Page::Speed => '4',
             Page::Disk => '5',
-            Page::Analytics => '6',
+            Page::Activity => '6',
             Page::Improve => '7',
             Page::InForce => '8',
             Page::Global => '9',
@@ -195,7 +224,9 @@ impl Page {
             | Page::Export
             | Page::Integrations
             | Page::RemoteCi
-            | Page::SlopGuard => {
+            | Page::Analytics
+            | Page::SlopGuard
+            | Page::CodeQuality => {
                 return None;
             }
         })
@@ -279,7 +310,7 @@ pub(crate) trait PageModel {
     fn below_rows(&self, _cx: &Cx<'_>) -> u16 {
         0
     }
-    /// The box across the page over the list, which marks the selected row: Analytics' graphs.
+    /// The box across the page over the list, which marks the selected row: Activity's graphs.
     fn graph(&self, _cx: &Cx<'_>, _room: Room, _at: Option<usize>) -> Option<Detail> {
         None
     }
@@ -289,6 +320,10 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The ID of the run that the row's detail is about, which `i` copies.
+    fn run_id(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// The status the row's suggestion takes next on `x`, or why it has none. Only Improve's
     /// stored suggestions have one.
     fn mark(&self, _cx: &Cx<'_>, _at: usize) -> Result<Mark, String> {
@@ -620,7 +655,7 @@ impl Detail {
     }
 
     /// A box with its own title: a pop-up over a setup page's row, or a box that sums up rather
-    /// than tells of a row, such as Analytics' "What stands out". The Details box beside or under
+    /// than tells of a row, such as Activity's "What stands out". The Details box beside or under
     /// a list draws only its fixed title, so a page's detail for that box is made with
     /// [`Self::details`], [`Self::named`] or [`Self::said`]; a test build stops on any other.
     pub(crate) fn titled(
@@ -651,9 +686,9 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Project => setup::model(cx, setup::Shelf::Project),
         Page::Local => setup::model(cx, setup::Shelf::Local),
         Page::InForce => setup::model(cx, setup::Shelf::All),
-        Page::Analytics => analytics::model(cx),
+        Page::Activity => activity::model(cx),
         Page::Integrations => integrations::model(cx),
         Page::Export => export::model(cx),
-        Page::RemoteCi | Page::SlopGuard => soon::model(page),
+        Page::RemoteCi | Page::Analytics | Page::SlopGuard | Page::CodeQuality => soon::model(page),
     }
 }

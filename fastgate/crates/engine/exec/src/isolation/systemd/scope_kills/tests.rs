@@ -84,12 +84,18 @@ fn a_target_scope_is_answered_for_by_its_slice_until_both_are_gone() {
     assert_eq!(held.counted(), Ok(false));
     kills(&scope, 1);
     assert_eq!(held.counted(), Ok(true), "the scope's own count");
-    collect(&scope);
+    // The kernel takes the counter away before the folder.
+    fs::remove_file(scope.join(EVENTS)).expect("the counter goes first");
     assert_eq!(
         held.counted(),
         Ok(false),
         "a kill before the hold is not this scope's"
     );
+    kills(&slice, 3);
+    assert_eq!(held.counted(), Ok(true), "a kill as the scope goes");
+    kills(&slice, 2);
+    fs::remove_dir(&scope).expect("then the folder");
+    assert_eq!(held.counted(), Ok(false));
     kills(&slice, 3);
     assert_eq!(held.counted(), Ok(true), "the slice outlives the scope");
     fs::remove_file(slice.join(EVENTS)).expect("lose the counter");

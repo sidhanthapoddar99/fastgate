@@ -36,7 +36,7 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
     fs::write(root.join(".gitignore"), ignore).unwrap();
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
-    request.over = Over::Whole(Sees::Everything);
+    request.over = Sees::Everything;
     let roots = [project.root.join("front/objects")];
     if named {
         request.around.outputs = &roots;
@@ -50,12 +50,12 @@ fn across_a_build(ignore: &str, named: bool) -> Across {
     let strict = || before.verify_verdict_unchanged(&after, None);
     let refused = publishing.and_then(|()| strict()).err().map(|why| why.0);
     if named && refused.is_none() {
-        for whole in [&before, &after].map(|inputs| inputs.whole().unwrap()) {
+        for whole in [&before, &after].map(|inputs| inputs.whole()) {
             assert!(whole.uncovered().is_empty(), "{:?}", whole.uncovered());
             assert!(whole.unwatched().is_empty(), "{:?}", whole.unwatched());
         }
         assert!(!after.lists(&roots[0].join("debug/app")));
-        let parts = [&before, &after].map(|inputs| inputs.whole().unwrap().parts());
+        let parts = [&before, &after].map(|inputs| inputs.whole().parts());
         assert_eq!(parts[0], parts[1]);
     }
     Across { refused }
@@ -93,7 +93,7 @@ fn a_name_on_the_list_of_caches_takes_out_only_what_git_ignores() {
         fs::write(root.join(".gitignore"), ignore).unwrap();
         let project = project(root);
         let mut request = request_for_project(&project, &project.root, &[]);
-        request.over = Over::Whole(Sees::Everything);
+        request.over = Sees::Everything;
         let at = boundary_look(&request).unwrap();
         let before = inputs(&request, &at);
         for file in ["front/.claude/settings.json", "front/coverage/b.txt"] {

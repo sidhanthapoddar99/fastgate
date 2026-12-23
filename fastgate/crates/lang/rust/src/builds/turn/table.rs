@@ -17,6 +17,8 @@
 //!   seen idle, one case at a time starts beyond the slots ([`Table::looked`]). It is charged its
 //!   whole memory, so the memory says how many there can be. It never starts beside work other than cases, which may have time limits or repeat a failed test by itself, and never
 //!   beside a case that failed the last time, because that one should meet less load, not more.
+//! - Where the run's own memory is used up while a core is idle, the run can borrow what the next case
+//!   needs ([`Table::borrows`]). Only cases use a loan, because they end soon and it then goes back.
 //!
 //! Room belongs to a row and never to a process. A worker gives back what it holds once it has
 //! shown its processes gone. When a worker dies its rows stay, and only the run's coordinator
@@ -33,7 +35,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// Another version's table is a fault, never an empty one.
-pub(super) const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 4;
 
 /// A whole core, in the unit of [`Busy`].
 const CORE: u32 = 100;
@@ -44,6 +46,8 @@ const CORE: u32 = 100;
 pub(super) struct Table {
     version: u32,
     allowance: Allowance,
+    /// The bytes that the run borrows beside those.
+    lent: u64,
     /// The run's threads: how many test processes may run at once, and the most compiler jobs a
     /// build may start with. When it falls below what is held, nothing that needs a slot starts
     /// until enough of it ended.
@@ -83,6 +87,7 @@ impl Table {
         Self {
             version: VERSION,
             allowance,
+            lent: 0,
             slots: slots.max(1),
             cases: BTreeMap::new(),
             suites: BTreeMap::new(),
@@ -96,10 +101,13 @@ impl Table {
         }
     }
 
-    /// The table of a run that shares `allowance` from now on, which is never less than before.
+    /// The table of a run that shares `allowance` from now on, which is never less than before. What
+    /// the run gets of its own can be a loan that it had.
     pub(super) fn raised(&self, allowance: Allowance) -> Self {
         let mut next = self.clone();
         if allowance.memory > next.allowance.memory {
+            let more = allowance.memory - next.allowance.memory;
+            next.lent = next.lent.saturating_sub(more);
             next.allowance = allowance;
         }
         next
@@ -154,8 +162,12 @@ impl Table {
             }
             Ask::Width { slots } => next.width(slots),
             Ask::Look { busy, until } => {
-                next.looked(busy, until);
-                nothing
+                let idle = next.looked(busy, until);
+                next.borrows(idle)
+            }
+            Ask::Lent { bytes } => {
+                next.lent = bytes;
+                next.borrows(false)
             }
             _ if self.refused.is_some() => return Err(self.refused.clone().unwrap_or_default()),
             Ask::Long {
@@ -404,6 +416,8 @@ impl Table {
         self.waits_no_more(member, place);
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let mut now = self.free(true);
+        now.bytes = self.allowance.memory.saturating_add(self.lent);
+        now.bytes = now.bytes.saturating_sub(self.held(true).bytes);
         let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
         now.slots += u32::from(beyond);
         // A process counts for less than it takes only so that no thread of the run stays idle, and
@@ -459,8 +473,8 @@ impl Table {
     /// was idle. Both the run and the machine must have left one: the run of its own threads, and the
     /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
     /// Otherwise, and when a look measured nothing, no more start beyond the slots, and those that
-    /// did run on.
-    fn looked(&mut self, busy: Option<Busy>, until: u64) {
+    /// did run on. Answers whether the cores are idle.
+    fn looked(&mut self, busy: Option<Busy>, until: u64) -> bool {
         let one_of =
             |threads: u32, busy: u32| busy.saturating_add(CORE) <= threads.saturating_mul(CORE);
         let idle = busy.is_some_and(|busy| {
@@ -473,6 +487,28 @@ impl Table {
             slots: held + 1,
             until,
         });
+        idle
+    }
+
+    /// The loan that the run's work could use, as the answer's bytes: what it holds beyond the run's
+    /// own memory, and on `idle` cores what the next case lacks that waits for nothing else.
+    fn borrows(&self, idle: bool) -> Answer {
+        let held = self.held(true);
+        let first = |(place, (member, next, _)): &(&u32, &(String, Next, u64))| {
+            self.turn_of(member, **place, *next)
+        };
+        let starts = idle && self.keeper().is_none();
+        let waits = self.waiting.iter().filter(|_| starts).max_by_key(first);
+        let next = waits.map_or(0, |(_, (_, next, each))| match held.slots < self.slots {
+            true => self.allowance.charge(*each),
+            false if self.may_go_beyond(*next) => *each,
+            false => 0,
+        });
+        let bytes = held.bytes.saturating_add(next);
+        Answer::Granted(Room {
+            bytes: bytes.saturating_sub(self.allowance.memory),
+            ..Room::default()
+        })
     }
 
     /// After a slot came back, or the run got more, a case that ran beyond them has one of its own.

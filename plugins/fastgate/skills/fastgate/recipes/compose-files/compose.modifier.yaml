@@ -11,6 +11,7 @@ services:
     volumes: !reset [] # a named volume keeps data between runs
     tmpfs: ["/data:size=64m"]
     mem_limit: 256m
+    memswap_limit: 256m # else Docker lets it swap as much again
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 5s

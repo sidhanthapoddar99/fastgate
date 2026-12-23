@@ -1,0 +1,22 @@
+//! What the kept runs of fastgate say: where their time went, what each target cost, and
+//! everything about one run. Every answer is a pure function over the commands that
+//! `fastgate-analytics` keeps, with no file, no store and no clock inside, so the same records
+//! give the same answer wherever they came from: this machine's store or another one's export.
+//!
+//! Each answer can be written as JSON, and a reader of it draws its text from the same numbers.
+//! A number that nobody measured is unknown and never zero, and a sum says how many of its parts
+//! are unknown.
+
+mod filter;
+mod numbers;
+mod story;
+mod summary;
+#[cfg(test)]
+mod tests;
+
+pub use filter::{Filter, is_named};
+pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
+pub use story::{
+    About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
+};
+pub use summary::{Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, summary};

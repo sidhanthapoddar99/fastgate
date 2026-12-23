@@ -39,8 +39,17 @@ impl Saved {
         &self.report
     }
 
+    /// The run's log, while it is kept.
+    pub(crate) fn log(&self) -> Option<&Path> {
+        self.log_available.then_some(&*self.log_path)
+    }
+
     pub(crate) fn text(&self) -> String {
-        let id = self.report["run_id"].as_str().unwrap_or("unknown");
+        let internal = self.report["run_id"].as_str().unwrap_or("unknown");
+        let id = self.report["short_id"].as_str().map_or_else(
+            || internal.to_owned(),
+            |short| format!("{internal}, ID {short}"),
+        );
         let command = self.report["command"].as_str().unwrap_or("run");
         let availability = if self.log_available {
             ""
@@ -91,9 +100,9 @@ impl History {
         self.read(last(self.directories(), &self.root, failed))
     }
 
-    /// The run whose ID is `id`.
-    pub(crate) fn by_id(&self, id: &str) -> Result<Option<Saved>, Failure> {
-        self.read(by_id(self.directories(), &self.root, id))
+    /// The run that one of `ids`, its internal and its short one, names.
+    pub(crate) fn by_id(&self, ids: &[String]) -> Result<Option<Saved>, Failure> {
+        self.read(by_id(self.directories(), &self.root, ids))
     }
 
     fn directories(&self) -> impl Iterator<Item = &Path> {
@@ -123,13 +132,25 @@ pub(crate) fn last(
     })
 }
 
-/// The retained run of `worktree` whose ID is `id`.
+/// The retained run whose report is at `report`. `None` when it is gone.
+pub(crate) fn saved(report: &Path) -> io::Result<Option<Saved>> {
+    let Some(mut saved) = read(report)? else {
+        return Ok(None);
+    };
+    saved.log_available = log_available(&saved.log_path)?;
+    Ok(Some(saved))
+}
+
+/// The retained run of `worktree` that one of `ids` names.
 pub(crate) fn by_id(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
-    id: &str,
+    ids: &[String],
 ) -> io::Result<Option<Saved>> {
-    newest(directories, worktree, |report| report["run_id"] == id)
+    newest(directories, worktree, |report| {
+        let named = [&report["run_id"], &report["short_id"]];
+        ids.iter().any(|id| named.iter().any(|name| *name == id))
+    })
 }
 
 /// The newest retained run of `worktree` whose report `keep` accepts.

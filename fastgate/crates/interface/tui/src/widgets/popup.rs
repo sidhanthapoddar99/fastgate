@@ -3,6 +3,7 @@
 //! stays drawn but nearly dark, so the box is what the eye finds. Drawing, the mouse and scrolling all
 //! ask [`area`], so a click lands on what is drawn.
 
+use super::details::{Button, highlight};
 use super::panel::{self, EDGES, Head, SIDES};
 use crate::theme::{Role, Theme};
 use ratatui::buffer::Buffer;
@@ -92,8 +93,14 @@ pub(crate) fn dim(t: &Theme, buf: &mut Buffer, keep: Rect) {
     }
 }
 
-/// `hovered`: the mouse is over the box's command, so all of it shows that a click takes it.
-pub(crate) fn draw(t: &Theme, buf: &mut Buffer, over: Rect, popup: &Popup, hovered: bool) {
+/// `hovered`: the button under the mouse, whose whole text shows that a click takes it.
+pub(crate) fn draw(
+    t: &Theme,
+    buf: &mut Buffer,
+    over: Rect,
+    popup: &Popup,
+    hovered: Option<Button>,
+) {
     let area = area(over, popup.lines.len());
     dim(t, buf, area);
     let head = Head::new(popup.title.clone()).focused(true);
@@ -103,9 +110,7 @@ pub(crate) fn draw(t: &Theme, buf: &mut Buffer, over: Rect, popup: &Popup, hover
         ..inner
     };
     panel::fill(buf, lines, popup.lines.clone());
-    if hovered {
-        super::details::highlight(t, buf, lines, (&popup.lines, 0));
-    }
+    highlight(t, buf, lines, (&popup.lines, 0), hovered);
     if inner.height > 0 {
         buf.set_line(inner.x, inner.bottom() - 1, &popup.keys, inner.width);
     }

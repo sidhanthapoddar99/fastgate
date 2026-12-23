@@ -269,3 +269,70 @@ fn no_case_goes_beyond_the_slots_before_a_suite_that_waits() {
     granted(&mut table, "a", CASE_ENDED);
     assert!(starts(&mut table, "s", suite(3, 2, CASE)));
 }
+
+/// What the run borrows after a look that found every core idle, in cases.
+fn uses(table: &mut Table) -> u64 {
+    let look = granted(table, "run", IDLE).expect("an answer");
+    assert_eq!(look.bytes % CASE, 0, "{look:?}");
+    look.bytes / CASE
+}
+
+fn lend(table: &mut Table, cases: u64) -> u64 {
+    let bytes = cases * CASE;
+    let uses = granted(table, "run", Ask::Lent { bytes }).expect("an answer");
+    uses.bytes / CASE
+}
+
+/// The memory of the run holds its two cases. The next one starts on memory that it borrows, and that
+/// goes back once enough cases ended.
+#[test]
+fn a_case_beyond_the_runs_memory_starts_on_a_loan() {
+    let mut table = full(2 * CASE, 2);
+    let busy = Some(Busy {
+        run: 150,
+        machine: 0,
+        usual: 2,
+    });
+    let look = granted(&mut table, "run", Ask::Look { busy, until: 100 });
+    assert_eq!(look.expect("an answer").bytes, 0, "no core is idle");
+    assert_eq!(uses(&mut table), 1);
+    assert!(!starts(&mut table, "b", case(2)), "it is not lent yet");
+    assert_eq!(lend(&mut table, 1), 0, "nothing uses it yet");
+    assert!(starts(&mut table, "b", case(2)));
+    assert_eq!(uses(&mut table), 1, "no case waits");
+    assert!(!starts(&mut table, "b", case(2)));
+    assert_eq!(uses(&mut table), 2);
+    assert_eq!(lend(&mut table, 0), 1, "the case runs on");
+    assert!(!starts(&mut table, "b", case(2)));
+    granted(&mut table, "a", CASE_ENDED);
+    assert_eq!(lend(&mut table, 0), 0);
+    assert!(!starts(&mut table, "b", case(2)), "its own memory is used");
+}
+
+/// A build starts on the run's own memory, because it keeps what it takes for minutes. A case beside
+/// it that has a thread and no memory gets a loan too.
+#[test]
+fn only_cases_use_a_loan() {
+    let mut table = table(4 * JOB, 4);
+    granted(&mut table, "run", Ask::Lent { bytes: 8 * JOB });
+    assert_eq!(jobs(&mut table, "a", build(0, 16)), Some(3));
+    granted(&mut table, "run", Ask::Lent { bytes: 0 });
+    assert!(starts(&mut table, "b", case(1)));
+    assert!(!starts(&mut table, "b", case(1)));
+    let lacks = granted(&mut table, "run", IDLE).expect("an answer").bytes;
+    assert_eq!(lacks, 3 * JOB + 2 * CASE - 4 * JOB);
+    granted(&mut table, "run", Ask::Lent { bytes: lacks });
+    assert!(starts(&mut table, "b", case(1)));
+    granted(&mut table, "a", Ask::LongEnded);
+    assert_eq!(uses(&mut table), 0, "its own memory holds both cases");
+}
+
+/// What the run gets of its own can be a loan that it had, so nothing counts twice.
+#[test]
+fn memory_of_its_own_takes_the_place_of_a_loan() {
+    let mut table = table(2 * CASE, 2);
+    lend(&mut table, 2);
+    let table = table.raised(gate(3 * CASE));
+    assert_eq!((table.allowance.memory, table.lent), (3 * CASE, CASE));
+    assert_eq!(table.raised(gate(8 * CASE)).lent, 0);
+}

@@ -530,25 +530,66 @@ fn a_report_names_what_a_target_left_running_and_the_wait_for_it() {
         script("quiet", &format!("sleep 302 {quiet} & :")),
     ];
     s.write("fastgate.toml", &common::bounded(config.concat()));
+    let sleep = common::program("sleep");
     for guard in guards() {
         let env = [SHORT_RETIREMENT, ("FASTGATE_GUARD", guard)];
         let (doc, out) = s.json_env(&["run", "--no-fail-fast"], &env);
         assert_eq!(code(&out), 3, "{doc}");
         common::conforms(&s, &["run"], &doc);
-        for (name, command) in [("holds", "sleep 301"), ("quiet", "sleep 302")] {
+        for name in ["holds", "quiet"] {
             let target = common::target(&doc, name);
             let left = &target["left_running"];
-            assert_eq!(left["command"], command, "{guard}: {target}");
+            assert_eq!(left["program"], sleep, "{guard}: {target}");
             assert_eq!(left["stopped"], true, "{guard}: {target}");
             let waited = left["waited_ms"].as_u64().expect("a wait");
             assert!((500..10_000).contains(&waited), "{guard}: {target}");
             let log = std::fs::read_to_string(target["log"].as_str().unwrap()).unwrap();
-            let line = format!("for `{command}`, which the target left running, then stopped it");
+            let line = format!("for `{sleep}`, which the target left running, then stopped it");
             assert_eq!(log.matches(&line).count(), 1, "{guard}: {log}");
         }
         let told = common::stdout(&s.run_env(&["run", "--no-fail-fast"], &env));
-        let line = "for `sleep 302`, which it left running, then stopped it";
+        let line = "target `quiet`: fastgate waited ";
         assert_eq!(told.matches(line).count(), 1, "{guard}: {told}");
+        let line = format!("for `{sleep}`, which it left running, then stopped it");
+        assert_eq!(told.matches(&line).count(), 2, "{guard}: {told}");
+    }
+}
+
+/// The words of a process can hold a secret that fastgate knows nothing of, so it never tells them.
+#[test]
+fn the_words_of_a_leftover_are_told_nowhere() {
+    const SECRETS: [&str; 2] = ["live-word-417", "live-key-418"];
+    let s = Sample::new();
+    let [password, key] = SECRETS;
+    let words = format!("psql postgres://ana:{password}@db/test --api-key={key}");
+    let leaves = |to: &str| format!("sh -c 'sleep 303; :' {words} </dev/null {to} &\n");
+    // One holds the command's output open, and one only outlives it.
+    let scripts = [("holds", ""), ("quiet", ">/dev/null 2>&1")];
+    let target = |(name, to): (&str, &str)| {
+        s.write(&format!("{name}.sh"), &leaves(to));
+        format!(
+            "[target.{name}]\nrunner = \"command\"\ncommand = [\"sh\", \"{name}.sh\"]\nbudget = \"1m\"\n"
+        )
+    };
+    let config = scripts.map(target).concat();
+    s.write("fastgate.toml", &common::bounded(config));
+    for guard in guards() {
+        let env = [SHORT_RETIREMENT, ("FASTGATE_GUARD", guard)];
+        let (doc, out) = s.json_env(&["run", "--no-fail-fast"], &env);
+        assert_eq!(code(&out), 3, "{doc}");
+        let text = s.run_env(&["run", "--no-fail-fast"], &env);
+        for secret in SECRETS {
+            for out in [&out, &text] {
+                let told = common::stdout(out) + &common::stderr(out);
+                assert!(!told.contains(secret), "{guard}: {told}");
+            }
+            let files = common::files_with(s.home.path(), secret);
+            assert!(files.is_empty(), "{guard}: {files:?}");
+        }
+        for (name, _) in scripts {
+            let left = &common::target(&doc, name)["left_running"];
+            assert_eq!(left["program"], common::program("sh"), "{guard}: {doc}");
+        }
     }
 }
 
@@ -561,7 +602,11 @@ fn a_leftover_that_ends_by_itself_is_named_and_stays_green() {
         let (doc, exit, _) = run(&s, script, guard, &[]);
         assert_eq!(exit, 0, "guard {guard}: {doc}");
         let left = &doc["targets"][0]["left_running"];
-        assert_eq!(left["command"], "sleep 1.7", "guard {guard}: {doc}");
+        assert_eq!(
+            left["program"],
+            common::program("sleep"),
+            "guard {guard}: {doc}"
+        );
         assert_eq!(left["stopped"], false, "guard {guard}: {doc}");
         let waited = left["waited_ms"].as_u64().expect("a wait");
         assert!((1_000..9_000).contains(&waited), "guard {guard}: {doc}");

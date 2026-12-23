@@ -241,17 +241,18 @@ fn is_git_local(git: &[String], name: &str) -> bool {
     git.iter().any(|local| *local == name)
 }
 
-/// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`.
+/// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
+/// and `limit` its time limit.
 pub(super) fn equipped(
     launcher: Launcher,
     (config, languages): (&Config, &Languages<'_>),
     share: &dyn Share,
-    own: &BTreeMap<String, String>,
+    (own, limit): (&BTreeMap<String, String>, std::time::Duration),
 ) -> fastgate_diag::Result<Launcher> {
     Ok(launcher
         .with_unexported_env(languages.unexported_env())
         .with_removed_env(removed(own, config)?)
         .with_isolated_environment(config.strict_env)
-        .with_work_check(share.work_check())
+        .with_share(share, limit)
         .with_unit_evidence(share.unit()))
 }

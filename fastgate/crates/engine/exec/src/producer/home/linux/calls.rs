@@ -119,13 +119,13 @@ impl Home {
         }
     }
 
-    /// The command line of the first process that still runs here.
-    pub fn first_command(&self) -> Option<String> {
+    /// The program of the first process that still runs here.
+    pub fn first_program(&self) -> Option<String> {
         match &self.os {
             HomeOs::Linux(home) => home
                 .live()
                 .into_iter()
-                .find_map(crate::process::left::command),
+                .find_map(crate::process::left::program),
             #[cfg(any(test, feature = "test-isolation"))]
             HomeOs::Fake(_) => None,
         }

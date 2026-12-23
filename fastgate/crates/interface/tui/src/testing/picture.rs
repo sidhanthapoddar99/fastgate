@@ -20,16 +20,17 @@ const CELL_W: f64 = 8.4;
 const CELL_H: f64 = 19.0;
 const FONT: f64 = 14.0;
 
-/// The README's pictures: the default theme for dark, and a terminal's light colours.
+/// The README's pictures: the default theme for dark, and a terminal's light colours. They are
+/// tall enough for the blank lines between the menu's groups.
 const README: &[(&str, &str, (u16, u16))] = &[
-    ("tui-now", "", (120, 36)),
-    ("tui-runs", "2", (120, 36)),
-    ("tui-analytics", "6 v", (120, 36)),
+    ("tui-now", "", (120, 40)),
+    ("tui-runs", "2", (120, 40)),
+    ("tui-activity", "6 v", (120, 40)),
 ];
 
 /// The README's picture of a pure black theme, drawn only dark, since its point is the black.
 const README_BLACK: (&str, &str, (u16, u16), Scheme) =
-    ("tui-now-onyx", "", (120, 36), Scheme::Onyx);
+    ("tui-now-onyx", "", (120, 40), Scheme::Onyx);
 
 /// The 16 colours of a light terminal, as the README's other pictures of a terminal have them:
 /// black, red, green, yellow, blue, magenta, cyan and white, then their bright forms.
@@ -58,6 +59,8 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
         Scheme::Violet,
     ),
     ("now-80", "", (80, 24), Scheme::Violet),
+    ("now-30", "", (120, 30), Scheme::Violet),
+    ("now-40", "", (120, 40), Scheme::Violet),
     ("now-160", "", (160, 48), Scheme::Violet),
     ("runs", "2", (120, 36), Scheme::Violet),
     ("runs-80", "2", (80, 24), Scheme::Violet),
@@ -74,18 +77,18 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
     ("help", "?", (120, 36), Scheme::Violet),
     ("help-80", "?", (80, 24), Scheme::Violet),
     ("help-160", "?", (160, 48), Scheme::Violet),
-    ("analytics", "6", (120, 36), Scheme::Violet),
-    ("analytics-runs", "6 v", (120, 36), Scheme::Violet),
-    ("analytics-machine", "6 v v", (120, 36), Scheme::Violet),
-    ("analytics-agents", "6 v v v", (120, 36), Scheme::Violet),
+    ("activity", "6", (120, 40), Scheme::Violet),
+    ("activity-runs", "6 v", (120, 36), Scheme::Violet),
+    ("activity-machine", "6 v v", (120, 36), Scheme::Violet),
+    ("activity-agents", "6 v v v", (120, 36), Scheme::Violet),
     (
-        "analytics-activity",
+        "activity-calendar",
         "6 v v v v t t",
         (120, 36),
         Scheme::Violet,
     ),
-    ("analytics-80", "6 v", (80, 24), Scheme::Violet),
-    ("analytics-160", "6 v", (160, 48), Scheme::Violet),
+    ("activity-80", "6 v", (80, 24), Scheme::Violet),
+    ("activity-160", "6 v", (160, 48), Scheme::Violet),
     ("onyx-now", "", (120, 36), Scheme::Onyx),
     ("onyx-runs", "2", (120, 36), Scheme::Onyx),
     ("abyss-now", "", (120, 36), Scheme::Abyss),
@@ -100,8 +103,10 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
         (160, 48),
         Scheme::Violet,
     ),
-    ("remote-ci", "7 esc tab tab", (120, 36), Scheme::Violet),
-    ("slop-guard", "7 esc tab tab tab", (120, 36), Scheme::Violet),
+    ("remote-ci", "6 esc tab", (120, 40), Scheme::Violet),
+    ("analytics", "7 esc up", (120, 40), Scheme::Violet),
+    ("slop-guard", "7 esc tab tab", (120, 40), Scheme::Violet),
+    ("code-quality", "8 esc up", (120, 40), Scheme::Violet),
 ];
 
 #[test]
@@ -257,6 +262,7 @@ pub(super) fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
             let fg = hex(cell.fg, ink, ansi);
             let bold = cell.modifier.contains(Modifier::BOLD);
             let dim = cell.modifier.contains(Modifier::DIM);
+            let under = cell.modifier.contains(Modifier::UNDERLINED);
             let (px, py) = (f64::from(x) * CELL_W, f64::from(y) * CELL_H + 14.5);
             let text = symbol
                 .replace('&', "&amp;")
@@ -268,9 +274,13 @@ pub(super) fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
             }
             let _ = write!(
                 out,
-                "<text x='{px}' y='{py}' fill='{fg}'{}{}>{text}</text>",
+                "<text x='{px}' y='{py}' fill='{fg}'{}{}{}>{text}</text>",
                 if bold { " font-weight='bold'" } else { "" },
                 if dim { " opacity='0.6'" } else { "" },
+                match under {
+                    true => " text-decoration='underline'",
+                    false => "",
+                },
             );
         }
     }

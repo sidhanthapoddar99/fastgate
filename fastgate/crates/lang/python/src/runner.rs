@@ -312,7 +312,7 @@ fn missing(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
 /// What the tool printed. A question that a plain child cannot answer is asked under the target's
 /// guard, whose log keeps what the program said.
 fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
-    if let Some(printed) = ctx.ask_initial(query, ctx.target_cap()) {
+    if let Some(printed) = ctx.ask_initial(query, Some(ctx.target_cap())) {
         return Ok(printed);
     }
     let argv: Vec<_> = [&query.program]

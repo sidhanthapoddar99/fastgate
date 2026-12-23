@@ -3,89 +3,147 @@
 //! A case that waits for a timer or a server holds one of the run's threads and uses no core, and
 //! nothing but the cores shows it. So while a run with a Rust target goes on, a thread of its
 //! coordinator looks at them again and again, and the run's table says whether one more case may
-//! start ([`Turns::look`]). After a look that measured nothing no such case starts.
+//! start ([`Turns::look`]). After a look that measured nothing no such case starts. Where the run's
+//! memory is used up, the same look borrows what that case needs, and gives it back afterwards.
 
-use super::{Folder, Reserved, Work, is_rust};
+use super::{Failure, Folder, Reserved, Work, fault, is_rust, owns_grant};
+use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn::{Busy, Turns};
 use fastgate_queue::Lease;
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
 use fastgate_queue::store::Cores;
+use fastgate_schedule::Limits;
 use fastgate_workspace::config::Config;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::Instant;
 
-/// The looks, until this is dropped.
-pub(in crate::commands::run) struct Looks {
-    ends: Option<mpsc::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+/// The looks of one run at its cores, and the memory that it borrows for the cases they let start.
+pub(super) struct Looks<'a> {
+    cores: Cores,
+    turns: Turns,
+    /// `None` for a run whose lease is not its own to change.
+    loan: Option<Loan<'a>>,
 }
 
 impl Reserved {
-    /// The looks for a run in the folder `run` that has no coordinator, when it has a Rust target.
-    pub(in crate::commands::run) fn looks(&self, work: &Work<'_>, run: &Folder) -> Option<Looks> {
+    /// Does the `work` of a run in the folder `run` that has no coordinator, with the looks at its
+    /// cores when it has a Rust target.
+    pub(in crate::commands::run) fn looking<T>(
+        &self,
+        (work, plan): (&Work<'_>, Option<&WorkerPlan>),
+        run: &Folder,
+        does: impl FnOnce() -> T,
+    ) -> T {
         let targets = work.picked.targets.iter().map(String::as_str);
-        Looks::start(&self.lease, &work.loaded.config, targets, || {
-            Turns::open(run, self.allowance?, self.width).ok()
-        })
+        let turns = || Turns::open(run, self.allowance?, self.width).ok();
+        let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&self.limits);
+        Looks::new((&self.lease, limits), &work.loaded.config, targets, turns).during(does)
     }
 }
 
-impl Looks {
+impl<'a> Looks<'a> {
     /// The looks for a run of `targets`, when one of them is a Rust target, because only those start
-    /// their cases by the run's table.
-    pub(super) fn start<'a>(
-        lease: &Lease,
+    /// their cases by the run's table. With `limits` the run may borrow memory.
+    pub(super) fn new<'t>(
+        (lease, limits): (&'a Lease, Option<&Limits>),
         config: &Config,
-        mut targets: impl Iterator<Item = &'a str>,
+        mut targets: impl Iterator<Item = &'t str>,
         turns: impl FnOnce() -> Option<Turns>,
     ) -> Option<Self> {
         if !targets.any(|target| is_rust(&config.runs[target].kind)) {
             return None;
         }
-        let turns = turns()?;
-        let mut cores = lease.cores()?;
-        let usual = cores.usual;
-        Self::every(Cores::EVERY, turns, move || {
-            let busy = cores.look()?;
-            Some(Busy {
-                run: hundredths(busy.run)?,
-                machine: hundredths(busy.machine)?,
-                usual,
-            })
+        let events = limits.and_then(|limits| lease.loans(limits));
+        Some(Self {
+            turns: turns()?,
+            cores: lease.cores()?,
+            loan: events.map(|events| Loan {
+                lease,
+                events,
+                wanted: 0,
+                refused: None,
+            }),
         })
     }
 
-    /// Tells `turns` what each `look` finds, which counts until the next one.
-    fn every(
-        time: Duration,
-        turns: Turns,
-        mut look: impl FnMut() -> Option<Busy> + Send + 'static,
-    ) -> Option<Self> {
-        let (ends, ended) = mpsc::channel();
-        let looks = move || {
-            // The first one only begins the first interval.
-            look();
-            while ended.recv_timeout(time) == Err(RecvTimeoutError::Timeout) {
-                // A table that cannot be written stops the run at its next launch.
-                if turns.look(look(), time).is_err() {
-                    return;
-                }
+    fn look(&mut self) -> Option<Busy> {
+        let busy = self.cores.look()?;
+        Some(Busy {
+            run: hundredths(busy.run)?,
+            machine: hundredths(busy.machine)?,
+            usual: self.cores.usual,
+        })
+    }
+
+    /// Tells the run's table what each look finds, which counts until the next one, until `ended`.
+    fn until(mut self, ended: &mpsc::Receiver<()>) {
+        let runs = || ended.try_recv() == Err(mpsc::TryRecvError::Empty);
+        // The first one only begins the first interval.
+        self.look();
+        while ended.recv_timeout(Cores::EVERY) == Err(RecvTimeoutError::Timeout) {
+            let busy = self.look();
+            // A table that cannot be written stops the run at its next launch.
+            let Ok(uses) = self.turns.look(busy, Cores::EVERY) else {
+                break;
+            };
+            if let Some(loan) = &mut self.loan {
+                loan.follow(&self.turns, uses, &runs);
             }
+        }
+        // Another run need not wait until this process has ended, but only its end is sure to give back.
+        if let Some(loan) = &mut self.loan {
+            loan.wanted = 0;
+            loan.follow(&self.turns, 0, &|| true);
+        }
+    }
+}
+
+/// Looks at the cores while work goes on.
+pub(super) trait During {
+    fn during<T>(self, work: impl FnOnce() -> T) -> T;
+}
+
+impl During for Option<Looks<'_>> {
+    fn during<T>(self, work: impl FnOnce() -> T) -> T {
+        let Some(looks) = self else {
+            return work();
         };
-        let thread = std::thread::Builder::new().name("idle-cores".into());
-        Some(Self {
-            ends: Some(ends),
-            thread: Some(thread.spawn(looks).ok()?),
+        std::thread::scope(|scope| {
+            let (ends, ended) = mpsc::channel();
+            let named = std::thread::Builder::new().name("idle-cores".into());
+            // Without a thread for it no case starts beyond the slots.
+            let _ = named.spawn_scoped(scope, move || looks.until(&ended));
+            let _ends = ends;
+            work()
         })
     }
 }
 
-impl Drop for Looks {
-    fn drop(&mut self) {
-        drop(self.ends.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+/// What a run borrows beside its own memory.
+struct Loan<'a> {
+    lease: &'a Lease,
+    events: CapacityEvents,
+    /// What its work could use at the last look.
+    wanted: u64,
+    /// When the queue last gave less than was wanted.
+    refused: Option<Instant>,
+}
+
+impl Loan<'_> {
+    /// Makes the loan as large as what the run's work `uses`, or could use, now. What it could use only
+    /// at the last look stays, because the next case often takes the place of one that ended.
+    fn follow(&mut self, turns: &Turns, uses: u64, runs: &dyn Fn() -> bool) {
+        let wanted = uses.max(std::mem::replace(&mut self.wanted, uses));
+        let refused = self.refused.is_some_and(|at| at.elapsed() < LOOKS_AGAIN);
+        let has = self.lease.loan();
+        let news = wanted.max(has) > 0 && self.events.changed();
+        if !news && (wanted == has || wanted > has && refused) {
+            return;
         }
+        let settle = |bytes| turns.lend(bytes).map_err(fault);
+        // After a table or a queue that could not be told the next look tries again.
+        let _: Result<(), Failure> = self.events.lend(self.lease, wanted, runs, settle);
+        self.refused = (self.lease.loan() < wanted).then(Instant::now);
     }
 }
 

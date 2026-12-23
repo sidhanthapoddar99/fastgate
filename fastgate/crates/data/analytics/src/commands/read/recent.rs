@@ -2,8 +2,11 @@
 
 use super::Listing;
 use super::{duration, lines, measured, parts, unsigned};
+use crate::commands::short_id;
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
-use crate::store::{ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
+use crate::store::{
+    ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
+};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
@@ -28,7 +31,7 @@ pub(super) fn recent(
 }
 
 /// The columns [`command`] reads, of `command_run c` in a store at schema `written`.
-pub(super) fn columns(written: u32) -> String {
+pub(in crate::commands) fn columns(written: u32) -> String {
     // A store that no command of this build has written yet lacks the newest columns.
     let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
         true => columns,
@@ -37,7 +40,7 @@ pub(super) fn columns(written: u32) -> String {
     format!(
         "c.id, c.project, c.started_ms, c.command, c.worktree, c.commit_id, c.filter, c.fastgate,
          c.exit, c.whole_ns, c.waited_ns, c.ready_ns, c.built_ns, c.tested_ns, c.finished_ns,
-         c.parts_reason, c.wait_reason, {}, {}, {}, {}",
+         c.parts_reason, c.wait_reason, {}, {}, {}, {}, {}",
         newest(
             ASKED_SCHEMA,
             "c.args, c.wait_kind, c.edited, c.grant_bytes",
@@ -50,11 +53,12 @@ pub(super) fn columns(written: u32) -> String {
             "NULL, NULL, NULL"
         ),
         newest(MEANS_SCHEMA, "c.grant_threads", "NULL"),
+        newest(SHORT_ID_SCHEMA, "c.short_id, c.report", "NULL, NULL"),
     )
 }
 
 /// `commands` with their targets, reuses and failures.
-pub(super) fn whole(
+pub(in crate::commands) fn whole(
     conn: &Connection,
     written: u32,
     mut commands: Vec<Command>,
@@ -102,24 +106,39 @@ pub(super) fn whole(
     Ok(commands)
 }
 
-pub(super) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
+pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
+    let (id, project, name): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(3)?);
+    let started_ms = row.get(2)?;
+    let args: Option<String> = row.get(17)?;
+    let short_id = match row.get::<_, Option<String>>(26)? {
+        // An export from before short IDs is read with empty ones, because its hidden words would
+        // make another ID than its machine shows.
+        Some(kept) => Some(kept).filter(|kept| !kept.is_empty()),
+        None => Some(short_id::made(
+            &project,
+            started_ms,
+            &name,
+            args.as_deref(),
+            &id,
+        )),
+    };
     Ok(Command {
-        id: row.get(0)?,
-        project: row.get(1)?,
-        started_ms: row.get(2)?,
+        id,
+        short_id,
+        project,
+        started_ms,
         saved_ms: row.get(21)?,
-        command: row.get(3)?,
+        command: name,
         worktree: row.get(4)?,
         commit: row.get(5)?,
         filter: row.get(6)?,
         fastgate: row.get(7)?,
+        report: row.get(27)?,
         exit: row.get(8)?,
         whole: duration(row, 9)?.unwrap_or_default(),
         parts: measured(parts(row, 10)?, row.get(15)?),
         wait_reason: row.get(16)?,
-        args: row
-            .get::<_, Option<String>>(17)?
-            .and_then(|args| serde_json::from_str(&args).ok()),
+        args: args.and_then(|args| serde_json::from_str(&args).ok()),
         started_by: Starter::from_parts(
             row.get::<_, Option<String>>(22)?.as_deref(),
             row.get(23)?,

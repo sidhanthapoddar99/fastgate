@@ -99,13 +99,14 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
 /// Whether this system can start another program in this process's stead, keeping its terminal.
 pub const RESTARTS: bool = cfg!(unix);
 
-/// The command that starts `program` with this process's arguments. It inherits the working
-/// folder, the environment and the standard streams; on Unix it keeps the name it was started by.
-pub fn again(program: &Path) -> Command {
+/// The command that starts `program` with this process's arguments but `without`, a flag that the
+/// other version of the program may not know. It inherits the working folder, the environment and
+/// the standard streams; on Unix it keeps the name it was started by.
+pub fn again(program: &Path, without: &str) -> Command {
     let mut args = std::env::args_os();
     let first = args.next();
     let mut command = Command::new(program);
-    command.args(args);
+    command.args(args.filter(|arg| arg != without));
     named(&mut command, first);
     command
 }
@@ -228,11 +229,17 @@ mod tests {
 
     #[test]
     fn again_starts_the_program_with_this_process_s_arguments() {
-        let command = again(Path::new("/opt/fastgate"));
+        let command = again(Path::new("/opt/fastgate"), "--no-such-flag");
         assert_eq!(command.get_program(), "/opt/fastgate");
         let given: Vec<_> = std::env::args_os().skip(1).collect();
-        let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
-        assert_eq!(args, given);
+        let args =
+            |command: &Command| -> Vec<_> { command.get_args().map(ToOwned::to_owned).collect() };
+        assert_eq!(args(&command), given);
+        // The test runner gives this process at least one argument, which can be left out.
+        if let Some(out) = given.first().and_then(|arg| arg.to_str()) {
+            let rest: Vec<_> = given.iter().filter(|arg| *arg != out).cloned().collect();
+            assert_eq!(args(&again(Path::new("/opt/fastgate"), out)), rest);
+        }
         assert_eq!(command.get_current_dir(), None, "this process's folder");
     }
 }

@@ -3,7 +3,8 @@ paths = [
     "Cargo.lock",
     "crates/**",
 ]
-# Keep any crate README used by include_str! in a doctest.
+# A crate's README counts, although `docs = "exclude"` leaves Markdown out, because its doctests can
+# read it through `include_str!`.
 include = ["crates/*/README.md"]
 uses = ["toolchain"]
 
@@ -25,7 +26,8 @@ packages = ["model"]
 features = ["simd"]
 
 # Clippy at the project root checks every crate of the top workspace. The nested workspace needs a
-# unit of its own, with `root`.
+# unit of its own, with `root`. A passing Clippy has type-checked every module it checked, so the
+# gate's typecheck rung takes its pass and needs no unit.
 [target.rust-clippy]
 runner = "clippy"
 rung = "lint"

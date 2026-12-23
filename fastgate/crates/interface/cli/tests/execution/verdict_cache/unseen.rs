@@ -6,6 +6,7 @@
 mod compiled;
 mod exceptions;
 mod parts;
+mod records;
 mod spelled;
 
 use super::whole::Project;
@@ -48,14 +49,13 @@ fn changed(project: &Project) -> (Value, i32) {
     document(&out.expect("the binary runs"))
 }
 
-/// Every note and record the runs kept in the home, by name, so no file is left that says what an
-/// earlier pass read.
-fn forget_records(folder: &Path) {
+/// Every note the runs kept in the home, by name, as a prune of the notes removes them.
+fn forget_notes(folder: &Path) {
     for entry in fs::read_dir(folder).expect("a folder").flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            forget_records(&path);
+            forget_notes(&path);
         } else if name.starts_with("stat-") && name.ends_with(".json") {
             fs::remove_file(&path).expect("removed");
         }
@@ -83,9 +83,10 @@ fn an_edit_to_an_ignored_file_the_pass_counts_selects_the_target() {
     }
 }
 
+/// What a pass counts is no note, so it outlives the notes beside it.
 #[test]
-fn a_lost_record_costs_no_failure() {
-    // With no declared read or include, a lost record leaves only the committed contract.
+fn lost_notes_leave_no_edit_unseen() {
+    // With no declared read or include, only the record of the pass names the file.
     let lane = LANE.replace("reads = ['data/fixture.log']", "");
     let project = Project::command(&lane.replace("include = ['data/dist/named.json']\n", ""));
     project.write(".gitignore", "/data/dist/\n");
@@ -96,16 +97,11 @@ fn a_lost_record_costs_no_failure() {
     );
     commit(project.root(), "only the observed file");
     project.fresh_once("the first run");
-    forget_records(project.sample.home.path());
+    forget_notes(project.sample.home.path());
     project.write("data/dist/fixture.json", "B");
     let before = project.ran();
     let (report, exit) = changed(&project);
-    assert_eq!(exit, 3, "the committed contract names no change: {report}");
-    assert_eq!(project.ran(), before, "{report}");
-    let errors = report["diagnostics"].as_array().into_iter().flatten();
-    let errors = errors.filter(|item| item["severity"] == "error");
-    let codes: Vec<_> = errors.filter_map(|item| item["code"].as_str()).collect();
-    assert_eq!(codes, ["FG6026"], "{report}");
+    assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
 }
 
 /// A target whose config names ignored files is looked up though nothing that Git lists changed,

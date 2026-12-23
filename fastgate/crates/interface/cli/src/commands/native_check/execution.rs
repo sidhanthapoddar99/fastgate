@@ -1,6 +1,7 @@
 //! Supervise standalone native execution and verify the inputs through publication.
 
 use super::{Kind, load_pick, outcome, probe, verify_receipt, worker};
+use crate::frame::WorkerPlan;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::ArgMatches;
 
@@ -13,12 +14,14 @@ pub(super) fn execute(
 ) -> Result<(Outcome, worker::report::Evidence), Failure> {
     let mut warnings = Vec::new();
     let notices = ctx.run_worker.is_none().then_some(&mut warnings);
-    let (loaded, repo, pick) = load_pick(kind, m, reference, base, notices)?;
+    let sight = WorkerPlan::sight(ctx.run_worker.as_ref());
+    let (loaded, repo, pick, seen) = load_pick(kind, m, (reference, sight), base, notices)?;
     let no_work = pick.no_work(&loaded);
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
+    observed.seen = seen;
     let binding = observed.binding(&loaded, &pick, reference)?;
     if let Some(expected) = &ctx.run_worker
-        && !matches!(expected, crate::frame::WorkerPlan::Native { binding: selected, .. } if *selected == binding)
+        && !matches!(expected, WorkerPlan::Native { binding: selected, .. } if *selected == binding)
     {
         return Err(probe::drift("the admitted native check inputs changed"));
     }

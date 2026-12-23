@@ -8,7 +8,7 @@ use crate::files::stamp::{Stamp, refused, sealed, unreadable};
 use fastgate_base::forbidden;
 use fastgate_base::fs::{file::is_absent, regular};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const LARGEST: usize = 256 << 20;
@@ -17,6 +17,10 @@ const LARGEST: usize = 256 << 20;
 pub(super) struct Packages {
     pub(super) content: Digests,
     pub(super) revisions: Digests,
+    /// The Python packages that are used where they lie in the checkout, by name and folder.
+    pub(super) members: Vec<(String, PathBuf)>,
+    /// The folders of the checkout that an environment looks for modules in.
+    pub(super) led: Vec<PathBuf>,
 }
 
 impl Packages {
@@ -37,11 +41,8 @@ impl Packages {
             return Ok(None);
         };
         let (text, more) = say(&bytes)?;
-        // The change time is left out: an install of another project can link the same file.
-        let [device, inode, size, _, written @ ..] = stamp.numbers();
-        let revision = [device, inode, size, written[0], written[1]].map(u64::to_le_bytes);
         self.content.insert(path.clone(), sealed(&[&text]));
-        self.revisions.insert(path, sealed(&[&revision.concat()]));
+        self.revisions.insert(path, revision(&stamp));
         Ok(Some(more))
     }
 
@@ -50,6 +51,13 @@ impl Packages {
         let found = self.file(look, path, |bytes| Ok((bytes.to_vec(), ())))?;
         Ok(found.is_some())
     }
+}
+
+/// What says that a file at `stamp` is the one that was read. The change time is left out: an
+/// install of another project can link the same file.
+pub(super) fn revision(stamp: &Stamp) -> [u8; 32] {
+    let numbers = stamp.installed(false).map(u64::to_le_bytes);
+    sealed(&[&numbers.concat()])
 }
 
 /// One entry of a folder.
@@ -107,7 +115,7 @@ fn on_disk(full: &Path, path: &str, until: Instant) -> Result<Vec<Name>, Stop> {
     Ok(names)
 }
 
-fn read(look: &Look, path: &str) -> Result<Record, Stop> {
+pub(super) fn read(look: &Look, path: &str) -> Result<Record, Stop> {
     if Instant::now() >= look.until {
         return Err(Stop::Late);
     }

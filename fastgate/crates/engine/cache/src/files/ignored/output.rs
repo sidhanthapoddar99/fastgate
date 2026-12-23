@@ -129,7 +129,7 @@ impl Output {
 }
 
 impl Read {
-    fn add(&mut self, path: &str, seen: &Seen) {
+    pub(super) fn add(&mut self, path: &str, seen: &Seen) {
         if seen.unopened {
             self.unopened.push(PathBuf::from(path));
         }
@@ -194,7 +194,7 @@ fn compare(known: &Table, found: &[(String, Seen)]) -> (bool, usize) {
 }
 
 /// What stands for the file at `path`: its content, or its size and time when `read` is false.
-fn one(
+pub(super) fn one(
     look: &Look,
     path: &str,
     read: bool,

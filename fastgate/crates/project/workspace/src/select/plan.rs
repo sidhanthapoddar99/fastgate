@@ -131,15 +131,18 @@ pub enum Why {
     Follows { name: String },
 }
 
-/// How a target's pass counts a file that Git never lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a target's pass counts a file that no rule or read of the config leads from: one that Git
+/// never lists, or a changed path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Unseen {
     /// The config names ignored files for the target, so a new one may count.
     Declared,
     /// A file the pass counts is not as the pass recorded it.
     Moved,
-    /// The changed path lies in a folder the pass counts through a link.
+    /// The changed path lies behind a link that the pass counts.
     Linked,
+    /// The pass of every target counts the changed path.
+    Everywhere,
     /// The pass counts every listed file in the target's reach, and the changed path is there.
     Reach,
     /// A build of the target read the changed path, which its boundaries and reads leave out.

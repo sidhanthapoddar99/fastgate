@@ -46,6 +46,7 @@ const LIVE_KEYS: &[&str] = &[
     "cpu_ms",
     "cpu_wall_ms",
     "commit",
+    "short_id",
     "boot_id",
     // Where a command's time went, and the day it ended on.
     "stages",
@@ -137,6 +138,8 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // The gate's run and lease IDs: a hex clock, a hex process ID of one to eight digits,
             // and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{1,8}-[0-9]+\b", "<gate-run>"),
+            // The short ID of a run, also one that holds no letter.
+            (r"\bID [0-9a-f]{12}\b", "ID <hex>"),
             // Seconds a rung took, as the gate prints them.
             (r"\([0-9]+\.[0-9]{3} s\)", "(<secs> s)"),
             // Milliseconds a native check took, as its summary line prints them.

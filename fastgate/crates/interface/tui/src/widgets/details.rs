@@ -21,6 +21,10 @@ pub(crate) const COPY: &str = "⧉";
 const COPY_PLAIN: &str = "[copy]";
 /// The key that copies the command, beside the button.
 const COPIES: &str = "c";
+/// The button of a run's ID, with its key: a command's button has the same sign, and one line can
+/// hold both.
+const COPY_ID: &str = "⧉ i";
+const COPY_ID_PLAIN: &str = "[copy] i";
 /// What stands before each line of a block of code.
 pub(crate) const GUTTER: &str = "│ ";
 /// The button that follows a link, and the key that does the same.
@@ -31,16 +35,20 @@ const OPENS: &str = "o opens";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Button {
     Copy,
+    /// Of the ID of the run in view.
+    CopyId,
     Open,
 }
 
 impl Button {
-    const ALL: [Self; 2] = [Self::Copy, Self::Open];
+    const ALL: [Self; 3] = [Self::Copy, Self::CopyId, Self::Open];
 
     fn label(self, t: &Theme) -> &'static str {
         match self {
             Self::Copy if t.has_signs() => COPY,
             Self::Copy => COPY_PLAIN,
+            Self::CopyId if t.has_signs() => COPY_ID,
+            Self::CopyId => COPY_ID_PLAIN,
             Self::Open => OPEN,
         }
     }
@@ -48,14 +56,16 @@ impl Button {
     fn is(self, text: &str) -> bool {
         match self {
             Self::Copy => text == COPY || text == COPY_PLAIN,
+            Self::CopyId => text == COPY_ID || text == COPY_ID_PLAIN,
             Self::Open => text == OPEN,
         }
     }
 
-    /// The key that does the same, said dim beside the button.
+    /// The key that does the same, said dim beside the button, when the button does not say it.
     fn key(self) -> &'static str {
         match self {
             Self::Copy => COPIES,
+            Self::CopyId => "",
             Self::Open => OPENS,
         }
     }
@@ -64,31 +74,44 @@ impl Button {
     pub(crate) fn spans(self, t: &Theme, both: bool) -> Vec<Span<'static>> {
         let label = Span::styled(self.label(t), t.style(Role::Accent).patch(t.bold()));
         let mut spans = vec![label];
-        if both {
+        if both && !self.key().is_empty() {
             spans.extend([Span::raw(" "), t.span(Role::Dim, self.key())]);
         }
         spans
     }
 }
 
-/// Stands, without a cell of its own, before and after the text of a command on its line, so the
-/// mouse finds the text where it is drawn. No other empty span has this look.
-fn mark() -> Span<'static> {
-    Span::styled("", Style::new().add_modifier(Modifier::HIDDEN))
+/// A run's ID, which a click copies, and its copy button.
+pub(crate) fn run_id(t: &Theme, id: &str) -> Vec<Span<'static>> {
+    let mut spans = clickable(Button::CopyId, Line::raw(id.to_owned()));
+    spans.push(Span::raw(" ".repeat(APART)));
+    spans.extend(Button::CopyId.spans(t, true));
+    spans
 }
 
-/// The text of a command as a part of its line that a click copies.
-fn clickable(text: Line<'static>) -> Vec<Span<'static>> {
-    let mut spans = vec![mark()];
+/// Stands, without a cell of its own, before and after the text that belongs to this button on its
+/// line, so the mouse finds the text where it is drawn. No other empty span has either look.
+fn mark(which: Button) -> Span<'static> {
+    let look = match which {
+        Button::CopyId => Modifier::HIDDEN | Modifier::DIM,
+        Button::Copy | Button::Open => Modifier::HIDDEN,
+    };
+    Span::styled("", Style::new().add_modifier(look))
+}
+
+/// A text as a part of its line that a click copies, as a click on the button does.
+fn clickable(which: Button, text: Line<'static>) -> Vec<Span<'static>> {
+    let mut spans = vec![mark(which)];
     spans.extend(text.spans);
-    spans.push(mark());
+    spans.push(mark(which));
     spans
 }
 
 /// The command in its colours, in lines that a click copies.
 pub(crate) fn text(t: &Theme, command: &str, width: u16) -> Vec<Line<'static>> {
     let lines = coloured(t, command, width).into_iter();
-    lines.map(|line| Line::from(clickable(line))).collect()
+    let marked = |line| Line::from(clickable(Button::Copy, line));
+    lines.map(marked).collect()
 }
 
 /// `── Run it again ──────`: a rule across the box with a section's name in it.
@@ -303,9 +326,9 @@ pub(crate) fn button(line: &Line<'_>, which: Button) -> Option<Range<u16>> {
     cells(line, at..ends)
 }
 
-/// The cells of a command's text on this line, when it holds one.
-pub(crate) fn copied(line: &Line<'_>) -> Option<Range<u16>> {
-    let marks = |span: &Span<'_>| *span == mark();
+/// The cells of the text on this line that the `which` button copies, when it holds one.
+pub(crate) fn copied(line: &Line<'_>, which: Button) -> Option<Range<u16>> {
+    let marks = |span: &Span<'_>| *span == mark(which);
     let from = line.spans.iter().position(marks)?;
     let to = line.spans.iter().rposition(marks)?;
     cells(line, from..to)
@@ -320,7 +343,7 @@ fn cells(line: &Line<'_>, spans: Range<usize>) -> Option<Range<u16>> {
 }
 
 /// The button of `lines` under `at`, drawn in `inner` from line `top` on. The text of a command
-/// belongs to its copy button.
+/// or an ID belongs to its copy button.
 pub(crate) fn on_button(
     inner: Rect,
     lines: &[Line<'_>],
@@ -333,22 +356,32 @@ pub(crate) fn on_button(
     let line = lines.get(usize::from(at.y - inner.y) + top)?;
     let x = at.x - inner.x;
     let over = |cells: Option<Range<u16>>| cells.is_some_and(|cells| cells.contains(&x));
+    let text = |which: &Button| over(copied(line, *which));
     let hit = |which: &Button| over(button(line, *which));
-    let text = over(copied(line)).then_some(Button::Copy);
-    text.or_else(|| Button::ALL.into_iter().find(hit))
+    let mut all = Button::ALL.into_iter();
+    all.clone().find(text).or_else(|| all.find(hit))
 }
 
-/// Shows on the screen which text a click copies, for `lines` drawn in `inner` from line `top` on.
+/// Shows on the screen what a click copies, and with which button, for `lines` drawn in `inner`
+/// from line `top` on, when `over`, the button under the mouse, copies.
 pub(crate) fn highlight(
     t: &Theme,
     buf: &mut Buffer,
     inner: Rect,
     (lines, top): (&[Line<'_>], usize),
+    over: Option<Button>,
 ) {
+    let Some(which) = over.filter(|which| *which != Button::Open) else {
+        return;
+    };
     for (y, line) in (inner.y..inner.bottom()).zip(lines.iter().skip(top)) {
-        let Some(cells) = copied(line) else { continue };
-        let text = Rect::new(inner.x + cells.start, y, cells.end - cells.start, 1);
-        buf.set_style(text.intersection(inner), t.hovered());
+        for cells in [copied(line, which), button(line, which)]
+            .into_iter()
+            .flatten()
+        {
+            let lit = Rect::new(inner.x + cells.start, y, cells.end - cells.start, 1);
+            buf.set_style(lit.intersection(inner), t.hovered());
+        }
     }
 }
 
@@ -477,8 +510,12 @@ mod tests {
             ]
         );
         assert_eq!(button(&lines[0], Button::Copy), Some(47..50));
-        assert_eq!(copied(&lines[0]), None, "a heading is no text of it");
-        assert_eq!(copied(&lines[1]), Some(0..33));
+        assert_eq!(
+            copied(&lines[0], Button::Copy),
+            None,
+            "a heading is no text of it"
+        );
+        assert_eq!(copied(&lines[1], Button::Copy), Some(0..33));
     }
 
     #[test]

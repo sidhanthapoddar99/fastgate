@@ -66,6 +66,7 @@ fn unknown_why<T>(part: &Part<T>) -> Option<&str> {
 fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
     fastgate_analytics::commands::Command {
         id: "a".into(),
+        short_id: None,
         project: "p".into(),
         started_ms,
         saved_ms: None,
@@ -76,6 +77,7 @@ fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
         commit: None,
         filter: None,
         fastgate: "0".into(),
+        report: None,
         exit: 0,
         whole: std::time::Duration::from_secs(4),
         parts: Err("not split".into()),

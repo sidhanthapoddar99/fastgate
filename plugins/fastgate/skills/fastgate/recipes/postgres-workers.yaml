@@ -5,15 +5,16 @@
 # Give the target `threads = 3`, one for each copy, and tell the runner how many workers to start.
 #
 # For a whole pytest suite that tests the same with fewer workers, write `copies: { min: 2, max: 9 }`
-# instead (from 0.5.1). fastgate then starts as many servers as the machine has room for and tells
-# pytest-xdist the count: set the target's `threads` to the most workers, 8 here, and pass no `-n`.
-inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
+# instead. fastgate then starts as many servers as the run has room for and tells pytest-xdist the
+# count, so pass no `-n` and leave `threads` out.
+#
+# Copy postgres.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
+inputs: ["migrations/*.sql"]
 # The servers run this exact image. Pull it once: docker pull postgres:19.0-alpine
 identity:
   run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
 
-# What each server may use and what the run reserves for it, its data folder in memory included.
-# From fastgate 0.5.2.
+# What each server may use, its data folder in memory included. fastgate reserves the same for it.
 memory: 512MiB
 copies: 3                       # the runner and its two workers
 start:

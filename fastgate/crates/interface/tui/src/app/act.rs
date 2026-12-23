@@ -17,7 +17,7 @@ use super::trail::{Choice, Picker};
 use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
 use crate::model::look::Days;
-use crate::pages::Page;
+use crate::pages::{Copied, Page};
 use crate::shell::bars::filter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,8 @@ pub(crate) enum Act {
     /// Read the lists of known vulnerabilities again.
     ReadLists,
     Copy,
+    /// Copies the ID of the run in view.
+    CopyId,
     /// The run the selected row came from, on the Runs page.
     OpenRun,
     Target(i8),
@@ -67,7 +69,7 @@ pub(crate) enum Act {
     Item(i8),
     Failure(i8),
     Match(i8),
-    /// Analytics: the next tab, what its graphs count, what colours their bars.
+    /// Activity: the next tab, what its graphs count, what colours their bars.
     Tab(i8),
     Measure,
     Colour,
@@ -139,6 +141,7 @@ impl App {
             Act::AllAdvice => self.preview_advice(),
             Act::ReadLists => return self.read_lists(),
             Act::Copy => return self.copy(),
+            Act::CopyId => return self.copy_id(),
             Act::OpenRun => {
                 self.open_linked_run();
                 return Vec::new();
@@ -235,10 +238,10 @@ impl App {
         self.need = Need::Person;
     }
 
-    /// A change of how Analytics is looked at. The keys mean nothing on the other pages.
+    /// A change of how Activity is looked at. The keys mean nothing on the other pages.
     fn look(&mut self, change: impl FnOnce(&mut crate::model::look::Look)) {
-        if self.page != Page::Analytics {
-            self.say("Only Analytics has tabs and graphs to switch.");
+        if self.page != Page::Activity {
+            self.say("Only Activity has tabs and graphs to switch.");
             return;
         }
         change(&mut self.scope.look);
@@ -297,7 +300,7 @@ impl App {
         vec![Effect::Work(Work::ReadLists)]
     }
 
-    /// The days every page counts. Analytics alone has 92 days; the other pages keep the days
+    /// The days every page counts. Activity alone has 92 days; the other pages keep the days
     /// they had, so each shows what it can of the same choice.
     pub(super) fn set_days(&mut self, days: Days) {
         self.scope.look.days = days;
@@ -313,14 +316,28 @@ impl App {
         };
         let file = self.file_path();
         let copied = match (file, self.mode.opened(), self.selected(), &self.shown) {
-            (Some(path), ..) => crate::pages::Copied::Text {
-                text: path,
-                folder: None,
-                note: None,
-            },
+            (Some(path), ..) => Copied::whole(path),
             (None, Some(opened), ..) => opened.rerun(),
             (None, None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
             _ => return Vec::new(),
+        };
+        self.send(copied)
+    }
+
+    fn copy_id(&mut self) -> Vec<Effect> {
+        let id = match (self.mode.opened(), self.cx(), self.selected(), &self.shown) {
+            (Some(opened), ..) => opened.run_id().map(str::to_owned),
+            (None, Some(cx), Some(at), Some(shown)) => shown.model.run_id(&cx, at),
+            _ => None,
+        };
+        let none = || Copied::Nothing("Only a run that ended has an ID to copy.".into());
+        self.send(id.map_or_else(none, Copied::whole))
+    }
+
+    /// Puts it on the clipboard and shows it, or says why there is nothing to copy.
+    fn send(&mut self, copied: Copied) -> Vec<Effect> {
+        let Some(cx) = self.cx() else {
+            return Vec::new();
         };
         match copy::ready(copied, &cx.doc.folder) {
             Err(why) => {

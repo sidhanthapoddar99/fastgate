@@ -89,13 +89,21 @@ fn gate_rungs_can_pass(name: &str, loaded: &Loaded) {
     // `fastgate gate` cannot pass while a rung has no unit that `[gate] without` leaves
     // unnamed, so a project set up from a template could never pass its gate.
     for rung in [GateRung::Lint, GateRung::Typecheck] {
-        let has_unit = loaded
-            .project
-            .target
-            .values()
-            .any(|target| rung.units().contains(&target.value.rung));
+        // A native unit of another rung can answer for this one, as Clippy's lint pass does for
+        // the typecheck rung.
+        let answered = loaded.project.target.iter().any(|(target, def)| {
+            let own = def.value.rung;
+            let tool = loaded
+                .config
+                .checks
+                .get(target)
+                .map(|check| check.unit.tool);
+            rung.units()
+                .iter()
+                .any(|&asked| own == asked || tool.is_some_and(|tool| tool.answers(own, asked)))
+        });
         assert!(
-            has_unit || left_out(rung),
+            answered || left_out(rung),
             "{name}: no {} unit, and `[gate] without` does not name the rung",
             rung.name()
         );

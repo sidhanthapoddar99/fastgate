@@ -95,7 +95,11 @@ fn store_speed() {
         store
             .batch(|tx| {
                 for n in from..(from + BATCH).min(count) {
-                    crate::commands::write::insert_command(tx, &busy(n, first + n * step), true)?;
+                    crate::commands::write::insert_command(
+                        tx,
+                        &busy(n, first + n * step),
+                        u32::MAX,
+                    )?;
                 }
                 Ok(())
             })

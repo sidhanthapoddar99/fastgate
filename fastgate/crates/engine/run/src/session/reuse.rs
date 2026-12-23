@@ -5,7 +5,7 @@ use crate::language::Languages;
 use crate::verdict::TargetStatus;
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_workspace::config::{Config, Run, RunKind};
+use fastgate_workspace::config::{Config, JobId, Run, RunKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -82,6 +82,63 @@ fn look_up_eligible<'t>(
         done.unverified(cache.blocked_preparation(name, first, &job.seal));
     }
     decision.reused
+}
+
+/// The target or part `name` with the environment that keys its pass, when it may reuse one.
+pub(super) fn keyed(
+    req: &Request<'_>,
+    (index, name): (usize, &str),
+    (share, slice): (&dyn crate::machine::Share, Option<&super::RunUnit>),
+    cache: &verdict_cache::Run<'_>,
+) -> Option<(String, BTreeMap<String, String>)> {
+    let run = req.config.runs.get(name)?;
+    let t = target::In {
+        name,
+        run,
+        index,
+        share,
+        slice,
+        dir: req.dir,
+        filter: req.filter,
+        part: None,
+        compiler: super::BuilderCompiler::Skip,
+    };
+    if !eligible(req, &t, cache) {
+        return None;
+    }
+    let configured = t.environment(req);
+    let env = keyed_environment(req.config, req.languages, req.root, (name, run), configured)?;
+    Some((name.to_owned(), env))
+}
+
+/// Each target or part of the run that may reuse a pass and whose steps have all run, now that
+/// `step` has, when one of them does not say what it reads.
+pub(super) fn behind(
+    req: &Request<'_>,
+    (step, done): (&str, &super::steps::Done),
+    place: (&dyn crate::machine::Share, Option<&super::RunUnit>),
+    cache: &verdict_cache::Run<'_>,
+) -> Vec<verdict_cache::Asked> {
+    let passed = |name: &String| done.reports.iter().any(|s| s.passed && s.name == *name);
+    let mut asked = Vec::new();
+    for (index, name) in req.targets.iter().enumerate() {
+        for leaf in req.config.graph.leaves(name).unwrap_or_default() {
+            let name = leaf.id.run_name();
+            let above = match &leaf.id {
+                JobId::Part { parent, .. } => &req.config.runs[parent].needs[..],
+                JobId::Target(_) => &[],
+            };
+            if req.part.is_none_or(|part| part == name)
+                && leaf.prepares.iter().any(|needed| needed == step)
+                && leaf.prepares.iter().all(passed)
+                && verdict_cache::unsaid(req.config, above, &req.config.runs[name])
+                && let Some((name, env)) = keyed(req, (index, name), place, cache)
+            {
+                asked.push((name, env, above.to_vec()));
+            }
+        }
+    }
+    asked
 }
 
 /// Whether the run keeps every case of the target or of the packages it narrows the target to, and

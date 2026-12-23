@@ -343,7 +343,8 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let temp_root = if call.tree == Tree::Child || !temp::AVAILABLE {
         None
     } else {
-        match TempRun::root(store.root_id()).and_then(|p| temp::sweep(&p).map(|()| p)) {
+        let queue = store.root_id();
+        match TempRun::root(queue).and_then(|p| temp::sweep_queue(&p, queue).map(|()| p)) {
             Ok(root) => Some(root),
             Err(e) => {
                 let _ = ack.line(&format!(
@@ -663,9 +664,13 @@ impl Call {
     ) -> fastgate_diag::Result<Option<Admission>> {
         // Probe outside admission on each attempt. The post-attach check refreshes memory
         // while keeping the same bounded disk evidence under this authorization lock.
-        // Only a run that starts is held back by a disk, and a command inside one is not.
+        // Only a run that starts is held back by a disk, and a command inside one is not, unless the
+        // disk is full.
         let disk = match self.tree {
-            Tree::Child => crate::disk::ProbeSet::default(),
+            Tree::Child => {
+                store.disks_have_room(&self.registration)?;
+                crate::disk::ProbeSet::default()
+            }
             _ => store.disk_observation(&self.registration)?,
         };
         let Some(previous) = self.start_registration(store, asked)? else {

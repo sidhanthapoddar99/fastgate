@@ -459,3 +459,67 @@ fn an_ignored_file_that_moved_beside_the_edit_ends_the_narrowing() {
         }
     }
 }
+
+/// A pass of `alpha` alone says nothing of what the build of `beta` read, so that stays on record.
+#[test]
+fn a_narrowed_pass_keeps_what_the_rest_of_its_target_counts() {
+    let project = Project::new(CONFIG);
+    project.sample.write(".gitignore", "/target\n/data/\n");
+    project.sample.write("data/made", "A");
+    let reads = "reads\nconst _: &str = include_str!(\"../../data/made\");";
+    project.edit("beta", reads);
+    commit(project.root(), "a package that compiles in an ignored file");
+    project.run(&WHOLE, &["alpha", "beta"]);
+    project.edit("alpha", "edited");
+    project.run(&CHANGED, &["alpha"]);
+    project.sample.write("data/made", "B");
+    project.run(&CHANGED, &["alpha", "beta"]);
+}
+
+/// In a checkout where the target never passed as a whole, the pass of `alpha` alone is the first,
+/// from a build of its own. It hides no edit to the ignored file that the build of `beta` read in
+/// another checkout.
+#[test]
+fn the_first_pass_of_a_part_in_a_checkout_hides_no_edit_to_the_rest() {
+    let project = Project::new(CONFIG);
+    project.sample.write(".gitignore", "/target\n/data/\n");
+    let data = |root: &Path| {
+        fs::create_dir_all(root.join("data/more")).expect("a folder");
+        for name in ["alpha", "beta", "more/one"] {
+            fs::write(root.join("data").join(name), "A").expect("an ignored file");
+        }
+    };
+    data(project.root());
+    for name in ["alpha", "beta"] {
+        // Only the compiler tells what this path is.
+        let path = format!("concat!(\"../../data/\", \"{name}\")");
+        let reads = format!("reads\nconst _: &str = include_str!({path});");
+        project.edit(name, &reads);
+    }
+    let script = r#"fn main() { println!("cargo:rerun-if-changed=../data/more"); }"#;
+    project.sample.write("beta/build.rs", script);
+    commit(project.root(), "packages that build from ignored files");
+    project.run(&WHOLE, &["alpha", "beta"]);
+    for own in ["data/beta", "data/more/one"] {
+        let cache = project.sample.home.path().join("fastgate/cache");
+        for project in fs::read_dir(cache).expect("the projects") {
+            // A restart empties a build folder that lies in memory.
+            let builds = project.expect("a project").path().join("builds");
+            fs::remove_dir_all(builds).expect("the builds");
+        }
+        let beside = tempfile::tempdir().expect("a folder");
+        let tree = beside.path().join("linked");
+        let path = tree.to_str().expect("a plain path");
+        git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+        data(&tree);
+        let source = tree.join("alpha/src/lib.rs");
+        let edited = fs::read_to_string(&source).expect("a source file") + "// " + own;
+        fs::write(&source, edited).expect("the edit");
+        let first = project.run_in(&tree, &CHANGED, (0, &["alpha"]));
+        assert_eq!(target(&first, "t")["rust_build"], "alone", "{first}");
+        commit(&tree, "the edit");
+        project.run_in(&tree, &CHANGED, (3, &[]));
+        fs::write(tree.join(own), "B").expect("the edit");
+        project.run_in(&tree, &CHANGED, (0, &["alpha", "beta"]));
+    }
+}

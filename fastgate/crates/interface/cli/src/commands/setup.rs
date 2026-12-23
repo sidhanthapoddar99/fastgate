@@ -163,7 +163,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// Opens the live view, as the last page offered, before the outcome is printed. Setup has saved
 /// already, so a view that cannot open is a warning, not a failure.
 fn with_view(out: Outcome) -> Outcome {
-    match super::tui::view(false) {
+    match super::tui::view(false, super::tui::Opens::Now) {
         Ok(warnings) => out.diagnostics(warnings),
         Err(Failure(faults)) => out.diagnostics(faults.into_iter().map(|fault| {
             Diagnostic::warning(

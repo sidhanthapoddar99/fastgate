@@ -92,16 +92,20 @@ impl Laid {
         hint.is_row().then_some(row)
     }
 
-    /// `over`: the mouse is over the command, so all of it shows that a click takes it.
-    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer, (mouse, over): (Option<Position>, bool)) {
+    /// `over`: the button under the mouse, whose whole text shows that a click takes it.
+    pub(crate) fn draw(
+        self,
+        t: &Theme,
+        buf: &mut Buffer,
+        (mouse, over): (Option<Position>, Option<Button>),
+    ) {
         let (area, top, last) = (self.area, self.top, self.last_top());
         let (all, rows) = (self.lines.len(), self.rows());
         let under = mouse.and_then(|at| self.row_at(at));
         let inner = panel::draw(t, buf, area, &self.head);
         panel::fill(buf, inner, self.lines.iter().skip(top).cloned());
-        if over {
-            details::highlight(t, buf, inner, (&self.lines, top));
-        } else if let Some(row) = under {
+        details::highlight(t, buf, inner, (&self.lines, top), over);
+        if let (None, Some(row)) = (over, under) {
             highlight::row(t, buf, row, Why::Hovered);
         }
         if last == 0 || inner.height == 0 {

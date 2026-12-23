@@ -10,7 +10,7 @@ use fastgate_base::process::Identity;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
-use fastgate_exec::process::room::{Checked, Told, Wait};
+use fastgate_exec::process::room::{Told, Wait};
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -26,6 +26,7 @@ pub struct Lease {
     record: model::Lease,
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
+    raises: std::sync::Mutex<growth::Raises>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -108,6 +109,7 @@ impl Lease {
             launcher: queue.launcher.clone(),
             slice: None,
             runner_memory: record.grant.memory.into(),
+            raises: Default::default(),
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -203,11 +205,13 @@ impl Lease {
         self.own_command
     }
 
-    /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
+    /// The limits the lease's own slice at `root` holds, read back against what the lease allows.
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
+        let record = self.store.registered_launch(&self.registration());
+        let most = record.and_then(|record| record.most_allowed(&self.record));
         crate::machine::units::systemd::lease::applied(
             root,
-            self.runner_memory(),
+            most.unwrap_or_else(|_| self.runner_memory()),
             crate::scope::weight(self.cpu_class()),
         )
     }
@@ -249,13 +253,8 @@ impl Lease {
 
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
     pub fn verify_capture_scope(&self) -> fastgate_diag::Result<()> {
-        let verify = || {
-            let record = self.store.registered_launch(&self.registration())?;
-            verify_capture_scope(record, &self.record)
-        };
-        // Without the admission lock the limit can go up after the record was read. What the queue
-        // charges goes up before the limit, so the next record covers it.
-        verify().or_else(|_| verify())
+        let record = self.store.registered_launch(&self.registration())?;
+        verify_capture_scope(record, &self.record)
     }
 
     /// A reusable check for starting another producer under this verified lease.
@@ -265,9 +264,9 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<> {
-        self.capture_check(false)
+        self.capture_check(false, |_| {})
     }
 
     /// Like [`Self::work_check`], for a run that is shown: `tell` hears of a start that waits for
@@ -281,34 +280,49 @@ impl Lease {
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<S, T> {
-        self.checked(false, stop, tell)
+        self.checked(false, self.record.ticket.disk.clone(), stop, tell)
     }
 
-    /// The producer gate can also verify the enclosing scope that direct captures inherit.
-    pub fn capture_check(
+    /// The producer gate can also verify the enclosing scope that direct captures inherit. `tell` hears
+    /// of a start that waits for room.
+    pub fn capture_check<T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
+    + use<T> {
+        self.checked(direct, self.record.ticket.disk.clone(), || false, tell)
+    }
+
+    /// The check for a command that ends a service. It needs no room on a disk.
+    pub fn stop_check(
+        &self,
+    ) -> impl Fn(
+        WorkPhase,
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>
     + use<> {
-        self.checked(direct, || false, |_| {})
+        self.checked(true, None, || false, |_| {})
     }
 
     fn checked<S: Fn() -> bool, T: Fn(Told<'_>)>(
         &self,
         direct: bool,
+        disk: Option<model::DiskPolicy>,
         stop: S,
         tell: T,
     ) -> impl Fn(
         WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
-    ) -> Checked
+    ) -> fastgate_diag::Result<()>
     + use<S, T> {
         let store = self.store.clone();
         let registration = self.record.ticket.registration();
@@ -316,6 +330,7 @@ impl Lease {
         let lease = self.record.clone();
         let inherited = self.is_inherited();
         move |phase, deadline, authorize| {
+            crate::disk::has_room(&disk)?;
             let mut wait = Wait::new(&tell);
             let waits = phase == WorkPhase::Preflight;
             let admission = crate::launch::check_start_until(
@@ -337,7 +352,7 @@ impl Lease {
             admission
                 .release()
                 .map_err(|e| crate::store::io(store.root(), "unlocked", &e))?;
-            result.map(|()| wait.over())
+            result
         }
     }
 
@@ -396,19 +411,18 @@ fn verify_capture_scope(
     record: crate::store::LaunchRecord,
     lease: &model::Lease,
 ) -> fastgate_diag::Result<()> {
-    let charged = record.charged_memory(lease)?;
-    let Some(dir) = record.slice_dir else {
+    let Some(dir) = &record.slice_dir else {
         return Ok(()); // The capture performs the no-swap check for a fallback lease.
     };
     let verify = || -> Result<(), String> {
         if !crate::machine::cgroup::own()
             .map_err(|d| d.cause)?
-            .starts_with(&dir)
+            .starts_with(dir)
         {
             return Err("the capture is outside its enclosing lease's slice".into());
         }
-        let _pinned = record.slice_ownership.pin(&dir)?;
-        crate::scope::verify_memory_cap(&dir, charged).map(|_| ())
+        let _pinned = record.slice_ownership.pin(dir)?;
+        record.verify_limit(lease)
     };
     verify().map_err(|why| {
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why).into()
@@ -486,6 +500,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         launcher: queue.launcher.clone(),
         slice: None,
         runner_memory: runner_memory.into(),
+        raises: Default::default(),
         record,
         file: None,
         claim_files: Vec::new(),

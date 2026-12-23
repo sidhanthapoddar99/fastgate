@@ -75,14 +75,19 @@ fn copied(s: &mut Stage) -> Vec<String> {
     copies.collect()
 }
 
-/// The cell of the first copy icon on the screen.
-fn icon(screen: &str) -> (u16, u16) {
+/// The cell where `text` first stands on the screen.
+fn place(screen: &str, text: &str) -> (u16, u16) {
     let mut lines = screen.lines().zip(0u16..);
     let found = lines.find_map(|(line, y)| {
-        let x = line.chars().position(|c| c == '⧉')?;
+        let x = line[..line.find(text)?].chars().count();
         Some((u16::try_from(x).ok()?, y))
     });
-    found.unwrap_or_else(|| panic!("a command with its icon\n{screen}"))
+    found.unwrap_or_else(|| panic!("no {text:?} on\n{screen}"))
+}
+
+/// The cell of the first copy icon of a command on the screen.
+fn icon(screen: &str) -> (u16, u16) {
+    place(screen, "⧉ c")
 }
 
 #[test]
@@ -104,7 +109,9 @@ fn every_line_of_a_command_lights_all_of_it_and_a_click_there_copies_it() {
         let whole = text
             .iter()
             .flat_map(|(y, xs)| xs.clone().map(move |x| (x, *y)));
-        let whole: Vec<(u16, u16)> = whole.collect();
+        // The button lights with the text it copies.
+        let (sign, y) = icon(&screen);
+        let whole: Vec<(u16, u16)> = whole.chain((sign..sign + 3).map(|x| (x, y))).collect();
         let before = lit(&s, size);
         assert!(before.iter().all(|at| !whole.contains(at)), "{keys}");
         for (y, xs) in &text {
@@ -141,7 +148,7 @@ fn the_icon_on_the_edge_of_an_opened_run_s_box_copies_too() {
     let at = icon(&screen);
     let edge = screen.lines().nth(usize::from(at.1)).expect("its line");
     assert!(
-        edge.contains("╭ Run it again"),
+        edge.contains("╭ Run it again") && edge.contains("Run ID "),
         "a box of its own\n{screen}"
     );
     let before = lit(&s, (120, 50)).len();
@@ -172,4 +179,54 @@ fn a_command_in_a_pop_up_is_copied_by_a_click_and_the_box_stays() {
     s.mouse(CLICK, at);
     assert_eq!(copied(&mut s).len(), 1);
     assert!(matches!(s.app().mode, crate::app::mode::Mode::Setting(_)));
+}
+
+#[test]
+fn the_id_and_its_icon_light_up_together_and_a_click_on_either_copies_it() {
+    // In a run's Details, and on the edge of an opened run's box.
+    for (keys, size) in [("2 down", (160, 60)), ("2 down enter", (120, 50))] {
+        let mut s = stage(keys);
+        s.press("i");
+        let keyed = copied(&mut s);
+        let [id] = keyed.as_slice() else {
+            panic!("{keys}: {keyed:?}");
+        };
+        let screen = s.screen(size.0, size.1);
+        let ((text, y), (sign, _)) = (place(&screen, id), place(&screen, "⧉ i"));
+        let both = (text..text + 12).chain(sign..sign + 3);
+        let both: Vec<(u16, u16)> = both.map(|x| (x, y)).collect();
+        let before = lit(&s, size);
+        assert!(both.iter().all(|at| !before.contains(at)), "{keys}");
+        for x in [text, text + 11, sign, sign + 2] {
+            s.mouse(MouseEventKind::Moved, (x, y));
+            assert!(s.screen(size.0, size.1).contains(TIP), "{keys} {x},{y}");
+            let mut lit = lit(&s, size);
+            lit.retain(|at| !before.contains(at));
+            assert_eq!(lit, both, "{keys} {x},{y}");
+            s.mouse(CLICK, (x, y));
+            assert_eq!(copied(&mut s), keyed, "{keys} {x},{y}");
+        }
+        s.mouse(MouseEventKind::Moved, (text - 1, y));
+        assert_eq!(lit(&s, size), before, "{keys}");
+    }
+}
+
+#[test]
+fn the_smallest_window_shows_the_id_of_an_opened_run_with_every_icon() {
+    let (width, height) = crate::shell::layout::LEAST;
+    let theme = || Theme::plain(Scheme::Violet);
+    for (theme, icons) in [
+        (theme(), ["⧉ i", "⧉ c"]),
+        (theme().on_console(), ["[copy] i", "[copy] c"]),
+    ] {
+        let mut s = stage("2 down enter").theme(theme);
+        s.press("i");
+        let id = copied(&mut s).swap_remove(0);
+        let screen = s.screen(width, height);
+        let edge = usize::from(place(&screen, &id).1);
+        let edge = screen.lines().nth(edge).expect("its line");
+        for icon in icons {
+            assert!(edge.contains(icon), "{icon}\n{screen}");
+        }
+    }
 }

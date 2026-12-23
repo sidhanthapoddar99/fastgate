@@ -323,6 +323,60 @@ fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&s
     );
 }
 
+/// Another target may have written since what a step read, so a worker whose coordinator ran the
+/// steps and gives no look after them must not look itself.
+#[test]
+fn a_worker_without_a_look_after_the_steps_can_store_no_pass() {
+    let mut c = consumers();
+    c.write("fastgate.toml", "[step.build]\ncommand=['sh','prepare']\n");
+    let root = c.loaded.root.clone();
+    committed_checkout(&root);
+    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    let languages = Languages::new();
+    let web = c.asked(&["web".to_owned()]);
+    for (told, stores) in [(Some(Ok("files".to_owned())), true), (None, false)] {
+        let dir = c.claim(&format!("stores-{stores}"));
+        let mut worker = c.run(&c.home, &dir, &languages);
+        worker.tell_after_steps("web", told);
+        worker.look_up(web.clone(), &[]);
+        let why = worker
+            .decisions
+            .get("web")
+            .map(|(_, note)| note.why.clone());
+        assert_eq!(worker.inspected("web"), stores, "{why:?}");
+    }
+}
+
+/// The look before the steps says nothing of what they may have read, so it does not stand in for
+/// one that failed after them.
+#[test]
+fn a_failed_look_after_the_steps_leaves_no_older_one() {
+    let mut c = consumers();
+    c.write("fastgate.toml", "[step.build]\ncommand=['sh','prepare']\n");
+    let root = c.loaded.root.clone();
+    committed_checkout(&root);
+    let file = root.join("fastgate.toml");
+    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    let languages = Languages::new();
+    let web = c.asked(&["web".to_owned()]);
+    let config = fs::read_to_string(&file).unwrap();
+    for fails in [false, true] {
+        let dir = c.claim(&format!("fails-{fails}"));
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.decide_all(&web);
+        assert!(run.inspected("web"));
+        if fails {
+            fs::write(&file, "another config").unwrap();
+        }
+        let asked = web.iter().cloned();
+        let asked = asked.map(|(name, environment)| (name, environment, Vec::new()));
+        run.look_after_steps(asked.collect());
+        fs::write(&file, &config).unwrap();
+        run.look_up_after_steps("web");
+        assert_eq!(run.inspected("web"), !fails);
+    }
+}
+
 /// What a change does to `web` at the handoff.
 #[derive(Default)]
 struct Expect<'a> {
@@ -375,7 +429,10 @@ fn ordinary(c: &Checkout, look: &str, name: &str, languages: &Languages<'_>) -> 
     let asked = c.asked(&[name.to_owned()]);
     let listing = run.moment(&asked, false).expect("a look at the checkout");
     let jobs = run.prepare_jobs(&asked);
-    let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
+    let before = run
+        .take(&jobs, &listing, true)
+        .remove(0)
+        .expect("a snapshot");
     let keys = run.keys(name, &jobs[0].effective, &before).expect("keys");
     keys.own.parts
 }

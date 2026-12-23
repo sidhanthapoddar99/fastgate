@@ -27,6 +27,7 @@ const LAST: usize = 5;
 
 pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Detail {
     let which = Which {
+        run_id: None,
         project: &r.project,
         worktree: &r.worktree.to_string_lossy(),
         started_ms: started_ms(cx, r),

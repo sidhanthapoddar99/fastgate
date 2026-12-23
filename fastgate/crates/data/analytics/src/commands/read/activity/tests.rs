@@ -67,6 +67,7 @@ fn agent(session: &str) -> Starter {
 fn command(id: &str, started_ms: i64) -> Command {
     Command {
         id: id.into(),
+        short_id: None,
         project: "p".into(),
         started_ms,
         saved_ms: None,
@@ -77,6 +78,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         commit: Some("abc".into()),
         filter: None,
         fastgate: "0".into(),
+        report: None,
         exit: 0,
         whole: Duration::from_secs(4),
         parts: Ok(Parts {

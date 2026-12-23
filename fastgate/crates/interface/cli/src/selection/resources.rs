@@ -1,10 +1,10 @@
 //! Git cannot see a local tag move. Verify each bound leaf once and project
 //! missing evidence onto the automatic targets that execute that leaf.
 
+use super::unseen::{Seen, Sight};
 use crate::commands::run::{Stands, keyed_leaf};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_run::verdict_cache::{Run, Scope};
-use fastgate_store::Home;
 use fastgate_workspace::{
     config::{Loaded, Reuse},
     git::Repo,
@@ -39,6 +39,7 @@ pub(crate) fn unproved(
     changes: &Changes,
     limit: Option<&[String]>,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
+    (sight, seen): (Sight<'_>, &mut Seen),
 ) -> Vec<(String, Reason)> {
     let routes = routes(loaded, limit);
     if routes.is_empty() {
@@ -59,13 +60,18 @@ pub(crate) fn unproved(
         }
         selected.insert(leaf, movement.unwrap_or_else(|| path(&resources[0])));
     }
-    if !candidates.is_empty()
-        && loaded.config.reuse != Reuse::Nothing
-        && let Some(proved) = confirmed(loaded, repo, &candidates)
-    {
-        for name in proved {
+    if !candidates.is_empty() && loaded.config.reuse != Reuse::Nothing {
+        let look = || confirmed(loaded, repo, &candidates).unwrap_or_default();
+        let first = seen.proved.take();
+        let proved = match (sight, first) {
+            (Sight::Told(_), first) => first.unwrap_or_default(),
+            (_, Some(first)) => &first & &look(),
+            (_, None) => look(),
+        };
+        for name in &proved {
             selected.remove(name.as_str());
         }
+        seen.proved = Some(proved);
     }
     // A group is selected by its parent's name, but Rust narrows the leaf itself.
     for leaf in selected.keys() {
@@ -95,8 +101,7 @@ fn confirmed(
     repo: &Repo,
     candidates: &[(&str, &str)],
 ) -> Option<BTreeSet<String>> {
-    let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
-    let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?)).ok()?;
+    let (home, project) = crate::runview::kept_home(loaded, Some(repo))?;
     let dir = Claimed::open_private(home.root()).ok()?;
     crate::languages::of_project((loaded, &home, &project), None, |languages| {
         let scope = Scope {

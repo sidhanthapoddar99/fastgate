@@ -91,7 +91,11 @@ impl Scan<'_> {
 
     fn list(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
         let path = physical(path)?;
-        let directory = fastgate_base::fs::regular::open_input_dir(&path)?;
+        let directory = match fastgate_base::fs::regular::open_input_dir(&path) {
+            // No tool of this user reads what lies in it.
+            Err(why) if file::shut(&path, &why) => return Ok(()),
+            directory => directory?,
+        };
         let id = file::id_from_file(&directory)?;
         if !self.seen.insert(id) {
             return Ok(());

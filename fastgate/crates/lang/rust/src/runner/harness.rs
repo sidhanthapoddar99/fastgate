@@ -351,10 +351,7 @@ impl Case {
     ) -> fastgate_diag::Result<CaseResult> {
         let launcher = ctx.launcher;
         let folder = launcher.native_case_folder(ctx.folder, "rust")?;
-        let cap = ctx
-            .case_cap()
-            .expect("case caps are bounded")
-            .min(remaining(ctx, deadline)?);
+        let cap = ctx.case_cap().min(remaining(ctx, deadline)?);
         // Stable libtest's deprecated logfile keeps the case verdict apart from stdout
         // inherited by subprocesses. The already-private case folder starts with an empty file.
         let outcome_path = path_text(ctx, &folder.path().join(OUTCOME_FILE))?;
