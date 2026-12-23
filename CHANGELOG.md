@@ -33,6 +33,10 @@ Changed
 - The suggestions "Investigate the slowdown" (`FG6914`) and `FG6915` no longer count what a target waited for others. They need three to five runs with 0.7.1 before they speak again.
 - `broker_wait_ms` counts cases that wait for the test database at the same time once.
 - A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.
+- **The build folders that nobody needs go by themselves.** A lint, a typecheck or a CMake build keeps its builds in fastgate's own folder, one for each checkout, and they stayed for ever, up to many gigabytes for each checkout that was gone. Once a day, after an answer, fastgate now removes those of checkouts that are gone, and those that nobody used for 30 days. One line says how many and their size. A run that a full disk would stop does it first.
+  - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
+  - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
+  - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program uses a file in them.
 
 Fixed
 

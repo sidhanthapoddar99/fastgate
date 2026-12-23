@@ -22,6 +22,7 @@
               "lanes",
               "cmake_builds",
               "cmake_shared_compiles",
+              "lint_builds",
               "build_notes"
             ],
             "properties": {
@@ -45,6 +46,11 @@
               "cmake_builds": {
                 "type": "array",
                 "description": "The CMake build folders that no run holds, whose checkout is gone or that no run used for 30 days.",
+                "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
+              },
+              "lint_builds": {
+                "type": "array",
+                "description": "The builds of lints and typechecks whose checkout is gone or that nobody used for 30 days. `checkout` is empty when it is not known; such a folder goes only after the 30 days.",
                 "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
               },
               "cmake_shared_compiles": {

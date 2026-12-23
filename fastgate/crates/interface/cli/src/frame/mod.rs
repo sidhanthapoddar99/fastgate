@@ -25,7 +25,7 @@ pub(crate) mod usage_error;
 pub(crate) mod worker;
 mod wrapper;
 
-use crate::commands::cache::old_builds::AfterAnswer;
+use crate::commands::cache::daily::AfterAnswer;
 use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;

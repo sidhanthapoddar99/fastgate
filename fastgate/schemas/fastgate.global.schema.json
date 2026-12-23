@@ -892,7 +892,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0,
-          "description": "After a run that built Rust, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder and in the project's build\nlanes: those that no build wrote for this many days. Zero turns the cleanup off. Linux\nonly.",
+          "description": "After a run, a gate or a lint, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder, in the project's build lanes\nand in its lint builds: those that no build wrote for this many days. Linux only. Zero turns\noff every cleanup of builds, also of the build folders in fastgate's home whose checkout is\ngone or that nobody used for 30 days. Then `fastgate cache prune` shows and removes them.",
           "maximum": 30,
           "default": 2
         },

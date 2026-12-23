@@ -18,8 +18,8 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
         ..offer(
             "off",
             number(0),
-            "⚠ Old copies stay until you remove them, for example with `cargo clean`, and \
-             `target/` keeps growing.",
+            "⚠ Old copies, and the builds of checkouts that are gone, stay until you run \
+             `fastgate cache prune --apply`, and the disk fills up.",
             Some(timeline(0)),
         )
     };
@@ -33,8 +33,9 @@ pub(in crate::commands::setup) fn old_builds_after() -> Def {
         short: "Clean-up",
         helps: "For incremental builds, the Rust compiler keeps old copies of each crate, and \
                 `target/` grows by gigabytes. Once a day, fastgate removes the copies no build \
-                wrote for this many days. Stored passes and your finished builds are never \
-                touched; a crate whose copy went builds a little longer once."
+                wrote for this many days, and its own build folders of checkouts that are gone. \
+                Stored passes and your finished builds are never touched; a crate whose copy \
+                went builds a little longer once."
             .to_owned(),
         shows: "How long an old copy stays, out of the 30 days you can set".to_owned(),
         options: [

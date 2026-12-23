@@ -2,12 +2,10 @@
 //! the counts, the removal and the test of the schema all read it, so a table that a later step
 //! adds can not be forgotten by one of them.
 
-mod daily;
 mod take;
 #[cfg(test)]
 mod tests;
 
-pub use daily::{looked_today, note_look};
 pub use take::take;
 
 use crate::Reader;

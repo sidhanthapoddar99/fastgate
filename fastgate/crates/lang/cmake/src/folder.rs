@@ -2,8 +2,8 @@
 //! nothing is ever built in the source tree and two configurations never share an object.
 //!
 //! The folder `<id>` holds:
-//! - `lock`: locked by the run that has the folder. It holds the checkout's path, and its time says
-//!   when a run last took it.
+//! - `lock` and `checkout`: what [`fastgate_base::fs::upkeep`] says of every build folder. One run
+//!   at a time has the folder.
 //! - `record.json`: what the last build in it was made from.
 //! - `build`: CMake's own build folder.
 //! - of a build that shares its compiles, the link to the checkout and what [`crate::sharing`]
@@ -17,17 +17,18 @@ pub mod upkeep;
 use crate::asked::Asked;
 use crate::changes::{Files, Moment, Stamp};
 use crate::sharing::paths::LINK;
-use fastgate_base::fs::{atomic, file, flock, regular};
+use fastgate_base::fs::{atomic, flock, regular, upkeep as kept};
 use fastgate_exec::process::owned;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(50);
-const LOCK: &str = "lock";
 const RECORD: &str = "record.json";
+/// How many bytes of a hash name a build folder.
+pub(crate) const DIGEST: usize = 12;
 /// The folder of the shared compiled files, and the file in it whose time says when a build last
 /// used them.
 pub(crate) const OBJECTS: &str = "compiled";
@@ -107,12 +108,10 @@ impl Folder {
                 Err(why) if why.kind() != io::ErrorKind::AlreadyExists => return Err(failed(why)),
                 _ => {}
             }
-            if let Some(lock) = locked(&dir).map_err(failed)? {
-                let mut file = lock.file();
-                file.set_len(0).map_err(failed)?;
-                let root = root.as_os_str().as_encoded_bytes();
-                file.write_all(root).map_err(failed)?;
-                return Ok(Self { dir, _lock: lock });
+            if let Some(lock) = kept::locked(&dir).map_err(failed)? {
+                kept::used_by(&lock, &dir, root).map_err(failed)?;
+                let _lock = flock::FileLock::from_locked(lock);
+                return Ok(Self { dir, _lock });
             }
             if Instant::now() >= limit {
                 return Err(format!(
@@ -222,22 +221,6 @@ fn remove(path: &Path, remove: impl Fn(&Path) -> io::Result<()>) -> Result<(), S
         }
         _ => Ok(()),
     }
-}
-
-/// The lock of the folder at `dir`, or `None` when another run has it or it was removed meanwhile.
-fn locked(dir: &Path) -> io::Result<Option<flock::FileLock>> {
-    let path = dir.join(LOCK);
-    let open = match flock::open_lock_file(&path) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-        open => open?,
-    };
-    let lock = match flock::FileLock::try_exclusive(open) {
-        Ok(lock) => lock,
-        Err(fs::TryLockError::WouldBlock) => return Ok(None),
-        Err(fs::TryLockError::Error(why)) => return Err(why),
-    };
-    let same = |file: &File| Some(file::id_from_file(file).ok()? == file::id_at(&path).ok()?);
-    Ok(same(lock.file()).unwrap_or(false).then_some(lock))
 }
 
 #[cfg(test)]
