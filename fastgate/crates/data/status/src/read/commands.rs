@@ -39,8 +39,8 @@ pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
         crate::gather::Runs::Exactly(n) => n,
     };
     Listed {
-        project: None,
         limit,
+        ..Listed::default()
     }
 }
 
@@ -48,6 +48,7 @@ pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
 pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_diag::Result<Read> {
     let listing = kept::Listing {
         project: listed.project.as_deref(),
+        without: &listed.without,
         limit: usize::try_from(listed.limit).unwrap_or(usize::MAX),
     };
     let read = kept::read(

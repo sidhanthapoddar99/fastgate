@@ -56,6 +56,8 @@ pub(crate) enum Msg {
     CameBack(String),
     /// How far the export got, or the zip it wrote.
     Export(crate::export::ExportMove),
+    /// The projects of this machine, or what a removal of some takes or took.
+    Projects(crate::projects::Answer),
     /// The text of one config file.
     ConfigFile {
         path: String,
@@ -81,6 +83,15 @@ pub(crate) enum Msg {
     },
 }
 
+/// Whose newest runs a document lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunsOf {
+    /// The project the view shows, or every project.
+    pub(crate) project: Option<String>,
+    /// The projects it hides, whose runs take no place in the list.
+    pub(crate) without: Vec<String>,
+}
+
 /// What the thread that reads the documents is asked.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -88,8 +99,7 @@ pub(crate) enum Ask {
     /// The case lists are read only while a page shows them.
     Cases(bool),
     Activity(bool),
-    /// The newest runs of the project the view shows, or of every project.
-    RunsOf(Option<String>),
+    RunsOf(RunsOf),
     /// The window of the list of runs the Runs page shows, or `None` when it does not show.
     RunsWindow(Option<fastgate_status::RunsAsk>),
 }
@@ -162,6 +172,8 @@ pub(crate) enum Effect {
     Updates(Errand),
     /// One zip of the logs, records and settings, in Downloads.
     Export,
+    /// About the projects of this machine: their list, or the removal of some.
+    Projects(crate::projects::Errand),
     Quit,
     /// The other fastgate in this program's place takes the terminal, in this process's stead, and
     /// hears where the person is.

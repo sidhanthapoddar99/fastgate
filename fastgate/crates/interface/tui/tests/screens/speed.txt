@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Speed   What is slow, and is it getting slower?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ✗2  │ ╭ Usual run ─╮ ╭ Getting slo… ╮ ╭ Build, te… ╮ ╭ Tests not repeat… ╮
  │▌4     │ │ 1m 48s     │ │ ▲ 2 targets  │ │ 56%, 40%   │ │ 6h 40m            │
  │ 5     │ │ was 1m 31s │ │ fastgate +1  │ │ 4% other   │ │ 507 passes        │
@@ -260,7 +260,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Speed   What is slow, and is it getting slower?
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3 ?   │ ╭ Usual r… ╮ ╭ Getting slow… ╮ ╭ Build, te… ╮ ╭ Tests not repeated ╮
  │▌4     │ │ unknown  │ │ unknown       │ │ unknown    │ │ unknown            │
  │ 5     │ │          │ │               │ │            │ │                    │
@@ -285,7 +285,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Speed   What is slow, and is it getting slower?
  │ 1     │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
  │ 3     │ ╭ Usual run ───╮ ╭ Getting slo… ╮ ╭ Build, t… ╮ ╭ Tests not repea… ╮
  │▌4     │ │ —            │ │ —            │ │ —         │ │ none             │
  │ 5     │ │ needs 3 runs │ │ none before  │ │           │ │                  │

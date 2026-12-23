@@ -20,6 +20,8 @@ pub struct RunsAsk {
     pub around: usize,
     /// Whether runs given `--filter` or `--case` are in the list.
     pub narrowed: bool,
+    /// Projects whose runs are not in the list, nor in its counts.
+    pub without: Vec<String>,
 }
 
 /// What the runs are ordered by. Runs that tie stand newest first.

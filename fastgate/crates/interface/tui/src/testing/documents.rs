@@ -68,6 +68,7 @@ pub(crate) fn fresh() -> Status {
         runs: Vec::new(),
         listed: fastgate_status::Listed {
             project: None,
+            without: Vec::new(),
             limit: 1_000,
         },
         ahead: 0,
