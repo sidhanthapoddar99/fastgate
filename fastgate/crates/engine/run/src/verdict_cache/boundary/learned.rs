@@ -167,7 +167,7 @@ impl Run<'_> {
     ) -> Option<Counted> {
         let look = self.recheck(true);
         let whole = at.inputs().whole();
-        let mut counted = whole.unlisted(at.ignored());
+        let mut counted = whole.unlisted(at.ignored()?);
         for path in self.stamped(at.inputs().stamps().iter().chain(artifacts))? {
             let own = Path::new(&path);
             let known = at.files.lists(own) || whole.answers_for(&at.files.root().join(own));

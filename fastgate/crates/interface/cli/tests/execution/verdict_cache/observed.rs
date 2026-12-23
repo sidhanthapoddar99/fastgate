@@ -281,13 +281,13 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
 /// at the ignored files and before the target starts, here in a step, so the watch covers the
 /// folder. Until then only fastgate's own guard is there. What Cargo keeps there for itself decides
 /// no test, and a change of it costs no pass. A program there can decide one, so the same change of
-/// a program stores no pass.
+/// a program stores no pass. The step names what it reads, so the watch alone answers for the folder.
 #[test]
 fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
     let uses = LANE.replacen("\n", "\nuses = ['kit']\n", 1);
     let config = format!(
         "{uses}needs = ['s']\n[boundary.kit]\npaths = ['kit/**']\n\
-         [step.s]\ncommand = ['sh', 'note', 'build']\n"
+         [step.s]\ncommand = ['sh', 'note', 'build']\ninputs = ['note']\n"
     );
     let build = "if [ \"$1\" = build ]; then mkdir -p kit/target/debug; \
                  echo A > kit/target/.rustc_info.json; echo A > kit/target/debug/app; exit; fi\n";

@@ -168,13 +168,14 @@ fn log_name(step: &str) -> String {
 pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
-    cache: Option<&crate::verdict_cache::Run<'_>>,
+    mut cache: Option<&mut crate::verdict_cache::Run<'_>>,
     done: &mut Done,
     slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
+    let looked = cache.as_deref();
     let fresh = crate::verdict_cache::fresh_steps(req.config, req.targets, &run.needs, |name| {
-        cache.is_some_and(|run| run.inspected(name))
+        looked.is_some_and(|run| run.inspected(name))
     });
     for name in &run.needs {
         if let Some(prepared) = req.prepared {
@@ -206,12 +207,17 @@ pub(super) fn run_needed(
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
-            mark_needing(req, cache, name);
+            mark_needing(req, cache.as_deref(), name);
             return Some((name.clone(), why));
+        }
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.commands_ran();
+            let behind = super::reuse::behind(req, (name, done), (share, slice), cache);
+            cache.look_after_steps(behind);
         }
     }
     let (name, why) = verify_needed(req, run)?;
-    mark_needing(req, cache, &name);
+    mark_needing(req, cache.as_deref(), &name);
     Some((name, Some(why)))
 }
 

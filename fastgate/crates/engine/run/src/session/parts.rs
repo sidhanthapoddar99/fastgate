@@ -1,8 +1,8 @@
 //! Run ordered leaf targets under their parent's admission, with a log per leaf.
 
 use super::{
-    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse, reused_by,
-    spare_filter_miss, steps, target,
+    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse,
+    reused_after_steps, reused_by, spare_filter_miss, steps, target,
 };
 use crate::CaseId;
 use crate::contract::Filter;
@@ -90,7 +90,7 @@ pub(super) fn run(
         && let Some((step, why)) = steps::run_needed(
             req,
             parent.run,
-            cache.as_deref(),
+            cache.as_deref_mut(),
             stage.done,
             parent.slice,
             parent.share,
@@ -267,18 +267,14 @@ fn one(
     ),
 ) -> target::Leaf {
     if let Some(report) = reused_by(part, pass, cache.as_deref_mut()) {
-        return target::Leaf {
-            retired: true,
-            report,
-            outcome: target::Outcome::Passed,
-        };
+        return target::Leaf::reused(report);
     }
     // Check the parent here for a single assigned leaf or a pass we could not keep.
     for run in [parent, part.run] {
         if let Some((step, why)) = steps::run_needed(
             req,
             run,
-            cache.as_deref(),
+            cache.as_deref_mut(),
             stage.done,
             part.slice,
             part.share,
@@ -286,6 +282,9 @@ fn one(
             let report = steps::blocked(req, part.name, &step, why.as_deref());
             return target::Leaf::blocked(report);
         }
+    }
+    if let Some(report) = reused_after_steps(part, cache.as_deref_mut()) {
+        return target::Leaf::reused(report);
     }
     // Another part may have written files since the parts were looked up together.
     let leaf = launch(req, part, stage, cache.as_deref_mut());

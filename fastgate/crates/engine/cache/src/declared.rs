@@ -295,6 +295,18 @@ impl RunInputs {
         Ok(())
     }
 
+    /// Whether everything but the ignored files of the checkout is in the later look `now` as it
+    /// was, and was not written again. `root` is the project's folder.
+    pub fn same_but_ignored(&self, now: &Self, root: &Path) -> bool {
+        let [was, later] = [self, now].map(|inputs| {
+            let stamps = inputs.stamps.iter();
+            let kept = stamps.filter(|stamp| !inputs.whole.ignores(&stamp.path_from(root)));
+            kept.collect::<Vec<_>>()
+        });
+        let same = |(was, now): (&&InputStamp, &&InputStamp)| was.same_observation(now);
+        self.whole.same_listed(&now.whole) && was == later && was.iter().zip(&later).all(same)
+    }
+
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
     /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
     /// folders of declared reads, which [`Self::folder_stamps`] gives.

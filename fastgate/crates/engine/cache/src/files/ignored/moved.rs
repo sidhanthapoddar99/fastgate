@@ -66,14 +66,6 @@ impl Ignored {
         })
     }
 
-    /// The paths that hold something else in the later look `now`. A file written again with the
-    /// bytes it held is the same.
-    pub fn changed<'a>(&'a self, now: &'a Self) -> BTreeSet<&'a String> {
-        let mut changed = moved(&self.installed, &now.installed);
-        changed.append(&mut moved(&self.files, &now.files));
-        changed
-    }
-
     /// Whether `path` counts by its content, or lies in a folder that counts by what was installed
     /// there. In any other folder a file that does not count by itself does not count at all.
     pub fn answers_for(&self, path: &Path) -> bool {
@@ -87,7 +79,8 @@ impl Ignored {
     /// The paths that a later look at the same checkout found otherwise, also where the content is
     /// what it was: a file that another program changed and put back was not the same throughout.
     pub fn moved(&self, now: &Self) -> Vec<PathBuf> {
-        let mut changed = self.changed(now);
+        let mut changed = moved(&self.installed, &now.installed);
+        changed.append(&mut moved(&self.files, &now.files));
         changed.append(&mut moved(&self.revisions, &now.revisions));
         changed.into_iter().map(PathBuf::from).collect()
     }

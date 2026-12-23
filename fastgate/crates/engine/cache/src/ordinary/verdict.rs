@@ -448,10 +448,8 @@ fn fact_parts(
     let mut tools = Sha256::new();
     let mut any = false;
     for (name, value) in facts {
-        if name.starts_with("resource ") || name == ignored::PART {
-            let mut own = Sha256::new_with_prefix(value);
-            own.update(parts.get(name).map_or("", String::as_str));
-            parts.insert(name.clone(), part_hex(keys, own));
+        if name.starts_with("resource ") || name == ignored::STEPS {
+            parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
         } else {
             any = true;
             feed(&mut tools, b"fact", name.as_bytes());

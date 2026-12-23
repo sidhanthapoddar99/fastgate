@@ -1,5 +1,6 @@
 //! The run's reused verdicts: an unchanged target of any runner answers from its last pass. No cache fault can replace the runner's judgment.
 
+mod after_steps;
 mod always;
 mod answered;
 mod apart;
@@ -36,9 +37,11 @@ mod snapshot;
 mod suites;
 mod tools;
 
+pub use after_steps::Content;
+use after_steps::IgnoredLook;
 pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
-pub(crate) use around::started;
+pub(crate) use around::{started, unsaid};
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
@@ -167,9 +170,8 @@ pub struct Run<'a> {
     /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
     /// target whose folders alone moved names them.
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
-    /// The content of the ignored files at the run's first look, before any step, by target that a
-    /// step without `inputs` runs before.
-    pub start_ignored: BTreeMap<String, String>,
+    /// What the run found of the ignored files right after the steps of each target.
+    after_steps: BTreeMap<String, IgnoredLook>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
@@ -394,7 +396,7 @@ impl<'a> Run<'a> {
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
-            start_ignored: BTreeMap::new(),
+            after_steps: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
@@ -549,13 +551,11 @@ impl<'a> Run<'a> {
         if pending.choice.missed
             && let Some((_, note)) = self.decisions.get_mut(name)
         {
-            note.changed_ignored = self.store.ignored_changes(
-                &self.loaded.root,
-                name,
-                &pending.choice.key,
-                pending.before.ignored(),
-                note.ignored_pass.as_ref(),
-            );
+            note.changed_ignored = pending.before.ignored().and_then(|ignored| {
+                let (key, last) = (&pending.choice.key, note.ignored_pass.as_ref());
+                self.store
+                    .ignored_changes(&self.loaded.root, name, key, ignored, last)
+            });
         }
     }
 
@@ -620,7 +620,10 @@ impl<'a> Run<'a> {
             let moment = moments.find(|(files, _)| Arc::ptr_eq(files, &pending.before.files));
             let (_, listing) = moment.expect("each look has its moment after");
             let listing = listing.as_ref().map_err(Clone::clone)?;
-            reader.snapshot(name, &pending.environment, &pending.launched, listing, None)
+            let mut after =
+                reader.snapshot(name, &pending.environment, &pending.launched, listing, None)?;
+            after.unsaid.clone_from(&pending.before.unsaid);
+            Ok(after)
         });
         let mut ready: BTreeMap<usize, (Pending, Result<Snapshot, Unkeyable>)> = jobs
             .into_iter()
@@ -725,7 +728,9 @@ impl<'a> Run<'a> {
         let Some((_, note)) = self.decisions.get_mut(name) else {
             return;
         };
-        let ignored = snapshot.ignored();
+        let Some(ignored) = snapshot.ignored() else {
+            return;
+        };
         if self.store.bind_ignored(note, key, ignored, self.run_id) {
             let redactor = self
                 .redactor
@@ -874,7 +879,8 @@ impl<'a> Run<'a> {
             };
             let before = (key, &pending.before);
             let (named, at) = created.as_ref().map_or(before, |created| (created, &after));
-            let named = Baseline::of(named, at.ignored(), &pass.origin);
+            let ignored = at.ignored();
+            let named = ignored.and_then(|ignored| Baseline::of(named, ignored, &pass.origin));
             let of = (target.name.as_str(), &after);
             let record = self.record(of, (&artifacts, learned.opened), since, named);
             if borrows {
@@ -1258,8 +1264,8 @@ impl Run<'_> {
         self.starting_snapshots = self.starting_looks(asked);
     }
 
-    /// A target of a multi-target serial run ran its commands, which may have changed a tool that
-    /// the next target's key names.
+    /// A target of a serial run or a step before it ran its commands, which may have changed a tool
+    /// that the next look names.
     pub(crate) fn commands_ran(&mut self) {
         self.answers.targets_ended(true);
         self.makes_build_folders = false;

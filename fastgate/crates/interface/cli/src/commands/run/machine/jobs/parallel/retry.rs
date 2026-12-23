@@ -67,7 +67,7 @@ impl Driver<'_, '_> {
                 let asked = self.work.asked(leaves, lease, place, &verdicts);
                 verdicts.capture_preparation();
                 let look = Look::begins();
-                verdicts.part_snapshots(asked);
+                verdicts.look_after_steps(asked);
                 let revisions = verdicts.take_preparation();
                 // A leaf that the look refused a pass has a revision too, which its worker checks.
                 let known = revisions.iter().filter_map(|(name, row)| {
