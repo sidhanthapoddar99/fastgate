@@ -36,10 +36,6 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "What the live view shows and its keys",
                 },
                 Example {
-                    run: "fastgate tui --last-page",
-                    does: "Open the view on the page it was left on",
-                },
-                Example {
                     run: "fastgate tui theme",
                     does: "The live view's colour theme and the ones on offer",
                 },
