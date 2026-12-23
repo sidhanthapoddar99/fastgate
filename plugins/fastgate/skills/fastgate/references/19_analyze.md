@@ -96,9 +96,9 @@ What is worth doing, the most hours first
      evidence: it was the only target of 20 of these runs. In all of them it took 33m25s to build and 2h13m to test
      at most: so much earlier the runs had ended without api-tests. A faster or a split one wins a part of it
      more: fastgate analyze --target api-tests --since 7d
-  2. 10 commands ran again with nothing changed since the same command was green, which took 28m03s
-     evidence: all of them ran whole targets, so a kept pass could have answered
-     likely: nothing changed as far as the records tell: the same commit, the same version of fastgate, and the newest uncommitted file saved at the same moment. A run that does not say all of these does not count
+  2. 10 commands ran again after the same command was green at the same commit, with no newer uncommitted file, which took 28m03s
+     evidence: all of them ran whole targets
+     likely: The records do not say whether a file was reverted or deleted in between, or whether an ignored file or the environment changed. A command with --no-cache does not count
      counted twice: up to 27m43s of it can be in the findings above too
      more: fastgate analyze run 6fc6a981e8d6
 ```
@@ -109,15 +109,15 @@ Start with the first one and run its last line. The hours are time from a comman
 |---|---|---|
 | a target set the end of most runs | the time in which nothing else still ran | make it faster or split it (`15_test-speed.md`) |
 | runs waited for threads, or for memory | their waits in line | start fewer runs at once, or narrower ones (`06_queue-and-status.md`) |
-| of that, for threads or memory that other runs held and did not use | the part of the waits in which others held enough of it unused | give the target it names fewer threads or less memory (`02_config.md`) |
-| a test never reused a pass | the times it ran again with nothing changed | run its last line, which says why |
+| a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | run its last line, which says why |
 | one cause was red in 5 runs or more | the runs after the first one | fix the cause, or run only that case until it is green |
-| a target was red and green with nothing changed | its red runs | make the case it names steady (`07_flaky-and-slow.md`) |
-| a target got slower since a day | for each run since, how much longer the middle run takes | look at what changed on that day |
-| green commands ran again with nothing changed | those runs | do not repeat a green command |
+| a target was red and green for the same command at the same commit | in its red runs, the time in which nothing else still ran | check first that no file was reverted or deleted in between, then make the case it names steady (`07_flaky-and-slow.md`) |
+| a target takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran | look at what changed on that day |
+| green commands ran again at the same commit, with no newer uncommitted file | those runs | do not repeat a green command |
 
 - A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
-- `fastgate improve` gives each suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case.
+- A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
+- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
 
 ## One run
 

@@ -215,3 +215,55 @@ fn a_suggestion_says_what_it_can_win_and_the_most_comes_first() {
     let text = crate::common::stdout(&sample.run(&["improve"]));
     assert!(text.contains("last 7 days"), "{text}");
 }
+
+#[test]
+fn a_suggestion_without_a_time_says_why_and_takes_none_of_another_kind() {
+    let (sample, project) = tracked_sample();
+    let mut run = crate::commands::analyze::run(&project, "/code/shop", "aaaa00000001", 9);
+    run.targets[0].target = "cli-tests".into();
+    sample.keep(&[run]);
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: sample.home.path().join("fastgate"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    // A lint unit of the same name, a slowdown of long ago, and one that is closed.
+    let kept = [
+        ("FG6910:lint:cli-tests:", "not-started"),
+        ("FG6914:test:cli-tests:", "in-progress"),
+        ("FG6910:test:cli-tests:", "dropped"),
+    ];
+    fastgate_analytics::Store::open(&home)
+        .unwrap()
+        .batch(|tx| {
+            for (key, status) in kept {
+                tx.execute(
+                    "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, status)
+                     VALUES (?1, ?2, 1, 5, 3, 0, ?3)",
+                    [project.as_str(), key, status],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let (doc, out) = sample.json(&["improve"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    check(&validator(&bundled("improve.json")), &doc, "without a time");
+    let why = |key: &str| {
+        let rows = doc["tracked"].as_array().expect("rows");
+        let row = rows.iter().find(|row| row["key"] == key).expect("a row");
+        (row["time_ms"].is_null(), row["no_time"].clone())
+    };
+    assert_eq!(why("FG6918:test:cli-tests:"), (false, Value::Null));
+    assert_eq!(why("FG6910:lint:cli-tests:"), (true, json!("unknown")));
+    assert_eq!(why("FG6914:test:cli-tests:"), (true, json!("older")));
+    assert_eq!(why("FG6910:test:cli-tests:"), (true, json!("closed")));
+    let text = crate::common::stdout(&sample.run(&["improve"]));
+    for said in [
+        "  older ",
+        "older: its target got slower before",
+        "dropped               -  ",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+}

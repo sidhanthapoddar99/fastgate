@@ -247,15 +247,25 @@ pub fn key_of(code: &str, kind: &str, target: &str, subject: Option<&str>) -> St
     format!("{code}:{kind}:{target}:{}", subject.unwrap_or(""))
 }
 
-/// The code, the target and the subject that a key was made of. `None` for another text.
-pub fn parts(key: &str) -> Option<(&str, &str, Option<&str>)> {
+/// What a key was made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parts<'a> {
+    pub code: &'a str,
+    /// The unit's word, because a lint unit and a test target can have one name.
+    pub kind: &'a str,
+    pub target: &'a str,
+    pub subject: Option<&'a str>,
+}
+
+/// `None` for a text that is no key.
+pub fn parts(key: &str) -> Option<Parts<'_>> {
     let mut parts = key.splitn(4, ':');
-    let (code, _, target) = (parts.next()?, parts.next()?, parts.next()?);
-    Some((
-        code,
-        target,
-        parts.next().filter(|subject| !subject.is_empty()),
-    ))
+    Some(Parts {
+        code: parts.next()?,
+        kind: parts.next()?,
+        target: parts.next()?,
+        subject: parts.next().filter(|subject| !subject.is_empty()),
+    })
 }
 
 /// Whether `text` is a key as [`key_of`] makes it: its detector's code, then the unit's word.

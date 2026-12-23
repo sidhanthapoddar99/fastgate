@@ -1,26 +1,33 @@
-//! Work done again with nothing changed: a green command repeated, a target that never reuses its
-//! pass, and a target that is red one time and green the next.
+//! Work done again in the same state: a green command repeated, a test that never reuses its pass,
+//! and a target that is red one time and green the next.
 //!
-//! Nothing changed between two runs when they were in the same worktree at the same commit, with
-//! the same version of fastgate, and the newest uncommitted file was saved at the same moment. A
-//! run that does not say one of these is left out, because its state is not known.
+//! Two runs are in the same state when they are the same command in the same worktree at the same
+//! commit, with the same version of fastgate, and the newest uncommitted file was saved at the same
+//! moment. That does not prove that nothing changed: nobody recorded a file that was reverted or
+//! deleted. So each finding says what is the same, and not that nothing changed. A run that does
+//! not say one of these is left out.
 
-use super::{Claim, Found, Next, Part, Rule, Sure, count, id};
+use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::{FEW, is_whole_and_green};
 use crate::numbers::past_wait;
+use crate::story::alone_at_the_end;
 use fastgate_analytics::commands::{Command, TargetCost};
 use fastgate_analytics::outcome;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-const UNCHANGED: &str = "nothing changed as far as the records tell: the same commit, the same version of fastgate, and the newest uncommitted file saved at the same moment. A run that does not say all of these does not count";
+/// What the records do not say of two runs in one state.
+const NOT_SAID: &str = "The records do not say whether a file was reverted or deleted in between, or whether an ignored file or the environment changed";
 
-/// What a run ran on.
+/// What a run ran on, and what it was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct State<'a> {
     worktree: &'a str,
     commit: &'a str,
     saved_ms: i64,
     fastgate: &'a str,
+    command: &'a str,
+    args: &'a [String],
+    filter: Option<&'a str>,
 }
 
 impl<'a> State<'a> {
@@ -34,7 +41,15 @@ impl<'a> State<'a> {
             commit: run.commit.as_deref()?,
             saved_ms: run.saved_ms?,
             fastgate: &run.fastgate,
+            command: &run.command,
+            args: run.args.as_deref()?,
+            filter: run.filter.as_deref(),
         })
+    }
+
+    /// Whether the run was to reuse no pass, so that it did not is no loss.
+    fn wants_a_new_run(&self) -> bool {
+        self.args.iter().any(|word| word == "--no-cache")
     }
 }
 
@@ -49,26 +64,19 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     found
 }
 
-fn past_the_wait<'a>(run: &'a Command) -> Option<Claim<'a>> {
-    Some(Claim {
-        run,
-        part: Part::PastTheWait,
-        time: past_wait(run)?,
-    })
-}
-
-/// The green commands that had been green with the same words.
+/// The green commands that had been green in the same state.
 fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
     let mut green = HashSet::new();
     let mut claims = Vec::new();
     for (run, state) in known {
-        let Some(args) = &run.args else { continue };
         // One that ran no target answered from its passes.
-        if run.result() != outcome::PASSED || run.targets.is_empty() {
-            continue;
-        }
-        if !green.insert((*state, &run.command, args, &run.filter)) {
-            claims.extend(past_the_wait(run));
+        let ran = run.result() == outcome::PASSED && !run.targets.is_empty();
+        if ran && !state.wants_a_new_run() && !green.insert(*state) {
+            claims.extend(past_wait(run).map(|time| Claim {
+                run,
+                part: Part::PastTheWait,
+                time,
+            }));
         }
     }
     let last = claims.last()?.run;
@@ -76,21 +84,21 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
     let n = claims.len();
     Some(Found {
         rule: Rule::Repeated,
-        target: None,
+        about: None,
         message: Box::new(move |time| {
             format!(
-                "{} ran again with nothing changed since the same command was green, which took {time}",
+                "{} ran again after the same command was green at the same commit, with no newer uncommitted file, which took {time}",
                 count(n, "command")
             )
         }),
         evidence: match chose {
-            0 => "all of them ran whole targets, so a kept pass could have answered".to_owned(),
+            0 => "all of them ran whole targets".to_owned(),
             _ => format!(
                 "{chose} of them chose some of the cases, and such a pass is not kept for the next run"
             ),
         },
         sure: Sure::Likely,
-        why: UNCHANGED.to_owned(),
+        why: format!("{NOT_SAID}. A command with --no-cache does not count"),
         next: Next::Run(id(last)),
         claims,
     })
@@ -99,47 +107,53 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
 /// The kind of target whose reused passes the records name.
 const TEST: &str = "test";
 
+/// The time the target ran alone at the end of the run. `None` when it did not, or nobody knows.
+fn at_the_end<'a>(run: &'a Command, about: About<'_>) -> Option<Claim<'a>> {
+    let (last, time) = alone_at_the_end(run)?;
+    (About::of(last) == about && !time.is_zero()).then_some(Claim {
+        run,
+        part: Part::PastTheWait,
+        time,
+    })
+}
+
 /// The tests that ran whole and green again and again and never answered from a pass.
 fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>> {
     let reused: HashSet<&str> = (runs.iter())
         .flat_map(|run| run.reused.iter().map(|r| r.target.as_str()))
         .collect();
-    let is_it = |run: &Command, t: &&TargetCost| t.kind == TEST && is_whole_and_green(run, t);
-    let mut ran: BTreeMap<&str, usize> = BTreeMap::new();
-    for run in runs {
-        for target in run.targets.iter().filter(|t| is_it(run, t)) {
-            *ran.entry(&target.target).or_default() += 1;
-        }
-    }
-    ran.retain(|target, times| *times >= FEW && !reused.contains(target));
+    let is_it = |run: &Command, t: &&TargetCost| {
+        t.kind == TEST && is_whole_and_green(run, t) && !reused.contains(t.target.as_str())
+    };
+    let known = known.iter().filter(|(_, state)| !state.wants_a_new_run());
     let mut green = HashSet::new();
-    let mut again: BTreeMap<&str, Vec<Claim<'a>>> = BTreeMap::new();
+    let mut ran: BTreeMap<&'a str, (usize, Vec<Claim<'a>>)> = BTreeMap::new();
     for (run, state) in known {
         for target in run.targets.iter().filter(|t| is_it(run, t)) {
-            let new = green.insert((*state, &target.target));
-            if !new && ran.contains_key(target.target.as_str()) {
-                again.entry(&target.target).or_default().push(Claim {
-                    run,
-                    part: Part::PastTheWait,
-                    time: target.wall,
-                });
+            let (times, again) = ran.entry(&target.target).or_default();
+            *times += 1;
+            if !green.insert((*state, &target.target)) {
+                again.extend(at_the_end(run, About::of(target)));
             }
         }
     }
-    let found = |(target, claims): (&'a str, Vec<Claim<'a>>)| {
+    let found = |(target, (times, claims)): (&'a str, (usize, Vec<Claim<'a>>))| {
         let (n, last) = (claims.len(), claims.last()?.run);
-        Some(Found {
+        (times >= FEW).then(|| Found {
             rule: Rule::NeverReused,
-            target: Some(target.to_owned()),
+            about: Some(About { kind: TEST, target }),
             message: Box::new(move |time| {
                 format!(
-                    "{target} never reused a pass, and ran {} for {time} with nothing changed since it was green",
-                    count(n, "time")
+                    "{target} reused no pass, and set the end of {} in which it ran again after it was green: {time} in which nothing else still ran",
+                    count(n, "run")
                 )
             }),
-            evidence: format!("it ran whole and green {}", count(ran[target], "time")),
+            evidence: format!(
+                "it ran whole and green {}. It ran again for the same command at the same commit, with no newer uncommitted file",
+                count(times, "time")
+            ),
             sure: Sure::Likely,
-            why: format!("{UNCHANGED}. The records do not say why it ran again"),
+            why: format!("the records do not say why it ran again. {NOT_SAID}"),
             next: Next::Why {
                 target: target.to_owned(),
                 run: id(last),
@@ -147,10 +161,10 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
             claims,
         })
     };
-    again.into_iter().filter_map(found).collect()
+    ran.into_iter().filter_map(found).collect()
 }
 
-/// How often a target was green in one state with the same choice of cases, and its red runs.
+/// How often a target was green in one state, and its red runs.
 #[derive(Default)]
 struct Both<'a> {
     green: usize,
@@ -161,8 +175,7 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
     let mut states: HashMap<_, Both<'a>> = HashMap::new();
     for (run, state) in known {
         for target in &run.targets {
-            let name = (target.kind.as_str(), target.target.as_str());
-            let both = states.entry((name, *state, &run.filter)).or_default();
+            let both = states.entry((About::of(target), *state)).or_default();
             match target.status.as_str() {
                 outcome::PASSED => both.green += 1,
                 outcome::FAILED => both.red.push(run),
@@ -170,30 +183,29 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
             }
         }
     }
-    let mut targets: BTreeMap<_, Vec<&'a Command>> = BTreeMap::new();
-    for ((name, _, _), both) in states {
+    let mut targets: BTreeMap<About<'a>, Vec<&'a Command>> = BTreeMap::new();
+    for ((about, _), both) in states {
         if both.green > 0 && !both.red.is_empty() {
-            targets.entry(name).or_default().extend(both.red);
+            targets.entry(about).or_default().extend(both.red);
         }
     }
-    let found = |((_, target), mut red): ((&str, &'a str), Vec<&'a Command>)| {
+    let found = |(about, mut red): (About<'a>, Vec<&'a Command>)| {
         red.sort_by_key(|run| run.started_ms);
-        let claims: Vec<Claim<'a>> = red.iter().filter_map(|run| past_the_wait(run)).collect();
+        let ends = red.iter().filter_map(|run| at_the_end(run, about));
+        let claims: Vec<Claim<'a>> = ends.collect();
         let (n, last) = (claims.len(), claims.last()?.run);
+        let all = count(red.len(), "red run");
         Some(Found {
             rule: Rule::RedAndGreen,
-            target: Some(target.to_owned()),
+            about: Some(about),
             message: Box::new(move |time| {
                 format!(
-                    "{target} was red and green with nothing changed, and its {} took {time}",
-                    count(n, "red run")
+                    "{about} was red and green for the same command at the same commit, with no newer uncommitted file. It set the end of {n} of its {all}: {time} in which nothing else still ran"
                 )
             }),
-            evidence: most_red(target, &red),
+            evidence: most_red(about.target, &red),
             sure: Sure::Likely,
-            why: format!(
-                "{UNCHANGED}. A file that git ignores, or how busy the machine was, can be the difference"
-            ),
+            why: format!("{NOT_SAID}. How busy the machine was can be the difference too"),
             next: Next::Run(id(last)),
             claims,
         })

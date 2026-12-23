@@ -1,7 +1,7 @@
 //! The same red cause again and again. What counts is each run that met it after the first one, and
 //! a run that met several counts for the one that most runs met.
 
-use super::{Claim, Found, Next, Part, Rule, Sure, count, id};
+use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::FEW;
 use crate::numbers::past_wait;
 use crate::story::known_key;
@@ -64,16 +64,21 @@ fn clip(line: &str) -> String {
 
 fn told<'a>(met: &Met<'a>, claims: Vec<Claim<'a>>) -> Option<Found<'a>> {
     let cause = &met.failed.cause;
-    let (target, last) = (cause.target.clone(), claims.last()?.run);
+    // The cause names the target and not its kind.
+    let about = About {
+        kind: "",
+        target: &met.failed.cause.target,
+    };
+    let last = claims.last()?.run;
     let line = cause.lines.iter().find(|line| !line.is_empty());
     let line = line.or(cause.location.as_ref()).map(|line| clip(line));
-    let (all, name) = (met.runs.len(), target.clone());
+    let all = met.runs.len();
     Some(Found {
         rule: Rule::SameCause,
-        target: (!target.is_empty()).then_some(target),
+        about: (!about.target.is_empty()).then_some(about),
         message: Box::new(move |time| {
             format!(
-                "{} of {name} were red for one cause, and those after the first took {time}",
+                "{} of {about} were red for one cause, and those after the first took {time}",
                 count(all, "run")
             )
         }),

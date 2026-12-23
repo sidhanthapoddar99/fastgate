@@ -90,7 +90,8 @@ fn command() -> Command {
              runs of the last 7 days would have ended at most without the target, or what it cost \
              that a target got slower, by the same rules as the findings of `fastgate analyze`. \
              Suggestions about one target share one time, so do not add them up. It reads unknown \
-             where the kept runs do not say, as for a single case. \
+             where the kept runs do not say, as for a single case, and older for a target that \
+             got slower before those days. A closed one has no time. \
              The live view's Improve page shows the same list.",
         )
         .arg(config_file_arg())
@@ -146,8 +147,21 @@ struct Row {
     #[serde(flatten)]
     tracked: Tracked,
     message: Option<String>,
-    /// How much the runs of the period can win by it at most. `None`: they do not say.
+    /// How much the runs of the period can win by it at most.
     time_ms: Option<u64>,
+    /// Why there is no such time, when there is none.
+    no_time: Option<NoTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum NoTime {
+    /// Nobody has to follow it any more.
+    Closed,
+    /// Its target got slower before the period, whose runs so do not know the old time.
+    Older,
+    /// The kept runs do not say.
+    Unknown,
 }
 
 /// The runs whose time the suggestions are measured on.
@@ -195,10 +209,16 @@ fn rows(
     let mut rows: Vec<Row> = (followed.into_iter())
         .map(|entry| {
             let found = current.iter().find(|s| track::key(s) == entry.key);
+            let tracked = Tracked::from(entry);
+            let time = match text::closed(&tracked.status) {
+                true => Err(NoTime::Closed),
+                false => time(&tracked, &costs, period),
+            };
             Row {
-                time_ms: time(&entry.key, &costs),
+                time_ms: time.ok(),
+                no_time: time.err(),
                 message: found.map(|s| s.message.clone()),
-                tracked: Tracked::from(entry),
+                tracked,
             }
         })
         .collect();
@@ -209,14 +229,17 @@ fn rows(
     Ok(rows)
 }
 
-/// What the suggestion with this key can win, by the rules of the findings of `fastgate analyze`.
-fn time(key: &str, costs: &TargetCosts<'_>) -> Option<u64> {
-    let (code, target, subject) = track::parts(key)?;
-    let time = match insights::wins(code, subject)? {
-        Wins::EarlierEnd => costs.at_the_end(target),
-        Wins::OldTime => costs.got_slower(target),
+/// What the suggestion can win, by the rules of the findings of `fastgate analyze`.
+fn time(entry: &Tracked, costs: &TargetCosts<'_>, period: Period) -> Result<u64, NoTime> {
+    let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
+    let key = track::parts(&entry.key).ok_or(NoTime::Unknown)?;
+    let time = match insights::wins(key.code, key.subject).ok_or(NoTime::Unknown)? {
+        Wins::EarlierEnd => costs.at_the_end(key.kind, key.target),
+        Wins::OldTime if first_ms < period.since_ms => return Err(NoTime::Older),
+        Wins::OldTime => costs.got_slower(key.kind, key.target, first_ms),
     };
-    u64::try_from(time?.as_millis()).ok()
+    let time = time.ok_or(NoTime::Unknown)?;
+    u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
 }
 
 /// Saves the status the command line names, or says why it cannot.

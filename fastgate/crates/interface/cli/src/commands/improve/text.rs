@@ -1,6 +1,6 @@
 //! The table `fastgate improve` prints.
 
-use super::Row;
+use super::{NoTime, Row};
 use fastgate_analytics::insights::track;
 use fastgate_base::format::duration;
 use fastgate_status::{ShownBy, Tracked};
@@ -29,8 +29,14 @@ pub(super) fn text(rows: &[Row], mine: &str) -> String {
             tracked,
             message,
             time_ms,
+            no_time,
         } = row;
-        let time = time_ms.map_or_else(|| "unknown".to_owned(), duration);
+        let time = match (time_ms, no_time) {
+            (Some(time), _) => duration(*time),
+            (None, Some(NoTime::Closed)) => "-".to_owned(),
+            (None, Some(NoTime::Older)) => "older".to_owned(),
+            (None, Some(NoTime::Unknown) | None) => "unknown".to_owned(),
+        };
         let said = message.as_deref().map_or(tracked.key.as_str(), headline);
         let [first, last] = runs(row);
         let _ = writeln!(
@@ -45,11 +51,16 @@ pub(super) fn text(rows: &[Row], mine: &str) -> String {
     if rows.iter().any(|row| row.time_ms.is_some()) {
         body.push_str(TIME);
     }
+    if rows.iter().any(|row| row.no_time == Some(NoTime::Older)) {
+        body.push_str(OLDER);
+    }
     body.push_str(&not_looked(&open, mine));
     body
 }
 
 const TIME: &str = "time: what the runs of the last 7 days could win by it at most; suggestions about one target share one time. `fastgate analyze` shows what else cost time\n";
+
+const OLDER: &str = "older: its target got slower before the last 7 days. `fastgate analyze trend <target> --since 30d` shows when\n";
 
 /// The version and the ID of a run, as the table shows them.
 fn named(by: Option<&ShownBy>) -> String {
@@ -122,6 +133,7 @@ mod tests {
             },
             message: message.map(str::to_owned),
             time_ms: Some(90_000),
+            no_time: None,
         }
     }
 
@@ -149,6 +161,7 @@ mod tests {
             },
             message: None,
             time_ms: None,
+            no_time: Some(NoTime::Unknown),
         };
         assert!(text(&[unknown], "1.1.0").contains("   unknown     12  unknown  "));
         assert!(text(&[], "1.1.0").starts_with("no suggestions yet"));

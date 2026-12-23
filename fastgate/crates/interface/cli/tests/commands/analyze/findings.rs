@@ -82,3 +82,22 @@ fn a_temporary_project_is_left_out_of_an_answer_about_several_and_its_time_is_to
     assert_eq!(alone["findings"]["temporary"], Value::Null);
     assert_eq!(alone["findings"]["first"][0]["project"], here.as_str());
 }
+
+#[test]
+fn a_run_whose_target_does_not_say_when_it_ran_has_an_unknown_end() {
+    let sample = Sample::new();
+    let (project, root) = (project(&sample), sample.dir.path().display().to_string());
+    let mut partly = run(&project, &root, "aaaa00000001", 9);
+    partly.targets.push(partly.targets[0].clone());
+    partly.targets[1].target = "u".into();
+    partly.targets[1].span = None;
+    sample.keep(&[partly]);
+    let text = stdout(&sample.run(&["analyze", "run", "aaaa00000001"]));
+    assert!(text.contains("What set its end: unknown"), "{text}");
+    let doc = analyze(&sample, &[]);
+    let rows = doc["findings"]["first"].as_array().expect("rows");
+    assert!(
+        rows.iter().all(|row| row["rule"] != "sets_the_end"),
+        "{doc}"
+    );
+}

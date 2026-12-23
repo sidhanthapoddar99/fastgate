@@ -56,12 +56,11 @@ impl Told {
             !left_out
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
-        let machine: Vec<&Command> = asked.runs.iter().chain(&asked.others).collect();
         let days = match read.first_ms.zip(read.last_ms) {
             Some((first, last)) => local_time::days(first, last)?,
             None => Vec::new(),
         };
-        let found = fastgate_analyze::findings(&runs, &machine, &days);
+        let found = fastgate_analyze::findings(&runs, &days);
         let next = Shown {
             export: matches!(source.told.kind, Kind::Export).then_some(&source.told.path),
             named: several || text(m, "project").is_some(),

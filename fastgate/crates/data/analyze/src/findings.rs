@@ -14,7 +14,7 @@ mod waits;
 
 use crate::numbers::millis;
 use crate::summary::groups;
-use fastgate_analytics::commands::Command;
+use fastgate_analytics::commands::{Command, TargetCost};
 use fastgate_analytics::local_time::Day;
 use fastgate_base::format::duration;
 use serde::Serialize;
@@ -40,8 +40,10 @@ pub struct Findings {
 pub struct Finding {
     pub rule: Rule,
     pub project: String,
-    /// `None` for what is not about one target.
+    /// The target it is about and its kind, such as `test` or `lint`. Both are `None` for what is
+    /// not about one target, and the kind also for a red cause, which names the target alone.
     pub target: Option<String>,
+    pub kind: Option<String>,
     /// What it cost, from command to verdict, added up over its runs.
     pub time_ms: u64,
     /// How many runs it counts time of.
@@ -63,8 +65,6 @@ pub enum Rule {
     SetsTheEnd,
     WaitedForThreads,
     WaitedForMemory,
-    ThreadsUnused,
-    MemoryUnused,
     NeverReused,
     SameCause,
     RedAndGreen,
@@ -111,10 +111,36 @@ struct Claim<'a> {
     time: Duration,
 }
 
+/// The target a finding is about. A lint unit and a test target can have one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct About<'a> {
+    kind: &'a str,
+    target: &'a str,
+}
+
+impl<'a> About<'a> {
+    fn of(target: &'a TargetCost) -> Self {
+        Self {
+            kind: &target.kind,
+            target: &target.target,
+        }
+    }
+}
+
+impl std::fmt::Display for About<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.kind {
+            // Nearly all are tests, and a red cause does not know its kind.
+            "test" | "" => f.write_str(self.target),
+            kind => write!(f, "{} ({kind})", self.target),
+        }
+    }
+}
+
 /// What a rule found, before the findings are put in order.
 struct Found<'a> {
     rule: Rule,
-    target: Option<String>,
+    about: Option<About<'a>>,
     claims: Vec<Claim<'a>>,
     /// What it says, once the time is known.
     message: Box<dyn Fn(&str) -> String + 'a>,
@@ -130,15 +156,13 @@ impl Found<'_> {
     }
 }
 
-/// What the rules find in these runs, oldest first. `machine` are all runs of the same time, also
-/// those that the answer is not about, because every run shares the threads and the memory. `days`
-/// are the local days of the runs.
-pub fn findings(runs: &[&Command], machine: &[&Command], days: &[Day]) -> Findings {
+/// What the rules find in these runs, oldest first. `days` are the local days of the runs.
+pub fn findings(runs: &[&Command], days: &[Day]) -> Findings {
     let mut all: Vec<(String, Found<'_>)> = Vec::new();
     for (project, runs) in groups(runs, |run| run.project.clone()) {
         let found = [
             ends::found(&runs),
-            waits::found(&runs, machine),
+            waits::found(&runs),
             again::found(&runs),
             cause::found(&runs),
             slower::found(&runs, days),
@@ -149,7 +173,10 @@ pub fn findings(runs: &[&Command], machine: &[&Command], days: &[Day]) -> Findin
     let whole: Duration = runs.iter().map(|run| run.whole).sum();
     all.retain(|(_, found)| !found.time().is_zero() && found.time() >= whole / WORTH);
     all.sort_by_cached_key(|(project, found)| {
-        let what = (project.clone(), found.rule, found.target.clone());
+        let about = found
+            .about
+            .map(|a| (a.kind.to_owned(), a.target.to_owned()));
+        let what = (project.clone(), found.rule, about);
         (Reverse(found.time()), what)
     });
     let more = all.len().saturating_sub(MOST);
@@ -176,7 +203,10 @@ fn told<'a>((project, found): (String, Found<'a>), counted: &mut Counted<'a>) ->
     Finding {
         rule: found.rule,
         project,
-        target: found.target,
+        target: found.about.map(|about| about.target.to_owned()),
+        kind: (found.about.map(|about| about.kind))
+            .filter(|kind| !kind.is_empty())
+            .map(str::to_owned),
         time_ms: time,
         runs: found.claims.len(),
         counted_before_ms: millis(before),
@@ -219,15 +249,17 @@ impl<'a> TargetCosts<'a> {
         }
     }
 
-    /// How much earlier the runs would have ended at most without the target. `None` when it did
-    /// not run in them, or none of them says when.
-    pub fn at_the_end(&self, target: &str) -> Option<Duration> {
-        self.ends.time(target)
+    /// How much earlier the runs would have ended at most without the target of this kind. `None`
+    /// when it did not run in them, or none of them says when.
+    pub fn at_the_end(&self, kind: &str, target: &str) -> Option<Duration> {
+        self.ends.time(About { kind, target })
     }
 
-    /// What it cost that the target is slower than it was. `None` when it clearly is not.
-    pub fn got_slower(&self, target: &str) -> Option<Duration> {
-        let grown = slower::growths(&self.runs, target, self.days);
+    /// What it cost that the target of this kind is slower than it was, from a day that began by
+    /// `by_ms`: a later one is another turn. `None` when no such day is clear.
+    pub fn got_slower(&self, kind: &str, target: &str, by_ms: i64) -> Option<Duration> {
+        let mut grown = slower::growths(&self.runs, About { kind, target }, self.days);
+        grown.retain(|growth| growth.began_ms() <= by_ms);
         let times = grown.iter().map(slower::Growth::time);
         (!grown.is_empty()).then(|| times.sum())
     }

@@ -274,6 +274,7 @@
         "rule",
         "project",
         "target",
+        "kind",
         "time_ms",
         "runs",
         "counted_before_ms",
@@ -289,15 +290,13 @@
             "sets_the_end",
             "waited_for_threads",
             "waited_for_memory",
-            "threads_unused",
-            "memory_unused",
             "never_reused",
             "same_cause",
             "red_and_green",
             "got_slower",
             "repeated"
           ],
-          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. threads_unused, memory_unused: the part of these waits in which other runs held enough of it unused. never_reused: a test that ran again with nothing changed and never reused a pass. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: the red runs of a target that was green too with nothing changed. got_slower: for each run since that day, how much longer the middle run took than before. repeated: green commands run again with nothing changed."
+          "description": "sets_the_end: one target ran last in most runs; the time in which nothing else still ran counts. waited_for_threads, waited_for_memory: the waits in line. never_reused: a test that ran again in the state in which it was green, and reused no pass in any of the runs. same_cause: runs that were red for a cause that an earlier run had met. red_and_green: a target that was red and green in one state; its red runs count. got_slower: a target that builds and tests longer for each case since a day. repeated: green commands run again in the same state. The same state is the same command, worktree, commit and version of fastgate, and no newer uncommitted file; a file that was reverted or deleted in between is not recorded. never_reused, red_and_green and got_slower count of each run only the time in which nothing else still ran."
         },
         "project": {
           "type": "string"
@@ -308,6 +307,13 @@
             "null"
           ],
           "description": "Null for what is not about one target."
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The kind of the target, such as test or lint. Null without a target, and for a red cause, whose record does not say it."
         },
         "time_ms": {
           "type": "integer",
