@@ -44,6 +44,8 @@ pub struct SharedMetadata {
     /// The digests of the questions whose tool the coordinator already started once, so that no
     /// worker starts it again for its key.
     pub(super) started: Vec<String>,
+    /// The variables that a `wrap` gives another value at each start.
+    pub(super) moved: super::under::Moved,
 }
 
 /// Keyed verification record for a version-manager `which` probe captured by a coordinator.
@@ -65,7 +67,6 @@ impl ManagerCheck {
             program: self.program.clone(),
             args: self.args.clone(),
             cwd: self.cwd.clone(),
-            wrap: Vec::new(),
         }
     }
 }
@@ -108,7 +109,7 @@ impl SharedMetadata {
 
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.started.is_empty()
+        self.entries.is_empty() && self.started.is_empty() && self.moved.is_empty()
     }
 
     /// Returns a matching shared answer if the keyed query/environment digest, resolved executable
@@ -195,8 +196,7 @@ pub(in crate::verdict_cache) fn is_manager_which(query: &ToolQuery) -> bool {
     else {
         return false;
     };
-    query.wrap.is_empty()
-        && Path::new(&query.program).is_absolute()
+    Path::new(&query.program).is_absolute()
         && query.args.len() == 2
         && query.args[0] == "which"
         && ALL_MANAGERS.iter().any(|m| stem.eq_ignore_ascii_case(m))
@@ -245,9 +245,9 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
 /// and Go's own settings file. One that changed and was put back between the coordinator's look
 /// and the worker's next one would go unseen.
 ///
-/// A question under a target's `wrap` starts the whole `wrap`, so a worker takes the coordinator's
-/// answer, which was given just before the first workers start. The worker asks again only after
-/// its commands ran, and stores no pass when the answer is another one then.
+/// What a target's `wrap` changes is no such question: a worker takes the coordinator's answer, which
+/// was given just before the first workers start. The worker asks again only after its commands ran,
+/// and stores no pass when the answer is another one then.
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;
@@ -405,10 +405,6 @@ fn verify_entry(
 }
 
 fn classify_probe(query: &ToolQuery) -> Option<ProbeKind> {
-    // A `wrap` decides what starts, and nothing here can stamp that.
-    if !query.wrap.is_empty() {
-        return None;
-    }
     let stem = Path::new(&query.program)
         .file_stem()
         .and_then(OsStr::to_str)?;
@@ -431,10 +427,6 @@ pub(super) fn key_digest(
     effective: &[(OsString, OsString)],
 ) -> String {
     let mut hasher = Sha256::new();
-    hash_len(&mut hasher, query.wrap.len());
-    for word in &query.wrap {
-        hash_bytes(&mut hasher, word.as_bytes());
-    }
     hash_bytes(&mut hasher, query.program.as_bytes());
     hash_bytes(&mut hasher, query.cwd.as_os_str().as_encoded_bytes());
     hash_len(&mut hasher, query.args.len());

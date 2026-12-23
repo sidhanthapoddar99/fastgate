@@ -7,6 +7,7 @@ use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -270,13 +271,14 @@ impl Languages<'_> {
 /// Only image-backed launches can both require fresh inner results and store
 /// a pass. Include each command's effective flags in that pass. The target's own
 /// flags are asked in `asked`, the folder its look chose; each step's at the root.
-pub(crate) fn image_inputs(
+pub(crate) fn image_inputs<'a>(
     languages: &Languages<'_>,
     (root, asked): (&Path, &Path),
     config: &Config,
     target: &str,
     launched: &Env,
     steps: &[(&str, &Step)],
+    elsewhere: &dyn Fn(&str) -> Option<&'a Env>,
 ) -> Result<Vec<(String, String)>, String> {
     let mut facts = Vec::new();
     let mut count = |name, command: Command<'_>, env: &Env| -> Result<(), String> {
@@ -294,7 +296,10 @@ pub(crate) fn image_inputs(
         count("command GOFLAGS".into(), command, launched)?;
     }
     for (name, step) in steps {
-        let env = original(languages, root, config, &step.env)?;
+        let env = match elsewhere(name) {
+            Some(env) => Cow::Borrowed(env),
+            None => Cow::Owned(original(languages, root, config, &step.env)?),
+        };
         count(
             format!("step {name} GOFLAGS"),
             Command::step(root, step),

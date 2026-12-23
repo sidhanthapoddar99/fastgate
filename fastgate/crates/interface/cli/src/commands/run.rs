@@ -690,6 +690,9 @@ fn run_targets(
         ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());
+    if let Some(verdicts) = &mut verdicts {
+        verdicts.tells_tools(progress.borrow().tools());
+    }
     let audit = reuse::audit(run.args);
     if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
         verdicts.audit_reads();

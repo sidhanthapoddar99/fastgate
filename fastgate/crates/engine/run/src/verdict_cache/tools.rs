@@ -11,7 +11,9 @@ mod kept;
 mod missing;
 mod shared;
 pub mod toolset;
+mod under;
 
+pub(super) use missing::Told;
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
 pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
@@ -110,6 +112,8 @@ pub(super) struct Answers {
     manager_checks: Mutex<Vec<ManagerCheck>>,
     /// The questions of a language that a tool did not answer.
     unanswered: missing::Unanswered,
+    /// What each `wrap` changes for the programs under it.
+    wraps: under::Wraps,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -179,6 +183,7 @@ impl Answers {
             unshareable_probe: AtomicBool::new(false),
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
+            wraps: under::Wraps::default(),
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -213,6 +218,7 @@ impl Answers {
 
     pub(super) fn install_shared(&mut self, mut metadata: SharedMetadata) {
         self.unanswered.started_before(&mut metadata.started);
+        self.wraps.moved_before(std::mem::take(&mut metadata.moved));
         if !metadata.is_empty() {
             self.shared = Some(metadata);
         }
@@ -242,6 +248,7 @@ impl Answers {
     /// folders that settle its answers, while sound stamps and settled questions can verify cleanly.
     pub(super) fn begin_confirmation(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         if self.has_shared() {
             self.reset();
             return;
@@ -266,6 +273,7 @@ impl Answers {
     /// captured for unrelated missed siblings intact.
     pub(super) fn discard_confirmation(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         self.earlier = None;
         self.local
             .get_mut()
@@ -279,6 +287,7 @@ impl Answers {
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
         self.databases.forget();
+        self.wraps.forget();
         let moment = self
             .moment
             .get_mut()
@@ -334,6 +343,7 @@ impl Answers {
         };
         let mut shared = (recorded.lock().unwrap_or_else(PoisonError::into_inner)).clone();
         shared.started = self.unanswered.started();
+        shared.moved = self.wraps.moved();
         shared
     }
 
@@ -588,7 +598,7 @@ impl Answers {
             }
         }
         let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
-            .map_err(|failed| self.unanswered.told(failed));
+            .map_err(|failed| self.unanswered.told(failed, env));
         if let Some(question) = question {
             question.keep(&answer);
         }
@@ -610,8 +620,25 @@ pub fn run(
 /// A question without an answer.
 struct Failed {
     why: String,
-    /// The first words that the tool wrote to stderr.
-    said: String,
+    said: missing::Said,
+}
+
+/// The start of `query` in the environment `env` alone, with its stderr in `stderr`.
+fn command(
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    stderr: Option<&std::fs::File>,
+) -> Command {
+    let stderr = stderr.and_then(|file| file.try_clone().ok());
+    let mut command = Command::new(&query.program);
+    command
+        .args(&query.args)
+        .current_dir(&query.cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
+    command
 }
 
 /// As [`run`], with the variables `over` in place of those that keep a tool from installing itself.
@@ -625,26 +652,10 @@ fn run_with(
     let stderr = tempfile::tempfile().ok();
     let failed = |why: &str| Failed {
         why: format!("`{} {}` {why}", query.program, query.args.join(" ")),
-        said: stderr
-            .as_ref()
-            .map(missing::first_words)
-            .unwrap_or_default(),
+        said: stderr.as_ref().map(missing::Said::read).unwrap_or_default(),
     };
-    let words = query.words();
-    let mut command = Command::new(&words[0]);
-    command
-        .args(&words[1..])
-        .current_dir(&query.cwd)
-        .env_clear()
-        .envs(env)
-        .envs(over.iter().copied())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(
-            (stderr.as_ref())
-                .and_then(|file| file.try_clone().ok())
-                .map_or_else(Stdio::null, Stdio::from),
-        );
+    let mut command = command(query, env, stderr.as_ref());
+    command.envs(over.iter().copied());
     use fastgate_base::launch::Unanswered;
     let (status, bytes) =
         fastgate_base::launch::bounded(&mut command, MAX_BYTES, limit).map_err(|why| {

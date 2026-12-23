@@ -4,6 +4,7 @@
 
 use super::cold_build::{assert_first_run_counts, stored};
 use super::{Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, targets};
+use crate::common::manager::Manager;
 use crate::common::{target, write_script};
 use std::path::Path;
 
@@ -73,4 +74,52 @@ fn another_compiler_under_the_wrap_runs_the_targets_again() {
         assert_eq!(target(&doc, name)["cache"]["state"], "fresh", "{doc}");
         assert!(stored(&doc, name), "{doc}");
     }
+}
+
+/// Two targets that start everything under `manager`.
+fn managed(manager: &Manager) -> Checkout {
+    let config = targets(&LEAVES, &format!("{DECLARED}{}\n", manager.wrap()));
+    let config = format!("{ONE_THREAD}{config}");
+    Checkout::two_leaves(&config, LEAF2_ASSERT_3, LEAF2_ASSERT_3)
+}
+
+#[track_caller]
+fn assert_all_run_again(checkout: &Checkout) {
+    let (doc, exit) = checkout.run(&LEAVES);
+    assert_eq!(exit, 0, "{doc}");
+    for name in LEAVES {
+        assert_eq!(target(&doc, name)["cache"]["state"], "fresh", "{doc}");
+    }
+}
+
+/// The `wrap` leads Cargo to another compiler with `RUSTC`, while the `rustc` on `PATH` stays.
+#[test]
+fn another_compiler_that_the_wrap_names_runs_the_targets_again() {
+    let manager = Manager::new("");
+    let patched = manager.dir().join("rustc-of-the-wrap");
+    let script = |said: &str| {
+        let real = real("rustc");
+        let real = real.display();
+        let own = format!("case \"$*\" in -vV) echo 'patched: {said}';; esac");
+        write_script(
+            &patched,
+            &format!("#!/bin/sh\n'{real}' \"$@\" || exit\n{own}\n"),
+        );
+    };
+    script("one");
+    manager.sets(&format!("RUSTC='{}'", patched.display()));
+    let checkout = managed(&manager);
+    assert_first_run_counts(&checkout, &LEAVES);
+    script("two");
+    assert_all_run_again(&checkout);
+}
+
+/// The compiler stays the same, and only the settings of the `wrap` say another value.
+#[test]
+fn another_value_that_the_wrap_sets_runs_the_targets_again() {
+    let manager = Manager::new("FLAVOUR=one");
+    let checkout = managed(&manager);
+    assert_first_run_counts(&checkout, &LEAVES);
+    manager.sets("FLAVOUR=two");
+    assert_all_run_again(&checkout);
 }

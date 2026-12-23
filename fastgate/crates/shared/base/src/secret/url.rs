@@ -1,5 +1,6 @@
 //! The password in a URL's userinfo, wherever a value, an argument or a line of output holds one.
 
+use super::MASK;
 use std::ops::Range;
 
 /// The userinfo password in every URL within an environment value, filter or argument.
@@ -45,9 +46,36 @@ fn url_userinfo(authority: &str) -> Option<&str> {
     }
 }
 
+/// `text` with [`MASK`] in place of all that stands before the host of each URL. A token often stands
+/// there with no password beside it. A character that a URL may not hold there hides nothing.
+pub fn without_userinfo(text: &str) -> String {
+    let mut parts = text.split("://");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("://");
+        let ends = |c: char| c.is_whitespace() || "/?#'\"`<>".contains(c);
+        let authority = &part[..part.find(ends).unwrap_or(part.len())];
+        match authority.rfind('@') {
+            Some(at) => out.extend([MASK, &part[at..]]),
+            None => out.push_str(part),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everything_before_the_host_of_each_url_is_hidden() {
+        let text = "get https://ghp_1@github.com/a, 'ftp://u:p\u{e4}ss@h/x' and http://h/@scope/p";
+        assert_eq!(
+            without_userinfo(text),
+            format!("get https://{MASK}@github.com/a, 'ftp://{MASK}@h/x' and http://h/@scope/p")
+        );
+        assert_eq!(without_userinfo("no url: a@b"), "no url: a@b");
+    }
 
     #[test]
     fn url_passwords_mark_secrets() {

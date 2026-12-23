@@ -254,7 +254,12 @@ impl<'a> Run<'a> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, &listing, with_steps);
         let starts = !self.selecting && taken.iter().any(Result::is_err);
-        if !starts || !self.answers.install_missing() {
+        let tell = |why| {
+            self.tells_tools
+                .iter()
+                .for_each(|tell| tell(String::clone(&why)))
+        };
+        if !starts || !self.answers.install_missing(&tell) {
             return Ok((listing, jobs, taken));
         }
         self.take_preparation();
@@ -752,11 +757,7 @@ impl<'a> Run<'a> {
         let Some(said) = self.answers.said_instead(why) else {
             return;
         };
-        let said = match said.is_empty() {
-            true => String::new(),
-            false => format!(" It said: {said}"),
-        };
-        let cause = format!("{why}, so no pass that depends on this tool is stored.{said}");
+        let cause = format!("{why}{said}");
         let cause = super::run_redactor(&self.loaded.config, None).apply(&cause);
         if !self.wrong.iter().any(|d| d.cause == cause) {
             self.wrong.push(fastgate_diag::Diagnostic::warning(

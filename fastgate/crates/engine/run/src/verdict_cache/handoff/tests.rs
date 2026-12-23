@@ -818,9 +818,10 @@ mod manager_handoff {
         }
     }
 
-    /// A worker takes the coordinator's answer of the tool under its target's `wrap` and does not
-    /// start the `wrap` for its key before its commands. It asks once after them, and stores no pass
-    /// when the tool is another one then.
+    /// A worker takes the coordinator's answer of what its target's `wrap` sets and does not start the
+    /// `wrap` for its key before its commands. It asks once after them, and stores no pass when the
+    /// tool is another one then. The coordinator asks twice, because nobody knows whether the value
+    /// of `INSIDE` stays.
     #[test]
     fn a_worker_asks_the_tool_under_the_wrap_only_after_its_commands() {
         let mut fixture = Fixture::new(
@@ -851,12 +852,13 @@ mod manager_handoff {
         let handoff = coord.before_handoff().expect("the look");
         let bytes = handoff.to_bytes().expect("encode");
         let starts = || fs::read_to_string(&log).unwrap_or_default();
-        assert_eq!(starts(), "1true\n");
+        assert_eq!(starts(), "1true\n1true\n");
 
         for (name, release, stored) in [("another", "2", false), ("same", "1", true)] {
             fs::remove_file(&log).unwrap();
             let folder = fixture.claim(name);
             let mut worker = fixture.run(&folder, &langs);
+            worker.with_shared_metadata(coord.shared_metadata());
             worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
             assert!(worker.try_apply_handoff(&asked, &mut Decided::default()));
             assert!(!log.exists(), "{name}: {}", starts());

@@ -53,8 +53,6 @@ pub struct ToolQuery {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: PathBuf,
-    /// The words before `program`: the `wrap` of the target that the question is about.
-    pub wrap: Vec<String>,
 }
 
 impl ToolQuery {
@@ -68,25 +66,11 @@ impl ToolQuery {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
             cwd: cwd.into(),
-            wrap: Vec::new(),
         }
-    }
-
-    /// This question under the `wrap` of a target.
-    pub(crate) fn under(mut self, wrap: &[String]) -> Self {
-        self.wrap = wrap.to_vec();
-        self
-    }
-
-    /// The whole command.
-    pub(crate) fn words(&self) -> Vec<String> {
-        wrapped(&self.wrap, std::iter::once(&self.program).chain(&self.args))
     }
 }
 
-/// The words of a target's process: its `wrap`, then `argv`. Every start of a target and every
-/// question about its tools is made of these, because a `wrap` such as `mise exec --` decides which
-/// program runs.
+/// The words of a target's process: its `wrap`, then `argv`.
 pub(crate) fn wrapped<'w>(
     wrap: &'w [String],
     argv: impl IntoIterator<Item = &'w String>,
@@ -94,8 +78,8 @@ pub(crate) fn wrapped<'w>(
     wrap.iter().chain(argv).cloned().collect()
 }
 
-/// How a runner starts its language's tool, beside the target's own `wrap` and environment. A
-/// question about the tool is asked the same way.
+/// How a runner starts its language's tool, beside the target's own environment. A question about
+/// the tool is asked the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolStart {
     /// The variables it sets that can decide what starts, such as `CI`, with which mise takes a
@@ -318,10 +302,17 @@ pub trait Language: Sync {
         ToolStart::default()
     }
 
+    /// Whether the runner looks its program up itself, before the target's `wrap` starts it by its
+    /// path, so what the `wrap` sets leads it nowhere else.
+    fn finds_outside_wrap(&self) -> bool {
+        false
+    }
+
     /// What a pass of the target depends on beyond its declared inputs, so the pass is reused
     /// only while all of it holds: `None` when the language offers no such proof, an error when
-    /// it cannot be sure. `env` is the environment the target runs with, and `ask` runs one of
-    /// the language's own tools in it and gives what it printed.
+    /// it cannot be sure. `env` is the environment the target's programs get, as its `wrap` leaves
+    /// it, or the one that the `wrap` gets for a language that [`Self::finds_outside_wrap`]. `ask`
+    /// runs one of the language's own tools as its programs run and gives what it printed.
     fn pass_inputs(
         &self,
         _root: &Path,
@@ -472,6 +463,12 @@ impl<'a> Languages<'a> {
             .map_or_else(ToolStart::default, |language| language.tool_start(run))
     }
 
+    /// Whether the target's runner looks its program up before the target's `wrap`.
+    pub(crate) fn finds_outside_wrap(&self, run: &Run) -> bool {
+        self.of(run)
+            .is_some_and(|language| language.finds_outside_wrap())
+    }
+
     /// What the target's language adds to its declared inputs for this snapshot.
     pub(crate) fn snapshot_inputs(
         &self,
@@ -491,13 +488,8 @@ impl<'a> Languages<'a> {
 
     /// The questions that settle the answer to `query` for the target, from its own language.
     pub fn settled_by(&self, run: &Run, query: &ToolQuery) -> Vec<Settles> {
-        let mut all = self
-            .of(run)
-            .map_or_else(Vec::new, |language| language.settled_by(query));
-        for by in &mut all {
-            by.query.wrap.clone_from(&query.wrap);
-        }
-        all
+        self.of(run)
+            .map_or_else(Vec::new, |language| language.settled_by(query))
     }
 
     /// Checkout paths that an earlier `answer` to `query` rests on, from its own language.

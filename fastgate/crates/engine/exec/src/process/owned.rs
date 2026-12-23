@@ -7,6 +7,7 @@
 //! run's slice where it has one, and exits 130, the shell's code for a run stopped by a signal.
 //! When it cannot see that every process ended, it says so.
 
+mod aside;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -15,6 +16,7 @@ mod report;
 #[cfg(not(target_os = "linux"))]
 mod unsliced;
 
+pub use aside::aside;
 use fastgate_base::sync::lock;
 #[cfg(target_os = "linux")]
 use linux as os;
@@ -156,6 +158,7 @@ fn stop_run() {
     }
     // A start under way ends before anything is killed, so its child is seen.
     drop(LAUNCH.lock());
+    aside::wait_for_end();
     let mut retirement = os::stop_everything();
     let captured = super::capture::stop_scopes();
     if retirement.is_ok() && (!captured || launches_blocked()) {

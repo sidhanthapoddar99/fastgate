@@ -72,7 +72,6 @@ fn script_version_probes_are_never_recorded_or_shared() {
             program: program.into(),
             args,
             cwd: dir.path().to_owned(),
-            wrap: Vec::new(),
         };
         shared.record(
             &keys,
@@ -235,7 +234,6 @@ fn shared_metadata_uses_keyed_digest_omits_secrets_and_misses_on_changes() {
             root_manifest.to_string_lossy().into_owned(),
         ],
         cwd: dir.path().to_owned(),
-        wrap: Vec::new(),
     };
 
     let mut shared = SharedMetadata::default();
@@ -301,7 +299,6 @@ fn shared_metadata_misses_when_cargo_symlink_or_path_order_changes() {
             root_manifest.to_string_lossy().into_owned(),
         ],
         cwd: dir.path().to_owned(),
-        wrap: Vec::new(),
     };
     let mut shared = SharedMetadata::default();
     shared.record(&keys, &query, &effective(&env), &env, &ok(&answer));
@@ -362,7 +359,6 @@ mod recording {
                 program: "cargo".into(),
                 args: vec!["metadata".into()],
                 cwd: dir.to_owned(),
-                wrap: Vec::new(),
             };
             let path = bin.to_string_lossy().into_owned();
             Self {

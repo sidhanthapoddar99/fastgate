@@ -217,18 +217,21 @@ impl Live {
 
     /// The run waits for a build lane, as `why` says, before it joins the queue.
     pub(crate) fn lane(&self, why: &str) {
-        let now = Instant::now();
-        let mut state = self.lock();
-        self.announce(&mut state, now);
+        self.waiting(&mut self.lock(), Instant::now(), ("a build lane", why));
+    }
+
+    /// The run as a whole waits for `what`, as `why` says.
+    fn waiting(&self, state: &mut State, now: Instant, (what, why): (&str, &str)) {
+        self.announce(state, now);
         match self.mode {
             Mode::Agent => {
-                let line = format!("fastgate run: waiting for a build lane: {why}");
+                let line = format!("fastgate run: waiting for {what}: {why}");
                 self.enqueue(Line::Out(line));
             }
-            Mode::Live => state.progress.phases.push(super::live::lane(why)),
+            Mode::Live => state.progress.phases.push(super::live::waiting(what, why)),
             _ => {}
         }
-        self.log(now, format!("waiting for a build lane: {why}"));
+        self.log(now, format!("waiting for {what}: {why}"));
     }
 
     /// One observation from the runner, here or in a queue worker.
@@ -251,6 +254,7 @@ impl Live {
                 self.announce(&mut state, now);
                 self.log(now, format!("start {}", named(&target, part.as_deref())));
             }
+            Seen::Tool { why } => self.waiting(&mut state, now, ("a tool", &why)),
             Seen::Around { target, part } => {
                 let text = format!(
                     "around the first failure in {}",

@@ -2,23 +2,52 @@
 //! tool when somebody starts it, and a question that only asks must not make it do so. Then no key
 //! names the tool, no pass is stored, and the next run runs everything again. So before its first
 //! command, a run starts such a tool once, as its targets would a moment later, and looks at
-//! everything anew. Whatever it tests, it tests with the tool that the key names. A question that
-//! still has no answer is told with what its tool said.
+//! everything anew. Whatever it tests, it tests with the tool that the key names. Only the question
+//! for a version is asked that way, because its start does nothing else, or fastgate's own question
+//! under the target's `wrap`. A question that still has no answer is told with what its tool said.
 
-use super::{Answers, Failed, NO_ANSWER, run_with, shared, toolset};
+use super::super::inside::Under;
+use super::{Answers, Failed, NO_ANSWER, command, shared, toolset};
 use crate::language::{ToolQuery, ToolStart};
+use crate::process::redact::Redactor;
+use fastgate_base::fs::flock::{FileLock, open_private_lock};
+use fastgate_base::secret::without_userinfo;
+use fastgate_exec::process::owned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a tool may take to install itself. A toolchain is a few hundred megabytes.
 const LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The file beside the tools of fastgate's home whose lock is the turn of the one run that starts
+/// such a tool.
+const TURN: &str = "installs.lock";
+/// A wait for such a start that is shorter is not told.
+const UNTOLD: Duration = Duration::from_secs(1);
 
-type Question = (ToolQuery, BTreeMap<String, String>);
+/// The words of a question that does nothing but print a version.
+const VERSIONS: [&str; 5] = ["--version", "-V", "-v", "-vV", "version"];
+
+/// A question to ask once more.
+struct Question {
+    query: ToolQuery,
+    env: BTreeMap<String, String>,
+    /// What a message calls the start.
+    named: String,
+    /// Whether a message may hold what it says. A `wrap` may say a value that it sets, which nobody
+    /// knows as one.
+    quoted: bool,
+    /// The reason that stands for the answer now.
+    why: String,
+    /// How long it may take: the outer limit of each process that its target starts.
+    limit: Duration,
+}
 
 #[derive(Default)]
 pub(super) struct Unanswered {
@@ -26,8 +55,31 @@ pub(super) struct Unanswered {
     open: Mutex<BTreeMap<String, Question>>,
     /// The digests of those that were asked once more, here or in the coordinator of this run.
     started: BTreeSet<String>,
-    /// What each tool said instead of an answer, by the reason that names the question.
-    said: Mutex<BTreeMap<String, String>>,
+    /// What to tell of each reason that stands for an answer.
+    told: Mutex<BTreeMap<String, Told>>,
+    /// The file whose lock lets one process at a time start such a tool on this machine.
+    turn: Option<PathBuf>,
+}
+
+/// What a message adds to the reason that a question has no answer.
+pub(in crate::verdict_cache) struct Told {
+    /// What follows from it, and what to do.
+    then: String,
+    /// The first words of what the tool said instead.
+    said: String,
+}
+
+impl Told {
+    fn by_a_tool(said: String) -> Self {
+        let then = ", so no pass that depends on this tool is stored.".to_owned();
+        Self { then, said }
+    }
+
+    /// A message that says only what to do.
+    pub(in crate::verdict_cache) fn to_do(then: String) -> Self {
+        let said = String::new();
+        Self { then, said }
+    }
 }
 
 impl Unanswered {
@@ -41,74 +93,179 @@ impl Unanswered {
         self.started.iter().cloned().collect()
     }
 
-    /// Keeps what the tool of `query` said, and gives the reason that stands for its answer.
-    pub(super) fn told(&self, failed: Failed) -> String {
-        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
-        said.insert(failed.why.clone(), failed.said);
+    /// Keeps what the tool of a question in the environment `env` said, and gives the reason that
+    /// stands for its answer.
+    pub(super) fn told(&self, failed: Failed, env: &BTreeMap<String, String>) -> String {
+        let told = Told::by_a_tool(failed.said.words(env));
+        self.tell(&failed.why, told);
         failed.why
+    }
+
+    fn tell(&self, why: &str, told: Told) {
+        let mut all = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(why.to_owned(), told);
     }
 }
 
-/// The first words in a tool's stderr: a version manager names the fault there, and how to repair it.
-pub(super) fn first_words(mut stderr: &File) -> String {
-    const LINES: usize = 3;
-    const MOST: usize = 300;
-    let mut bytes = Vec::new();
-    let read = stderr.seek(SeekFrom::Start(0));
-    if read
-        .and_then(|_| stderr.take(4096).read_to_end(&mut bytes))
-        .is_err()
-    {
-        return String::new();
+/// What a tool wrote to stderr: a version manager names the fault there, and how to repair it. It
+/// can hold a credential, so nothing but [`Self::words`] shows any of it.
+#[derive(Default)]
+pub(super) struct Said(Vec<u8>);
+
+impl Said {
+    const MOST: u64 = 64 << 10;
+
+    pub(super) fn read(mut stderr: &File) -> Self {
+        let mut bytes = Vec::new();
+        let read = stderr
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| stderr.take(Self::MOST).read_to_end(&mut bytes));
+        if read.is_err() {
+            return Self::default();
+        }
+        // Half a credential at the end would not be known as one.
+        if bytes.len() as u64 == Self::MOST {
+            let whole = bytes.iter().rposition(|&byte| byte == b'\n');
+            bytes.truncate(whole.unwrap_or_default());
+        }
+        Self(bytes)
     }
-    let text = String::from_utf8_lossy(&bytes);
-    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let words = lines.take(LINES).collect::<Vec<_>>().join(" ");
-    words
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(MOST)
-        .collect()
+
+    /// The first words, with every credential masked before anything is cut: each secret of `env` and
+    /// of this process, and what stands before the host of a URL.
+    pub(super) fn words(&self, env: &BTreeMap<String, String>) -> String {
+        const LINES: usize = 3;
+        const MOST: usize = 300;
+        let known = env.iter().map(|(name, value)| (name.as_str(), &value[..]));
+        let known = Redactor::from_process_and(known);
+        let masked = |text: &str| known.apply(&without_userinfo(&known.apply(text)));
+        // A colour in the middle of a credential hides it, so the text is masked with and without.
+        let text = masked(&String::from_utf8_lossy(&self.0));
+        let mut plain = String::with_capacity(text.len());
+        for line in text.lines() {
+            fastgate_base::plain::line(line, &mut plain);
+            plain.push('\n');
+        }
+        let text = masked(&plain);
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let words = lines.take(LINES).collect::<Vec<_>>().join(" ");
+        words.chars().take(MOST).collect()
+    }
+}
+
+/// Tells once what a run waits for, when it waits for longer than a moment.
+struct Wait<'a> {
+    since: Instant,
+    told: bool,
+    tell: &'a dyn Fn(String),
+}
+
+impl<'a> Wait<'a> {
+    fn new(tell: &'a dyn Fn(String)) -> Self {
+        Self {
+            since: Instant::now(),
+            told: false,
+            tell,
+        }
+    }
+
+    fn turn(&mut self, why: impl FnOnce() -> String) {
+        if !self.told && self.since.elapsed() >= UNTOLD {
+            self.told = true;
+            (self.tell)(why());
+        }
+    }
 }
 
 impl Answers {
+    /// Lets one process at a time start a missing tool among all that use the same `folder` for it.
+    pub(in crate::verdict_cache) fn take_turns_in(&mut self, folder: &Path) {
+        self.unanswered.turn = Some(folder.join(TURN));
+    }
+
     /// Notes a question in the environment `env`, named by its part `effective`, that its tool did
-    /// not answer, when the target's own start of the tool, `start`, can install it.
+    /// not answer, when the target's own start of the tool, `start`, can install it. Each process of
+    /// the target may take `limit`.
     pub(in crate::verdict_cache) fn note_unanswered(
         &self,
         query: &ToolQuery,
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
-        start: &ToolStart,
+        (start, limit): (&ToolStart, Duration),
         answer: &Result<String, String>,
     ) {
-        if start.installs && answer.as_ref().is_err_and(|why| why.ends_with(NO_ANSWER)) {
-            let mut open = (self.unanswered.open.lock()).unwrap_or_else(PoisonError::into_inner);
-            let digest = shared::key_digest(&self.keys, query, effective);
-            open.insert(digest, (query.clone(), env.clone()));
+        let Err(why) = answer else { return };
+        if start.installs && asks_a_version(query) && why.ends_with(NO_ANSWER) {
+            let question = Question {
+                query: query.clone(),
+                env: env.clone(),
+                named: format!("`{} {}`", query.program, query.args[0]),
+                quoted: true,
+                why: why.clone(),
+                limit,
+            };
+            self.note(shared::key_digest(&self.keys, query, effective), question);
         }
     }
 
-    /// What the tool said whose question has no answer for the reason `why`.
+    /// As [`Self::note_unanswered`], for a tool that starts under the `wrap` of `under`. The `wrap`
+    /// installs it, and the variables it sets may not lead to the tool before.
+    pub(in crate::verdict_cache) fn note_unanswered_under(
+        &self,
+        query: &ToolQuery,
+        under: &Under<'_>,
+        (start, limit): (&ToolStart, Duration),
+        answer: &Result<String, String>,
+    ) {
+        if let Err(why) = answer
+            && start.installs
+            && asks_a_version(query)
+            && let Some((query, named)) = under.plain_start()
+        {
+            let question = Question {
+                query,
+                env: under.launch.env.clone(),
+                named,
+                quoted: false,
+                why: why.clone(),
+                limit,
+            };
+            self.note(self.digest_under(under), question);
+        }
+    }
+
+    fn note(&self, digest: String, question: Question) {
+        let mut open = (self.unanswered.open.lock()).unwrap_or_else(PoisonError::into_inner);
+        open.insert(digest, question);
+    }
+
+    /// Keeps what a message adds to the reason `why`.
+    pub(in crate::verdict_cache) fn tell(&self, why: &str, told: Told) {
+        self.unanswered.tell(why, told);
+    }
+
+    /// The rest of the message on a question that has no answer for the reason `why`.
     pub(in crate::verdict_cache) fn said_instead(&self, why: &str) -> Option<String> {
-        let said = self.unanswered.said.lock();
-        let said = said.unwrap_or_else(PoisonError::into_inner);
-        said.get(why).cloned()
+        let told = self.unanswered.told.lock();
+        let told = told.unwrap_or_else(PoisonError::into_inner);
+        let Told { then, said } = told.get(why)?;
+        Some(match said.is_empty() {
+            true => then.clone(),
+            false => format!("{then} It said: {said}"),
+        })
     }
 
     /// Asks what no tool answered once more, as the targets of a run start their tools, so a version
     /// manager installs what is missing. Says whether a tool answered now. Then every question is
-    /// open again.
-    pub(in crate::verdict_cache) fn install_missing(&mut self) -> bool {
+    /// open again. `tell` gets what a long wait is for.
+    pub(in crate::verdict_cache) fn install_missing(&mut self, tell: &dyn Fn(String)) -> bool {
         let open = self.unanswered.open.get_mut();
         let open = std::mem::take(open.unwrap_or_else(PoisonError::into_inner));
         let mut answered = false;
         // One after the other, because two would install the same tool.
-        for (digest, (query, env)) in open {
-            if !self.unanswered.started.insert(digest) {
-                continue;
+        for (digest, question) in open {
+            if self.unanswered.started.insert(digest) {
+                answered |= self.starts(question, tell);
             }
-            let _timer = fastgate_base::trace::span("cache_install_tool");
-            answered |= run_with(&query, &env, &[], LIMIT).is_ok();
         }
         if answered {
             let records = self.recorded.is_some();
@@ -123,6 +280,61 @@ impl Answers {
         }
         answered
     }
+
+    /// Whether the tool of `question` started now and ended well, within the time of its target and
+    /// in this process's turn. A stop of the run ends the tool too.
+    fn starts(&self, question: Question, tell: &dyn Fn(String)) -> bool {
+        let _timer = fastgate_base::trace::span("cache_install_tool");
+        let end = Instant::now() + LIMIT.min(question.limit);
+        let turn = match &self.unanswered.turn {
+            None => None,
+            Some(path) => match turn(path, end, &mut Wait::new(tell)) {
+                Some(turn) => Some(turn),
+                None => return false,
+            },
+        };
+        let stderr = tempfile::tempfile().ok();
+        let mut command = command(&question.query, &question.env, stderr.as_ref());
+        command.stdout(Stdio::null());
+        let mut wait = Wait::new(tell);
+        let why = || {
+            format!(
+                "{} is started once, because that may install a tool",
+                question.named
+            )
+        };
+        let ended = owned::aside(&mut command, end, || wait.turn(why));
+        drop(turn);
+        if matches!(ended, Ok(Some(status)) if status.success()) {
+            return true;
+        }
+        let said = stderr.as_ref().map(Said::read).unwrap_or_default();
+        let said = said.words(&question.env);
+        if question.quoted && !said.is_empty() {
+            self.tell(&question.why, Told::by_a_tool(said));
+        }
+        false
+    }
+}
+
+fn asks_a_version(query: &ToolQuery) -> bool {
+    matches!(&query.args[..], [only] if VERSIONS.contains(&only.as_str()))
+}
+
+/// The turn of this process among all that start a missing tool, or `None` when it did not come
+/// before `end` or cannot be told.
+fn turn(path: &Path, end: Instant, wait: &mut Wait<'_>) -> Option<FileLock> {
+    let file = open_private_lock(path, "the lock of tool installs is not a plain file").ok()?;
+    let wait = std::cell::RefCell::new(wait);
+    let check = || {
+        if owned::stopping() {
+            owned::hold_if_stopping();
+        }
+        let other = || "another run starts one, which may install it".to_owned();
+        wait.borrow_mut().turn(other);
+        Ok(())
+    };
+    FileLock::exclusive_until(file, end, check, drop).ok()
 }
 
 #[cfg(all(test, unix))]
