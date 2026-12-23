@@ -17,12 +17,12 @@ Find your task in the table. Open its file before your first command or edit for
 |---|---|
 | Set fastgate up in a project, or extend what `fastgate init` wrote | `references/05_setup.md`, then the nearest template below |
 | Configure a complex project: several languages, steps that build what tests read, database suites, Docker services, or the project's own linters in the gate | `references/12_worked-examples.md`, then the key detail in `references/02_config.md` |
-| Give tests a PostgreSQL database: a fresh copy for each Rust case or each run of a command target, whole Rust modules, or a server for each pytest-xdist worker | `references/02_config.md` § A fresh database for each case, then `fastgate config schema --boundary` for `case-prefixes` and `worker-urls-env`, and `fastgate config schema` for the hooks `before-rename` and `expand` |
-| Give a command, Rust case or unsplit pytest suite what it needs outside the checkout, such as a container, a Compose stack, a local server, a prepared file, or a database as plain commands. Write or fix a file in `.fastgate/resources/` | `references/18_resources.md`, then the nearest file in `recipes/` |
+| Give a test what it needs outside the checkout: a PostgreSQL database, a container, a Compose stack, a local server or a prepared file. Write or fix a file in `.fastgate/resources/` | `references/18_resources.md`, then the nearest file in `recipes/` |
+| Change a database that a `[database.<name>]` table already describes | `references/02_config.md` § A fresh database for each case |
 | Install fastgate or pin its version | `references/01_install.md` |
-| Move a project set up under 0.2 to 0.3, or a run stops with FG2047 | `references/01_install.md` § After an update from 0.2 to 0.3 |
 | Add or change a target, a rule, a boundary, a step, a database, a lint or typecheck unit, or a command the gate runs on its lint, typecheck or check rung | `references/02_config.md` |
-| Migrate old ignore settings, change a `.fastignore` file or resolve FG2059 | `references/02_config.md` § A project with the older layout and § Paths every boundary leaves out |
+| Move an older config to today's keys, or a run stops with FG2057 or FG2060 | `references/01_install.md` § Upgrade an older project |
+| Change a `.fastignore` file, or resolve FG2059 | `references/02_config.md` § Paths every boundary leaves out |
 | Choose a command, and which changes it checks: `run`, `gate`, `lint`, `typecheck`, `plan` | `references/03_commands.md` |
 | Land a branch once its merged tree passes the gate: `fastgate merge` and `[merge]` | `references/03_commands.md` § `fastgate merge` |
 | A target runs every time, or a pass looks wrong | `references/04_reuse.md` § A target runs every time? |
@@ -43,12 +43,15 @@ The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` 
 | Template | Fits |
 |---|---|
 | `starter` | a repository with no app yet: its own check script, `scripts/check.sh` or the command it names, as the one test target, so the gate can pass, and the lint and typecheck rungs left out until the first app |
-| `python`, `bun-web`, `go`, `cmake`, `dotnet` | one project of that language: pytest, a Bun web app, Go modules, CMake with CTest, a .NET solution |
+| `python`, `bun-web`, `go`, `cmake`, `dotnet` | one project of that language: pytest, a Bun web app, a Go workspace, CMake with CTest, a .NET solution |
+| `uv-workspace` | a Python workspace: a library and a service that imports it, in one environment |
 | `rust-workspace` | a Cargo workspace of many crates |
 | `js-workspaces` | a TypeScript monorepo with a different test tool per package |
 | `monorepo` | a TypeScript app and a Python service that share data files |
-| `fullstack` | a Rust backend with PostgreSQL and Redis in Docker, a frontend, an API schema both read, and a browser suite |
-| `apps-stack` | apps under `apps/`: a Python API on pytest-xdist workers, SQLx migrations, a Rust engine, a Vite app and a shared package, with dead-code, security, secret, copy-paste, property-test and benchmark checks as opt-in units |
+| `fullstack` | a Rust backend with PostgreSQL and Redis from resource files, a frontend, an API schema both read, and a browser suite |
+| `apps-stack` | apps under `apps/`: a Python API on pytest-xdist workers with a PostgreSQL server each, SQLx migrations, a Rust engine, a Vite app and a shared package, with dead-code, security, secret, copy-paste, property-test and benchmark checks as opt-in units |
+
+A single Rust crate, Go module or TypeScript app has no template, because `fastgate init` writes its config.
 
 When this skill and the installed program disagree, follow the program, because it describes its own version:
 
@@ -59,22 +62,12 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
-Upgrading to 0.5.0? Nothing has to move: `[database.<name>]` still works. fastgate now reads `.fastgate/resources/`, so a file there that is no resource file stops the config load. Describe a new service, stack or database as a resource file (`references/01_install.md` § After an update to 0.5.0).
-
-Upgrading to 0.4.5? Nothing stops, but batch the texts you check with a repeated `--filter`, the live view hides narrowed runs until `n`, and `fastgate improve` follows each suggestion's status (`references/01_install.md` § After an update to 0.4.5).
-
-Upgrading to 0.4.4? No migration is needed, but a target whose only Podman use is in a step needs Docker to answer for its `container-images`, a `**` read no longer counts `__pycache__`, a reserved database schema stops the load with FG2013, and a shared database server stops itself when idle (`references/01_install.md` § After an update to 0.4.4).
-
-Upgrading to 0.4.3? A project whose `min-version` is below 0.4.2 stops with FG2060 until `fastgate config migrate` runs, and each database case holds 16 connections on every machine unless `connections-per-case` raises it. Two known limits can stop consumers of shared steps with FG6025 (`references/01_install.md` § After an update to 0.4.3).
-
-Upgrading to 0.4.2? Projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must run `fastgate config migrate`. Review the preview first (`references/01_install.md` § After an update to 0.4.2). For TypeScript, 0.4.2 can choose `bun check` for an existing `tsc` unit. Check the choice with `fastgate why <unit>`.
-
 Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is reused while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
 ```sh
-fastgate run TARGET --filter CASE --agent  # one case, while you edit; repeat --filter for several (0.4.5)
+fastgate run TARGET --filter CASE --agent  # one case, while you edit; repeat --filter for several
 fastgate run --changed main --agent        # the tests the branch reaches, while you work
 fastgate gate --delta main                 # before you hand over: lint, type checks, tests and the project's checks
 fastgate drift --base main                 # did the branch weaken a test? (exit 1 if so)

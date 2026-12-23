@@ -11,16 +11,19 @@
 # `-S` out of `configure`. To start from a configure preset, name it with `preset`.
 # The slow tests are the opt-in target `cpp-slow`, so a plain run leaves them out.
 
+[general]
+min-version = "0.4.2"        # raise it with the first key that needs a newer release
+
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
 
 [gate]                       # No unit lints C++ here, so the gate checks nothing on these rungs.
 without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). The test build still compiles.
 
-# To lint C++ in the gate, add a command unit (fastgate 0.4.1 or newer) and take "lint" out of
-# `without`. Put it in a boundary file of its own, because the top-level `runner`, `configure` and
-# `profile` of native.toml would pass to every target there. clang-tidy needs a compile database,
-# so let the project's script configure one with CMAKE_EXPORT_COMPILE_COMMANDS=ON first:
+# To lint C++ in the gate, add a command unit and take "lint" out of `without`. Put it in a boundary
+# file of its own, because the top-level `runner`, `configure` and `profile` of native.toml would
+# pass to every target there. clang-tidy needs a compile database, so let the project's script
+# configure one with CMAKE_EXPORT_COMPILE_COMMANDS=ON first:
 #   # .fastgate/boundaries/tidy.toml
 #   paths = ["src/**", "include/**", ".clang-tidy", "scripts/clang-tidy.sh"]
 #   [target.clang-tidy]

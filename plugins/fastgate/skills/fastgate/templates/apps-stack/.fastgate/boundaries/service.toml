@@ -1,21 +1,20 @@
 paths = ["apps/api/**"]
 uses = ["schema"]
 
-# The whole suite on pytest-xdist workers, each with a PostgreSQL server of its own. fastgate sets
-# the worker count from the run's grant, so `args` sets no `-n`. Each worker finds its server's URL
-# in TEST_WORKER_DATABASE_URLS by its index. Each URL sets the search path to its copy's renamed
-# schema, so a plain query finds the tables (fastgate 0.4.4 and newer).
-# pyproject's addopts leaves out `fuzz` and `perf`.
-# `--dist loadfile` keeps each file's fixtures in one worker, and `--max-worker-restart 0` fails the
-# run on a crashed worker instead of hiding the crash behind a replacement.
+# The suite on pytest-xdist workers, each with a PostgreSQL server of its own from
+# .fastgate/resources/app-db.yaml. fastgate sets the worker count, so `args` sets no `-n`. A
+# conftest.py fixture takes the worker's address from TEST_WORKER_DATABASE_URLS by its index.
+# The suite has a folder of its own, because such a run must take every test it finds: a marker
+# filter such as `-m`, here or in pyproject's addopts, stops it.
+# `--dist loadfile` keeps each file's fixtures in one worker.
 [target.api]
 description = "The API's tests against PostgreSQL"
 runner = "pytest"
 cwd = "apps/api"
+paths = ["tests/suite"]
 split = false
-database = "app"
-worker-urls-env = "TEST_WORKER_DATABASE_URLS"
-args = ["--dist", "loadfile", "--max-worker-restart", "0"]
+resources = ["app-db"]
+args = ["--dist", "loadfile"]
 
 [target.api-ruff]
 runner = "ruff"
@@ -42,13 +41,12 @@ version = "2.4.1"
 paths = ["app", "tests"]
 follows = ["api"]
 
-# Property tests with Hypothesis. The last `-m` wins over the one in addopts.
+# Property tests with Hypothesis.
 [target.api-fuzz]
 description = "The API's property tests"
 runner = "pytest"
 cwd = "apps/api"
 paths = ["tests/fuzz"]
-args = ["-m", "fuzz"]
 selection = "opt-in"
 
 # Benchmarks. A timing depends on the machine and its load, not only on the files, so it never
@@ -57,9 +55,10 @@ selection = "opt-in"
 description = "The API's benchmarks"
 runner = "command"
 cwd = "apps/api"
-command = [".venv/bin/pytest", "tests/perf", "-m", "perf", "--benchmark-only"]
+command = [".venv/bin/pytest", "tests/perf", "--benchmark-only"]
 cache-inputs = "never"
 tier = "heavy"
+budget = "10m"
 selection = "opt-in"
 
 # Unused, missing and transitive dependencies, then unused imports and variables.

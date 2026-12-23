@@ -14,7 +14,7 @@
 # Set each `version` to what the tool's `--version` prints.
 
 [general]
-min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit, such as ruff-format
+min-version = "0.4.2"        # raise it with the first key that needs a newer release
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.

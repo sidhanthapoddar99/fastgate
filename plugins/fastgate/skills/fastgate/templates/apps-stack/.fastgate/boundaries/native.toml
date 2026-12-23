@@ -7,7 +7,7 @@ runner = "rust"
 manifest = "apps/engine/Cargo.toml"
 
 # Clippy on the lint rung. A passing Clippy has type-checked every module it checked, so the gate's
-# typecheck rung takes its pass for the Rust files (fastgate 0.4.3 and newer).
+# typecheck rung takes its pass for the Rust files.
 [target.engine-clippy]
 runner = "clippy"
 rung = "lint"

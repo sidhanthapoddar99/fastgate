@@ -9,6 +9,6 @@ cwd = "apps/web"
 runner = "tsc"
 rung = "typecheck"
 root = "apps/web"
-executable = "../../node_modules/.bin/tsc"
+launcher = ["bun", "run"]
 version = "7.0.2"
 follows = ["web"]

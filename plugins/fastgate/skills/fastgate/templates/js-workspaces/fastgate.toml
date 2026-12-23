@@ -11,5 +11,8 @@
 # Install the packages first, because fastgate installs nothing.
 # Set each `version` to what the tool's `--version` prints. Vitest needs 3 or newer, Jest 29.
 
+[general]
+min-version = "0.4.2"        # raise it with the first key that needs a newer release
+
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.

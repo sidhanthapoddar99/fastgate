@@ -8,13 +8,14 @@
 #   crates/formatter/     does not depend on parser; tests/corpus.rs reads ../parser/fixtures
 #   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
 #   tools/bench/          a workspace of its own, with its own Cargo.lock
-#   docs/, README.md      read by no test
+#   docs/, README.md      read by no test. A crate's own README.md counts, because `include_str!` can
+#                         put it in the crate's docs, whose examples run as doctests
 # The slow suite is the opt-in target `cli-e2e`, so a plain run leaves it out.
 # Set each `version` to what `cargo clippy --version` and `rustfmt --version` print for the
 # release in rust-toolchain.toml.
 
+[general]
+min-version = "0.4.3"        # the oldest release whose gate takes Clippy's lint pass for the typecheck rung
+
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
-
-[gate]                       # Clippy's lint unit already compiles and type-checks every crate,
-without = ["typecheck"]      # so a second Clippy run for the typecheck rung would only cost time.

@@ -9,30 +9,30 @@ description = "The backend's crates"
 runner = "rust"
 manifest = "backend/Cargo.toml"
 
-# store's database cases, each on a fresh copy of the template database. The run builds the
-# template once from the migrations, and builds it again when an input changes. Each case finds
-# its copy in DATABASE_URL.
+# store's database cases, each on a private copy of the migrated database, in DATABASE_URL.
 [target.store-db]
 description = "store's database cases"
 runner = "rust"
 manifest = "backend/Cargo.toml"
 packages = ["store"]
 run-ignored = "only"
-database = "app"
+resources = ["app-db"]
 
-# Clippy on both rungs, with the same root, version and arguments, so the typecheck rung reuses
-# the lint result. The typecheck rung holds tsc for the frontend, so a changed .rs file needs a
-# unit there too, or the rung could not run (FG9016).
+# api's HTTP tests, with a Redis in REDIS_URL.
+[target.api-http]
+description = "api's HTTP tests against Redis"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+packages = ["api"]
+test = ["http"]
+run-ignored = "only"
+resources = ["redis"]
+
+# Clippy on the lint rung. A passing Clippy has type-checked every module it checked, so the gate's
+# typecheck rung takes its pass for the Rust files.
 [target.backend-clippy]
 runner = "clippy"
 rung = "lint"
-root = "backend"
-version = "0.1.100"
-follows = ["backend"]
-
-[target.backend-clippy-types]
-runner = "clippy"
-rung = "typecheck"
 root = "backend"
 version = "0.1.100"
 follows = ["backend"]

@@ -13,10 +13,21 @@ pub(super) const TREES: &[(&str, &[(&str, &str)])] = &[
     ("python", PYTHON),
     ("rust-workspace", RUST_WORKSPACE),
     ("starter", STARTER),
+    ("uv-workspace", UV_WORKSPACE),
 ];
 
 const TOOLCHAIN: &str =
     "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"clippy\", \"rustfmt\"]\n";
+
+/// The helper scripts a template's top comment says to copy from the skill's recipes.
+const POSTGRES_SH: (&str, &str) = (
+    ".fastgate/resources/scripts/postgres.sh",
+    include_str!("../../../../../../../plugins/fastgate/skills/fastgate/recipes/postgres.sh"),
+);
+const DOCKER_SH: (&str, &str) = (
+    ".fastgate/resources/scripts/docker.sh",
+    include_str!("../../../../../../../plugins/fastgate/skills/fastgate/recipes/docker.sh"),
+);
 
 const CMAKE: &[(&str, &str)] = &[
     (
@@ -117,14 +128,8 @@ const FULLSTACK: &[(&str, &str)] = &[
         "backend/migrations/0001_orders.sql",
         "CREATE TABLE orders (id bigint PRIMARY KEY);\n",
     ),
-    (
-        "backend/scripts/migrate.sh",
-        "#!/bin/sh\nset -eu\nfor f in backend/migrations/*.sql; do psql \"$FASTGATE_DB_URL\" -f \"$f\"; done\n",
-    ),
-    (
-        "compose.test.yaml",
-        "services:\n  redis:\n    image: redis:8\n    ports: [\"127.0.0.1:6390:6379\"]\n",
-    ),
+    POSTGRES_SH,
+    DOCKER_SH,
     (
         "frontend/package.json",
         "{\"name\": \"web\", \"private\": true, \"scripts\": {\"test\": \"vitest run\"}}\n",
@@ -288,6 +293,47 @@ const PYTHON: &[(&str, &str)] = &[
     (".gitignore", ".venv/\n__pycache__/\n"),
 ];
 
+const UV_WORKSPACE: &[(&str, &str)] = &[
+    (
+        "pyproject.toml",
+        "[project]\nname = \"shop\"\nversion = \"0.1.0\"\n\n[tool.uv]\npackage = false\n\n\
+         [tool.uv.workspace]\nmembers = [\"packages/*\", \"services/*\"]\n\n\
+         [dependency-groups]\ndev = [\"pytest\", \"ruff\", \"mypy\"]\n\n\
+         [tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\n",
+    ),
+    ("uv.lock", "version = 1\n"),
+    (".python-version", "3.13\n"),
+    (
+        "packages/core/pyproject.toml",
+        "[project]\nname = \"core\"\nversion = \"0.1.0\"\n",
+    ),
+    (
+        "packages/core/src/core/__init__.py",
+        "def total() -> int:\n    return 0\n",
+    ),
+    ("packages/core/src/core/py.typed", ""),
+    (
+        "packages/core/tests/test_core.py",
+        "def test_total() -> None:\n    pass\n",
+    ),
+    (
+        "services/api/pyproject.toml",
+        "[project]\nname = \"api\"\nversion = \"0.1.0\"\ndependencies = [\"core\"]\n\n\
+         [tool.uv.sources]\ncore = { workspace = true }\n",
+    ),
+    (
+        "services/api/src/api/__init__.py",
+        "from core import total\n",
+    ),
+    (
+        "services/api/tests/test_api.py",
+        "def test_page() -> None:\n    pass\n",
+    ),
+    ("docs/index.md", "# shop\n"),
+    ("README.md", "# shop\n"),
+    (".gitignore", ".venv/\n__pycache__/\n"),
+];
+
 const RUST_WORKSPACE: &[(&str, &str)] = &[
     (
         "Cargo.toml",
@@ -389,18 +435,18 @@ const APPS_STACK: &[(&str, &str)] = &[
         "apps/database/postgres/migrations/1_users.sql",
         "CREATE TABLE users (id bigint PRIMARY KEY);\n",
     ),
+    POSTGRES_SH,
     (
         "apps/api/pyproject.toml",
         "[project]\nname = \"api\"\nversion = \"0.1.0\"\n\n\
          [dependency-groups]\ndev = [\"pytest\", \"pytest-xdist\", \"ruff\", \"mypy\"]\n\n\
-         [tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n\
-         addopts = \"-m 'not fuzz and not perf'\"\nmarkers = [\"fuzz\", \"perf\"]\n",
+         [tool.pytest.ini_options]\ntestpaths = [\"tests/suite\"]\n",
     ),
     ("apps/api/uv.lock", "version = 1\n"),
     ("apps/api/app/__init__.py", "\n"),
     ("apps/api/tests/conftest.py", "\n"),
     (
-        "apps/api/tests/test_users.py",
+        "apps/api/tests/suite/test_users.py",
         "def test_users() -> None:\n    pass\n",
     ),
     ("apps/api/tests/fuzz/test_names.py", "\n"),
