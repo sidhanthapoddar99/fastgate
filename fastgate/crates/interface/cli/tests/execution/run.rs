@@ -862,18 +862,21 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
     let plan = serde_json::json!({
         "worker": "target",
         "plan": {
-            "selection": ["t"],
-            "target": "t",
-            "registration": {"run": "not-a-grant", "seq": 1},
-            "coordinator": {
-                "run": "not-a-grant",
-                "supervisor": fastgate_queue::machine::procs::this_process().unwrap(),
+            "job": {
+                "selection": ["t"],
+                "target": "t",
+                "registration": {"run": "not-a-grant", "seq": 1},
+                "coordinator": {
+                    "run": "not-a-grant",
+                    "supervisor": fastgate_queue::machine::procs::this_process().unwrap(),
+                },
+                "run": "leaf",
+                "threads": 1,
+                "builds": { "Disk": "no budget" },
+                "allowance": { "memory": 1u64 << 30, "most": null },
+                "logs": { "invocation": [1, 1] }
             },
-            "run": "leaf",
-            "threads": 1,
-            "builds": { "Disk": "no budget" },
-            "allowance": { "memory": 1u64 << 30, "most": null },
-            "logs": { "invocation": [1, 1] }
+            "task": { "leaf": {} }
         }
     })
     .to_string();
@@ -884,6 +887,8 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["document"]["ok"], false);
+    let said = doc.to_string();
+    assert!(said.contains("enclosing lease"), "{said}");
 }
 
 #[test]
