@@ -1,7 +1,8 @@
 # A Python workspace managed with uv: a library and a service that imports it, in one environment.
 # The tree:
 #   pyproject.toml       [tool.uv.workspace] with members = ["packages/*", "services/*"]; pytest, ruff
-#                        and mypy in [dependency-groups]; [tool.ruff] and [tool.mypy]
+#                        and mypy in [dependency-groups]; [tool.ruff] and [tool.mypy], which Ruff
+#                        and mypy from 1.15 on also find from a member's folder
 #   uv.lock, .python-version
 #   packages/core/       the library: pyproject.toml, src/core/ with py.typed, tests/
 #   services/api/        the service: pyproject.toml, which lists `core` and names it with

@@ -231,6 +231,11 @@ pub(crate) fn resolution_names() -> impl Iterator<Item = &'static &'static str> 
     js::RESOLUTION_NAMES.iter().chain(python::RESOLUTION_NAMES)
 }
 
+/// The switch that keeps a launcher's own remarks out of the tool's output, for one that has some.
+pub(crate) fn quiet_switch(launcher: &str) -> Option<&'static str> {
+    python::quiet_switch(launcher)
+}
+
 /// Where a launcher keeps the tools it installed, beneath a project folder.
 pub(crate) fn installed_dir(launcher: &str) -> Option<&'static str> {
     python::installed_dir(launcher).or_else(|| js::installed_dir(launcher))
