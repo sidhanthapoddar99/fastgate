@@ -291,7 +291,7 @@ fn render(
             document["targets"][0]["state"] = first.clone();
         }
     }
-    if let Some(reused) = reused_whole(&merged.rows) {
+    if let Some(reused) = reused_whole(&merged) {
         document["targets"][0]["reused"] = reused;
     }
     let workers = merged.packets.iter().map(|packet| &packet.worker.document);
@@ -383,14 +383,18 @@ fn render(
     Ok((packet, left))
 }
 
-/// The pass of a split target whose every part reused its own: the first part's origin, and all the
-/// cases the parts passed.
-fn reused_whole(rows: &[Value]) -> Option<Value> {
-    let passed: Option<Vec<u64>> = (rows.iter())
-        .map(|row| row["reused"]["passed"].as_u64())
-        .collect();
-    let origin = &rows.first()?["reused"]["origin"];
-    Some(json!({"origin": origin, "passed": passed?.iter().sum::<u64>()}))
+/// The pass of a split target that ran no part: the first pass's origin, and all the cases that the
+/// parts passed.
+fn reused_whole(merged: &Merge) -> Option<Value> {
+    if merged.missed {
+        return None;
+    }
+    let rows = merged.rows.iter().filter(|row| row["status"] != "filtered");
+    let passes: Vec<&Value> = rows.map(|row| &row["reused"]).collect();
+    let passed: Option<Vec<u64>> = passes.iter().map(|pass| pass["passed"].as_u64()).collect();
+    let origin = passes.first()?["origin"].as_str()?;
+    let passed = passed?.iter().sum();
+    Some(crate::runview::reused::document(origin, passed))
 }
 
 /// A split target's CPU time and effective width. Its parts run in separate cgroups at once, so
@@ -484,6 +488,8 @@ struct Merge {
     phases: Vec<Value>,
     /// The texts of a filter of several that each judged part left over.
     unmatched: Vec<Vec<String>>,
+    /// Whether a part ran and has none of the chosen cases.
+    missed: bool,
 }
 
 impl Merge {
@@ -583,6 +589,7 @@ impl Merge {
         };
         let mut row = packet.worker.document["targets"][0]["parts"][0].clone();
         if missed {
+            self.missed = true;
             return Ok(row);
         }
         self.unmatched.push(evidence.unmatched);

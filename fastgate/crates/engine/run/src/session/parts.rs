@@ -83,11 +83,14 @@ pub(super) fn run(
         cache.as_deref_mut(),
         stage.done,
     );
-    // The parent's steps run before any part, and not at all when every part reuses its pass.
-    // A worker with one assigned part checks the parent inside one(), so a
+    // The parent's steps run before any part, and not at all when every part that runs reuses its
+    // pass. A worker with one assigned part checks the parent inside one(), so a
     // blocked step still reports the exact leaf its coordinator expects.
     if req.part.is_none()
-        && !names.iter().all(|name| passes.contains_key(name))
+        && !names.iter().all(|name| {
+            let excluded = matches!(Selection::for_part(name, req.filter), Selection::Excluded);
+            excluded || passes.contains_key(name)
+        })
         && let Some((step, why)) = steps::run_needed(
             req,
             parent.run,
@@ -316,8 +319,13 @@ fn report(target: &str, records: Vec<Part>) -> TargetReport {
             super::NOTHING_STARTED,
         )
     };
+    let answered = records.iter().all(|record| match record {
+        Part::Observed(leaf, _) => leaf.reused.is_some(),
+        Part::Filtered(_) => true,
+        Part::Halted { .. } => false,
+    });
     let exit = merge_parts(&mut combined, records);
-    combined.reused = reused_whole(&combined.parts);
+    combined.reused = answered.then(|| reused_whole(&combined.parts)).flatten();
     combined.status = match exit {
         Some(0) => TargetStatus::Passed,
         Some(1) => TargetStatus::Failed,
@@ -334,15 +342,15 @@ fn report(target: &str, records: Vec<Part>) -> TargetReport {
     combined
 }
 
-/// The pass of a target whose every part reused its own: the first part's origin, and all the
-/// cases the parts passed.
+/// The pass of a target that ran no part: the first pass's origin, and all the cases that the parts
+/// passed.
 fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
-    let passes: Option<Vec<_>> = parts.iter().map(PartReport::reused).collect();
-    let passes = passes?;
+    let passes: Vec<_> = parts.iter().filter_map(PartReport::reused).collect();
     Some(ReusedPass {
         origin: passes.first()?.origin.clone(),
         passed: passes.iter().map(|pass| pass.passed).sum(),
         after_steps: None,
+        chosen: None,
     })
 }
 

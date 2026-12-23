@@ -205,14 +205,11 @@ fn holding_the_trace_writer_keeps_pass_lookup_and_confirmation_available() {
             .into_attempt()
             .unwrap()
     };
-    let pass = VerdictPass {
-        origin: "first".into(),
-        counts: crate::ordinary::PassCounts {
-            passed: 1.try_into().unwrap(),
-            skipped: 0,
-        },
-        cases: store.verdict_cases(["case"]),
+    let counts = crate::ordinary::PassCounts {
+        passed: 1.try_into().unwrap(),
+        skipped: 0,
     };
+    let pass = VerdictPass::new("first", counts, store.verdict_cases(["case"]));
     store
         .remember_verdict(root, &lookup().0, &key, pass, vec![])
         .unwrap();

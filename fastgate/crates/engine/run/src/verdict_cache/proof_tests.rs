@@ -35,7 +35,7 @@ fn a_complete_zero_retry_pass_is_proved_with_its_cases() {
     let (counts, names) = judged_pass(&passed(vec![case("a one"), case("a two")])).unwrap();
     assert_eq!(counts.passed.get(), 2);
     assert_eq!(counts.skipped, 1);
-    assert_eq!(names, ["Passed:a one", "Passed:a two"]);
+    assert_eq!(names, ["a one", "a two"]);
 }
 
 #[test]
@@ -84,6 +84,7 @@ fn a_failed_empty_or_reused_target_is_never_proved() {
         origin: "earlier".into(),
         passed: 1,
         after_steps: None,
+        chosen: None,
     });
     assert!(judged_pass(&reused).is_none());
 }

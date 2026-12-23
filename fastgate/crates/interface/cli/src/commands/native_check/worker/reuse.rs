@@ -326,6 +326,7 @@ impl<'a> Ground<'a> {
             languages: &self.languages,
             shadow: false,
             scoped: &NARROWED,
+            filters: Default::default(),
             repo: self.repo.clone(),
         };
         let reload = Box::new(|| Some(self.loaded.options.clone()));

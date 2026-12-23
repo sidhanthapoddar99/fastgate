@@ -61,11 +61,11 @@ Runs targets and judges each case against its time limit. A case with no result 
 | limit the changed run to one boundary | `fastgate run frontend --changed main` |
 | run every test target in every boundary, including affected and opt-in suites | `fastgate run --all` or `fastgate --all` |
 | run what a change reaches | `--changed main` |
-| run the cases whose name holds a text | `--filter <text>` |
+| run the cases whose name holds a text | `--filter <text>`. When nothing that the target reads changed since they passed, the answer is the earlier pass and nothing runs |
 | run the cases of several texts in one run | `--filter <a> --filter <b>` |
 | run one case by its whole ID | `--case <id>` |
 | run everything, also after a failure | `--no-fail-fast` |
-| run unchanged targets too | `--no-cache` (`04_reuse.md` says what is reused) |
+| run unchanged targets and cases too, such as to look for a flaky test | `--no-cache` (`04_reuse.md` says what is reused) |
 | see Go's build-cache settings | `--why` |
 
 - A boundary name and `--all` leave out a target that another one in the run covers: a part of a `parts` target, and a target whose `covered-by` names one that runs. A target typed by its name runs, unless it is a part of one that runs. `--case` also looks in the parts themselves.

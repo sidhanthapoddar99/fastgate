@@ -355,9 +355,9 @@ fn keys_and_each_build(
     let target = job.target.as_str();
     let keys = run.keys(target, &job.effective, &before).expect("keys");
     let made = [
-        Some(&keys.own),
-        keys.grouped.as_ref(),
-        keys.whole.as_ref(),
+        Some(&keys.own.alone),
+        keys.own.grouped.as_ref(),
+        keys.whole.as_ref().map(|whole| &whole.alone),
         Some(&keys.failed),
     ];
     let whole = &loaded.config.runs[target];

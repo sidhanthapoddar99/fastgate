@@ -156,6 +156,44 @@ fn a_reused_pass_saves_the_time_of_the_run_that_earned_it_and_is_no_run() {
     assert_eq!(history, 0, "the history never holds a reused pass");
 }
 
+/// The whole target takes longer than the few cases that it answers for, and nobody timed those.
+#[test]
+fn a_pass_saves_chosen_cases_the_time_of_a_run_of_the_same_choice() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let history = |id: &str, filter: &str, seconds: u32| {
+        format!(
+            "INSERT INTO run VALUES ('{id}', 'p', {NOON}, NULL, '/w', 1, NULL, 0, '0', {filter});
+             INSERT INTO target_run (run_id, target, status, wall_ns)
+             VALUES ('{id}', 't', 'passed', {seconds}000000000);"
+        )
+    };
+    let rows = [history("whole", "NULL", 60), history("some", "'x'", 2)];
+    store
+        .batch(|tx| tx.execute_batch(&rows.concat()))
+        .expect("history");
+    for (id, filter, origin) in [
+        ("a", None, "whole"),
+        ("b", Some("x"), "some"),
+        ("c", Some("x"), "whole"),
+    ] {
+        let mut again = command(id, NOON + 1);
+        again.filter = filter.map(str::to_owned);
+        again.reused.push(Reused {
+            target: "t".into(),
+            origin: origin.into(),
+            saved: None,
+        });
+        keep(&mut store, &again);
+    }
+    let saved: String = one(
+        dir.path(),
+        "SELECT group_concat(command_id || ' ' || ifnull(saved_ns / 1000000000, 'unknown'), ', ')
+         FROM (SELECT * FROM command_reused ORDER BY command_id)",
+    );
+    assert_eq!(saved, "a 60, b 2, c unknown");
+}
+
 #[test]
 fn a_target_that_never_started_is_kept_and_not_counted() {
     let dir = tempfile::tempdir().expect("temp");

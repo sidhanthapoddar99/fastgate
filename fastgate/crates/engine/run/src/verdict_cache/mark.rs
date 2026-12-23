@@ -13,14 +13,17 @@
 //! of their own. Red once in a run is red: the mark of a red end names the run, and no green end of
 //! that run stores a pass over the same files.
 //!
-//! If it did not look, as under a filter, the start says nothing: such a run keeps no pass, so a
-//! green end would cost the next run the whole target. Any end but a green one then ends the passes
-//! over the files as they are at that moment, and every pass of the target when one of its files
-//! was written since the target began. Such a run can be gone before its target ended. So it notes
-//! that the target runs and whether a case of it failed, and the process that outlives it ends the
-//! pass unless only a stop ended the target.
+//! If it did not look, the start says nothing: such a run keeps no pass, so a green end would cost
+//! the next run the whole target. Any end but a green one then ends the passes over the files as
+//! they are at that moment, and every pass of the target when one of its files was written since
+//! the target began. The start of a run that a filter keeps to some cases says nothing either,
+//! because a green end of them brings no new pass of the whole target. Its red end is like that of
+//! any run that looked. Both can be gone before their target ended. So they note that the target
+//! runs and whether a case of it failed, and the process that outlives them ends the pass unless
+//! only a stop ended the target.
 //!
-//! Six limits are accepted. Four are of a run that did not look:
+//! Six limits are accepted. Four are of a run that did not look, the first one also of a run of some
+//! cases:
 //! - One that is stopped before its target ended, and before a case of it failed, leaves the older
 //!   pass, which stands on a green run of its own. The stop can come from the user, from another
 //!   target's failure or from a shared service of another one that died. The same goes for one
@@ -56,9 +59,9 @@ use std::time::SystemTime;
 pub enum Mark {
     /// Its first process is about to start.
     Start,
-    /// A case of it failed, and it still runs. Only a run that did not look says so.
+    /// A case of it failed, and it still runs. Only a run whose start ended no pass says so.
     Failing,
-    /// It ended, and its older pass stands. Only a run that did not look says so.
+    /// It ended, and the passes say all of it. Only a run whose start ended no pass says so.
     Kept,
     /// It ended, and not green. It began at the time `since`, or with the run when there is none.
     Red { since: Option<SystemTime> },
@@ -67,9 +70,12 @@ pub enum Mark {
 impl Run<'_> {
     /// Remembers `mark` of `target` under the key that this run looked its pass up with, and says
     /// whether it could: a run that did not look `target` up has none, unless the target always
-    /// runs. A read audit leaves the store as it is.
+    /// runs, and the start of one that runs some cases alone says nothing. A read audit leaves the
+    /// store as it is.
     pub fn mark(&mut self, target: &str, mark: Mark) -> bool {
+        let some_cases = self.filters.on(target).is_some() && !self.always_runs(target);
         match mark {
+            Mark::Start | Mark::Failing | Mark::Kept if some_cases => false,
             Mark::Start => self.mark_start(target),
             // The start of a target that was looked up says all of it.
             Mark::Failing | Mark::Kept => self.pending.contains_key(target),

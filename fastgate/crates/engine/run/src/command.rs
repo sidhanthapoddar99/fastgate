@@ -132,6 +132,11 @@ impl Runner for CommandRunner<'_> {
         };
         Executed::new(Listing::Cases(cases), Some(ended), faults)
     }
+
+    /// The filter names the target, and then every case of its report runs.
+    fn recalls(&self, target: &str, filter: &Filter, _: &CaseId, _: bool) -> Option<bool> {
+        Some(filter.matches(&Self::whole(target)))
+    }
 }
 
 impl CommandRunner<'_> {

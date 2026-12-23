@@ -95,11 +95,7 @@ impl Driver<'_, '_> {
         mut check: Check,
     ) -> Done {
         let mut first = self.run_steps(&job, &steps, watch)?;
-        if first.0.failed.is_some()
-            || check.parents.is_empty()
-            || self.work.reuse.is_none()
-            || self.work.filter.is_some()
-        {
+        if first.0.failed.is_some() || check.parents.is_empty() || self.work.reuse.is_none() {
             return Ok((first, After::default()));
         }
         let after = self.after_steps(&check, dir);
@@ -115,6 +111,11 @@ impl Driver<'_, '_> {
         {
             first.0.seal.change = Some(note);
             return Ok((first, After::default()));
+        }
+        // The second attempt gives this run a pass to store. For some cases of its targets it costs
+        // more than it saves, so those without one run alone.
+        if self.work.filter.is_some() {
+            return Ok((first, after));
         }
         check.before = after.revisions;
         job.run = RunId::generate();

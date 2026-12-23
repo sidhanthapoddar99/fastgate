@@ -74,14 +74,12 @@ impl<'a> Run<'a> {
     /// run can say what a reused pass speaks for.
     pub(super) fn checked_pass(&self, name: &str) -> Option<VerdictPass> {
         let covered = &self.clean.get(name)?.covered;
-        Some(VerdictPass {
-            origin: self.run_id.into(),
-            counts: PassCounts {
-                passed: NonZeroUsize::new(covered.len())?,
-                skipped: 0,
-            },
-            cases: serde_json::to_string(covered).ok()?,
-        })
+        let counts = PassCounts {
+            passed: NonZeroUsize::new(covered.len())?,
+            skipped: 0,
+        };
+        let cases = serde_json::to_string(covered).ok()?;
+        Some(VerdictPass::new(self.run_id, counts, cases))
     }
 
     /// A place that the check says it read or searched and that its key, taken at `before`, does not

@@ -127,6 +127,13 @@ impl Runner for PytestRunner<'_> {
         }
         report::executed(ctx.target, filter, tally)
     }
+
+    /// A parameter can be made while pytest collects, and a run with a worker database takes no
+    /// filter.
+    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
+        let takes = || filter.takes_always(case, '[');
+        self.capabilities().filter.then(takes).flatten()
+    }
 }
 
 impl PytestRunner<'_> {

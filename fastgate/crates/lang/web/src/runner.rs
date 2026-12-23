@@ -10,6 +10,7 @@ use crate::Folder;
 
 use chosen::Chosen;
 use fastgate_diag::Diagnostic;
+use fastgate_run::CaseId;
 use fastgate_run::contract::{
     Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
 };
@@ -58,6 +59,14 @@ impl Runner for WebRunner<'_> {
     ) -> Executed {
         self.run(ctx, filter, sink)
             .unwrap_or_else(|fault| Executed::stopped(*fault))
+    }
+
+    /// A filter takes the place of the name pattern that the project's config or the target's own
+    /// words hold. The tool reports each case that such a pattern left out as skipped, so nobody
+    /// knows whether a skipped one runs under the filter.
+    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, skipped: bool) -> Option<bool> {
+        let takes = filter.matches(case);
+        (!takes || !skipped).then_some(takes)
     }
 }
 

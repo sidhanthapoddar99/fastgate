@@ -119,11 +119,7 @@ impl Verdict {
             &self.root,
             attempt,
             key,
-            VerdictPass {
-                origin: origin.into(),
-                counts: counts(),
-                cases: self.fixture.store.verdict_cases(["case"]),
-            },
+            VerdictPass::new(origin, counts(), self.fixture.store.verdict_cases(["case"])),
             vec![self.report.clone()],
         )
     }

@@ -2,7 +2,7 @@
 
 use crate::runview::model::human::count;
 use fastgate_run::TargetStatus;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// How to run them all the same, for a person who does not trust the answer.
 const FRESH: &str = "`--no-cache` runs fresh";
@@ -12,8 +12,19 @@ pub(crate) fn is(target: &Value) -> bool {
     target["reused"]["origin"].is_string()
 }
 
+/// What a report says of a target or a part that reused the pass of the run `origin`. It says in
+/// words that nothing ran, because a green answer to a chosen case reads like a fresh run of it.
+pub(crate) fn document(origin: &str, passed: u64) -> Value {
+    json!({"origin": origin, "passed": passed, "says": nothing_ran()})
+}
+
+fn nothing_ran() -> String {
+    format!("reused from the last pass, nothing ran, {FRESH}")
+}
+
 /// The split coordinator can spend wall time looking up passes even when no
-/// part started a workload. A missing CPU sample then leaves no work uncounted.
+/// part started a workload. A missing CPU sample then leaves no work uncounted. A part that has
+/// none of the chosen cases started nothing either.
 pub(crate) fn idle_split(target: &Value) -> bool {
     target["cpu_ms"].is_null()
         && target["status"] == TargetStatus::Passed.name()
@@ -22,7 +33,8 @@ pub(crate) fn idle_split(target: &Value) -> bool {
             !parts.is_empty()
                 && parts.iter().all(|part| {
                     let passed = part["status"] == TargetStatus::Passed.name();
-                    passed && is(part) && part["wall_ms"].as_f64() == Some(0.0)
+                    let reused = passed && is(part) && part["wall_ms"].as_f64() == Some(0.0);
+                    reused || part["status"] == "filtered"
                 })
         })
 }
@@ -35,7 +47,7 @@ pub(crate) fn text(targets: &Value) -> Option<String> {
     let all = targets.len();
     match reused {
         0 => None,
-        _ if reused == all => Some(format!("reused from the last pass, nothing ran, {FRESH}")),
+        _ if reused == all => Some(nothing_ran()),
         _ => Some(format!(
             "{} of {} reused, {FRESH}",
             count(reused),

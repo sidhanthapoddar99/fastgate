@@ -130,8 +130,7 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     assert!(!log.contains("jobserver"), "{log}");
 }
 
-/// A run that chooses its cases or uses no stored pass looks up no pass, so nobody asked where the
-/// `wrap` leads. The build asks once, and only when it could still get wider. The `wrap` then finds the
+/// A run that uses no stored pass looks up none, so nobody asked where the `wrap` leads. The build asks once, and only when it could still get wider. The `wrap` then finds the
 /// variables that it finds for the build, also those that a target inherits.
 #[test]
 fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
@@ -150,10 +149,7 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['LEADS']\n";
     let inherits = "[cache]\nenv-mode = 'inherit'\n";
     let leads = ("LEADS", "here");
-    for (more, mode) in [
-        (&["--filter", "case"][..], strict),
-        (&["--no-cache"], inherits),
-    ] {
+    for (more, mode) in [(&["--no-cache"][..], strict), (&["--no-cache"], inherits)] {
         let sample = workspace(&format!("{mode}{config}"), &[("big", 30, 1)]);
         let settings = [&JOB_MEMORY[..], &[leads]].concat();
         let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), &settings);

@@ -265,9 +265,6 @@ impl Work<'_> {
         (config, languages): (&Config, &Languages<'_>),
         verdicts: &verdict_cache::Run<'_>,
     ) -> Vec<verdict_cache::Asked> {
-        if self.filter.is_some() {
-            return Vec::new();
-        }
         let place = (self.loaded.root.as_path(), config, languages);
         let may = |(name, _): &again::Leaf| {
             let run = config.runs.get(name);

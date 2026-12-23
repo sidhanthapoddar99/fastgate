@@ -346,6 +346,7 @@ mod tests {
                 origin: "run-1".into(),
                 passed: 3,
                 after_steps: None,
+                chosen: None,
             },
             skipped: 1,
             note: VerdictNote {

@@ -12,7 +12,7 @@
 
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::miss::NO_MATCH;
-use super::narrowed::{Found, Keys};
+use super::narrowed::{Builds, Found, Keys, Place};
 use super::snapshot::unsaid::Unsaid;
 use super::snapshot::{Snapshot, until};
 use super::{Choice, Pending, Run, Start, around, boundary, fresh};
@@ -81,6 +81,7 @@ type Look<'a> = (
 struct Matched {
     looked: Looked,
     pass: VerdictPass,
+    place: Place,
 }
 
 pub(super) fn snapshot_width(limit: Option<usize>) -> usize {
@@ -180,16 +181,16 @@ impl<'a> Run<'a> {
         };
         let looked = jobs.into_iter().zip(taken);
         let mut matched = self.look_up_all(looked, &lookups, &mut decided.snapshots, multiple);
-        // A run cannot check a pass of more than it makes, so no such pass is drawn.
-        // Nor is one of a target that always runs, because every other gate runs it anyway.
-        let more = matched.extract_if(.., |found| {
-            found.looked.pending.choice.more || self.always_runs(&found.looked.target)
+        // Only a pass that a run can repeat is drawn, and none of a target that always runs,
+        // because every other gate runs it anyway.
+        let others = matched.extract_if(.., |found| {
+            !found.place.checkable || self.always_runs(&found.looked.target)
         });
-        let more: Vec<_> = more.collect();
+        let others: Vec<_> = others.collect();
         if self.shadow.is_none()
             && let Some(place) = self.checks.draw(matched.len())
         {
-            let Matched { looked, pass } = matched.remove(place);
+            let Matched { looked, pass, .. } = matched.remove(place);
             self.verify(looked, pass);
         }
         for target in asked.iter().map(|(target, _)| target) {
@@ -201,7 +202,7 @@ impl<'a> Run<'a> {
                 decided.sampled.insert(target.clone());
             }
         }
-        matched.extend(more);
+        matched.extend(others);
         if !matched.is_empty() {
             between_looks();
             self.confirm_all(matched, lookups, &mut decided);
@@ -446,13 +447,13 @@ impl<'a> Run<'a> {
             let artifacts = store
                 .confirm_verdict_at(
                     root,
-                    &pending.choice.key,
+                    &found.place.key,
                     &pending.attempt,
                     confirmations.stamps(),
                     selecting,
                 )
                 .map_err(Unkeyable::new)?;
-            if !store.same_failure(&pending.choice.key, &pending.choice.failed, root) {
+            if !store.same_failure(&found.place.key, &pending.choice.failed, root) {
                 return Err(Unkeyable::new(
                     "a failure ended the pass during lookup".into(),
                 ));
@@ -563,34 +564,42 @@ impl<'a> Run<'a> {
             whole: Some(before.inputs().whole()),
             facts: &facts,
         };
-        // Every key below differs only in its action and settings, so the rest is hashed once.
+        // Every key below differs only in its action, its settings and the filter, so the rest is
+        // hashed once.
         let hashed = self.store.keyed_inputs_with_global(
             self.scope(),
             shared,
             self.resources.common.as_ref(),
         );
-        let keyed = |run, built| {
+        let keyed = |run, built, chosen: &[u8]| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
-            Some(hashed.key(target, &action, &settings(run)))
+            Some(hashed.key(target, &action, &settings(run), chosen))
         };
         let part = self.scoped.get(target);
         let either = part.is_none() && Built::either(run);
+        let builds = |run, chosen: &[u8]| {
+            let grouped = either.then(|| keyed(run, Built::Group, chosen));
+            Some(Builds {
+                alone: keyed(run, Built::Alone, chosen)?,
+                grouped: grouped.flatten(),
+            })
+        };
+        let chosen = self.filters.key(target);
+        let narrowed = part.is_some() || !chosen.is_empty();
         let mut keys = Keys {
-            own: keyed(part.unwrap_or(run), Built::Alone)?,
-            grouped: either.then(|| keyed(run, Built::Group)).flatten(),
-            whole: part.and_then(|_| keyed(run, Built::Alone)),
+            own: builds(part.unwrap_or(run), &chosen)?,
+            whole: narrowed.then(|| builds(run, &[])).flatten(),
             failed: match self.always_runs(target) {
                 true => self.always_failed(target),
                 false => {
                     let check = self.checked.get(target);
-                    keyed(check.map_or(run, |check| &check.failed), Built::Any)?
+                    keyed(check.map_or(run, |check| &check.failed), Built::Any, &[])?
                 }
             },
         };
-        let own = std::iter::once(&mut keys.own);
-        let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
+        let failed = keys.failed.clone();
         self.store
-            .since_failure(variants, &keys.failed, &self.loaded.root);
+            .since_failure(keys.passes_mut(), &failed, &self.loaded.root);
         Some(keys)
     }
 
@@ -623,8 +632,6 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let (grouped, whole) = (keys.grouped.clone(), keys.whole.clone());
-        let failed = keys.failed.clone();
         let looked = SystemTime::now();
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
@@ -632,12 +639,11 @@ impl<'a> Run<'a> {
             false => self.checks.rate(self.drawn.contains(&target)),
         };
         let Found {
-            key,
             attempt,
             decision,
-            more,
+            place,
             moved,
-        } = match self.find(&target, keys, listing.stamps(), sample) {
+        } = match self.find(&target, &keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
         };
@@ -651,8 +657,7 @@ impl<'a> Run<'a> {
             None => format!("{NO_MATCH}{of}"),
         });
         let missed = matches!(decision, Lookup::Miss(_)) && refused.is_none();
-        let tried = [Some(&key), grouped.as_ref(), whole.as_ref()];
-        let tried: Vec<_> = tried.into_iter().flatten().collect();
+        let tried: Vec<_> = keys.passes().collect();
         self.note_changes(&mut note, &target, &tried, missed);
         let unwatched = before.inputs().whole().unwatched();
         for path in unwatched.iter().take(UNWATCHED) {
@@ -668,10 +673,9 @@ impl<'a> Run<'a> {
                     missed: matches!(decision, Lookup::Miss(_)),
                     matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
                     moved,
-                    key,
-                    grouped,
-                    more,
-                    failed,
+                    key: keys.own.alone,
+                    grouped: keys.own.grouped,
+                    failed: keys.failed,
                     looked,
                     sampled: None,
                 },
@@ -686,13 +690,18 @@ impl<'a> Run<'a> {
             },
             note,
         };
-        Ok(self.sort(looked, decision))
+        Ok(self.sort(looked, decision, place))
     }
 
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
-    fn sort(&mut self, mut looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+    fn sort(
+        &mut self,
+        mut looked: Looked,
+        decision: Lookup<VerdictPass>,
+        place: Place,
+    ) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
         if self.audit
             || self.preparation.contains_key(&looked.target)
@@ -709,12 +718,15 @@ impl<'a> Run<'a> {
             return None;
         }
         match decision {
-            Lookup::Hit(pass) => Some(Matched { looked, pass }),
-            Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),
-            Lookup::Sample(pass) => {
+            Lookup::Sample(pass) if self.shadow.is_none() => {
                 self.verify(looked, pass);
                 None
             }
+            Lookup::Hit(pass) | Lookup::Sample(pass) => Some(Matched {
+                looked,
+                pass,
+                place,
+            }),
             _ => {
                 self.wait(looked, None);
                 None
@@ -799,7 +811,11 @@ impl<'a> Run<'a> {
         found: Matched,
         (artifacts, since): (&[InputStamp], (i64, i64)),
     ) -> Option<Reused> {
-        let Matched { mut looked, pass } = found;
+        let Matched {
+            mut looked,
+            pass,
+            place: Place { key, whole, .. },
+        } = found;
         looked.note.origin = Some(pass.origin.clone());
         if let Some(ledger) = self.shadow.as_mut() {
             looked.note.state = VerdictState::Sampled;
@@ -821,32 +837,36 @@ impl<'a> Run<'a> {
         note.state = VerdictState::Reused;
         note.why = "the action, tools, environment and inputs match a verified pass".into();
         if let Some(part) = self.part(&target) {
-            note.why.push_str(&match pending.choice.more {
+            note.why.push_str(&match whole {
                 true => format!(" of the whole target, which covers {part}"),
                 false => format!(" of {part} alone, not of the whole target"),
             });
         }
         note.why.push_str(&pending.before.data_note);
-        if let Some(ignored) = pending.before.ignored() {
-            self.store
-                .bind_ignored(&mut note, &pending.choice.key, ignored, &pass.origin);
+        let chosen = self.chosen(&target, &pass);
+        // What a run of the whole target counts is said by its own passes alone.
+        if chosen.is_none() {
+            if let Some(ignored) = pending.before.ignored() {
+                self.store
+                    .bind_ignored(&mut note, &key, ignored, &pass.origin);
+            }
+            let place = (self.loaded.root.as_path(), target.as_str());
+            let known = || self.store.counted(place.0, place.1);
+            let named = note.ignored_pass.as_ref();
+            if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
+                let (of, opened) = ((place.1, &pending.before), BTreeSet::new());
+                let record = self.record(of, (artifacts, opened), since, named.cloned());
+                // Where nothing can be written, the pass still answers for this run, and the
+                // record of another pass speaks for none.
+                let _ = self.store.keep_counted(place, &record, || Some(()));
+            }
         }
-        let place = (self.loaded.root.as_path(), target.as_str());
-        let known = || self.store.counted(place.0, place.1);
-        let named = note.ignored_pass.as_ref();
-        if !self.selecting && !known().is_some_and(|record| record.speaks_for(named)) {
-            let (of, opened) = ((place.1, &pending.before), BTreeSet::new());
-            let record = self.record(of, (artifacts, opened), since, named.cloned());
-            // Where nothing can be written, the pass still answers for this run, and the record of
-            // another pass speaks for none.
-            let _ = self.store.keep_counted(place, &record, || Some(()));
-        }
-        self.decisions
-            .insert(target, (Some(pending.choice.key), note));
+        self.decisions.insert(target, (Some(key), note));
         let reused = ReusedPass {
             origin: pass.origin,
             passed: pass.counts.passed.get(),
             after_steps: (pending.before.unsaid).and_then(|unsaid| unsaid.found.content.ok()),
+            chosen,
         };
         Some((reused, pass.counts.skipped))
     }

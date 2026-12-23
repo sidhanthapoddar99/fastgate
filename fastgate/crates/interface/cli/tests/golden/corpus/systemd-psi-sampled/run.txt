@@ -823,7 +823,8 @@ exit: Some(0)
       },
       "reused": {
         "origin": "<run>",
-        "passed": 1
+        "passed": 1,
+        "says": "reused from the last pass, nothing ran, `--no-cache` runs fresh"
       },
       "cache": {
         "state": "reused",

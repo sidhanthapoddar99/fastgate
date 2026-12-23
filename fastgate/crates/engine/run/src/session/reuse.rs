@@ -49,7 +49,7 @@ fn look_up_eligible<'t>(
     let mut consumer = None;
     let prepared = req.prepared.is_some_and(|job| job.failed.is_none());
     for t in targets {
-        if !eligible(req, &t, cache) {
+        if !may_reuse(t.name, t.run, cache) {
             continue;
         }
         if prepared {
@@ -105,7 +105,7 @@ pub(super) fn keyed(
         part: None,
         compiler: super::BuilderCompiler::Skip,
     };
-    if !eligible(req, &t, cache) {
+    if !may_reuse(name, run, cache) {
         return None;
     }
     let configured = t.environment(req);
@@ -168,18 +168,8 @@ fn needing(
     asked
 }
 
-/// Whether the run keeps every case of the target or of the packages it narrows the target to, and
-/// the config permits reusing its pass.
-pub(super) fn eligible(
-    req: &Request<'_>,
-    t: &target::In<'_>,
-    cache: &verdict_cache::Run<'_>,
-) -> bool {
-    req.filter.is_none() && may_reuse(t.name, t.run, cache)
-}
-
-/// Whether the target `name` may reuse a verified pass. A run that a filter keeps to some of its
-/// cases reuses nothing, whatever this says.
+/// Whether the target `name` may reuse a verified pass, of all its cases or of those that the run
+/// keeps to.
 pub fn may_reuse(name: &str, run: &Run, cache: &verdict_cache::Run<'_>) -> bool {
     !matches!(run.kind, RunKind::Parts(_)) && cache.permits(name)
 }
@@ -241,7 +231,9 @@ pub fn reused_report(
     )
     .ok()?;
     let path = dir.path().join(log);
+    let chosen = reused.chosen.as_ref();
     Some(TargetReport {
+        unmatched: chosen.map_or_else(Vec::new, |chosen| chosen.unmatched.clone()),
         reused: Some(reused),
         skipped,
         ..TargetReport::unmeasured(name, TargetStatus::Passed, path, "reused verdict")

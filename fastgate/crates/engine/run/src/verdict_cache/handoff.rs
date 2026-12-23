@@ -478,7 +478,7 @@ impl Run<'_> {
     }
 
     /// Keyed HMAC-SHA256 digest binding a target's handoff entry to its target name, effective
-    /// environment, effective action/settings, preceding steps, and keyed config paths.
+    /// environment, effective action/settings, filter, preceding steps, and keyed config paths.
     fn handoff_digest(&self, target: &str, effective: &[(OsString, OsString)]) -> Option<String> {
         let run = self.loaded.config.runs.get(target)?;
         // An earlier observation cannot vouch for a mutable image at worker startup.
@@ -501,6 +501,7 @@ impl Run<'_> {
             feed_bytes(&mut h, word.as_encoded_bytes());
         }
         feed_bytes(&mut h, &own_settings);
+        feed_bytes(&mut h, &self.filters.key(target));
         h.update((above.len() as u64).to_le_bytes());
         for step in above {
             feed_bytes(&mut h, step.as_bytes());

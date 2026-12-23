@@ -367,4 +367,12 @@ pub trait Runner {
         phase: &mut crate::session::Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed;
+
+    /// Whether a run of `target` with `filter` takes `case`, which a pass of the whole target
+    /// holds: by the rule that [`Runner::execute`] keeps to. `skipped` says that the whole run
+    /// left the case out. `None` when its name does not tell, so the target has to run.
+    fn recalls(&self, target: &str, filter: &Filter, case: &CaseId, skipped: bool) -> Option<bool> {
+        let _ = (target, skipped);
+        Some(filter.takes(self.capabilities().grain, case))
+    }
 }

@@ -23,6 +23,9 @@ use std::{
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
 const FORMAT: &str = "declared-verdict-v10";
+/// The part of a key that names the filter of a run. It says what the run asks of the target, and
+/// nothing of the target.
+pub(super) const CHOSEN: &str = "chosen cases";
 /// Where a system and its package managers keep headers and libraries, under one path for every
 /// checkout of the machine.
 const SYSTEM: [&str; 10] = [
@@ -53,6 +56,25 @@ pub struct VerdictPass {
     pub origin: String,
     pub counts: PassCounts,
     pub cases: String,
+    /// What finds the names of the cases, for a pass of all of them. `None` when they cannot tell
+    /// which cases a filter takes.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub names: Option<String>,
+    /// For a pass of some cases, the places of the filter's texts that took none, in the filter's
+    /// own order.
+    pub left_over: Vec<usize>,
+}
+
+impl VerdictPass {
+    pub fn new(origin: impl Into<String>, counts: PassCounts, cases: String) -> Self {
+        Self {
+            origin: origin.into(),
+            counts,
+            cases,
+            names: None,
+            left_over: Vec::new(),
+        }
+    }
 }
 
 /// What one run of a target is keyed by, besides its scope and name.
@@ -124,6 +146,8 @@ impl Results {
                 origin: row.run_id,
                 counts: row.counts,
                 cases: row.verdict.cases,
+                names: row.verdict.names,
+                left_over: row.verdict.left_over,
             };
             if sample.choose() {
                 Lookup::Sample(evidence)
@@ -177,6 +201,8 @@ impl Results {
                     verdict: VerdictEvidence {
                         target: attempt.target.clone(),
                         cases: pass.cases,
+                        names: pass.names,
+                        left_over: pass.left_over,
                     },
                 },
             )
@@ -285,7 +311,7 @@ impl Results {
             facts,
         };
         let hashed = self.keyed_inputs(scope, shared);
-        hashed.key(target, action, settings)
+        hashed.key(target, action, settings, &[])
     }
 
     /// Hashes once what every key of one target at one moment holds alike, so that each of its
@@ -343,10 +369,17 @@ impl Results {
 
 impl KeyedInputs<'_> {
     /// The key of the build of `target` that runs `action`, with `settings`, the canonical
-    /// encoding of its effective settings, as its own `settings` part when there are any.
-    pub fn key(&self, target: &str, action: &[OsString], settings: &[u8]) -> VerdictKey {
-        // No part that every build shares is named `action` or `settings`, so these two add to
-        // them and replace none.
+    /// encoding of its effective settings, as its own `settings` part when there are any. So is
+    /// `chosen`, the encoding of the filter that the run keeps to, when it has one.
+    pub fn key(
+        &self,
+        target: &str,
+        action: &[OsString],
+        settings: &[u8],
+        chosen: &[u8],
+    ) -> VerdictKey {
+        // No part that every build shares has one of these names, so they add to them and replace
+        // none.
         let mut parts = self.parts.clone();
         let mut arguments = Sha256::new();
         for word in action {
@@ -357,6 +390,11 @@ impl KeyedInputs<'_> {
             let mut settings_hash = Sha256::new();
             feed(&mut settings_hash, b"settings", settings);
             parts.insert("settings".into(), part_hex(self.keys, settings_hash));
+        }
+        if !chosen.is_empty() {
+            let mut chosen_hash = Sha256::new();
+            feed(&mut chosen_hash, b"chosen cases", chosen);
+            parts.insert(CHOSEN.into(), part_hex(self.keys, chosen_hash));
         }
         let mut selector = Sha256::new();
         feed(&mut selector, b"format", FORMAT.as_bytes());

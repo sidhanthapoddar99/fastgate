@@ -9,10 +9,10 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// Every target that did not reuse a pass, in the report's order.
-pub(super) fn run(doc: &Value, stages: &Stages, chose_cases: bool) -> Vec<TargetCost> {
+pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
     rows(doc, "targets")
         .filter(|target| origin(target).is_none())
-        .filter_map(|target| cost(target, stages, chose_cases))
+        .filter_map(|target| cost(target, stages))
         .collect()
 }
 
@@ -60,7 +60,7 @@ pub(super) fn origin(target: &Value) -> Option<&str> {
     target["reused"]["origin"].as_str()
 }
 
-fn cost(target: &Value, stages: &Stages, chose_cases: bool) -> Option<TargetCost> {
+fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
     let name = target["name"].as_str()?;
     let wall = target["wall_ms"]
         .as_f64()
@@ -87,10 +87,7 @@ fn cost(target: &Value, stages: &Stages, chose_cases: bool) -> Option<TargetCost
             true => Waits::default(),
             false => waits(target),
         },
-        // A run of chosen cases looks for no pass, and its own row says that it chose them.
-        why_ran: (started && !chose_cases)
-            .then(|| why_ran::of(target))
-            .flatten(),
+        why_ran: started.then(|| why_ran::of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {
             let reason = target["build_placement_reason"].as_str();
             (name.to_owned(), reason.map(str::to_owned))

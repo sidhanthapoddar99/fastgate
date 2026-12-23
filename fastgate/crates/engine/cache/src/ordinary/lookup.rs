@@ -31,6 +31,11 @@ pub(super) const REUSE_OFF: &str = "fresh runs of the target disagreed with its 
                                     so it reuses none for 30 days";
 
 impl<T> Lookup<T> {
+    /// What a lookup finds when the store holds no pass under the key.
+    pub fn none() -> Self {
+        Self::Miss(NONE_STORED.into())
+    }
+
     /// Why a stored pass that was found does not count, or `None` when none was found or it does.
     pub fn refused(&self) -> Option<&str> {
         match self {

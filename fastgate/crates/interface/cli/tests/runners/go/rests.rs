@@ -194,9 +194,9 @@ fn an_ignored_file_that_another_target_opened_runs_the_package() {
 #[test]
 fn a_run_of_named_cases_runs_the_package() {
     let mut server = Server::new(CONFIG, SERVER);
-    server.edit_other();
     let named = ["--changed", "HEAD", "--filter", "TestServes"];
     for _ in 0..2 {
+        server.edit_other();
         assert!(!server.rested(&named, 0));
     }
 }
