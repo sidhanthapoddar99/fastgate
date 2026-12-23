@@ -174,6 +174,7 @@ impl<'e> Desk<'e> {
     /// Runs `next`, and then what the target gets a slot for, until there is none for it now.
     fn work(&self, mut next: Option<Work>, send: &mpsc::Sender<Done>) {
         let _working = self.counts.enter();
+        let _runs = clock::running();
         while let Some(work) = next {
             let goes_on = match work {
                 Work::Doctests(launch) => self.doctests(launch),
@@ -233,6 +234,9 @@ impl<'e> Desk<'e> {
         };
         if clock::now() >= deadline {
             let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
+            return unstarted(launch, *why);
+        }
+        if let Err(why) = ctx.launcher.room_for_case() {
             return unstarted(launch, *why);
         }
         let session = match pool.database.map(TargetDatabase::session).transpose() {

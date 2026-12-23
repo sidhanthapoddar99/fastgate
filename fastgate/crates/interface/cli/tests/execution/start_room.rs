@@ -1,7 +1,7 @@
 //! A command inside a run starts once the machine has room for it. The run says what it waits for,
 //! while it waits and at its end, and the wait is no part of the command's time or time limit.
 
-use crate::common::{self, FIXED_QUEUE, Sample, busy, code};
+use crate::common::{self, FIXED_QUEUE, Sample, busy, code, fixture};
 use fastgate_base::{amount::Amount, format::bytes};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -138,11 +138,12 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
 }
 
 /// A sample whose disks have as many bytes left as this file says, once it exists.
+/// Its floor is not the default one, which counts as one byte in a test's queue.
 fn on_a_disk() -> (Sample, std::path::PathBuf) {
     let s = Sample::new();
     std::fs::write(
         s.home.path().join("fastgate/fastgate.toml"),
-        "[reserve]\ndisk-floor = '5%'\n",
+        "[reserve]\ndisk-floor = '6%'\n",
     )
     .expect("a floor");
     let left = s.dir.path().join("left");
@@ -182,6 +183,47 @@ fn a_run_starts_no_command_on_a_full_disk() {
     );
 }
 
+/// A case starts without a check of its own, so that a target of many cases loses no time. The run
+/// looks at its disks every five seconds, and the case after that look does not start.
+#[test]
+fn a_disk_that_fills_up_between_cases_stops_the_next_one() {
+    let (s, _) = on_a_disk();
+    let (left, second) = (s.home.path().join("left"), s.home.path().join("second"));
+    let source = format!(
+        r#"
+fn case() {{
+    if std::path::Path::new({left:?}).exists() {{
+        return std::fs::write({second:?}, "").unwrap();
+    }}
+    std::fs::write({left:?}, "1048576").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5_200));
+}}
+#[test] fn a() {{ case() }}
+#[test] fn b() {{ case() }}
+"#
+    );
+    s.write("src/lib.rs", &source);
+    let package = "[package]\nname = 'fills'\nversion = '0.1.0'\nedition = '2024'\n";
+    s.write("Cargo.toml", package);
+    fixture::lock(s.dir.path(), "fills");
+    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nthreads = 1\n";
+    s.write("fastgate.toml", &common::bounded(target));
+    let mut run = s.command();
+    run.args(["run", "--json"])
+        .envs(fixture::tool_homes())
+        .envs([FIXED_QUEUE])
+        .env("FG_TEST_DISK_LEFT", &left);
+    let out = busy::piped(&mut run).wait_with_output().expect("it ends");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+    assert!(left.exists(), "the first case ran: {doc}");
+    assert!(!second.exists(), "{doc}");
+    assert_eq!(code(&out), 3, "{doc}");
+    let said = common::target(&doc, "fills")["diagnostics"].to_string();
+    let said = said + &doc["diagnostics"].to_string();
+    assert_eq!(said.matches("\"FG8037\"").count(), 1, "{doc}");
+    assert_eq!(common::target(&doc, "fills")["cases"]["passed"], 1, "{doc}");
+}
+
 /// Its workers have yet to claim what they write to, but the run has its threads.
 #[test]
 fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
@@ -194,7 +236,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
     busy::until("the step runs", || mark.exists());
-    // Below the floor of 5 GiB, and above what a command needs.
+    // Below the floor of 6 GiB, and above what a command needs.
     s.write("left", "2147483648");
     go(&s);
     let out = run.wait_with_output().expect("the run ends");
@@ -219,6 +261,33 @@ fn a_command_queued_inside_a_run_does_not_start_on_a_full_disk() {
     let lacks = "has 1.0 MiB free, and a command starts only with 512.0 MiB";
     assert!(said.contains(lacks), "{said}");
     assert!(!s.dir.path().join("nested").exists());
+}
+
+/// The run around it writes to one disk, and the run inside it to a second one as well.
+#[test]
+fn a_run_inside_another_starts_no_command_when_a_disk_of_its_own_is_full() {
+    let (s, left) = on_a_disk();
+    let second = s.home.path().join("second");
+    std::fs::create_dir(&second).expect("a second disk");
+    let target = format!(
+        "[target.one]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\n\
+         env = {{ CARGO_TARGET_DIR = {second:?} }}\n"
+    );
+    s.write("fastgate.toml", &common::bounded(&target));
+    let inner = "printf '1048576 %s' \"$2\" > left; exec \"$1\" run --json";
+    let mut outer = s.command();
+    outer
+        .args(["queue", "exec", "--memory", "512MiB", "--"])
+        .args(["sh", "-c", inner, "sh", env!("CARGO_BIN_EXE_fastgate")])
+        .arg(&second)
+        .env("FG_TEST_DISK_LEFT", &left);
+    let out = busy::piped(&mut outer).wait_with_output().expect("it ends");
+    let doc = String::from_utf8_lossy(&out.stdout);
+    let said = format!("{doc}{}", common::stderr(&out));
+    assert_eq!(code(&out), 3, "{said}");
+    let lacks = "second has 1.0 MiB free, and a command starts only with 512.0 MiB";
+    assert!(said.contains(lacks), "{said}");
+    assert!(!s.dir.path().join("ran").exists(), "{said}");
 }
 
 /// The disk falls below the floor in the last moment of a run that takes less time than from one

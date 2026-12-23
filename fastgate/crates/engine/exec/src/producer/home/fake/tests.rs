@@ -214,7 +214,7 @@ fn under_macos_a_refused_handoff_starts_nothing() {
                   _: &mut dyn FnMut() -> fastgate_diag::Result<()>|
      -> fastgate_diag::Result<()> {
         match phase {
-            WorkPhase::Preflight => Ok(()),
+            WorkPhase::Preflight | WorkPhase::Case => Ok(()),
             WorkPhase::Handoff => Err(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::run::CANNOT_START,
                 "the share was revoked",

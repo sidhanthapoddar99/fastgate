@@ -11,7 +11,7 @@ fn a_service_is_stopped_on_a_full_disk() {
     let recipe = recipe.replace("ROOT", root.path().to_str().unwrap());
     with_fixture(&recipe, |p, _, env| {
         let config = p.home.path().join(".fastgate/fastgate.toml");
-        let settings = fs::read_to_string(&config).unwrap() + "[reserve]\ndisk-floor = '5%'\n";
+        let settings = fs::read_to_string(&config).unwrap() + "[reserve]\ndisk-floor = '6%'\n";
         fs::write(config, settings).unwrap();
         let left = root.path().join("left");
         // A command that ran before read the disk, and that counts for a second.

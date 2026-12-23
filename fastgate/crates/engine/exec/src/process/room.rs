@@ -105,8 +105,15 @@ impl Waited {
 }
 
 impl Waits {
+    /// Runs `wait`, which may last until `until` when it is the first of them, and counts its time.
+    /// All of them share that limit, so `wait` gets what the others left of it.
+    pub fn within<T>(&self, until: Option<Instant>, wait: impl FnOnce(Option<Instant>) -> T) -> T {
+        let left = until.map(|until| until.checked_sub(self.total()).unwrap_or(until));
+        self.during(|| wait(left))
+    }
+
     /// Counts the time that `wait` takes.
-    pub fn during<T>(&self, wait: impl FnOnce() -> T) -> T {
+    fn during<T>(&self, wait: impl FnOnce() -> T) -> T {
         let mut waited = lock(&self.0);
         waited.waiting += 1;
         waited.since.get_or_insert_with(Instant::now);
@@ -178,6 +185,25 @@ mod tests {
             (whole.waited_ms, whole.why.as_str()),
             (millis(one), "memory")
         );
+    }
+
+    /// A target or a unit with many commands could else wait as long as its limit before each.
+    #[test]
+    fn all_waits_together_last_no_longer_than_one_may() {
+        let waits = Waits::default();
+        let (limit, each) = (Duration::from_secs(60), Duration::from_millis(40));
+        let mut left = Vec::new();
+        for _ in 0..3 {
+            let now = Instant::now();
+            waits.within(Some(now + limit), |until| {
+                left.push(until.expect("a limit").duration_since(now));
+                std::thread::sleep(each);
+            });
+        }
+        assert_eq!(left[0], limit);
+        assert!(left[1] <= limit - each, "{left:?}");
+        assert!(left[2] <= limit - 2 * each, "{left:?}");
+        waits.within(None, |until| assert_eq!(until, None));
     }
 
     /// Whoever shows the run hears of a long wait once while it lasts, with what is lacking, and

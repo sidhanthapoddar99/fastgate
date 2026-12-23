@@ -90,7 +90,7 @@ impl Queue {
             .into_parts()
             .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
         outer.set_covered_claims(self.held_claims(&parent, &parent.run, wait)?);
-        outer.hold_claim(file);
+        outer.hold_claim(file, own_disk.filter(|_| needs_disk));
         Ok(outer)
     }
 
