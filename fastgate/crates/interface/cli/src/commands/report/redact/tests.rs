@@ -2,7 +2,7 @@ use super::*;
 
 fn redactor() -> Redactor {
     Redactor {
-        secrets: vec!["s3cr3t-value".into()],
+        secrets: Secrets::default().with(["s3cr3t-value"]),
         checkouts: vec!["/work/home/ana/code/app".into()],
         homes: vec!["/work/home/ana".into()],
         projects: vec!["app".into()],
@@ -86,7 +86,7 @@ fn a_one_letter_name_or_root_folder_is_never_a_rule() {
 #[test]
 fn a_shorter_secret_never_leaves_the_rest_of_a_longer_one() {
     let r = Redactor {
-        secrets: vec!["prod".into(), "prod_live_sk_9f8e7d6c".into()],
+        secrets: Secrets::default().with(["prod", "prod_live_sk_9f8e7d6c"]),
         ..Redactor::default()
     };
     let (text, _) = r.apply("key prod_live_sk_9f8e7d6c and prod");

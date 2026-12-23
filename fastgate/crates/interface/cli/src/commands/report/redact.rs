@@ -7,7 +7,7 @@
 mod credentials;
 mod paths;
 
-use fastgate_workspace::config::secret;
+use fastgate_workspace::config::secret::Secrets;
 use paths::{Inside, folders};
 use serde::Serialize;
 use std::path::Path;
@@ -25,7 +25,7 @@ pub(crate) struct Redaction {
 #[derive(Debug, Default)]
 pub(crate) struct Redactor {
     /// Values of variables whose names say they hold a secret.
-    pub secrets: Vec<String>,
+    pub secrets: Secrets,
     /// The checkout's absolute path in each spelling, such as as given and with links resolved.
     pub checkouts: Vec<String>,
     /// The home folder's absolute path in each spelling.
@@ -64,7 +64,7 @@ impl Redactor {
     /// Secret values and URL passwords masked as the config view masks them; where two secrets
     /// start at one place, the longest is masked, so a short one never leaves a long one's rest.
     fn masked(&self, text: &str, done: &mut Vec<Redaction>) -> String {
-        let out = secret::mask_values(text, &self.secrets);
+        let out = self.secrets.mask(text);
         let mask = fastgate_base::secret::MASK;
         let count = out
             .matches(mask)
@@ -147,7 +147,7 @@ pub(crate) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Reda
         checkouts.extend(canonical(path));
     }
     Redactor {
-        secrets: secret_values(),
+        secrets: Secrets::default().with(secret_values()),
         checkouts,
         users: users(&homes),
         homes,
