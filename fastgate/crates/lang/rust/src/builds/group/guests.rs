@@ -4,8 +4,12 @@
 //! Which packages a Cargo call names decides which features their dependencies get. So a call for
 //! the members and another for the targets that name their kinds can each compile the same package,
 //! with other features of what it depends on. Cargo's default kinds build every test of a package,
-//! so when the members test each package of such a target, their call holds its tests already. It
-//! takes them from there, and no call of the targets that name their kinds names its packages.
+//! so when the members test each package of such a target, their call holds its tests already. In a
+//! run of a member it takes them from there. In any other run it builds alone, with the features of
+//! its own packages. No call of the other targets that name their kinds names its packages.
+//!
+//! So a guest's pass can come from either build, and each run asks for both, as a run of one member
+//! does: a guest always plans the group, and is among the group's `guests` only where it takes part.
 
 use super::{features_stay_own, group, keeping_features_apart};
 use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare};
@@ -40,14 +44,10 @@ impl Declared {
     pub(super) fn groups(self) -> [RustGroup; 2] {
         let one_call = |shares| group(keeping_features_apart(shares), self.settings.clone());
         let mut host = one_call(self.default);
-        let (mut guests, others) = self
+        let (guests, others) = self
             .named
             .into_iter()
-            .partition::<Vec<_>, _>(|share| hosts(&host, share));
-        // Beside one member with the same packages, a target builds alone with the same features.
-        if let [only] = host.shares.as_slice() {
-            guests.retain(|guest| !same(&guest.packages, &only.packages));
-        }
+            .partition(|share| hosts(&host, share));
         host.guests = guests;
         [host, one_call(others)]
     }
@@ -60,8 +60,4 @@ fn hosts(host: &RustGroup, share: &RustShare) -> bool {
     share.packages.iter().all(tested)
         && features_stay_own(share, &host.shares)
         && host.shares.iter().all(alike)
-}
-
-fn same(a: &[String], b: &[String]) -> bool {
-    a.iter().all(|package| b.contains(package)) && b.iter().all(|package| a.contains(package))
 }

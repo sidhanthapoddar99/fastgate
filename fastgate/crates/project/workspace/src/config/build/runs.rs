@@ -225,14 +225,13 @@ pub struct RustGroup {
     /// Each member's own share of the build, in member order.
     pub shares: Vec<RustShare>,
     /// Targets that name their kinds, and whose packages the members test with Cargo's default
-    /// kinds. They take their tests from this build and add nothing to it.
+    /// kinds. In a run, those that take their tests from this build, which they add nothing to.
     pub guests: Vec<RustShare>,
-    /// The members and guests that the run selects.
-    pub selected: Vec<String>,
     /// The agreed build settings every member of the group shares.
     pub build_settings: BuildSettings,
-    /// Whether the target takes this build only when its build folder already holds it, and
-    /// builds its own packages alone when the folder does not.
+    /// Whether the target takes this build only when it proves fit, and else builds its own
+    /// packages alone: a member when its build folder already holds the build, a guest when a
+    /// member runs beside it and the build surely has all its tests.
     pub only_held: bool,
 }
 

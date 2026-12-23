@@ -4,8 +4,9 @@
 //! `cargo test` stops starting new crates after the first that fails to compile, so a failed
 //! build says little about the crates it never reached. A target whose own package reported a
 //! compile error fails with the build error, unless the call also turned on other targets'
-//! features, which can reach that package through Cargo's feature rules; then it builds alone, so
-//! another target's feature never fails it. A target with every test built takes them. Any other
+//! features, which can reach that package through Cargo's feature rules, or takes Cargo's default
+//! kinds where the target names fewer; then it builds alone, so another target's feature or test
+//! never fails it. A target with every test built takes them. Any other
 //! target of a failed build builds alone, so a broken crate of another target never fails it. A
 //! finished build that lacks a test Cargo always builds, or that left off a feature the target
 //! asked for in one of its own tests, is an error, never a pass, and so is a call that turns
@@ -35,22 +36,24 @@ pub(super) fn build(
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let (call, words, whole, target_dir, build_dir) = {
+    let planned_call = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
-        let call = call::of(ctx, metadata, group)?;
-        let words = command(settings, &call);
-        // A guest goes by the build of the members, whichever call it makes.
-        let whole = if group.guests.contains(call.share) {
-            command(settings, &call::whole(group, call.share))
-        } else {
-            words.clone()
-        };
-        let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
-        (call, words, whole, target_dir, build_dir)
+        call::of(ctx, metadata, group).map(|call| {
+            let words = command(settings, &call);
+            let dirs = crate::stale_guard::output_dirs(ctx, settings, metadata);
+            (call, words, dirs)
+        })
+    };
+    let Some((call, words, (target_dir, build_dir))) = planned_call else {
+        ctx.launcher
+            .note("fastgate: no build of the group is sure to have every test of this target");
+        return Ok(None);
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
-    let held = || Held::of(ctx, &whole, planned, &build_dir);
-    if group.only_held && !held().is_some_and(|held| held.is_there()) {
+    let held = || Held::of(ctx, &words, planned, &build_dir);
+    // A guest runs beside a member, whose build it takes whether or not the folder held it before.
+    let one_target = group.only_held && group.members.contains(&call.share.name);
+    if one_target && !held().is_some_and(|held| held.is_there()) {
         ctx.launcher
             .note("fastgate: this build folder does not hold the target's whole build");
         return Ok(None);
@@ -58,7 +61,7 @@ pub(super) fn build(
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
-    let shared_out = if group.only_held && group.selected.len() < 2 {
+    let shared_out = if one_target {
         let made = cargo::guarded_build(
             ctx,
             &argv,
@@ -86,7 +89,7 @@ pub(super) fn build(
         )?
     };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
-    if finished && shared_out.shared_build.is_none() && words == whole {
+    if finished && shared_out.shared_build.is_none() {
         held().inspect(Held::keep);
     }
     let build = match judge(
@@ -124,7 +127,8 @@ pub(super) fn build(
     Ok(Some(BuiltTarget {
         build,
         built: Built {
-            mode: Some(if group.members.len() == 1 && group.guests.is_empty() {
+            // Only the whole build of a narrowed target leaves its packages to Cargo.
+            mode: Some(if group.packages.is_empty() {
                 cargo::WHOLE
             } else {
                 cargo::GROUP
@@ -175,13 +179,13 @@ fn judge<'m>(
             ));
         }
         // Cargo's default kinds leave out a test that its manifest switches off.
-        if *targets != call.share.targets && !missing.is_empty() {
+        if call.builds_beyond(targets) && !missing.is_empty() {
             return Outcome::Alone(
                 "fastgate: the target's whole build leaves out the test this run asks for"
                     .to_owned(),
             );
         }
-    } else if let Some(outcome) = unfinished(call, metadata, own, &missing, parsed) {
+    } else if let Some(outcome) = unfinished(call, metadata, (own, targets), &missing, parsed) {
         return outcome;
     }
     parsed
@@ -200,7 +204,7 @@ fn judge<'m>(
 fn unfinished<'m>(
     call: &call::Call<'_>,
     metadata: &'m Metadata,
-    own: &BTreeSet<String>,
+    (own, targets): (&BTreeSet<String>, &RustTargets),
     missing: &[Unit],
     parsed: &BuildMessages,
 ) -> Option<Outcome<'m>> {
@@ -211,6 +215,12 @@ fn unfinished<'m>(
         .filter_map(|id| metadata.find(id).map(|package| package.name.as_str()))
         .collect();
     let others = call.others();
+    // The broken test may be one that the target does not name, so its package says nothing here.
+    let broken = if call.builds_beyond(targets) {
+        Vec::new()
+    } else {
+        broken
+    };
     if !broken.is_empty() && others.is_empty() {
         return Some(Outcome::Failed(broken));
     }
@@ -321,10 +331,9 @@ fn selects(targets: &RustTargets, target: &Target) -> bool {
     let Some(kind) = target.kind.first() else {
         return false;
     };
-    if targets.is_default() || targets.tests {
-        return target.test && (library(&target.kind) || TESTABLE.contains(&kind.as_str()));
-    }
-    named(targets, &target.kind, &target.name)
+    let by_default = targets.is_default() || targets.tests;
+    by_default && target.test && (library(&target.kind) || TESTABLE.contains(&kind.as_str()))
+        || named(targets, &target.kind, &target.name)
 }
 
 /// Whether the target keeps a test artifact of the group's build.
