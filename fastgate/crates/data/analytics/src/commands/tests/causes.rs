@@ -214,3 +214,28 @@ fn a_cause_is_counted_inside_the_index_of_placed_failures() {
         "{steps:?}"
     );
 }
+
+/// The versions and runs of a cause come from its stored failures.
+#[test]
+fn a_cause_names_the_first_and_the_last_run_that_met_it_and_their_versions() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let met = |id: &str, minute, fastgate: &str| Command {
+        fastgate: fastgate.into(),
+        ..on_t(id, minute, Some("boom"))
+    };
+    let (first, last) = (met("one", 1, "1.0.0"), met("three", 3, "2.0.0"));
+    keep(&mut store, &first);
+    keep(&mut store, &met("two", 2, "1.1.0"));
+    keep(&mut store, &last);
+    let shown = |by: &ShownBy| (by.command.clone(), by.fastgate.clone(), by.short_id.clone());
+    let named = |of: &Command, id: &str| (id.into(), of.fastgate.clone(), Some(of.made_short_id()));
+    let (seen, _) = newest(dir.path());
+    assert_eq!(seen.first.as_ref().map(shown), Some(named(&first, "one")));
+    assert_eq!(shown(&seen.last), named(&last, "three"));
+
+    let drop = "DELETE FROM command_run WHERE id = 'one'";
+    store.batch(|tx| tx.execute(drop, [])).expect("dropped");
+    let (seen, _) = newest(dir.path());
+    assert_eq!(seen.first, None, "a later run is not the first one");
+}
