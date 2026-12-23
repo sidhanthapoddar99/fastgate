@@ -25,6 +25,7 @@ The CLI may depend on any workspace crate. It takes these:
 - `fastgate-base`, for the run ID, the `FASTGATE_*` variable names, safe file reads and writes, the byte and duration formatters, the secret-name rule, the clock and child launch.
 - `fastgate-workspace`, for the config, selection, Git facts and the tree check.
 - `fastgate-store`, for where the home is, its run logs, project IDs and the checkout lock.
+- `fastgate-analyze`, for what the kept runs say in `fastgate analyze`.
 - `fastgate-analytics`, for the timings and insights that `times`, `home`, a run's and a gate's reports, and the run's slow-first order read and write.
 - `fastgate-exec`, for supervised children, scratch, native case dispatch and the supervisor on macOS and Windows.
 - `fastgate-link`, for the link between a coordinator and its workers: the sealed report, the live events and the parent proof. Its `test-link` feature, on only for the tests, lets `FG_TEST_LINK=portable` run the portable link on Linux.

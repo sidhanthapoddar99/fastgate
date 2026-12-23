@@ -1,0 +1,28 @@
+# fastgate-analyze
+
+Says what the kept runs of fastgate tell: where their time went, what each target cost, and everything about one run. Every answer is a pure function over the commands that `fastgate-analytics` keeps, with no file, no store and no clock inside, so this machine's store and another one's export give the same answer. The CLI reads the runs and prints the answers as `fastgate analyze`.
+
+A number that nobody measured is unknown and never zero, and a sum says how many of its parts are unknown.
+
+## Public API
+
+| Type or function | What it gives |
+|---|---|
+| `Filter`, `is_named` | which runs an answer is about. Every view takes the same filter |
+| `Time`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks, the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
+| `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
+| `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
+| `story`, `Story` | one run: what it was, where its time went, what set its end, its targets, its usual time, its failures and whether earlier runs had them, and what came next |
+
+Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.json` describes.
+
+## Depends on
+
+- `fastgate-analytics`, for the kept command and the key that is equal for equal causes.
+- `fastgate-base`, for who started a command.
+- `serde`, because every answer is written as JSON.
+- `fastgate-store`, in tests alone, for the guard that keeps them out of the account's own home.
+
+## Tests
+
+`src/tests/` has a test for each rule, over commands made by hand (`cargo test -p fastgate-analyze`). The CLI's `commands::analyze` tests prove that a store and its export give the same answer.

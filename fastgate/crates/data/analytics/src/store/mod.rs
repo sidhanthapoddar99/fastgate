@@ -11,12 +11,14 @@
 //! it stops writing instead of writing in a format it does not know.
 
 mod dump;
+mod import;
 mod migrate;
 pub(crate) mod peek;
 mod snapshot;
 mod stamp;
 
 pub use dump::Dumped;
+pub use import::{COMMAND_TABLES, Import};
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     KEYED_CASE_ROWS, MEANS_SCHEMA, NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA,

@@ -1,0 +1,166 @@
+//! `fastgate analyze`: what the kept runs say. Alone it adds up many runs, and `analyze run` tells
+//! everything about one. Both read this machine's store, or an export from any machine, and work
+//! out nothing here: `fastgate-analyze` does, over the records alone.
+
+mod args;
+mod kept;
+mod page;
+mod period;
+mod source;
+mod story;
+mod summary;
+#[cfg(test)]
+mod tests;
+mod zip;
+
+use super::load_args::{CONFIG_VAR, HOME_VAR};
+use super::named_run;
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use args::Asked;
+use clap::{Arg, ArgMatches, Command};
+use fastgate_analytics::commands;
+use kept::Kept;
+use source::Source;
+
+pub(crate) const SPEC: Spec = Spec {
+    name: "analyze",
+    group: Group::Results,
+    project: crate::frame::spec::Project::Anywhere,
+    command,
+    run,
+    docs: &[
+        Doc {
+            path: "analyze",
+            examples: &[
+                Example {
+                    run: "fastgate analyze",
+                    does: "The last 7 days of this project: core time, time to the verdict, threads used, where the time went, and the targets and runs that took the most",
+                },
+                Example {
+                    run: "fastgate analyze --since 2026-12-01 --until 24h --all-projects --command gate --result failed --starter codex --full --top 5",
+                    does: "The failed whole gates that Codex started in any project, from that day until a day ago",
+                },
+                Example {
+                    run: "fastgate analyze --from export.zip --since 92d --project shop --in-worktree main --target t --fastgate 0.7.0 --filtered",
+                    does: "The same from another machine's export: the runs of 0.7.0 that chose some cases of one target",
+                },
+            ],
+            failing: &[
+                Example {
+                    run: "fastgate analyze --since yesterday",
+                    does: "Exit 2: yesterday is no time; 24h, a day such as 2026-12-19 or a release such as 0.7.0 is",
+                },
+                Example {
+                    run: "fastgate analyze --from missing.zip",
+                    does: "Exit 2: there is no zip of that name",
+                },
+            ],
+            related: &["last", "status", "times", "export"],
+            exit_codes: &[
+                (0, "the runs were read; none that fits is not an error"),
+                (2, "a wrong filter, or a zip that is no export"),
+                (3, "the store could not be read"),
+            ],
+            schema: Some(include_str!("../../../../../schemas/commands/analyze.json")),
+            ..Doc::EMPTY
+        },
+        Doc {
+            path: "analyze run",
+            examples: &[
+                Example {
+                    run: "fastgate analyze run 4f2a9c01d7be",
+                    does: "Everything about the run with that ID: where its time went, what set its end, its targets, its usual time, its failures and what came next",
+                },
+                Example {
+                    run: "fastgate analyze run 4f2a9c --from export.zip",
+                    does: "The same for a run in another machine's export, named by the first 6 characters of its ID",
+                },
+            ],
+            failing: &[Example {
+                run: "fastgate analyze run 000000000000",
+                does: "Exit 2: no kept run has that ID",
+            }],
+            related: &["analyze", "last", "times"],
+            exit_codes: &[
+                (0, "the run was found, whatever its own result was"),
+                (2, "no kept run has that ID, or several do"),
+                (3, "the store could not be read"),
+            ],
+            schema: Some(include_str!(
+                "../../../../../schemas/commands/analyze-run.json"
+            )),
+            env: Some(&[HOME_VAR]),
+            ..Doc::EMPTY
+        },
+    ],
+    env: &[HOME_VAR, CONFIG_VAR],
+};
+
+fn command() -> Command {
+    Command::new("analyze")
+        .about("Show where the time of the kept runs went, or everything about one run")
+        .long_about(
+            "Add up the kept runs, of this machine or of an export from another one: the \
+             processor time their targets used (core time), the time from each command to its \
+             verdict, and how much of the granted threads was used. Then where the time went, how \
+             the runs ended, what they waited for, and the targets and runs that took the most. \
+             `fastgate analyze run <ID>` tells everything about one run. It reads the records \
+             only, never a log, and changes nothing. A number that nobody measured reads unknown, \
+             never 0, and a sum says how many of its parts are unknown. The store keeps the last \
+             92 days with runs.",
+        )
+        .args_conflicts_with_subcommands(true)
+        .arg(source::from_arg())
+        .args(args::filters())
+        .subcommand(
+            Command::new("run")
+                .about("Tell everything about one run: why it took that long, or why it failed")
+                .arg(
+                    Arg::new("id")
+                        .value_name("ID")
+                        .required(true)
+                        .help("The run's ID, or the first 6 characters or more; `fastgate last` and a run's details in the live view show it"),
+                )
+                .arg(source::from_arg()),
+        )
+}
+
+fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    match m.subcommand() {
+        Some(("run", sub)) => one(sub),
+        _ => many(m),
+    }
+}
+
+fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let source = Source::open(m)?;
+    let asked = Asked::read(&source, m)?;
+    let runs: Vec<&commands::Command> = asked.runs.iter().collect();
+    let read = fastgate_analyze::Read::of(&runs);
+    let summary = fastgate_analyze::summary(&runs, &asked.filter, asked.top);
+    Ok(Outcome::new()
+        .text(summary::text(&source.told, &asked, &read, &summary))
+        .field("source", &source.told)
+        .field("period", asked.period)
+        .field("filter", &asked.filter)
+        .field("read", &read)
+        .field("summary", &summary))
+}
+
+fn one(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let id = m.get_one::<String>("id").expect("the ID is required");
+    let source = Source::open(m)?;
+    let named = source.ask(|reader| named_run::one(reader, None, id))?;
+    let named = named.ok_or_else(|| named_run::none(id))?;
+    // The run comes from the same read as those it is compared with.
+    let history = source.runs(Some(&named.project), (i64::MIN, i64::MAX))?;
+    let run = history.iter().find(|run| run.id == named.id);
+    let run = run.ok_or_else(|| named_run::none(id))?;
+    let story = fastgate_analyze::story(run, &history);
+    let kept = Kept::of(&source, run)?;
+    Ok(Outcome::new()
+        .text(story::text(&source.told, &story, &kept))
+        .field("source", &source.told)
+        .field("run", &story)
+        .field("kept", &kept))
+}

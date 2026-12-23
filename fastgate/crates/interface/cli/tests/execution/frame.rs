@@ -21,7 +21,7 @@ fn bare_fastgate_prints_the_short_help_and_exits_2() {
     assert_eq!(code(&short), 0);
     assert_eq!(text, stdout(&short));
     assert!(
-        text.lines().count() <= 41,
+        text.lines().count() <= 42,
         "-h is longer than one screen:\n{text}"
     );
 }

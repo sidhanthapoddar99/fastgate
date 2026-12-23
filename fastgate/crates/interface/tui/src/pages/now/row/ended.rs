@@ -117,7 +117,10 @@ fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     };
     let mut spans = vec![Span::styled(fmt::took(r.whole_ms), t.bold())];
     if let Some(waited) = waited {
-        let what = r.wait_kind.as_deref().and_then(crate::say::wait);
+        let what = r
+            .wait_kind
+            .as_deref()
+            .and_then(fastgate_status::wait::for_what);
         let what = what.map_or(String::new(), |what| format!(" {what}"));
         let rest = if against.is_empty() {
             ""

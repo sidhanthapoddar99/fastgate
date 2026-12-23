@@ -105,10 +105,7 @@ fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
     let folder = Path::new(report).parent().and_then(Path::file_name);
     let folder = folder.expect("a folder").to_str().expect("a name");
     assert_ne!(run["id"], folder);
-    let home = sample.home.path().join("fastgate");
-    let reader = fastgate_analytics::timings::open_reader_at(&home);
-    let reader = reader.expect("it opens").expect("a history");
-    let found = fastgate_analytics::commands::find(&reader, folder).expect("a read");
+    let found = fastgate_analytics::commands::find(&sample.history(), folder).expect("a read");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].short_id.as_deref(), gate["short_id"].as_str());
     assert_eq!(found[0].report.as_deref(), Some(report));
@@ -124,36 +121,21 @@ fn an_id_of_another_project_is_said_to_be_one_and_never_looked_into() {
     let sample = Sample::new();
     let (run, out) = sample.json(&["run", "t", "--no-cache"]);
     assert_eq!(code(&out), 0, "{run}");
-    let home = sample.home.path().join("fastgate");
-    let reader = fastgate_analytics::timings::open_reader_at(&home);
-    let reader = reader.expect("it opens").expect("a history");
     let internal = run["run_id"].as_str().expect("an internal ID");
-    let ours = fastgate_analytics::commands::find(&reader, internal).expect("a read");
+    let ours = fastgate_analytics::commands::find(&sample.history(), internal).expect("a read");
     // Two runs of another project: one fits no run of this one, and one starts as ours does.
     let start = &id_in(&run)[..6];
     let theirs = [
         ("5-1-0", "abcdef000001".to_owned()),
         ("5-1-1", format!("{start}{start}")),
     ];
-    let located = fastgate_store::Located {
-        path: home,
-        source: fastgate_store::Source::Variable,
-    };
-    let home = fastgate_store::Home::open(&located).expect("the home");
-    let mut store = fastgate_analytics::Store::open(&home).expect("the store");
-    for (id, short_id) in theirs {
-        let command = fastgate_analytics::commands::Command {
-            id: id.into(),
-            short_id: Some(short_id),
-            project: "elsewhere".into(),
-            ..ours[0].clone()
-        };
-        let ended = fastgate_analytics::commands::Ended {
-            command: Some(&command),
-            ..Default::default()
-        };
-        fastgate_analytics::commands::record_ended(&mut store, ended).expect("kept");
-    }
+    let theirs = theirs.map(|(id, short_id)| fastgate_analytics::commands::Command {
+        id: id.into(),
+        short_id: Some(short_id),
+        project: "elsewhere".into(),
+        ..ours[0].clone()
+    });
+    sample.keep(&theirs);
     let (why, out) = sample.json(&["why", "t", "--run", start]);
     assert_eq!(code(&out), 0, "{why}");
     assert_eq!(why["run_id"], internal, "only this project's runs count");

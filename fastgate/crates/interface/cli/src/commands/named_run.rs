@@ -17,15 +17,19 @@ pub(crate) fn of_project(loaded: &Loaded, asked: &str) -> Result<Option<Command>
     fastgate_base::RunId::new(asked)?;
     let (project, reader) = runview::history(loaded)?;
     match reader {
-        Some(reader) => Ok(one(&reader, project.as_str(), asked)?),
+        Some(reader) => Ok(one(&reader, Some(project.as_str()), asked)?),
         None => Ok(None),
     }
 }
 
-/// The one run of `project` that `asked` names, or `None` when no kept run fits. A run of another
-/// project is an error that says so, and more than one of this project an error that lists them,
+/// The one run that `asked` names, of `project` or of all of them, or `None` when no kept run fits.
+/// A run of another project is an error that says so, and more than one an error that lists them,
 /// because a guess would tell of another run than the one that was meant.
-fn one(reader: &Reader, project: &str, asked: &str) -> fastgate_diag::Result<Option<Command>> {
+pub(crate) fn one(
+    reader: &Reader,
+    project: Option<&str>,
+    asked: &str,
+) -> fastgate_diag::Result<Option<Command>> {
     if is_short_id(asked) && asked.len() < SHORT_ID_LEAST {
         let why = format!(
             "{asked} is too short: a run's ID has {SHORT_ID_LEN} characters, and at least the \
@@ -35,7 +39,7 @@ fn one(reader: &Reader, project: &str, asked: &str) -> fastgate_diag::Result<Opt
     }
     let found = find(reader, asked)?;
     let (mut ours, others): (Vec<_>, Vec<_>) =
-        found.into_iter().partition(|run| run.project == project);
+        (found.into_iter()).partition(|run| project.is_none_or(|project| run.project == project));
     if ours.len() > 1 {
         return Err(ambiguous(asked, &ours).boxed());
     }
@@ -62,6 +66,11 @@ fn ambiguous(asked: &str, found: &[Command]) -> Diagnostic {
         fault = fault.note(format!("and {} more", found.len() - LISTED));
     }
     fault
+}
+
+/// That no kept run fits `asked`.
+pub(crate) fn none(asked: &str) -> Diagnostic {
+    Diagnostic::error(&RUN_NOT_NAMED, format!("no kept run has the ID {asked}"))
 }
 
 /// `4f2a9c01d7be: run in shop, 2 hours ago`.

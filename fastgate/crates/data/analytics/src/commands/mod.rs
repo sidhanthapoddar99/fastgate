@@ -19,14 +19,15 @@ pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
-    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity, project_of,
-    read, window,
+    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
+    first_of_version, newest_end, project_of, projects, read, started_in, window,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, find, is_short_id};
 pub use sums::spread;
 pub use write::{Ended, record_ended};
 
+use crate::outcome;
 use fastgate_base::starter::Starter;
 use std::time::Duration;
 
@@ -83,6 +84,18 @@ pub struct Command {
     pub targets: Vec<TargetCost>,
     pub reused: Vec<Reused>,
     pub failures: Vec<Failed>,
+}
+
+impl Command {
+    /// How it ended, as its exit code says.
+    pub fn result(&self) -> &'static str {
+        match self.exit {
+            0 => outcome::PASSED,
+            1 => outcome::FAILED,
+            130 => outcome::INTERRUPTED,
+            _ => outcome::NOT_RUN,
+        }
+    }
 }
 
 /// What one target that ran cost.

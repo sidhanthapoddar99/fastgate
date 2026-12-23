@@ -43,6 +43,8 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 | `plan` | `run_exit`: 3 when nothing changed, 0 when paths changed but none selects a test, null when targets would run |
 | `why` | `explanation.selection` and `explanation.cache` with `state` and `why`. From 0.4.2, asking about a TypeScript unit returns `checker` with `explanation` set to null |
 | `status --machine` | the live runs and the queue; `commands.listed` says whose runs the list holds (`project`) and how many (`limit`) |
+| `analyze` | `read`, the runs it was made from and how many lack a number, and `summary` with `cost`, `stages`, `waits`, `results`, `targets` and `longest`. Each time is `{"ms", "unknown"}`: `ms` is null when no part was measured, and with `unknown` above 0 it is at least that |
+| `analyze run` | `run` with `about`, `cost`, `stages`, `end`, `targets`, `reused`, `usual`, `failures` and `later`, and `kept` with the paths of the report and log |
 | `export` | `path` of the zip, `bytes`, `parts`, `redactions`, `left_out`, `note` and `read_before_sending` |
 | `--version` | `program` and `version` |
 
@@ -50,7 +52,7 @@ The fields of `run` in detail:
 
 | Field | Holds |
 |---|---|
-| `short_id` | from 0.7.1, the run's ID that a person sees and copies, for `fastgate why --run`. Also in a gate's document, in the `report` that `fastgate last --json` gives, and in each run of `fastgate status --machine --json`. Absent when nothing of the run was kept, as in a project without a home |
+| `short_id` | from 0.7.1, the run's ID that a person sees and copies, for `fastgate analyze run` and `fastgate why --run`. Also in a gate's document, in the `report` that `fastgate last --json` gives, and in each run of `fastgate status --machine --json`. Absent when nothing of the run was kept, as in a project without a home |
 | `verdict.state` | `green`, `red`, `could_not_run` or `no_work` |
 | `verdict.reason` | why the run is not green, in one line |
 | `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |

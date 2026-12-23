@@ -39,6 +39,11 @@ impl Saved {
         &self.report
     }
 
+    /// The run's log, while it is kept.
+    pub(crate) fn log(&self) -> Option<&Path> {
+        self.log_available.then_some(&*self.log_path)
+    }
+
     pub(crate) fn text(&self) -> String {
         let internal = self.report["run_id"].as_str().unwrap_or("unknown");
         let id = self.report["short_id"].as_str().map_or_else(
@@ -125,6 +130,15 @@ pub(crate) fn last(
     newest(directories, worktree, |report| {
         !failed || report["exit_code"] == 1
     })
+}
+
+/// The retained run whose report is at `report`. `None` when it is gone.
+pub(crate) fn saved(report: &Path) -> io::Result<Option<Saved>> {
+    let Some(mut saved) = read(report)? else {
+        return Ok(None);
+    };
+    saved.log_available = log_available(&saved.log_path)?;
+    Ok(Some(saved))
 }
 
 /// The retained run of `worktree` that one of `ids` names.

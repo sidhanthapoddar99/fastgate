@@ -566,6 +566,209 @@
           "additionalProperties": false
         }
       ]
+    },
+    "analyzed_time": {
+      "type": "object",
+      "description": "A sum of times. `ms` adds up what is known and is null when no part is; `unknown` counts the parts that nobody measured, so a sum with some is a least amount.",
+      "required": [
+        "ms",
+        "unknown"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "analyzed_cost": {
+      "type": "object",
+      "description": "What some runs cost.",
+      "required": [
+        "core",
+        "wall",
+        "held",
+        "utilisation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "core": {
+          "$ref": "#/$defs/analyzed_time",
+          "description": "The processor time of the targets."
+        },
+        "wall": {
+          "$ref": "#/$defs/analyzed_time",
+          "description": "From each command to its verdict. Runs side by side each count."
+        },
+        "held": {
+          "$ref": "#/$defs/analyzed_time",
+          "description": "The granted threads times the time each run held them."
+        },
+        "utilisation": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The part of the held threads that the targets used, over the runs that know both numbers. Null when none does."
+        }
+      }
+    },
+    "analyzed_stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stage",
+          "time",
+          "share"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "enum": [
+              "waited",
+              "ready",
+              "built",
+              "tested",
+              "finished",
+              "unknown"
+            ],
+            "description": "`waited` in line, `ready` for choosing targets and starting them, and `unknown` for the whole time of the runs that did not say."
+          },
+          "time": {
+            "$ref": "#/$defs/analyzed_time"
+          },
+          "share": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Of the whole time. Null when it is not known."
+          }
+        }
+      },
+      "description": "Where the time from command to verdict went, in that order. The parts add up to it."
+    },
+    "analyzed_run": {
+      "type": "object",
+      "description": "One run in a list.",
+      "required": [
+        "short_id",
+        "run_id",
+        "project",
+        "command",
+        "args",
+        "result",
+        "started_ms",
+        "whole_ms",
+        "waited_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "short_id": {
+          "$ref": "#/$defs/short_id_or_unknown"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "Its internal ID."
+        },
+        "project": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "What was asked for, such as `run` or `gate`."
+        },
+        "args": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its arguments without secrets. Null when they are not kept."
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_run",
+            "interrupted"
+          ]
+        },
+        "started_ms": {
+          "type": "integer",
+          "description": "In milliseconds since the Unix epoch."
+        },
+        "whole_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "From the command to its verdict."
+        },
+        "waited_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Of that, in line."
+        }
+      }
+    },
+    "analyzed_source": {
+      "type": "object",
+      "description": "Where the runs were read.",
+      "required": [
+        "kind",
+        "path",
+        "skipped"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "store",
+            "export"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The tables and columns of an export that this fastgate does not know, as `table` or `table.column`."
+        }
+      }
+    },
+    "short_id_or_unknown": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/short_id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The run's ID that a person sees. Null in an export made before 0.7.1."
     }
   },
   "if": {
