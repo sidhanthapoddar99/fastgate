@@ -79,7 +79,8 @@ fn a_failed_case_is_told_beside_a_process_that_a_template_build_left() {
     assert_eq!(row["cases"]["passed"], 1, "{report}");
     assert_eq!(row["cases"]["failed"], 1, "{report}");
     assert_eq!(report["failures"][0]["case"], "test_db.py test_binding");
-    assert_eq!(row["left_running"]["command"], "sleep 304", "{report}");
+    let sleep = crate::common::program("sleep");
+    assert_eq!(row["left_running"]["program"], sleep, "{report}");
     assert_no_workers(&sample);
 }
 

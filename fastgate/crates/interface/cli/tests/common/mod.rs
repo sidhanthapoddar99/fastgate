@@ -649,6 +649,32 @@ impl Sample {
     }
 }
 
+/// The file that a command by this name runs, as the system names a process's program: `dash` for
+/// `sh` on some systems.
+pub(crate) fn program(name: &str) -> String {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let found = std::env::split_paths(&path).find_map(|dir| dir.join(name).canonicalize().ok());
+    let file = found.as_deref().and_then(Path::file_name).expect(name);
+    file.to_str().expect("UTF-8").to_owned()
+}
+
+/// The files below `root` that hold `text`.
+pub(crate) fn files_with(root: &Path, text: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let holds = |path: &Path| {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    let below = |path: PathBuf| match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => files_with(&path, text),
+        Ok(meta) if meta.is_file() && holds(&path) => vec![path],
+        _ => Vec::new(),
+    };
+    files.flat_map(|entry| below(entry.path())).collect()
+}
+
 pub(crate) fn alive(pid: i32) -> bool {
     use fastgate_base::proc::{Stat, stat_path};
     std::fs::read_to_string(stat_path(pid))
