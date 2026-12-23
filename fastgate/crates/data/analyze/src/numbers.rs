@@ -249,6 +249,13 @@ pub(crate) fn waited(target: &TargetCost) -> Option<Duration> {
     }
 }
 
+/// How long a target took without what is known of its waits for others.
+pub(crate) fn own_time(target: &TargetCost) -> Duration {
+    target
+        .wall
+        .saturating_sub(waited(target).unwrap_or_default())
+}
+
 /// All that is known of a target's waits: for the lock of another command's build, and for others
 /// of its run. A run that did not record those still shows its wait for a build that served several
 /// of its targets.

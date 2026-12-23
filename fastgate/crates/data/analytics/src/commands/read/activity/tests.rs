@@ -121,6 +121,7 @@ fn measured(target: &str) -> TargetCost {
         placement: None,
         peak_bytes: Some(500),
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: Some(300),
         log: None,
     }
@@ -135,6 +136,7 @@ fn unmeasured(target: &str) -> TargetCost {
         cpu: Err("no cgroup measured it".into()),
         peak_bytes: None,
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: None,
         ..measured(target)
     }

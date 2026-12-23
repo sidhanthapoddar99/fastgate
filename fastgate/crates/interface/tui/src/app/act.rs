@@ -9,11 +9,12 @@ mod file;
 mod mark;
 mod mouse;
 mod moves;
+mod projects;
 mod setting;
 mod updates;
 
 use super::mode::{Mode, SettingPage, Step};
-use super::trail::{Choice, Picker};
+use super::trail::{Choice, Pick, Picker};
 use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
 use crate::model::look::Days;
@@ -45,6 +46,13 @@ pub(crate) enum Act {
     Range,
     /// Show or hide the runs given `--filter` or `--case`.
     Narrowed,
+    /// Show or hide the projects in temporary folders.
+    Temporary,
+    /// Choose the selected project for a removal, or leave it out again.
+    Choose,
+    ChooseTemporary,
+    /// Show what removing the chosen projects takes, in a box that asks.
+    RemoveProjects,
     /// Move the selected suggestion's status on.
     Mark,
     /// Take the recommended option of the selected row.
@@ -126,7 +134,9 @@ impl App {
             Act::Explain => self.step(Step::Explain),
             Act::Refresh => {
                 self.say("Reading everything again.");
-                return vec![Effect::Ask(Ask::Refresh)];
+                let mut effects = vec![Effect::Ask(Ask::Refresh)];
+                effects.extend(self.read_projects());
+                return effects;
             }
             Act::Restart => return self.restart(),
             Act::Find => self.step(Step::StartFind),
@@ -136,6 +146,10 @@ impl App {
             Act::Project => self.pick(),
             Act::Range => self.range(),
             Act::Narrowed => self.narrowed(),
+            Act::Temporary => self.temporary(),
+            Act::Choose => self.choose_selected(),
+            Act::ChooseTemporary => self.choose_temporary(),
+            Act::RemoveProjects => return self.preview_removal(),
             Act::Mark => return self.mark(),
             Act::Advice => return self.take_advice(),
             Act::AllAdvice => self.preview_advice(),
@@ -199,11 +213,21 @@ impl App {
                 return Vec::new();
             }
         };
-        let Some(project) = picker.marked().map(|row| row.project.clone()) else {
+        let Some(pick) = picker.marked().map(|row| row.pick.clone()) else {
             self.say("No project has this name. Esc keeps what was on.");
             return Vec::new();
         };
-        self.scope.project = project;
+        match pick {
+            Pick::One(project) => self.scope.project = Some(project),
+            Pick::All => self.scope.project = None,
+            Pick::Temporary => {
+                // The list opens again with them, or without.
+                self.temporary();
+                self.step(Step::Close);
+                self.pick();
+                return Vec::new();
+            }
+        }
         self.need = Need::Person;
         self.step(Step::Close);
         Vec::new()
@@ -279,13 +303,26 @@ impl App {
             return;
         }
         self.scope.narrowed = !self.scope.narrowed;
-        if let Some(held) = &mut self.held {
-            std::mem::take(&mut held.facts.aside).give(&mut held.doc);
-            held.facts.aside = crate::model::aside::Aside::take(&mut held.doc, self.scope.narrowed);
-        }
+        self.leave_out();
         self.say(match self.scope.narrowed {
             true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
             false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
+        });
+        self.need = Need::Person;
+    }
+
+    /// Shows or hides on every page the projects in temporary folders.
+    fn temporary(&mut self) {
+        let Some(known) = self.cx().map(|cx| cx.temporary()).filter(|n| *n > 0) else {
+            self.say("fastgate knows no project in a temporary folder.");
+            return;
+        };
+        self.scope.temporary = !self.scope.temporary;
+        self.leave_out();
+        let them = crate::fmt::count(known as u64, "temporary project", "temporary projects");
+        self.say(&match self.scope.temporary {
+            true => format!("Every page shows {them}. P hides them."),
+            false => format!("Every page hides {them}. P shows them, and Global can remove them."),
         });
         self.need = Need::Person;
     }

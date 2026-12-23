@@ -18,6 +18,7 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | `hours`, `Hours`, `By`, `Clock` | where the time went, in rows by one thing: project, target, command, worktree, starter, session, day or hour. By target the rows are those of `summary` |
 | `machine`, `Machine` | what the runs waited for in line, how many were at work at once, and the memory they were granted against what their targets held |
 | `failures`, `Failures` | each red cause once with its runs, and the targets that were red and green in one state |
+| `reuse`, `Reuse` | how often an earlier pass answered for a test target, why the others ran, and what the runs of chosen cases repeated |
 | `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
 | `findings`, `Finding`, `Rule`, `Sure` | what is worth doing about the time of some runs: at most five findings, the most hours first, each with its evidence, how sure it is, how much of its time an earlier finding counts too, and what shows more. Each file of `src/findings/` says what its rules count |
 | `TargetCosts` | what the suggestions about one target can win, by the same rules, for `fastgate improve` |

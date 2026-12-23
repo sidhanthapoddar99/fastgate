@@ -163,7 +163,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         SETTING,
         "↑↓",
-        "a setting's pop-up: pick an option, also j and k",
+        "a pop-up: pick an option, also j and k",
         &[
             (Down, Act::Move(By::Rows(1))),
             (Up, Act::Move(By::Rows(-1))),
@@ -187,7 +187,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         SETTING,
         "Enter",
-        "save the picked option, or edit the selected text",
+        "do or save what is picked, or edit the selected text",
         &[(Enter, Act::Enter)],
     ),
     key(
@@ -267,6 +267,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "P",
+        "show or hide the projects in temporary folders",
+        &[(Char('P'), Act::Temporary)],
+    ),
+    key(
+        PAGE,
         "Tab",
         "Activity: the next tab, and Shift+Tab the one before, also v and V",
         &[
@@ -293,6 +299,24 @@ pub(crate) const TABLE: &[Key] = &[
         "D",
         "Global: list every recommended option not taken, and take them all",
         &[(Char('D'), Act::AllAdvice)],
+    ),
+    key(
+        PAGE,
+        "Space",
+        "Global: choose the project of the row, or leave it out again",
+        &[(Char(' '), Act::Choose)],
+    ),
+    key(
+        PAGE,
+        "a",
+        "Global: choose every temporary project, or none of them",
+        &[(Char('a'), Act::ChooseTemporary)],
+    ),
+    key(
+        PAGE,
+        "X",
+        "Global: show what removing the chosen projects takes, and ask",
+        &[(Char('X'), Act::RemoveProjects)],
     ),
     key(
         PAGE,

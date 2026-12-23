@@ -56,7 +56,7 @@ pub struct Met {
 }
 
 /// A target that was red and green for the same command in the same worktree at the same commit,
-/// with no newer uncommitted file. Nobody recorded whether a file was reverted or deleted.
+/// with no newer uncommitted file and no change that a run itself found. Nobody recorded whether a file was reverted or deleted.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BothWays {
     pub project: String,

@@ -3,7 +3,7 @@
 //! ran whole for the same command.
 
 use super::judge::{Change, Side, Verdict};
-use crate::numbers::{core_of, core_time, past_wait, phase, share, waited};
+use crate::numbers::{core_of, core_time, own_time, past_wait, phase, share, waited};
 use fastgate_analytics::commands::{Cases, Command, TargetCost};
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -104,7 +104,7 @@ impl Sample {
 
     pub(crate) fn target(target: &TargetCost) -> Self {
         let waited = waited(target);
-        let own = target.wall.saturating_sub(waited.unwrap_or_default());
+        let own = own_time(target);
         // Other cases of the target can have run while one waited for the broker.
         let broker = waited.and(target.waits.broker);
         let work = phase(target, |p| {

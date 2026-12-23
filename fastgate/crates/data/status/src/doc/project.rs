@@ -35,6 +35,15 @@ pub struct ProjectStats {
     pub counted_in: Vec<String>,
 }
 
+/// The projects whose every checkout, and the repository it belongs to, lies in a folder for
+/// temporary files, such as those that trials and tests make.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporaryProjects {
+    /// Their IDs, in order.
+    pub projects: Vec<String>,
+    pub read_at_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Builds {
     pub worktrees: Vec<WorktreeBuild>,

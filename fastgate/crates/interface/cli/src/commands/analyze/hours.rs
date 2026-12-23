@@ -44,7 +44,7 @@ pub(super) const DOC: Doc = Doc {
         run: "fastgate analyze time --by week",
         does: "Exit 2: rows go by project, target, command, worktree, starter, session, day or hour",
     }],
-    related: &["analyze", "analyze machine", "times"],
+    related: &["analyze", "analyze machine", "analyze reuse", "times"],
     exit_codes: &[
         (0, "the runs were read; none that fits is not an error"),
         (2, "a wrong filter, or a zip that is no export"),

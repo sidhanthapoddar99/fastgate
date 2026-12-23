@@ -1,5 +1,6 @@
 //! The open page worked out: its rows in order and its sections.
 
+use super::message::RunsOf;
 use super::trail::Choice;
 use super::{App, Ask, Effect, Need, Work, listing};
 use crate::pages::runs::window::{self as runs_window, NEAR};
@@ -35,7 +36,7 @@ impl Shown {
     }
 
     /// The identity of every listed row.
-    pub(super) fn keys(&self) -> Vec<&RowKey> {
+    pub(in crate::app) fn keys(&self) -> Vec<&RowKey> {
         self.rows
             .iter()
             .map(|at| &self.fixed.items[*at].key)
@@ -87,6 +88,8 @@ impl App {
         self.ask_setup(effects);
         self.ask_settings(before, effects);
         self.ask_updates(effects);
+        self.ask_projects(before, effects);
+        self.leave_out();
         if self.page == Page::Integrations && self.agents == crate::cx::Agents::NotAsked {
             self.agents = crate::cx::Agents::Reading;
             effects.push(Effect::Work(Work::ReadIntegrations));
@@ -105,9 +108,14 @@ impl App {
         if activity != (before == Page::Activity) {
             effects.push(Effect::Ask(Ask::Activity(activity)));
         }
-        if self.runs_of != self.scope.project {
-            self.runs_of.clone_from(&self.scope.project);
-            effects.push(Effect::Ask(Ask::RunsOf(self.runs_of.clone())));
+        let hidden = self.held.as_ref().map(|held| held.facts.aside.hidden());
+        let runs_of = RunsOf {
+            project: self.scope.project.clone(),
+            without: hidden.into_iter().flatten().cloned().collect(),
+        };
+        if self.runs_of != runs_of {
+            self.runs_of.clone_from(&runs_of);
+            effects.push(Effect::Ask(Ask::RunsOf(runs_of)));
         }
         self.runs_asked = self.runs_window();
         if self.runs_asked != asked {

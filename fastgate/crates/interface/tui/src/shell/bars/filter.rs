@@ -1,5 +1,5 @@
 //! The filter line under the title, the same on every page: the days the page counts, the
-//! project it shows and whether it shows narrowed runs, each choice a chip that a click or its
+//! project it shows, and whether it shows temporary projects and narrowed runs, each choice a chip that a click or its
 //! key picks. On Activity the title's tabs are chips too. Drawing and the mouse both ask
 //! [`chips`], so they never disagree.
 
@@ -9,6 +9,7 @@ use crate::model::look::{Days, Tab};
 use crate::model::totals::Window;
 use crate::pages::Page;
 use crate::theme::{Role, Theme};
+use fastgate_status::Part;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
@@ -20,6 +21,8 @@ pub(crate) enum Chip {
     Days(Days),
     /// Opens the list of projects.
     Project,
+    /// Shows or hides the projects in temporary folders.
+    Temporary,
     /// Shows or hides the runs given `--filter` or `--case`.
     Narrowed,
     Tab(Tab),
@@ -156,8 +159,41 @@ pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
     })
 }
 
-/// The pieces of the filter line, left to right.
-fn pieces(app: &App) -> Vec<Piece> {
+/// What hiding temporary projects leaves out on `page`, for `?`.
+pub(crate) fn temporary_says(page: Page) -> Option<&'static str> {
+    has_line(page).then_some(())?;
+    Some(match page {
+        Page::Now => {
+            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
+             test's. A run of theirs that is active now stays, because it uses the machine."
+        }
+        Page::Disk => {
+            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
+             test's. What the drives hold and what fastgate keeps count them either way."
+        }
+        Page::Activity => {
+            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
+             test's. The numbers of each starter count them either way."
+        }
+        _ => {
+            "P hides the projects whose every folder is a temporary one, such as a trial's or a \
+             test's. The project of the folder in view always stays. Global can remove them."
+        }
+    })
+}
+
+/// The pieces of the filter line, left to right, with the shorter words where the longer ones
+/// have no `room`.
+fn pieces(app: &App, room: u16) -> Vec<Piece> {
+    let long = pieces_in(app, false);
+    let cells: usize = long.iter().map(|p| fmt_cells(&p.text)).sum();
+    match cells < usize::from(room) {
+        true => long,
+        false => pieces_in(app, true),
+    }
+}
+
+fn pieces_in(app: &App, short: bool) -> Vec<Piece> {
     let t = &app.theme;
     let mut line = Vec::new();
     let days = days_of(app.page);
@@ -187,6 +223,11 @@ fn pieces(app: &App) -> Vec<Piece> {
         app.scope.project.is_some(),
         (Chip::Project, Look::Choice),
     ));
+    if let Some(temporary) = temporary(app, short) {
+        line.push(gap(2));
+        line.extend(key(t, "P"));
+        line.push(temporary);
+    }
     if counts_runs(app.page) {
         line.push(gap(2));
         line.extend(key(t, "n"));
@@ -202,6 +243,29 @@ fn counted(app: &App) -> Days {
         Page::Improve => Days::Week,
         _ => days_now(app),
     }
+}
+
+/// The toggle of temporary projects, with how many it hides. `None` when there is none to hide, or
+/// nothing was read yet.
+fn temporary(app: &App, short: bool) -> Option<Piece> {
+    let t = &app.theme;
+    let cx = app.cx()?;
+    let number = crate::fmt::number(cx.temporary() as u64);
+    let (state, role) = match app.scope.temporary {
+        true => ("shown", Role::Warn),
+        false => ("hidden", Role::Dim),
+    };
+    let (text, role) = match (cx.temporary(), &cx.doc.temporary) {
+        (0, Some(Part::Unknown { .. })) => ("temporary unknown".to_owned(), Role::Warn),
+        (0, _) => return None,
+        _ if short => (format!("{number} {state}"), role),
+        _ => (format!("{number} temporary {state}"), role),
+    };
+    Some(Piece {
+        text: format!(" {text} "),
+        style: t.chip(false).patch(t.style(role)),
+        chip: Some(Chip::Temporary),
+    })
 }
 
 /// The narrowed toggle: in the warning colour while narrowed runs are shown, dim while they are
@@ -249,19 +313,24 @@ pub(crate) fn tab_pieces(app: &App) -> Vec<(String, Style, Option<Chip>)> {
 
 /// Each chip of the filter line in `row` with the cells it takes.
 pub(crate) fn chips(app: &App, row: Rect) -> Vec<(Rect, Chip)> {
-    place(pieces(app), row)
+    place(pieces(app, row.width), row)
         .into_iter()
         .filter_map(|(area, piece)| Some((area, piece.chip?)))
         .collect()
 }
 
-/// The pieces from the row's left, one cell in, as far as they fit.
+/// The pieces from the row's left, one cell in, as far as they fit. A key's letter never stands
+/// without the chip it is for.
 fn place(pieces: Vec<Piece>, row: Rect) -> Vec<(Rect, Piece)> {
     let mut x = row.x + 1;
     let mut placed = Vec::new();
     for piece in pieces {
         let width = u16::try_from(fmt_cells(&piece.text)).unwrap_or(u16::MAX);
         if x + width > row.right() {
+            let last = placed
+                .iter()
+                .rposition(|(_, p): &(Rect, Piece)| p.chip.is_some());
+            placed.truncate(last.map_or(placed.len(), |last| last + 1));
             break;
         }
         placed.push((Rect::new(x, row.y, width, 1), piece));
@@ -271,7 +340,7 @@ fn place(pieces: Vec<Piece>, row: Rect) -> Vec<(Rect, Piece)> {
 }
 
 pub(crate) fn draw(app: &App, buf: &mut Buffer, row: Rect) {
-    for (area, piece) in place(pieces(app), row) {
+    for (area, piece) in place(pieces(app, row.width), row) {
         buf.set_span(
             area.x,
             area.y,

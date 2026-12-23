@@ -98,6 +98,35 @@ impl Lease {
         !self.parked && self.transition.is_none()
     }
 
+    /// Whether a case holds room on the server for this copy's connections and one of the broker's.
+    /// A pool's copy has none: a standby one has no case yet, and the case of a used one gave its
+    /// room to the next. Nor has a parked copy, whose worker's room pays for its active one.
+    pub(crate) fn has_room(&self) -> bool {
+        self.online() && self.pool.is_none()
+    }
+
+    /// The name of the room that pays for the broker's connections of this copy, which is the
+    /// copy's own, if it has one.
+    pub(crate) fn room(&self) -> Option<&str> {
+        self.has_room().then_some(self.name.as_str())
+    }
+
+    /// Records that the copy's room has a connection to spare for the broker: the copy is made and
+    /// no connection that made it is left. Without the record a drop only waits for a place.
+    pub(crate) fn keep_spare(&self, cases_dir: &Path) {
+        let _ = std::fs::File::create(self.spare(cases_dir));
+    }
+
+    /// Takes the spare connection of the copy's room, which one drop can do once, whatever process
+    /// asks: an earlier drop that failed, or whose process was killed, may still have its own open.
+    pub(crate) fn take_spare(&self, cases_dir: &Path) -> bool {
+        std::fs::remove_file(self.spare(cases_dir)).is_ok()
+    }
+
+    fn spare(&self, cases_dir: &Path) -> PathBuf {
+        cases_dir.join(format!("{}.spare", self.name))
+    }
+
     pub fn copy(&self, run: &RunFile) -> Copy {
         Copy {
             name: self.name.clone(),

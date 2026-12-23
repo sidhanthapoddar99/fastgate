@@ -11,7 +11,7 @@ use super::{About, Claim, Found, Next, Part, Rule, Sure, count, id};
 use crate::compare::{FEW, is_whole_and_green};
 use crate::numbers::past_wait;
 use crate::story::alone_at_the_end;
-use fastgate_analytics::commands::{Command, TargetCost};
+use fastgate_analytics::commands::{Command, TargetCost, WhyRan};
 use fastgate_analytics::outcome;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -46,11 +46,6 @@ impl<'a> State<'a> {
             filter: run.filter.as_deref(),
         })
     }
-
-    /// Whether the run was to reuse no pass, so that it did not is no loss.
-    fn wants_a_new_run(&self) -> bool {
-        self.args.iter().any(|word| word == "--no-cache")
-    }
 }
 
 type Stated<'a> = (&'a Command, State<'a>);
@@ -63,6 +58,38 @@ pub(super) fn found<'a>(runs: &[&'a Command]) -> Vec<Found<'a>> {
     found
 }
 
+/// The commands that ran a target after they had been green in the same state, however they ended.
+fn after_green<'a>(known: &[Stated<'a>]) -> Vec<&'a Command> {
+    let mut green = HashSet::new();
+    let mut again = Vec::new();
+    for (run, state) in known {
+        // One that ran no target answered from its passes.
+        if run.targets.is_empty() || run.asked_for_new_runs() {
+            continue;
+        }
+        if green.contains(state) && !run.targets.iter().any(names_a_change) {
+            again.push(*run);
+        }
+        if run.result() == outcome::PASSED {
+            green.insert(*state);
+        }
+    }
+    again
+}
+
+/// Of these runs, oldest first: those that ran again after the same command was green in the same
+/// state, and how many do not say in what state they ran.
+pub(crate) fn repeats<'a>(runs: &[&'a Command]) -> (Vec<&'a Command>, usize) {
+    let known = stated(runs);
+    (after_green(&known), runs.len() - known.len())
+}
+
+/// Whether the run itself found that something a pass counts was different, and so another state.
+fn names_a_change(target: &TargetCost) -> bool {
+    let why = target.why_ran.as_ref();
+    why.is_some_and(|why| why.is(WhyRan::CHANGED))
+}
+
 fn stated<'a>(runs: &[&'a Command]) -> Vec<Stated<'a>> {
     let known = |run: &&'a Command| Some((*run, State::of(run)?));
     runs.iter().filter_map(known).collect()
@@ -70,19 +97,16 @@ fn stated<'a>(runs: &[&'a Command]) -> Vec<Stated<'a>> {
 
 /// The green commands that had been green in the same state.
 fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
-    let mut green = HashSet::new();
-    let mut claims = Vec::new();
-    for (run, state) in known {
-        // One that ran no target answered from its passes.
-        let ran = run.result() == outcome::PASSED && !run.targets.is_empty();
-        if ran && !state.wants_a_new_run() && !green.insert(*state) {
-            claims.extend(past_wait(run).map(|time| Claim {
-                run,
-                part: Part::PastTheWait,
-                time,
-            }));
-        }
-    }
+    let again = after_green(known).into_iter();
+    let again = again.filter(|run| run.result() == outcome::PASSED);
+    let claim = |run: &'a Command| {
+        past_wait(run).map(|time| Claim {
+            run,
+            part: Part::PastTheWait,
+            time,
+        })
+    };
+    let claims: Vec<Claim<'a>> = again.filter_map(claim).collect();
     let last = claims.last()?.run;
     let chose = claims.iter().filter(|c| c.run.filter.is_some()).count();
     let n = claims.len();
@@ -108,6 +132,9 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
     })
 }
 
+/// How many reasons a finding names.
+const REASONS: usize = 3;
+
 /// The kind of target whose reused passes the records name.
 const TEST: &str = "test";
 
@@ -121,6 +148,33 @@ fn at_the_end<'a>(run: &'a Command, about: About<'_>) -> Option<Claim<'a>> {
     })
 }
 
+/// One run of a target too many, and why the run says it was.
+type Again<'a> = (Claim<'a>, Option<&'a WhyRan>);
+
+/// What the runs say of why they ran the target again, the most often said first.
+fn reasons(whys: &[Option<&WhyRan>]) -> String {
+    let mut said: BTreeMap<String, usize> = BTreeMap::new();
+    for why in whys.iter().flatten() {
+        *said.entry(why.in_full()).or_default() += 1;
+    }
+    let mut said: Vec<_> = said.into_iter().collect();
+    said.sort_by_key(|(_, times)| std::cmp::Reverse(*times));
+    let said = said.iter().take(REASONS);
+    let said: Vec<String> = said
+        .map(|(why, times)| format!("{why} ({})", count(*times, "time")))
+        .collect();
+    let silent = whys.iter().filter(|why| why.is_none()).count();
+    match (said.is_empty(), silent) {
+        (true, _) => "the records do not say why it ran again".to_owned(),
+        (false, 0) => format!("the runs say why it ran again: {}", said.join("; ")),
+        (false, silent) => format!(
+            "the runs say why it ran again: {}; {} of them do not",
+            said.join("; "),
+            silent
+        ),
+    }
+}
+
 /// The tests that ran whole and green again and again and never answered from a pass.
 fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>> {
     let reused: HashSet<&str> = (runs.iter())
@@ -129,19 +183,21 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
     let is_it = |run: &Command, t: &&TargetCost| {
         t.kind == TEST && is_whole_and_green(run, t) && !reused.contains(t.target.as_str())
     };
-    let known = known.iter().filter(|(_, state)| !state.wants_a_new_run());
+    let known = known.iter().filter(|(run, _)| !run.asked_for_new_runs());
     let mut green = HashSet::new();
-    let mut ran: BTreeMap<&'a str, (usize, Vec<Claim<'a>>)> = BTreeMap::new();
+    let mut ran: BTreeMap<&'a str, (usize, Vec<Again<'a>>)> = BTreeMap::new();
     for (run, state) in known {
         for target in run.targets.iter().filter(|t| is_it(run, t)) {
             let (times, again) = ran.entry(&target.target).or_default();
             *times += 1;
-            if !green.insert((*state, &target.target)) {
-                again.extend(at_the_end(run, About::of(target)));
+            if !green.insert((*state, &target.target)) && !names_a_change(target) {
+                let claim = at_the_end(run, About::of(target));
+                again.extend(claim.map(|claim| (claim, target.why_ran.as_ref())));
             }
         }
     }
-    let found = |(target, (times, claims)): (&'a str, (usize, Vec<Claim<'a>>))| {
+    let found = |(target, (times, again)): (&'a str, (usize, Vec<Again<'a>>))| {
+        let (claims, whys): (Vec<_>, Vec<_>) = again.into_iter().unzip();
         let (n, last) = (claims.len(), claims.last()?.run);
         (times >= FEW).then(|| Found {
             rule: Rule::NeverReused,
@@ -157,7 +213,7 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
                 count(times, "time")
             ),
             sure: Sure::Likely,
-            why: format!("the records do not say why it ran again. {NOT_SAID}"),
+            why: format!("{}. {NOT_SAID}", reasons(&whys)),
             next: Next::Why {
                 target: target.to_owned(),
                 run: id(last),
@@ -189,9 +245,14 @@ pub(crate) fn both_ways<'a>(runs: &[&'a Command]) -> (Vec<InBoth<'a>>, usize) {
 
 fn both<'a>(known: &[Stated<'a>]) -> BTreeMap<About<'a>, Vec<Both<'a>>> {
     let mut states: HashMap<_, Both<'a>> = HashMap::new();
+    // How often a run found a change, after which it is another state whatever the rest says.
+    let mut changes: HashMap<_, usize> = HashMap::new();
     for (run, state) in known {
         for target in &run.targets {
-            let both = states.entry((About::of(target), *state)).or_default();
+            let what = (About::of(target), *state);
+            let changed = changes.entry(what).or_default();
+            *changed += usize::from(names_a_change(target));
+            let both = states.entry((what, *changed)).or_default();
             match target.status.as_str() {
                 outcome::PASSED => both.green += 1,
                 outcome::FAILED => both.red.push(run),
@@ -200,7 +261,7 @@ fn both<'a>(known: &[Stated<'a>]) -> BTreeMap<About<'a>, Vec<Both<'a>>> {
         }
     }
     let mut targets: BTreeMap<About<'a>, Vec<Both<'a>>> = BTreeMap::new();
-    for ((about, _), both) in states {
+    for (((about, _), _), both) in states {
         if both.green > 0 && !both.red.is_empty() {
             targets.entry(about).or_default().push(both);
         }

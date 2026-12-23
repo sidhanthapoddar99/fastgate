@@ -13,6 +13,7 @@ mod sums;
 #[cfg(test)]
 mod tests;
 mod waits;
+mod why_ran;
 mod write;
 
 pub use cause::{Cause, cause_key};
@@ -29,6 +30,7 @@ pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
 pub(crate) use short_id::{SHOWN_COLUMNS, shown, shown_columns};
 pub use sums::spread;
 pub use waits::for_what;
+pub use why_ran::WhyRan;
 pub use write::{Ended, record_ended};
 
 use crate::outcome;
@@ -100,6 +102,27 @@ impl Command {
             _ => outcome::NOT_RUN,
         }
     }
+
+    /// Whether it was asked to answer from no pass.
+    pub fn asked_for_new_runs(&self) -> bool {
+        let mut words = self.args.iter().flatten();
+        words.any(|word| word == "--no-cache")
+    }
+
+    /// Why `target`, one of its own, ran though an earlier pass could have answered for it. The
+    /// command itself can be the reason for all of them, which every version of fastgate kept.
+    /// `None`: not recorded, or the target never started.
+    pub fn why_ran(&self, target: &TargetCost) -> Option<WhyRan> {
+        if target.wall.is_zero() {
+            None
+        } else if self.filter.is_some() {
+            Some(WhyRan::new(WhyRan::CHOSEN))
+        } else if self.asked_for_new_runs() {
+            Some(WhyRan::new(WhyRan::NO_CACHE))
+        } else {
+            target.why_ran.clone()
+        }
+    }
 }
 
 /// What one target that ran cost.
@@ -120,6 +143,9 @@ pub struct TargetCost {
     pub phases: Measured<Phases>,
     /// What it waited for others inside its wall time.
     pub waits: Waits,
+    /// What its own look for a pass said. `None`: not recorded, as before 0.7.1, or it did not
+    /// look. [`Command::why_ran`] has the whole answer.
+    pub why_ran: Option<WhyRan>,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,

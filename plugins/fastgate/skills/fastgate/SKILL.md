@@ -30,7 +30,7 @@ Find your task in the table. Open its file before your first command or edit for
 | Read a failed run or an FG code | `references/10_fg-codes.md` |
 | A test is flaky or slow, or a case ran over its time limit | `references/07_flaky-and-slow.md` |
 | A run waits, or stops for memory | `references/06_queue-and-status.md` |
-| Say where the time of many runs went and what is worth doing about it, or why one run took so long or failed, by the run ID a person gives you or from another machine's export: `fastgate analyze`. Say whether something got faster since a week, a version or a run, and on which day: `fastgate analyze compare` and `trend`. Say on which day, in which worktree or by which agent the time went, whether the machine held the runs back, or what goes red again and again: `fastgate analyze time`, `machine` and `failures` | `references/19_analyze.md` |
+| Say where the time of many runs went and what is worth doing about it, or why one run took so long or failed, by the run ID a person gives you or from another machine's export: `fastgate analyze`. Say whether something got faster since a week, a version or a run, and on which day: `fastgate analyze compare` and `trend`. Say on which day, in which worktree or by which agent the time went, whether the machine held the runs back, what goes red again and again, or why tests ran again: `fastgate analyze time`, `machine`, `failures` and `reuse` | `references/19_analyze.md` |
 | Parse `--json` or the event stream, or branch on the exit code | `references/08_json-and-exit-codes.md` |
 | Call fastgate from a gate script or CI | `references/09_wiring.md` |
 | fastgate itself crashed, kept a wrong pass or gave an unclear error, or its maintainers ask for its logs | `references/11_report.md` |

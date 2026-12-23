@@ -188,7 +188,7 @@ fn both_ways(page: &mut Page, failures: &Failures, several: bool) {
     page.table(title, &columns, &rows);
     page.line(match rows.is_empty() {
         true => "",
-        false => "  one state: the same command in the same worktree at the same commit, with no newer uncommitted file. The records do not say whether a file was reverted or deleted in between",
+        false => "  one state: the same command in the same worktree at the same commit, with no newer uncommitted file and no change that a run itself found. The records do not say whether a file was reverted or deleted in between",
     });
     if failures.without_state > 0 {
         page.line(format!(

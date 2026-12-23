@@ -24,6 +24,37 @@ pub(crate) enum SettingPage {
     File(FileBox),
     /// The recommended options that Enter would take, all of them.
     Advice(crate::pages::setup::advice::Preview),
+    /// What removing the chosen projects takes, and whether to.
+    Removal(RemovalBox),
+}
+
+/// The box that asks before projects are removed. It opens on Cancel, and removes just what it
+/// showed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RemovalBox {
+    /// The projects a person chose, by ID.
+    pub(crate) asked: Vec<String>,
+    /// `None` until the program answers.
+    pub(crate) read: Option<Result<crate::projects::Removal, String>>,
+    /// Whether "remove" is picked, not "cancel".
+    pub(crate) remove: bool,
+    /// The first project in view.
+    pub(crate) top: usize,
+}
+
+impl RemovalBox {
+    /// The projects that would go, once that is known.
+    pub(crate) fn goes(&self) -> &[crate::projects::Going] {
+        match &self.read {
+            Some(Ok(removal)) => &removal.go,
+            _ => &[],
+        }
+    }
+
+    /// Picks "remove" or "cancel". "Remove" can be picked only once it is known what goes.
+    pub(crate) fn pick(&mut self, remove: bool) {
+        self.remove = remove && !self.goes().is_empty();
+    }
 }
 
 /// A config file shown as text: what it is, its text once read, and the first line in view.

@@ -14,6 +14,7 @@ mod findings;
 mod hours;
 mod machine;
 mod numbers;
+mod reuse;
 mod story;
 mod summary;
 #[cfg(test)]
@@ -31,6 +32,7 @@ pub use findings::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findi
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
+pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
     About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
 };

@@ -170,6 +170,16 @@ fn waits(page: &mut Page, summary: &Summary) {
     page.table("What the runs waited for the longest", &columns, &rows);
 }
 
+/// A count with its share of all of them, `3 (6%)`.
+pub(super) fn part_of(part: usize, all: usize) -> String {
+    match part {
+        0 => "0".to_owned(),
+        // Both are far below what a float holds.
+        #[allow(clippy::cast_precision_loss)]
+        _ => format!("{part} ({})", percent(part as f64 / all as f64)),
+    }
+}
+
 /// The title, the columns and the rows of the table of targets.
 pub(super) fn targets(
     targets: &[OfTarget],
@@ -191,20 +201,13 @@ pub(super) fn targets(
         Column::Number("core time"),
         Column::Number("most memory"),
     ];
-    // A count, with its share of all the times the target was asked for or ran.
-    let of = |part: usize, all: usize| match part {
-        0 => "0".to_owned(),
-        // Both are far below what a float holds.
-        #[allow(clippy::cast_precision_loss)]
-        _ => format!("{part} ({})", percent(part as f64 / all as f64)),
-    };
     let row = |t: &OfTarget| {
         vec![
             t.target.clone(),
             t.kind.clone().unwrap_or_default(),
             t.ran.to_string(),
-            of(t.reused, t.reused + t.ran),
-            of(t.failed, t.ran),
+            part_of(t.reused, t.reused + t.ran),
+            part_of(t.failed, t.ran),
             time(&t.time),
             mostly(&t.waited),
             mostly(&t.built),

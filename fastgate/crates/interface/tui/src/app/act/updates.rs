@@ -58,6 +58,7 @@ impl App {
         let what = match self.export {
             Export::Writing(_) => "an export is being written",
             _ if self.saving > 0 => "a change is being saved",
+            _ if self.projects.removing.is_some() => "projects are being removed",
             _ => return None,
         };
         Some(not_while(what))
@@ -69,7 +70,14 @@ impl App {
         // The page says where the zip is, and another view would not know.
         let exported = matches!(self.export, Export::Wrote(_) | Export::Failed(_));
         let reads = exported && self.page == Page::Export;
-        still >= PAUSE_MS && plain && !reads && self.back.is_none() && self.still_runs().is_none()
+        // Another view would not know which projects were chosen.
+        let chose = !self.projects.chosen.is_empty();
+        still >= PAUSE_MS
+            && !chose
+            && plain
+            && !reads
+            && self.back.is_none()
+            && self.still_runs().is_none()
     }
 
     /// The view is back, because the fastgate in its place could not start in its stead.

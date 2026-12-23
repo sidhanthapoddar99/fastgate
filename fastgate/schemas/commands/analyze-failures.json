@@ -213,7 +213,7 @@
                   }
                 }
               },
-              "description": "The targets that were red and green in one state, the most time first, as many as --top says. One state is the same command, worktree, commit and version of fastgate, with no newer uncommitted file. Nobody recorded whether a file was reverted or deleted."
+              "description": "The targets that were red and green in one state, the most time first, as many as --top says. One state is the same command, worktree, commit and version of fastgate, with no newer uncommitted file and no change that a run itself found. Nobody recorded whether a file was reverted or deleted."
             },
             "both_ways_in_all": {
               "type": "integer",

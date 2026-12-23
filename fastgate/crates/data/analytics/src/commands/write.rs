@@ -6,7 +6,7 @@ use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk, short_id};
 use crate::Store;
 use crate::insights::{Snapshot, track};
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WAITS_SCHEMA};
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -164,10 +164,21 @@ fn insert_target(
     let busy = t.cpu.as_ref().ok();
     let phases = t.phases.as_ref().ok();
     let (others, broker) = (t.waits.others.map(nanos), t.waits.broker.map(nanos));
-    let (newest, new_cells): (&str, &[&dyn ToSql]) = match known >= WAITS_SCHEMA {
-        true => (", others_wait_ns, broker_wait_ns", &[&others, &broker]),
-        false => ("", &[]),
-    };
+    let why = t.why_ran.as_ref();
+    let changed = why.filter(|why| !why.changed.is_empty());
+    let changed = changed.map(|why| why.changed.join("\n"));
+    let name = why.and_then(|why| why.name.as_ref());
+    let why = why.map(|why| &why.why);
+    let mut newest = String::new();
+    let mut new_cells: Vec<&dyn ToSql> = Vec::new();
+    if known >= WAITS_SCHEMA {
+        newest.push_str(", others_wait_ns, broker_wait_ns");
+        new_cells.extend([&others as &dyn ToSql, &broker]);
+    }
+    if known >= WHY_RAN_SCHEMA {
+        newest.push_str(", why_ran, ran_changed, ran_name");
+        new_cells.extend([&why as &dyn ToSql, &changed, &name]);
+    }
     let cells = params![
         id,
         t.target,
@@ -206,7 +217,7 @@ fn insert_target(
          VALUES ({marks})"
     );
     tx.prepare_cached(&sql)?
-        .execute(params_from_iter(cells.iter().chain(new_cells)))?;
+        .execute(params_from_iter(cells.iter().chain(&new_cells)))?;
     Ok(())
 }
 

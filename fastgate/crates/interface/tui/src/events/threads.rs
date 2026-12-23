@@ -2,7 +2,8 @@
 
 use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
 use crate::export::ExportMove;
-use crate::updates::{Errand, UpgradeMove};
+use crate::projects::{Answer, Errand};
+use crate::updates::{self, UpgradeMove};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
@@ -112,7 +113,7 @@ pub(super) fn documents(
                 Ask::Refresh => refresh = true,
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
-                Ask::RunsOf(project) => source.want_runs_of(project),
+                Ask::RunsOf(of) => source.want_runs_of(of.project, of.without),
                 Ask::RunsWindow(ask) => source.want_runs_window(ask),
             }
         }
@@ -125,7 +126,8 @@ pub(super) fn documents(
 impl Links {
     /// A look and an install may go over a slow network, so each has a thread of its own, and
     /// settings are saved meanwhile.
-    pub(super) fn run_errand(&mut self, errand: Errand) -> std::io::Result<()> {
+    pub(super) fn run_errand(&mut self, errand: updates::Errand) -> std::io::Result<()> {
+        use updates::Errand;
         self.installing |= errand == Errand::Install;
         let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
         thread("fastgate-tui-updates", move || {
@@ -145,6 +147,33 @@ impl Links {
             let said = |step| drop(mail.send(Mail::Said(Msg::Export(step))));
             let done = actions.export(&mut |progress| said(ExportMove::Step(progress)));
             said(ExportMove::Done(done));
+        })
+    }
+}
+
+impl Links {
+    /// A list walks folders and a removal deletes them, so each has a thread of its own. The end of
+    /// the view does not wait for a removal: one that is cut off is finished by a later one.
+    pub(super) fn run_projects(&mut self, errand: Errand) -> std::io::Result<()> {
+        let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
+        thread("fastgate-tui-projects", move || {
+            let said = |answer| drop(mail.send(Mail::Said(Msg::Projects(answer))));
+            match errand {
+                Errand::Read => {
+                    let read = actions.projects(false);
+                    let last = read.is_err();
+                    said(Answer::List { read, last });
+                    if !last {
+                        let read = actions.projects(true);
+                        said(Answer::List { read, last: true });
+                    }
+                }
+                Errand::Preview(asked) => {
+                    let read = actions.preview_removal(&asked);
+                    said(Answer::Preview { asked, read });
+                }
+                Errand::Remove(shown) => said(Answer::Removed(actions.remove_projects(&shown))),
+            }
         })
     }
 }

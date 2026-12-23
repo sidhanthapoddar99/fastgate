@@ -1,5 +1,5 @@
-//! What a run left on this machine beside its records: its report, which alone says why a target
-//! ran again, and its log.
+//! What a run left on this machine beside its records: its report, which tells in whole sentences why
+//! a target ran again, and its log.
 
 use super::source::{Kind, Source};
 use crate::frame::spec::Failure;

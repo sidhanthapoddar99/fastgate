@@ -1,6 +1,6 @@
 use super::{failed, run, secs, unmeasured};
 use crate::{Failures, failures};
-use fastgate_analytics::commands::Command;
+use fastgate_analytics::commands::{Command, WhyRan};
 
 fn told(runs: &[Command], only: Option<&str>, top: usize) -> Failures {
     failures(&runs.iter().collect::<Vec<_>>(), only, top)
@@ -105,4 +105,14 @@ fn a_target_that_was_red_and_green_in_one_state_is_named_with_its_red_runs() {
     assert_eq!(api.last.run_id, "c");
     assert_eq!((found.with_targets, found.without_state), (5, 1));
     assert_eq!(told(&runs, Some("web"), 10).both_ways_in_all, 0);
+
+    // A run that found a change is in another state, and so is what comes after it.
+    let mut changed = state("b", 1, true);
+    changed.targets[0].why_ran = Some(WhyRan {
+        why: WhyRan::CHANGED.into(),
+        changed: vec!["environment".into()],
+        name: None,
+    });
+    let runs = [state("a", 0, false), changed, state("c", 2, true)];
+    assert_eq!(told(&runs, None, 10).both_ways, []);
 }

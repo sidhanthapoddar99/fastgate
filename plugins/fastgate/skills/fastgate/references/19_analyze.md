@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, and `fastgate analyze trend <target>` since when. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <target>` since when, and `fastgate analyze reuse` why tests ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -19,11 +19,12 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Is this week faster than the week before? | `fastgate analyze compare` |
 | Why did this run take longer than that one? | `fastgate analyze compare <ID> <ID>`, the earlier one first |
 | Since when is this target slower? | `fastgate analyze trend <target>` |
+| Why do tests run again instead of answering from their last pass? | `fastgate analyze reuse` |
 | What happened on another machine? | `fastgate analyze --from <zip>`, with a zip that `fastgate export` wrote there |
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the target |
 | Why would this target run again now? | `fastgate why <target>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `time`, `machine` or `failures` after it, describes it.
+Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `time`, `machine` or `failures` after it, describes it.
 
 ## Many runs
 
@@ -114,7 +115,7 @@ Start with the first one and run its last line. The hours are time from a comman
 |---|---|---|
 | a target set the end of most runs | the time in which nothing else still ran | make it faster or split it (`15_test-speed.md`) |
 | runs waited for threads, or for memory | their waits in line | start fewer runs at once, or narrower ones (`06_queue-and-status.md`) |
-| a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | run its last line, which says why |
+| a test reused no pass | in the runs that asked the same again at the same commit, the time in which nothing else still ran | read the reasons its runs gave, then `fastgate analyze reuse --target <target>` |
 | one cause was red in 5 runs or more | the runs after the first one | fix the cause, or run only that case until it is green |
 | a target was red and green for the same command at the same commit | in its red runs, the time in which nothing else still ran | check first that no file was reverted or deleted in between, then make the case it names steady (`07_flaky-and-slow.md`) |
 | a target takes longer for each case since a day | in each run since, how much longer its cases took, as far as nothing else still ran. A wait for others is not in it, and runs before 0.7.1 since that day prove nothing | look at what changed on that day |
@@ -240,7 +241,7 @@ Its report and log are no longer kept.
 
 "What set its end" is the way to look for time: only a faster step on that way makes the run end earlier. Here the build of `api-tests` held up the other two, so the 47 s of building matter and the 8.9 s of `mail-tests` do not.
 
-A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. When its report is still on this machine, the answer says why each target ran again, and it ends with the paths of the report and the log.
+A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. The answer also says why each target ran again: in the words of the report while that is still on this machine, and later in the short words of "Why tests ran again". It ends with the paths of the report and the log.
 
 ## Did it get faster
 
@@ -284,18 +285,52 @@ The time is the core time divided by the threads used, so the two rows below it 
 - **Waits.** A target's time is without what it waited for others of its run, such as a shared build, a test slot or memory. fastgate records that since 0.7.1. `can be a wait` beside a difference means that it is not proven: some runs of the slower side do not say what they waited, or their waits for the test database are long enough to make it. Do not call the target slower or faster then. Look at its core time, which no wait changes, or compare runs of 0.7.1 or later.
 - **`trend`** shows the middle wait of each day beside the time. It gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
 
+## Why tests ran again
+
+`fastgate analyze reuse` takes the same filters as `fastgate analyze`. A part of what `--top 4` prints:
+
+```text
+An earlier pass answered for a test target 473 times, and the targets took 8h43m there. 13175 times a target ran: 152h14m, core time 517h45m (415 unknown).
+
+Why they ran
+  why                                        times    time  share              core time  names it gave
+  the command chose some of the cases        10344  62h55m    41%  215h13m (104 unknown)
+  no pass was there, and no change is named    862  25h35m    17%    82h54m (80 unknown)
+  changed: files                               614  20h53m    14%    69h48m (60 unknown)  gen/schema.rs (69)
+  no pass could count                          442  13h38m     9%    50h44m (58 unknown)  a rule (442)
+  and 6 more reasons
+
+The runs that chose some of the cases
+  9704 runs took 57h16m (43 unknown) after the wait in line. No pass answers for such a run and it leaves none, which is a choice and no fault
+  91 of them came after the same command was green at the same commit, with no newer uncommitted file: 18m34s
+  2063 of them do not say in what state they ran, so whether they repeated a green one is unknown
+```
+
+| Reason | What it means | What to do |
+|---|---|---|
+| the command chose some of the cases | `--case` or `--filter` was given, and such a run answers from no pass | nothing, when the cases were wanted. To check a whole change, run the target without it, because only that pass can be used again |
+| the command asked for new runs | `--no-cache` | leave it out |
+| changed: files | a file that the target counts was different | nothing, when the target tests that file. Else narrow what it counts (`fastgate why <target>` names it) |
+| changed: tools, toolchain, configuration, environment | something beside the code was different. Several names mean that all of them were | look for what changes it between runs, such as a variable that each session sets anew |
+| the first run in this checkout | no earlier run of it is on record there. Names after it are what differs from another worktree | nothing, when they are what the branch changes |
+| no pass was there, and no change is named | often the run before was red, so it left no pass | fix the red one first |
+| no pass could count | a rule or a setting let no pass count. The names beside it are the sentences that say which | do what the sentence says |
+| unknown | a fastgate before 0.7.1 ran it, or `[cache] reuse = false` is set | |
+
+- The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
+- Only tests count. The records do not name the passes that lint, typecheck and check reused.
+
 ## Traps
 
 - A period or a version differs in more than fastgate: the project's own code and tests changed too. Look at `cases` first, because more cases are more work. Only the same commit on the same machine proves that fastgate itself got faster.
 - When the machine was busier in one period, the time and the threads used say little. Trust the core time then.
-
 - There is no `analyze targets`, `waits`, `who`, `disk` or `cases`. Each of these words names the command that shows it.
 - "unknown" is not zero. `1h30m (2 unknown)` means at least 1h30m, because two parts were never measured. Never fill in a 0.
 - The times of targets add up to more than the runs took, because the targets of one run work side by side. Compare a target with itself, not with the run.
 - Red, stopped and narrowed runs count in `fastgate analyze`. Do not compare two of its answers by hand; `fastgate analyze compare` leaves such runs out.
 - `--worktree <name>` does not filter. As on every command, it acts as if started in that worktree. `--in-worktree` filters.
 - In a folder without a project it reads every project. `--from` does too, because an export gives the projects plain names, such as `project-1`.
-- An export's period counts back from its last run, not from today. It hides paths outside the exported checkout, so a run's worktree can be unknown, and it never says why a target ran again. Two causes that differ only in a hidden path look the same in it, so "failed so before" can count more runs than on the machine itself. One made before 0.7.1 holds no run IDs, so name a run by the internal ID the answer shows, and it does not say what caused a failure.
+- An export's period counts back from its last run, not from today. It hides paths outside the exported checkout, so a run's worktree can be unknown. Two causes that differ only in a hidden path look the same in it, so "failed so before" can count more runs than on the machine itself. One made before 0.7.1 holds no run IDs, so name a run by the internal ID the answer shows, and it does not say what caused a failure.
 - "Against its usual" compares with the last 20 green runs of the same command, word for word. It is missing below three of them, which is not a sign that all is well.
 - Exit 0 means that the runs were read, whatever their results were. Exit 2 means a wrong filter, an ID that no kept run has (FG1033), or a zip that is no export.
 - A run that is still going is not in it (`fastgate queue`). Runs are kept for 92 days, their reports and logs for a shorter time.

@@ -6,6 +6,18 @@ use crate::launch::tests::startup_ack::wait_for;
 use crate::launch::{Ended, Launch};
 use fastgate_base::sync::lock;
 
+/// Looks once, and then until `memory` is the run's own, for `seconds` at most. Each look asks systemd
+/// again for a moment only, and a busy one can take longer.
+fn look(events: &CapacityEvents, lease: &Lease, memory: u64, seconds: u64) {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        assert_eq!(events.grow(lease, 1, 2), 1, "the peer holds the other");
+        if lease.runner_memory() == memory || Instant::now() >= until {
+            return;
+        }
+    }
+}
+
 /// The run gave up on 8 GiB after its two seconds, and systemd raised the limit since then, or never
 /// read the request. Either way the next look gives everyone the memory, and the run may ask for more
 /// again.
@@ -28,14 +40,14 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     };
     wait_for(&root.path().join("runs"));
     let events = lease.subscribe(scoped(&lease.store), 2, || {}).unwrap();
-    for (gib, arrives) in [(8, true), (12, false)] {
+    for (gib, arrives, seconds) in [(8, true, 0), (12, false, 10)] {
         let promised = written(&lease, |record| record.promised_memory = Some(gib * GIB));
         lock(&lease.raises).awaited = Some(gib * GIB);
         if arrives {
             let raised = promised.raise(gib * GIB, Duration::from_secs(10));
             assert_eq!(raised, Ok(true));
         }
-        assert_eq!(events.grow(&lease, 1, 2), 1, "the peer holds the other");
+        look(&events, &lease, gib * GIB, seconds);
         let record = lease
             .store
             .registered_launch(&lease.registration())
