@@ -15,7 +15,7 @@ pub use usual::{Difference, Usual};
 
 use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
 use crate::summary::RunRow;
-use fastgate_analytics::commands::{Cases, Command, TargetCost};
+use fastgate_analytics::commands::{Cases, Command, TargetCost, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use serde::Serialize;
@@ -101,6 +101,8 @@ pub struct Ran {
     pub failed: Option<u32>,
     pub skipped: Option<u32>,
     pub not_run: Option<u32>,
+    /// Why no earlier pass answered for it. `None`: not recorded.
+    pub why_ran: Option<WhyRan>,
 }
 
 /// A target whose earlier pass stood in for a run of it.
@@ -134,7 +136,7 @@ pub fn story(run: &Command, history: &[Command]) -> Story {
         stages: stages([run]),
         grant: grant(run),
         end: end::of(run),
-        targets: run.targets.iter().map(ran).collect(),
+        targets: run.targets.iter().map(|t| ran(run, t)).collect(),
         reused: reused(run, &earlier),
         usual: usual::of(run, &earlier),
         failures: failure::all(run, &earlier),
@@ -174,7 +176,7 @@ pub(crate) fn grant(run: &Command) -> Grant {
     }
 }
 
-fn ran(t: &TargetCost) -> Ran {
+fn ran(run: &Command, t: &TargetCost) -> Ran {
     let ms = |time: Option<Duration>| time.map(millis);
     let core = core_time(t);
     let count = |of: fn(&Cases) -> u32| t.cases.as_ref().map(of);
@@ -198,6 +200,7 @@ fn ran(t: &TargetCost) -> Ran {
         failed: count(|c| c.failed),
         skipped: count(|c| c.skipped),
         not_run: count(|c| c.not_run),
+        why_ran: run.why_ran(t),
     }
 }
 

@@ -3,11 +3,12 @@
 use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
+use crate::commands::WhyRan;
 use crate::commands::short_id;
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
 use crate::store::{
     ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    WAITS_SCHEMA,
+    WAITS_SCHEMA, WHY_RAN_SCHEMA,
 };
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
@@ -77,11 +78,16 @@ pub(in crate::commands) fn whole(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,
            write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns, lock_wait_ns,
            phases_reason, placement, placement_reason, peak_bytes, log, passed, failed, skipped,
-           not_run, {}, {}, {}
+           not_run, {}, {}, {}, {}
          FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target",
         newest(MEANS_SCHEMA, "average_bytes", "NULL"),
         newest(OVERLAP_SCHEMA, "overlap", "NULL"),
         newest(WAITS_SCHEMA, "others_wait_ns, broker_wait_ns", "NULL, NULL"),
+        newest(
+            WHY_RAN_SCHEMA,
+            "why_ran, ran_changed, ran_name",
+            "NULL, NULL, NULL"
+        ),
     ))?;
     let mut reused = conn.prepare_cached(
         "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
@@ -179,6 +185,13 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         lock_wait: duration(row, 14)?,
     };
     let placement: Option<String> = row.get(16)?;
+    let why_ran = row.get::<_, Option<String>>(28)?.map(|why| {
+        Ok::<_, rusqlite::Error>(WhyRan {
+            why,
+            changed: lines(row.get::<_, Option<String>>(29)?.as_deref()),
+            name: row.get(30)?,
+        })
+    });
     let counts: [Option<u32>; 4] = [row.get(20)?, row.get(21)?, row.get(22)?, row.get(23)?];
     Ok(TargetCost {
         kind: row.get(0)?,
@@ -203,6 +216,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
             others: duration(row, 26)?,
             broker: duration(row, 27)?,
         },
+        why_ran: why_ran.transpose()?,
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,

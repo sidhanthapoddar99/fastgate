@@ -382,7 +382,8 @@
         "passed",
         "failed",
         "skipped",
-        "not_run"
+        "not_run",
+        "why_ran"
       ],
       "additionalProperties": false,
       "properties": {
@@ -513,6 +514,9 @@
             "null"
           ],
           "minimum": 0
+        },
+        "why_ran": {
+          "$ref": "envelope.json#/$defs/analyzed_why_ran"
         }
       }
     },

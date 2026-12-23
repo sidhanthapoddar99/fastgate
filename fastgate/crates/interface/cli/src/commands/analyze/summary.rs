@@ -218,7 +218,7 @@ fn longest(page: &mut Page, runs: &[RunRow], several: bool) {
 }
 
 /// The table with the project of each row at its left, when the rows can be of `several`.
-fn of_project<'a>(
+pub(super) fn of_project<'a>(
     several: bool,
     columns: &[Column],
     mut rows: Vec<Vec<String>>,
