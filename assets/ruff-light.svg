@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="520" viewBox="0 0 880 520" role="img" aria-label="Seconds to test ruff, cargo test against fastgate: Nothing changed 46 s against 0.22 s; One small edit 46 s against 1.9 s; New worktree 298 s against 9.5 s; First run, nothing built 292 s against 275 s. Bad tests caught: 1 of 5 against 5 of 5." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="520" viewBox="0 0 880 520" role="img" aria-label="Seconds to test ruff, cargo test against fastgate: Nothing changed 46 s against 0.63 s; One small edit 46 s against 2.2 s; New worktree 298 s against 8.6 s; First run, nothing built 292 s against 281 s. Bad tests caught: 1 of 5 against 5 of 5." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
 <rect width="880" height="520" rx="12" fill="#ffffff"/>
 <text x="28" y="38" font-size="19" font-weight="600" text-anchor="start" fill="#191919">Testing ruff, about 10,000 tests</text>
 <text x="28" y="61" font-size="14" font-weight="400" text-anchor="start" fill="#666666">Seconds, shorter is better. 8-core server.</text>
@@ -10,26 +10,26 @@
 <rect x="211" y="94" width="61.8792" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
 <text x="281.879" y="108" font-size="13" font-weight="400" text-anchor="start" fill="#666666">46 s</text>
 <rect x="211" y="114" width="3" height="18" rx="3" fill="#257de0" stroke="none"/>
-<text x="223" y="128" font-size="13" font-weight="400" text-anchor="start" fill="#191919">0.22 s</text>
-<text x="852" y="119" font-size="17" font-weight="600" text-anchor="end" fill="#191919">210× faster</text>
+<text x="223" y="128" font-size="13" font-weight="400" text-anchor="start" fill="#191919">0.63 s</text>
+<text x="852" y="119" font-size="17" font-weight="600" text-anchor="end" fill="#191919">73× faster</text>
 <text x="194" y="181" font-size="15" font-weight="400" text-anchor="end" fill="#191919">One small edit</text>
 <rect x="211" y="156" width="62.0134" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
 <text x="282.013" y="170" font-size="13" font-weight="400" text-anchor="start" fill="#666666">46 s</text>
 <rect x="211" y="176" width="3" height="18" rx="3" fill="#257de0" stroke="none"/>
-<text x="223" y="190" font-size="13" font-weight="400" text-anchor="start" fill="#191919">1.9 s</text>
-<text x="852" y="181" font-size="17" font-weight="600" text-anchor="end" fill="#191919">24× faster</text>
+<text x="223" y="190" font-size="13" font-weight="400" text-anchor="start" fill="#191919">2.2 s</text>
+<text x="852" y="181" font-size="17" font-weight="600" text-anchor="end" fill="#191919">21× faster</text>
 <text x="194" y="243" font-size="15" font-weight="400" text-anchor="end" fill="#191919">New worktree</text>
 <rect x="211" y="218" width="400" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
 <text x="620" y="232" font-size="13" font-weight="400" text-anchor="start" fill="#666666">298 s</text>
-<rect x="211" y="238" width="12.7517" height="18" rx="3" fill="#257de0" stroke="none"/>
-<text x="232.752" y="252" font-size="13" font-weight="400" text-anchor="start" fill="#191919">9.5 s</text>
-<text x="852" y="243" font-size="17" font-weight="600" text-anchor="end" fill="#191919">31× faster</text>
+<rect x="211" y="238" width="11.5436" height="18" rx="3" fill="#257de0" stroke="none"/>
+<text x="231.544" y="252" font-size="13" font-weight="400" text-anchor="start" fill="#191919">8.6 s</text>
+<text x="852" y="243" font-size="17" font-weight="600" text-anchor="end" fill="#191919">35× faster</text>
 <text x="194" y="305" font-size="15" font-weight="400" text-anchor="end" fill="#191919">First run, nothing built</text>
 <rect x="211" y="280" width="391.946" height="18" rx="3" fill="#b9b9b9" stroke="none"/>
 <text x="611.946" y="294" font-size="13" font-weight="400" text-anchor="start" fill="#666666">292 s</text>
-<rect x="211" y="300" width="369.128" height="18" rx="3" fill="#257de0" stroke="none"/>
-<text x="589.128" y="314" font-size="13" font-weight="400" text-anchor="start" fill="#191919">275 s</text>
-<text x="852" y="305" font-size="17" font-weight="600" text-anchor="end" fill="#191919">6% faster</text>
+<rect x="211" y="300" width="377.181" height="18" rx="3" fill="#257de0" stroke="none"/>
+<text x="597.181" y="314" font-size="13" font-weight="400" text-anchor="start" fill="#191919">281 s</text>
+<text x="852" y="305" font-size="17" font-weight="600" text-anchor="end" fill="#191919">4% faster</text>
 <path d="M210 86V328" stroke="#e4e4e4"/>
 <path d="M28 346H852" stroke="#e4e4e4"/>
 <text x="28" y="380" font-size="19" font-weight="600" text-anchor="start" fill="#191919">Safety: bad tests caught</text>

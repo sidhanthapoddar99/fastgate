@@ -145,7 +145,7 @@ fastgate_reserve() {    # $1 = tool
   # inode, size and mtime, so rewriting the same bytes before every run defeated result reuse.
   # FG_RAM_BUDGET (such as 14GiB) lets fastgate place native Cargo builds in RAM; unset keeps them on disk.
   local want
-  want=$(printf '[reserve]\ncpu = "0"\n'; [[ -z ${FG_RAM_BUDGET:-} ]] || printf '[builds]\nram-budget = "%s"\n' "$FG_RAM_BUDGET"
+  want=$(printf '[reserve]\ncpu = "0"\n[vulnerabilities]\nenabled = false\n'; [[ -z ${FG_RAM_BUDGET:-} ]] || printf '[builds]\nram-budget = "%s"\n' "$FG_RAM_BUDGET"
     [[ -z $arm ]] || printf '%s\n' "$arm")
   [[ -f $FASTGATE_HOME/fastgate.toml && $(cat "$FASTGATE_HOME/fastgate.toml") == "$want" ]] || printf '%s\n' "$want" > "$FASTGATE_HOME/fastgate.toml"
 }
