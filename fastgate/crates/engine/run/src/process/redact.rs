@@ -2,7 +2,7 @@
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
 use fastgate_base::secret::url_passwords;
-use fastgate_workspace::config::secret::mask_values;
+use fastgate_workspace::config::secret::Secrets;
 
 fn regex_escape(text: &str) -> String {
     text.chars()
@@ -13,10 +13,10 @@ fn regex_escape(text: &str) -> String {
         .collect()
 }
 
-/// The secret values and literal encodings to hide, longest first.
+/// The secret values and literal encodings to hide.
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
-    values: Vec<String>,
+    secrets: Secrets,
 }
 
 impl Redactor {
@@ -33,13 +33,11 @@ impl Redactor {
         self.with_values(values.into_iter().map(str::to_owned))
     }
 
-    pub(crate) fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {
-        for value in values {
-            if value.trim().is_empty() {
-                continue;
-            }
+    pub(crate) fn with_values(self, values: impl IntoIterator<Item = String>) -> Self {
+        let shown = values.into_iter().filter(|v| !v.trim().is_empty());
+        let encoded = shown.flat_map(|value| {
             let json = serde_json::to_string(&value).expect("a string always serializes");
-            self.values.extend([
+            [
                 json[1..json.len() - 1].to_owned(),
                 value.replace('\'', "'\\''"),
                 value
@@ -50,12 +48,11 @@ impl Redactor {
                     .replace('\'', "&apos;"),
                 regex_escape(&value),
                 value,
-            ]);
+            ]
+        });
+        Self {
+            secrets: self.secrets.with(encoded),
         }
-        self.values
-            .sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
-        self.values.dedup();
-        self
     }
 
     /// Command arguments can carry a URL credential even when no environment variable has it.
@@ -127,12 +124,12 @@ impl Redactor {
     /// Whether masking could cover any part of this name, without allocating
     /// the masked text for each candidate in a file inventory.
     pub(crate) fn protects(&self, text: &str) -> bool {
-        self.values.iter().any(|value| text.contains(value)) || url_passwords(text).next().is_some()
+        self.secrets.found_in(text) || url_passwords(text).next().is_some()
     }
 
     /// Masks the original text once, including overlapping values.
     pub fn apply(&self, text: &str) -> String {
-        mask_values(text, &self.values)
+        self.secrets.mask(text)
     }
 }
 

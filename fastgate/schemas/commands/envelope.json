@@ -236,7 +236,7 @@
     "tracked_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "message"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "message", "time_ms", "no_time"],
       "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
       "properties": {
         "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
@@ -249,7 +249,9 @@
         "first": {"$ref": "#/$defs/tracked_suggestion/properties/first"},
         "last": {"$ref": "#/$defs/tracked_suggestion/properties/last"},
         "set": {"$ref": "#/$defs/tracked_suggestion/properties/set"},
-        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."}
+        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."},
+        "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "How much time the runs of the period can win by it at most, by the rules of the findings of fastgate analyze. Suggestions about one target share one time. Null when no_time says why there is none."},
+        "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null. closed: it stands under closed. older: its target got slower before the period, whose runs do not know the old time. unknown: the kept runs do not say. Null when there is a time."}
       }
     },
     "packages": {
@@ -633,6 +635,39 @@
         "unknown": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "analyzed_why_ran": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Why no earlier pass answered for the target. null: the run did not record it, as before fastgate 0.7.1, or the target never started.",
+      "required": [
+        "why",
+        "changed",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "why": {
+          "type": "string",
+          "description": "`chosen`: the command chose some of the cases, which answers from no pass. `no_cache`: the command asked for new runs. `changed`: something that a pass counts was different. `first`: this checkout had no earlier run of it. `no_pass`: no pass was there, and the run named no change. `refused`: a rule or a setting let no pass count. `checked`: a pass matched, and the run was to check it. `parts`: its parts ran for different reasons. A newer fastgate can have other words."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts of what a pass counts that were different, such as `files` or `toolchain`: since the last run in this checkout, or for `first` from the last one in another worktree."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The first name the run had: an environment variable, a file that Git ignores, or for `refused` the reason. A changed file that Git tracks is not named."
         }
       }
     },
@@ -1036,7 +1071,8 @@
         "before",
         "after",
         "by",
-        "verdict"
+        "verdict",
+        "can_be_waiting"
       ],
       "additionalProperties": false,
       "properties": {
@@ -1055,6 +1091,10 @@
         },
         "verdict": {
           "$ref": "#/$defs/analyzed_verdict"
+        },
+        "can_be_waiting": {
+          "type": "boolean",
+          "description": "A clear difference can be a wait for others: the slower side does not say what it waited, or its waits for the database broker are long enough to make it."
         }
       }
     },

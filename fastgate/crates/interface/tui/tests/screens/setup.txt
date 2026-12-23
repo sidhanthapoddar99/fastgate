@@ -6,7 +6,7 @@
  │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2 set here  │ │ none            │▐
  │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 17       │ │ runs stay here  │▐
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
- │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
+ │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ ·     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
  │ 7     │ │ Tips after a run        on              ✓ recommended  …global   │
@@ -40,9 +40,9 @@
  │ Analytics        · │ │ Updates                                                                                     │▐
  │ Improve          7 │ │ Check once a day                               ● on              ✓ recommended  … default   │▐
  │ Vulnerable    !2 · │ │ Check for updates now                          you have 0.1.230                             │▐
- │ AI slop guard    · │ │ Install update                                 no update found                              │▐
- │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
+ │ AI slop guard    · │ │ Install update                                 no update found                              │
+ │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
  │ Settings           │ │ budget                                         ·                 ✓ recommended  …ocal  +1   │
  │ In force         8 │ │ threads                                        ·                 up to project  … project   │
  │▌Global        !1 9 │ │ lint.fix                                       ·                 ✓ recommended  …ct local   │
@@ -88,11 +88,11 @@
  │ In force         8 │ │ threads                                                  ·                 up to project  8  project                                │▐
  │▌Global        !1 9 │ │ lint.fix                                                 ·                 ✓ recommended  yes  project local                        │▐
  │ Project          · │ │ format.mode                                              ·                 ✓ recommended  check  default                            │▐
- │ Project local    · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │▐
- │ Export           · │ │ warnings.unowned-paths                                   ·                 ✓ recommended  yes  default                              │▐
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Help             ? │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
- │ Integrations     · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │▐
+ │ Project local    · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │
+ │ Export           · │ │ warnings.unowned-paths                                   ·                 ✓ recommended  yes  default                              │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Help             ? │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Integrations     · │ │ Cores tests may use                                      24 cores (75%)    ✓ recommended  90%  global                               │
  │                    │ │ The cores kept free, while one run is alone              keep              ✓ recommended                                            │
  │                    │ │ Priority of builds and tests                             normal            ✓ recommended                                            │
  │                    │ │ Rust builds in memory                                    off               ✓ recommended  unset                                     │
@@ -117,28 +117,28 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
- │ Runs             2 │ │ Clean old Rust builds: after how many days     2 days            ✓ recommended              │
- │ Errors        ✗2 3 │ │ Clean old Rust builds: copies of each crate …  8 copies          ✓ recommended              │
- │                    │ │ clean-old-builds                               2                 ✓ recommended  2  global   │
- │ Resources          │ │ cache.env-mode                                 ·                 ✓ recommended  … default   │
- │ Speed            4 │ │ log.keep                                       100               50             …  global   │
- │ Disk             5 │ │ db.path                                        ·                 ✓ recommended  unset       │
- │ Activity         6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭ Storage · on disk, and what clears it ──────────────────────────────────────────────────────╮
- │                    │ │ Build folders                 213 GB in 9 checkouts                                         │
- │ Analytics          │ │ Room left                     429 GB free on fastgate's disk                                │
- │ Analytics        · │ │ fastgate cache status         Shows the bytes each project keeps.                           │
- │ Improve          7 │ │ fastgate cache prune          Shows what the retention settings would remove, and removes … │
- │ Vulnerable    !2 · │ │ fastgate cache prune --apply  Removes it: old passes and old Rust build files past the ret… │
- │ AI slop guard    · │ │ fastgate db gc                Drops what ended test runs left in their databases, and stop… │
+ │ Runs             2 │ │ [ ]  harbor         1,207  13:32       18.4 GB                   ~/projects/harbor          │
+ │ Errors        ✗2 3 │ │ [ ]  notebook         311  11:32        2.1 GB                   ~/projects/notebook        │
+ │                    │ │ [ ]  lumen            164  Fri 12:32    840 MB                   ~/projects/lumen           │
+ │ Resources          │ │ [ ]  trial-01           4  Fri 11:32     41 MB  temporary        /tmp/fg-trials/01/shop     │
+ │ Speed            4 │ │      trial-02           5  Fri 04:32     42 MB  active           a run of it is alive       │
+ │ Disk             5 │ │ [ ]  trial-03           6  Thu 21:32     43 MB  temporary, gone  /tmp/fg-trials/03/shop     │
+ │ Activity         6 │ │ [ ]  trial-04           7  Thu 14:32     44 MB  temporary        /tmp/fg-trials/04/shop     │
+ │ Remote CI        · │ │ [ ]  trial-05           3  Thu 07:32     45 MB  temporary        /tmp/fg-trials/05/shop     │
+ │                    │ │ [ ]  trial-06           4  Thu 00:32     46 MB  temporary, gone  /tmp/fg-trials/06/shop     │
+ │ Analytics          │ │      17 projects    3,595              62.9 GB                                              │
+ │ Analytics        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Improve          7 │ ╭ Clean up projects · nothing goes before you say yes ────────────────────────────────────────╮
+ │ Vulnerable    !2 · │ │ Choose the temporary ones  a   11 projects                                                  │
+ │ AI slop guard    · │ │ Remove the chosen ones     X   none is chosen                                               │
  │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Remote ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Settings           │ │ Nothing to set yet: fastgate runs every check on this machine.                              │
  │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │▌Global        !1 9 │ ╭ Experimental ───────────────────────────────────────────────────────────────────────────────╮
- │ Project          · │ │ Nothing is experimental in this version.                                                    │▐
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
- │ Export           · │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮▐
+ │ Project          · │ │ Nothing is experimental in this version.                                                    │
+ │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Export           · │ ╭ Languages ──────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ Rust                                                                                        │▐
  │ Help             ? │ │ no-deps                                        ·                 ✓ recommended  … default   │▐
  │ Integrations     · │ │ test.doctests                                  ·                 ✓ recommended  … project   │▐
@@ -161,7 +161,7 @@
  │ 2     │ ╭ Version ──╮ ╭ Abilities ──╮ ╭ Settings ───╮ ╭ Machines ──────────╮▐
  │ 3 ?   │ │ 0.1.230   │ │ unknown     │ │ 2 set here  │ │ none               │▐
  │ 4     │ │ unknown   │ │ unknown     │ │ of 17       │ │ runs stay here     │▐
- │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
+ │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ ·     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
  │ ·     │ │▌Colours of the live v…  violet          ✓ recommended            │
@@ -330,11 +330,11 @@
  │ Vulnerable    !2 · │      ╭ Setup · Clean old Rust builds: after how many days ──────────────────────────────────────────────────────────────────────╮
  │ AI slop guard    · │      │                                                                                                                          │
  │ Code quality     · │      │   For incremental builds, the Rust compiler keeps old copies of each crate, and target/ grows by gigabytes. Once a       │
- │                    │      │   day, fastgate removes the copies no build wrote for this many days. Stored passes and your finished builds are never   │
- │ Settings           │      │   touched; a crate whose copy went builds a little longer once.                                                          │
+ │                    │      │   day, fastgate removes the copies no build wrote for this many days, and its own build folders of checkouts that are    │
+ │ Settings           │      │   gone. Stored passes and your finished builds are never touched; a crate whose copy went builds a little longer once.   │
  │ In force         8 │      │                                                                                                                          │
- │▌Global        !1 9 │      │     ○ off                  ⚠ Old copies stay until you remove them, for example with cargo clean, and target/ keeps      │
- │ Project          · │      │                            growing.                                                                                      │
+ │▌Global        !1 9 │      │     ○ off                  ⚠ Old copies, and the builds of checkouts that are gone, stay until you run fastgate cache    │
+ │ Project          · │      │                            prune --apply, and the disk fills up.                                                         │
  │ Project local    · │      │                                                                                                                          │
  │ Export           · │      │     ○ 1 day                Frees the most disk. A crate you come back to after a day builds longer once.                 │
  │                    │      │                                                                                                                          │

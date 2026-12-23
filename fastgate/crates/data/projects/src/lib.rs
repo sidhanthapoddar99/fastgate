@@ -13,5 +13,5 @@ mod tests;
 
 pub use choice::{Choice, Chosen, Filter, Kept};
 pub use holds::Bytes;
-pub use list::{Project, read};
+pub use list::{Project, read, temporary};
 pub use removal::{Removal, Removed, Stopped, Swept, sweep};

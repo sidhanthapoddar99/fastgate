@@ -135,6 +135,10 @@ pub(crate) struct Boxed {
     pub(crate) rows: Vec<usize>,
     /// The first of them in view.
     pub(crate) top: usize,
+    /// Only some of its rows are in view at once.
+    pub(crate) limited: bool,
+    /// Its last row is the sum of the others, which stays in view under them.
+    pub(crate) sum: bool,
 }
 
 impl Boxed {
@@ -441,6 +445,8 @@ fn stack_all(
             lines,
             rows: group.1.clone(),
             top: first,
+            limited: false,
+            sum: false,
         });
         y += height;
     }

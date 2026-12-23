@@ -94,6 +94,13 @@
             "secs": 0,
             "nanos": 50371694
           },
+          "waits": {
+            "others": {
+              "secs": 0,
+              "nanos": 19000000
+            },
+            "broker": null
+          },
           "tool": null,
           "peak_bytes": 4583424,
           "peak_scope": "cgroup slice",

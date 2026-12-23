@@ -75,7 +75,7 @@ fn a_read_file_that_changed_withholds_this_pass_and_keeps_its_exact_path() {
         why.contains("dist/data/report.xml") && why.contains("changed"),
         "{why}"
     );
-    assert_eq!(done.changed, Some(PathBuf::from("dist/data/report.xml")));
+    assert_eq!(done.changed, [PathBuf::from("dist/data/report.xml")]);
     assert!(done.stamps.is_empty(), "a withheld pass needs no stamp");
 }
 
@@ -164,7 +164,7 @@ fn gaps_warn_once_and_never_withhold() {
 fn nothing_seen_concludes_nothing() {
     let checkout = Checkout::new(&[]);
     let done = checkout.conclude(Observed::default(), &[], BOUND);
-    assert!(done.withhold.is_none() && done.stamped.is_none() && done.changed.is_none());
+    assert!(done.withhold.is_none() && done.stamped.is_none() && done.changed.is_empty());
 }
 
 #[test]

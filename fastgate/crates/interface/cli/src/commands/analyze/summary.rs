@@ -1,13 +1,19 @@
 //! `fastgate analyze` as text.
 
 use super::args::Asked;
+use super::findings;
 use super::page::{Column, Page, count, known, maybe, moment, percent, time};
 use super::source::{Kind, Told};
 use fastgate_analyze::{Cost, Filter, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
 
-pub(super) fn text(told: &Told, asked: &Asked, read: &Read, summary: &Summary) -> String {
+pub(super) fn text(
+    told: &Told,
+    asked: &Asked,
+    read: &Read,
+    (summary, findings): (&Summary, &findings::Told),
+) -> String {
     let mut page = Page::default();
     what_was_read(&mut page, told, asked, read);
     if read.runs == 0 {
@@ -22,6 +28,7 @@ pub(super) fn text(told: &Told, asked: &Asked, read: &Read, summary: &Summary) -
     let several = read.projects.len() > 1;
     targets(&mut page, summary, several);
     longest(&mut page, &summary.longest, several);
+    findings.write(&mut page);
     page.line("");
     page.line("`fastgate analyze run <ID>` tells everything about one run. --json gives every number here.");
     page.into_text()
@@ -211,7 +218,7 @@ fn longest(page: &mut Page, runs: &[RunRow], several: bool) {
 }
 
 /// The table with the project of each row at its left, when the rows can be of `several`.
-fn of_project<'a>(
+pub(super) fn of_project<'a>(
     several: bool,
     columns: &[Column],
     mut rows: Vec<Vec<String>>,

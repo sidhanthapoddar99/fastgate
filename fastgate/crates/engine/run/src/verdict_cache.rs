@@ -49,6 +49,7 @@ pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
 pub use mark::Mark;
+pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
@@ -62,6 +63,7 @@ pub use tools::{SharedMetadata, ask_managers, run as ask_tool, toolset};
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};
 use crate::verdict::TargetStatus;
+use boundary::Withheld;
 use check::Checks;
 use fastgate_cache::{
     Unkeyable,
@@ -596,7 +598,7 @@ impl<'a> Run<'a> {
         let ran = ended_targets.iter().any(|target| target.reused.is_none());
         self.answers.targets_ended(ran);
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
-        let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
+        let mut skipped: BTreeMap<usize, Withheld> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
             let Some(mut pending) = self.pending.remove(&target.name) else {
                 continue;
@@ -612,17 +614,15 @@ impl<'a> Run<'a> {
                     self.redactor().apply(cause),
                 ));
             }
-            if let Some(reason) = self.conclude_watch(target, &mut pending) {
-                skipped.insert(index, Cow::Owned(reason));
-            } else if let Some(reason) = self.recheck_learned(target, &mut pending) {
-                skipped.insert(index, Cow::Owned(reason));
-            } else {
-                // A red end counts for the files as they are now, whatever else went wrong.
-                if refused.is_none() || ended_red(target) {
-                    jobs.push((index, pending));
-                }
-                skipped.extend(refused.clone().map(|why| (index, why)));
+            let held = self.withheld(target, &mut pending);
+            // A run that changed files is looked at again, because the look says what else it wrote.
+            let look = held.as_ref().is_none_or(|held| !held.changed.is_empty());
+            // A red end counts for the files as they are now, whatever else went wrong.
+            if look && (refused.is_none() || ended_red(target)) {
+                jobs.push((index, pending));
             }
+            let held = held.or_else(|| refused.as_deref().map(Withheld::new));
+            skipped.extend(held.map(|held| (index, held)));
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
         self.observe_resources(jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str()));
@@ -652,8 +652,9 @@ impl<'a> Run<'a> {
         // One config check after every after-snapshot covers each target's run.
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {
-            let publication = if let Some(reason) = skipped.remove(&index) {
-                Some(Ok(reason))
+            let publication = if let Some(held) = skipped.remove(&index) {
+                let why = self.hold_back(&target.name, held, ready.remove(&index));
+                Some(Ok(Cow::Owned(why)))
             } else {
                 ready.remove(&index).map(|(pending, after)| {
                     after
@@ -814,7 +815,7 @@ impl<'a> Run<'a> {
             && pass.is_some()
             && let Some(change) = outputs.warning.take()
         {
-            self.tell_what_it_writes(&target.name, change);
+            self.tell_what_it_writes(&target.name, change, &outputs.changed_in);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -999,6 +1000,7 @@ impl<'a> Run<'a> {
         &mut self,
         target: &str,
         change: fastgate_cache::declared::IgnoredChange,
+        changed_in: &BTreeSet<PathBuf>,
     ) {
         use fastgate_cache::declared::IgnoredChange;
         let message = match change {
@@ -1010,6 +1012,10 @@ impl<'a> Run<'a> {
                 if let Some(hint) = hint {
                     text.push(' ');
                     text.push_str(&hint);
+                }
+                let others = left::other_folders(&path, changed_in, self.redactor());
+                if !others.is_empty() {
+                    text.push_str(&format!(" The same holds for what changed in {others}."));
                 }
                 text
             }

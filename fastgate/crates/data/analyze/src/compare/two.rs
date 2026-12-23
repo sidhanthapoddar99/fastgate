@@ -2,7 +2,7 @@
 //! spread, so the usual spread of the last kept runs like them says whether a difference is one.
 
 use super::judge::{Side, Verdict, more_by};
-use super::like::{RunKey, Sample, TargetKey, is_whole_and_green};
+use super::like::{Number, RunKey, Sample, TargetKey, is_whole_and_green};
 use crate::numbers::{Cost, stages};
 use crate::story::{About, Grant, LAST, about, grant};
 use fastgate_analytics::commands::{Command, TargetCost};
@@ -65,6 +65,8 @@ pub struct Judged {
     pub usual: Side,
     /// `None` when the two are not alike, so a difference says nothing.
     pub verdict: Option<Verdict>,
+    /// As in [`super::Change`].
+    pub can_be_waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -155,21 +157,25 @@ fn usual_runs(run: &Command, others: &[&Command]) -> Vec<Sample> {
 }
 
 fn numbers(before: Sample, after: Sample, like: Option<&[Sample]>) -> Numbers {
-    let judged = |number: fn(&Sample) -> Option<f64>| {
-        let usual = Side::of(like.unwrap_or_default().iter().map(number));
-        let (was, is) = (number(&before), number(&after));
+    let judged = |number: Number| {
+        let usual = number.side(like.unwrap_or_default());
+        let of_two =
+            |was: Number, is: Number| Verdict::of_two((was.of)(&before), (is.of)(&after), &usual);
+        let (was, is) = ((number.of)(&before), (number.of)(&after));
+        let verdict = like.map(|_| of_two(number, number));
         Judged {
             before: was,
             after: is,
             by: was.zip(is).and_then(|(was, is)| more_by(was, is)),
-            verdict: like.map(|_| Verdict::of_two(was, is, &usual)),
+            can_be_waiting: verdict.is_some_and(|verdict| number.can_be_waiting(verdict, of_two)),
+            verdict,
             usual,
         }
     };
     Numbers {
-        time_ms: judged(Sample::time_ms),
-        core_ms: judged(Sample::core_ms),
-        threads_used: judged(Sample::threads_used),
+        time_ms: judged(Number::TIME),
+        core_ms: judged(Number::CORE),
+        threads_used: judged(Number::THREADS_USED),
     }
 }
 

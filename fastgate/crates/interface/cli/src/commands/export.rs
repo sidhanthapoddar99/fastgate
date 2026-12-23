@@ -246,7 +246,7 @@ pub(crate) fn export(
     let mut names = project.names;
     names.extend(projects.names.iter().cloned());
     let mut redactor = redact::of_machine(project.root.as_deref(), names);
-    redactor.secrets.extend(project.secrets);
+    redactor.secrets = redactor.secrets.with(project.secrets);
     write::zip((&home, found, &redactor, &mut projects), place, step)
 }
 

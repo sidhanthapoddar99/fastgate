@@ -4,6 +4,7 @@ mod basis;
 mod build_dir;
 mod build_reads;
 pub mod by_file;
+pub mod folders;
 pub mod invoke;
 pub(crate) mod launch;
 mod publication;
@@ -38,8 +39,8 @@ pub struct Ctx<'a> {
 }
 
 pub use basis::{Basis, basis};
-pub use build_dir::{BuildDirFault, build_dir};
-pub(crate) use build_dir::{located, unique, unit_folder};
+pub use build_dir::{BuildDirFault, CheckoutDir, keyed};
+pub(crate) use build_dir::{build_dir, located, unique, unit_folder};
 pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
 pub use launch::Unseen;

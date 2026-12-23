@@ -117,6 +117,13 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
+        Mode::Setting(SettingPage::Removal(asks)) => vec![
+            at(select, "pick", 1),
+            at(Act::Enter, if asks.remove { "remove" } else { "cancel" }, 0),
+            at(Act::Back, "close", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
         Mode::Setting(SettingPage::Editor(e)) if e.typing => vec![
             at(Act::Keep, "done", 0),
             at(Act::Cursor(1), "cursor", 2),
@@ -177,6 +184,8 @@ fn deeper(app: &App) -> String {
         Enter::InstallUpdate if app.upgrade.offer().is_some() => "install",
         Enter::InstallUpdate => "why not",
         Enter::Export => "export",
+        Enter::ChooseTemporary => "choose",
+        Enter::RemoveProjects => "show what goes",
     }
     .into()
 }
@@ -216,6 +225,7 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
             hints.push(at(Act::Range, "range", 5));
         }
         if app.page == Page::Global {
+            hints.extend(project_keys(app, &at));
             hints.push(at(Act::Advice, "recommended", 4));
             hints.push(at(Act::AllAdvice, "all of them", 5));
         }
@@ -232,6 +242,20 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::Back, word, 0));
     }
     hints.push(at(Act::Quit, "quit", 1));
+    hints
+}
+
+/// What chooses the selected project and removes the chosen ones.
+fn project_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let item = || app.shown.as_ref()?.item(app.position()?);
+    let on = item().is_some_and(|item| item.key.as_project().is_some());
+    let mut hints = Vec::new();
+    if on {
+        hints.push(at(Act::Choose, "choose", 1));
+    }
+    if !app.projects.chosen.is_empty() {
+        hints.push(at(Act::RemoveProjects, "remove", 1));
+    }
     hints
 }
 

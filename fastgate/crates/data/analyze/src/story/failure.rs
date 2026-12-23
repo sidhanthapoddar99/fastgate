@@ -30,7 +30,7 @@ pub(super) fn all(run: &Command, earlier: &[&Command]) -> Vec<Failure> {
     let mut seen: Vec<Option<String>> = Vec::new();
     let mut failures: Vec<Failure> = Vec::new();
     for failed in &run.failures {
-        let key = is_known(failed).then(|| cause_key(&failed.cause, &run.worktree));
+        let key = known_key(failed, run);
         let cases = 1 + u64::from(failed.same_cause);
         // Two unknown causes can be two.
         let same = |other: &Option<String>| key.is_some() && *other == key;
@@ -44,6 +44,11 @@ pub(super) fn all(run: &Command, earlier: &[&Command]) -> Vec<Failure> {
         }
     }
     failures
+}
+
+/// What is equal for equal causes. `None` when the failure says nothing of its cause.
+pub(crate) fn known_key(failed: &Failed, run: &Command) -> Option<String> {
+    is_known(failed).then(|| cause_key(&failed.cause, &run.worktree))
 }
 
 /// Whether the failure says anything of its cause.

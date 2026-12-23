@@ -34,7 +34,7 @@ impl Source for Story {
 
     fn want_activity(&mut self, _: bool) {}
 
-    fn want_runs_of(&mut self, _: Option<String>) {}
+    fn want_runs_of(&mut self, _: Option<String>, _: Vec<String>) {}
     fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
@@ -43,6 +43,7 @@ struct Nothing {
     choices: std::sync::Mutex<Vec<crate::setup::Choice>>,
     settings: std::sync::Mutex<crate::catalogue::Catalogue>,
     updates: super::Answers,
+    projects: std::sync::Mutex<super::projects::Machine>,
 }
 
 impl Actions for Nothing {
@@ -142,6 +143,23 @@ impl Actions for Nothing {
         Ok(Some(super::choices::FILE.to_owned()))
     }
 
+    fn projects(&self, measured: bool) -> Result<Vec<crate::projects::Project>, String> {
+        fastgate_base::sync::lock(&self.projects).list(measured)
+    }
+
+    fn preview_removal(&self, ids: &[String]) -> Result<crate::projects::Removal, String> {
+        std::thread::sleep(Duration::from_secs(1));
+        fastgate_base::sync::lock(&self.projects).preview(ids)
+    }
+
+    fn remove_projects(
+        &self,
+        shown: &[crate::projects::Going],
+    ) -> Result<crate::projects::Removal, String> {
+        std::thread::sleep(Duration::from_secs(1));
+        fastgate_base::sync::lock(&self.projects).remove(shown)
+    }
+
     fn stop_asked(&self) -> bool {
         false
     }
@@ -170,6 +188,7 @@ fn live_story() {
         choices: std::sync::Mutex::new(super::choices::all()),
         settings: std::sync::Mutex::new(super::catalogue::story()),
         updates: super::Answers::default(),
+        projects: std::sync::Mutex::new(super::projects::machine()),
     };
     crate::run(story, Arc::new(actions), Scheme::Violet, None, None).expect("the view ran");
 }

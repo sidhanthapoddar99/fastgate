@@ -11,6 +11,7 @@
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{Built, action, effective_environment, settings, written_environment};
+use super::miss::NO_MATCH;
 use super::narrowed::{Found, Keys};
 use super::snapshot::unsaid::Unsaid;
 use super::snapshot::{Snapshot, until};
@@ -612,7 +613,7 @@ impl<'a> Run<'a> {
         let mut note = fresh(&match refused {
             _ if kept => before.draft.clone().unwrap_or_else(|| ONLY_KEPT.to_owned()),
             Some(why) => format!("the matching pass{of} was not used: {why}"),
-            None => format!("there is no matching verified pass{of}"),
+            None => format!("{NO_MATCH}{of}"),
         });
         let missed = matches!(decision, Lookup::Miss(_)) && refused.is_none();
         let tried = [Some(&key), grouped.as_ref(), whole.as_ref()];

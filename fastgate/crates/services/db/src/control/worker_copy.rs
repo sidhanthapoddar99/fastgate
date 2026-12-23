@@ -13,7 +13,7 @@ pub(super) fn switch(
 ) -> fastgate_diag::Result<()> {
     let _admitted = lifecycle::admitted(run)?;
     let _copy = lifecycle::copy_lock(run, name)?;
-    let _width = lifecycle::case_width(run)?;
+    let width = lifecycle::case_width(run)?;
     let mut lease = Lease::read(&Lease::path(&run.cases_dir, name))?;
     if run.capacity.is_none()
         || lease.owner_pid != pid
@@ -31,7 +31,10 @@ pub(super) fn switch(
     {
         return Err(wrong_peer());
     }
-    access::change(run, &mut lease, &mut mgmt, parked, false)
+    let changed = access::change(run, &mut lease, &mut mgmt, parked, false);
+    // No case waits for this connection's end.
+    drop(width);
+    changed
 }
 
 pub(super) fn wrong_peer() -> Box<Diagnostic> {

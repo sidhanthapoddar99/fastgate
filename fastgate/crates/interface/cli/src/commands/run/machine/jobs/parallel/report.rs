@@ -314,6 +314,8 @@ fn render(
             Completion::Stopped
         },
         wall,
+        // The parts ran side by side, so no counter says when all of them waited.
+        waits: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: Some("none".into()),

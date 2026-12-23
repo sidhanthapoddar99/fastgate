@@ -118,6 +118,7 @@ pub(super) fn status() -> Status {
         recent: live::recent(),
         activity: Part::Read(activity::activity()),
         runs_window: None,
+        temporary: None,
     }
 }
 
@@ -130,6 +131,7 @@ fn commands() -> Commands {
         runs: runs::listed(),
         listed: fastgate_status::Listed {
             project: None,
+            without: Vec::new(),
             limit: 1_000,
         },
         ahead: 0,

@@ -385,7 +385,10 @@ mod evidence;
 
 fn key_dir(p: &Project) -> std::path::PathBuf {
     let cache = p.home.path().join(".fastgate/resources/prepared");
-    fs::read_dir(cache).unwrap().next().unwrap().unwrap().path()
+    let mut projects = fs::read_dir(cache).unwrap().flatten().map(|it| it.path());
+    projects
+        .find(|path| path.is_dir())
+        .expect("the project's cache")
 }
 fn published(key: &Path) -> std::path::PathBuf {
     let record: serde_json::Value =

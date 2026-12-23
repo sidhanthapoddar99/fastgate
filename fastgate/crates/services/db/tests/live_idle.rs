@@ -63,7 +63,7 @@ fn idle_server_live() {
     let held = a_run_holds_its_server_past_the_idle_time_and_the_next_joins_it(&dir, &db);
     let old = a_home_made_again_at_its_path_starts_beside_the_old_server(&dir, &db, &held);
     a_joined_command_holds_the_server_when_its_starter_dies(&dir, &db);
-    let small = a_run_waiting_for_room_holds_the_server(&dir, &db, root.path());
+    let small = a_server_stays_while_a_run_waits_for_room(&dir, &db, root.path());
     a_join_waits_only_for_the_shards_that_stop(&dir.with_file_name("db-shards"));
     let crashed = a_run_that_never_let_go_leaves_its_server_to_stop(&dir, &db);
     std::fs::remove_dir_all(&dir).expect("the temporary home is deleted");
@@ -115,10 +115,9 @@ fn a_joined_command_holds_the_server_when_its_starter_dies(dir: &Path, db: &Data
     assert!(session.close().failures.is_empty());
 }
 
-/// Two targets fill a small server, and their processes' holds end. A third target joins and
-/// waits for room past the idle time: its join holds the server, so the first can still end and
-/// the third gets its room.
-fn a_run_waiting_for_room_holds_the_server(dir: &Path, db: &Database, root: &Path) -> String {
+/// Two targets fill a small server. A third waits for room to hold it, past the idle time: the
+/// server stays, and the third gets its room once the first ends.
+fn a_server_stays_while_a_run_waits_for_room(dir: &Path, db: &Database, root: &Path) -> String {
     let mut small = db.clone();
     small.server.max_connections = 11;
     small.connections_per_case = 3;
@@ -137,12 +136,11 @@ fn a_run_waiting_for_room_holds_the_server(dir: &Path, db: &Database, root: &Pat
     let (copy, bound) = first.copy("idle").expect("a copy");
     let id = bound.set["TEST_CONTAINER"].clone();
     first.drop(&copy).expect("dropped");
-    end_holds(&id);
     std::thread::scope(|scope| {
         let third = scope.spawn(|| open(later));
         std::thread::sleep(IDLE * 3);
         assert!(!third.is_finished(), "the third target waits for room");
-        assert!(running(&id), "a target waiting for room holds the server");
+        assert!(running(&id), "the server stays");
         assert!(first.close().is_empty());
         let third = third
             .join()

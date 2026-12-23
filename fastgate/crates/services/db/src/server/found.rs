@@ -103,12 +103,7 @@ fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<bool> {
             }
             Err(e) => e,
         };
-        // A server that stopped itself refuses new connections while it shuts down, in English,
-        // because the broker starts it with `lc_messages=C`. The same code while it starts up is
-        // not that.
-        if matches!(&e, wire::PgError::Server { code, message }
-            if code == "57P03" && message.contains("shutting down"))
-        {
+        if crate::owners::stops(&e) {
             docker::wait_stopped(&shard.container_id, STOP_WAIT);
             return Ok(false);
         }

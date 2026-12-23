@@ -29,7 +29,9 @@ pub use insights::{
 pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
 };
-pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
+pub use project::{
+    Analytics, Builds, ConfigRow, ConfigView, ProjectStats, TemporaryProjects, WorktreeBuild,
+};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 pub use vulnerabilities::{
     AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
@@ -77,6 +79,10 @@ pub struct Status {
     /// Older status documents have no part for known vulnerabilities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vulnerabilities: Option<Part<Vulnerabilities>>,
+    /// The projects that lie only in folders for temporary files. Older status documents do not
+    /// say which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<Part<TemporaryProjects>>,
     /// Every kept command with its cost and causes. Older status documents have neither this nor
     /// the disks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

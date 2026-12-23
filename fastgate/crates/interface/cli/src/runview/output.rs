@@ -285,8 +285,13 @@ fn waits(doc: &mut Value, t: &TargetReport, ran: bool) {
         doc["in_run_queue_ms"] = json!(ms);
         doc["in_run_queue_reason"] = json!(if ran { "serial" } else { "setup" });
     }
-    if let Some(ms) = t.broker_wait_ms {
-        doc["broker_wait_ms"] = json!(ms);
+    for (key, wait) in [
+        ("others_wait_ms", t.waits.others),
+        ("broker_wait_ms", t.waits.broker),
+    ] {
+        if let Some(wait) = wait {
+            doc[key] = json!(wait.as_millis() as u64);
+        }
     }
     if let Some(left) = &t.left_running {
         doc["left_running"] = json!(left);

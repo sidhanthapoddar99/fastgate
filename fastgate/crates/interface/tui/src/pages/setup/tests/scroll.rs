@@ -27,11 +27,12 @@ fn marked(screen: &str) -> bool {
 }
 
 #[test]
-fn no_box_cuts_its_rows_and_the_key_numbers_scroll_away() {
+fn no_box_but_the_projects_cuts_its_rows_and_the_key_numbers_scroll_away() {
     for page in [GLOBAL, PROJECT, LOCAL] {
         let mut stage = super::on(story(), page, "", SIZE);
         let body = Body::of(stage.app()).expect("a page is shown");
-        assert!(body.boxes.iter().all(|b| b.shown() == b.rows.len()));
+        let whole = |b: &crate::shell::layout::Boxed| b.limited || b.shown() == b.rows.len();
+        assert!(body.boxes.iter().all(whole));
         let first = stage.screen(SIZE.0, SIZE.1);
         assert!(first.contains("╭ Settings"), "{first}");
         assert!(first.contains('▐'), "a bar says there is more\n{first}");

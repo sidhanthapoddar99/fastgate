@@ -102,14 +102,15 @@ impl Session {
         let mut borrowers = Borrowers::new(lease.store(), maintenance);
         let isolated = createdb_cases.len();
         borrowers.funding = (isolated != 0).then_some(lease);
-        let server = server::ensure_with_isolation(
-            db_dir,
-            &db.server,
-            db.idle_stop,
-            isolated,
-            Some(borrowers),
-        )?;
-        crate::gc::ended_runs(&server, borrowers);
+        let coming = crate::owners::Coming {
+            idle: db.idle_stop,
+            // A server of its own hosts the cases that create databases.
+            case: (isolated == 0).then_some(db.connections_per_case),
+            until: Some(within.until),
+            full: None,
+        };
+        let server =
+            server::ensure_with_isolation(db_dir, &db.server, coming, isolated, Some(borrowers))?;
         let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
         let (file, opened) = match start {
             Ok(ready) => ready,
@@ -136,7 +137,7 @@ impl Session {
         createdb_cases: Vec<String>,
     ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let grant = if createdb_cases.is_empty() {
-            Grant::per_case(server, db.connections_per_case)?
+            Grant::per_case(db.connections_per_case)
         } else {
             Grant::workers(server)?
         };
@@ -178,7 +179,7 @@ impl Session {
         db: &Database,
         options: &SessionOptions,
         queue: &Queue,
-        mut request: Request,
+        request: Request,
         maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
         if db.before_rename.is_some()
@@ -218,20 +219,42 @@ impl Session {
             return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
+        // The queue knows what the runs reserved for all their cases, such as the one this command
+        // may stand inside. A full server that the queue has no share of is no room to wait for.
+        let admit = |server: &Server| -> fastgate_diag::Result<(Lease, Grant)> {
+            let mut request = request.clone();
+            let isolated = !isolated.is_empty();
+            let (ask, grant) =
+                crate::capacity::claim(server, request.ask, options.capacity, isolated)?;
+            request.ask = ask;
+            Ok((queue.admit_independent(request, Wait::No)?, grant))
+        };
+        let early = std::cell::OnceCell::new();
+        let full = |server: &Server| {
+            if early.get().is_none() {
+                let _ = early.set(admit(server)?);
+            }
+            Ok(())
+        };
+        let coming = crate::owners::Coming {
+            idle: db.idle_stop,
+            case: None,
+            until: None,
+            full: Some(&full),
+        };
         let server = server::ensure_with_isolation(
             db_dir,
             &db.server,
-            db.idle_stop,
+            coming,
             isolated.len(),
             Some(borrowers),
         )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
-        crate::gc::ended_runs(&server, borrowers);
-        let (ask, grant) =
-            crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
-        request.ask = ask;
-        let lease = queue.admit_independent(request, Wait::No)?;
+        let (lease, grant) = match early.into_inner() {
+            Some(admitted) => admitted,
+            None => admit(&server)?,
+        };
         let (file, opened) = Self::prepare(
             (db_dir, db, options),
             &server,
@@ -273,7 +296,7 @@ impl Session {
         if within.is_none() {
             lease.retain_tree()?;
         }
-        let room = (grant.reserved, grant.case);
+        let room = grant.reserved;
         let until = within.as_ref().map(|within| within.until);
         crate::capacity::when_free(within.as_ref(), || record(server, &row, room, until))?;
         let (mut file, run_file) = match write_run_file(

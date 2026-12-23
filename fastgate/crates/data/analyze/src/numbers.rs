@@ -184,6 +184,30 @@ pub(crate) fn middle_at(values: usize) -> Option<usize> {
     Some(values.checked_sub(1)? / 2)
 }
 
+/// How long a target waited for others and ran nothing itself. `None`: nobody recorded it.
+pub(crate) fn waited(target: &TargetCost) -> Option<Duration> {
+    match target.wall.is_zero() {
+        true => Some(Duration::ZERO),
+        false => target.waits.others,
+    }
+}
+
+/// How long a target took without what is known of its waits for others.
+pub(crate) fn own_time(target: &TargetCost) -> Duration {
+    target
+        .wall
+        .saturating_sub(waited(target).unwrap_or_default())
+}
+
+/// All that is known of a target's waits: for the lock of another command's build, and for others
+/// of its run. A run that did not record those still shows its wait for a build that served several
+/// of its targets.
+pub(crate) fn known_waits(target: &TargetCost) -> Option<Duration> {
+    let lock = phase(target, |p| p.lock_wait)?;
+    let others = waited(target).or_else(|| build_wait(target))?;
+    Some(lock.saturating_add(others))
+}
+
 /// How long a target waited for a build that served several targets of its run: each of them waits
 /// for it, and only the first one says how long it took. `None`: not known.
 pub(crate) fn build_wait(target: &TargetCost) -> Option<Duration> {

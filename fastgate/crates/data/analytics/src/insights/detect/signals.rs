@@ -30,33 +30,33 @@ const CASE_LOG_MIN_GROWTH_BYTES: u64 = 16 * 1024;
 const MEMORY_NEAR_CAP_BP: u64 = 8_500;
 
 pub(super) fn detect(target: &Target, found: &mut Vec<Insight>) {
-    found.extend(trend(target, None, &target.wall_ms));
-    found.extend(variance(target, None, &target.wall_ms));
+    found.extend(trend(target, None, &target.own));
+    found.extend(variance(target, None, &target.own));
     found.extend(logs(target, None, &target.log_bytes));
     found.extend(memory(target));
-    for test in [trend as Signal, variance] {
-        found.extend(strongest_case(target, test, |case| &case.timings_ms));
+    for test in [trend, variance] {
+        found.extend(strongest_case(target, |case| {
+            test(target, Some(&case.name), &Own::exact(&case.timings_ms))
+        }));
     }
-    found.extend(strongest_case(target, logs, |case| &case.log_bytes));
+    found.extend(strongest_case(target, |case| {
+        logs(target, Some(&case.name), &case.log_bytes)
+    }));
 }
 
-type Signal = fn(&Target, Option<&str>, &[u64]) -> Option<Insight>;
-
-fn strongest_case(
-    target: &Target,
-    signal: Signal,
-    history: impl Fn(&Case) -> &[u64],
-) -> Option<Insight> {
+fn strongest_case(target: &Target, signal: impl Fn(&Case) -> Option<Insight>) -> Option<Insight> {
     target
         .cases
         .iter()
-        .filter_map(|case| signal(target, Some(&case.name), history(case)))
+        .filter_map(signal)
         .max_by(|a, b| a.strength.cmp(&b.strength).then(a.subject.cmp(&b.subject)))
 }
 
-fn trend(target: &Target, subject: Option<&str>, history: &[u64]) -> Option<Insight> {
-    let recent = median(history.get(..TREND_WINDOW)?)?;
-    let older = median(history.get(TREND_WINDOW..2 * TREND_WINDOW)?)?;
+/// A target that waited longer for others did not get slower, so the least that the recent runs can
+/// have taken is held against the most that the older ones can have.
+fn trend(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {
+    let recent = median(own.least_ms.get(..TREND_WINDOW)?)?;
+    let older = median(own.most_ms.get(TREND_WINDOW..2 * TREND_WINDOW)?)?;
     let growth = recent.checked_sub(older)?;
     let rate = basis_points(growth, older)?;
     (growth >= TREND_MIN_GROWTH_MS && rate >= TREND_MIN_GROWTH_BP).then(|| {
@@ -81,21 +81,20 @@ fn trend(target: &Target, subject: Option<&str>, history: &[u64]) -> Option<Insi
     })
 }
 
-fn variance(target: &Target, subject: Option<&str>, history: &[u64]) -> Option<Insight> {
-    let history = latest(history);
-    if history.len() < VARIANCE_MIN_SAMPLES {
+fn variance(target: &Target, subject: Option<&str>, own: &Own) -> Option<Insight> {
+    let mut least = latest(&own.least_ms).to_vec();
+    if least.len() < VARIANCE_MIN_SAMPLES {
         return None;
     }
-    let mut ordered = history.to_vec();
-    ordered.sort_unstable();
-    let median = ordered[(ordered.len() - 1) / 2];
-    let p95 = ordered[(ordered.len() * 95).div_ceil(100) - 1];
+    let median = median(&own.most_ms[..least.len()])?;
+    least.sort_unstable();
+    let p95 = least[(least.len() * 95).div_ceil(100) - 1];
     let spread = basis_points(p95, median)?;
-    (spread >= VARIANCE_MIN_SPREAD_BP && p95 - median >= VARIANCE_MIN_SPREAD_MS)
+    (spread >= VARIANCE_MIN_SPREAD_BP && p95.saturating_sub(median) >= VARIANCE_MIN_SPREAD_MS)
         .then(|| Insight::new(
             VARIANCE, target.unit(), subject,
             [("median_ms", median), ("p95_ms", p95), ("p95_over_median_bp", spread),
-             ("samples", count(ordered.len()))],
+             ("samples", count(least.len()))],
             spread,
             format!(
                 "Check {} for real-time waits or load-sensitive setup. Its p95 is {} against a {} median.",

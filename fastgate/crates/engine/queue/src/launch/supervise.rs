@@ -376,6 +376,7 @@ impl Supervisor<'_> {
                 )),
             }
         }
+        self.resources.folder = None;
         let (memory, failed_scope) = self.final_evidence(status);
         let admission = match self.store.admission() {
             Ok(a) => a,

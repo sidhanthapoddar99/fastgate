@@ -19,10 +19,11 @@ use crate::docker;
 use crate::server::{Record, USER, sql_error};
 use crate::wire::{Conn, PgError, Target, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The login a run holds the server with. It may only connect to the management database and call
-/// the hold and the release; it is no superuser, so it never takes a slot the broker keeps.
+/// the hold and the release. The rooms of the cases leave out each of its connections.
 pub(crate) const HOLDER: &str = "fastgate_holder";
 
 /// The advisory lock every holder takes shared and the watcher exclusive: `fastgate` in ASCII.
@@ -118,35 +119,111 @@ pub(crate) enum Hold {
     Retiring(Vec<String>),
 }
 
+/// Who takes a hold.
+#[derive(Clone, Copy)]
+pub(crate) enum Hand<'a> {
+    /// The command that a run admits. The run's reservation has room for its hold.
+    Admitted,
+    /// A process that comes to the server on its own, so its hold needs room beside what the runs
+    /// reserved.
+    Coming(Coming<'a>),
+}
+
+/// Says whether waiting for room on a full server can help.
+type WhenFull<'a> = &'a dyn Fn(&crate::server::Server) -> fastgate_diag::Result<()>;
+
+/// What a process that comes to a server asks of it.
+#[derive(Clone, Copy)]
+pub(crate) struct Coming<'a> {
+    /// How long the server stays without a run once this one held it.
+    pub(crate) idle: Duration,
+    /// The connections that one case may hold, for a session whose cases reserve their own.
+    pub(crate) case: Option<u32>,
+    /// Until when it waits for room; for a minute when `None`.
+    pub(crate) until: Option<Instant>,
+    /// Asked before it waits for room on a full server: an error says that no wait makes any.
+    pub(crate) full: Option<WhenFull<'a>>,
+}
+
 impl Holder {
-    /// Hold the server of `record` on each shard, with the process's `idle` time, or the one the
-    /// server has when `None`. A hold that some shards refuse holds none. A shard with no free
-    /// connection is waited for as cases end, as a run waits for room.
+    /// Hold the server of `record`, whose folder is `dir`, on each shard. A hold that some shards
+    /// refuse holds none. Room for it is waited for as cases end, as a run waits for its own, unless
+    /// `full` refuses to wait.
     pub(crate) fn take(
-        record: &Record,
-        password: &str,
-        idle: Option<Duration>,
+        (dir, record, password): (&Path, &Record, &str),
+        hand: Hand<'_>,
+        full: impl Fn() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<Hold> {
         if record.dedicated {
             return Ok(Hold::Held(None));
         }
-        crate::capacity::when_free(None, || Self::try_take(record, password, idle))
+        let until = match hand {
+            Hand::Admitted => None,
+            Hand::Coming(coming) => coming.until,
+        };
+        let mut waits = false;
+        crate::capacity::when_free_by(until, || {
+            if std::mem::replace(&mut waits, true) {
+                full()?;
+            }
+            let mut held = Vec::with_capacity(record.shards.len());
+            let answer = match hand {
+                Hand::Admitted => Self::hold_all(record, password, None, &mut held),
+                Hand::Coming(coming) => Self::come((dir, record, password), coming, &mut held),
+            };
+            // A hold that failed lets go of what it held only here, where no lock waits for it.
+            answer.map(|retiring| match retiring.is_empty() {
+                true => Hold::Held(Some(Self(held))),
+                false => Hold::Retiring(retiring),
+            })
+        })
     }
 
-    fn try_take(
+    /// The broker's connections come before the admissions lock, as in every reservation, and
+    /// each hold is counted from its sign-in on, under that lock.
+    fn come(
+        (dir, record, password): (&Path, &Record, &str),
+        coming: Coming<'_>,
+        held: &mut Vec<Conn>,
+    ) -> fastgate_diag::Result<Vec<String>> {
+        let mut shards = Vec::with_capacity(record.shards.len());
+        let mut retiring = Vec::new();
+        for shard in &record.shards {
+            let mut target =
+                crate::server::target(shard.port, password, crate::ident::MANAGEMENT_DB);
+            target.until = coming.until;
+            match Conn::connect(&target) {
+                Ok(conn) => shards.push(conn),
+                Err(e) if stops(&e) => retiring.push(shard.container_id.clone()),
+                Err(e) => return Err(sql_error("reach the management database", &e)),
+            }
+        }
+        if !retiring.is_empty() {
+            return Ok(retiring);
+        }
+        let _admissions = crate::capacity::lock_admissions(dir)?;
+        for conn in &mut shards {
+            crate::capacity::check_hold(conn, coming.case)?;
+        }
+        Self::hold_all(record, password, Some(coming.idle), held)
+    }
+
+    /// Holds each shard with a connection in `held`, with the process's `idle` time, or the one the
+    /// server has when `None`. Gives the containers of the shards that stop, which it does not hold.
+    fn hold_all(
         record: &Record,
         password: &str,
         idle: Option<Duration>,
-    ) -> fastgate_diag::Result<Hold> {
+        held: &mut Vec<Conn>,
+    ) -> fastgate_diag::Result<Vec<String>> {
         let call = format!(
             "SELECT fastgate_hold({})",
             idle.map_or_else(|| "NULL".into(), |idle| seconds(idle).to_string())
         );
-        let mut held = Vec::with_capacity(record.shards.len());
         let mut retiring = Vec::new();
         for shard in &record.shards {
-            match hold(shard, password, &call)? {
-                Shard::Held(conn) => held.push(conn),
+            match hold(shard, password, &call, held)? {
+                Shard::Held => {}
                 Shard::Retiring => retiring.push(shard.container_id.clone()),
                 Shard::Full => {
                     return Err(Diagnostic::error(
@@ -157,47 +234,47 @@ impl Holder {
                 }
             }
         }
-        if !retiring.is_empty() {
-            return Ok(Hold::Retiring(retiring));
-        }
-        Ok(Hold::Held(Some(Self(held))))
+        Ok(retiring)
     }
+}
+
+/// Whether the server refused a sign-in because it stops. It says so in English, because the
+/// broker starts it with `lc_messages=C`. The same code while it starts up is not that.
+pub(crate) fn stops(e: &PgError) -> bool {
+    matches!(e, PgError::Server { code, message }
+        if code == "57P03" && message.contains("shutting down"))
 }
 
 /// One shard's answer to a hold.
 enum Shard {
-    Held(Conn),
+    Held,
     Retiring,
     Full,
 }
 
-fn hold(shard: &crate::server::Shard, password: &str, call: &str) -> fastgate_diag::Result<Shard> {
+/// Asks one shard, on a connection that it adds to `held`, whatever the answer.
+fn hold(
+    shard: &crate::server::Shard,
+    password: &str,
+    call: &str,
+    held: &mut Vec<Conn>,
+) -> fastgate_diag::Result<Shard> {
     let what = "hold the test server for this run";
-    let mut conn = match Conn::connect(&target(shard, password)) {
+    let conn = match Conn::connect(&target(shard, password)) {
         Ok(conn) => conn,
-        // A server that stopped itself refuses new connections while it shuts down, in English,
-        // because the broker starts it with `lc_messages=C`. The same code while it starts up is
-        // not that.
-        Err(PgError::Server { code, message })
-            if code == "57P03" && message.contains("shutting down") =>
-        {
-            return Ok(Shard::Retiring);
-        }
+        Err(e) if stops(&e) => return Ok(Shard::Retiring),
         // Every connection a non-superuser may take is in use.
         Err(PgError::Server { code, .. }) if code == "53300" => return Ok(Shard::Full),
         Err(e) => return Err(sql_error(what, &e)),
     };
+    let conn = held.push_mut(conn);
     let rows = conn.query(call).map_err(|e| sql_error(what, &e))?;
-    let held = rows
+    let holds = rows
         .first()
         .and_then(|r| r.first())
         .and_then(Option::as_deref)
         == Some("t");
-    Ok(if held {
-        Shard::Held(conn)
-    } else {
-        Shard::Retiring
-    })
+    Ok(if holds { Shard::Held } else { Shard::Retiring })
 }
 
 impl Drop for Holder {
@@ -262,6 +339,67 @@ mod tests {
         assert!(
             script.contains("*[!0-9]*) s=60"),
             "a failed question is asked again later, never read as now: {script}"
+        );
+    }
+
+    /// A hold that one shard refuses lets the other shards go, which waits for them, only once the
+    /// server admits others again.
+    #[test]
+    fn a_hold_that_fails_ends_its_connections_outside_the_admissions_lock() {
+        use crate::wire::fake_server::FakeServer;
+        let dir = tempfile::tempdir().unwrap();
+        let (sent, seen) = std::sync::mpsc::channel();
+        let sent = std::sync::Mutex::new(sent);
+        let admissions = dir.path().join("capacity.lock");
+        let start = |held: &'static str| {
+            let (sent, admissions) = (sent.lock().unwrap().clone(), admissions.clone());
+            let row =
+                move |values: &[&str]| vec![values.iter().map(|v| Some((*v).into())).collect()];
+            FakeServer::start_with_goodbye(
+                "secret",
+                move |sql| match sql {
+                    _ if sql.contains("fastgate_hold(") => row(&[held]),
+                    _ if sql.contains("current_setting") => row(&["100", "1", "0"]),
+                    _ => Vec::new(),
+                },
+                move |last| {
+                    if last.contains("fastgate_hold(") {
+                        let free =
+                            crate::lock::try_acquire(&admissions, crate::lock::Mode::Exclusive);
+                        let _ = sent.send(free.unwrap().is_some());
+                    }
+                },
+            )
+        };
+        let servers = [start("t"), start("f")];
+        let shards = servers.iter().map(|server| crate::server::Shard {
+            container: "fixture".into(),
+            container_id: "fixture".into(),
+            port: server.port,
+        });
+        let record = Record {
+            format: 0,
+            identity: "identity".into(),
+            image: "image".into(),
+            image_id: "image".into(),
+            settings: Vec::new(),
+            shards: shards.collect(),
+            dedicated: false,
+        };
+        let coming = Coming {
+            idle: DEFAULT_IDLE,
+            case: None,
+            until: Some(Instant::now() + Duration::from_secs(30)),
+            full: None,
+        };
+        let hand = Hand::Coming(coming);
+        let hold = Holder::take((dir.path(), &record, "secret"), hand, || Ok(()));
+        assert!(matches!(hold, Ok(Hold::Retiring(shards)) if shards.len() == 1));
+        let ends: Vec<bool> = (0..2).map(|_| seen.recv().unwrap()).collect();
+        assert_eq!(
+            ends,
+            [true, true],
+            "each connection ended while others could be admitted"
         );
     }
 

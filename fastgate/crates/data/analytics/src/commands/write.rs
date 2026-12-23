@@ -6,7 +6,7 @@ use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk, short_id};
 use crate::Store;
 use crate::insights::{Snapshot, track};
-use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA};
+use crate::store::{SHORT_ID_SCHEMA, SUMMARIES_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA};
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -90,7 +90,7 @@ pub(crate) fn insert_command(
         .saturating_add(i64::try_from(c.whole.as_millis()).unwrap_or(i64::MAX));
     let day = disk::day_of(tx, ended_ms)?;
     for t in &c.targets {
-        insert_target(tx, &c.id, t)?;
+        insert_target(tx, &c.id, t, known)?;
         // One that never started cost nothing, and is no run to count.
         if !t.wall.is_zero() {
             add_target(tx, &day, c, t)?;
@@ -154,19 +154,32 @@ fn insert_row(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result
     Ok(())
 }
 
-fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Result<()> {
+fn insert_target(
+    tx: &Transaction<'_>,
+    id: &str,
+    t: &TargetCost,
+    known: u32,
+) -> rusqlite::Result<()> {
     let writes = t.writes.as_ref().ok();
     let busy = t.cpu.as_ref().ok();
     let phases = t.phases.as_ref().ok();
-    tx.prepare_cached(
-        "INSERT INTO command_target (command_id, target, status, wall_ns, write_bytes,
-           write_source, write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns,
-           lock_wait_ns, phases_reason, placement, placement_reason, peak_bytes, log, kind,
-           start_ns, end_ns, passed, failed, skipped, not_run, average_bytes, overlap)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
-    )?
-    .execute(params![
+    let (others, broker) = (t.waits.others.map(nanos), t.waits.broker.map(nanos));
+    let why = t.why_ran.as_ref();
+    let changed = why.filter(|why| !why.changed.is_empty());
+    let changed = changed.map(|why| why.changed.join("\n"));
+    let name = why.and_then(|why| why.name.as_ref());
+    let why = why.map(|why| &why.why);
+    let mut newest = String::new();
+    let mut new_cells: Vec<&dyn ToSql> = Vec::new();
+    if known >= WAITS_SCHEMA {
+        newest.push_str(", others_wait_ns, broker_wait_ns");
+        new_cells.extend([&others as &dyn ToSql, &broker]);
+    }
+    if known >= WHY_RAN_SCHEMA {
+        newest.push_str(", why_ran, ran_changed, ran_name");
+        new_cells.extend([&why as &dyn ToSql, &changed, &name]);
+    }
+    let cells = params![
         id,
         t.target,
         t.status,
@@ -194,7 +207,17 @@ fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Re
         t.cases.map(|c| c.not_run),
         t.average_bytes.map(clamp),
         t.cases.and_then(|c| c.overlap),
-    ])?;
+    ];
+    let marks = vec!["?"; cells.len() + new_cells.len()].join(", ");
+    let sql = format!(
+        "INSERT INTO command_target (command_id, target, status, wall_ns, write_bytes,
+           write_source, write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns,
+           lock_wait_ns, phases_reason, placement, placement_reason, peak_bytes, log, kind,
+           start_ns, end_ns, passed, failed, skipped, not_run, average_bytes, overlap{newest})
+         VALUES ({marks})"
+    );
+    tx.prepare_cached(&sql)?
+        .execute(params_from_iter(cells.iter().chain(&new_cells)))?;
     Ok(())
 }
 

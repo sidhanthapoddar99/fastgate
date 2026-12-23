@@ -2,13 +2,15 @@
 
 mod compare;
 mod filters;
+mod findings;
+mod reuse;
 mod stories;
 mod sums;
 mod trends;
 mod two;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost};
+use fastgate_analytics::commands::{Reused, TargetCost, Waits, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use std::time::Duration;
@@ -80,9 +82,33 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
         }),
         placement: None,
         peak_bytes: Some(1 << 20),
+        waits: Waits {
+            others: Some(Duration::ZERO),
+            broker: Some(Duration::ZERO),
+        },
+        why_ran: None,
         average_bytes: None,
         log: None,
     }
+}
+
+/// The run as an older fastgate kept it, which did not say what its targets waited.
+fn older(mut run: Command) -> Command {
+    for target in &mut run.targets {
+        target.waits = Waits::default();
+    }
+    run
+}
+
+/// The run with a target that took so many seconds longer, because it waited for others so long.
+fn waited(mut run: Command, others: u64, broker: u64) -> Command {
+    let target = &mut run.targets[0];
+    target.wall += secs(others + broker);
+    target.waits = Waits {
+        others: Some(secs(others)),
+        broker: Some(secs(broker)),
+    };
+    run
 }
 
 /// A target that never started, because an earlier one ended the run.
@@ -106,6 +132,14 @@ fn unmeasured(mut run: Command) -> Command {
         target.cpu = Err("not measured".into());
         target.phases = Err("not measured".into());
         target.span = None;
+    }
+    run
+}
+
+/// The run with this one word for why each of its targets ran.
+fn ran_for(mut run: Command, why: &str) -> Command {
+    for target in &mut run.targets {
+        target.why_ran = Some(WhyRan::new(why));
     }
     run
 }

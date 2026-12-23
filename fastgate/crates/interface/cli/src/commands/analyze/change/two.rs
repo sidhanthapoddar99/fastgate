@@ -3,7 +3,7 @@
 use super::super::page::{Column, Page, maybe, moment, percent};
 use super::super::source::Told;
 use super::super::summary::{command, id, place};
-use super::{Unit, rule_of_two, runs, said};
+use super::{Unit, WAITS, rule_of_two, runs, said};
 use fastgate_analyze::{Did, Judged, Numbers, One, TwoRuns, Unlike};
 use fastgate_base::format::{bytes, duration};
 
@@ -20,6 +20,7 @@ pub(super) fn text(told: &Told, found: &TwoRuns) -> String {
     only_in(&mut page, found);
     page.line("");
     page.line(rule_of_two());
+    page.line(WAITS);
     page.into_text()
 }
 
@@ -82,7 +83,9 @@ fn rows(names: [&str; 2], numbers: &Numbers) -> [Vec<String>; 3] {
 
 fn row(what: &str, number: &str, unit: Unit, judged: &Judged) -> Vec<String> {
     let say = |value: Option<f64>| maybe(value, |value| unit.say(value));
-    let verdict = judged.verdict.map(|verdict| said(verdict, judged.by));
+    let verdict = judged
+        .verdict
+        .map(|verdict| said(verdict, judged.by, judged.can_be_waiting));
     vec![
         what.to_owned(),
         number.to_owned(),

@@ -1,7 +1,7 @@
 //! One target over time: the middle of its times on each day and with each version of fastgate,
 //! and the days from which it was another one.
 
-use crate::compare::{Change, FEW, Sample, Side, Sides, TargetKey, is_whole_and_green};
+use crate::compare::{Change, FEW, Number, Sample, Side, Sides, TargetKey, is_whole_and_green};
 use fastgate_analytics::commands::Command;
 use fastgate_analytics::local_time::Day;
 use serde::Serialize;
@@ -61,7 +61,28 @@ struct Series<'a> {
 /// `target` in these runs, oldest first, once for each project and command that ran it, the most
 /// runs first. `days` are the local days of the runs, oldest first.
 pub fn trend(runs: &[&Command], target: &str, days: &[Day]) -> Vec<Trend> {
-    let mut found: BTreeMap<TargetKey, Series<'_>> = BTreeMap::new();
+    let mut trends: Vec<Trend> = (series(runs, target).into_iter())
+        .map(|(what, series)| of(what, &series, days))
+        .collect();
+    trends.sort_by_key(|trend| Reverse(trend.runs));
+    trends
+}
+
+/// The days from which `target` clearly built and tested longer or shorter for each case.
+pub(crate) fn case_turns(
+    runs: &[&Command],
+    target: &str,
+    days: &[Day],
+) -> Vec<(TargetKey, Vec<Turn>)> {
+    let turned = |(what, series): (TargetKey, Series<'_>)| {
+        let (days, versions) = (by_day(&series, days), by_version(&series));
+        (what, turns(&days, &versions, Number::WORK_PER_CASE))
+    };
+    series(runs, target).into_iter().map(turned).collect()
+}
+
+fn series<'a>(runs: &[&'a Command], target: &str) -> BTreeMap<TargetKey, Series<'a>> {
+    let mut found: BTreeMap<TargetKey, Series<'a>> = BTreeMap::new();
     for run in runs {
         let ran = (run.targets.iter()).filter(|t| t.target == target && !t.wall.is_zero());
         for target in ran {
@@ -75,11 +96,7 @@ pub fn trend(runs: &[&Command], target: &str, days: &[Day]) -> Vec<Trend> {
             }
         }
     }
-    let mut trends: Vec<Trend> = (found.into_iter())
-        .map(|(what, series)| of(what, &series, days))
-        .collect();
-    trends.sort_by_key(|trend| Reverse(trend.runs));
-    trends
+    found
 }
 
 fn of(what: TargetKey, series: &Series<'_>, days: &[Day]) -> Trend {
@@ -89,9 +106,9 @@ fn of(what: TargetKey, series: &Series<'_>, days: &[Day]) -> Trend {
         what,
         runs: series.runs.len(),
         left_out: series.left_out,
-        time_turns: turns(Sample::time_ms),
-        core_turns: turns(Sample::core_ms),
-        threads_turns: turns(Sample::threads_used),
+        time_turns: turns(Number::TIME),
+        core_turns: turns(Number::CORE),
+        threads_turns: turns(Number::THREADS_USED),
         days: (days.iter())
             .map(|(day, samples)| OfDay {
                 day: day.name.clone(),
@@ -149,18 +166,23 @@ fn by_version<'a>(series: &Series<'a>) -> Vec<Version<'a>> {
 /// The numbers of one day's runs, in the order of the days.
 type Numbers<'a> = (&'a Day, Vec<Option<f64>>);
 
-fn turns(
-    days: &[(&Day, Vec<Sample>)],
-    versions: &[Version<'_>],
-    number: fn(&Sample) -> Option<f64>,
-) -> Vec<Turn> {
-    let days: Vec<Numbers<'_>> = (days.iter())
-        .map(|(day, samples)| (*day, samples.iter().map(number).collect()))
+fn turns(days: &[(&Day, Vec<Sample>)], versions: &[Version<'_>], number: Number) -> Vec<Turn> {
+    let numbers: Vec<Numbers<'_>> = (days.iter())
+        .map(|(day, samples)| (*day, samples.iter().map(number.of).collect()))
         .collect();
-    let parts = parts(&days);
-    let turn = |pair: &[&[Numbers<'_>]]| {
-        let change = Change::between(side(pair[0]), side(pair[1]));
-        let day = pair[1][0].0;
+    // Each part with its samples: the parts are the days in their order.
+    let mut rest = days;
+    let parts: Vec<(&Day, Vec<Sample>)> = (parts(&numbers).iter())
+        .filter_map(|part| {
+            let (days, later) = rest.split_at(part.len());
+            rest = later;
+            let samples = days.iter().flat_map(|(_, samples)| samples.iter().copied());
+            Some((part.first()?.0, samples.collect()))
+        })
+        .collect();
+    let turn = |pair: &[(&Day, Vec<Sample>)]| {
+        let change = number.change(&pair[0].1, &pair[1].1);
+        let day = pair[1].0;
         let new = |version: &&Version<'_>| (day.from_ms..day.until_ms).contains(&version.first_ms);
         // A part can be cut again, and what is left of it may no longer differ from the next one.
         (change.verdict.is_clear()).then(|| Turn {
@@ -222,10 +244,6 @@ fn other_stretch(days: &[Numbers<'_>]) -> Option<Range<usize>> {
         }
     }
     best.map(|(_, stretch)| stretch)
-}
-
-fn side(days: &[Numbers<'_>]) -> Side {
-    Side::of(days.iter().flat_map(|(_, values)| values.iter().copied()))
 }
 
 /// How far the values are from the middle of their side, together.

@@ -17,6 +17,7 @@ fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
+fastgate-projects.workspace = true
 fastgate-queue.workspace = true
 fastgate-schedule.workspace = true
 fastgate-vulnerabilities.workspace = true

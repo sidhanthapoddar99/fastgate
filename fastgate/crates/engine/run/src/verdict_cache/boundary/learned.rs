@@ -3,7 +3,8 @@
 //! between stores no pass, and one that stayed joins the new pass. A run that cannot read the
 //! record learns such a file again from its own watch.
 
-use super::observed::stamp_unchanged;
+use super::Withheld;
+use super::observed::{stamp_unchanged, with_more};
 use crate::contract::ToolReplay;
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
@@ -85,16 +86,17 @@ impl Run<'_> {
 
     /// Looks again at the learned files of a target that passed, after its run. One that is not as
     /// it was before stores no pass; one that is joins the new pass by its content.
-    pub(in crate::verdict_cache) fn recheck_learned(
+    pub(super) fn recheck_learned(
         &mut self,
         target: &TargetReport,
         pending: &mut Pending,
-    ) -> Option<String> {
+    ) -> Option<Withheld> {
         if target.status != TargetStatus::Passed {
             return None;
         }
         let top = self.place.repo.top.clone();
         let whole = pending.before.inputs().whole();
+        let mut changed = Vec::new();
         for (path, was) in &pending.learned.before {
             let now = revision(&top, path);
             // A missing file has only a historical name. Keep the refusal without
@@ -103,32 +105,34 @@ impl Run<'_> {
                 self.tell_what_it_writes(
                     &target.name,
                     fastgate_cache::declared::IgnoredChange::Removed,
+                    &BTreeSet::new(),
                 );
-                return Some("1 previously read ignored file disappeared during the command, so no pass is stored".into());
+                return Some(Withheld::new(
+                    "1 previously read ignored file disappeared during the command, so no pass is stored",
+                ));
             }
             let late = now.as_ref().and_then(Identity::changed);
-            let changed = |run: &mut Self| {
-                let mut why = format!(
-                    "{}, which an earlier pass read, changed during the command, so no pass is stored",
-                    run.redactor().ignored_description(Path::new(path))
-                );
-                run.warn_changed(&target.name, Path::new(path), &mut why);
-                Some(why)
-            };
             if now != *was || late.is_some_and(|late| late >= pending.learned.looked) {
-                return changed(self);
+                changed.push(PathBuf::from(path));
+                continue;
             }
             let full = top.join(path);
             let Some(now) = now.filter(|_| !whole.answers_for(&full)) else {
                 continue;
             };
             let Ok(stamp) = stamp_unchanged(&full, &now) else {
-                return changed(self);
+                changed.push(PathBuf::from(path));
+                continue;
             };
             pending.observed.push(stamp);
             pending.learned.opened.insert(path.clone());
         }
-        None
+        let first = self.redactor().ignored_description(changed.first()?);
+        let why = format!(
+            "{}, which an earlier pass read, changed during the command, so no pass is stored",
+            with_more(first, changed.len())
+        );
+        Some(Withheld { why, changed })
     }
 
     /// The record of `pass`, one of `target` that counts what the look `at` found and that checks

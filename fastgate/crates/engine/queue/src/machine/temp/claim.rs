@@ -52,7 +52,7 @@ impl Claim {
             claim.name = format!("{PREFIX}{number}");
             // A folder with no sidecar is nobody's to reuse, so its number is taken.
             if free(&root.join(&claim.name))? {
-                match claim.publish(root) {
+                match claim.publish_first(root) {
                     Ok(lock) => return Ok((claim, lock)),
                     Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(why) => return Err(why),
@@ -72,6 +72,19 @@ impl Claim {
             inode: stat.st_ino,
         };
         self.publish(root)
+    }
+
+    /// Publishes the claim, which can be the first file in the queue's folder `root`. Until it is
+    /// there, a run that ends may remove the folder.
+    fn publish_first(&self, root: &Path) -> io::Result<FileLock> {
+        loop {
+            match self.publish(root) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {
+                    super::folder::queue_root_at(root)?;
+                }
+                published => return published,
+            }
+        }
     }
 
     fn publish(&self, root: &Path) -> io::Result<FileLock> {

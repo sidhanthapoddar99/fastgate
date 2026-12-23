@@ -67,16 +67,10 @@ fn advance(
 }
 
 fn drain(mgmt: &mut Conn, name: &str) -> fastgate_diag::Result<()> {
-    let rows = mgmt
-        .query(&format!(
-            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = {}",
-            literal(name),
-        ))
-        .map_err(sql)?;
-    if rows.iter().all(|row| row[0].as_deref() == Some("t")) {
-        Ok(())
-    } else {
-        Err(failed("a parked copy still has a live database connection"))
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    match crate::room::emptied(mgmt, &format!("datname = {}", literal(name)), until).map_err(sql)? {
+        true => Ok(()),
+        false => Err(failed("a parked copy still has a live database connection")),
     }
 }
 

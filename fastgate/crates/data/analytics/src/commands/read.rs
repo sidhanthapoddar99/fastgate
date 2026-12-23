@@ -48,11 +48,14 @@ pub struct Read {
 
 /// Which commands the list holds: the newest `limit` of one project, or of every project.
 ///
-/// Only the project is a filter, because every range a reader shows ends today: the newest
+/// Only projects are a filter, because every range a reader shows ends today: the newest
 /// commands of a project, cut at `limit`, already hold the newest of any such range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Listing<'a> {
     pub project: Option<&'a str>,
+    /// Projects whose commands and causes take no place in the lists. The sums of the days hold
+    /// them, each under its project.
+    pub without: &'a [String],
     pub limit: usize,
 }
 
@@ -61,6 +64,7 @@ impl Listing<'_> {
     pub fn all(limit: usize) -> Self {
         Self {
             project: None,
+            without: &[],
             limit,
         }
     }
@@ -247,6 +251,7 @@ fn read_rows(
                 conn,
                 before_ms: today.ends_ms,
                 written,
+                without: commands.without,
             },
             causes,
         )?,

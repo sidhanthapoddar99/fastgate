@@ -13,7 +13,7 @@ use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_schedule::schedule::Reason;
-use fastgate_store::{Area, CacheShare, Home, logs};
+use fastgate_store::{CacheShare, Home};
 use fastgate_workspace::config::{Config, Loaded, ShareBuilds};
 use std::path::Path;
 use std::time::Instant;
@@ -77,15 +77,6 @@ pub(super) fn take_lane(
         })
     };
     lanes.take(&checkout, limit, &room, &mut go_on)
-}
-
-/// Removes every project's lanes that no run took for as long as fastgate keeps a log, and what is
-/// left of removals that did not end. A lane that cannot be removed now stays for a later run.
-pub(super) fn expire_lanes(home: &Home) {
-    let projects = std::fs::read_dir(home.path(Area::Cache));
-    for project in projects.into_iter().flatten().flatten() {
-        Lanes::at(project.path().join(CacheShare::Lanes.name())).expire(logs::MAX_AGE);
-    }
 }
 
 /// What a run that asked to share its builds says when it did not. Under `auto` it did not ask, and

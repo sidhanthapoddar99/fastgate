@@ -277,8 +277,10 @@ fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
             features: Vec::new(),
             targets: RustTargets::default(),
             shares: Vec::new(),
+            guests: Vec::new(),
             build_settings: Default::default(),
             only_held: false,
+            either: false,
         }));
     }
     let (grouped, _) = workspace.inputs_of(&run, &[], &[]).unwrap();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::Waits;
 use crate::commands::{
     Busy, Cases, Command, Ended, Parts, Phases, Reused, TargetCost, record_ended,
 };
@@ -119,6 +120,8 @@ fn measured(target: &str) -> TargetCost {
         phases: Ok(Phases::default()),
         placement: None,
         peak_bytes: Some(500),
+        waits: Waits::default(),
+        why_ran: None,
         average_bytes: Some(300),
         log: None,
     }
@@ -132,6 +135,8 @@ fn unmeasured(target: &str) -> TargetCost {
         cases: None,
         cpu: Err("no cgroup measured it".into()),
         peak_bytes: None,
+        waits: Waits::default(),
+        why_ran: None,
         average_bytes: None,
         ..measured(target)
     }

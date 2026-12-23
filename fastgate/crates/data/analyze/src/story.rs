@@ -6,14 +6,16 @@ mod end;
 mod failure;
 mod usual;
 
+pub(crate) use end::alone_at_the_end;
 pub use end::{Before, End, Step};
 pub use failure::Failure;
+pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;
 pub use usual::{Difference, Usual};
 
 use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
 use crate::summary::RunRow;
-use fastgate_analytics::commands::{Cases, Command, TargetCost};
+use fastgate_analytics::commands::{Cases, Command, TargetCost, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use serde::Serialize;
@@ -81,6 +83,12 @@ pub struct Ran {
     pub time_ms: u64,
     pub built_ms: Option<u64>,
     pub tested_ms: Option<u64>,
+    /// All that is known of its waits.
+    pub waited_ms: Option<u64>,
+    /// For others of the run, while it ran nothing itself. Unknown in a run of an older fastgate.
+    pub others_wait_ms: Option<u64>,
+    /// For a connection of the test database broker, whatever else of it ran meanwhile.
+    pub broker_wait_ms: Option<u64>,
     /// For the build of another command.
     pub lock_wait_ms: Option<u64>,
     /// For a build that served it too, in the time of another target of the run.
@@ -93,6 +101,8 @@ pub struct Ran {
     pub failed: Option<u32>,
     pub skipped: Option<u32>,
     pub not_run: Option<u32>,
+    /// Why no earlier pass answered for it. `None`: not recorded.
+    pub why_ran: Option<WhyRan>,
 }
 
 /// A target whose earlier pass stood in for a run of it.
@@ -126,7 +136,7 @@ pub fn story(run: &Command, history: &[Command]) -> Story {
         stages: stages([run]),
         grant: grant(run),
         end: end::of(run),
-        targets: run.targets.iter().map(ran).collect(),
+        targets: run.targets.iter().map(|t| ran(run, t)).collect(),
         reused: reused(run, &earlier),
         usual: usual::of(run, &earlier),
         failures: failure::all(run, &earlier),
@@ -166,7 +176,7 @@ pub(crate) fn grant(run: &Command) -> Grant {
     }
 }
 
-fn ran(t: &TargetCost) -> Ran {
+fn ran(run: &Command, t: &TargetCost) -> Ran {
     let ms = |time: Option<Duration>| time.map(millis);
     let core = core_time(t);
     let count = |of: fn(&Cases) -> u32| t.cases.as_ref().map(of);
@@ -178,6 +188,9 @@ fn ran(t: &TargetCost) -> Ran {
         time_ms: millis(t.wall),
         built_ms: ms(numbers::phase(t, |p| p.build)),
         tested_ms: ms(numbers::phase(t, |p| p.test)),
+        waited_ms: ms(numbers::known_waits(t)),
+        others_wait_ms: ms(numbers::waited(t)),
+        broker_wait_ms: ms(t.waits.broker),
         lock_wait_ms: ms(numbers::phase(t, |p| p.lock_wait)),
         build_wait_ms: ms(numbers::build_wait(t)),
         core_ms: ms(core),
@@ -187,6 +200,7 @@ fn ran(t: &TargetCost) -> Ran {
         failed: count(|c| c.failed),
         skipped: count(|c| c.skipped),
         not_run: count(|c| c.not_run),
+        why_ran: run.why_ran(t),
     }
 }
 

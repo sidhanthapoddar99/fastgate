@@ -11,6 +11,8 @@ use crate::wire::{Conn, Target, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 
 mod ownership;
+#[cfg(test)]
+mod tests;
 pub(crate) use ownership::activate;
 
 /// A copy a case can use.
@@ -97,6 +99,8 @@ pub(crate) struct Options {
     pub createdb: bool,
     pub standby: bool,
     pub defer_rename: bool,
+    /// The case of this copy holds its room, which pays for the connections that make the copy.
+    pub in_room: bool,
 }
 
 pub(crate) fn create_with_options(
@@ -137,9 +141,19 @@ pub(crate) fn create_with_options(
         crate::roles::grant_copy(mgmt, planned, &options, &ownership::marker(planned))
     })
     .map_err(|e| failed(name, "give it its own role", &e))?;
+    if options.in_room {
+        // It leaves the room before the case starts, and nothing asks it any more, so it ends while
+        // the schemas get their names.
+        mgmt.part();
+    }
     if !options.defer_rename {
         elapsed(&mut timings.prepare_schemas_us, || {
-            let mut conn = Conn::connect(&copy_target(name))?;
+            let inside = copy_target(name);
+            // The second connection of the room, whose smallest size is two.
+            let mut conn = match options.in_room {
+                true => Conn::connect_in_room(&inside, name),
+                false => Conn::connect(&inside),
+            }?;
             conn.execute(&rename_sql(template_schemas, &planned.schemas))?;
             if options.createdb {
                 conn.execute(&format!(
@@ -148,7 +162,9 @@ pub(crate) fn create_with_options(
                     q(name),
                 ))?;
             }
-            Ok(())
+            // The copy's limit counts this connection too, so a case that opens all of its own at
+            // once would be refused while this one still ends.
+            conn.end_before_the_case()
         })
         .map_err(|e| failed(name, "rename its schemas", &e))?;
     }
@@ -173,7 +189,8 @@ pub fn all_taken() -> Box<Diagnostic> {
 
 /// Drop the objects with the server's proof for this copy, which no borrower used.
 pub fn drop_copy(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
-    drop_timed(mgmt, copy, (None, &|| false), &mut DropTimings::default())
+    let mut timings = DropTimings::default();
+    drop_timed(mgmt, copy, (None, &|| false), &mut timings)
 }
 
 /// Only a confirmed database gets a hook with its credentials.
@@ -316,7 +333,8 @@ fn roll_back(inside: &Target, gids: &[String]) -> Result<(), crate::wire::PgErro
     for gid in gids {
         conn.execute(&format!("ROLLBACK PREPARED {}", literal(gid)))?;
     }
-    Ok(())
+    // A hook that comes next may need every connection of the copy.
+    conn.end()
 }
 
 /// One `DO` block: rename each schema, then re-pin each function or procedure whose `search_path`

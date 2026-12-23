@@ -1,7 +1,7 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
 use super::fault::{Fault, Kind};
-use super::{CGROUP_ROOT, RetirementError, invocation_path, missing};
+use super::{CGROUP_ROOT, RetirementError, inactive_without_job, invocation_path, missing};
 use crate::isolation::systemd::bus::properties;
 use crate::isolation::systemd::cgroup::{self, unlink::answer_by};
 use crate::isolation::systemd::client::{property, valid_invocation};
@@ -177,7 +177,7 @@ impl SliceClaim {
         self.phase = Phase::Bound(proof);
     }
 
-    /// Keep ambiguous claims on this boot. A lost reply can still materialize the unit.
+    /// Keep ambiguous claims. A lost reply can still materialize the unit.
     pub(super) fn recover(
         &self,
         dir: &Path,
@@ -197,6 +197,25 @@ impl SliceClaim {
                 .stop_bound(&Arc::new(pin), &identity.invocation, deadline, stop)
                 .map_err(|why| Fault::new(Kind::Running, why)),
         }
+    }
+
+    /// Whether the start this claim was recorded for can no longer make a slice in `dir`, once the
+    /// run that asked for it ended: systemd has none by that name, and answered twice. The bus
+    /// passes calls on in the order they came, and the second one leaves only after the first was
+    /// answered, so it follows everything the ended run sent.
+    pub(super) fn start_is_over(&self, dir: &Path, deadline: Instant) -> bool {
+        let names = [
+            "Job",
+            "LoadState",
+            "ActiveState",
+            "InvocationID",
+            "ControlGroupId",
+        ];
+        let none = || {
+            let fields = properties(&self.name, &names, deadline);
+            fields.is_ok_and(|fields| inactive_without_job(&fields))
+        };
+        none() && none() && missing_until(dir, deadline) == Ok(true)
     }
 
     /// Only the original pin's unlink proves that this activation retired. `stop` gets the time by

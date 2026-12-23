@@ -37,6 +37,7 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
         }
         SettingPage::File(file) => super::file::popup(cx.theme, file, &short(cx, &file.path), room),
         SettingPage::Advice(preview) => super::advice::popup(cx.theme, preview, room),
+        SettingPage::Removal(asks) => super::removal::popup(cx, asks, room),
     };
     Some((over, popup, app.theme))
 }
