@@ -47,7 +47,7 @@ pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
-pub use inside::answer as answer_inside;
+pub use inside::{LeadsBack, answer as answer_inside};
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;

@@ -887,10 +887,11 @@ fn start(
         })
         .and_then(|cache| cache.probes(t.name));
     let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
-    let leads_back = t.run.wrap.is_empty()
-        || cache
-            .as_deref()
-            .is_some_and(|cache| cache.leads_back(t.name));
+    let looked = cache.as_deref();
+    let leads_back = match t.run.wrap.is_empty() {
+        true => Some(true),
+        false => looked.and_then(|cache| cache.leads_back(t.name)),
+    };
     let started = target::In { compiler, ..*t };
     let leaf = target::run(
         req,

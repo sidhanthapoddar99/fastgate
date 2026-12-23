@@ -141,8 +141,10 @@ pub(in crate::runner) fn fund(
     let began = Instant::now();
     let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
     let line = turns.line(&funding.member, funding.place);
-    let mut line = line.alone(funding.alone).growing(ctx.leads_back);
-    let grant = loop {
+    let mut line = line
+        .alone(funding.alone)
+        .growing(ctx.leads_back.told() != Some(false));
+    let mut grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {
             break grant;
@@ -157,6 +159,15 @@ pub(in crate::runner) fn fund(
             "fastgate: waited {:.1} s for the run's other builds and their memory",
             waited.as_secs_f64()
         ));
+    }
+    // Only a build that can still get jobs pays for a start of the `wrap`.
+    let asks = || grant.jobs() < Some(width) && ctx.leads_back.ask();
+    if grant.tokens().is_some()
+        && !ctx.leads_back.told().unwrap_or_else(asks)
+        && let Err(why) = grant.keeps_its_jobs()
+    {
+        let _ = grant.end();
+        return Err(refused(why));
     }
     Ok(Funded::of(grant.jobs(), Some(grant)))
 }

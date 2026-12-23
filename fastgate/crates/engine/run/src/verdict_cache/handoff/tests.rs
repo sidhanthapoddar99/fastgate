@@ -315,7 +315,7 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
         "worker must preserve keyed test_files from coordinator handoff"
     );
     assert!(
-        worker.leads_back("alpha"),
+        worker.leads_back("alpha") == Some(true),
         "the worker asks no `wrap` again"
     );
     assert!(

@@ -200,6 +200,7 @@ impl Table {
                 next.borrows(false)
             }
             _ if self.refused.is_some() => return Err(self.refused.clone().unwrap_or_default()),
+            Ask::Keeps => Answer::Granted(next.keeps(member)?),
             Ask::Long {
                 place,
                 work,
@@ -502,6 +503,14 @@ impl Table {
         if let Some(turn) = &mut self.turn {
             (turn.unsure, turn.most) = (0, turn.most.max(turn.room.jobs));
         }
+    }
+
+    /// The build of `member` starts with the jobs it has by now and never gets others.
+    fn keeps(&mut self, member: &str) -> Result<Room, String> {
+        let turn = self.turn.as_mut().filter(|turn| turn.member == member);
+        let turn = turn.ok_or("no build holds the turn that is to keep its jobs")?;
+        (turn.grows, turn.unsure, turn.most) = (None, 0, turn.room.jobs);
+        Ok(turn.room)
     }
 
     /// The jobs of the running build never change: nothing could tell its compilers.

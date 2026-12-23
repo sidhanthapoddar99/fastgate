@@ -170,6 +170,8 @@ struct World {
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
     looks: Looks,
+    /// Whether a build can keep its jobs from any time on.
+    keeps: bool,
     /// What the queue charges the run for beside its own memory.
     charged: u64,
 }
@@ -205,6 +207,7 @@ impl World {
             lost: false,
             wide: true,
             looks,
+            keeps: false,
             charged: 0,
         }
     }
@@ -214,6 +217,7 @@ impl World {
         Self {
             threads,
             gets: Some((threads, allowance)),
+            keeps: true,
             ..self
         }
     }
@@ -337,13 +341,7 @@ impl World {
             next.table = next.table.raised(allowance);
             worlds.push(next.told("coordinator", Ask::Width { slots: Some(slots) }));
         }
-        // A compiler ends, and the token it had goes to the run instead of the next one.
-        if self.table.over() > 0 {
-            let mut next = self.clone();
-            let jobs = next.table.jobs().expect("a build that can change");
-            next.table.resize(jobs - 1);
-            worlds.push(next);
-        }
+        worlds.extend(self.after_the_build());
         if self.wide {
             let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
             (next.wide, next.gets) = (false, None);
@@ -351,6 +349,27 @@ impl World {
         }
         let used = worlds.into_iter();
         used.map(|world| world.uses_its_jobs(actors)).collect()
+    }
+
+    /// Every world that one event of the running build leads to.
+    fn after_the_build(&self) -> Vec<Self> {
+        let mut worlds = Vec::new();
+        if self.keeps
+            && !self.lost
+            && let Some(turn) = &self.table.turn
+            && turn.grows.is_some()
+            && self.workers[&*turn.member] == Worker::Lives
+        {
+            worlds.push(self.told(&turn.member, Ask::Keeps));
+        }
+        // A compiler ends, and the token it had goes to the run instead of the next one.
+        if self.table.over() > 0 {
+            let mut next = self.clone();
+            let jobs = next.table.jobs().expect("a build that can change");
+            next.table.resize(jobs - 1);
+            worlds.push(next);
+        }
+        worlds
     }
 
     /// Whether some work still asks although nothing that runs or is settled later can help it.

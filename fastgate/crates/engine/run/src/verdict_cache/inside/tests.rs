@@ -88,6 +88,38 @@ fn what_a_wrap_sets_and_takes_away_reaches_the_programs_and_the_key() {
     assert!(place.digest(&one).is_some());
 }
 
+/// A build asks where its `wrap` leads when no look did. All targets of the run ask once for the same
+/// `wrap`, folder and variables.
+#[test]
+fn a_run_asks_once_where_a_wrap_leads() {
+    let place = Place::new();
+    let shared = Claimed::claim(&place.dir.path().join("run")).unwrap();
+    let keys = place.answers.keys();
+    let digest = |text: &str| Some(keys.for_case(text));
+    let asks = |script: &str, more: Option<&str>| {
+        let wrap = ["sh", "-c", script, "sh"].map(str::to_owned);
+        let mut env = place.launch.env.clone();
+        env.extend(more.map(|value| ("MORE".to_owned(), value.to_owned())));
+        let folder = place.dir.path();
+        let own = Env::new();
+        let leads = LeadsBack::unknown((&wrap, folder), (&env, &own), (&shared, &digest));
+        assert_eq!(leads.told(), None);
+        leads.ask()
+    };
+    let good = "echo >> starts; exec \"$@\"";
+    assert!(asks(good, None) && asks(good, None));
+    assert_eq!(place.starts(), 1);
+    assert!(asks(good, Some(SECRET)));
+    assert_eq!(place.starts(), 2);
+    let names = std::fs::read_dir(shared.path()).unwrap().count();
+    assert_eq!(names, 2);
+    for bad in ["echo >> starts; exit 1", "echo >> starts; \"$@\" more"] {
+        let before = place.starts();
+        assert!(!asks(bad, None) && !asks(bad, None), "{bad}");
+        assert_eq!(place.starts(), before + 1, "{bad}");
+    }
+}
+
 /// The path of the checkout in a value counts alike in every worktree.
 #[test]
 fn a_path_of_the_checkout_counts_alike_in_every_worktree() {

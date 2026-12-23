@@ -100,6 +100,9 @@ pub(crate) enum Ask<'a> {
     /// The long work of the member's worker and every process of it are gone, or it waits no more. The
     /// answer's jobs are the most that a build had.
     LongEnded,
+    /// Nothing can tell the member's build of other jobs, so it keeps those it has. They are in the
+    /// answer.
+    Keeps,
     /// The slot and the memory of one launch that takes at most `each` bytes.
     ///
     /// `job` is the memory of a compiler job that would go first and gets the slot when it fits, as a

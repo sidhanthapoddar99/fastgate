@@ -108,6 +108,15 @@ impl Grant {
         self.tokens.as_ref().map(|pipe| pipe.path.as_path())
     }
 
+    /// The build, which has not started, keeps the jobs that it has by now: nothing would tell its
+    /// compilers of others.
+    pub(crate) fn keeps_its_jobs(&mut self) -> Result<(), String> {
+        if let Answer::Granted(room) = self.turns.ask(&self.member, Ask::Keeps)? {
+            (self.held, self.tokens) = (Held::Build(room), None);
+        }
+        Ok(())
+    }
+
     /// Gives it back: every process of it is gone, or none started. A return that cannot be
     /// written stops the run, because the memory then stays charged with no one left to free it.
     pub(crate) fn end(self) -> Result<(), String> {

@@ -76,6 +76,21 @@ fn a_build_that_grows_leaves_room_for_a_case_as_it_counts_by_then() {
     assert!(starts(&mut run, "b", case(1)), "{run:?}");
 }
 
+/// Nothing tells its compilers of other jobs, so what the run gets later goes to others.
+#[test]
+fn a_build_that_keeps_its_jobs_leaves_the_rest_to_others() {
+    let mut run = table(JOB + CASE, 1);
+    assert_eq!(jobs(&mut run, "a", build(0, 8)), Some(1));
+    becomes(&mut run, 2, 2 * JOB + CASE);
+    let room = granted(&mut run, "a", Ask::Keeps).expect("its room");
+    assert_eq!((room.jobs, room.bytes), (2, 2 * JOB), "it had not started");
+    becomes(&mut run, 8, 64 * JOB);
+    assert_eq!((run.jobs(), run.over(), in_use(&mut run)), (None, 0, 2));
+    assert_eq!(run.held(true).bytes, 2 * JOB);
+    assert!(run.next("b", Ask::Keeps).is_err(), "it has no build");
+    assert_eq!(most(&mut run, "a"), 2);
+}
+
 /// The cases that hold every thread wait for one, so no memory is kept for them.
 #[test]
 fn a_build_grows_beside_cases_that_wait_for_a_thread() {

@@ -504,6 +504,26 @@ fn jobs_that_keep_no_thread_give_none_back() {
     build.end().unwrap();
 }
 
+/// The pipe of a build that keeps its jobs is gone before the build starts, and the next build has
+/// its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_that_keeps_its_jobs_has_no_pipe() {
+    let (_dir, _run, turns) = turns(17 * GIB + GIB / 2);
+    turns.width(Some(1)).unwrap();
+    let mut build = turns.line("a", 0).ready(8, 0).unwrap().expect("free");
+    let pipe = build.tokens().expect("a pipe").to_owned();
+    turns.width(Some(3)).unwrap();
+    build.keeps_its_jobs().unwrap();
+    assert_eq!((build.jobs(), build.tokens()), (Some(3), None));
+    assert!(!pipe.exists());
+    assert_eq!(turns.width(Some(8)), Ok(3));
+    assert_eq!(build.end_build(), Ok(3));
+    let next = turns.line("b", 1).ready(8, 0).unwrap().expect("free");
+    assert_eq!((next.jobs(), next.tokens()), (Some(8), Some(&*pipe)));
+    next.end().unwrap();
+}
+
 /// A killed Cargo takes the tokens of its compilers along. They go with its build, so the next one
 /// gets every job and the memory is whole. Its pipe is gone too, for whoever reads the run's folder.
 #[cfg(target_os = "linux")]

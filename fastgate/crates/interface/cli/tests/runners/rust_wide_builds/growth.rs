@@ -18,6 +18,15 @@ fn beside_a_peer_that_ends(cases: usize, settings: &[(&str, &str)]) -> (Vec<Span
 /// memory `settings` give it. `peer` ends once `begun` tells of the first work that is done. Gives
 /// the run's report and when `peer` had ended.
 fn a_peer_that_ends(sample: &Sample, begun: &str, settings: &[(&str, &str)]) -> (Value, f64) {
+    a_peer_that_ends_beside(sample, (begun, &[]), settings)
+}
+
+/// [`a_peer_that_ends`] beside a run with the words `more`.
+fn a_peer_that_ends_beside(
+    sample: &Sample,
+    (begun, more): (&str, &[&str]),
+    settings: &[(&str, &str)],
+) -> (Value, f64) {
     let root = sample.dir.path();
     let args = [
         "queue",
@@ -39,6 +48,7 @@ fn a_peer_that_ends(sample: &Sample, begun: &str, settings: &[(&str, &str)]) -> 
         .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
         .envs(settings.iter().copied())
         .args(["run", "big", "--json"])
+        .args(more)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -120,6 +130,48 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     assert!(!log.contains("jobserver"), "{log}");
 }
 
+/// A run that chooses its cases or uses no stored pass looks up no pass, so nobody asked where the
+/// `wrap` leads. The build asks once, and only when it could still get wider.
+#[test]
+fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
+    if guard_off() {
+        return;
+    }
+    let asked = |sample: &Sample| {
+        let asked = fs::read_to_string(sample.dir.path().join("asked"));
+        asked.unwrap_or_default().lines().count()
+    };
+    let config = format!(
+        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate-inside*) echo >> asked;; esac; exec \"$@\"', 'bash']\n",
+        rust("big")
+    );
+    for more in [&["--filter", "case"][..], &["--no-cache"]] {
+        let sample = workspace(&config, &[("big", 30, 1)]);
+        let settings = &JOB_MEMORY;
+        let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), settings);
+        let jobs = spans(sample.dir.path(), "build-times");
+        assert_eq!(jobs.len(), 30);
+        let after = most(&jobs, ended);
+        assert!(
+            (4..=12).contains(&after),
+            "{more:?}: {after} at once: {doc}"
+        );
+        assert_eq!(asked(&sample), 1, "{more:?}");
+    }
+    let sample = workspace(&config, &[("big", 12, 1)]);
+    let mut run = sample.kept_command();
+    let run = run
+        .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
+        .env("FG_TEST_COLD_MEMORY_MIB", "24576")
+        .args(["run", "big", "--json", "--no-cache"]);
+    let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));
+    assert_eq!(exit, 0, "{doc}");
+    let told = &target(&doc, "big")["compiler_jobs"];
+    let all = (&12.into(), &12.into());
+    assert_eq!((&told["start"], &told["most"]), all, "{doc}");
+    assert_eq!(asked(&sample), 0, "it had all its jobs from the start");
+}
+
 /// A job count that the words of `wrap` set is the build's own, so it does not grow. One that is the
 /// same as the build starts with is no other.
 #[test]
@@ -134,7 +186,7 @@ fn a_build_keeps_the_job_count_that_its_wrap_sets() {
 }
 
 /// A `wrap` that leads to another machine or into a container does not find fastgate's own program
-/// there. Cargo then starts by itself, with the jobs that the run had.
+/// there. Cargo then starts by itself, with the jobs that the run had, also when only the build asks.
 #[test]
 fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
     if guard_off() {
@@ -144,11 +196,14 @@ fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
         "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate*) exit 1;; esac; exec \"$@\"', 'bash']\n",
         rust("big")
     );
-    let sample = workspace(&config, &[("big", 8, 1)]);
-    let (doc, .., jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
-    let told = &target(&doc, "big")["compiler_jobs"];
-    assert_eq!((&told["start"], &told["most"]), (&1.into(), &1.into()));
+    for more in [&[][..], &["--no-cache"]] {
+        let sample = workspace(&config, &[("big", 8, 1)]);
+        let (doc, _) = a_peer_that_ends_beside(&sample, ("build-times", more), &JOB_MEMORY);
+        let jobs = spans(sample.dir.path(), "build-times");
+        assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+        let told = &target(&doc, "big")["compiler_jobs"];
+        assert_eq!((&told["start"], &told["most"]), (&1.into(), &1.into()));
+    }
 }
 
 /// What the command `argv` prints that starts with the words of `opened` before its own, after bash
