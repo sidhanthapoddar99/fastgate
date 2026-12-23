@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct VerdictNote {
     pub state: VerdictState,
     pub why: String,
@@ -108,15 +108,16 @@ pub struct VerdictDiff {
     pub ignored_pass: Option<ignored::Baseline>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VerdictState {
+    #[default]
     Fresh,
     Reused,
     Sampled,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 struct Retained {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ignored_pass: Option<ignored::Baseline>,
@@ -240,16 +241,10 @@ impl Results {
             Some(key) => (Some(key.parts), Some(key.environment)),
             None => (None, None),
         };
-        // A decision with no key skipped lookup altogether. Preserve its last pass.
-        let ignored_pass = if parts.is_none() {
-            read::<Retained>(&path)
-                .hint()
-                .and_then(|old| old.ignored_pass)
-        } else {
-            note.ignored_pass.clone()
-        };
+        // Another run can have stored a pass since this decision, so the name in the file stays.
+        let _turn = self.turn(root).map_err(super::unavailable)?;
         let data = serde_json::to_vec(&Retained {
-            ignored_pass,
+            ignored_pass: self.named(root, target),
             note,
             parts,
             environment,

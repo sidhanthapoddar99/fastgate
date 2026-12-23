@@ -127,6 +127,8 @@ pub struct Ignored {
     folders: Vec<String>,
     /// Those that count by what was installed there.
     packages: Vec<String>,
+    /// Whether a new folder of Node packages would count so, and one of Python packages.
+    homes: (bool, bool),
     /// Ignored folders and files that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
     /// Unrecorded files and folder roots to observe during a test.
@@ -150,6 +152,7 @@ pub(crate) struct IgnoredHandoff {
     read_parents: Digests,
     folders: Vec<String>,
     packages: Vec<String>,
+    homes: (bool, bool),
     unwatched: Vec<PathBuf>,
     uncovered: Vec<PathBuf>,
     unopened: Vec<PathBuf>,
@@ -166,6 +169,7 @@ impl Ignored {
             read_parents: self.read_parents.clone(),
             folders: self.folders.clone(),
             packages: self.packages.clone(),
+            homes: self.homes,
             unwatched: self.unwatched.clone(),
             uncovered: self.uncovered.clone(),
             unopened: self.unopened.clone(),
@@ -184,6 +188,7 @@ impl Ignored {
             reads: None,
             folders: handoff.folders,
             packages: handoff.packages,
+            homes: handoff.homes,
             unwatched: handoff.unwatched,
             uncovered: handoff.uncovered,
             unopened: handoff.unopened,
@@ -462,6 +467,7 @@ fn collect(
         revisions,
         folders: looked,
         packages: installed,
+        homes: (wanted.node, wanted.python),
         unwatched,
         uncovered,
         unopened: read.unopened,

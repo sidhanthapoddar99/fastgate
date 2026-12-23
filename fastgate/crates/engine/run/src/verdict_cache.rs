@@ -64,8 +64,7 @@ use fastgate_cache::{
     files::Files,
     input::InputStamp,
     ordinary::{
-        Attempt, ChangedEnvironment, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
-        ignored::Baseline,
+        Attempt, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState, ignored::Baseline,
     },
 };
 use fastgate_diag::Diagnostic;
@@ -1290,18 +1289,8 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
 
 fn fresh(why: impl Into<String>) -> VerdictNote {
     VerdictNote {
-        state: VerdictState::Fresh,
-        code: None,
         why: why.into(),
-        changed: Vec::new(),
-        changed_ignored: None,
-        preparation: None,
-        ignored_pass: None,
-        changed_environment: ChangedEnvironment::Unchanged,
-        compared_with: None,
-        origin: None,
-        unwatched: Vec::new(),
-        protected_unwatched: 0,
+        ..VerdictNote::default()
     }
 }
 

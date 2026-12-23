@@ -1,5 +1,5 @@
 use super::*;
-use crate::ordinary::tests::Fixture;
+use crate::ordinary::{KeyedRun, VerdictScope, tests::Fixture};
 use std::fs;
 
 /// A list that names the folder `name`.
@@ -102,6 +102,39 @@ fn a_record_whose_pass_was_not_stored_speaks_for_none() {
     assert_eq!(seen.expect("the record is kept"), None);
     assert_eq!(kept(store, root, "t"), Err("unknown"));
     keep(store, root, "t", &two);
+    assert_eq!(kept(store, root, "t"), Ok(list("b")));
+}
+
+/// The first run in a checkout can end so too, before it left a note.
+#[test]
+fn a_first_pass_that_was_not_stored_leaves_nothing_to_trust() {
+    let Fixture { root, store, .. } = &Fixture::new();
+    let root = root.path();
+    let one = record("one", Some(list("a")));
+    let seen = store.keep_counted((root, "t"), &one, || None::<()>);
+    assert_eq!(seen.expect("the record is kept"), None);
+    assert_eq!(kept(store, root, "t"), Err("unknown"));
+}
+
+/// A run writes its note at its end, from what it saw at its start.
+#[test]
+fn a_late_note_leaves_the_name_of_a_newer_pass() {
+    let Fixture { root, store, .. } = &Fixture::new();
+    let root = root.path();
+    keep(store, root, "t", &record("one", Some(list("a"))));
+    keep(store, root, "t", &record("two", Some(list("b"))));
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let key = store.verdict_key(scope, "t", KeyedRun::default());
+    let late = VerdictNote {
+        ignored_pass: Some(pass("one")),
+        ..VerdictNote::default()
+    };
+    let written = store.keep_verdict_note(root, "t", Some(key), late);
+    written.expect("a note");
     assert_eq!(kept(store, root, "t"), Ok(list("b")));
 }
 

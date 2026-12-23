@@ -10,8 +10,8 @@
 //! knows what the pass counts. So a selection looks the target up, and the pass found by its key
 //! gives it a whole record again.
 
-use super::Retained;
 use super::ignored::Baseline;
+use super::{Retained, VerdictNote};
 use crate::files::ignored::Counted;
 use crate::ordinary::{MAX_ENTRY, Results, Stored, checkout_id, read};
 use fastgate_base::fs::flock;
@@ -68,15 +68,10 @@ impl Results {
     }
 
     fn trusted(&self, root: &Path, target: &str) -> Option<Record> {
-        let note = read::<Retained>(&self.note_path(root, target));
-        // The first run in a checkout writes its notes at its end.
-        let first = matches!(note, Stored::Nothing);
-        let named = note.hint().and_then(|note| note.ignored_pass);
+        let named = self.named(root, target);
         match read::<Record>(&self.counted_path(root, target)) {
             Stored::Nothing if named.is_none() => None,
-            Stored::Kept(record) if record.pass.is_some() && (first || record.pass == named) => {
-                Some(record)
-            }
+            Stored::Kept(record) if record.pass.is_some() && record.pass == named => Some(record),
             Stored::Kept(Record { opened, .. }) => Some(Record::new(None, None, opened)),
             Stored::Nothing | Stored::Unreadable => Some(Record::default()),
         }
@@ -94,9 +89,15 @@ impl Results {
         write(&self.counted_path(root, target), record)?;
         let published = publish();
         let path = self.note_path(root, target);
-        if published.is_some()
-            && let Some(mut note) = read::<Retained>(&path).hint()
-        {
+        if published.is_some() {
+            // The first run in a checkout writes its notes at its end.
+            let mut note = read::<Retained>(&path).hint().unwrap_or_else(|| Retained {
+                note: VerdictNote {
+                    why: "a verified pass was stored".into(),
+                    ..VerdictNote::default()
+                },
+                ..Retained::default()
+            });
             note.ignored_pass.clone_from(&record.pass);
             // Where this fails, nobody trusts the record, and the next pass makes it new.
             let _ = super::write_ordinary(&path, &serde_json::to_vec(&note)?);
@@ -128,7 +129,14 @@ impl Results {
         }
     }
 
-    fn turn(&self, root: &Path) -> io::Result<flock::FileLock> {
+    /// The pass that the note of `target` names. Only [`Self::keep_counted`] names another one.
+    pub(super) fn named(&self, root: &Path, target: &str) -> Option<Baseline> {
+        let note = read::<Retained>(&self.note_path(root, target)).hint()?;
+        note.ignored_pass
+    }
+
+    /// Held while a record or the name of a pass changes.
+    pub(super) fn turn(&self, root: &Path) -> io::Result<flock::FileLock> {
         let name = format!("counted-{}.lock", checkout(root));
         flock::FileLock::exclusive(flock::open_lock_file(&self.folder.join(name))?)
     }

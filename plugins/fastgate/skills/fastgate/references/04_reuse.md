@@ -460,6 +460,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`;
 - a file in Cargo's `target/` that is no program, such as a type file that a generator writes there. Let the generator write it elsewhere;
 - an installed package that a person edited by hand in `node_modules` or in a Python environment;
+- an installed package that its installer wrote again with other content at the same version, when no record tells: after `bun install --force`, and for a Python package whose `RECORD` holds no hashes;
 - a file in an ignored folder above 5,000 files or 256 MiB, when a tool changes the file and keeps its size and time;
 - a change in an ignored folder that the tests write into, when it was made and undone during one run.
 
