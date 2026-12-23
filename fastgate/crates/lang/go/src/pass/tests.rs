@@ -28,6 +28,15 @@ fn a_setting_is_a_fact_and_the_place_of_go_s_files_is_not() {
     assert_eq!(counted, "CC=gcc\nGOFLAGS=-race\nGOOS=linux");
 }
 
+/// A value can hold a line break, and then reads like the next setting.
+#[test]
+fn a_line_break_in_a_setting_never_reads_as_another_setting() {
+    let counted = |own: &[(&str, &str)]| settings(own).expect("read").counted();
+    let one = counted(&[("CGO_CFLAGS", "-g\nCGO_LDFLAGS=-L.")]);
+    let two = counted(&[("CGO_CFLAGS", "-g"), ("CGO_LDFLAGS", "-L.")]);
+    assert_ne!(one, two);
+}
+
 /// A setting can hold the credentials of a private proxy, and a path of the checkout.
 #[test]
 fn the_fact_of_the_settings_holds_no_value_and_is_alike_in_every_worktree() {

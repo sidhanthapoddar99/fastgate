@@ -153,7 +153,10 @@ pub struct Fact {
 }
 
 impl Fact {
-    /// A value that anyone may read, such as a version that a tool reports, a path or a digest.
+    /// A value that anyone may read: the path of a file or a program, a version that a tool reports,
+    /// a digest, or a name from the config, such as a preset, a build type or a target, but never
+    /// the words of a command, nor a value from the environment or a settings file that is more
+    /// than one path.
     pub fn plain(name: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             name: name.into(),
