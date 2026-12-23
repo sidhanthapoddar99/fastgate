@@ -114,7 +114,8 @@ pub(super) fn keyed(
 }
 
 /// Each target or part of the run that may reuse a pass and whose steps have all run, now that
-/// `step` has, when one of them does not say what it reads.
+/// `step` has, when one of them does not say what it reads. All steps of a process run before the
+/// first target that needs them, because every such target needs the same ones.
 pub(super) fn behind(
     req: &Request<'_>,
     (step, done): (&str, &super::steps::Done),

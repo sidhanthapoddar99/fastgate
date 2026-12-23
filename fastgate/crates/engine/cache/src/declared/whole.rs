@@ -319,16 +319,7 @@ impl Whole {
             out.put_back = FoundFiles::default();
         }
         changed?;
-        let hint = |path: &Path| {
-            if self.ignored.held(path) {
-                self.kept.files.exclusions().hint(path)
-            } else {
-                None
-            }
-        };
-        if let Some(why) = out.put_back.why_put_back(visible, hint) {
-            return Err(refusal(&why));
-        }
+        self.refuse_put_back(out, visible)?;
         let head = Path::new(HEAD_LOG);
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
@@ -339,6 +330,20 @@ impl Whole {
             return Err(refusal("the checkout changed during the command"));
         }
         Ok(())
+    }
+
+    fn refuse_put_back(
+        &self,
+        out: &mut Outputs,
+        visible: &dyn Fn(&Path) -> Option<String>,
+    ) -> Result<(), Unkeyable> {
+        let hint = |path: &Path| {
+            let held = self.ignored.held(path);
+            held.then(|| self.kept.files.exclusions().hint(path))
+                .flatten()
+        };
+        let why = out.put_back.why_put_back(visible, hint);
+        why.map_or(Ok(()), |why| Err(refusal(&why)))
     }
 
     /// The refusal for the file of the key at `path`, which changed or appeared during the command.

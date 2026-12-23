@@ -40,7 +40,7 @@ pub mod unsettled;
 mod waiting;
 
 pub use after_steps::Content;
-use after_steps::IgnoredLook;
+use after_steps::{IgnoredLook, Start};
 pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
@@ -320,6 +320,8 @@ struct Pending {
     learned: boundary::Recorded,
     attempt: Attempt,
     before: Snapshot,
+    /// Where the target itself starts, when its steps wrote files after `before`.
+    start: Start,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
@@ -777,6 +779,13 @@ impl<'a> Run<'a> {
                         false,
                     )
                 });
+        let unchanged = unchanged.and_then(|()| {
+            let visible = |path: &Path| self.visible_ignored(path);
+            let start = pending.start.of(&pending.before);
+            start
+                .inputs()
+                .verify_outputs_kept(after.inputs(), &mut outputs, &visible)
+        });
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");

@@ -462,7 +462,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 |---|---|
 | `command` | the program and its arguments, run from the project root. Write `cd` into a shell command when the tool needs another folder |
 | `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets. Without `inputs`, every Git-ignored file of the checkout counts as it is right after the step, because the step may read any, while a file that Git lists counts only when the boundary or `inputs` names it. What the step itself writes does not end the reuse. An ignored file that anything else writes later, such as a report of another target's tests, makes the step's targets run once more: name the step's `inputs`, or leave the file out in `.fastignore` |
-| `outputs` | files and folders the step writes that tests read. They count in no key and are never watched, so a fresh write keeps the pass |
+| `outputs` | files and folders the step writes that tests read. One that Git ignores counts in no key and is never watched. One that Git tracks counts by its content, so a step that writes the same again keeps the pass. fastgate trusts that only the steps write such a file: it does not see another edit that is undone while a step runs. After the steps, a write to a tracked one during a target costs that target its pass, unless the `rewrites` of the target name the file |
 | `timeout` | the step's limit, default `60m` |
 | `env`, `wrap` | the step's own variables and wrapper, as a target's |
 

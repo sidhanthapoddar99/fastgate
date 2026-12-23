@@ -14,7 +14,7 @@ use super::key::{Built, action, effective_environment, settings, written_environ
 use super::narrowed::{Found, Keys};
 use super::snapshot::unsaid::Unsaid;
 use super::snapshot::{Snapshot, until};
-use super::{Choice, Pending, Run, around, boundary, fresh};
+use super::{Choice, Pending, Run, Start, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
@@ -644,6 +644,7 @@ impl<'a> Run<'a> {
                 learned: boundary::Recorded::default(),
                 attempt,
                 before,
+                start: Start::Looked,
                 environment,
                 launched,
             },

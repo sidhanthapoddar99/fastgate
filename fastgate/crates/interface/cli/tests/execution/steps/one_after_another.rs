@@ -55,6 +55,10 @@ fn builds(ignored: bool, part: bool) -> Sample {
 
 /// One run in which `seed` gets each of `texts` while the script `during` holds.
 fn edited(s: &Sample, during: &str, texts: &[&str]) -> Value {
+    edited_at(s, during, ("seed", texts))
+}
+
+fn edited_at(s: &Sample, during: &str, (path, texts): (&str, &[&str])) -> Value {
     let (hold, at) = (
         s.dir.path().join(format!(".git/hold-{during}")),
         s.dir.path().join(format!(".git/at-{during}")),
@@ -76,7 +80,7 @@ fn edited(s: &Sample, during: &str, texts: &[&str]) -> Value {
         std::thread::sleep(Duration::from_millis(10));
     }
     for text in texts {
-        s.write("seed", text);
+        s.write(path, text);
     }
     std::fs::remove_file(hold).unwrap();
     common::assert_json_exit(&child.wait_with_output().unwrap(), 0)
@@ -180,4 +184,45 @@ fn an_input_of_one_step_counts_beside_a_step_that_names_none() {
     let next = again(&s, 1);
     assert_eq!(next["cases"]["failed"], 2, "{next}");
     assert_eq!(stale(&first).len(), 1, "{first}");
+}
+
+/// Only a step writes what its `outputs` names, but not while a target runs. The target may then
+/// have read what another program put there for a while. An output that Git ignores counts nowhere.
+#[test]
+fn an_output_of_a_step_that_changes_and_changes_back_during_a_target_costs_its_pass() {
+    for during in ["a", "b"] {
+        for texts in [&["bad", "good"][..], &[]] {
+            let s = builds(false, false);
+            s.write(".gitignore", "");
+            s.write("made/out", "good");
+            common::commit(s.dir.path(), "the output");
+            let doc = edited_at(&s, during, ("made/out", texts));
+            assert_eq!(names(&doc, "steps"), ["build"], "{doc}");
+            let next = again(&s, 0);
+            let reused = !common::target(&next, during)["reused"].is_null();
+            assert_eq!(reused, texts.is_empty(), "during {during}: {doc}\n{next}");
+        }
+    }
+}
+
+/// No target ever runs between two steps of another one, because targets that run one after
+/// another in one process must need the same steps. The looks at what a step left rest on that.
+#[test]
+fn targets_that_need_different_steps_never_run_one_after_another() {
+    let s = builds(false, false);
+    let second = "command=['sh','check','b']\nneeds=['build']";
+    configure(
+        &s,
+        &[
+            (
+                "[step.build]",
+                "[step.other]\ncommand=['true']\n[step.build]",
+            ),
+            (second, &second.replace("['build']", "['build','other']")),
+        ],
+    );
+    let doc = again(&s, 3);
+    let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();
+    assert!(cause.contains("`b` needs [build, other]"), "{doc}");
+    assert!(!s.dir.path().join("made").exists(), "no step ran: {doc}");
 }

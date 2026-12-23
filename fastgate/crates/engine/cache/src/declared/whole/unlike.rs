@@ -1,7 +1,8 @@
 //! Whether the inputs of a target still are what the steps that ran before it may have read.
 
 use super::super::RunInputs;
-use super::Whole;
+use super::{Outputs, Whole};
+use crate::Unkeyable;
 use crate::files::HEAD_LOG;
 use crate::input::InputStamp;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,29 @@ impl RunInputs {
         }
         // Another HEAD tells that files may have come and gone.
         again.or_else(|| (between && head).then(|| whole(false)))
+    }
+
+    /// Refuses a pass when something wrote a step's output between this look, after which no step
+    /// ran, and the look `now` after the target. The target can have read what was there meanwhile.
+    pub fn verify_outputs_kept(
+        &self,
+        now: &Self,
+        out: &mut Outputs,
+        visible: &dyn Fn(&Path) -> Option<String>,
+    ) -> Result<(), Unkeyable> {
+        if !self.whole.made.has_steps() {
+            return Ok(());
+        }
+        let files = now.whole.kept.files.moved_since(&self.whole.kept.files);
+        let listed = self.whole.listed_moves(&now.whole, files);
+        let ignored = self.whole.ignored_moves(&now.whole, &|_| true);
+        let stamped = self.stamp_moves(now, true, &|_| true);
+        for (path, _) in listed.chain(ignored).chain(stamped) {
+            if self.whole.made.by_steps_alone(&path) {
+                out.put_back.add(path);
+            }
+        }
+        self.whole.refuse_put_back(out, visible)
     }
 
     /// The inputs with a stamp of their own that moved, each with whether its content did.

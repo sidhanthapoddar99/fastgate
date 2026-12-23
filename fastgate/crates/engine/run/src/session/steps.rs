@@ -217,6 +217,7 @@ pub(super) fn run_needed(
         }
         if let Some(cache) = cache.as_deref_mut() {
             cache.commands_ran();
+            cache.step_ran(name);
             cache.look_past_step(waiting);
             let behind = super::reuse::behind(req, (name, done), (share, slice), cache);
             cache.look_after_steps(behind);
