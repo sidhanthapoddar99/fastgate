@@ -214,7 +214,10 @@ impl Table {
         };
         next.grow();
         if let Ask::Width { .. } = ask {
-            answer = next.in_use();
+            answer = Answer::Granted(Room {
+                slots: next.in_use(),
+                ..Room::default()
+            });
         }
         Ok((next, answer))
     }
@@ -687,19 +690,16 @@ impl Table {
         self.within();
     }
 
-    /// How many threads are in use, as the answer's slots: a slot for each test process that has one,
-    /// and the compiler jobs of the build beyond the slots it holds itself. Jobs that it may not know
-    /// of keep no thread in the run.
-    pub(super) fn in_use(&self) -> Answer {
+    /// How many threads are in use: a slot for each test process that has one, and the compiler jobs of
+    /// the build beyond the slots it holds itself. Jobs that it may not know of keep no thread in the
+    /// run.
+    pub(super) fn in_use(&self) -> u32 {
         let jobs = self.turn.as_ref().map_or(0, |turn| {
             let own = turn.room.slots.saturating_add(turn.unsure);
             turn.room.jobs.saturating_sub(own)
         });
         let slots = self.held(true).slots.saturating_sub(self.beyond);
-        Answer::Granted(Room {
-            slots: slots.saturating_add(jobs),
-            ..Room::default()
-        })
+        slots.saturating_add(jobs)
     }
 
     fn waits_no_more(&mut self, member: &str, place: u32) {

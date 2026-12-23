@@ -86,6 +86,9 @@ pub struct RunCtx<'a> {
     /// What the runner may do with each test program's own pass, `None` when the run reuses no
     /// pass of the target.
     pub programs: Option<&'a Programs>,
+    /// Whether fastgate's own program can start under the target's `wrap`: it has none, or a look
+    /// found that it leads to the files of this run and hands on the arguments as they are.
+    pub leads_back: bool,
     /// Exact list selected from the initial snapshot, when one was taken.
     pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.

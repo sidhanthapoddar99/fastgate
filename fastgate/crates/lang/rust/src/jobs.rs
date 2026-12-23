@@ -11,7 +11,7 @@ pub const JOB_BYTES: u64 = 2 << 30;
 // A compiler job of a check makes no machine code but for build scripts and macros. Twelve at once
 // took 3.8 GiB in a workspace of 400 packages.
 const CHECK_JOB_BYTES: u64 = 1 << 30;
-const JOBS: &str = "CARGO_BUILD_JOBS";
+pub(crate) const JOBS: &str = "CARGO_BUILD_JOBS";
 
 /// Caps `CARGO_BUILD_JOBS` at the target's `part` of the run's threads and at what the share's
 /// memory funds, when the run is one queue job or the share says what memory the run has. A smaller

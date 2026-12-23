@@ -120,16 +120,125 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     assert!(!log.contains("jobserver"), "{log}");
 }
 
-/// A job count that the words of `wrap` set is the build's own, so it does not grow.
+/// A job count that the words of `wrap` set is the build's own, so it does not grow. One that is the
+/// same as the build starts with is no other.
 #[test]
 fn a_build_keeps_the_job_count_that_its_wrap_sets() {
     if guard_off() {
         return;
     }
-    let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=2']\n", rust("big"));
-    let sample = workspace(&config, &[("big", 24, 1)]);
+    let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=1']\n", rust("big"));
+    let sample = workspace(&config, &[("big", 8, 1)]);
     let (.., jobs) = a_build_beside_a_peer(&sample);
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, 2), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+}
+
+/// A `wrap` that leads to another machine or into a container does not find fastgate's own program
+/// there. Cargo then starts by itself, with the jobs that the run had.
+#[test]
+fn a_build_starts_behind_a_wrap_that_does_not_find_fastgate() {
+    if guard_off() {
+        return;
+    }
+    let config = format!(
+        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate*) exit 1;; esac; exec \"$@\"', 'bash']\n",
+        rust("big")
+    );
+    let sample = workspace(&config, &[("big", 8, 1)]);
+    let (doc, .., jobs) = a_build_beside_a_peer(&sample);
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+    let told = &target(&doc, "big")["compiler_jobs"];
+    assert_eq!((&told["start"], &told["most"]), (&1.into(), &1.into()));
+}
+
+/// What the command `argv` prints that starts with the words of `opened` before its own, after bash
+/// ran `before`, as a `wrap` does.
+fn behind(before: &str, opened: &[&str], argv: &[&str]) -> String {
+    let ran = std::process::Command::new("/bin/bash")
+        .args(["-c", &format!("{before}\nexec \"$@\""), "wrap"])
+        .args(opened)
+        .args(argv)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .expect("bash");
+    assert!(ran.status.success() && ran.stderr.is_empty(), "{ran:?}");
+    String::from_utf8(ran.stdout).expect("text")
+}
+
+/// fastgate's own program opens the pipe and becomes Cargo, which finds every variable as the `wrap`
+/// left it. It has the pipe open only when it is told so.
+#[test]
+fn cargo_gets_the_pipe_and_else_what_its_wrap_gives_it() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let folder = dir.path().join("a=b");
+    fs::create_dir(&folder).expect("a folder");
+    let cat = folder.join("cat");
+    std::os::unix::fs::symlink("/bin/cat", &cat).expect("a link");
+    let pipe = dir.path().join("the pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo").success());
+    let none = dir.path().join("none");
+    let program = env!("CARGO_BIN_EXE_fastgate");
+    let [cat, pipe, none] = [&cat, &pipe, &none].map(|path| path.to_str().expect("text"));
+    for (before, at, grows) in [
+        ("", pipe, true),
+        ("unset PATH PWD OLDPWD SHLVL", pipe, true),
+        ("cd /usr; cd /; exec 8</dev/null", pipe, true),
+        (
+            "export PWD=$'/no\\nne' OLDPWD= SHLVL=7 FOO=$'a\\nPWD=/x'",
+            pipe,
+            true,
+        ),
+        ("export CARGO_MAKEFLAGS=-k", pipe, true),
+        ("export CARGO_BUILD_JOBS=2", pipe, false),
+        ("export MAKEFLAGS=-j2", pipe, false),
+        ("", none, false),
+    ] {
+        let opened = [program, "__fastgate-jobs", at, "2"];
+        let env = |opened: &[&str]| -> Vec<String> {
+            let env = behind(before, opened, &[cat, "/proc/self/environ"]);
+            // Bash names there what it starts.
+            let env = env
+                .split_terminator('\0')
+                .filter(|set| !set.starts_with("_="));
+            let mut env: Vec<_> = env.map(str::to_owned).collect();
+            env.sort_unstable();
+            env
+        };
+        let mut wanted = env(&[]);
+        wanted.retain(|set| {
+            !set.starts_with("CARGO_BUILD_JOBS=") && !(grows && set.starts_with("CARGO_MAKEFLAGS="))
+        });
+        wanted.push("CARGO_BUILD_JOBS=2".to_owned());
+        let mut found = env(&opened);
+        let told = found.iter().position(|set| set.contains("--jobserver"));
+        assert_eq!(told.is_some(), grows, "{before} {at}: {found:?}");
+        if let Some(told) = told {
+            let told = found.remove(told);
+            let (flags, auth) = told
+                .rsplit_once(" --jobserver-auth=")
+                .expect("a descriptor");
+            let own = if before.contains("FLAGS=-k") {
+                "-k -j"
+            } else {
+                "-j"
+            };
+            assert!(
+                flags.starts_with(&format!("CARGO_MAKEFLAGS={own} --job")),
+                "{told}"
+            );
+            let fd = auth.split(',').next().expect("a number");
+            let open = behind(
+                before,
+                &opened,
+                &["/bin/readlink", &format!("/proc/self/fd/{fd}")],
+            );
+            assert_eq!(open.trim_end(), pipe, "{before}");
+        }
+        wanted.sort_unstable();
+        assert_eq!(found, wanted, "{before} {at}");
+    }
 }
 
 /// A focused run has one target and so no coordinator. It starts on the one thread its peer leaves

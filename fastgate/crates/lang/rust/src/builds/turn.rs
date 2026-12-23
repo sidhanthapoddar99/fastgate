@@ -176,6 +176,8 @@ pub(crate) struct Line<'t> {
     place: u32,
     /// The memory it leaves free for a case of another target.
     beside: u64,
+    /// Whether its jobs can change while it runs.
+    grows: bool,
     since: Instant,
     granted: bool,
 }
@@ -190,6 +192,12 @@ impl Line<'_> {
         self
     }
 
+    /// Without `grows`, the build keeps the jobs it starts with.
+    pub(crate) fn growing(mut self, grows: bool) -> Self {
+        self.grows = grows;
+        self
+    }
+
     /// The turn and the memory of a build of at most `width` jobs, with `slots` test slots for the
     /// doctests it runs itself, or `None` while it waits.
     pub(crate) fn ready(&mut self, width: u32, slots: u32) -> Result<Option<Grant>, String> {
@@ -199,7 +207,7 @@ impl Line<'_> {
             each: JOB_BYTES,
             beside: self.beside,
             yields: self.since.elapsed() < GIVES_WAY,
-            grows: true,
+            grows: self.grows,
         };
         let ask = Ask::Long {
             place: self.place,
@@ -235,8 +243,8 @@ struct Changed {
     answer: Answer,
     /// The pipe of a build that starts.
     pipe: Option<Pipe>,
-    /// The jobs that the running build gave back or could not get, after the answer was made.
-    taken: u32,
+    /// The threads in use by then, without those of the jobs that the running build gave back.
+    in_use: u32,
 }
 
 impl Turns {
@@ -313,6 +321,7 @@ impl Turns {
             member,
             place,
             beside: CASE_BYTES,
+            grows: true,
             since: Instant::now(),
             granted: false,
         }
@@ -377,14 +386,8 @@ impl Turns {
     /// no test process starts above it, and the build that runs gets no wider and gives back each job
     /// that no compiler uses. What runs goes on, so more can be in use for a while.
     pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
-        let Changed { answer, taken, .. } =
-            self.change(|table| table.next("", Ask::Width { slots }))?;
-        match answer {
-            Answer::Granted(room) => Ok(room.slots.saturating_sub(taken)),
-            Answer::Wait(_) => {
-                Err("the run's table did not say how many threads are in use".into())
-            }
-        }
+        let changed = self.change(|table| table.next("", Ask::Width { slots }))?;
+        Ok(changed.in_use)
     }
 
     /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
@@ -458,7 +461,7 @@ impl Turns {
             self.store.folder.write_once(REFUSED, why.as_bytes())?;
         }
         let tokens = Tokens::of(self.store.folder.path());
-        let (mut pipe, mut taken) = (None, 0);
+        let mut pipe = None;
         match (table.jobs(), next.jobs()) {
             // Without a pipe the build keeps the jobs it starts with.
             (None, Some(jobs)) => match tokens.make(jobs.saturating_sub(1)) {
@@ -468,7 +471,7 @@ impl Turns {
             (Some(_), None) => tokens.remove(),
             (Some(jobs), Some(_)) if next.over() > 0 => {
                 // What cannot be taken stays charged.
-                taken = tokens.take(next.over()).unwrap_or(0);
+                let taken = tokens.take(next.over()).unwrap_or(0);
                 next.resize(jobs.saturating_sub(taken));
             }
             _ => {}
@@ -487,7 +490,6 @@ impl Turns {
             match tokens.add(more) {
                 Ok(()) => next.told(),
                 Err(_) => {
-                    taken = more;
                     next.resize(before);
                     next.tells(0);
                 }
@@ -497,7 +499,7 @@ impl Turns {
         Ok(Changed {
             answer,
             pipe,
-            taken,
+            in_use: next.in_use(),
         })
     }
 }

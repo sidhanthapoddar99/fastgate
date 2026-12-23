@@ -239,7 +239,11 @@ pub(super) fn run(
     ),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    (probes, test_files): (Option<crate::verdict_cache::Probes<'_>>, Option<&[String]>),
+    (probes, test_files, leads_back): (
+        Option<crate::verdict_cache::Probes<'_>>,
+        Option<&[String]>,
+        bool,
+    ),
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -308,6 +312,7 @@ pub(super) fn run(
         builder_compiler: t.compiler,
         probes,
         test_files,
+        leads_back,
         programs,
         replay,
     };

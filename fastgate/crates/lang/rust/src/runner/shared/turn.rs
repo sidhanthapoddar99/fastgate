@@ -12,7 +12,7 @@ use crate::jobserver;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
 use fastgate_run::contract::RunCtx;
-use fastgate_run::process::CompilerJobs;
+use fastgate_run::process::{CompilerJobs, Opening};
 use std::time::{Duration, Instant};
 
 /// How often a call that waits looks again.
@@ -25,6 +25,8 @@ const WORTH_A_NOTE: Duration = Duration::from_secs(1);
 pub(in crate::runner) struct Funded {
     jobs: Option<u32>,
     grant: Option<Grant>,
+    /// What starts right before the call, so that its jobs can change while it runs.
+    opening: Option<Opening>,
     /// Set once the call may have started a process, after which only [`Funded::settle`] gives
     /// the grant back.
     launched: bool,
@@ -38,7 +40,9 @@ pub(in crate::runner) fn whole_run(ctx: &RunCtx<'_>) -> impl FnOnce(&Funding) ->
 
 impl Funded {
     fn of(jobs: Option<u32>, grant: Option<Grant>) -> Self {
+        let tokens = grant.as_ref().and_then(Grant::tokens).zip(jobs);
         Self {
+            opening: tokens.and_then(|(pipe, start)| jobserver::opening(pipe, start)),
             jobs,
             grant,
             launched: false,
@@ -65,12 +69,8 @@ impl Funded {
         self.jobs.map(crate::jobs::variable).into_iter().collect()
     }
 
-    /// The words that start right before the call's own, so that its jobs can change while it runs:
-    /// none when they cannot.
-    pub(in crate::runner) fn opening(&self) -> Vec<String> {
-        let tokens = self.grant.as_ref().and_then(Grant::tokens);
-        let words = tokens.zip(self.jobs);
-        words.map_or_else(Vec::new, |(pipe, start)| jobserver::opening(pipe, start))
+    pub(in crate::runner) fn opening(&self) -> Option<&Opening> {
+        self.opening.as_ref()
     }
 
     /// Gives all of it back once the call's processes are gone, as `retired` says, and gives the jobs
@@ -141,7 +141,7 @@ pub(in crate::runner) fn fund(
     let began = Instant::now();
     let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
     let line = turns.line(&funding.member, funding.place);
-    let mut line = line.alone(funding.alone);
+    let mut line = line.alone(funding.alone).growing(ctx.leads_back);
     let grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {

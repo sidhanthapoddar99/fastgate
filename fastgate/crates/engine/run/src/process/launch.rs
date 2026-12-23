@@ -73,8 +73,8 @@ impl Launcher {
         self.work_check.is_some() && super::metered_tmpdir()
     }
 
-    /// The whole command line of `argv` behind `opening`, the guard's marker, and the settings to start it with. Under a
-    /// guard, the settings are carried past the guard's own programs, which run with fastgate's
+    /// The whole command line of `argv` behind the words of its `opening`, the guard's marker, and
+    /// the settings to start it with. Under a guard, the settings are carried past the guard's own programs, which run with fastgate's
     /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
     pub(super) fn command_line(
         &self,

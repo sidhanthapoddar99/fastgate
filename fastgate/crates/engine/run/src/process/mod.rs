@@ -154,9 +154,17 @@ pub type Stop<'a> = &'a dyn Fn() -> bool;
 enum Binding<'a> {
     Tool,
     Test(&'a [(String, String)], Option<&'a Copy>),
-    /// A build of the tests, which yields the CPU to the cases beside it, and the words that start
-    /// right before its own, after those of the wrap.
-    Build(&'a [(String, String)], &'a [String]),
+    /// A build of the tests, which yields the CPU to the cases beside it.
+    Build(&'a [(String, String)], Option<&'a Opening>),
+}
+
+/// A program that starts after the target's `wrap` and then becomes the command.
+pub struct Opening {
+    /// Its words, which start right before those of the command.
+    pub words: Vec<String>,
+    /// The variables that it sets itself. The `wrap` starts without them, so one that is there
+    /// afterwards is the `wrap`'s own.
+    pub sets: &'static [&'static str],
 }
 
 enum RunOutput<'a> {
@@ -503,11 +511,10 @@ impl Launcher {
     }
 
     /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
-    /// run beside it. `out` sees its stream as it comes too, so a runner can act on its records. The
-    /// words of `opening` start after the target's wrap and right before `argv`, which they become.
+    /// run beside it. `out` sees its stream as it comes too, so a runner can act on its records.
     pub fn run_build(
         &self,
-        (opening, argv): (&[String], &[String]),
+        (opening, argv): (Option<&Opening>, &[String]),
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
@@ -655,14 +662,19 @@ impl Launcher {
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
         let (low, opening) = match binding {
             Binding::Build(_, opening) => (true, opening),
-            Binding::Tool | Binding::Test(..) => (false, &[][..]),
+            Binding::Tool | Binding::Test(..) => (false, None),
         };
-        let (env, removed) = match binding {
+        let (mut env, mut removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
             Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
             Binding::Build(extra_env, _) => self.bound_env(extra_env, None),
         };
-        let args = self.command_line((opening, argv), env, &removed, low)?;
+        let words = opening.map_or(&[][..], |opening| {
+            env.retain(|(name, _)| !opening.sets.contains(&name.as_str()));
+            removed.extend(opening.sets);
+            &opening.words[..]
+        });
+        let args = self.command_line((words, argv), env, &removed, low)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),
             Err(error) => {

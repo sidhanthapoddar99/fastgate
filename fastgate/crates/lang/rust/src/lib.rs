@@ -9,7 +9,7 @@ pub mod clippy;
 pub(crate) mod dep_info;
 pub mod inputs;
 pub mod jobs;
-pub(crate) mod jobserver;
+pub mod jobserver;
 pub mod language;
 pub mod lint;
 pub mod metadata;

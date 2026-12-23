@@ -1,169 +1,216 @@
 //! How Cargo gets the tokens of a build whose jobs can change: a jobserver on a named pipe.
 //!
 //! Cargo and its compilers take a jobserver's pipe only as a descriptor that is already open. Older
-//! versions of make refuse to start when they are told a path. So a shell opens the pipe and becomes
-//! Cargo. It starts after the target's own `wrap`, which may close descriptors, change variables or
-//! not see the pipe at all, and it names the pipe only when it has it open: a compiler warns of a
-//! jobserver that it cannot reach. Whatever goes wrong with it, Cargo starts with the job count that
-//! its variables name.
+//! versions of make refuse to start when they are told a path. So fastgate's own program opens the
+//! pipe and becomes Cargo. It starts after the target's own `wrap`, which may close descriptors or
+//! change variables, and it names the pipe only when it has it open: a compiler warns of a jobserver
+//! that it cannot reach. Whatever goes wrong with it, Cargo starts with the job count it was to
+//! start with.
 
+use crate::jobs::JOBS;
+use fastgate_run::process::Opening;
+use std::ffi::OsString;
 use std::path::Path;
+use std::process::{Command, ExitCode};
 
-/// `$0` is the pipe, `$1` the jobs that the build starts with, and the rest is the command. A job
-/// count, a jobserver or a descriptor of that number that the `wrap` brought stays, and the build
-/// then keeps its jobs. Cargo reads its own variable before make's, and gives it to its compilers
-/// and build scripts alone.
-///
-/// `command` keeps a failed `exec` from ending the shell. A shell sets the last three variables for
-/// what it starts, so the command gets them as the shell itself was given them. The shell's own names
-/// are odd, because one that the command has too would change there.
-const OPEN: &str = r#"_fg_start=$1
-shift
-case "$CARGO_MAKEFLAGS $MAKEFLAGS $MFLAGS" in
-  *--jobserver*) ;;
-  *) if [ "$CARGO_BUILD_JOBS" = "$_fg_start" ] && [ -p "$0" ] &&
-    ! { command true >&8; } 2>/dev/null && { command exec 8<>"$0"; } 2>/dev/null; then
-    export CARGO_MAKEFLAGS='-j --jobserver-fds=8,8 --jobserver-auth=8,8'
-  fi ;;
-esac
-_fg_line='
-'
-_fg_given=$_fg_line$({ tr '\0' '\n' </proc/$$/environ; } 2>/dev/null)$_fg_line
-for _fg_name in PWD OLDPWD SHLVL; do
-  case $_fg_given in *"$_fg_line$_fg_name="*)
-    _fg_own=${_fg_given#*"$_fg_line$_fg_name="}
-    set -- "$_fg_name=${_fg_own%%"$_fg_line"*}" "$@" ;;
-  esac
-done
-exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL "$@""#;
+/// The word that makes fastgate's own program open the pipe. The pipe, the jobs that the build starts
+/// with and the command come after it.
+const COMMAND: &str = "__fastgate-jobs";
+/// Cargo reads its own variable before make's, and gives it to its compilers and build scripts alone.
+const FLAGS: [&str; 3] = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
 
-/// The words before a Cargo call that starts with `start` jobs, which give it the tokens in `pipe`.
-pub(crate) fn opening(pipe: &Path, start: u32) -> Vec<String> {
-    let pipe = pipe.to_string_lossy().into_owned();
-    let words = ["/bin/sh", "-c", OPEN, &pipe, &start.to_string()];
-    words.map(str::to_owned).to_vec()
+/// What starts right before a Cargo call of `start` jobs and gives it the tokens in `pipe`. `None`
+/// when that cannot be written as words, and the call then keeps its jobs.
+pub(crate) fn opening(pipe: &Path, start: u32) -> Option<Opening> {
+    let own = fastgate_base::own_program::startable().ok()?;
+    let [own, pipe] = [own.to_str()?, pipe.to_str()?].map(str::to_owned);
+    Some(Opening {
+        words: vec![own, COMMAND.to_owned(), pipe, start.to_string()],
+        sets: &[JOBS],
+    })
 }
 
-#[cfg(all(test, target_os = "linux"))]
+/// Turns this process into the Cargo call of a growing build, when it was started for one.
+pub fn stand_in_for_cargo() -> Option<ExitCode> {
+    let mut words = std::env::args_os().skip(1);
+    if words.next()? != COMMAND {
+        return None;
+    }
+    let (Some(pipe), Some(start), Some(program)) = (words.next(), words.next(), words.next())
+    else {
+        return Some(ExitCode::FAILURE);
+    };
+    let mut cargo = Command::new(&program);
+    let env = variables(start, |name| std::env::var_os(name), || open(pipe.as_ref()));
+    cargo.args(words).envs(env);
+    let why = crate::toolchain::become_it(&mut cargo);
+    eprintln!(
+        "fastgate: `{}` could not start: {why}",
+        program.to_string_lossy()
+    );
+    // As a shell says it.
+    Some(ExitCode::from(127))
+}
+
+/// The variables that give Cargo `start` jobs and the pipe that `open` opens. A job count or a
+/// jobserver that is `set` already is the project's or its `wrap`'s own, so it stays, and the build
+/// keeps its jobs.
+fn variables(
+    start: OsString,
+    set: impl Fn(&str) -> Option<OsString>,
+    open: impl FnOnce() -> Option<i32>,
+) -> Vec<(&'static str, OsString)> {
+    if set(JOBS).is_some() {
+        return Vec::new();
+    }
+    let mut env = vec![(JOBS, start)];
+    let [cargo, make, old] = FLAGS.map(|name| set(name).map(OsString::into_string).transpose());
+    // Nobody can tell what is in one that is not text.
+    let (Ok(cargo), Ok(make), Ok(old)) = (cargo, make, old) else {
+        return env;
+    };
+    let cargo = cargo.unwrap_or_default();
+    let known = [Some(&cargo), make.as_ref(), old.as_ref()];
+    if !known.into_iter().flatten().any(|flags| sets_jobs(flags))
+        && let Some(pipe) = open()
+    {
+        env.push((FLAGS[0], with_pipe(&cargo, pipe).into()));
+    }
+    env
+}
+
+/// The place in make's `flags` of the `--` after which come variables and no options.
+fn options_end(flags: &str) -> usize {
+    // The space in front moves each place by one, to that of the `--` itself.
+    format!(" {flags} ").find(" -- ").unwrap_or(flags.len())
+}
+
+/// Whether make's `flags` hold a job count or a jobserver.
+fn sets_jobs(flags: &str) -> bool {
+    let options = flags[..options_end(flags)].split_whitespace();
+    options.enumerate().any(|(at, word)| {
+        let letters = match word.strip_prefix('-') {
+            Some(long) if long.starts_with('-') => return long.starts_with("-job"),
+            Some(letters) => letters,
+            // The first word can be letters without a dash.
+            None if at == 0 && !word.contains('=') => word,
+            None => return false,
+        };
+        // After each of these letters comes its value.
+        let mut letters = letters.chars().take_while(|c| !"CEIOWflo".contains(*c));
+        letters.any(|letter| letter == 'j')
+    })
+}
+
+/// `flags` with the jobserver on the descriptor `pipe`.
+fn with_pipe(flags: &str, pipe: i32) -> String {
+    let (options, variables) = flags.split_at(options_end(flags));
+    let own = format!("-j --jobserver-fds={pipe},{pipe} --jobserver-auth={pipe},{pipe}");
+    let parts = [options.trim_end(), &own, variables];
+    let parts = parts.into_iter().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join(" ")
+}
+
+/// Opens the pipe at `path` for what this process becomes, and gives its descriptor. Opened for both
+/// ends, it never waits for another one.
+#[cfg(target_os = "linux")]
+fn open(path: &Path) -> Option<i32> {
+    use rustix::fs::{FileType, Mode, OFlags, fstat};
+    use std::os::fd::IntoRawFd as _;
+    let pipe = rustix::fs::open(path, OFlags::RDWR | OFlags::NOFOLLOW, Mode::empty()).ok()?;
+    let kind = FileType::from_raw_mode(fstat(&pipe).ok()?.st_mode);
+    (kind == FileType::Fifo).then(|| pipe.into_raw_fd())
+}
+
+/// Elsewhere no build has a pipe.
+#[cfg(not(target_os = "linux"))]
+fn open(_path: &Path) -> Option<i32> {
+    None
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::process::CommandExt as _;
-    use std::process::Command;
 
-    /// Shows what a command is given: its variables, and what it has as descriptor 8.
-    const SHOW: [&str; 3] = [
-        "/bin/sh",
-        "-c",
-        "tr '\\0' '\\n' </proc/$$/environ; echo \"8: $(readlink /proc/$$/fd/8)\"",
-    ];
-
-    /// The shells that `/bin/sh` can be, each as it is when it has that name.
-    fn shells() -> Vec<&'static str> {
-        let known = ["/bin/sh", "/usr/bin/dash", "/bin/bash", "/usr/bin/busybox"];
-        let there = known.into_iter().filter(|shell| Path::new(shell).exists());
-        let there: Vec<_> = there.collect();
-        assert!(there.contains(&"/bin/sh"));
-        there
-    }
-
-    /// What a command is given behind the words for `pipe` and a start with 2 jobs, when `shell` is
-    /// `/bin/sh`, and what it is given without them. `before` runs first, as a target's `wrap` does,
-    /// in bash.
-    fn given(shell: &str, pipe: &Path, before: &str) -> [Vec<String>; 2] {
-        let words = opening(pipe, 2);
-        assert_eq!(words[0], "/bin/sh");
-        let shell = match shell {
-            "/usr/bin/busybox" => vec![shell.to_owned(), "sh".into()],
-            _ => vec![shell.to_owned()],
-        };
-        let opened = shell.into_iter().chain(words[1..].iter().cloned());
-        [opened.collect(), Vec::new()].map(|opened: Vec<String>| {
-            let mut command = Command::new("/bin/bash");
-            command
-                .args(["-c", &format!("{before}\nexec \"$@\""), "wrap"])
-                .args(opened)
-                .args(SHOW)
-                .env_clear()
-                .env("CARGO_BUILD_JOBS", "2")
-                .env("PATH", "/usr/bin:/bin")
-                .arg0("sh");
-            let ran = command.output().expect("a shell");
-            assert!(ran.status.success(), "{ran:?}");
-            assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{before}");
-            let text = String::from_utf8(ran.stdout).expect("text");
-            let mut lines: Vec<_> = text.lines().map(str::to_owned).collect();
-            lines.sort_unstable();
-            lines
-        })
-    }
-
-    fn pipe(dir: &tempfile::TempDir) -> std::path::PathBuf {
-        let pipe = dir.path().join("it's a $pipe");
-        let made = Command::new("mkfifo").arg(&pipe).status();
-        assert!(made.expect("mkfifo").success());
-        pipe
-    }
-
-    /// Cargo is told of the pipe when it has it open, and everything else is as without the shell,
-    /// also what a `wrap` changed.
     #[test]
-    fn a_command_gets_the_pipe_and_else_what_it_gets_without_the_shell() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let pipe = pipe(&dir);
-        for shell in shells() {
-            for before in [
-                "unset PWD OLDPWD SHLVL",
-                "cd /usr; cd /",
-                "export PWD=/none OLDPWD='/no ne' SHLVL=7",
-                "export start=1 line=2 name=3 own=4 given='a\nPATH=b'",
-            ] {
-                let [opened, plain] = given(shell, &pipe, before);
-                let (own, rest): (Vec<_>, Vec<_>) = opened
-                    .into_iter()
-                    .partition(|line| line.starts_with("8: ") || line.contains("--jobserver"));
-                let holds = format!("8: {}", pipe.display());
-                assert_eq!(own.len(), 2, "{shell} {before}: {own:?}");
-                assert_eq!(own[0], holds, "{shell} {before}");
-                assert!(own[1].starts_with("CARGO_MAKEFLAGS="), "{own:?}");
-                assert!(own[1].ends_with("--jobserver-auth=8,8"), "{own:?}");
-                let plain: Vec<_> = plain.into_iter().filter(|line| line != "8: ").collect();
-                assert_eq!(rest, plain, "{shell} {before}");
+    fn a_job_count_is_found_in_all_ways_that_make_writes_it() {
+        for flags in [
+            "j",
+            "kj4",
+            "-j",
+            "-j4",
+            "-j 4",
+            "-kj4",
+            "k -j4 -- A=b",
+            "-I x -j2",
+            "--jobs=4",
+            "w --jobserver-auth=3,4",
+            " -j --jobserver-fds=3,4",
+            "--jobserver-auth=fifo:/x",
+        ] {
+            assert!(sets_jobs(flags), "{flags}");
+        }
+        for flags in [
+            "",
+            "k",
+            "-k",
+            "w --no-print-directory",
+            "-Ijobs",
+            "-fj",
+            "-kC j",
+            "j=1",
+            "k -- X=-j4 -j4",
+            "-- -j4",
+        ] {
+            assert!(!sets_jobs(flags), "{flags}");
+        }
+    }
+
+    /// What Cargo gets beside the variables that are `set`, when the pipe opens as descriptor 5.
+    fn given(set: &[(&str, &str)]) -> Vec<(&'static str, String)> {
+        let set = |name: &str| {
+            let found = set.iter().find(|(own, _)| *own == name);
+            found.map(|(_, value)| (*value).into())
+        };
+        let env = variables("2".into(), set, || Some(5)).into_iter();
+        env.map(|(name, value)| (name, value.into_string().unwrap()))
+            .collect()
+    }
+
+    const OWN: &str = "-j --jobserver-fds=5,5 --jobserver-auth=5,5";
+
+    #[test]
+    fn cargo_gets_the_start_count_and_the_pipe_beside_other_flags() {
+        for (flags, told) in [
+            ("", OWN.to_owned()),
+            ("-k", format!("-k {OWN}")),
+            ("k -- A=x\\ \\ y", format!("k {OWN} -- A=x\\ \\ y")),
+            ("-- A=b", format!("{OWN} -- A=b")),
+        ] {
+            let env = given(&[(FLAGS[0], flags), ("MAKEFLAGS", "w")]);
+            assert_eq!(env, [(JOBS, "2".to_owned()), (FLAGS[0], told)]);
+        }
+    }
+
+    /// Also a count that is the same as the start is the `wrap`'s own.
+    #[test]
+    fn a_job_count_or_a_jobserver_that_is_there_wins() {
+        assert_eq!(given(&[(JOBS, "2")]), []);
+        for name in FLAGS {
+            for flags in ["-j2", "-j --jobserver-auth=3,4"] {
+                assert_eq!(given(&[(name, flags)]), [(JOBS, "2".to_owned())]);
             }
         }
     }
 
-    /// A pipe that cannot be opened, or a `wrap` that brings a job count, a jobserver or a descriptor
-    /// of its own, leaves the command what it would get without the shell.
     #[test]
-    fn a_command_that_gets_no_pipe_starts_as_without_the_shell() {
+    fn a_pipe_that_does_not_open_leaves_the_start_count() {
         let dir = tempfile::tempdir().expect("a folder");
-        let pipe = pipe(&dir);
-        let closed = dir.path().join("closed");
-        let made = Command::new("mkfifo")
-            .args(["-m", "000"])
-            .arg(&closed)
-            .status();
-        assert!(made.expect("mkfifo").success());
-        let none = dir.path().join("none");
-        // Nothing is closed to root.
-        let closed = match rustix::process::geteuid().is_root() {
-            true => &none,
-            false => &closed,
-        };
-        for shell in shells() {
-            for (pipe, before) in [
-                (&none, ""),
-                (closed, ""),
-                (&pipe, "export CARGO_BUILD_JOBS=5"),
-                (&pipe, "unset CARGO_BUILD_JOBS"),
-                (&pipe, "export CARGO_MAKEFLAGS='-j --jobserver-auth=3,4'"),
-                (&pipe, "export MAKEFLAGS='-j --jobserver-auth=fifo:/x'"),
-                (&pipe, "exec 8</dev/null"),
-                (&pipe, "exec 8>/dev/null"),
-            ] {
-                let [opened, plain] = given(shell, pipe, before);
-                assert_eq!(opened, plain, "{shell} {before}");
-            }
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").expect("a file");
+        for path in [dir.path().join("none"), file] {
+            let env = variables("2".into(), |_| None, || open(&path));
+            assert_eq!(env, [(JOBS, "2".into())]);
         }
     }
 }

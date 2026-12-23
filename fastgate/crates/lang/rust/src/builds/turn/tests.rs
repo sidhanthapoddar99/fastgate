@@ -475,6 +475,35 @@ fn jobs_that_a_killed_process_did_not_give_keep_no_thread() {
     }
 }
 
+/// A process was killed after it gave the build seven jobs and before it said so. They keep no thread,
+/// so none is subtracted when the run gets narrower and takes them back.
+#[cfg(target_os = "linux")]
+#[test]
+fn jobs_that_keep_no_thread_give_none_back() {
+    let (_dir, _run, turns) = turns(17 * GIB + GIB / 2);
+    turns.width(Some(3)).unwrap();
+    let cases = ["b", "c"].map(|name| turns.launch((name, 1), ANY, (GIB / 2, None)).unwrap());
+    turns.width(Some(1)).unwrap();
+    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("free");
+    let held = turns.store.lock().unwrap();
+    let (mut table, _) = read(&held)
+        .unwrap()
+        .next("", Ask::Width { slots: Some(8) })
+        .unwrap();
+    let more = table.jobs().unwrap() - 1;
+    table.tells(more);
+    write(&held, &table).unwrap();
+    drop(held);
+    compilers(&build).add(more).unwrap();
+    assert!(more >= 3, "{more}");
+    assert_eq!(turns.width(Some(2)), Ok(3), "two cases and one job run");
+    for case in cases {
+        case.expect("free").end().unwrap();
+    }
+    assert_eq!(turns.width(None), Ok(1));
+    build.end().unwrap();
+}
+
 /// A killed Cargo takes the tokens of its compilers along. They go with its build, so the next one
 /// gets every job and the memory is whole. Its pipe is gone too, for whoever reads the run's folder.
 #[cfg(target_os = "linux")]

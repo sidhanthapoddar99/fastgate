@@ -846,7 +846,8 @@ pub(super) fn capture(
 const LEFT: &str = "a Cargo command left a process running";
 
 /// Runs one Cargo build as `funded` funds it, at a lower priority than the run's cases. `stdout`
-/// sees Cargo's messages as they come, and `on_exit` a Cargo that ended by itself. What it was funded with goes back once its processes are gone, and only then.
+/// sees Cargo's messages as they come, and `on_exit` a Cargo that ended by itself. What it was funded
+/// with goes back once its processes are gone, and only then.
 pub(super) fn run_build(
     ctx: &RunCtx<'_>,
     args: &[String],
@@ -858,11 +859,12 @@ pub(super) fn run_build(
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);
-    let opening = funded.opening();
+    funded.launching();
     let run = |launcher: &Launcher| {
         let ran = super::lock_wait::watched(ctx, |watch| {
             let left = remaining(ctx, deadline)?;
-            launcher.run_build((&opening, args), &env, left, MAX_OUTPUT, stdout, watch)
+            let opening = funded.opening();
+            launcher.run_build((opening, args), &env, left, MAX_OUTPUT, stdout, watch)
         });
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
         if let Some(Placement::Lane(lane)) = ctx.placement {
@@ -874,7 +876,6 @@ pub(super) fn run_build(
         ran
     };
     let until = super::clock::real(deadline);
-    funded.launching();
     let Apart { ran, retired } = ctx.launcher.apart(until, run);
     match funded.settle(&retired) {
         Ok(jobs) => ctx.launcher.compiled(jobs),

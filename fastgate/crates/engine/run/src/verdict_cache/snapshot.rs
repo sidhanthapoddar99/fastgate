@@ -64,6 +64,9 @@ pub(super) struct Snapshot {
     pub(super) test_files: Option<Vec<String>>,
     /// The build folders in the checkout that the target's tools will make.
     pub(super) unbuilt: Vec<PathBuf>,
+    /// Whether fastgate's own program starts under the target's `wrap`, on the files of this run and
+    /// with the arguments it is given.
+    pub(super) leads_back: bool,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     /// What counts because a step names no `inputs`. The pass rests on it, and [`Self::key`], the
@@ -96,6 +99,7 @@ impl Snapshot {
             draft: None,
             test_files: None,
             unbuilt: Vec::new(),
+            leads_back: false,
             files,
             unsaid: None,
             inputs: inputs.into(),
@@ -451,6 +455,7 @@ impl Reader<'_> {
                 .unwrap_or_default(),
         };
         let mut facts: Facts = facts.into_iter().map(Into::into).collect();
+        let leads_back = own.leads_back;
         facts.extend(own.fact.map(|digest| (inside::FACT.to_owned(), digest)));
         facts.extend(step_facts);
         // The key of a target that may read any listed file in its reach needs the bytes of each.
@@ -602,6 +607,7 @@ impl Reader<'_> {
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
+        snapshot.leads_back = leads_back;
         snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
         Ok(snapshot)
     }
@@ -790,6 +796,7 @@ impl Reader<'_> {
         Ok(Own {
             launch: inside.launch(outer.clone()),
             fact: inside.digest(self.answers.keys(), &self.loaded.root),
+            leads_back: inside.keeps_arguments(),
             outer,
         })
     }
@@ -884,6 +891,8 @@ struct Own {
     launch: Launch,
     /// What its key holds of the difference.
     fact: Option<String>,
+    /// What [`Snapshot::leads_back`] says.
+    leads_back: bool,
 }
 
 impl Own {
@@ -897,6 +906,7 @@ impl Own {
             outer: launch.clone(),
             launch,
             fact: None,
+            leads_back: true,
         }
     }
 }

@@ -250,6 +250,11 @@ impl Inside {
         &self.moved
     }
 
+    /// Whether a program under the `wrap` gets its arguments as they are.
+    pub(super) fn keeps_arguments(&self) -> bool {
+        self.around.arguments.is_none()
+    }
+
     /// How something starts under the `wrap` that starts as `launch` outside it.
     pub(super) fn launch(&self, mut launch: Launch) -> Launch {
         let changed = |name: &OsString| {

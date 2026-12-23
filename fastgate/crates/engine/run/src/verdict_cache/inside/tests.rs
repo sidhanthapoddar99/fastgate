@@ -72,6 +72,7 @@ impl Place {
 fn what_a_wrap_sets_and_takes_away_reaches_the_programs_and_the_key() {
     let place = Place::new();
     let same = place.sh("\"$@\"").unwrap();
+    assert!(same.keeps_arguments());
     assert!(same.changed.is_empty(), "{:?}", same.changed.keys());
     assert_eq!(place.digest(&same), None);
     let script = |value: &str| format!("unset GONE; KNOWN={value} \"$@\"");
@@ -218,7 +219,11 @@ fn a_umask_that_a_wrap_sets_counts() {
 #[test]
 fn an_argument_that_a_wrap_adds_or_changes_counts() {
     let place = Place::new();
-    let of = |script: &str| place.digest(&place.sh(script).unwrap());
+    let of = |script: &str| {
+        let inside = place.sh(script).unwrap();
+        assert!(!inside.keeps_arguments(), "{script}");
+        place.digest(&inside)
+    };
     let (one, two) = (of("\"$@\" extra"), of("\"$@\" extra more"));
     assert!(one.is_some());
     assert_ne!(one, two);
