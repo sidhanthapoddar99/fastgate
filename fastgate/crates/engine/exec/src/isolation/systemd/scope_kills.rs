@@ -352,14 +352,15 @@ impl ScopeKills {
         counted.and(marked)
     }
 
+    /// The slice counts every kill below it, so it answers whenever the scope's own count cannot
+    /// be read. That waits for no proof that the scope was removed: a counter goes before its
+    /// folder, and on a busy machine the folder can follow much later.
     fn counted(&self) -> Result<bool, String> {
-        if let Some(rose) = self.scope.rose()? {
-            return Ok(rose);
+        let scope = self.scope.rose();
+        match &self.slice {
+            Some(slice) if scope.is_err() => slice.rose(),
+            _ => scope,
         }
-        let Some(slice) = &self.slice else {
-            return Err(gone(&self.scope.dir));
-        };
-        slice.rose()?.ok_or_else(|| gone(&slice.dir))
     }
 
     fn marked(&self) -> Result<bool, String> {
@@ -378,13 +379,6 @@ impl ScopeKills {
     }
 }
 
-fn gone(dir: &Path) -> String {
-    format!(
-        "{} was removed before its OOM kills were read, so a kill cannot be ruled out",
-        dir.display()
-    )
-}
-
 struct Count {
     dir: PathBuf,
     fd: Arc<OwnedFd>,
@@ -393,9 +387,7 @@ struct Count {
 
 impl Count {
     fn hold(dir: &Path, fd: Arc<OwnedFd>) -> Result<Self, String> {
-        let before = read(&fd)
-            .and_then(|kills| kills.ok_or_else(|| io::Error::other("the cgroup was removed")))
-            .map_err(|e| unreadable(dir, &e))?;
+        let before = read(&fd).map_err(|e| unreadable(dir, &e))?;
         Ok(Self {
             dir: dir.to_owned(),
             fd,
@@ -403,20 +395,20 @@ impl Count {
         })
     }
 
-    /// Whether the count rose, or `None` once the cgroup is proved gone.
-    fn rose(&self) -> Result<Option<bool>, String> {
-        read(&self.fd)
-            .map(|now| now.map(|now| now > self.before))
-            .map_err(|e| unreadable(&self.dir, &e))
+    /// Whether the count rose. One that cannot be read, also because the cgroup is gone, is an
+    /// error.
+    fn rose(&self) -> Result<bool, String> {
+        read(&self.fd).map(|now| now > self.before).map_err(|e| {
+            let why = unreadable(&self.dir, &e);
+            format!("{why}, so an OOM kill cannot be ruled out")
+        })
     }
 }
 
-fn read(fd: &Arc<OwnedFd>) -> io::Result<Option<u64>> {
+fn read(fd: &Arc<OwnedFd>) -> io::Result<u64> {
     let pin = Arc::clone(fd);
     fastgate_base::bounded_io::with_deadline(move || {
-        cgroup::retirement_file_now(&pin, EVENTS)?
-            .map(|events| oom_kills(&events))
-            .transpose()
+        oom_kills(&cgroup::control_file(&pin, EVENTS)?)
     })
 }
 
