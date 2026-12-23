@@ -451,11 +451,8 @@ impl Files {
             // A look with a scope of its own kept them already.
             let _ = self.owners.set(Arc::clone(owners));
         }
-        let owned = Arc::clone(owned);
-        Ok(move |at| {
-            let owners = owners.as_ref();
-            owners.is_some_and(|owners| owners.lead(at, &owned))
-        })
+        let given = owners.map(|owners| owners.given(owned));
+        Ok(move |at| given.as_ref().is_some_and(|given| given(at)))
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

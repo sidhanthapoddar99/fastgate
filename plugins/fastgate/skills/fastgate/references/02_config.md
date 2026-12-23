@@ -365,7 +365,7 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 | `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
-| `parts` | named opt-in targets in a fixed order, as one target | `parts` |
+| `parts` | named opt-in targets in a fixed order, as one target. A change that leads to a part selects this target too. Name each file at the part that reads it, in its boundary, `reads`, rules or step inputs: then a change reruns only the parts that name it. A file that only this target names reruns every part | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | § Lint, format and typecheck units |
 | `unity` | not yet: this version stops the load on a Unity target, because a target that starts no test must never look green. Its key `mode` (`"edit"`, the default, or `"play"`) is reserved for it | |
 

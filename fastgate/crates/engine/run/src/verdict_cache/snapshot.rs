@@ -341,8 +341,6 @@ impl Reader<'_> {
         if check.is_some() {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
-        } else {
-            beside.follow(loaded, target);
         }
         let same_place = fastgate_base::path::canonical(cwd).ok()
             == fastgate_base::path::canonical(&loaded.root).ok();

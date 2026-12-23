@@ -173,57 +173,45 @@ impl<'a> Request<'a> {
     }
 }
 
+/// The `targets` and each unit whose work they do, through every step of `covered-by`.
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
-    let mut units = targets.clone();
-    loop {
-        let covered: Vec<_> = compiled
-            .model()
-            .targets
-            .iter()
-            .filter(|(name, target)| {
-                !units.contains(name.as_str())
-                    && target
-                        .covered_by
-                        .iter()
-                        .any(|by| units.contains(by.name.as_str()))
-            })
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if covered.is_empty() {
-            return units;
-        }
-        units.extend(covered);
-    }
+    let covers = targets.iter().map(|target| compiled.leads().covers(target));
+    covers.flatten().flatten().map(String::as_str).collect()
 }
 
 /// The globs of the files that select `targets` by the config's `reads`: their own, those of each
-/// unit they cover, and what a target that they follow reads or writes again. `opens` is what a
-/// check tool opens, which already says what its unit reads.
+/// unit they cover, and what leads to them through another unit. `opens` is what a check tool
+/// opens, which already says what its unit reads.
 fn config_reads(
     compiled: &Compiled,
     targets: &BTreeSet<&str>,
     opens: Option<&Opens>,
 ) -> Vec<Pattern> {
-    let (model, units) = (compiled.model(), covered_units(compiled, targets));
-    let own = units.iter().filter_map(|unit| model.targets.get(*unit));
-    let followed = units.iter().filter(|_| opens.is_none());
-    let followed = followed.filter_map(|unit| compiled.leads().followed.get(*unit));
-    let followed = followed
-        .flatten()
-        .flat_map(|name| model.targets[name].inputs());
-    own.flat_map(|unit| &unit.reads)
-        .chain(followed)
-        .cloned()
-        .collect()
+    let led = targets
+        .iter()
+        .filter_map(|target| compiled.leads().to(target));
+    let reads = led.flat_map(|led| {
+        let beside = led.beside.iter().filter(|_| opens.is_none());
+        led.reads.iter().chain(beside)
+    });
+    reads.cloned().collect()
+}
+
+/// What the `parts` targets that run `targets` read and none of their parts names. A listed file
+/// among them counts by [`Owned`], which knows whether a part holds it, so these say which
+/// ignored files count.
+fn suite_reads(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
+    let suites = compiled.leads().suites().iter();
+    let suites = suites.filter(|suite| owned::runs(suite, targets));
+    suites.flat_map(|suite| suite.reads.clone()).collect()
 }
 
 /// The globs of the files that `targets`, or a unit that they cover, write again during a run.
 fn config_rewrites(compiled: &Compiled, targets: &BTreeSet<&str>) -> Vec<Pattern> {
-    let (model, units) = (compiled.model(), covered_units(compiled, targets));
-    let units = units.iter().filter_map(|unit| model.targets.get(*unit));
-    units
-        .flat_map(|unit| unit.rewrites.iter().cloned())
-        .collect()
+    let led = targets
+        .iter()
+        .filter_map(|target| compiled.leads().to(target));
+    led.flat_map(|led| led.rewrites.iter().cloned()).collect()
 }
 
 pub struct RunInputs {

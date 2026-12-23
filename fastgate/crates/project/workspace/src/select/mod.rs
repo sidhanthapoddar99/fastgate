@@ -19,7 +19,7 @@ pub mod select;
 pub mod tree;
 
 pub use compiled::{Compiled, validate};
-pub use leads::Leads;
+pub use leads::{Leads, Led, Suite};
 pub use model::{
     DatabasePaths, GroupEdges, Model, Name, Pattern, Rule, RuleAction, RuleOrigin, Rung,
     SelectionKind, Target, Tier,

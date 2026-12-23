@@ -492,7 +492,7 @@ fn wanted(
         project: PathBuf::from(&listing.place.repo.prefix),
         // A file the run writes again counts at the start even where Git would leave it out.
         also: rewrites(request),
-        reads: kept::required(request),
+        reads: kept::named(request),
         whole,
         stamped: BTreeSet::new(),
         made: request.around.made.to_vec(),

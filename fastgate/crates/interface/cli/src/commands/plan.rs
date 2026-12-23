@@ -511,6 +511,7 @@ mod tests {
             rewrites: Vec::new(),
             database: None,
             covered_by: Vec::new(),
+            made_from: Vec::new(),
             follows: Vec::new(),
             description: None,
             source,

@@ -91,6 +91,11 @@ pub fn for_rung_with_inputs_and_configs(
             why: Why::ToolConfig,
         }));
         reasons.extend(unverified_reasons(&external, name));
+        // What leads to a part leads to the unit that runs it, once for each path.
+        let known: BTreeSet<_> = reasons.iter().map(|reason| reason.path.clone()).collect();
+        let parts = model.parts.get(name).into_iter().flatten();
+        let parts = follows(&triggers, parts.map(String::as_str)).into_iter();
+        reasons.extend(parts.filter(|reason| !known.contains(&reason.path)));
         if t.selection == SelectionKind::Default {
             reasons.extend(wide.iter().cloned());
         }
@@ -283,6 +288,8 @@ fn check_triggers(
     triggers
 }
 
+/// Hands what led to each name on to the check units that follow it and to the target that runs it
+/// as a part.
 pub(in crate::select) fn propagate<T: Clone + Ord>(
     model: &crate::select::Model,
     triggers: &mut BTreeMap<String, BTreeSet<T>>,
@@ -295,6 +302,11 @@ pub(in crate::select) fn propagate<T: Clone + Ord>(
     {
         for follow in &target.follows {
             followers.entry(&follow.name).or_default().push(name);
+        }
+    }
+    for (name, parts) in &model.parts {
+        for part in parts {
+            followers.entry(part).or_default().push(name);
         }
     }
     let mut pending = VecDeque::from_iter(triggers.keys().cloned());

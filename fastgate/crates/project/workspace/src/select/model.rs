@@ -22,11 +22,22 @@ pub struct Model {
     pub groups: BTreeMap<String, Group>,
     /// Targets, by name. A name is either a target or a group, never both.
     pub targets: BTreeMap<String, Target>,
+    /// Each target that runs others in its place, with those, its parts.
+    pub parts: BTreeMap<String, Vec<String>>,
     /// Untracked paths that never count as changed, such as installer output.
     pub ignore_untracked: Vec<Pattern>,
     /// The project paths each test database that a target names is built and served from, by the
     /// database's name.
     pub databases: BTreeMap<String, DatabasePaths>,
+}
+
+impl Model {
+    /// The names a run of `target` can be asked by: its own, and each target it is a part of.
+    pub fn run_as<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
+        let holds = move |parts: &Vec<String>| parts.iter().any(|part| part == target);
+        let wholes = self.parts.iter().filter(move |(_, parts)| holds(parts));
+        std::iter::once(target).chain(wholes.map(|(name, _)| name.as_str()))
+    }
 }
 
 /// The project paths a test database is built and served from. A change to one selects every
@@ -47,6 +58,26 @@ pub struct DatabasePaths {
 pub struct Pattern {
     pub glob: String,
     pub source: Location,
+}
+
+impl DatabasePaths {
+    /// All of them as globs from the project root.
+    pub(super) fn patterns(&self) -> impl Iterator<Item = Pattern> {
+        let files = self.files.iter().map(|file| Pattern {
+            glob: exact(&file.glob),
+            source: file.source.clone(),
+        });
+        self.globs.iter().cloned().chain(files)
+    }
+}
+
+/// The glob that names the file `path` and no other.
+pub fn exact(path: &str) -> String {
+    let one = |char: char| match matches!(char, '*' | '?' | '[' | '{' | '\\') {
+        true => format!("[{char}]"),
+        false => char.to_string(),
+    };
+    path.chars().map(one).collect()
 }
 
 impl Pattern {
@@ -181,6 +212,9 @@ pub struct Target {
     /// such as the test target of the folder it lints. A check unit of another rung follows what
     /// the changes select, so the test plan stays as it is. Empty for a test target.
     pub follows: Vec<Name>,
+    /// What the steps it needs and the resources it uses are made from, inside the checkout. A
+    /// changed one selects it.
+    pub made_from: Vec<Pattern>,
     pub description: Option<String>,
     /// Where the target's table was written.
     pub source: Location,

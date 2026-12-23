@@ -52,6 +52,16 @@ fn beside(repo: &tempfile::TempDir, asked: &[&str], inputs: &[&str]) -> RunInput
     inputs
 }
 
+/// Whether each of `edits` changes the key of `t`.
+fn moved(repo: &tempfile::TempDir, edits: &[&str]) -> Vec<bool> {
+    let moves = |edit: &&str| {
+        let before = beside(repo, &["t"], &[]);
+        fs::write(repo.path().join(edit), "two").unwrap();
+        !same_key(&before, &beside(repo, &["t"], &[]))
+    };
+    edits.iter().map(moves).collect()
+}
+
 const PEERS: &str = "
 [boundary.own]
 paths = ['own/**']
@@ -97,4 +107,137 @@ fn a_key_is_the_same_whichever_targets_share_its_look() {
             assert!(same_key(&alone, &shared), "{inputs:?} beside {asked:?}");
         }
     }
+}
+
+/// The pass of a target that does the work of another holds the files that build the other's
+/// database, because only the wider target runs.
+#[test]
+fn a_target_counts_the_database_of_a_unit_it_covers() {
+    let config = "
+[boundary.own]
+paths = ['own/**']
+[target.t]
+boundary = 'own'
+runner = 'command'
+command = ['true']
+[boundary.small-files]
+paths = ['small/**']
+[target.small]
+boundary = 'small-files'
+runner = 'command'
+command = ['true']
+database = 'main'
+covered-by = ['t']
+[database.main]
+image = 'postgres:18'
+schemas = ['seed']
+inputs = ['migrations/*.sql']
+build-template = ['sh', 'scripts/build.sh']
+";
+    let files = [
+        "own/a.txt",
+        "small/a.txt",
+        "migrations/1.sql",
+        "scripts/build.sh",
+        "scripts/other.sh",
+    ];
+    let repo = repo(config, &files);
+    let edits = ["migrations/1.sql", "scripts/build.sh", "scripts/other.sh"];
+    assert_eq!(moved(&repo, &edits), [true, true, false]);
+}
+
+/// The parts lie in the area of the `parts` target, and name each file that it names.
+fn parts(suite: &str) -> String {
+    format!(
+        "
+[boundary.area]
+paths = ['area/**']
+[target.t]
+boundary = 'area'
+runner = 'command'
+command = ['true']
+selection = 'opt-in'
+reads = ['shared/t.txt']
+[target.u]
+boundary = 'area'
+runner = 'command'
+command = ['true']
+selection = 'opt-in'
+reads = ['shared/u.txt', 'shared/both/**']
+{suite}"
+    )
+}
+
+/// A file that only the `parts` target names counts for each part, and one that a part names counts
+/// for that part alone. Where the parts name everything, the `parts` target changes no key.
+#[test]
+fn a_part_counts_what_no_part_names_and_nothing_that_another_part_names() {
+    let suite = |reads: &str| {
+        let suite = "[target.suite]\nboundary = 'area'\nrunner = 'parts'\nparts = ['t', 'u']\n";
+        parts(&format!("{suite}reads = [{reads}]\n"))
+    };
+    let named = "'shared/t.txt', 'shared/u.txt', 'shared/both/**'";
+    let files = [
+        "area/a.txt",
+        "shared/t.txt",
+        "shared/u.txt",
+        "shared/both/a.txt",
+        "shared/left.txt",
+    ];
+    let wide = suite(&format!("{named}, 'shared/left.txt', 'shared/both/a.txt'"));
+    let edits = ["area/a.txt", "shared/t.txt", "shared/u.txt"];
+    let more = ["shared/both/a.txt", "shared/left.txt"];
+    let repo = repo(&wide, &files);
+    assert_eq!(moved(&repo, &edits), [true, true, false]);
+    assert_eq!(moved(&repo, &more), [false, true]);
+
+    let key = |config: &str| {
+        let repo = self::repo(config, &files);
+        beside(&repo, &["t"], &[]).whole().parts()
+    };
+    let (alone, run) = (key(&parts("")), key(&suite(named)));
+    assert_eq!(alone, run);
+    assert_ne!(alone, key(&wide));
+}
+
+/// Two targets of one boundary count the same files there, and a rule can lead to one of them only.
+#[test]
+fn targets_of_one_boundary_count_their_own_rules_in_one_look() {
+    let config = "
+[boundary.own]
+paths = ['own/**']
+[target.t]
+boundary = 'own'
+runner = 'command'
+command = ['true']
+[target.u]
+boundary = 'own'
+runner = 'command'
+command = ['true']
+[[rule]]
+paths = ['ruled/**']
+owner = 'u'
+";
+    let repo = repo(config, &["own/a.txt", "ruled/a.txt"]);
+    let project = loaded(&repo);
+    let counts = |order: [&'static str; 2]| {
+        let whole = request_for_project(&project, &project.root, &[]);
+        let place = Arc::new(place(&whole));
+        let listing = Listing::look_scoped(place, deadline(), whole.project, order, false).unwrap();
+        order.map(|target| {
+            let mut request = request_for_project(&project, &project.root, &[]);
+            request.targets = BTreeSet::from([target]);
+            let inputs =
+                collect_shared_verdict(&request, &Derived::default(), &listing, deadline())
+                    .unwrap();
+            let outputs = listing.outputs(&request).unwrap();
+            let sources = Some(BTreeSet::new());
+            let inputs =
+                listing.project_inputs(inputs, &request, target, &outputs, sources.as_ref());
+            let inputs = inputs.unwrap();
+            inputs.lists(&project.root.join("ruled/a.txt"))
+        })
+    };
+    assert_eq!(counts(["t", "u"]), [false, true]);
+    assert_eq!(counts(["u", "t"]), [true, false]);
 }

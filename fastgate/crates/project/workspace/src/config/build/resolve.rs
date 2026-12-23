@@ -114,11 +114,7 @@ impl Config {
 
     /// The names a run of `target` can be asked by: its own, and each target it is a part of.
     pub fn run_as<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
-        let wholes = self.runs.iter().filter(move |(_, run)| match &run.kind {
-            RunKind::Parts(parts) => parts.iter().any(|part| part == target),
-            _ => false,
-        });
-        std::iter::once(target).chain(wholes.map(|(name, _)| name.as_str()))
+        self.model.run_as(target)
     }
 
     /// Refuse any step input or output whose path started leading to a different location.
@@ -287,6 +283,7 @@ pub fn resolve(
             run.rust_manifests = rust_manifests.clone();
         }
     }
+    model.parts = parts_of(&runs);
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
     }
@@ -298,6 +295,7 @@ pub fn resolve(
     let vulnerabilities =
         super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
+    made_from((file, root), &runs, &steps, &mut model);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_without_paths =
         super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
@@ -336,6 +334,34 @@ pub fn resolve(
         },
         setting_sources,
     ))
+}
+
+/// Says for each target what its steps and resources are made from, inside the checkout.
+fn made_from(
+    (file, root): (&ProjectFile, &Path),
+    runs: &BTreeMap<String, Run>,
+    steps: &BTreeMap<String, Step>,
+    model: &mut Model,
+) {
+    for (name, run) in runs {
+        let Some(target) = model.targets.get_mut(name) else {
+            continue;
+        };
+        let resources = run.resources.iter();
+        let resources = resources.filter_map(|name| file.resource.get(name));
+        let made = resources.flat_map(|resource| super::resources::inputs(resource, root));
+        target.made_from = super::runs::inputs(steps, &run.needs);
+        target.made_from.extend(made);
+    }
+}
+
+/// Each target that runs others in its place, with those.
+fn parts_of(runs: &BTreeMap<String, Run>) -> BTreeMap<String, Vec<String>> {
+    let parts = runs.iter().filter_map(|(name, run)| match &run.kind {
+        RunKind::Parts(parts) => Some((name.clone(), parts.clone())),
+        _ => None,
+    });
+    parts.collect()
 }
 
 fn apply_joined_run(
@@ -478,6 +504,7 @@ fn target_of(
         } else {
             names(&def.follows, faults)
         },
+        made_from: Vec::new(),
         description: def.description.clone(),
         source: location(target, faults),
     }
