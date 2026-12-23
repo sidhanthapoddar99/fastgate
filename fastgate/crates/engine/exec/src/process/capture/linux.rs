@@ -551,7 +551,7 @@ impl Session {
         reap: impl FnOnce() -> Result<(), String>,
     ) -> (Retire, Option<String>) {
         let mut reap_fault = None;
-        let (retired, fault) = retire::tree(grace, || reap_fault = reap().err());
+        let (retired, fault) = retire::tree(grace, || reap_fault = reap().err(), |_| ());
         if retired == Retire::Unknown {
             owned::block_launches();
         }

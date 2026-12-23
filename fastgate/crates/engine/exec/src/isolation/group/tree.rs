@@ -164,6 +164,10 @@ pub fn sample_writes(final_read: bool) -> Result<u64, String> {
     Ok(total)
 }
 
+pub(crate) fn pids(live: &[Live]) -> Vec<u32> {
+    live.iter().map(|process| process.pid).collect()
+}
+
 /// Every live process seen and the scan's first observation error. A partial scan
 /// still has enough information to signal the processes it did find.
 pub(crate) fn leftovers() -> (Vec<Live>, Option<String>) {

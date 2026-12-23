@@ -243,7 +243,7 @@ pub(in crate::process::native_case) fn enter(
 pub(in crate::process::native_case) fn connect(name: &str) -> io::Result<UnixStream> {
     if tree::no_children() != Ok(true) {
         // Without this process they would be fastgate's own children.
-        let _ = retire::tree(Duration::ZERO, || {});
+        let _ = retire::tree(Duration::ZERO, || {}, |_| ());
         return Err(io::Error::other("the wrap left a process running"));
     }
     let loads = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());

@@ -299,6 +299,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     if let Some(ms) = t.broker_wait_ms {
         doc["broker_wait_ms"] = json!(ms);
     }
+    if let Some(left) = &t.left_running {
+        doc["left_running"] = json!(left);
+    }
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }

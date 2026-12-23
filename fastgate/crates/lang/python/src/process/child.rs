@@ -98,7 +98,7 @@ impl Ready {
             .join("\n");
         let mut said = end_of(&output).to_owned();
         if let Some(left) = &ended.left {
-            said.push_str(&format!("\n{left}"));
+            said.push_str(&format!("\n{}", left.said("the pytest process")));
         }
         let end = Ended {
             exit: ended.exit,

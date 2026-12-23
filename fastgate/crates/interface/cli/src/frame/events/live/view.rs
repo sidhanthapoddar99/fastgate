@@ -196,6 +196,8 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
         }
     }
     tail.extend(agent::cache_information(doc).map(|line| ("cache".to_owned(), line)));
+    let waited = crate::runview::left::lines(doc).into_iter();
+    tail.extend(waited.map(|line| ("waited".to_owned(), line)));
     if doc["next_action"].is_object() {
         let next = agent::next_line(doc);
         let text = next.strip_prefix("next: ").unwrap_or(&next);
@@ -243,7 +245,8 @@ fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
                     .unwrap_or_else(|| "see the run's log".to_owned())
             },
             |f| {
-                let left = f.left_running.as_ref().map(|left| format!("\n{left}"));
+                let left = f.left_running.as_ref();
+                let left = left.map(|left| format!("\n{}", left.said("the case")));
                 headline(f) + left.as_deref().unwrap_or_default()
             },
         )

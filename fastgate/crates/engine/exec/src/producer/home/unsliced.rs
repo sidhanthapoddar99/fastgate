@@ -7,10 +7,10 @@ use super::super::{Cpu, Exited, Gate, Producer, Sharing, Spec};
 use super::{Composed, Home, HomeOs, Settled};
 use crate::capabilities::Kind;
 use crate::isolation::HoldEvidence;
-use crate::process::{Retire, owned, writes::Window};
+use crate::process::{Retire, left::Waiting, owned, writes::Window};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A target's cgroup slice, which no target has here.
 pub enum Slice {}
@@ -24,7 +24,7 @@ impl Slice {
         match *self {}
     }
 
-    pub fn case(&self, _index: usize, _deadline: std::time::Instant) -> Result<Slice, String> {
+    pub fn case(&self, _index: usize, _deadline: Instant) -> Result<Slice, String> {
         match *self {}
     }
 }
@@ -120,12 +120,19 @@ impl Home {
 
     /// Reaps `exited` and proves the home empty by the arm's own proof; no charge window bounds it.
     pub fn settle(&self, exited: Vec<Exited>, sharing: Sharing, _window: &Window) -> Settled {
+        let waiting = Waiting::since(Instant::now());
         let retired = self.retire(exited, sharing);
         Settled {
+            left: waiting.over(retired.retire),
             reaped: retired.retire != Retire::Unknown,
             retire: retired.retire,
             faults: retired.fault.into_iter().collect(),
         }
+    }
+
+    /// Only a Linux home can say which command it holds.
+    pub fn first_command(&self) -> Option<String> {
+        None
     }
 
     /// Blocks later launches when retirement is unknown; no unit here keeps kill evidence to read.

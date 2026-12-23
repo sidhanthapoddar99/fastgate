@@ -41,6 +41,7 @@ use crate::verdict_cache::{self, Mark};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
+use fastgate_exec::process::left::Left;
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,6 +136,8 @@ pub struct TargetReport {
     /// How long the target's process waited, while the target ran, for a place among the test
     /// database broker's own connections, which other runs held. `None` without a database.
     pub broker_wait_ms: Option<u64>,
+    /// The longest wait for a process that the target or one of its cases left running.
+    pub left_running: Option<Left>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     /// The memory its processes held on average, when a cgroup measured it.
@@ -184,6 +187,7 @@ impl TargetReport {
             compiled_inputs: None,
             in_run_queue_ms: None,
             broker_wait_ms: None,
+            left_running: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             average: None,

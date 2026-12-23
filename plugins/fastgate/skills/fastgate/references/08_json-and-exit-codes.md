@@ -54,7 +54,7 @@ The fields of `run` in detail:
 | `verdict.reason` | why the run is not green, in one line |
 | `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
-| `failures[].left_running` | from 0.7.0, for a case that left processes running: `waited_ms`, how long the run waited for them beside the case's own time, and `command`, the first of them. Make the test end what it starts |
+| `failures[].left_running` | from 0.7.0, for a case that left processes running: `waited_ms`, how long the run waited for them beside the case's own time, `command`, the first of them, and `stopped`, whether fastgate had to stop them. Make the test end what it starts |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
 | `targets[].cache.changed` | the parts of the key that differ from the last decision in this checkout, or in the worktree that `cache.compared_with` names (from 0.6.2) when this one has no earlier run on record. `cache.changed_environment` holds the names of the variables |
@@ -63,6 +63,7 @@ The fields of `run` in detail:
 | `targets[].idle_ms` | at least this long no process of the target used a CPU after it started. It can include lock waits. `waiting_ms` holds the same number for readers older than 0.3.4 |
 | `targets[].in_run_queue_ms`, `targets[].in_run_queue_reason` | the time from the run's grant to the target's start, and why it waited: `setup` (the first targets), `threads` or `serial`. Absent for a reused target |
 | `targets[].broker_wait_ms` | from 0.4.3, for a target with a database, how long it waited while it ran for a turn on the test database server that other fastgate commands held: the broker's own connections, or another run's build of the same template. The run's status line shows the sum as `database broker wait`. Such a wait never fails a run |
+| `targets[].left_running` | from 0.7.0, the longest wait for a process that the target left running, with `waited_ms`, `command` and `stopped` as in `failures[].left_running`, and `case` when a case of it left the process. With `stopped: true` the target is not green, because the process may not have finished its work. With `false` it ended by itself after a second or more, and only the time was lost |
 | `targets[].file_lock` | on Linux, a file lock the target was seen waiting on: `device_inode`, `waiter_pid`, `holder_pid`, and `holder_target` when the holder is a live target of the run, else null |
 | `reserve` | the reserve in force for this command: `cpu`, `memory` (null means the automatic amount) and `memory_floor`, from the home config or `--set reserve.*` |
 | `admission` | the grant the run started under: `run_id` (the run that owns it, which is the outer run for a nested one), `threads`, `memory_bytes`, and the `reserve_threads`, `reserve_memory_bytes` and `memory_floor_bytes` that applied then. null when the run needed no grant, as when every target reused its pass |

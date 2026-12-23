@@ -3,7 +3,7 @@
 //! capped at a number of lines and names the log for the rest.
 
 use crate::frame::usage_error::quote;
-use fastgate_exec::process::native_case::Left;
+use fastgate_exec::process::left::Left;
 use fastgate_lang_rust::runner::is_doc;
 use fastgate_run::judge::said::{Folders, lead};
 use fastgate_run::verdict::{CaseStatus, Judged, Why};
@@ -443,7 +443,11 @@ fn block(f: &Failure) -> Vec<String> {
     if f.cause_cut {
         lines.push(format!("  … the rest is in {}", f.log));
     }
-    lines.extend(f.left_running.as_ref().map(|left| format!("  {left}")));
+    lines.extend(
+        f.left_running
+            .as_ref()
+            .map(|left| format!("  {}", left.said("the case"))),
+    );
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more: {}",

@@ -1,7 +1,12 @@
-//! What outlived a case's own process until fastgate killed it. The case's time ends with its own
-//! process, so nothing else shows this wait or what caused it.
+//! What outlived a command's own process, and how long fastgate waited for it. A command's time
+//! ends with its own process, so nothing else shows this wait or what caused it.
 
-use std::fmt;
+use super::Retire;
+use std::time::{Duration, Instant};
+
+/// A shorter wait for a process that ends by itself is not told, because many a helper ends just
+/// after the command that started it.
+const WORTH_SAYING: Duration = Duration::from_secs(1);
 
 /// The most bytes of a command that a supervisor passes on, and the most characters shown.
 #[cfg(target_os = "linux")]
@@ -10,11 +15,16 @@ const SHOWN: usize = 120;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Left {
-    /// How long the run waited after the case's own process had ended.
+    /// How long fastgate waited after the command's own process had ended.
     pub waited_ms: u64,
     /// The first of the processes, where the system names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// fastgate stopped it, so its work may be unfinished. Else it ended by itself.
+    pub stopped: bool,
+    /// The case that left it, in the report of a whole target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub case: Option<String>,
 }
 
 impl Left {
@@ -31,23 +41,77 @@ impl Left {
         });
         Self { command, ..self }
     }
-}
 
-impl fmt::Display for Left {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// The wait in one line, for what `whose` left running.
+    pub fn said(&self, whose: &str) -> String {
         let waited = fastgate_base::format::duration(self.waited_ms);
         let command = self.command.as_ref().map(|command| format!("`{command}`"));
         let what = command.as_deref().unwrap_or("a process");
-        write!(
-            f,
-            "fastgate waited {waited} for {what}, which the case left running"
-        )
+        let end = if self.stopped {
+            ", then stopped it"
+        } else {
+            ""
+        };
+        format!("fastgate waited {waited} for {what}, which {whose} left running{end}")
+    }
+}
+
+/// One wait for what outlived a command's own process.
+pub(crate) struct Waiting {
+    began: Instant,
+    /// When the wait is long enough to look for what it is for.
+    #[cfg(unix)]
+    look_at: Duration,
+    command: Option<String>,
+}
+
+impl Waiting {
+    /// Begins the wait, after whose `grace` the rest is stopped.
+    #[cfg(unix)]
+    pub(crate) fn new(grace: Duration) -> Self {
+        Self {
+            began: Instant::now(),
+            look_at: WORTH_SAYING.min(grace / 2),
+            command: None,
+        }
+    }
+
+    /// A wait since `began` whose processes this system's home does not name.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn since(began: Instant) -> Self {
+        Self {
+            began,
+            #[cfg(unix)]
+            look_at: Duration::MAX,
+            command: None,
+        }
+    }
+
+    /// Names the first of the `live` processes, once the wait is long enough. Called at each poll
+    /// of the wait, because a process has no name after its end.
+    #[cfg(unix)]
+    pub(crate) fn look(&mut self, live: impl FnOnce() -> Vec<u32>) {
+        if self.command.is_none() && self.began.elapsed() >= self.look_at {
+            self.command = live().into_iter().find_map(command);
+        }
+    }
+
+    /// What there is to say once the wait is over.
+    pub(crate) fn over(self, retired: Retire) -> Option<Left> {
+        let waited = self.began.elapsed();
+        let stopped = retired == Retire::Killed;
+        (stopped || waited >= WORTH_SAYING).then(|| Left {
+            waited_ms: fastgate_base::time::millis(waited),
+            command: self.command,
+            stopped,
+            case: None,
+        })
     }
 }
 
 /// The command line of a live process, cut between two words for the same reason.
 #[cfg(target_os = "linux")]
-pub(super) fn command(pid: u32) -> Option<String> {
+pub(crate) fn command(pid: u32) -> Option<String> {
     let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let line = String::from_utf8_lossy(&line);
     let mut length = 0;
@@ -61,7 +125,7 @@ pub(super) fn command(pid: u32) -> Option<String> {
 
 /// The name of a live process. Only unsafe code could read its arguments.
 #[cfg(target_os = "macos")]
-pub(super) fn command(pid: u32) -> Option<String> {
+pub(crate) fn command(pid: u32) -> Option<String> {
     libproc::libproc::proc_pid::name(pid.try_into().ok()?).ok()
 }
 
@@ -73,9 +137,11 @@ mod tests {
         let left = Left {
             waited_ms: 10_003,
             command: Some(command.to_owned()),
+            stopped: true,
+            case: None,
         };
         left.shown(|text| text.replace(secret, "[redacted]"))
-            .to_string()
+            .said("the case")
     }
 
     /// A secret is hidden whole where the shown command ends within it, and where it has lines.
@@ -85,7 +151,9 @@ mod tests {
         let command = format!("serve {} [reda…", "a".repeat(108));
         assert_eq!(
             said,
-            format!("fastgate waited 10s for `{command}`, which the case left running")
+            format!(
+                "fastgate waited 10s for `{command}`, which the case left running, then stopped it"
+            )
         );
         assert!(shown("serve one\ntwo end", "one\ntwo").contains("`serve [redacted] end`"));
         assert!(shown("sh -c a\nb\u{1b}[31m", "none").contains("`sh -c a b`"));

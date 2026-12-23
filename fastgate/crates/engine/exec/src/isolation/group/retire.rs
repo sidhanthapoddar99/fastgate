@@ -8,11 +8,21 @@ use std::time::Duration;
 
 const KILL_WAIT: Duration = Duration::from_secs(5);
 
-pub fn tree(grace: Duration, release: impl FnOnce()) -> (Retire, Option<String>) {
+/// Waits up to `grace` for the tree to end, then kills it. `look` gets what still runs at each poll
+/// of that wait.
+pub(crate) fn tree(
+    grace: Duration,
+    release: impl FnOnce(),
+    mut look: impl FnMut(&[tree::Live]),
+) -> (Retire, Option<String>) {
     tree_with(
         grace,
         release,
-        tree::leftovers,
+        || {
+            let seen = tree::leftovers();
+            look(&seen.0);
+            seen
+        },
         |observed, fault| {
             crate::process::owned::kill_children();
             tree::kill_seen(observed, fault);

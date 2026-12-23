@@ -3,7 +3,7 @@
 //! case sits in its Job from its first instruction, and it is proved gone when the kernel counts
 //! no process in its Job.
 
-use super::{Finished, Left, Request};
+use super::{Finished, Request, Waiting};
 use crate::process::Retire;
 use crate::process::capture::{ByteBudget, settle_drained};
 use crate::process::drain::{self, Limits, Termination};
@@ -95,10 +95,10 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             || seen.abandoned
             || retired == Retire::Killed);
     let wall = seen.wall.unwrap_or_else(|| started.elapsed());
-    let left = leaked.then(|| Left {
-        waited_ms: fastgate_base::time::millis(started.elapsed().saturating_sub(wall)),
-        command: None,
-    });
+    let retired = if leaked { Retire::Killed } else { retired };
+    let left = (!timed_out)
+        .then(|| Waiting::since(started + wall).over(retired))
+        .flatten();
     let [stdout, stderr] = seen.take_captured();
     Ok(Finished {
         exit: seen.exit,
