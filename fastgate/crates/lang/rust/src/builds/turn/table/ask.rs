@@ -45,10 +45,13 @@ pub(crate) enum Long {
         /// one builds first if it asks too.
         yields: bool,
     },
-    /// A suite of another runner, or the run's shared steps: all of `slots`, and the memory of
-    /// `processes` that take at most `each` bytes, or all the run has when that is less.
+    /// A suite of another runner, or the run's shared steps: `slots`, and the memory of `processes`
+    /// that take at most `each` bytes, or all the run has when that is less. A suite that can start
+    /// smaller takes what is free, no less than `least` slots, and has a process less for each slot
+    /// that it does not get.
     Suite {
         slots: u32,
+        least: u32,
         processes: u32,
         each: u64,
     },

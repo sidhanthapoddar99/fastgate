@@ -590,7 +590,7 @@ impl Driver<'_, '_> {
             return Ok(());
         }
         let mut ready = self.widths(batch);
-        let runs = self.fund(batch, &ready)?;
+        let runs = self.fund(batch, &mut ready)?;
         ready.retain(|id, _| runs.contains_key(id));
         // A refusal written while the wave took its memory stops the whole wave, and what it took
         // goes back: no leaf of it starts, a Rust one included.
@@ -707,11 +707,12 @@ impl Driver<'_, '_> {
 
     /// The run of each leaf in `ready` that may start now: every Rust one, whose builds and cases
     /// take their room themselves, and each suite whose slots and memory are free. The others wait
-    /// in the run's line.
+    /// in the run's line. A suite with a range of copies may get fewer slots than it asked for, and
+    /// `ready` then gives it that many threads.
     fn fund(
         &self,
         batch: &mut Batch,
-        ready: &BTreeMap<JobId, u32>,
+        ready: &mut BTreeMap<JobId, u32>,
     ) -> Result<BTreeMap<JobId, RunId>, Failure> {
         let config = &self.work.loaded.config;
         batch
@@ -721,7 +722,7 @@ impl Driver<'_, '_> {
         let window = std::cell::OnceCell::new();
         let mut runs = BTreeMap::new();
         // In the run's order, so of two that fit only one at a time the first gets the room.
-        let mut order: Vec<_> = ready.iter().collect();
+        let mut order: Vec<_> = ready.iter_mut().collect();
         order.sort_by_key(|(id, _)| batch.places[*id]);
         for (id, threads) in order {
             let run = &config.runs[id.run_name()];
@@ -729,14 +730,20 @@ impl Driver<'_, '_> {
                 runs.insert(id.clone(), RunId::generate());
                 continue;
             }
+            let slots = self.slots(id, *threads);
+            let least = self.least_slots(id, slots);
             let suite = Suite {
                 place: batch.places[id],
-                slots: self.slots(id, *threads),
+                slots,
+                least,
                 processes: self.processes(id.run_name(), *threads),
                 each: crate::languages::case_bytes(run),
                 passes: order::passes(batch, id, &window),
             };
-            if let Some(run) = batch.suites.start(id, suite).map_err(fault)? {
+            if let Some((run, got)) = batch.suites.start(id, suite).map_err(fault)? {
+                if (least..slots).contains(&got) {
+                    *threads = got;
+                }
                 runs.insert(id.clone(), run);
             }
         }
@@ -779,6 +786,17 @@ impl Driver<'_, '_> {
             return 0;
         }
         super::suites::slots(threads, self.planned(name, threads))
+    }
+
+    /// The fewest of its `slots` that the suite `id` starts on beside the cases that run now: all of
+    /// them, or fewer with a range of copies.
+    fn least_slots(&self, id: &JobId, slots: u32) -> u32 {
+        let name = id.run_name();
+        let copies = self.copies(name);
+        copies.map_or(slots, |count| {
+            let run = &self.work.loaded.config.runs[name];
+            self.range_start(run, count - 1).min(slots)
+        })
     }
 
     fn databases(&self) -> Option<&crate::frame::worker::DatabaseWork> {

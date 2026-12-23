@@ -210,7 +210,7 @@ impl Table {
     fn lacks(&self, place: u32) -> Lack {
         let mut line = self.line.range(..=place).map(|(_, (_, work, _))| *work);
         match line.find(|work| self.fits(*work, true).is_none()) {
-            Some(Long::Suite { slots, .. }) if slots <= self.free(true).slots => Lack::Memory,
+            Some(Long::Suite { least, .. }) if least <= self.free(true).slots => Lack::Memory,
             _ => Lack::Threads,
         }
     }
@@ -247,10 +247,12 @@ impl Table {
             }
             Long::Suite {
                 slots,
+                least,
                 processes,
                 each,
             } => Ok(Long::Suite {
                 slots: slots.min(self.slots),
+                least: least.min(self.slots),
                 processes,
                 each,
             }),
@@ -302,13 +304,19 @@ impl Table {
         let room = match work {
             Long::Suite {
                 slots,
+                least,
                 processes,
                 each,
-            } => Room {
-                slots,
-                bytes: self.suite_bytes(processes, each),
-                ..Room::default()
-            },
+            } => {
+                let bytes = |got| self.suite_bytes(processes.saturating_sub(slots - got), each);
+                let fits = |got: &u32| *got <= free.slots && bytes(*got) <= free.bytes;
+                let slots = (least..=slots).rev().find(fits)?;
+                Room {
+                    slots,
+                    bytes: bytes(slots),
+                    ..Room::default()
+                }
+            }
             Long::Build { .. } if self.turn.is_some() => return None,
             Long::Build {
                 width,

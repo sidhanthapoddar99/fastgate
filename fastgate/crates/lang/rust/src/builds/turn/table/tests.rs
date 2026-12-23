@@ -57,7 +57,22 @@ fn suite(place: u32, slots: u32, bytes: u64) -> Ask<'static> {
         place,
         Long::Suite {
             slots,
+            least: slots,
             processes,
+            each,
+        },
+    )
+}
+
+/// A suite that starts on what is free, down to `least` slots, with a controller beside a process
+/// for each slot.
+fn range(place: u32, (least, slots): (u32, u32), each: u64) -> Ask<'static> {
+    long(
+        place,
+        Long::Suite {
+            slots,
+            least,
+            processes: slots + 1,
             each,
         },
     )
@@ -392,6 +407,16 @@ fn no_order_of_two_suites_and_a_build_breaks_a_rule() {
     holds(&[
         ("a", build(1, 4)),
         ("s", wide(0)),
+        ("t", small(2)),
+        ("b", case(3)),
+    ]);
+}
+
+#[test]
+fn no_order_of_a_range_a_suite_and_cases_breaks_a_rule() {
+    holds(&[
+        ("s", range(1, (1, 3), 512 * MIB)),
+        ("a", case(0)),
         ("t", small(2)),
         ("b", case(3)),
     ]);

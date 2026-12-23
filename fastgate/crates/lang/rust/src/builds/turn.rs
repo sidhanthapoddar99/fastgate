@@ -51,6 +51,8 @@ pub struct Suite {
     /// Its place in the run's order.
     pub place: u32,
     pub slots: u32,
+    /// The fewest of those it can start on. It has a process less for each it does not get.
+    pub least: u32,
     /// Its processes, which take at most `each` bytes. Of no known size, it is charged none, and
     /// the run's hard limit alone holds it.
     pub processes: u32,
@@ -329,12 +331,14 @@ impl Turns {
         self.ask(member, Ask::NoCase { place }).map(drop)
     }
 
-    /// Takes the slots and the memory of a suite. They are held until the coordinator settles
-    /// `member`. While they are not free the inner error says what lacks, and the suite stands in line
-    /// under its name until it asks again or leaves with [`Turns::no_suite`].
-    pub fn suite(&self, member: &str, suite: Suite) -> Result<Result<(), Lack>, String> {
+    /// Takes the slots and the memory of a suite, and gives how many slots it got. They are held
+    /// until the coordinator settles `member`. While they are not free the inner error says what
+    /// lacks, and the suite stands in line under its name until it asks again or leaves with
+    /// [`Turns::no_suite`].
+    pub fn suite(&self, member: &str, suite: Suite) -> Result<Result<u32, Lack>, String> {
         let work = Long::Suite {
             slots: suite.slots,
+            least: suite.least,
             processes: suite.processes,
             each: suite.each,
         };
@@ -344,7 +348,7 @@ impl Turns {
             passes: suite.passes,
         };
         Ok(match self.ask(member, ask)? {
-            Answer::Granted(_) => Ok(()),
+            Answer::Granted(room) => Ok(room.slots),
             Answer::Wait(lack) => Err(lack),
         })
     }

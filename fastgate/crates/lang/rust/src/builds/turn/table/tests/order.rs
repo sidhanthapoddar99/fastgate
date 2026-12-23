@@ -162,6 +162,35 @@ fn a_waiting_suite_and_a_waiting_build_do_not_block_each_other() {
     }
 }
 
+/// A suite that can start smaller takes what the running cases leave free, with the memory of so many
+/// processes and their controller. Below its least it waits, and the room that comes free is its own.
+#[test]
+fn a_range_takes_what_is_free_down_to_its_least() {
+    let pool = range(1, (3, 6), GIB);
+    for (memory, cases, got) in [
+        (64, 0, Some(6)),
+        (64, 2, Some(6)),
+        (64, 3, Some(5)),
+        (64, 5, Some(3)),
+        (64, 6, None),
+        (8, 2, Some(4)),
+        (6, 2, None),
+    ] {
+        let mut table = table(memory * GIB, 8);
+        for _ in 0..cases {
+            assert!(starts(&mut table, "a", case(0)));
+        }
+        let room = granted(&mut table, "s", pool).map(|room| (room.slots, room.bytes));
+        let whole = got.map(|slots: u32| (slots, u64::from(slots + 1) * GIB));
+        assert_eq!(room, whole, "{memory} GiB, {cases} cases");
+        if got.is_none() {
+            assert!(!starts(&mut table, "a", case(0)), "the pool is next");
+            granted(&mut table, "a", CASE_ENDED);
+            assert_eq!(granted(&mut table, "s", pool).map(|r| r.slots), Some(3));
+        }
+    }
+}
+
 /// A later suite does not take what an earlier one waits for, unless the run's order lets it pass.
 #[test]
 fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
@@ -172,6 +201,7 @@ fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
         place: 2,
         work: Long::Suite {
             slots: 2,
+            least: 2,
             processes: 1,
             each: GIB,
         },
