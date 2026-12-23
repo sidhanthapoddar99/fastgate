@@ -883,7 +883,8 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
                 "threads": 1,
                 "builds": { "Disk": "no budget" },
                 "allowance": { "memory": 1u64 << 30, "most": null },
-                "logs": { "invocation": [1, 1] }
+                "logs": { "invocation": [1, 1] },
+                "seen": { "found": [], "settled": [] }
             },
             "task": { "leaf": {} }
         }
