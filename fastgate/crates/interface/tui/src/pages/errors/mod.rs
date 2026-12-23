@@ -96,6 +96,11 @@ impl PageModel for Errors {
         table::cells(cx, &self.rows[at], drawn, self.several)
     }
 
+    fn run_id(&self, _: &Cx<'_>, at: usize) -> Option<String> {
+        let last = self.rows[at].cause.newest().last.as_ref();
+        last.and_then(|by| by.short_id.clone())
+    }
+
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
         let sums = match &self.sums {
             Ok(sums) => sums.now,

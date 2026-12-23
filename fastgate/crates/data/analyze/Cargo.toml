@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true
+fastgate-store.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

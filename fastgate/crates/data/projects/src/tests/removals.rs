@@ -1,0 +1,351 @@
+use crate::busy::Queue;
+use crate::holds::{self, Holds};
+use crate::{Bytes, Removal, list, removal};
+use fastgate_analytics::commands::{Command, Ended, record_ended};
+use fastgate_analytics::{Store, projects, timings};
+use fastgate_base::starter::Starter;
+use fastgate_diag::codes::cli as code;
+use fastgate_store::{Area, CacheShare, Home, PROJECT_ID_FILE, ProjectId};
+use fastgate_vulnerabilities::{Checked, Every, Policy};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const HERE: &str = "here-4f2a9c01d7be";
+const THERE: &str = "there-0123456789ab";
+
+/// Two projects that ran, side by side in one home.
+struct Fixture {
+    dir: tempfile::TempDir,
+    home: Home,
+}
+
+fn id(project: &str) -> ProjectId {
+    ProjectId::explicit(project).expect("id")
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        let home = Home::fixture(dir.path().join("home"));
+        let fixture = Self { dir, home };
+        for project in [HERE, THERE] {
+            fixture.files(project);
+            fixture.ran(project, 1_797_076_800_000);
+            fixture.checked(project);
+        }
+        fixture
+    }
+
+    /// A file in every folder that the home keeps for `project`.
+    fn files(&self, project: &str) {
+        let text = |path: &Path| {
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, format!("of {project}")).expect("write");
+        };
+        for area in holds::areas() {
+            if area.kind() == fastgate_store::Kind::PerProject {
+                let _ = self.home.project_dir(area, &id(project)).expect("claimed");
+            }
+            text(&holds::folder(&self.home, area, &id(project)).join("deep/file"));
+        }
+        for share in CacheShare::ALL {
+            let (dir, _) = self.home.cache_dir(share, &id(project)).expect("share");
+            text(&dir.join("deep/file"));
+        }
+    }
+
+    fn ran(&self, project: &str, started_ms: i64) {
+        let command = Command {
+            id: format!("{project}+{started_ms}"),
+            short_id: None,
+            project: project.into(),
+            started_ms,
+            command: "run".into(),
+            args: None,
+            started_by: Starter::Unknown,
+            worktree: self.checkout(project),
+            commit: None,
+            filter: None,
+            fastgate: "0".into(),
+            report: None,
+            exit: 0,
+            whole: Duration::from_secs(4),
+            parts: Err("the stages were left out".into()),
+            wait_reason: None,
+            wait_kind: None,
+            edited: None,
+            saved_ms: None,
+            grant_bytes: None,
+            grant_threads: None,
+            targets: Vec::new(),
+            reused: Vec::new(),
+            failures: Vec::new(),
+        };
+        let ended = Ended {
+            command: Some(&command),
+            ..Ended::default()
+        };
+        record_ended(&mut Store::open(&self.home).expect("store"), ended).expect("recorded");
+    }
+
+    fn checkout(&self, project: &str) -> String {
+        let folder = self.dir.path().join(project);
+        folder.to_str().expect("text").to_owned()
+    }
+
+    /// Notes a check for vulnerabilities, which names a project in a database of its own.
+    fn checked(&self, project: &str) {
+        let checked = Checked {
+            excluded: vec!["Cargo.lock".into()],
+            ..Checked::default()
+        };
+        let policy = Policy {
+            fail_on: None,
+            development: false,
+            accept: Vec::new(),
+            every: Every::default(),
+        };
+        let root = PathBuf::from(self.checkout(project));
+        let name = || Some(project.to_owned());
+        fastgate_vulnerabilities::note(&self.home, &root, name, &checked, &policy, 7);
+    }
+
+    /// Every file of the home whose path or content names `project`, with its bytes. SQLite leaves
+    /// what was deleted in the free room of its file, so the databases are asked for their rows.
+    fn naming(&self, project: &str) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![self.home.root().to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).expect("listed") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if !path.to_string_lossy().contains(".sqlite") {
+                    let bytes = fs::read(&path).expect("read");
+                    let named = path.to_string_lossy().contains(project)
+                        || String::from_utf8_lossy(&bytes).contains(project);
+                    if named {
+                        found.insert(path, bytes);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn rows(&self, project: &str) -> BTreeMap<&'static str, u64> {
+        let reader = timings::open_reader(&self.home).expect("reader");
+        projects::rows(&reader.expect("a store"), project).expect("rows")
+    }
+
+    fn checks(&self, project: &str) -> usize {
+        let all = fastgate_vulnerabilities::checkouts(&self.home).expect("checks");
+        all.iter().filter(|(name, ..)| name == project).count()
+    }
+
+    /// Everything the home holds of `project`.
+    fn all(
+        &self,
+        project: &str,
+    ) -> (
+        BTreeMap<PathBuf, Vec<u8>>,
+        BTreeMap<&'static str, u64>,
+        usize,
+    ) {
+        (
+            self.naming(project),
+            self.rows(project),
+            self.checks(project),
+        )
+    }
+
+    fn remove(&self, project: &str) -> fastgate_diag::Result<()> {
+        let removal = Removal::start(&self.home)?;
+        removal.begin(&id(project))?;
+        removal.take(&id(project))
+    }
+
+    /// As the next removal does, with nothing alive.
+    fn finish(&self) -> Vec<(String, bool)> {
+        let removal = Removal::start(&self.home).expect("the turn");
+        let stopped = self.home.projects_in(Area::Removed).expect("stopped");
+        let finished = removal.finish(&stopped, &Queue::idle()).expect("finished");
+        finished
+            .into_iter()
+            .map(|it| (it.project, it.ran_again))
+            .collect()
+    }
+}
+
+fn nothing() -> (
+    BTreeMap<PathBuf, Vec<u8>>,
+    BTreeMap<&'static str, u64>,
+    usize,
+) {
+    Default::default()
+}
+
+#[test]
+fn a_removal_leaves_nothing_of_its_project_and_every_byte_of_the_other() {
+    let f = Fixture::new();
+    let other = f.all(THERE);
+    let (files, rows, checks) = f.all(HERE);
+    let folders = holds::areas().count() + CacheShare::ALL.len();
+    assert!(files.len() >= folders, "{:?}", files.keys());
+    assert!(rows.len() >= 3 && checks == 1, "{rows:?} {checks}");
+
+    f.remove(HERE).expect("removed");
+
+    assert_eq!(f.all(HERE), nothing());
+    assert_eq!(f.all(THERE), other);
+}
+
+/// Every entry of the home is said to belong to projects or not, and the folders are where the
+/// writers put them.
+#[test]
+fn every_folder_of_the_home_that_a_project_has_is_known() {
+    let f = Fixture::new();
+    for area in Area::ALL {
+        let named = f
+            .naming(HERE)
+            .into_keys()
+            .filter(|path| path.starts_with(f.home.path(area)));
+        let is_folder = holds::holds(area) == Holds::Folders && area != Area::Removed;
+        assert_eq!(named.count() > 0, is_folder, "{}", area.name());
+        if area.kind() == fastgate_store::Kind::PerProject {
+            assert_eq!(holds::holds(area), Holds::Folders, "{}", area.name());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_removal_that_is_stopped_at_any_folder_is_finished_by_the_next_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path, bits| {
+        fs::set_permissions(path, fs::Permissions::from_mode(bits)).expect("chmod");
+    };
+    for area in holds::areas() {
+        let f = Fixture::new();
+        let other = f.all(THERE);
+        // Nothing can be moved out of a folder that may not be written.
+        let folder = holds::folder(&f.home, area, &id(HERE));
+        let parent = folder.parent().expect("parent").to_owned();
+        mode(&parent, 0o500);
+        if fs::write(parent.join("probe"), "").is_ok() {
+            return; // The superuser writes anywhere, so nothing can be stopped this way.
+        }
+        f.remove(HERE).expect_err(area.name());
+        mode(&parent, 0o700);
+        assert!(removal::began(&f.home, &id(HERE)).is_some());
+        assert!(!f.rows(HERE).is_empty(), "the rows go after the folders");
+        assert_eq!(f.all(THERE), other);
+
+        assert_eq!(f.finish(), [(HERE.to_owned(), false)], "{}", area.name());
+        assert_eq!(f.all(HERE), nothing(), "{}", area.name());
+        assert_eq!(f.all(THERE), other);
+        assert_eq!(removal::began(&f.home, &id(HERE)), None);
+    }
+}
+
+#[test]
+fn a_project_that_ran_again_keeps_what_it_has_since() {
+    let f = Fixture::new();
+    let removal = Removal::start(&f.home).expect("the turn");
+    removal.begin(&id(HERE)).expect("begun");
+    let moved = f.home.path(Area::Removed).join(id(HERE).folder_name());
+    fs::create_dir(moved.join("cache-0")).expect("moved earlier");
+    drop(removal);
+    let later = removal::began(&f.home, &id(HERE)).expect("begun") + 60_000;
+    f.ran(HERE, later);
+    let before = f.rows(HERE);
+    assert_eq!(f.finish(), [(HERE.to_owned(), true)]);
+    assert!(!moved.exists(), "what was moved is deleted");
+    assert_eq!(f.rows(HERE), before);
+    assert!(holds::folder(&f.home, Area::Cache, &id(HERE)).exists());
+
+    // Asked for by name it goes whole, with its new runs.
+    f.remove(HERE).expect("removed");
+    assert_eq!(f.all(HERE), nothing());
+}
+
+#[test]
+fn what_a_stopped_removal_left_without_a_name_is_deleted() {
+    let f = Fixture::new();
+    let removed = f.home.path(Area::Removed);
+    f.remove(HERE).expect("removed");
+    fs::create_dir_all(removed.join("half/cache-0")).expect("mkdir");
+    let removal = Removal::start(&f.home).expect("the turn");
+    assert_eq!(removal.finish_stopped().expect("finished"), []);
+    assert!(!removed.join("half").exists());
+}
+
+#[test]
+fn only_one_removal_runs_at_a_time() {
+    let f = Fixture::new();
+    let first = Removal::start(&f.home).expect("the turn");
+    let second = Removal::start(&f.home).expect_err("refused");
+    assert_eq!(second.code.id, code::PROJECT_ACTIVE.id);
+    drop(first);
+    let _ = Removal::start(&f.home).expect("the turn is free");
+}
+
+#[test]
+fn the_size_is_what_its_folders_take() {
+    let f = Fixture::new();
+    let all = Bytes::of(&f.home, &id(HERE));
+    let builds = fs::write(
+        f.home
+            .path(Area::Cache)
+            .join(id(HERE).folder_name())
+            .join("lanes/big"),
+        vec![1; 1 << 20],
+    );
+    builds.expect("write");
+    let more = Bytes::of(&f.home, &id(HERE));
+    if cfg!(windows) {
+        assert_eq!(all.total(), None, "not measured there");
+        return;
+    }
+    assert_eq!((more.logs, more.passes), (all.logs, all.passes));
+    assert!(more.builds >= all.builds.map(|bytes| bytes + (1 << 20)));
+    assert!(all.logs > Some(0) && all.passes > Some(0));
+    let parts = [all.logs, all.passes, all.builds, all.removed];
+    assert_eq!(all.total(), Some(parts.into_iter().flatten().sum()));
+    assert_eq!(Bytes::of(&f.home, &id("nobody")).total(), Some(0));
+}
+
+#[test]
+fn a_command_that_writes_its_log_keeps_the_project() {
+    let f = Fixture::new();
+    let logs = holds::folder(&f.home, Area::Logs, &id(HERE));
+    assert_eq!(Queue::idle().uses(&f.home, &id(HERE)), None);
+    let writes = fastgate_store::logs::Activity::start(&logs).expect("a writer");
+    let why = Queue::idle().uses(&f.home, &id(HERE)).expect("in use");
+    assert!(why.contains("writes its log"), "{why}");
+    assert_eq!(Queue::idle().uses(&f.home, &id(THERE)), None);
+    drop(writes);
+    assert_eq!(Queue::idle().uses(&f.home, &id(HERE)), None);
+}
+
+#[test]
+fn a_project_with_only_a_folder_is_listed_too() {
+    let f = Fixture::new();
+    let _ = f
+        .home
+        .project_dir(Area::Cache, &id("quiet"))
+        .expect("claimed");
+    let found = list::known(&f.home).expect("known");
+    assert_eq!(found.keys().collect::<Vec<_>>(), [HERE, "quiet", THERE]);
+    assert_eq!(found["quiet"].last_ms, None);
+    assert_eq!(found[HERE].runs, 1);
+    let there = PathBuf::from(f.checkout(THERE));
+    assert!(
+        found[THERE]
+            .checkouts
+            .contains_key(there.to_str().expect("text"))
+    );
+    assert!(!found.contains_key(PROJECT_ID_FILE));
+}

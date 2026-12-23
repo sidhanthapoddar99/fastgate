@@ -37,6 +37,7 @@ pub(super) fn detail(
         worktree: &run.worktree,
         started_ms: Some(run.started_ms),
         by: &run.started_by,
+        fastgate: Some(&run.fastgate),
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
     let mut judged = took(cx, row, run, room.width);

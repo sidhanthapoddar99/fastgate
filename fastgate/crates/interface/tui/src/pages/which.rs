@@ -1,9 +1,10 @@
-//! Which run a detail is about: the project by its whole name, its folder, when and by whom it
-//! started, and the machine it ran on. Runs and Now open their details with it.
+//! Which run a detail is about: its ID, the project by its whole name, its folder, when and by whom
+//! it started, its version of fastgate, and the machine it ran on. Runs and Now open their details
+//! with it.
 
 use crate::cx::Cx;
 use crate::theme::Role;
-use crate::widgets::{details, label, under, wrapped};
+use crate::widgets::{details, under, wrapped};
 use crate::{fmt, say};
 use fastgate_base::starter::Starter;
 use ratatui::text::Line;
@@ -17,19 +18,23 @@ pub(crate) struct Which<'a> {
     /// When it started; `None` when that is not known.
     pub(crate) started_ms: Option<i64>,
     pub(crate) by: &'a Starter,
+    /// The version of fastgate it runs or ran with; `None` when it did not say.
+    pub(crate) fastgate: Option<&'a str>,
 }
 
-/// Which run it is: its ID, the project, the folder, when and where it started, and the project's
-/// whole ID apart, because it comes after everything else.
+/// Which run it is: the project, the folder, when and where it started. The run's ID is apart,
+/// because it comes before everything else, and the project's whole ID, because it comes after.
 pub(crate) struct Facts {
+    pub(crate) run_id: Option<Line<'static>>,
     pub(crate) lines: Vec<Line<'static>>,
     pub(crate) id: Vec<Line<'static>>,
 }
 
 impl Facts {
-    /// The lines, then the ID.
+    /// The run's ID, the lines, then the project's ID.
     pub(crate) fn all(self) -> Vec<Line<'static>> {
-        self.lines.into_iter().chain(self.id).collect()
+        let lines = self.run_id.into_iter().chain(self.lines);
+        lines.chain(self.id).collect()
     }
 }
 
@@ -42,16 +47,13 @@ pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) 
         .into_iter()
         .map(|l| Line::from(t.span(Role::Text, l)));
     let project = words.project(which.project);
-    let run_id = which.run_id.map(|id| details::run_id(t, id));
-    let mut lines: Vec<_> = run_id
-        .map(|spans| label(t, "Run ID", names, spans))
-        .into_iter()
-        .collect();
-    lines.extend(under(
+    let run_id = which.run_id;
+    let run_id = run_id.map(|id| details::run_id_line(t, id, (width, names)));
+    let mut lines = under(
         t,
         ("Project", names),
         wrapped(t, Role::Text, &project, cells),
-    ));
+    );
     lines.extend(under(t, ("Folder", names), folder.collect()));
     for (name, text, role) in facts(cx, which) {
         lines.extend(under(t, (name, names), wrapped(t, role, &text, cells)));
@@ -66,23 +68,26 @@ pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) 
         ),
         false => Vec::new(),
     };
-    Facts { lines, id }
+    Facts { run_id, lines, id }
 }
 
-/// Which run it is, then what it does or did, where all of it fits in `rows`. Else what it does
-/// or did comes first, because the list beside or above already says which run it is. The ID
-/// comes last either way, so it never pushes what a person reads out of view.
+/// The run's ID, which run it is, then what it does or did, where all of it fits in `rows`. Else
+/// what it does or did comes straight after the ID, because the list beside or above already says
+/// which run it is. The project's ID comes last either way, so it never pushes what a person reads
+/// out of view.
 pub(crate) fn first(which: Facts, then: Vec<Line<'static>>, rows: u16) -> Vec<Line<'static>> {
-    let Facts { lines, id } = which;
-    let (first, second) = match lines.len() + then.len() <= usize::from(rows) {
+    let Facts { run_id, lines, id } = which;
+    let all = usize::from(run_id.is_some()) + lines.len() + then.len();
+    let (first, second) = match all <= usize::from(rows) {
         true => (lines, then),
         false => (then, lines),
     };
-    first.into_iter().chain(second).chain(id).collect()
+    let lines = run_id.into_iter().chain(first).chain(second);
+    lines.chain(id).collect()
 }
 
-/// When and by whom it started, and the machine with its system.
-fn facts(cx: &Cx<'_>, which: &Which<'_>) -> [(&'static str, String, Role); 3] {
+/// When and by whom it started, with which version, and the machine with its system.
+fn facts(cx: &Cx<'_>, which: &Which<'_>) -> [(&'static str, String, Role); 4] {
     let by = say::starter::by(which.by).map(|by| format!(", {by}"));
     let (started, when) = match which.started_ms {
         Some(ms) => (say::moment(&cx.facts.time, ms), Role::Text),
@@ -96,8 +101,16 @@ fn facts(cx: &Cx<'_>, which: &Which<'_>) -> [(&'static str, String, Role); 3] {
         Some(system) => (system.clone(), Role::Text),
         None => ("unknown".to_owned(), Role::Dim),
     };
+    let (version, known) = match which
+        .fastgate
+        .filter(|v| !v.is_empty() && *v != fmt::UNKNOWN)
+    {
+        Some(version) => (version, Role::Text),
+        None => (fmt::UNKNOWN, Role::Dim),
+    };
     [
         ("Started", started, when),
+        ("Fastgate", version.to_owned(), known),
         ("Ran on", machine, Role::Text),
         ("System", system, role),
     ]
@@ -121,3 +134,6 @@ fn path_lines(path: &str, cells: usize) -> Vec<String> {
         .flat_map(|line| crate::widgets::broken(line, width))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

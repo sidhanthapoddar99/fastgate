@@ -420,6 +420,26 @@ impl Table {
         read().map_err(unread)
     }
 
+    /// The checkouts that were checked: each one's project, its folder and when.
+    pub(crate) fn checkouts(&self) -> Result<Vec<(String, String, u64)>, String> {
+        let read = || -> Sql<Vec<_>> {
+            let mut asked = self
+                .conn
+                .prepare("SELECT name, root, checked_ms FROM project")?;
+            let row = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+            asked.query_map([], row)?.collect()
+        };
+        read().map_err(unread)
+    }
+
+    /// Drops what was noted of every checkout of `project`.
+    pub(crate) fn forget_project(&mut self, project: &str) -> Result<(), String> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM project WHERE name = ?1", [project])
+                .map(drop)
+        })
+    }
+
     pub(crate) fn note(&mut self, root: &str, project: &str, now: u64, noted: &str) {
         self.try_write(|tx| {
             let sql = "INSERT OR REPLACE INTO project VALUES (?1, ?2, ?3, ?4)";

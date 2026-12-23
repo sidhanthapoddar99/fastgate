@@ -203,7 +203,13 @@ impl fastgate_tui::Actions for Local {
             track::Status::of_word(status).ok_or_else(|| format!("no status `{status}`"))?;
         let project = fastgate_store::ProjectId::explicit(project).map_err(|d| d.cause)?;
         let home = fastgate_store::Home::open(located).map_err(|d| d.cause)?;
-        match insights::set_status(&home, &project, track::Named::Key(key), status) {
+        match insights::set_status(
+            &home,
+            &project,
+            track::Named::Key(key),
+            status,
+            crate::version::shown(),
+        ) {
             Ok(Some(entry)) => Ok(entry.id()),
             Ok(None) => Err("fastgate no longer tracks this suggestion".into()),
             Err(d) => Err(d.cause),

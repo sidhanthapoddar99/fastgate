@@ -832,6 +832,7 @@ dependencies = [
  "fastgate-link",
  "fastgate-lint",
  "fastgate-merge",
+ "fastgate-projects",
  "fastgate-queue",
  "fastgate-resources",
  "fastgate-reuse",
@@ -1131,6 +1132,20 @@ dependencies = [
  "fastgate-diag",
  "fastgate-store",
  "fastgate-workspace",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "fastgate-projects"
+version = "0.0.0"
+dependencies = [
+ "fastgate-analytics",
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-queue",
+ "fastgate-store",
+ "fastgate-vulnerabilities",
  "serde",
  "tempfile",
 ]

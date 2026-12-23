@@ -1,0 +1,198 @@
+//! `fastgate projects` as a person runs it, and the daily removal of old temporary projects. What a
+//! removal takes and leaves is tested in `fastgate-projects`.
+
+use super::analyze::run;
+use crate::common::{Sample, code, conforms, stderr, stdout, write_project};
+use serde_json::{Value, json};
+use std::process::Stdio;
+
+const DAY: i64 = 24 * 60;
+const CONFIG: &str =
+    "[project]\nid = \"ours\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+/// A sample whose folder for temporary files is one of its own, so the account's home, which a test
+/// has in the system's one, does not take it out.
+struct Machine {
+    sample: Sample,
+    temporary: String,
+}
+
+impl Machine {
+    /// Two temporary projects, one of them old, and an old one elsewhere.
+    fn new() -> Self {
+        let sample = Sample::new();
+        configure(&sample, CONFIG);
+        let temporary = sample.dir.path().join("tmp");
+        std::fs::create_dir(&temporary).expect("mkdir");
+        let temporary = temporary.display().to_string();
+        let checkout = |name: &str| format!("{temporary}/{name}");
+        sample.keep(&[
+            run("trial-old", &checkout("old"), "aaaa00000001", 8 * DAY),
+            run("trial-new", &checkout("new"), "bbbb00000002", 6 * DAY),
+            run("shop", "/code/shop", "cccc00000003", 40 * DAY),
+        ]);
+        Self { sample, temporary }
+    }
+
+    fn ask(&self, words: &[&str]) -> std::process::Output {
+        self.sample.run_env(words, &[("TMPDIR", &self.temporary)])
+    }
+
+    fn json(&self, words: &[&str]) -> Value {
+        let out = self.ask(&[words, &["--json"]].concat());
+        assert_eq!(code(&out), 0, "{words:?}: {}", stdout(&out));
+        let doc = serde_json::from_slice(&out.stdout).expect("a document");
+        let path = if words.contains(&"remove") { 2 } else { 1 };
+        conforms(&self.sample, &words[..path], &doc);
+        doc
+    }
+
+    fn listed(&self) -> Value {
+        names(&self.json(&["projects"]), "projects")
+    }
+}
+
+fn configure(sample: &Sample, config: &str) {
+    write_project(sample.dir.path().join("fastgate.toml"), config).expect("a config");
+}
+
+fn names(doc: &Value, part: &str) -> Value {
+    let rows = doc[part].as_array().expect("rows");
+    rows.iter().map(|row| row["project"].clone()).collect()
+}
+
+#[test]
+fn the_list_and_the_preview_change_nothing_and_apply_removes_what_was_shown() {
+    let m = Machine::new();
+    assert_eq!(m.listed(), json!(["trial-new", "trial-old", "shop"]));
+    let list = stdout(&m.ask(&["projects"]));
+    assert!(list.contains("temporary, gone"), "{list}");
+    assert!(list.contains("3 projects, 3 runs"), "{list}");
+
+    let preview = m.json(&["projects", "remove", "--temporary"]);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(
+        names(&preview, "projects"),
+        json!(["trial-new", "trial-old"])
+    );
+    let text = stdout(&m.ask(&["projects", "remove", "--temporary"]));
+    assert!(text.contains("Would remove 2 projects"), "{text}");
+    assert!(text.contains("can not be undone"), "{text}");
+    assert_eq!(m.listed(), json!(["trial-new", "trial-old", "shop"]));
+
+    let done = m.json(&["projects", "remove", "--temporary", "--apply"]);
+    assert_eq!(names(&done, "projects"), names(&preview, "projects"));
+    let removed = |row: &Value| row["removed"] == true;
+    assert!(
+        done["projects"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .all(removed)
+    );
+    assert_eq!(m.listed(), json!(["shop"]));
+    let text = stdout(&m.ask(&["projects", "remove", "--temporary", "--apply"]));
+    assert_eq!(text, "Nothing was removed.\n");
+}
+
+#[test]
+fn a_removal_says_which_projects_it_is_about() {
+    let m = Machine::new();
+    let chosen = |words: &[&str]| {
+        let doc = m.json(&[&["projects", "remove"], words].concat());
+        names(&doc, "projects")
+    };
+    assert_eq!(chosen(&["shop", "trial-old"]), json!(["trial-old", "shop"]));
+    assert_eq!(chosen(&["--unused", "7d"]), json!(["trial-old", "shop"]));
+    assert_eq!(
+        chosen(&["--unused", "7d", "--temporary"]),
+        json!(["trial-old"])
+    );
+    assert_eq!(chosen(&["--gone", "--unused", "30d"]), json!(["shop"]));
+    for (words, said) in [
+        (&["remove"][..], "required"),
+        (&["remove", "shop", "--gone"], "cannot be used with"),
+        (
+            &["remove", "sho", "--apply"],
+            "keeps nothing of a project `sho`",
+        ),
+        (&["remove", "--unused", "soon"], "no length of time"),
+    ] {
+        let out = m.ask(&[&["projects"], words].concat());
+        assert_eq!(code(&out), 2, "{words:?}");
+        assert!(stderr(&out).contains(said), "{words:?}: {}", stderr(&out));
+    }
+    assert_eq!(m.listed(), json!(["trial-new", "trial-old", "shop"]));
+}
+
+#[test]
+fn a_project_with_a_live_run_is_refused_by_name_and_stays_with_a_filter() {
+    let m = Machine::new();
+    let slow = CONFIG.replace("[\"true\"]", "[\"sleep\", \"600\"]");
+    configure(&m.sample, &slow);
+    let mut child = m
+        .sample
+        .command()
+        .args(["run", "t"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("a run");
+    m.sample.await_admission(&mut child);
+    let by_name = m.ask(&["projects", "remove", "ours", "--apply"]);
+    // Every project here has a use before tomorrow, so the filter fits all of them.
+    let words = ["projects", "remove", "--unused", "0m", "--apply", "--json"];
+    let by_filter = m.ask(&words);
+    let after = m.listed();
+    child.kill().expect("stopped");
+    child.wait().expect("ended");
+
+    assert_eq!(code(&by_name), 3, "{}", stdout(&by_name));
+    let said = stderr(&by_name);
+    assert!(
+        said.contains("FG1035") && said.contains("ours is active"),
+        "{said}"
+    );
+    let doc: Value = serde_json::from_slice(&by_filter.stdout).expect("a document");
+    assert_eq!(names(&doc, "kept"), json!(["ours"]), "{doc}");
+    assert_eq!(
+        names(&doc, "projects"),
+        json!(["trial-new", "trial-old", "shop"])
+    );
+    assert_eq!(after, json!(["ours"]));
+}
+
+#[test]
+fn the_first_run_of_a_day_removes_temporary_projects_a_week_after_their_last_run() {
+    let m = Machine::new();
+    let out = m.ask(&["run", "t"]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(stderr(&out).contains("trial-old"), "{}", stderr(&out));
+    assert_eq!(m.listed(), json!(["ours", "trial-new", "shop"]));
+
+    // The next one of the day does not look again.
+    let old = format!("{}/again", m.temporary);
+    m.sample
+        .keep(&[run("trial-again", &old, "dddd00000004", 9 * DAY)]);
+    assert_eq!(code(&m.ask(&["run", "t"])), 0);
+    let left = m.listed();
+    assert_eq!(left, json!(["ours", "trial-new", "trial-again", "shop"]));
+}
+
+#[test]
+fn a_removed_project_that_runs_again_starts_as_a_new_one() {
+    let m = Machine::new();
+    assert_eq!(code(&m.ask(&["run", "t"])), 0);
+    let done = m.json(&["projects", "remove", "ours", "--apply"]);
+    assert_eq!(done["projects"][0]["removed"], true);
+    let out = m.ask(&["run", "t", "--json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
+    assert_eq!(doc["ok"], true);
+    assert!(
+        doc["targets"][0]["reused"].is_null(),
+        "its pass is gone: {doc}"
+    );
+    let list = m.json(&["projects"]);
+    assert_eq!(list["projects"][0]["project"], "ours");
+    assert_eq!(list["projects"][0]["runs"], 1);
+}

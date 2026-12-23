@@ -14,7 +14,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
-pub use filter::{Filter, is_named};
+pub use filter::Filter;
 pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
 pub use story::{
     About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,

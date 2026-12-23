@@ -19,6 +19,13 @@ pub(crate) fn read() -> Option<&'static str> {
         .as_deref()
 }
 
+/// Tells the crates below this one which version this process is, so a run in the queue can say it.
+pub(crate) fn register() {
+    if let Some(version) = read() {
+        fastgate_base::version::set_running(version);
+    }
+}
+
 pub(crate) fn shown() -> &'static str {
     read().unwrap_or("unknown")
 }

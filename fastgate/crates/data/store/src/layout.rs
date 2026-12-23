@@ -37,10 +37,11 @@ pub enum Area {
     Reports,
     Update,
     Vulnerabilities,
+    Removed,
 }
 
 impl Area {
-    pub const ALL: [Area; 13] = [
+    pub const ALL: [Area; 14] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -54,6 +55,7 @@ impl Area {
         Self::Reports,
         Self::Update,
         Self::Vulnerabilities,
+        Self::Removed,
     ];
 
     /// The entry's name inside the home.
@@ -72,13 +74,14 @@ impl Area {
             Self::Reports => "reports",
             Self::Update => "update.json",
             Self::Vulnerabilities => "vulnerabilities",
+            Self::Removed => "removed",
         }
     }
 
     pub const fn kind(self) -> Kind {
         match self {
             Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
-            Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
+            Self::Cache | Self::Runs | Self::Logs | Self::Removed => Kind::PerProject,
             Self::Queue
             | Self::Tools
             | Self::Db
@@ -102,6 +105,7 @@ impl Area {
             Self::Tui | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
+            Self::Removed => "fastgate-projects",
         }
     }
 
@@ -136,12 +140,15 @@ impl Area {
             Self::Vulnerabilities => {
                 "the public lists of known vulnerabilities, for every project here, in SQLite"
             }
+            Self::Removed => {
+                "what a removal of a project has taken out of the other folders, until it is deleted"
+            }
         }
     }
 
     /// Whether the home creates this entry on first use. Files are written by their owners.
     pub const fn created_with_home(self) -> bool {
-        !matches!(self, Self::Resources) && !matches!(self.kind(), Kind::File)
+        !matches!(self, Self::Resources | Self::Removed) && !matches!(self.kind(), Kind::File)
     }
 
     /// The entry's path in the home at `root`.

@@ -1,15 +1,17 @@
 //! `fastgate improve`: the project's suggestions followed over time, each with how often it was
 //! seen and where it stands, and `fastgate improve set`, which saves where one stands.
 
+mod text;
+
 use super::load_args::{CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, config_file_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use crate::{runview, selection};
+use crate::{runview, selection, version};
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::insights::{self, track};
 use fastgate_diag::{Diagnostic, codes::cli::USAGE, codes::home::HOME_IO};
 use fastgate_status::Tracked;
-use std::fmt::Write as _;
+use text::text;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "improve",
@@ -23,7 +25,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate improve",
-                    does: "Each suggestion of the project: its id, status, how often a gate saw it, and what to change",
+                    does: "Each suggestion of the project: its id, status, how often a gate saw it, the runs that first and last did, and what to change",
                 },
                 Example {
                     run: "fastgate improve --config fastgate.toml",
@@ -75,7 +77,10 @@ fn command() -> Command {
             "Show the suggestions each gate of this project stores, followed over time: each \
              one's id, its status, how many refreshes saw it, and what to change. fastgate calls \
              a suggestion fixed once ten refreshes in a row miss it, unless a person set it \
-             dropped or fixed; one a person called fixed that comes back reads not-addressed. \
+             dropped or fixed; one a person called fixed that comes back reads not-addressed. One \
+             reads gone when another version of fastgate than the one that last found it stopped \
+             finding it. Each names its first and its last run, by its version of fastgate and \
+             the ID that `fastgate analyze run` takes. \
              The live view's Improve page shows the same list.",
         )
         .arg(config_file_arg())
@@ -114,7 +119,7 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(entry) => format!("{} is {} now\n", entry.id, entry.status),
         None => String::new(),
     };
-    body.push_str(&text(&rows));
+    body.push_str(&text(&rows, version::shown()));
     Ok(Outcome::new()
         .text(body)
         .field("project", project.as_str())
@@ -166,64 +171,18 @@ fn set(
         .get_one::<String>("status")
         .expect("the status is required");
     let status = track::Status::of_word(word).expect("the parser takes only statuses");
-    let Some(entry) = insights::set_status(home, project, track::Named::Id(id), status)? else {
+    let Some(entry) = insights::set_status(
+        home,
+        project,
+        track::Named::Id(id),
+        status,
+        version::shown(),
+    )?
+    else {
         let why = format!("no suggestion of this project has the id `{id}`");
         return Err(Diagnostic::error(&USAGE, why)
             .next("fastgate improve")
             .into());
     };
     Ok(Tracked::from(entry))
-}
-
-/// One line per suggestion: its id, status, how many refreshes saw it, and what to change. One
-/// the last gate no longer found shows its key.
-fn text(rows: &[Row]) -> String {
-    if rows.is_empty() {
-        return "no suggestions yet: each `fastgate gate` stores what it finds\n".into();
-    }
-    let mut body = format!("{:<8}  {:<13}  {:>5}  suggestion\n", "id", "status", "seen");
-    for Row { tracked, message } in rows {
-        let said = message.as_deref().map_or(tracked.key.as_str(), headline);
-        let _ = writeln!(
-            body,
-            "{:<8}  {:<13}  {:>5}  {said}",
-            tracked.id, tracked.status, tracked.seen
-        );
-    }
-    body
-}
-
-/// The first sentence of a suggestion, which says what to change.
-fn headline(message: &str) -> &str {
-    message.split_once(". ").map_or(message, |(first, _)| first)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_suggestion_is_one_line_with_its_id_status_and_count() {
-        let row = |message: Option<&str>| Row {
-            tracked: Tracked {
-                key: "FG6918:test:cli-tests:".into(),
-                id: "1a2b3c4d".into(),
-                status: "in-progress".into(),
-                seen: 12,
-                first_ms: 1,
-                last_seen_ms: Some(2),
-            },
-            message: message.map(str::to_owned),
-        };
-        let said = text(&[row(None), row(Some("Split it. It is long."))]);
-        assert!(
-            said.contains("1a2b3c4d  in-progress       12  FG6918:test:cli-tests:\n"),
-            "{said}"
-        );
-        assert!(
-            said.contains("1a2b3c4d  in-progress       12  Split it\n"),
-            "{said}"
-        );
-        assert!(text(&[]).starts_with("no suggestions yet"));
-    }
 }

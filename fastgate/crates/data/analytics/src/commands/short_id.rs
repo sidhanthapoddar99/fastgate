@@ -11,7 +11,7 @@ use crate::store::{COMMANDS_SCHEMA, SHORT_ID_SCHEMA};
 use crate::{Reader, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::home as code};
-use rusqlite::types::ToSql;
+use rusqlite::types::{ToSql, ValueRef};
 use rusqlite::{Connection, Row, Transaction, params};
 use sha2::{Digest, Sha256};
 
@@ -25,6 +25,16 @@ pub(super) const AT_ONCE: u32 = 2000;
 
 /// The columns [`of_row`] reads, of `command_run`.
 const HASHED: &str = "project, started_ms, command, args, id";
+
+/// The command that showed something the store keeps, such as a suggestion or a failure cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownBy {
+    /// The command's internal ID.
+    pub command: String,
+    pub fastgate: String,
+    /// What a person asks for the command by. `None` once the store no longer keeps the command.
+    pub short_id: Option<String>,
+}
 
 impl Command {
     /// The short ID the store gives this command.
@@ -65,11 +75,41 @@ pub(super) fn made(
     fastgate_base::hex::encode(&digest.finalize()[..SHORT_ID_LEN / 2])
 }
 
-/// The short ID of a row that starts with the columns [`HASHED`] names.
-fn of_row(row: &Row<'_>) -> rusqlite::Result<String> {
-    let (project, command, id): (String, String, String) = (row.get(0)?, row.get(2)?, row.get(4)?);
-    let args: Option<String> = row.get(3)?;
-    Ok(made(&project, row.get(1)?, &command, args.as_deref(), &id))
+/// How many columns [`shown_columns`] names.
+pub(crate) const SHOWN_COLUMNS: usize = 6;
+
+/// The columns [`shown`] reads of the command `c`, in a store at schema `written`.
+pub(crate) fn shown_columns(c: &str, written: u32) -> String {
+    let kept = match written >= SHORT_ID_SCHEMA {
+        true => format!("{c}.short_id"),
+        false => "NULL".to_owned(),
+    };
+    format!("{kept}, {c}.project, {c}.started_ms, {c}.command, {c}.args, {c}.id")
+}
+
+/// The short ID of the command in the columns from `at` on. `None` when the row has no command
+/// there, or one from an export that kept no short IDs.
+pub(crate) fn shown(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<String>> {
+    let no_command = row.get_ref(at + SHOWN_COLUMNS - 1)? == ValueRef::Null;
+    match row.get::<_, Option<String>>(at)? {
+        _ if no_command => Ok(None),
+        Some(kept) => Ok(Some(kept).filter(|kept| !kept.is_empty())),
+        None => of_row(row, at + 1).map(Some),
+    }
+}
+
+/// The short ID of a row whose columns from `at` on are those [`HASHED`] names.
+fn of_row(row: &Row<'_>, at: usize) -> rusqlite::Result<String> {
+    let (project, command, id): (String, String, String) =
+        (row.get(at)?, row.get(at + 2)?, row.get(at + 4)?);
+    let args: Option<String> = row.get(at + 3)?;
+    Ok(made(
+        &project,
+        row.get(at + 1)?,
+        &command,
+        args.as_deref(),
+        &id,
+    ))
 }
 
 /// Gives the newest `most` of the kept commands without a short ID their own: those from before the
@@ -81,7 +121,7 @@ pub(super) fn fill(tx: &Transaction<'_>, most: u32) -> rusqlite::Result<()> {
             "SELECT {HASHED}, rowid FROM command_run WHERE short_id IS NULL
              ORDER BY rowid DESC LIMIT ?1"
         ))?
-        .query_map([most], |row| Ok((row.get(5)?, of_row(row)?)))?
+        .query_map([most], |row| Ok((row.get(5)?, of_row(row, 0)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut write = tx.prepare_cached("UPDATE command_run SET short_id = ?2 WHERE rowid = ?1")?;
     for (rowid, short_id) in missing {
@@ -175,7 +215,7 @@ fn by_short_id(conn: &Connection, written: u32, start: &str) -> rusqlite::Result
         conn.prepare(&format!("SELECT {HASHED} FROM command_run WHERE {missing}"))?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        if of_row(row)?.starts_with(start) {
+        if of_row(row, 0)?.starts_with(start) {
             ids.push(row.get(4)?);
         }
     }

@@ -1,0 +1,30 @@
+# fastgate-projects
+
+Says what fastgate keeps of each project on this machine, and removes it. The list, the preview of a removal, the removal and the daily one of old temporary projects are made of the same parts, so what a preview shows is what goes. A project's own folder is never touched.
+
+## Public API
+
+| Type or function | What it gives |
+|---|---|
+| `read`, `Project` | every project with its runs, its last run, whether it is active, temporary or gone, and whether a removal of it was stopped. `Project::measure` adds its `Bytes`, which walks its folders in the home |
+| `Choice`, `Filter`, `Chosen`, `Kept` | which projects a removal is about, by name or by filter, and which ones stay and why |
+| `Removal`, `Unfinished` | the one removal that runs in a home: `finish_stopped` finishes earlier ones, `remove` takes one project out |
+| `sweep` | once a day, removes the temporary projects whose last run is more than seven days old |
+
+## Rules
+
+- A removal moves the project's folders into `removed/<id>/` in the home, takes its rows out of the store in short writes, and deletes the moved folders last. As long as `removed/<id>/` is there, the removal has not ended, and the next one finishes it. A project that ran again since keeps what it has by then.
+- A project is temporary, or gone, only when the place of every checkout and of its repository is known.
+- `holds.rs` says for every entry of the home how it belongs to projects, and `fastgate_analytics::projects::TABLES` says it for every table. A new entry does not compile, and a new table fails a test, until it is said there.
+
+## Depends on
+
+- `fastgate-analytics`, for the store and its list of tables.
+- `fastgate-store`, for the home, the project IDs and the lock of the logs.
+- `fastgate-queue`, for the runs and services that are alive, and where it keeps what runs measured.
+- `fastgate-vulnerabilities`, whose own database notes each checkout.
+- `fastgate-base` and `fastgate-diag`.
+
+## Tests
+
+`src/tests/` removes one of two projects that lie side by side and compares every file and row of the other (`cargo test -p fastgate-projects`). The CLI's `commands::projects` tests run the command and the daily removal.

@@ -465,7 +465,27 @@
       "strength": 1048576
      }
     ],
-    "tracked": []
+    "tracked": [
+     {
+      "key": "FG6918:test:billing:",
+      "id": "f6a7c1d2",
+      "status": "gone",
+      "seen": 3,
+      "missing": 10,
+      "first_ms": 1764400000000,
+      "first": null,
+      "last_seen_ms": 1764500000000,
+      "last": {
+       "fastgate": "0.1.51",
+       "short_id": null
+      },
+      "set": {
+       "by": "fastgate",
+       "at_ms": 1764590000000,
+       "fastgate": "0.1.52"
+      }
+     }
+    ]
    }
   ]
  },
@@ -658,6 +678,14 @@
     "last_ms": 1764590070000,
     "commands": 1,
     "last_command": "20261201T100930-77c1",
+    "first": {
+     "fastgate": "0.1.52",
+     "short_id": "0a1b2c3d4e5f"
+    },
+    "last": {
+     "fastgate": "0.1.52",
+     "short_id": "0a1b2c3d4e5f"
+    },
     "case_count": 2,
     "cases": [
      "billing::invoices::rounds_half_even",

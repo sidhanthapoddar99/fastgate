@@ -106,10 +106,10 @@
  │ 9 !1  │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
- │ ·     │ │ Time         58s  no usual time yet                              │
- │ ?     │ │ Why          timed out after 30s waiting for .sidebar            │
- │ ·     │ │              tests/sidebar.spec.ts:31                            │
- │       │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
+ │ ·     │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
+ │ ?     │ │ Time         58s  no usual time yet                              │
+ │ ·     │ │ Why          timed out after 30s waiting for .sidebar            │
+ │       │ │              tests/sidebar.spec.ts:31                            │
  │       │ │ Project      harbor                                              │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
@@ -131,8 +131,8 @@
  │ 9 !1  │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │ ·     │ │ Time         2m 41s  no usual time yet                           │
- │ ?     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ ·     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ ?     │ │ Time         2m 41s  no usual time yet                           │
  │ ·     │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  │       │ │ Started      14:27, by Claude Code                               │

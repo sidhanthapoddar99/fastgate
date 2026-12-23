@@ -8,7 +8,7 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 
 | Type or function | What it gives |
 |---|---|
-| `Filter`, `is_named` | which runs an answer is about. Every view takes the same filter |
+| `Filter` | which runs an answer is about. Every view takes the same filter |
 | `Time`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks, the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
 | `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
 | `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
@@ -21,7 +21,7 @@ Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.jso
 - `fastgate-analytics`, for the kept command and the key that is equal for equal causes.
 - `fastgate-base`, for who started a command.
 - `serde`, because every answer is written as JSON.
-- `fastgate-store`, in tests alone, for the guard that keeps them out of the account's own home.
+- `fastgate-store`, for which project a name means, and in tests for the guard that keeps them out of the account's own home.
 
 ## Tests
 

@@ -16,6 +16,7 @@ pub(crate) use saved::LastSave;
 
 use super::{rows, started::Started};
 use fastgate_analytics::commands::{self, Command, Measured, Span, split};
+use fastgate_analytics::insights::Snapshot;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
 use fastgate_store::{Home, ProjectId};
@@ -91,6 +92,8 @@ pub(crate) struct Costs {
     pub command: Command,
     /// The code of its first error.
     pub code: Option<String>,
+    /// The suggestions it found at its end, when it looked for them.
+    pub held: Option<Snapshot>,
 }
 
 impl Costs {
@@ -203,6 +206,7 @@ pub(crate) fn of(
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())
             .map(str::to_owned),
+        held: None,
         command: Command {
             id,
             short_id: None,

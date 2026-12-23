@@ -18,7 +18,7 @@ fn secs(n: u64) -> Duration {
 }
 
 /// A green run of the target `t`, with every number, that began so many minutes ago.
-fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Command {
+pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Command {
     let now = i64::try_from(fastgate_base::time::now_ms()).expect("a time");
     let target = TargetCost {
         kind: "test".into(),

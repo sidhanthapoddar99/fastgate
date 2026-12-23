@@ -6,6 +6,7 @@ mod made;
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, HOME, at};
 use fastgate_status::CommandRun;
 pub(crate) use logs::logs;
+pub(super) use made::shown_by;
 use made::{Ran, failing, gate, lint, run};
 
 /// The run whose `api` met the newest cause, and the one that a person opens on Friday.

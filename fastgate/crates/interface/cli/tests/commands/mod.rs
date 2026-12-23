@@ -10,6 +10,7 @@ mod export;
 mod gate_rungs;
 mod home;
 mod init;
+mod projects;
 mod report;
 mod rust_native;
 pub(crate) mod schemas;

@@ -50,12 +50,14 @@ impl AfterAnswer {
         });
     }
 
-    /// Cleans each folder that was not cleaned today, and says on stderr what went, unless `quiet`.
+    /// Removes old temporary projects once a day, cleans each folder that was not cleaned today, and
+    /// says on stderr what went, unless `quiet`.
     /// Whatever goes wrong here is for the next time, because the answer is out.
     pub(crate) fn clean(self, quiet: bool) {
         crate::commands::vulnerabilities::start_refresh(&self.home);
         let _ =
             fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
+        temporary_projects(&self.home, quiet);
         if self.runs.is_empty() {
             return;
         }
@@ -76,6 +78,19 @@ impl AfterAnswer {
                 let _ = writeln!(io::stderr().lock(), "fastgate: {}", removed(&cleaned));
             }
         }
+    }
+}
+
+fn temporary_projects(home: &Home, quiet: bool) {
+    let now = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(0);
+    let removed = fastgate_projects::sweep(home, now, Instant::now() + AFTER_AN_ANSWER);
+    let removed = removed.unwrap_or_default();
+    if !quiet && !removed.is_empty() {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "fastgate: removed what was kept of temporary projects that last ran over a week ago: {}",
+            removed.join(", ")
+        );
     }
 }
 

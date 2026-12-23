@@ -29,6 +29,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         worktree: &r.worktree,
         started_ms: Some(r.started_ms),
         by: &r.started_by,
+        fastgate: Some(&r.fastgate),
     };
     let facts = which::lines(cx, &which, (room.width, NAME));
     let mut said = Said::default();
