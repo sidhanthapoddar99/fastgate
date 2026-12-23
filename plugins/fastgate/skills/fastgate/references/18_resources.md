@@ -137,13 +137,13 @@ A pass counts the resource file, every file under `inputs`, everything in `.fast
 
 - **One for each test** is the default, and right for anything a test writes to.
 - **`share: run`** gives every test of the run the same copy. Use it only for a service that nobody changes, or that keeps its clients apart, such as a read-only catalog. fastgate does not undo what one test writes before the next one reads. Each run still starts a new copy.
-- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker`, a `ready` command and `threads` of at least `n` on the target. The count is exact. Keep it when changing the width would change which tests run.
+- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker` and a `ready` command. A `command` target also needs `threads = <n>`, because fastgate counts one thread for a command that names none. A pytest target needs no `threads`. The count is exact. Keep it when changing the width would change which tests run.
 - **`copies: { min: 2, max: 9 }`** lets a whole pytest suite use one to eight xdist workers and a controller. Use it when all widths test the same thing.
 
 With `copies` above 1, the last `ready` command of the last copy gets `FASTGATE_MANIFEST`, a JSON array of what each copy exported, in order. Only what that command writes reaches the test. This gives a controller and two workers a folder each:
 
 ```yaml
-# .fastgate/resources/scratch.yaml, for a target with threads = 3
+# .fastgate/resources/scratch.yaml, for a pytest target with two workers
 inputs: []
 copies: 3
 start:
@@ -184,17 +184,15 @@ resources = ["workspace"]
 [target.storage-lib]
 runner = "rust"
 lib = true
-threads = 2
 
 [target.samples]
 runner = "command"
-threads = 2
 per-file = { files = ["samples/*.txt"], command = ["check-sample", "{file}"] }
 ```
 
 The test reads `WORK_DIR`. A setup command can use `"$FASTGATE_CASE"` to choose fixtures for `storage::write` or `samples/empty.txt`. The name can repeat and can contain spaces. Quote it, and use `FASTGATE_ID` for ownership. A shared service has no case name.
 
-Keep `copies` at one for these targets. Set `threads` to bound concurrent cases. A private resource without `release` reserves one allocation per declared thread, or one in total when `threads` is absent. A warm resource charges the generation once. Its `max-copies` can further reduce concurrency. A failed stop prevents new cases on that target and withholds the pass.
+Keep `copies` at one for these targets. Leave `threads` out, so the cases use every thread the run gets. A private resource without `release` then reserves one allocation in total. Set `threads` only when each copy needs much memory: the cases stay within that number, and the resource reserves one allocation for each. A warm resource charges the generation once. Its `max-copies` can further reduce concurrency. A failed stop prevents new cases on that target and withholds the pass.
 
 ### One pytest suite with its own workers
 
@@ -208,7 +206,6 @@ resources = ["scratch"]
 [target.billing-tests]
 runner = "pytest"
 split = false
-threads = 3
 args = ["--numprocesses=2"]
 ```
 
@@ -239,10 +236,9 @@ To run the same billing tests on small and large machines, change the `copies` l
 [target.billing-tests]
 runner = "pytest"
 split = false
-threads = 8
 ```
 
-Both `min` and `max` include the controller. Set `min` to at least 2 and `max` to the same number or higher. Here `threads` caps the workers alone. Omit `-n` and `--numprocesses` everywhere, including pytest addopts. Use one private resource with a `ready` step. It cannot set `release` or `max-copies`. Other resources on this target must use `share: run`.
+Both `min` and `max` include the controller. Set `min` to at least 2 and `max` to the same number or higher. Leave `threads` out: the suite takes the threads the run gets, up to `max`. Omit `-n` and `--numprocesses` everywhere, including pytest addopts. Use one private resource with a `ready` step. It cannot set `release` or `max-copies`. Other resources on this target must use `share: run`.
 
 Before startup, fastgate chooses the count once from the threads the target gets and the granted memory. Beside other targets the suite starts on at least half the workers it could have, and never on fewer than `min` allows. It keeps that number to its end. A fixed number, `copies: 3`, waits until all its threads are free. Each copy needs the file's `memory`, else the global `container-memory`, plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
 
