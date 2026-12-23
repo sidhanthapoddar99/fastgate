@@ -43,6 +43,10 @@ use walk::{Pass, Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// What its programs held all the while the machine's free memory was read, without their file
+    /// cache. That reading leaves it out already, so it does not count against it again. 0 when it
+    /// was not measured, or when the run ended or gave it back meanwhile.
+    pub held: u64,
     /// The memory it was promised while its limit is still the old one. It counts at once, and nobody
     /// may use it before the limit is up.
     pub promised: Option<u64>,
@@ -204,6 +208,7 @@ pub enum Reason {
         need: u64,
         /// The kernel's MemAvailable before charging live and earlier grants.
         machine_available: u64,
+        /// What those may still take of it: their grants, less what their programs hold already.
         charged: u64,
         reserve: u64,
     },

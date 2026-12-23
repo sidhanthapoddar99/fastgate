@@ -103,7 +103,9 @@ impl Room {
             locks: BTreeMap::new(),
         };
         for l in leases {
-            room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
+            let debit = room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
+            // What it holds is gone from the free memory already. The rest is still to come.
+            room.live = room.live.saturating_add(debit.min(as_i64(l.held)));
         }
         room
     }
@@ -355,8 +357,9 @@ impl Room {
         Ok(())
     }
 
-    /// Takes a grant out of the room. Existing CPU grants were counted at construction.
-    pub(super) fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
+    /// Takes a grant out of the room, and says how much of the machine's memory that is. Existing CPU
+    /// grants were counted at construction.
+    pub(super) fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) -> i64 {
         self.busy |= !t.ask.claims_only();
         let top = self.children.charges_machine(t);
         if t.ask.alone && top {
@@ -367,11 +370,12 @@ impl Room {
             self.children.take(t, threads, memory);
         }
         let threads = i64::from(threads);
+        let mut debit = 0;
         if top {
             if new {
                 self.threads -= threads;
             }
-            let debit = as_i64(self.paid.take(t, memory));
+            debit = as_i64(self.paid.take(t, memory));
             self.memory = self.memory.saturating_sub(debit);
             self.live = self.live.saturating_sub(debit);
         }
@@ -399,6 +403,7 @@ impl Room {
                 LockMode::Exclusive => l.1 = true,
             }
         }
+        debit
     }
 
     /// A stricter cap from a competing checkout also applies to this snapshot of the project.

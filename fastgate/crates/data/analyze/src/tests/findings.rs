@@ -1,8 +1,8 @@
 //! What each rule counts, on runs whose lost time is known because they are made up.
 
-use super::{SHOP, failed, older, ran_for, reused, run, secs, target, timed};
+use super::{SHOP, failed, older, ran_for, reused, run, secs, target, timed, unit};
 use crate::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
-use fastgate_analytics::commands::{Busy, Command, Phases, WhyRan};
+use fastgate_analytics::commands::{Busy, Command, Phases, UnitCost, WhyRan};
 use fastgate_analytics::local_time::Day;
 use std::time::Duration;
 
@@ -208,6 +208,19 @@ fn a_green_command_counts_from_its_second_time_in_the_same_state() {
     );
     let found = found.expect("found");
     assert_eq!(found.next, Next::Run("short-c".into()));
+    let clean = |id: &str, minute, files| {
+        let mut run = run(id, minute);
+        (run.commit, run.uncommitted) = (Some("c0ffee".into()), files);
+        run
+    };
+    let runs = [
+        clean("p", 1, Some(0)),
+        clean("q", 2, Some(1)),
+        clean("r", 3, None),
+        clean("s", 4, Some(0)),
+    ];
+    let again = of(&find(&runs), Rule::Repeated, None).expect("found");
+    assert_eq!((again.runs, again.next), (1, Next::Run("short-s".into())));
     // A file that was reverted or deleted leaves no trace in these records.
     for said in [&found.message, &found.evidence, &found.why] {
         assert!(!said.contains("nothing changed"), "{said}");
@@ -522,4 +535,38 @@ fn an_answer_has_five_findings_and_none_that_is_a_trifle() {
             more: 0
         }
     );
+}
+
+/// Its lint and typecheck take some time then too, and only its units say that nothing of them ran.
+#[test]
+fn a_gate_that_its_passes_answered_did_not_run_again() {
+    let gate = |id: &str, minute, units: &[UnitCost]| {
+        let mut gate = saved(run(id, minute), 7);
+        gate.command = "gate".into();
+        gate.targets[0].kind = "lint".into();
+        gate.units = units.to_vec();
+        gate
+    };
+    let answered = UnitCost {
+        reused: true,
+        ..unit("py", Some(9), None)
+    };
+    let first = gate("a", 1, &[unit("py", Some(9), Some(WhyRan::FIRST))]);
+    let count =
+        |second: Command| counted(of(&find(&[first.clone(), second]), Rule::Repeated, None));
+    let again = unit("py", Some(9), Some(WhyRan::NO_PASS));
+    let changed = unit("py", Some(9), Some(WhyRan::CHANGED));
+    assert_eq!(
+        count(gate("b", 2, std::slice::from_ref(&again))),
+        Some((1, 90))
+    );
+    assert_eq!(
+        count(gate("c", 3, &[answered.clone(), again])),
+        Some((1, 90))
+    );
+    assert_eq!(count(gate("d", 4, std::slice::from_ref(&answered))), None);
+    assert_eq!(count(gate("e", 5, &[changed])), None, "another state");
+    let mut tested = gate("f", 6, &[answered]);
+    tested.targets.push(target("api", 15, 95));
+    assert_eq!(count(tested), Some((1, 90)), "its tests ran");
 }

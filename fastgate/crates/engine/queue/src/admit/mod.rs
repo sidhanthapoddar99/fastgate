@@ -222,7 +222,7 @@ impl Queue {
             Option<(u32, u32)>,
         ) -> fastgate_diag::Result<(f64, Option<u64>)>,
     ) -> fastgate_diag::Result<Machine> {
-        let mut machine = self.machine()?;
+        let mut machine = self.machine_beside(&mut scan.leases)?;
         if self.counts_cpu() {
             let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
             (machine.busy_threads, machine.cpu_window_ms) = sample(
@@ -447,7 +447,7 @@ impl Queue {
         // A child's grant comes out of its parent's, so what else keeps the machine busy changes
         // nothing for it, and a look at that can take a quarter second.
         let machine = match own.allocation_parent() {
-            Some(_) => self.machine()?,
+            Some(_) => self.machine_beside(&mut scan.leases)?,
             None if measured => self.measured_after_window(a, &mut scan)?,
             None => self.measured(a, &mut scan)?,
         };

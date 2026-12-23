@@ -6,7 +6,7 @@ use super::kept::Kept;
 use super::page::{Column, Page, count, maybe, moment};
 use super::source::{Kind, Told};
 use super::summary::{STAGES, command, id, stage_rows, three_numbers};
-use fastgate_analyze::{End, Failure, Later, RunRow, Step, Story, Usual};
+use fastgate_analyze::{Behind, End, Failure, Holder, Later, RunRow, Step, Story, Usual};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
 
@@ -51,6 +51,11 @@ fn about(page: &mut Page, told: &Told, story: &Story) {
         maybe(worktree, str::to_owned),
         maybe(commit, str::to_owned)
     ));
+    page.line(match about.uncommitted {
+        None => "  uncommitted files: unknown".to_owned(),
+        Some(0) => "  no uncommitted file".to_owned(),
+        Some(files) => format!("  {}", count(files as usize, "uncommitted file")),
+    });
     page.line(format!(
         "  {} to {}, started by {}, fastgate {}",
         moment(run.started_ms),
@@ -76,6 +81,9 @@ fn went(page: &mut Page, story: &Story) {
             waited.unwrap_or("in line")
         ));
     }
+    if let Some(behind) = &story.behind {
+        waited_behind(page, behind);
+    }
     page.line("");
     page.line(three_numbers(&story.cost));
     page.line(format!(
@@ -86,6 +94,41 @@ fn went(page: &mut Page, story: &Story) {
         (grant.peak_target.as_ref()).map_or_else(String::new, |t| format!(" ({t})")),
         maybe(grant.memory_bytes, bytes),
     ));
+}
+
+fn waited_behind(page: &mut Page, behind: &Behind) {
+    if behind.runs.is_empty() {
+        page.line("  no run that is kept here had threads meanwhile");
+        return;
+    }
+    let row = |holder: &Holder| {
+        vec![
+            id(&holder.run).to_owned(),
+            holder.run.project.clone(),
+            command(&holder.run),
+            holder.threads.to_string(),
+            maybe(holder.memory_bytes, bytes),
+            duration(holder.together_ms),
+        ]
+    };
+    let columns = [
+        Column::Words("run"),
+        Column::Words("project"),
+        Column::Words("command"),
+        Column::Number("threads"),
+        Column::Number("memory"),
+        Column::Number("of the wait"),
+    ];
+    let title = format!(
+        "Who had been granted threads while it waited, {} of {}",
+        count(behind.runs.len(), "run"),
+        behind.in_all
+    );
+    page.table(
+        title,
+        &columns,
+        &behind.runs.iter().map(row).collect::<Vec<_>>(),
+    );
 }
 
 fn ended(page: &mut Page, end: &End) {

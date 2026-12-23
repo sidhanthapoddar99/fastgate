@@ -532,3 +532,54 @@ fn a_target_of_parts_keeps_the_reason_its_parts_share() {
     let silent = json!({"name": "p", "wall_ms": 9.0});
     assert_eq!(of(&[part(9.0, &["tools"]), silent]), None);
 }
+
+#[test]
+fn a_gate_names_the_units_of_its_steps_and_the_commands_it_ran_for_them() {
+    let dir = tempfile::tempdir().expect("temp");
+    let changed = json!({"state": "fresh", "why": "there is no matching verified pass: its files changed", "changed": ["files"]});
+    let lint = json!({
+        "units": [
+            {"name": "py", "status": "passed", "millis": 40, "cache": changed},
+            {"name": "web", "status": "passed", "millis": 7, "reused": {"origin": "r1"},
+             "cache": {"state": "reused"}},
+            {"name": "sh", "status": "not-run", "millis": 0, "cache": changed},
+        ],
+        "commands": {"targets": [
+            {"name": "terms", "status": "failed", "wall_ms": 12.5},
+            {"name": "spell", "status": "passed", "wall_ms": 0.0, "reused": {"origin": "r1"}},
+        ]},
+    });
+    let tests = json!({"run_id": "r9", "targets": [target("api", "passed")]});
+    let rung = |name, details| Rung {
+        name,
+        status: "passed",
+        elapsed: Duration::from_millis(60),
+        details,
+        writes: Ok((7, "getrusage".into())),
+    };
+    let costs = of(
+        "gate",
+        origin(dir.path()),
+        &json!({"lease": "l1"}),
+        &[rung("lint", &lint), rung("test", &tests)],
+        (&stages(200, &[]), Duration::from_millis(200), 0),
+    );
+    let units = costs.expect("kept").command.units;
+    let told: Vec<_> = (units.iter())
+        .map(|u| {
+            let ms = u.time.map(|time| time.as_secs_f64() * 1000.0);
+            let why = u.why_ran.as_ref().map(ToString::to_string);
+            (u.unit.as_str(), u.status.as_str(), u.reused, ms, why)
+        })
+        .collect();
+    let why = Some("changed: files".to_owned());
+    let known = [
+        ("py", "passed", false, Some(40.0), why),
+        ("web", "passed", true, None, None),
+        ("sh", "not_run", false, None, None),
+        ("terms", "failed", false, Some(12.5), None),
+        ("spell", "passed", true, None, None),
+    ];
+    assert_eq!(told, known);
+    assert!(units.iter().all(|u| u.step == "lint"), "{units:?}");
+}

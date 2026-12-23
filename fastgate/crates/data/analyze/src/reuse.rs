@@ -1,48 +1,53 @@
-//! What the earlier passes of the tests answered, why the others ran, and what the runs that chose
-//! some of the cases repeated.
-//!
-//! Only tests count: the records do not name the passes that lint, typecheck and check reused.
+//! What earlier passes answered of the test targets and of the units of a gate's other steps, why
+//! the others ran, and what the runs that chose some of the cases repeated.
 
 use crate::findings::repeats;
 use crate::numbers::{Time, core_time, own_time, past_wait};
-use fastgate_analytics::commands::{Command, TargetCost, WhyRan};
+use fastgate_analytics::commands::{Command, TargetCost, UnitCost, WhyRan};
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-/// The kind of target that this is about.
+/// The kind of a target that runs tests.
 const TEST: &str = "test";
+/// The steps of a gate that always have units, so a gate that names none is one that does not say.
+const WITH_UNITS: [&str; 2] = ["lint", "typecheck"];
 /// How many names a reason lists.
 const NAMES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reuse {
-    /// How often an earlier pass answered for a target, and how long the targets took there.
+    /// How often an earlier pass answered, and how long the targets and units took there.
     pub reused: usize,
     pub saved: Time,
-    /// The targets that ran.
+    /// The test targets and the units of gates that ran.
     pub ran: Runs,
     /// Why they ran, the reason with the most time first.
     pub reasons: Vec<Reason>,
     pub chosen: Chosen,
-    /// The targets that ran the longest, first.
+    /// The gates that do not say what became of the units of their lint and typecheck, as those of
+    /// a fastgate before 0.7.1. Their units are in no number here.
+    pub gates_unstated: usize,
+    /// The targets and units that ran the longest, first.
     pub targets: Vec<ReusedOf>,
-    /// How many targets there are, listed or not.
+    /// How many there are, listed or not.
     pub targets_in_all: usize,
 }
 
-/// How often targets ran and what that took.
+/// How often targets and units ran and what that took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Runs {
     pub times: usize,
     /// Without what is known of the waits for others. Those of one run work side by side, so this
     /// is more than the runs took.
     pub time: Time,
-    /// The processor time, which is what a pass would have saved the machine.
+    /// The processor time, which is what a pass would have saved the machine. fastgate does not
+    /// measure that of a unit.
     pub core: Time,
 }
 
-/// One reason, with all the runs of targets that give it.
+/// One reason, with all the runs of targets and units that give it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Reason {
     /// `None`: the run did not record it, as one of a fastgate before 0.7.1.
@@ -92,10 +97,12 @@ pub struct Repeats {
     pub time: Time,
 }
 
-/// One target of one project.
+/// One test target, or one unit of a gate's step, of one project.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReusedOf {
     pub project: String,
+    /// `test`, or the gate's step: `lint`, `typecheck` or `check`.
+    pub kind: String,
     pub target: String,
     pub reused: usize,
     #[serde(flatten)]
@@ -104,31 +111,41 @@ pub struct ReusedOf {
     pub reasons: Vec<Reason>,
 }
 
-/// What `runs`, oldest first, say of the target `only`, or of every one, with at most `top` rows in
-/// a list.
+/// What `runs`, oldest first, say of the test target `only`, or of every one and of the units of the
+/// gates too, with at most `top` rows in a list.
 pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
     let asked = |target: &str| only.is_none_or(|only| only == target);
     let mut whole = Of::default();
-    let mut targets: BTreeMap<(&str, &str), Of> = BTreeMap::new();
+    let mut targets: BTreeMap<(&str, &str, &str), Of> = BTreeMap::new();
     let mut saved = Time::default();
+    let mut gates_unstated = 0;
     for run in runs {
-        for pass in run.reused.iter().filter(|pass| asked(&pass.target)) {
-            saved.add(pass.saved);
+        let units = run.units.iter().filter(|_| only.is_none());
+        let passes = run.reused.iter().filter(|pass| asked(&pass.target));
+        let passes = passes.map(|pass| (TEST, &pass.target, pass.saved));
+        let answered = units.clone().filter(|unit| unit.reused);
+        let answered = answered.map(|unit| (unit.step.as_str(), &unit.unit, unit.time));
+        for (kind, name, time) in passes.chain(answered) {
+            saved.add(time);
             whole.reused += 1;
-            let of = targets.entry((&run.project, &pass.target)).or_default();
+            let of = targets.entry((&run.project, kind, name)).or_default();
             of.reused += 1;
         }
         let ran = |t: &&TargetCost| t.kind == TEST && !t.wall.is_zero() && asked(&t.target);
-        for target in run.targets.iter().filter(ran) {
-            let why = run.why_ran(target);
-            whole.add(target, why.clone());
-            let of = targets.entry((&run.project, &target.target)).or_default();
-            of.add(target, why);
+        let ran = run.targets.iter().filter(ran);
+        let ran = ran.map(|target| (TEST, &target.target, One::target(run, target)));
+        let units = units.filter_map(|unit| Some((&*unit.step, &unit.unit, One::unit(run, unit)?)));
+        for (kind, name, one) in ran.chain(units) {
+            whole.add(&one);
+            let of = targets.entry((&run.project, kind, name)).or_default();
+            of.add(&one);
         }
+        gates_unstated += usize::from(only.is_none() && hides_its_units(run));
     }
     let mut targets: Vec<ReusedOf> = (targets.into_iter())
-        .map(|((project, target), of)| ReusedOf {
+        .map(|((project, kind, target), of)| ReusedOf {
             project: project.to_owned(),
+            kind: kind.to_owned(),
             target: target.to_owned(),
             reused: of.reused,
             ran: of.ran,
@@ -144,9 +161,15 @@ pub fn reuse(runs: &[&Command], only: Option<&str>, top: usize) -> Reuse {
         ran: whole.ran,
         reasons: whole.reasons(),
         chosen: chosen(runs),
+        gates_unstated,
         targets,
         targets_in_all,
     }
+}
+
+fn hides_its_units(run: &Command) -> bool {
+    let has = |t: &TargetCost| WITH_UNITS.contains(&t.kind.as_str()) && !t.wall.is_zero();
+    run.units.is_empty() && run.targets.iter().any(has)
 }
 
 fn chosen(runs: &[&Command]) -> Chosen {
@@ -165,7 +188,33 @@ fn chosen(runs: &[&Command]) -> Chosen {
     }
 }
 
-/// Some runs of targets, by their reason.
+/// One run of a target or a unit.
+struct One {
+    time: Option<Duration>,
+    core: Option<Duration>,
+    why: Option<WhyRan>,
+}
+
+impl One {
+    fn target(run: &Command, target: &TargetCost) -> Self {
+        Self {
+            time: Some(own_time(target)),
+            core: core_time(target),
+            why: run.why_ran(target),
+        }
+    }
+
+    /// `None` for one that a pass answered, or that never started.
+    fn unit(run: &Command, unit: &UnitCost) -> Option<Self> {
+        Some(Self {
+            time: Some(unit.time.filter(|_| !unit.reused)?),
+            core: None,
+            why: run.why_unit_ran(unit),
+        })
+    }
+}
+
+/// Some runs of targets and units, by their reason.
 #[derive(Default)]
 struct Of {
     reused: usize,
@@ -180,11 +229,12 @@ struct Found {
 }
 
 impl Of {
-    fn add(&mut self, target: &TargetCost, why: Option<WhyRan>) {
-        self.ran.add(target);
+    fn add(&mut self, one: &One) {
+        self.ran.add(one);
+        let why = one.why.clone();
         let (key, name) = why.map(|why| ((why.why, why.changed), why.name)).unzip();
         let found = self.reasons.entry(key).or_default();
-        found.ran.add(target);
+        found.ran.add(one);
         if let Some(name) = name.flatten() {
             *found.names.entry(name).or_default() += 1;
         }
@@ -208,10 +258,10 @@ impl Of {
 }
 
 impl Runs {
-    fn add(&mut self, target: &TargetCost) {
+    fn add(&mut self, one: &One) {
         self.times += 1;
-        self.time.add(Some(own_time(target)));
-        self.core.add(core_time(target));
+        self.time.add(one.time);
+        self.core.add(one.core);
     }
 }
 

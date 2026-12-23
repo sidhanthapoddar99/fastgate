@@ -63,6 +63,15 @@ fn spans(run: &Command) -> Option<Vec<Spanned<'_>>> {
     Some(spans)
 }
 
+/// When its first target started and its last one ended, from the command's start. `None` when none
+/// ran, or one does not say it.
+pub(crate) fn from_first_to_last(run: &Command) -> Option<(Duration, Duration)> {
+    let spans = spans(run)?;
+    let (_, (_, end)) = *spans.last()?;
+    let start = spans.iter().map(|(_, (start, _))| *start).min()?;
+    Some((start, end))
+}
+
 /// The target that ended last, and how long it still ran after every other one had ended. `None`
 /// when not every target says when it ran.
 pub(crate) fn alone_at_the_end(run: &Command) -> Option<(&TargetCost, Duration)> {

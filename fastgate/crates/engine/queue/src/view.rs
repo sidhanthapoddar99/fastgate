@@ -237,7 +237,7 @@ impl Queue {
     ) -> fastgate_diag::Result<Snapshot> {
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
-        let mut machine = self.machine()?;
+        let mut machine = self.machine_beside(&mut scan.leases)?;
         if matches!(self.probe, crate::Probe::Live) && crate::machine::CPU_COUNTERS {
             (machine.busy_threads, machine.cpu_window_ms) = window.sample(&mut scan.leases)?;
         }

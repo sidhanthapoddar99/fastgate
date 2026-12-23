@@ -57,6 +57,7 @@ fn live(t: Ticket, threads: u32) -> Live {
     Live {
         lease: Lease::fixture(t, threads),
         memory_now: Some(memory),
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,

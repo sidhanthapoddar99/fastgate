@@ -117,11 +117,9 @@ struct Said {
 
 /// Says what this process finds, when it was started for that. The command-line program asks first.
 pub fn answer() -> Option<ExitCode> {
-    let mut words: Vec<_> = std::env::args_os().skip(1).collect();
-    // A `wrap` may put an argument of its own before it.
-    let at = words.iter().position(|word| word == COMMAND)?;
-    words.remove(at);
-    Some(say(&words))
+    let mut words = std::env::args_os().skip(1);
+    // Only as the first word, because another command may name it, such as a search for it.
+    (words.next()? == COMMAND).then(|| say(&words.collect::<Vec<_>>()))
 }
 
 /// Says it under the key on stdin. A start without a key asks nothing, and gets no answer.
