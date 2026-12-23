@@ -1,6 +1,6 @@
 //! Each row's key, which keeps it selected as the page changes, and the words `/` looks in.
 
-use super::{files, storage, updates};
+use super::{files, projects, storage, updates};
 use crate::catalogue::Entry;
 use crate::cx::Cx;
 use crate::pages::setup::{Place, QUIET, REMOTE, Setup, detail};
@@ -47,6 +47,10 @@ impl Setup {
                 );
                 (RowKey::file(&s.file), find)
             }
+            Place::Project(at) => {
+                let id = &cx.projects.all()[at].project;
+                (RowKey::project(id), projects::find(self, cx, place))
+            }
             _ => self.note_item(cx, place),
         };
         Item {
@@ -75,6 +79,16 @@ impl Setup {
                 RowKey("experimental".into()),
                 format!("experimental {QUIET}"),
             ),
+            Place::ProjectSum => (RowKey::projects_sum(), projects::find(self, cx, place)),
+            Place::NoProjects => (
+                RowKey("projects:none".into()),
+                projects::find(self, cx, place),
+            ),
+            Place::ChooseTemporary => (
+                RowKey("projects:temporary".into()),
+                projects::find(self, cx, place),
+            ),
+            Place::RemoveProjects => (RowKey::remove_projects(), projects::find(self, cx, place)),
             _ => (RowKey(String::new()), String::new()),
         }
     }

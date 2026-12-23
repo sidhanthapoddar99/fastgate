@@ -247,6 +247,7 @@ fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool
         Chip::Days(days) => days == app.scope.look.days,
         Chip::Project => app.scope.project.is_some(),
         Chip::Narrowed => app.scope.narrowed,
+        Chip::Temporary => app.scope.temporary,
     }
 }
 

@@ -52,6 +52,7 @@ fn ask(by: By, largest_first: bool, find: &[&str], anchor: Anchor, around: usize
         anchor,
         around,
         narrowed: true,
+        without: Vec::new(),
     }
 }
 
@@ -281,5 +282,32 @@ fn the_full_runs_are_counted_along_their_own_index() {
                 .any(|s| s.contains(&format!("USING COVERING INDEX {index}"))),
             "{project}: {steps:?}"
         );
+    }
+}
+
+/// A project left out is out of the rows and of both counts, by either path and about any run.
+#[test]
+fn a_project_left_out_is_in_no_row_and_no_count() {
+    let dir = tempfile::tempdir().expect("temp");
+    store(dir.path());
+    for (by, find) in [
+        (By::Started, &[][..]),
+        (By::Whole, &[]),
+        (By::Started, &["t3"]),
+    ] {
+        let whole = read_window(dir.path(), &ask(by, true, find, Anchor::Top, 100));
+        let of_p = whole.runs.iter().filter(|r| r.project == "p");
+        let want: Vec<String> = of_p.map(|r| r.id.clone()).collect();
+        let without = |anchor, around| WindowAsk {
+            without: vec!["q".into(), "it's".into()],
+            ..ask(by, true, find, anchor, around)
+        };
+        let left = read_window(dir.path(), &without(Anchor::Top, 100));
+        assert_eq!(ids(&left), want, "{by:?} {find:?}");
+        assert_eq!((left.total, left.all), (want.len() as u64, 26));
+        let last = want.last().expect("a run").clone();
+        let about = read_window(dir.path(), &without(Anchor::Run(last), 2));
+        assert_eq!(about.runs.last().map(|r| &r.id), want.last());
+        assert_eq!(about.offset as usize + about.runs.len(), want.len());
     }
 }

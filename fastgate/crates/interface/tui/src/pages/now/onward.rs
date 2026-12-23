@@ -23,6 +23,7 @@ fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
         range: cx.scope.range,
         look: cx.scope.look,
         narrowed: cx.scope.narrowed,
+        temporary: cx.scope.temporary,
     };
     // The page itself says whether it would have a row, so the two cannot disagree.
     let there = Cx {

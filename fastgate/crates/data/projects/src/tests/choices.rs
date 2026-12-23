@@ -110,3 +110,27 @@ fn a_project_has_to_fit_every_filter() {
         ["old", "there", "real"]
     );
 }
+
+/// Between a list on a screen and the yes of a person, a run can begin and a project can go. The
+/// others still go.
+#[test]
+fn one_chosen_from_a_list_stays_when_it_runs_or_is_gone_by_now() {
+    let mut busy = project("busy");
+    busy.active = Some("its run of web is alive".to_owned());
+    let all = vec![busy, project("idle"), project("other")];
+    let ids = ["busy", "idle", "went"].map(str::to_owned).to_vec();
+    let chosen = Choice::Listed(ids).of(all).expect("a choice");
+    assert_eq!(names(&chosen), ["idle"]);
+    let stay: Vec<(&str, &str)> = chosen
+        .stay
+        .iter()
+        .map(|kept| (kept.project.as_str(), kept.why.as_str()))
+        .collect();
+    assert_eq!(
+        stay,
+        [
+            ("busy", "its run of web is alive"),
+            ("went", "fastgate keeps nothing of it any more"),
+        ]
+    );
+}

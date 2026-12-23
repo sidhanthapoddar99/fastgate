@@ -170,6 +170,20 @@ impl fastgate_tui::Actions for Local {
         }
     }
 
+    fn projects(&self, measured: bool) -> Result<Vec<fastgate_tui::projects::Project>, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::projects::read(located, measured)
+    }
+
+    fn remove_projects(
+        &self,
+        ids: &[String],
+        apply: bool,
+    ) -> Result<fastgate_tui::projects::Removal, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::projects::remove(located, ids, apply)
+    }
+
     fn export(
         &self,
         step: &mut dyn FnMut(fastgate_tui::export::Progress),

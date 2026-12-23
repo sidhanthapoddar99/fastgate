@@ -13,6 +13,7 @@ mod logs;
 mod menu;
 mod mouse;
 mod place;
+mod projects;
 mod restart;
 mod selection;
 

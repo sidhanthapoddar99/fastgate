@@ -44,6 +44,9 @@ pub(crate) struct PageState {
     pub(crate) choice: Choice,
     /// The first visible row of the table.
     pub(crate) top: usize,
+    /// The first visible row of a box that shows only some of its rows, on a page that scrolls as a
+    /// whole.
+    pub(crate) rows: usize,
     /// The row whose detail was scrolled, and by how many lines. Another row starts at its top.
     pub(crate) read: Option<(RowKey, usize)>,
     /// 0: the page's own order. Else one more than the place in its sorts.
@@ -61,14 +64,23 @@ pub(crate) struct Place {
     pub(crate) brought: String,
 }
 
+/// What Enter does on a row of the list of projects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Pick {
+    All,
+    One(String),
+    /// Shows the projects in temporary folders, or hides them again.
+    Temporary,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProjectRow {
-    /// `None`: all projects.
-    pub(crate) project: Option<String>,
+    pub(crate) pick: Pick,
     pub(crate) name: String,
     /// The folder in view belongs to it.
     pub(crate) here: bool,
-    pub(crate) runs: u64,
+    /// `None`: the row counts none.
+    pub(crate) runs: Option<u64>,
     pub(crate) last: String,
 }
 
@@ -88,17 +100,17 @@ impl Picker {
     pub(crate) fn new(cx: &Cx<'_>) -> Self {
         let (names, range) = (&cx.facts.names, cx.scope.range.window());
         let commands = cx.commands().ok();
-        let mut rows: Vec<(Option<i64>, ProjectRow)> = names
-            .projects()
-            .iter()
+        let hidden: Vec<&String> = cx.facts.aside.hidden().collect();
+        let listed = names.projects().iter().filter(|id| !hidden.contains(id));
+        let mut rows: Vec<(Option<i64>, ProjectRow)> = listed
             .map(|id| {
                 let newest = commands.and_then(|c| newest(c, id));
                 let row = ProjectRow {
                     name: names.project(id),
                     here: cx.facts.here.as_ref() == Some(id),
-                    runs: commands.map_or(0, |c| outcomes(c, Some(id), range).runs()),
+                    runs: Some(commands.map_or(0, |c| outcomes(c, Some(id), range).runs())),
                     last: newest.map_or_else(String::new, |ms| cx.facts.time.ago(ms)),
-                    project: Some(id.clone()),
+                    pick: Pick::One(id.clone()),
                 };
                 (newest, row)
             })
@@ -109,18 +121,35 @@ impl Picker {
         });
         let mut rows: Vec<ProjectRow> = rows.into_iter().map(|(_, row)| row).collect();
         let all = ProjectRow {
-            project: None,
+            pick: Pick::All,
             name: "all projects".into(),
             here: false,
-            runs: rows.iter().map(|r| r.runs).sum(),
+            runs: Some(rows.iter().filter_map(|r| r.runs).sum()),
             last: String::new(),
         };
         let mine_first = cx.scope.project.is_none() && rows.first().is_some_and(|r| r.here);
         rows.insert(usize::from(mine_first), all);
+        rows.extend(Self::temporary(cx));
         Self {
             rows,
             ..Self::default()
         }
+    }
+
+    /// The one line for the projects in temporary folders, however many there are.
+    fn temporary(cx: &Cx<'_>) -> Option<ProjectRow> {
+        let known = Some(cx.temporary()).filter(|n| *n > 0)?;
+        let (state, does) = match cx.scope.temporary {
+            true => ("shown", "Enter hides them"),
+            false => ("hidden", "Enter shows them"),
+        };
+        Some(ProjectRow {
+            pick: Pick::Temporary,
+            name: format!("{} temporary {state}", crate::fmt::number(known as u64)),
+            here: false,
+            runs: None,
+            last: does.into(),
+        })
     }
 
     /// The rows whose name or whole ID holds every typed word, because the name shows no ID.
@@ -130,7 +159,10 @@ impl Picker {
         self.rows
             .iter()
             .filter(|r| {
-                let id = r.project.as_deref().unwrap_or_default();
+                let id = match &r.pick {
+                    Pick::One(id) => id.as_str(),
+                    Pick::All | Pick::Temporary => "",
+                };
                 let name = format!("{} {id}", r.name).to_lowercase();
                 words.iter().all(|w| name.contains(w))
             })

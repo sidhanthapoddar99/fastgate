@@ -16,7 +16,7 @@ pub(super) fn read(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<W
     let key = match &ask.anchor {
         Anchor::Run(id) => {
             let sql = format!(
-                "SELECT c.started_ms, c.id FROM command_run c WHERE {} AND c.id = ?5",
+                "SELECT c.started_ms, c.id FROM command_run c WHERE {} AND c.id = ?6",
                 bounds.matches()
             );
             query(conn, &sql, bounds, &[id])?.pop()
@@ -29,8 +29,8 @@ pub(super) fn read(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<W
         (_, None) => 0,
         (_, Some((started, id))) => {
             let (earlier, _) = sides(down);
-            let ahead = count(&format!(" AND c.started_ms {earlier} ?5"), &[started])?;
-            let ties = count(" AND c.started_ms = ?5 AND c.id < ?6", &[started, id])?;
+            let ahead = count(&format!(" AND c.started_ms {earlier} ?6"), &[started])?;
+            let ties = count(" AND c.started_ms = ?6 AND c.id < ?7", &[started, id])?;
             let crossed = crossing
                 .iter()
                 .filter(|k| before(k, (*started, id), down))
@@ -89,7 +89,7 @@ fn count(
     let sql = format!(
         "SELECT count(*) FROM command_run c
          WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4{}{extra}",
-        bounds.full()
+        bounds.counted()
     );
     let args: Vec<&dyn ToSql> = bounds
         .base
@@ -121,8 +121,8 @@ fn cut(
     let behind = limit(at - from.min(at));
     let sql = format!(
         "SELECT c.started_ms, c.id FROM command_run c WHERE {matches}
-           AND (c.started_ms {earlier} ?5 OR (c.started_ms = ?5 AND c.id < ?6))
-         ORDER BY c.started_ms {back}, c.id DESC LIMIT ?7"
+           AND (c.started_ms {earlier} ?6 OR (c.started_ms = ?6 AND c.id < ?7))
+         ORDER BY c.started_ms {back}, c.id DESC LIMIT ?8"
     );
     let mut ids: Vec<String> = query(conn, &sql, bounds, &[&key.0, &key.1, &behind])?
         .into_iter()
@@ -132,8 +132,8 @@ fn cut(
     let ahead = limit(to.saturating_sub(at.max(from)));
     let sql = format!(
         "SELECT c.started_ms, c.id FROM command_run c WHERE {matches}
-           AND (c.started_ms {later} ?5 OR (c.started_ms = ?5 AND c.id >= ?6))
-         ORDER BY c.started_ms {order}, c.id ASC LIMIT ?7"
+           AND (c.started_ms {later} ?6 OR (c.started_ms = ?6 AND c.id >= ?7))
+         ORDER BY c.started_ms {order}, c.id ASC LIMIT ?8"
     );
     ids.extend(
         query(conn, &sql, bounds, &[&key.0, &key.1, &ahead])?

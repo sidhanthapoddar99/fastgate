@@ -63,6 +63,9 @@ pub(crate) struct Scope {
     /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
     /// makes many and each tells little of how the project goes.
     pub(crate) narrowed: bool,
+    /// Projects in temporary folders are shown. They are hidden at first, because trials and tests
+    /// make many of them and nobody works in one.
+    pub(crate) temporary: bool,
 }
 
 /// How commands went.

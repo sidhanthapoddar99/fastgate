@@ -59,7 +59,7 @@ pub fn read(home: &Home) -> fastgate_diag::Result<Vec<Project>> {
         let Ok(id) = ProjectId::explicit(name) else {
             continue;
         };
-        let places = Places::of(&id, stored.checkouts.keys().map(String::as_str));
+        let places = places(&id, stored);
         let named = stored.checkouts.iter().filter(|(name, _)| !name.is_empty());
         let newest = named.max_by_key(|(_, last)| **last);
         let last_use_ms = stored.checkouts.values().copied().max().flatten();
@@ -79,6 +79,21 @@ pub fn read(home: &Home) -> fastgate_diag::Result<Vec<Project>> {
     }
     all.sort_by(|a, b| (b.last_run_ms.cmp(&a.last_run_ms)).then_with(|| a.project.cmp(&b.project)));
     Ok(all)
+}
+
+/// The IDs of the projects that lie only in folders for temporary files, in order. It asks
+/// neither the queue nor how much each takes, so a view can read it again and again.
+pub fn temporary(home: &Home) -> fastgate_diag::Result<Vec<String>> {
+    let temporary = Temporary::of_this_machine();
+    let mut found = known(home)?;
+    found.retain(|name, stored| {
+        ProjectId::explicit(name).is_ok_and(|id| places(&id, stored).temporary(&temporary))
+    });
+    Ok(found.into_keys().collect())
+}
+
+fn places(id: &ProjectId, stored: &Stored) -> Places {
+    Places::of(id, stored.checkouts.keys().map(String::as_str))
 }
 
 /// What the store holds of each project, and an empty entry for one that has only a folder.

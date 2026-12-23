@@ -1258,6 +1258,7 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-projects",
  "fastgate-queue",
  "fastgate-schedule",
  "fastgate-store",

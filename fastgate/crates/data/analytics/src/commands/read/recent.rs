@@ -1,6 +1,7 @@
 //! The newest commands, whole.
 
 use super::Listing;
+use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::short_id;
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
@@ -20,12 +21,16 @@ pub(super) fn recent(
 ) -> rusqlite::Result<Vec<Command>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {} FROM command_run c WHERE started_ms < ?2 AND (?3 IS NULL OR project = ?3)
+           AND project NOT IN (SELECT value FROM json_each(?4))
          ORDER BY started_ms DESC, id DESC LIMIT ?1",
         columns(written)
     ))?;
     let limit = i64::try_from(listing.limit).unwrap_or(i64::MAX);
     let out = statement
-        .query_map(params![limit, before_ms, listing.project], command)?
+        .query_map(
+            params![limit, before_ms, listing.project, list(listing.without)],
+            command,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     whole(conn, written, out)
 }

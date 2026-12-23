@@ -42,6 +42,12 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          and beside its version at the top. It installs one only when you ask.",
     ),
     (
+        "Projects",
+        "Every project fastgate keeps something of here, temporary ones too. Space or a click on \
+         `[ ]` chooses one, `a` every temporary one. `X` shows what a removal takes, and only a yes \
+         there removes it. An active project cannot be chosen.",
+    ),
+    (
         "Theme",
         "On its row, Enter steps through nine themes and keeps your choice. With NO_COLOR set \
          the view has no colour.",

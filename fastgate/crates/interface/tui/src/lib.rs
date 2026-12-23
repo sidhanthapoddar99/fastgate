@@ -17,6 +17,7 @@ mod fmt;
 pub mod logo;
 mod model;
 mod pages;
+pub mod projects;
 pub mod run;
 mod say;
 mod screen;
@@ -60,8 +61,9 @@ pub trait Source: Send + 'static {
     /// every command the store keeps.
     fn want_activity(&mut self, wanted: bool);
     /// Whose newest runs the document lists: the project the view shows, or `None` for every
-    /// project, so other projects' newer runs never push that project's out of the list.
-    fn want_runs_of(&mut self, project: Option<String>);
+    /// project `without` those it hides, so other projects' newer runs never push out of the list
+    /// what the view shows.
+    fn want_runs_of(&mut self, project: Option<String>, without: Vec<String>);
     /// The window of the list of runs the Runs page shows, read at once and again as the store
     /// changes; `None` while no list of runs shows.
     fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);
@@ -128,6 +130,12 @@ pub trait Actions: Send + Sync + 'static {
     /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
     /// got, and gives back the zip.
     fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;
+    /// Every project that fastgate keeps something of here, the one that ran last first.
+    /// `measured`: with what each takes, which walks its folders.
+    fn projects(&self, measured: bool) -> Result<Vec<projects::Project>, String>;
+    /// What removing these projects would take, or with `apply` the removal itself. One that is
+    /// active or could not be removed stays, and the others still go.
+    fn remove_projects(&self, ids: &[String], apply: bool) -> Result<projects::Removal, String>;
     /// Someone asked the program to end from outside.
     fn stop_asked(&self) -> bool;
 }

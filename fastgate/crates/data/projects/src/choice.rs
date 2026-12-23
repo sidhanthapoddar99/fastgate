@@ -11,6 +11,9 @@ use std::collections::BTreeSet;
 pub enum Choice {
     /// By a whole ID or by a name that means one project.
     Named(Vec<String>),
+    /// By whole IDs, chosen from a list a moment ago. One that is active by now, or gone, stays
+    /// and does not hold up the others.
+    Listed(Vec<String>),
     Filter(Filter),
 }
 
@@ -43,6 +46,7 @@ impl Choice {
     pub fn of(&self, all: Vec<Project>) -> fastgate_diag::Result<Chosen> {
         match self {
             Self::Named(names) => named(names, all),
+            Self::Listed(ids) => Ok(listed(ids, all)),
             Self::Filter(filter) => Ok(filter.of(all)),
         }
     }
@@ -64,6 +68,29 @@ fn named(names: &[String], all: Vec<Project>) -> fastgate_diag::Result<Chosen> {
             .collect(),
         stay: Vec::new(),
     })
+}
+
+fn listed(ids: &[String], all: Vec<Project>) -> Chosen {
+    let ids: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    let known: BTreeSet<String> = all.iter().map(|one| one.project.clone()).collect();
+    let kept = |project: &str, why: String| Kept {
+        project: project.to_owned(),
+        why,
+    };
+    let mut chosen = Chosen::default();
+    for one in all {
+        match &one.active {
+            _ if !ids.contains(one.project.as_str()) => {}
+            Some(why) => chosen.stay.push(kept(&one.project, why.clone())),
+            None => chosen.go.push(one),
+        }
+    }
+    let missing = ids.into_iter().filter(|id| !known.contains(*id));
+    let nothing = "fastgate keeps nothing of it any more";
+    chosen
+        .stay
+        .extend(missing.map(|id| kept(id, nothing.to_owned())));
+    chosen
 }
 
 fn one_named<'a>(name: &str, all: &'a [Project]) -> fastgate_diag::Result<&'a Project> {

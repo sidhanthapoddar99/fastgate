@@ -44,6 +44,10 @@ pub(crate) enum Enter {
     CheckUpdates,
     /// "install" the newer fastgate, or "why not" where there is none to install.
     InstallUpdate,
+    /// "choose", or "choose none": every temporary project that can go.
+    ChooseTemporary,
+    /// "show what goes": the box that asks before the chosen projects are removed.
+    RemoveProjects,
     /// "export": one zip of the logs, records and settings.
     Export,
 }

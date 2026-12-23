@@ -3,8 +3,9 @@
 
 use super::story;
 use crate::LogText;
-use crate::app::{App, Ask, Clock, Effect, Msg, Start, Work};
+use crate::app::{App, Ask, Clock, Effect, Msg, RunsOf, Start, Work};
 use crate::copy::Takes;
+use crate::projects::{Answer, Errand};
 use crate::shell;
 use crate::theme::{Scheme, Theme};
 use fastgate_status::{Part, Status};
@@ -36,6 +37,8 @@ pub(crate) struct Stage {
     pub(crate) settings: crate::catalogue::Catalogue,
     /// What the program answers about a newer fastgate.
     pub(crate) updates: super::Answers,
+    /// The projects the program keeps, and removes.
+    pub(crate) projects: super::projects::Machine,
     /// The last document as given, with every project's runs, so a pick of a project lists its
     /// runs as the reader would.
     whole: Option<Status>,
@@ -73,6 +76,7 @@ impl Stage {
             setup: super::choices::all(),
             settings: super::catalogue::story(),
             updates: super::Answers::default(),
+            projects: super::projects::machine(),
             whole: None,
         };
         stage.wait(0);
@@ -228,6 +232,7 @@ impl Stage {
                         self.send(Msg::Document { doc, first: false });
                     }
                 }
+                Effect::Projects(errand) => self.project_errand(errand.clone()),
                 Effect::Export => {
                     for answer in self.exports.clone() {
                         self.send(Msg::Export(answer));
@@ -245,6 +250,31 @@ impl Stage {
                 _ => {}
             }
             self.did.push(effect);
+        }
+    }
+
+    fn project_errand(&mut self, errand: Errand) {
+        let answers = match errand {
+            Errand::Read => {
+                let read = self.projects.list(false);
+                let last = read.is_err();
+                let first = Answer::List { read, last };
+                let measured = Answer::List {
+                    read: self.projects.list(true),
+                    last: true,
+                };
+                std::iter::once(first)
+                    .chain((!last).then_some(measured))
+                    .collect()
+            }
+            Errand::Preview(asked) => {
+                let read = self.projects.remove(&asked, false);
+                vec![Answer::Preview { asked, read }]
+            }
+            Errand::Remove(ids) => vec![Answer::Removed(self.projects.remove(&ids, true))],
+        };
+        for answer in answers {
+            self.send(Msg::Projects(answer));
         }
     }
 
@@ -394,15 +424,17 @@ impl Stage {
     }
 }
 
-fn listed_of(mut doc: Status, of: Option<String>) -> Status {
+fn listed_of(mut doc: Status, of: RunsOf) -> Status {
     if let Some(Part::Read(c)) = &mut doc.commands {
-        if let Some(project) = &of {
+        if let Some(project) = &of.project {
             c.runs.retain(|r| &r.project == project);
         }
+        c.runs.retain(|r| !of.without.contains(&r.project));
         if let Ok(limit @ 1..) = usize::try_from(c.listed.limit) {
             c.runs.truncate(limit);
         }
-        c.listed.project = of;
+        c.listed.project = of.project;
+        c.listed.without = of.without;
     }
     doc
 }

@@ -29,6 +29,8 @@ pub struct WindowAsk {
     pub around: usize,
     /// Whether runs given `--filter` or `--case` are in the list.
     pub narrowed: bool,
+    /// Projects whose runs are left out of the list and of its counts.
+    pub without: Vec<String>,
 }
 
 /// What the runs are ordered by. Runs that tie stand newest first, then by ID.
@@ -101,6 +103,7 @@ fn read(conn: &Connection, written: u32, now_ms: i64, ask: &WindowAsk) -> rusqli
     let reach_ms = ask
         .since_ms
         .saturating_sub(longest_ns.unwrap_or(0) / 1_000_000 + 1);
+    let without = list(&ask.without);
     let bounds = Bounds {
         ask,
         written,
@@ -109,6 +112,7 @@ fn read(conn: &Connection, written: u32, now_ms: i64, ask: &WindowAsk) -> rusqli
             &ask.since_ms,
             &reach_ms,
             &before_ms,
+            &without,
         ],
     };
     match ask.by == By::Started && ask.find.is_empty() {
@@ -118,11 +122,11 @@ fn read(conn: &Connection, written: u32, now_ms: i64, ask: &WindowAsk) -> rusqli
 }
 
 /// The list's runs in SQL: `?1` the project, `?2` the range's start, `?3` how early a run in it can
-/// have started, `?4` the end of today.
+/// have started, `?4` the end of today, `?5` the projects left out as a JSON list.
 struct Bounds<'a> {
     ask: &'a WindowAsk,
     written: u32,
-    base: [&'a dyn ToSql; 4],
+    base: [&'a dyn ToSql; 5],
 }
 
 impl Bounds<'_> {
@@ -135,16 +139,23 @@ impl Bounds<'_> {
         format!(
             "{project} AND c.started_ms >= ?3 AND c.started_ms < ?4
              AND c.started_ms + c.whole_ns / 1000000 >= ?2{}",
-            self.full()
+            self.counted()
         )
     }
 
-    /// Of `command_run c`: without narrowed runs, those given `--filter` or `--case`, unless asked.
-    fn full(&self) -> &'static str {
-        match self.ask.narrowed {
+    /// Of `command_run c`: without narrowed runs, those given `--filter` or `--case`, unless asked,
+    /// and without the projects left out.
+    fn counted(&self) -> String {
+        let full = match self.ask.narrowed {
             true => "",
             false => " AND c.filter IS NULL",
-        }
+        };
+        // Without a project to leave out, no run's project is read.
+        let kept = match self.ask.without.is_empty() {
+            true => "?5 = '[]'",
+            false => "c.project NOT IN (SELECT value FROM json_each(?5))",
+        };
+        format!("{full} AND {kept}")
     }
 
     /// The whole runs with these IDs, in this order.
@@ -160,6 +171,11 @@ impl Bounds<'_> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         whole(conn, self.written, heads)
     }
+}
+
+/// As SQLite's `json_each` takes them.
+pub(super) fn list(names: &[String]) -> String {
+    serde_json::to_string(names).unwrap_or_else(|_| "[]".to_owned())
 }
 
 /// What a run is found by, for each word from parameter `first` on: the word, then a JSON list of
@@ -226,13 +242,9 @@ fn sorted(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<Window> {
     let sql = format!(
         "SELECT c.id, c.started_ms, {value} FROM command_run c WHERE {}{}",
         bounds.matches(),
-        found(bounds.written, ask.find.len(), 5),
+        found(bounds.written, ask.find.len(), 6),
     );
-    let trees: Vec<String> = ask
-        .find
-        .iter()
-        .map(|f| serde_json::to_string(&f.worktrees).unwrap_or_default())
-        .collect();
+    let trees: Vec<String> = ask.find.iter().map(|f| list(&f.worktrees)).collect();
     let mut args: Vec<&dyn ToSql> = bounds.base.to_vec();
     for (f, trees) in ask.find.iter().zip(&trees) {
         args.extend([&f.word as &dyn ToSql, trees]);

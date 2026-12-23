@@ -57,6 +57,7 @@ fn the_view_restarts_by_itself_only_where_that_takes_nothing_from_the_person() {
         ("an opened run", "2 enter", true),
         ("a log alone", "2 enter enter", true),
         ("a text to find", "2 /", false),
+        ("projects chosen for a removal", "9 a", false),
         ("a text to find in a log", "2 enter /", false),
         ("the list of projects", "2 p", false),
         ("the help", "2 ?", false),
