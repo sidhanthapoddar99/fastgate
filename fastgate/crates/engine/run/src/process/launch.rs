@@ -95,13 +95,8 @@ impl Launcher {
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
         let first = if low { yielding() } else { Vec::new() };
-        let argv: Vec<String> = first
-            .iter()
-            .chain(&self.wrap)
-            .chain(opening)
-            .chain(argv)
-            .cloned()
-            .collect();
+        let mut argv = crate::language::wrapped(&self.wrap, opening.iter().chain(argv));
+        argv.splice(..0, first);
         let spec = Spec {
             argv: &argv,
             env,

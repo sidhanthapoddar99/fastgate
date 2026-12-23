@@ -14,6 +14,7 @@ pub(crate) mod go_seed;
 mod history;
 pub(crate) mod interrupt;
 pub(crate) mod looks;
+pub(crate) mod manager;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;
 mod scripts;

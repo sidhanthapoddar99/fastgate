@@ -87,6 +87,10 @@ impl Language for Python<'_> {
         })
     }
 
+    fn finds_outside_wrap(&self) -> bool {
+        true
+    }
+
     fn pass_inputs(
         &self,
         root: &Path,

@@ -129,7 +129,7 @@ impl Launcher {
         use fastgate_exec::process::native_case;
         // No other case has the variables of this one's own copy or resources.
         let own = case.own_values || case.copy.is_some();
-        let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
+        let args = crate::language::wrapped(&self.wrap, case.argv);
         let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let Ok(tmpdir) = std::env::var("TMPDIR") else {

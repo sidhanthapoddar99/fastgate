@@ -121,7 +121,7 @@ impl Driver<'_, '_> {
                 *lock(&waited) = Some(room.clone());
             }
             let seen = Seen::told(told, job.target.clone(), job.part.clone());
-            self.publish(&job.run, seen);
+            self.publish(Some(&job.run), seen);
         };
         let check = self
             .lease
@@ -207,7 +207,7 @@ impl Driver<'_, '_> {
         leaf: Option<&'s JobId>,
         send: &'s mpsc::Sender<WorkerEvent>,
     ) -> Result<Channel<'s>, Failure> {
-        let publish = |seen| self.publish(&job.run, seen);
+        let publish = |seen| self.publish(Some(&job.run), seen);
         let fail = move || {
             if let Some(id) = leaf
                 && self.work.fail_fast

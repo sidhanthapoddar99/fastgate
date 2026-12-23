@@ -96,10 +96,10 @@ impl Language for Go<'_> {
         &self,
         root: &Path,
         run: &Run,
-        _env: &BTreeMap<String, String>,
+        env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
-        self.runs(run).then(|| pass::inputs(root, run, ask))
+        self.runs(run).then(|| pass::inputs(root, (run, env), ask))
     }
 
     fn settled_by(&self, query: &ToolQuery) -> Vec<Settles> {

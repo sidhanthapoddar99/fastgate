@@ -15,6 +15,7 @@ mod containers;
 mod created;
 mod decide;
 mod handoff;
+mod inside;
 mod key;
 mod left;
 mod mark;
@@ -46,6 +47,7 @@ pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
+pub use inside::answer as answer_inside;
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;
@@ -73,7 +75,7 @@ use fastgate_cache::{
     },
 };
 use fastgate_diag::Diagnostic;
-use fastgate_store::{Home, ProjectId};
+use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::{
     config::{LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
@@ -109,6 +111,9 @@ pub struct Scope<'a> {
     /// The checkout that holds the project root, as the command opened it.
     pub repo: Repo,
 }
+
+/// Gets what a run waits for while it installs a tool.
+pub type TellsTools<'a> = Box<dyn Fn(String) + 'a>;
 
 pub struct Run<'a> {
     loaded: &'a Loaded,
@@ -200,6 +205,7 @@ pub struct Run<'a> {
     /// Pre-run `before`-snapshot bundle handed off by the coordinator for this worker's initial
     /// lookup.
     handoff: Option<BeforeHandoff>,
+    tells_tools: Option<TellsTools<'a>>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
 }
@@ -357,7 +363,11 @@ impl<'a> Run<'a> {
             loaded: run.loaded,
             scoped: run.scoped,
             languages: run.languages,
-            answers: tools::Answers::new(keys),
+            answers: {
+                let mut answers = tools::Answers::new(keys);
+                answers.take_turns_in(&run.home.path(Area::Tools));
+                answers
+            },
             resources: resources::Batch::new(run.loaded, run.home.root()),
             selecting,
             redactor: std::sync::OnceLock::new(),
@@ -408,6 +418,7 @@ impl<'a> Run<'a> {
             unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             handoff: None,
+            tells_tools: None,
             #[cfg(test)]
             snapshot_threads: None,
         })
@@ -460,6 +471,12 @@ impl<'a> Run<'a> {
             self.looked.insert(part.to_owned());
             self.refuse(part, "more than one selected target runs this part");
         }
+    }
+
+    /// `tell` gets what the run waits for, when it starts a tool that may install itself for longer
+    /// than a second.
+    pub fn tells_tools(&mut self, tell: TellsTools<'a>) {
+        self.tells_tools = Some(tell);
     }
 
     /// Installs pre-run `cargo metadata` answers captured by this run's coordinator.

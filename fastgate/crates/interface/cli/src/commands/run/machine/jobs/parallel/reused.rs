@@ -69,6 +69,10 @@ impl Driver<'_, '_> {
                         .insert(id.run_name().to_owned(), Err(NO_LOOK.into()));
                 }
             }
+            let mut verdicts = verdicts;
+            if let Some(verdicts) = &mut verdicts {
+                verdicts.tells_tools(Box::new(|why| self.publish(None, Seen::Tool { why })));
+            }
             match verdicts {
                 Some(mut verdicts) if looks_only => {
                     verdicts.capture_preparation();
@@ -291,7 +295,7 @@ impl Driver<'_, '_> {
         settled.map_err(|_| fault("the reused target was not ready"))?;
         batch.results.insert(id, result);
         let status = Ended::Passed;
-        self.publish(&run, Seen::End { target, status });
+        self.publish(Some(&run), Seen::End { target, status });
         Ok(())
     }
 

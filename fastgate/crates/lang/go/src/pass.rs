@@ -14,7 +14,7 @@ use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, SettledAnswer, Sett
 use fastgate_workspace::config::{Run, RunKind};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The questions of Go's release and of its settings.
@@ -43,8 +43,12 @@ impl Drop for ClearObserved {
     }
 }
 
-/// What a pass of the Go target `run` depends on. `ask` runs Go in the target's environment.
-pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs, String> {
+/// What a pass of the Go target `run` depends on, whose programs get `env`. `ask` runs Go in it.
+pub(crate) fn inputs(
+    root: &Path,
+    (run, env): (&Run, &BTreeMap<String, String>),
+    ask: &Ask<'_>,
+) -> Result<PassInputs, String> {
     let _clear = ClearObserved;
     let RunKind::Go(go) = &run.kind else {
         return Err("the target is not a Go target".into());
@@ -79,16 +83,17 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         ..PassInputs::default()
     };
     let top = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
+    let search = env.get("PATH").map_or("", String::as_str);
     let (files, compiler) = beside(
         &settings,
-        (&top, cwd, run),
+        (&top, cwd, OsStr::new(search)),
         ask,
         &question,
         cached_replaces,
         &mut sums,
         &mut found,
     )?;
-    if let Some(why) = native(&listed, &settings, &run.env, compiler) {
+    if let Some(why) = native(&listed, &settings, env, compiler) {
         return Err(why);
     }
     own(&listed, (settings.vendor(), files), &mut sums, &mut found)?;
@@ -100,17 +105,13 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
 /// the checkout.
 fn beside(
     settings: &Settings,
-    (top, cwd, run): (&Path, &Path, &Run),
+    (top, cwd, search): (&Path, &Path, &OsStr),
     ask: &Ask<'_>,
     question: &Question<'_>,
     cached_replaces: Option<(PathBuf, Vec<PathBuf>)>,
     sums: &mut BTreeMap<PathBuf, Option<PathBuf>>,
     found: &mut PassInputs,
 ) -> Result<(Vec<PathBuf>, Option<String>), String> {
-    let search = run.env.get("PATH").map_or_else(
-        || std::env::var_os("PATH").unwrap_or_default(),
-        OsString::from,
-    );
     let mut files = settings.work();
     if matches!(settings.get("GOWORK"), "" | "off") {
         let gomod_path = settings.get("GOMOD");
@@ -123,7 +124,7 @@ fn beside(
             files.extend(replaces);
         }
     }
-    let compilers = compilers(settings, (top, cwd, &search), question, &mut found.facts);
+    let compilers = compilers(settings, (top, cwd, search), question, &mut found.facts);
     files.extend(compilers.files);
     files.extend(settings.profile(cwd));
     Ok((files, compilers.odd))

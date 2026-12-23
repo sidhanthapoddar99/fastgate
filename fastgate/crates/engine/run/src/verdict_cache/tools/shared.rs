@@ -41,6 +41,11 @@ const UNSTAMPABLE_DELEGATORS: [&str; 8] = [
 #[serde(deny_unknown_fields)]
 pub struct SharedMetadata {
     entries: Vec<SharedEntry>,
+    /// The digests of the questions whose tool the coordinator already started once, so that no
+    /// worker starts it again for its key.
+    pub(super) started: Vec<String>,
+    /// The variables that a `wrap` gives another value at each start.
+    pub(super) moved: super::under::Moved,
 }
 
 /// Keyed verification record for a version-manager `which` probe captured by a coordinator.
@@ -104,7 +109,7 @@ impl SharedMetadata {
 
     /// Whether this bundle carries no shared answers.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.started.is_empty() && self.moved.is_empty()
     }
 
     /// Returns a matching shared answer if the keyed query/environment digest, resolved executable
@@ -239,6 +244,10 @@ pub(in crate::verdict_cache) fn manager_answer_digest(
 /// rest on files outside the checkout that nothing stamps, such as a `go.work` in a folder above
 /// and Go's own settings file. One that changed and was put back between the coordinator's look
 /// and the worker's next one would go unseen.
+///
+/// What a target's `wrap` changes is no such question: a worker takes the coordinator's answer, which
+/// was given just before the first workers start. The worker asks again only after its commands ran,
+/// and stores no pass when the answer is another one then.
 pub(super) fn blocks_before_handoff(query: &ToolQuery) -> bool {
     if matches!(classify_probe(query), Some(ProbeKind::RustVersion)) {
         return true;

@@ -10,7 +10,7 @@ mod masker;
 mod url;
 
 pub use masker::{Fate, Masker};
-pub use url::{url_password_spans, url_passwords};
+pub use url::{url_password_spans, url_passwords, without_userinfo};
 
 /// What a secret value is replaced with, wherever fastgate shows text that could hold one.
 pub const MASK: &str = "[redacted]";
