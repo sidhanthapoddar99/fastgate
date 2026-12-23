@@ -1,7 +1,8 @@
 //! Retiring the slice a scratch record names, once its run is gone. The slice is stopped through
 //! its claim, and the record stays unless a proof shows that it holds no process. A record this
 //! build would not write is kept and its slice is never stopped or signalled. A record whose name
-//! systemd must refuse goes before anything is read, because no unit by that name can exist.
+//! systemd must refuse goes before anything is read, because no unit by that name can exist. One
+//! whose start was never confirmed goes when systemd says that it has no such slice.
 
 use super::fault::{Fault, Kind};
 use super::{RetirementError, SliceClaim, client, manager, name, stop_object};
@@ -33,7 +34,13 @@ pub(super) fn recover_with(
         return Ok(());
     }
     let manager = manager::manager_dir().map_err(|why| Fault::new(Kind::Unchecked, why))?;
-    claim.recover(&manager.join(parents).join(claim.name()), deadline, stop)
+    let dir = manager.join(parents).join(claim.name());
+    match claim.recover(&dir, deadline, stop) {
+        Err(kept) if kept.kind == Kind::Unconfirmed && claim.start_is_over(&dir, deadline) => {
+            Ok(())
+        }
+        done => done,
+    }
 }
 
 /// The folders systemd nests slice `name` in, one for each hyphen-separated prefix of its parent,
