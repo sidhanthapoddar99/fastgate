@@ -67,6 +67,34 @@ fn a_build_that_is_alone_leaves_no_room_for_a_case() {
     }
 }
 
+/// A look at the cores helps the workers of the run, which are other processes, for its time only.
+#[test]
+fn a_look_at_idle_cores_counts_for_its_time() {
+    let (_dir, run, turns) = turns(16 * GIB);
+    turns.width(Some(1)).unwrap();
+    let launch = || turns.launch(("a", 0), ANY, (GIB, None)).unwrap();
+    let first = launch().expect("free");
+    let idle = Busy {
+        run: 0,
+        machine: 0,
+        usual: 1,
+    };
+    let allowance = Allowance {
+        memory: 16 * GIB,
+        most: None,
+    };
+    let coordinator = Turns::open(&run, allowance, 8).expect("the same table");
+    for (lasts, starts) in [(Duration::ZERO, false), (Duration::from_secs(60), true)] {
+        assert!(launch().is_none(), "it waits");
+        coordinator.look(idle, lasts).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let more = launch();
+        assert_eq!(more.is_some(), starts, "{lasts:?}");
+        more.into_iter().for_each(|grant| grant.end().unwrap());
+    }
+    first.end().unwrap();
+}
+
 /// A grant that a path drops gave no proof that its processes are gone.
 #[test]
 fn a_dropped_grant_stops_the_run() {
@@ -192,7 +220,9 @@ fn a_table_that_cannot_be_trusted_is_an_error() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let text = |turns: &Turns| turns.folder.read(TABLE).unwrap().expect("a table");
     let good = String::from_utf8(text(&turns)).expect("text");
-    for bad in ["", "{", &good.replacen("\"version\":2", "\"version\":3", 1)] {
+    let version = |of: u32| format!("\"version\":{of}");
+    let newer = good.replacen(&version(table::VERSION), &version(table::VERSION + 1), 1);
+    for bad in ["", "{", &newer] {
         turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
         assert!(turns.launch(("a", 0), ANY, (GIB, None)).is_err(), "{bad}");
         assert!(turns.line("a", 0).ready(1, 0).is_err(), "{bad}");

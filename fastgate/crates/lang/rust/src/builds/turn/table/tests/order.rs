@@ -330,7 +330,7 @@ fn too_little_memory_and_memory_nobody_held_are_errors() {
     let why = |ask| tight.next("a", ask).expect_err("refused");
     assert!(why(build(0, 1)).contains("cannot fund one compiler job"));
     assert!(why(case(0)).contains("cannot fund a launch"));
-    assert!(why(Ask::CaseEnded { bytes: 1 }).contains("nothing held"));
+    assert!(why(CASE_ENDED).contains("nothing held"));
 }
 
 /// Each piece of long work waits at a place of its own, also while a build runs, and a build of no

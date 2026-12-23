@@ -173,11 +173,6 @@ impl Member {
         }
     }
 
-    /// The most launches of the target at once.
-    pub(in crate::runner) fn cap(&self) -> u32 {
-        self.cap
-    }
-
     pub(in crate::runner) fn asker(&self) -> Asker<'_> {
         Asker {
             member: self,

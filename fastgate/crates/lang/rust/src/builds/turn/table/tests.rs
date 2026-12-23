@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod idle;
 mod order;
 
 const MIB: u64 = 1 << 20;
@@ -79,7 +80,24 @@ fn case(place: u32) -> Ask<'static> {
     }
 }
 
-const CASE_ENDED: Ask<'static> = Ask::CaseEnded { bytes: CASE };
+const CASE_ENDED: Ask<'static> = Ask::CaseEnded {
+    room: Room {
+        slots: 1,
+        bytes: CASE,
+        jobs: 0,
+        again: 0,
+    },
+};
+
+/// A look at cores that nothing uses.
+const IDLE: Ask<'static> = Ask::Look {
+    busy: Busy {
+        run: 0,
+        machine: 0,
+        usual: 0,
+    },
+    until: 0,
+};
 
 /// Asks once and keeps the table that comes back.
 fn granted(table: &mut Table, member: &str, ask: Ask<'_>) -> Option<Room> {
@@ -131,6 +149,8 @@ struct World {
     threads: u32,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
+    /// Whether a look can find the cores idle at any time.
+    looks: bool,
 }
 
 fn is_build(ask: &Ask<'_>) -> bool {
@@ -144,7 +164,7 @@ fn is_build(ask: &Ask<'_>) -> bool {
 }
 
 impl World {
-    fn new(table: Table, actors: &[Actor]) -> Self {
+    fn new(table: Table, actors: &[Actor], looks: bool) -> Self {
         Self {
             threads: table.slots,
             table,
@@ -152,6 +172,7 @@ impl World {
             workers: actors.iter().map(|(m, _)| (*m, Worker::Lives)).collect(),
             lost: false,
             wide: true,
+            looks,
         }
     }
 
@@ -167,7 +188,7 @@ impl World {
                 assert!(!self.lost, "something started after a loss: {self:?}");
                 next.at[n] = At::Runs(room);
                 let slots = next.used().slots;
-                let within = room.slots == 0 || slots <= next.table.slots;
+                let within = room.slots == 0 || slots <= next.table.slots + next.table.beyond;
                 assert!(within, "{slots} after a start: {next:?}");
             }
             Err(why) => {
@@ -192,7 +213,7 @@ impl World {
                 (Worker::Lives, At::Asks) => worlds.push(self.asked(actors, n).0),
                 (Worker::Lives, At::Runs(room)) => {
                     let ended = match work {
-                        Ask::Case { .. } => Ask::CaseEnded { bytes: room.bytes },
+                        Ask::Case { .. } => Ask::CaseEnded { room },
                         _ => Ask::LongEnded,
                     };
                     let mut next = self.told(member, ended);
@@ -228,6 +249,9 @@ impl World {
                 }
                 Worker::Settled => {}
             }
+        }
+        if self.looks {
+            worlds.push(self.told("coordinator", IDLE));
         }
         if self.wide {
             let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
@@ -276,8 +300,16 @@ impl World {
     fn check(&self, actors: &[Actor]) {
         let Room { bytes, slots, .. } = self.used();
         assert!(bytes <= self.table.allowance.memory, "{bytes}: {self:?}");
-        // What ran when the run shrank goes on, so the table can hold more than its slots.
-        assert!(slots <= self.threads, "{slots}: {self:?}");
+        // What ran when the run shrank goes on, so the table can hold more than its slots. So does a
+        // case that the idle cores let start.
+        let beyond = self.table.beyond;
+        assert!(slots <= self.threads + beyond, "{slots}: {self:?}");
+        if beyond > 0 {
+            let cases = actors.iter().zip(&self.at).filter(|((_, ask), at)| {
+                matches!(ask, Ask::Case { .. }) && matches!(at, At::Runs(_))
+            });
+            assert!(cases.count() as u32 > beyond, "{self:?}");
+        }
         assert!(self.table.slots <= self.threads, "it grew: {self:?}");
         let builds = actors.iter().zip(&self.at);
         let builds = builds.filter(|((_, ask), at)| is_build(ask) && matches!(at, At::Runs(_)));
@@ -287,14 +319,15 @@ impl World {
         let died = self.workers.values().any(|worker| *worker == Worker::Died);
         if over && !died && !self.lost {
             assert_eq!(self.table.held(true), Room::default(), "{self:?}");
+            assert_eq!(self.table.beyond, 0, "{self:?}");
             assert!(self.table.line.is_empty() && self.table.waiting.is_empty());
         }
     }
 }
 
 /// Visits every world that `actors` can reach, and returns how many there are.
-fn walk(table: Table, actors: &[Actor]) -> usize {
-    let start = World::new(table, actors);
+fn walk(table: Table, actors: &[Actor], looks: bool) -> usize {
+    let start = World::new(table, actors, looks);
     let mut seen = BTreeSet::from([start.clone()]);
     let mut left = vec![start];
     while let Some(world) = left.pop() {
@@ -309,7 +342,8 @@ fn walk(table: Table, actors: &[Actor]) -> usize {
 }
 
 /// Walks through every order of `actors` on a run that is short of memory, on one that has plenty and
-/// on a plain one, each with a thread for one test and for three.
+/// on a plain one, each with a thread for one test and for three, and with idle cores on one of two
+/// threads.
 fn holds(actors: &[Actor]) {
     let plain = Allowance {
         memory: 4096 * MIB,
@@ -318,10 +352,11 @@ fn holds(actors: &[Actor]) {
     let amounts = [2048, 4096, 9216].map(|mib| gate(mib * MIB));
     for allowance in amounts.into_iter().chain([plain]) {
         for slots in [1, 3] {
-            let count = walk(Table::new(allowance, slots), actors);
+            let count = walk(Table::new(allowance, slots), actors, false);
             assert!(count > 100, "{count}");
         }
     }
+    walk(Table::new(amounts[2], 2), actors, true);
 }
 
 fn small(place: u32) -> Ask<'static> {
@@ -372,27 +407,40 @@ fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
     ]);
 }
 
-/// Cases of every rank beside a build and a suite: whoever goes first, none is left waiting.
-#[test]
-fn no_order_of_cases_with_other_ranks_breaks_a_rule() {
-    let ranked = |place, next| Ask::Case {
+fn ranked(place: u32, next: Next) -> Ask<'static> {
+    Ask::Case {
         next,
         place,
         each: CASE,
         job: None,
-    };
+    }
+}
+
+const SHORT: Takes = Takes::Millis(1);
+const LONG: Takes = Takes::Millis(90_000);
+
+/// Cases of every rank beside a suite: whoever goes first, none is left waiting.
+#[test]
+fn no_order_of_cases_with_other_ranks_breaks_a_rule() {
     let case = |failed, takes| Next::Case { failed, takes };
-    let (short, long) = (Takes::Millis(1), Takes::Millis(90_000));
     holds(&[
-        ("a", ranked(0, case(false, short))),
-        ("b", ranked(1, case(false, long))),
-        ("c", ranked(2, case(true, short))),
+        ("a", ranked(0, case(false, SHORT))),
+        ("b", ranked(1, case(false, LONG))),
+        ("c", ranked(2, case(true, SHORT))),
         ("s", small(3)),
     ]);
+}
+
+#[test]
+fn no_order_of_a_listing_cases_and_a_build_breaks_a_rule() {
+    let case = |takes| Next::Case {
+        failed: false,
+        takes,
+    };
     holds(&[
-        ("a", ranked(0, case(false, long))),
+        ("a", ranked(0, case(LONG))),
         ("b", ranked(1, Next::Listing)),
-        ("c", ranked(2, case(false, Takes::Unknown))),
+        ("c", ranked(2, case(Takes::Unknown))),
         ("d", build(3, 2)),
     ]);
 }

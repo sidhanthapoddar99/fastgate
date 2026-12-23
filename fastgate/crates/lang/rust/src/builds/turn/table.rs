@@ -13,6 +13,11 @@
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
 //!   with the fewest running, so no target waits until another has started all of its own. A target
 //!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
+//! - A case that waits for a timer or a server holds a slot and uses no core. So while the cores are
+//!   seen idle, one case at a time starts beyond the slots ([`Table::looked`]). It is charged its
+//!   whole memory as any other, so the memory says how many there can be. It never starts beside
+//!   work other than cases, which may have time limits or repeat a failed test by itself, and never
+//!   beside a case that failed the last time, because that one should meet less load, not more.
 //!
 //! Room belongs to a row and never to a process. A worker gives back what it holds once it has
 //! shown its processes gone. When a worker dies its rows stay, and only the run's coordinator
@@ -20,6 +25,7 @@
 
 mod ask;
 
+pub use ask::Busy;
 pub(crate) use ask::{Answer, Ask, Long, Next, Room, Takes};
 
 use fastgate_run::machine::Allowance;
@@ -28,7 +34,10 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// Another version's table is a fault, never an empty one.
-pub(super) const VERSION: u32 = 2;
+pub(super) const VERSION: u32 = 3;
+
+/// A whole core, in the unit of [`Busy`].
+const CORE: u32 = 100;
 
 /// What one run's work holds and waits for.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -53,8 +62,20 @@ pub(super) struct Table {
     silent: BTreeMap<u32, String>,
     /// The targets that have a launch waiting, by their place, with what it is and its bytes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
+    /// The room for one more case than ran at the last look, which found a core idle.
+    more: Option<More>,
+    /// The cases that run beyond the run's slots, on the cores that the others leave idle.
+    beyond: u32,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
+}
+
+/// Cases may start beyond the run's slots while fewer than `slots` are held, and until `until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct More {
+    slots: u32,
+    until: u64,
 }
 
 impl Table {
@@ -69,6 +90,8 @@ impl Table {
             line: BTreeMap::new(),
             silent: BTreeMap::new(),
             waiting: BTreeMap::new(),
+            more: None,
+            beyond: 0,
             refused: None,
         }
     }
@@ -80,6 +103,12 @@ impl Table {
             next.allowance = allowance;
         }
         next
+    }
+
+    /// Forgets a look at the cores that is too old at the time `now`, or when that is not known.
+    pub(super) fn expire(&mut self, now: Option<u64>) {
+        let old = |more: &mut More| now.is_none_or(|now| more.until < now);
+        self.more.take_if(old);
     }
 
     pub(super) fn known(&self) -> bool {
@@ -108,8 +137,8 @@ impl Table {
                 next.long_ended(member);
                 nothing
             }
-            Ask::CaseEnded { bytes } => {
-                next.case_ended(member, bytes)?;
+            Ask::CaseEnded { room } => {
+                next.case_ended(member, room)?;
                 nothing
             }
             Ask::NoCase { place } => {
@@ -125,6 +154,10 @@ impl Table {
                 nothing
             }
             Ask::Width { slots } => next.width(slots),
+            Ask::Look { busy, until } => {
+                next.looked(busy, until);
+                nothing
+            }
             _ if self.refused.is_some() => return Err(self.refused.clone().unwrap_or_default()),
             Ask::Long {
                 place,
@@ -266,7 +299,7 @@ impl Table {
             } => Room {
                 slots,
                 bytes: self.suite_bytes(processes, each),
-                jobs: 0,
+                ..Room::default()
             },
             Long::Build { .. } if self.turn.is_some() => return None,
             Long::Build {
@@ -280,9 +313,9 @@ impl Table {
                 let left = self.allowance.memory.saturating_sub(suites);
                 let jobs = build_jobs(width, left, (each, beside));
                 Room {
-                    slots: 0,
                     bytes: u64::from(jobs) * each,
                     jobs,
+                    ..Room::default()
                 }
             }
             // A call that runs doctests keeps the turn and the width it starts with until they end.
@@ -304,6 +337,7 @@ impl Table {
                     slots: jobs,
                     bytes: u64::from(jobs) * each,
                     jobs,
+                    again: 0,
                 }
             }
         };
@@ -325,6 +359,7 @@ impl Table {
             slots: sum.slots.saturating_add(room.slots),
             bytes: sum.bytes.saturating_add(room.bytes),
             jobs: sum.jobs.saturating_add(room.jobs),
+            again: sum.again.saturating_add(room.again),
         })
     }
 
@@ -334,7 +369,7 @@ impl Table {
         Room {
             slots: self.slots.saturating_sub(held.slots),
             bytes: self.allowance.memory.saturating_sub(held.bytes),
-            jobs: 0,
+            ..Room::default()
         }
     }
 
@@ -354,7 +389,9 @@ impl Table {
         // Whoever gets a slot holds back nobody.
         self.waits_no_more(member, place);
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
-        let now = self.free(true);
+        let mut now = self.free(true);
+        let beyond = now.slots == 0 && job.is_none() && self.may_go_beyond(next);
+        now.slots += u32::from(beyond);
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, bytes))| {
             self.turn_of(member, *place, *next) > turn && fits(now, *bytes)
@@ -366,14 +403,55 @@ impl Table {
         let job = job.map(|each| self.allowance.charge(each));
         let job = job.filter(|bytes| fits(now, *bytes));
         let bytes = job.unwrap_or(bytes);
+        let again = failed(next).into();
         let held = self.cases.entry(member.to_owned()).or_default();
         held.slots += 1;
         held.bytes += bytes;
+        held.again += again;
+        self.beyond += u32::from(beyond);
         Ok(Answer::Granted(Room {
             slots: 1,
             bytes,
             jobs: job.is_some().into(),
+            again,
         }))
+    }
+
+    /// Whether the launch `next` may start although every slot is held. While the run has more cases
+    /// than threads because it lost some, it has to give those back first.
+    fn may_go_beyond(&self, next: Next) -> bool {
+        let held = self.held(true);
+        let more = self.more.is_some_and(|more| held.slots < more.slots);
+        let own = held.slots == self.slots.saturating_add(self.beyond);
+        more && own && self.only_cases() && held.again == 0 && !failed(next)
+    }
+
+    /// Whether nothing but cases holds a slot.
+    fn only_cases(&self) -> bool {
+        self.held(false).slots == 0
+    }
+
+    /// Lets one more case than runs now start until `until`, when a case waits although a whole core
+    /// was idle. Both the run and the machine must have left one: the run of its own threads, and the
+    /// machine of those that all runs share, which are fewer than a run that is alone can borrow.
+    /// Otherwise no more start beyond the slots, and those that did run on.
+    fn looked(&mut self, busy: Busy, until: u64) {
+        let one_of =
+            |threads: u32, busy: u32| busy.saturating_add(CORE) <= threads.saturating_mul(CORE);
+        let shared = busy.usual.max(self.slots);
+        let idle = one_of(self.slots, busy.run) && one_of(shared, busy.machine);
+        let held = self.held(true).slots;
+        let waits = held >= self.slots && !self.waiting.is_empty() && self.only_cases();
+        self.more = (idle && waits).then_some(More {
+            slots: held + 1,
+            until,
+        });
+    }
+
+    /// After a slot came back, or the run got more, a case that ran beyond them has one of its own.
+    fn within(&mut self) {
+        let over = self.held(true).slots.saturating_sub(self.slots);
+        self.beyond = self.beyond.min(over);
     }
 
     /// Where a target stands among those that wait for a slot. The greatest is first.
@@ -382,10 +460,11 @@ impl Table {
         (next, Reverse(runs), Reverse(place))
     }
 
-    fn case_ended(&mut self, member: &str, bytes: u64) -> Result<(), String> {
-        let fault = || format!("{bytes} bytes came back that nothing held");
+    fn case_ended(&mut self, member: &str, room: Room) -> Result<(), String> {
+        let fault = || format!("{} bytes came back that nothing held", room.bytes);
         let held = self.cases.get_mut(member).ok_or_else(fault)?;
-        held.bytes = held.bytes.checked_sub(bytes).ok_or_else(fault)?;
+        held.bytes = held.bytes.checked_sub(room.bytes).ok_or_else(fault)?;
+        held.again = held.again.checked_sub(room.again).ok_or_else(fault)?;
         held.slots -= 1;
         if held.slots == 0 {
             let left = self.cases.remove(member).map_or(0, |room| room.bytes);
@@ -393,20 +472,24 @@ impl Table {
                 return Err(format!("{left} bytes of ended launches did not come back"));
             }
         }
+        self.within();
         Ok(())
     }
 
     /// Sets the run's threads to `slots`, when given, and answers how many are in use: a slot for
-    /// each test process, and the compiler jobs of the build beyond the slots it holds itself.
+    /// each test process that has one, and the compiler jobs of the build beyond the slots it holds
+    /// itself.
     fn width(&mut self, slots: Option<u32>) -> Answer {
         self.slots = slots.map_or(self.slots, |slots| slots.max(1));
+        self.within();
         let build = self
             .turn
             .as_ref()
             .map_or(Room::default(), |(_, room)| *room);
-        let beyond = build.jobs.saturating_sub(build.slots);
+        let jobs = build.jobs.saturating_sub(build.slots);
+        let slots = self.held(true).slots.saturating_sub(self.beyond);
         Answer::Granted(Room {
-            slots: self.held(true).slots.saturating_add(beyond),
+            slots: slots.saturating_add(jobs),
             ..Room::default()
         })
     }
@@ -430,6 +513,7 @@ impl Table {
     fn gone(&mut self, member: &str) {
         self.long_ended(member);
         self.cases.remove(member);
+        self.within();
         self.waiting.retain(|_, (who, ..)| who != member);
     }
 }
@@ -444,6 +528,11 @@ fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
     }
     let beside = left.saturating_sub(beside) / each.max(1);
     width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
+}
+
+/// Whether `next` is a case that failed the last time, so this run repeats it.
+fn failed(next: Next) -> bool {
+    matches!(next, Next::Case { failed: true, .. })
 }
 
 fn is_suite(work: Long) -> bool {

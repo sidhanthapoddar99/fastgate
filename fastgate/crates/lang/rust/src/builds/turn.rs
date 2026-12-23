@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+pub use table::Busy;
 use table::{Answer, Ask, Long, Room, Table};
 pub(crate) use table::{Next, Takes};
 
@@ -107,7 +108,7 @@ impl Grant {
     pub(crate) fn end(mut self) -> Result<(), String> {
         let ask = match std::mem::replace(&mut self.held, Held::Settled) {
             Held::Build(_) => Ask::LongEnded,
-            Held::Launch(room) => Ask::CaseEnded { bytes: room.bytes },
+            Held::Launch(room) => Ask::CaseEnded { room },
             Held::Settled => return Ok(()),
         };
         let why = match self.turns.ask(&self.member, ask) {
@@ -360,6 +361,15 @@ impl Turns {
         }
     }
 
+    /// Tells the run how many cores were `busy` just now, which counts for the time `lasts`. While one
+    /// is idle and its cases hold every slot, one more case than now may start.
+    pub fn look(&self, busy: Busy, lasts: Duration) -> Result<(), String> {
+        let Some(until) = now().and_then(|now| now.checked_add(millis(lasts)?)) else {
+            return Ok(());
+        };
+        self.ask("", Ask::Look { busy, until }).map(drop)
+    }
+
     /// Why nothing of the run may start any more, when a part of it stopped the run.
     ///
     /// It takes no lock, so a look never waits for a writer. It reads the refusal's own file, which
@@ -390,7 +400,8 @@ impl Turns {
         // Every look takes the lock: a file read without it may be the one a writer has just
         // replaced, which then has no name left and cannot be shown to be the run's own.
         let _lock = self.lock()?;
-        let table = self.read()?;
+        let mut table = self.read()?;
+        table.expire(now());
         let (next, answer) = table.next(member, ask)?;
         if table.refused().is_none()
             && let Some(why) = next.refused()
@@ -426,6 +437,15 @@ impl Turns {
         let bytes = serde_json::to_vec(table).map_err(|why| why.to_string())?;
         self.folder.replace(TABLE, &bytes)
     }
+}
+
+/// The time in milliseconds on the clock that all processes of this machine share.
+fn now() -> Option<u64> {
+    fastgate_base::deadline::monotonic_now().and_then(millis)
+}
+
+fn millis(time: Duration) -> Option<u64> {
+    u64::try_from(time.as_millis()).ok()
 }
 
 #[cfg(test)]

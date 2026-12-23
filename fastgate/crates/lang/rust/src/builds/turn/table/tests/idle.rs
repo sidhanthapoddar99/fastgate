@@ -1,0 +1,209 @@
+//! Cases beyond the run's slots, while its cores are idle.
+
+use super::*;
+
+/// The run of `slots` threads with `cases` cases of `a` that hold them all and one of `b` that waits.
+fn full(memory: u64, slots: u32) -> Table {
+    let mut table = table(memory, slots);
+    for _ in 0..slots {
+        assert!(starts(&mut table, "a", case(1)));
+    }
+    assert!(!starts(&mut table, "b", case(2)), "every slot is held");
+    table
+}
+
+/// A look that found so many hundredths of a core busy, on a machine whose runs share `usual`
+/// threads.
+fn look(table: &mut Table, (run, machine, usual): (u32, u32, u32)) {
+    let busy = Busy {
+        run,
+        machine,
+        usual,
+    };
+    assert!(starts(table, "run", Ask::Look { busy, until: 100 }));
+}
+
+fn failed_before(place: u32) -> Ask<'static> {
+    Ask::Case {
+        place,
+        next: Next::Case {
+            failed: true,
+            takes: Takes::Unknown,
+        },
+        each: CASE,
+        job: None,
+    }
+}
+
+fn in_use(table: &mut Table) -> u32 {
+    let room = granted(table, "run", Ask::Width { slots: None });
+    room.expect("an answer").slots
+}
+
+#[test]
+fn one_more_case_starts_for_each_look_that_finds_a_core_idle() {
+    let mut table = full(64 * CASE, 2);
+    look(&mut table, (100, 100, 2));
+    let room = granted(&mut table, "b", case(2)).expect("a core is idle");
+    assert_eq!((room.slots, room.bytes), (1, CASE), "at its whole charge");
+    assert!(!starts(&mut table, "b", case(2)), "one for each look");
+    look(&mut table, (100, 100, 2));
+    assert!(starts(&mut table, "b", case(2)));
+    assert!(!starts(&mut table, "b", case(2)));
+    look(&mut table, (101, 101, 2));
+    assert!(!starts(&mut table, "b", case(2)), "no whole core is idle");
+}
+
+/// The run and the machine must both have left a core idle. Another run, or a server that the cases
+/// use, can keep the machine busy while the run itself does nothing.
+#[test]
+fn no_case_goes_beyond_the_slots_when_one_reading_shows_no_idle_core() {
+    for (busy, goes) in [
+        ((0, 0, 2), true),
+        ((150, 0, 2), false),
+        ((0, 150, 2), false),
+        ((0, 500, 6), true),
+        ((0, 550, 6), false),
+        // A run that borrowed threads has more than the machine's runs usually share.
+        ((0, 100, 1), true),
+    ] {
+        let mut table = full(64 * CASE, 2);
+        look(&mut table, busy);
+        assert_eq!(starts(&mut table, "b", case(2)), goes, "{busy:?}");
+    }
+}
+
+#[test]
+fn a_look_that_is_too_old_counts_as_none() {
+    for (now, goes) in [(Some(100), true), (Some(101), false), (None, false)] {
+        let mut table = full(64 * CASE, 2);
+        look(&mut table, (0, 0, 2));
+        table.expire(now);
+        assert_eq!(starts(&mut table, "b", case(2)), goes, "{now:?}");
+    }
+}
+
+#[test]
+fn a_look_helps_only_a_case_that_waits_while_every_slot_is_held() {
+    let mut table = table(64 * CASE, 2);
+    assert!(starts(&mut table, "a", case(1)));
+    look(&mut table, (0, 0, 2));
+    assert!(starts(&mut table, "a", case(1)), "the run's second thread");
+    assert!(
+        !starts(&mut table, "a", case(1)),
+        "one was free at the look"
+    );
+    granted(&mut table, "a", Ask::NoCase { place: 1 });
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "a", case(1)), "none waited at the look");
+}
+
+#[test]
+fn the_memory_says_how_many_cases_go_beyond_the_slots() {
+    let mut table = full(3 * CASE + CASE / 2, 2);
+    for goes in [true, false, false] {
+        look(&mut table, (0, 0, 2));
+        assert_eq!(starts(&mut table, "b", case(2)), goes);
+    }
+    assert!(table.held(true).bytes <= table.allowance.memory);
+}
+
+/// A suite can have a time limit for a test, or repeat one that failed, and nobody outside sees it.
+#[test]
+fn no_case_goes_beyond_the_slots_beside_a_suite_or_doctests() {
+    for (long, held) in [(suite(0, 1, CASE), 1), (doctests(0, 1, 1), 1)] {
+        let mut table = table(64 * CASE, 3);
+        assert!(starts(&mut table, "s", long));
+        for _ in held..3 {
+            assert!(starts(&mut table, "a", case(1)));
+        }
+        assert!(!starts(&mut table, "a", case(1)));
+        look(&mut table, (0, 0, 3));
+        assert!(!starts(&mut table, "a", case(1)));
+        granted(&mut table, "s", Ask::LongEnded);
+        assert!(starts(&mut table, "a", case(1)), "its slot is free");
+        assert!(!starts(&mut table, "a", case(1)));
+        look(&mut table, (0, 0, 3));
+        assert!(starts(&mut table, "a", case(1)), "only cases run now");
+    }
+}
+
+/// A doctest call compiles, so it leaves no core idle.
+#[test]
+fn a_doctest_call_starts_on_a_slot_of_its_own() {
+    let mut table = full(64 * CASE, 2);
+    let call = Ask::Case {
+        place: 2,
+        next: ANY,
+        each: CASE,
+        job: Some(JOB),
+    };
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "b", call));
+    granted(&mut table, "a", CASE_ENDED);
+    assert_eq!(
+        granted(&mut table, "b", call).map(|room| room.jobs),
+        Some(1)
+    );
+}
+
+/// A case that failed the last time meets no more load than the run's threads allow: it waits for a
+/// slot of its own, and while it waits or runs no other goes beyond the slots.
+#[test]
+fn no_case_goes_beyond_the_slots_beside_one_that_failed_the_last_time() {
+    let mut table = full(64 * CASE, 2);
+    look(&mut table, (0, 0, 2));
+    assert!(
+        !starts(&mut table, "c", failed_before(3)),
+        "not beyond them"
+    );
+    assert!(!starts(&mut table, "b", case(2)), "it waits and goes first");
+    granted(&mut table, "a", CASE_ENDED);
+    let room = granted(&mut table, "c", failed_before(3)).expect("a slot");
+    assert_eq!(room.again, 1);
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "b", case(2)), "it runs");
+    granted(&mut table, "c", Ask::CaseEnded { room });
+    assert!(starts(&mut table, "b", case(2)), "its slot is free");
+    assert!(starts(&mut table, "b", case(2)), "and none is repeated now");
+}
+
+/// A run gives threads back as soon as its own count allows. The cases beyond them hold none.
+#[test]
+fn a_case_beyond_the_slots_holds_no_thread_of_the_run() {
+    let mut table = full(64 * CASE, 2);
+    for _ in 0..2 {
+        look(&mut table, (0, 0, 2));
+        assert!(starts(&mut table, "b", case(2)));
+        assert!(!starts(&mut table, "b", case(2)));
+    }
+    assert_eq!((table.held(true).slots, in_use(&mut table)), (4, 2));
+    granted(&mut table, "a", CASE_ENDED);
+    assert_eq!(in_use(&mut table), 2, "one of the others takes its thread");
+    granted(&mut table, "run", Ask::Width { slots: Some(1) });
+    assert_eq!(in_use(&mut table), 2, "two cases have one each");
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "b", case(2)), "it gives one back first");
+    granted(&mut table, "a", CASE_ENDED);
+    assert_eq!((table.held(true).slots, in_use(&mut table)), (2, 1));
+    granted(&mut table, "b", Ask::Gone);
+    assert_eq!((table.held(true).slots, table.beyond), (0, 0));
+
+    let mut table = full(64 * CASE, 2);
+    look(&mut table, (0, 0, 2));
+    assert!(starts(&mut table, "b", case(2)));
+    granted(&mut table, "run", Ask::Width { slots: Some(4) });
+    assert_eq!(in_use(&mut table), 3, "there is a thread for each");
+}
+
+/// A suite that waits keeps the room that comes free, so no look lets a case pass it.
+#[test]
+fn no_case_goes_beyond_the_slots_before_a_suite_that_waits() {
+    let mut table = full(64 * CASE, 2);
+    assert!(!starts(&mut table, "s", suite(3, 2, CASE)));
+    look(&mut table, (0, 0, 2));
+    assert!(!starts(&mut table, "b", case(2)));
+    granted(&mut table, "a", CASE_ENDED);
+    granted(&mut table, "a", CASE_ENDED);
+    assert!(starts(&mut table, "s", suite(3, 2, CASE)));
+}

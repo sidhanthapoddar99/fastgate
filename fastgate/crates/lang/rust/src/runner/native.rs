@@ -64,6 +64,7 @@ impl RustRunner<'_> {
             case_wrap: &self.settings.case_wrap,
             database,
             member,
+            width: planned.width,
             doctests: beside.as_ref(),
             edited: &edited,
         };

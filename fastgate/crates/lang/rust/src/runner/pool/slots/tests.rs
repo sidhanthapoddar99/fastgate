@@ -72,6 +72,28 @@ fn a_target_at_its_cap_starts_nothing_and_holds_nobody_back() {
     [own, other, next].into_iter().for_each(end);
 }
 
+/// While a core is idle a target has more cases at once than the run has threads, but never more than
+/// its own cap.
+#[test]
+fn idle_cores_take_a_target_beyond_the_runs_threads_to_its_cap() {
+    let (_dir, [target]) = members(2, [3]);
+    let (turns, _) = target.run.as_ref().expect("a run's target");
+    let asker = target.asker();
+    let mut all = vec![got(&asker).expect("free"), got(&asker).expect("free")];
+    let idle = crate::builds::turn::Busy {
+        run: 100,
+        machine: 100,
+        usual: 2,
+    };
+    for _ in 0..2 {
+        assert!(got(&asker).is_none());
+        turns.look(idle, Duration::from_secs(60)).expect("written");
+        all.extend(got(&asker));
+    }
+    assert_eq!(all.len(), 3);
+    all.into_iter().for_each(end);
+}
+
 /// The first target in line gets the next slot, until it says that it has nothing to start.
 #[test]
 fn a_target_that_rests_leaves_the_line() {
