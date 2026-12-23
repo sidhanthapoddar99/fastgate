@@ -44,7 +44,7 @@ pub fn change(
         unverified_count: 0,
         unnamed: None,
     };
-    if outcome == PreparationOutcome::Blocked
+    if outcome != PreparationOutcome::Unproven
         && let Some((loaded, repo)) = project
     {
         cargo_advice::advise(&mut note, loaded, repo, redactor);

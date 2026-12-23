@@ -27,7 +27,7 @@ pub(super) struct Made {
     rewrites: Option<GlobScope>,
     rewrites_globs: Vec<String>,
     /// The project's folder, where the globs begin.
-    project: PathBuf,
+    pub(super) project: PathBuf,
 }
 
 impl Made {
@@ -88,6 +88,15 @@ impl Made {
     /// time, or by the target's own fresh run, which `publishing` says this comparison follows.
     pub(super) fn may_write(&self, path: &Path, publishing: bool) -> bool {
         self.in_steps(path) || publishing && self.has(&self.rewrites, path)
+    }
+
+    /// Whether the config names steps, and not the target, as the writers of the file at `path`.
+    pub(super) fn by_steps_alone(&self, path: &Path) -> bool {
+        self.in_steps(path) && !self.has(&self.rewrites, path)
+    }
+
+    pub(super) fn has_steps(&self) -> bool {
+        self.steps.is_some()
     }
 
     fn in_steps(&self, path: &Path) -> bool {

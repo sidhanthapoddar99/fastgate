@@ -290,6 +290,7 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
         .computed
         .insert("scripts/run.sh:4".to_owned());
     pending.before.test_files = Some(vec!["a.test.ts".to_owned(), "b.test.ts".to_owned()]);
+    pending.before.leads_back = true;
     pending.before.data_note = " (data note once)".to_owned();
     if let Some((_, note)) = coord.decisions.get_mut("alpha") {
         note.why.push_str(" (data note once)");
@@ -312,6 +313,10 @@ fn handoff_preserves_computed_warnings_and_test_files_without_duplicating_data_n
         worker.test_files("alpha"),
         Some(&["a.test.ts".to_owned(), "b.test.ts".to_owned()][..]),
         "worker must preserve keyed test_files from coordinator handoff"
+    );
+    assert!(
+        worker.leads_back("alpha") == Some(true),
+        "the worker asks no `wrap` again"
     );
     assert!(
         worker.wrong.iter().any(
@@ -432,7 +437,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 9), ("/before", 6)] {
+    for (part, count) in [("", 7), ("/choice", 9), ("/before", 7)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

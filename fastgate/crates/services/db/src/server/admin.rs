@@ -31,6 +31,8 @@ pub(crate) enum Traffic {
 }
 
 mod board;
+mod gone;
+pub(crate) use gone::remove_gone;
 
 thread_local! {
     /// The deadline of the target whose database work runs on this thread, if any.
@@ -84,7 +86,7 @@ pub(crate) fn take(port: u16, traffic: Traffic, until: Option<Instant>) -> io::R
 /// own build lock behind it then answers at once.
 pub(crate) fn build_turn(port: u16, name: &str, until: Option<Instant>) -> io::Result<Held> {
     let place = lock::admission_dir()?.join(format!("template-{port}-{name}.lock"));
-    if let Some(held) = lock::try_acquire(&place, Mode::Exclusive)? {
+    if let Some(held) = lock::try_acquire_removable(&place, Mode::Exclusive)? {
         return Ok(held);
     }
     eprintln!("fastgate: waiting for another run to finish building template {name}");
@@ -97,7 +99,7 @@ pub(crate) fn build_turn(port: u16, name: &str, until: Option<Instant>) -> io::R
 fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Result<Held> {
     let until = DEADLINE.get().or(until);
     for place in places {
-        if let Some(held) = lock::try_acquire(place, Mode::Exclusive)? {
+        if let Some(held) = lock::try_acquire_removable(place, Mode::Exclusive)? {
             return Ok(held);
         }
     }

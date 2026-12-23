@@ -409,7 +409,7 @@ pub(super) fn guarded_build(
 
     // Call 1 takes the run's turn before it probes `rustc -vV` and takes Step 1's snapshot, so
     // Step 1 always observes the settled records of the build before it.
-    let turn = || fund(ctx, funding, (whole_run(ctx), 0), deadline);
+    let turn = || fund(ctx, funding, (whole_run(ctx), 0), extra_env, deadline);
     let first = turn()?;
     let collect_observed = !matches!(
         ctx.builder_compiler,
@@ -846,7 +846,8 @@ pub(super) fn capture(
 const LEFT: &str = "a Cargo command left a process running";
 
 /// Runs one Cargo build as `funded` funds it, at a lower priority than the run's cases. `stdout`
-/// sees Cargo's messages as they come, and `on_exit` a Cargo that ended by itself. What it was funded with goes back once its processes are gone, and only then.
+/// sees Cargo's messages as they come, and `on_exit` a Cargo that ended by itself. What it was funded
+/// with goes back once its processes are gone, and only then.
 pub(super) fn run_build(
     ctx: &RunCtx<'_>,
     args: &[String],
@@ -858,10 +859,12 @@ pub(super) fn run_build(
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);
+    funded.launching();
     let run = |launcher: &Launcher| {
         let ran = super::lock_wait::watched(ctx, |watch| {
             let left = remaining(ctx, deadline)?;
-            launcher.run_build(args, &env, left, MAX_OUTPUT, stdout, watch)
+            let opening = funded.opening();
+            launcher.run_build((opening, args), &env, left, MAX_OUTPUT, stdout, watch)
         });
         let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
         if let Some(Placement::Lane(lane)) = ctx.placement {
@@ -873,10 +876,10 @@ pub(super) fn run_build(
         ran
     };
     let until = super::clock::real(deadline);
-    funded.launching();
     let Apart { ran, retired } = ctx.launcher.apart(until, run);
-    if let Err(why) = funded.settle(&retired) {
-        return Err(incomplete(ctx, why));
+    match funded.settle(&retired) {
+        Ok(jobs) => ctx.launcher.compiled(jobs),
+        Err(why) => return Err(incomplete(ctx, why)),
     }
     let ran = ran?;
     if retired? != Retire::Clean {

@@ -67,6 +67,25 @@ impl LaunchEnv {
         }
     }
 
+    /// All that a launch starts with, `inherited` being fastgate's own variables now. `None` when it
+    /// inherits one that is not text.
+    pub fn whole(
+        &self,
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Option<BTreeMap<String, String>> {
+        let own = |name: &OsString| {
+            name.to_str()
+                .is_some_and(|name| self.set.contains_key(name))
+        };
+        let text = |(name, value): (OsString, OsString)| {
+            Some((name.into_string().ok()?, value.into_string().ok()?))
+        };
+        let inherits = self.inherits(inherited).filter(|(name, _)| !own(name));
+        let mut all: BTreeMap<_, _> = inherits.map(text).collect::<Option<_>>()?;
+        all.extend(self.set.clone());
+        Some(all)
+    }
+
     /// What a launch inherits of `inherited`, fastgate's own variables: nothing when isolated,
     /// else all but the removed names.
     pub fn inherits(

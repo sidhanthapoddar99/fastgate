@@ -123,7 +123,7 @@ fn watcher(place: &Path) {
 /// The place at `path`, once its holder lets it go. A signal that ends the wait early waits again.
 fn wait_for(path: &Path) -> io::Result<Held> {
     loop {
-        match lock::acquire(path, Mode::Exclusive) {
+        match lock::acquire_removable(path, Mode::Exclusive) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             taken => return taken,
         }

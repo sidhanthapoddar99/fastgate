@@ -80,7 +80,7 @@ pub struct Request<'a> {
     /// The files the run's change holds, relative to `root`, for runners to order by.
     pub changed: &'a [String],
     pub machine: &'a dyn Machine,
-    pub case_key: &'a dyn Fn(&str) -> Option<String>,
+    pub case_key: &'a (dyn Fn(&str) -> Option<String> + Sync),
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// Preparation verified by the coordinator of this leaf.
     pub prepared: Option<&'a Prepared>,
@@ -887,6 +887,11 @@ fn start(
         })
         .and_then(|cache| cache.probes(t.name));
     let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
+    let looked = cache.as_deref();
+    let leads_back = match t.run.wrap.is_empty() {
+        true => Some(true),
+        false => looked.and_then(|cache| cache.leads_back(t.name)),
+    };
     let started = target::In { compiler, ..*t };
     let leaf = target::run(
         req,
@@ -895,7 +900,7 @@ fn start(
         watch,
         stage.progress,
         stage.phase,
-        (probes, test_files),
+        (probes, test_files, leads_back),
     );
     let leaf = match workers {
         Some(workers) => workers.close(req, t, leaf),

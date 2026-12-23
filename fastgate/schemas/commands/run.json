@@ -696,6 +696,16 @@
           "enum": ["group", "whole", "alone"],
           "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, `whole`, the target's whole declared build, which a run of only the packages an edit reached takes its tests from when the build folder already held it, or `alone`, the packages it runs, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."
         },
+        "compiler_jobs": {
+          "type": "object",
+          "description": "The compiler jobs of this Rust target's own build calls. A build that starts while the run has few threads can get more while it runs, on Linux. Absent when it made none, or when the run does not set them.",
+          "required": ["start", "most"],
+          "additionalProperties": false,
+          "properties": {
+            "start": { "type": "integer", "minimum": 1, "description": "The jobs a build call started with, the fewest of them when there were several." },
+            "most": { "type": "integer", "minimum": 1, "description": "The most that one could use at any time." }
+          }
+        },
         "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
         "cache": { "$ref": "#/$defs/verdict_cache" },
         "shadow": { "$ref": "#/$defs/shadow" },

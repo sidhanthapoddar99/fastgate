@@ -205,6 +205,11 @@ pub(super) fn run_needed(
             fresh,
             redactor: &req.redactor,
         };
+        let mut waiting = Vec::new();
+        if let Some(cache) = cache.as_deref_mut() {
+            waiting = super::reuse::waiting(req, name, (share, slice), cache);
+            cache.look_before_step(&waiting);
+        }
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
             mark_needing(req, cache.as_deref(), name);
@@ -212,6 +217,8 @@ pub(super) fn run_needed(
         }
         if let Some(cache) = cache.as_deref_mut() {
             cache.commands_ran();
+            cache.step_ran(name);
+            cache.look_past_step(waiting);
             let behind = super::reuse::behind(req, (name, done), (share, slice), cache);
             cache.look_after_steps(behind);
         }

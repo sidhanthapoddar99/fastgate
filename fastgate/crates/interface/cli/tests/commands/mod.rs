@@ -21,6 +21,7 @@ mod setup;
 mod skill_names;
 mod suggested;
 mod templates;
+mod unfollowed;
 mod update;
 mod vulnerabilities;
 mod worked_examples;

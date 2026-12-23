@@ -173,6 +173,11 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         &names,
         made.tracked.as_deref(),
     )?);
+    warnings.extend(selection::follows::passed_over(
+        &loaded,
+        &made.plan,
+        rung(m),
+    ));
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
@@ -295,6 +300,42 @@ pub(crate) fn changed(
     )?;
     made.tracked = tracked;
     Ok(made)
+}
+
+/// The units on `rungs` that the changes since `reference` pass over in their own boundary. A plan is
+/// made only for a rung where the config allows that and a unit is not among those `picked` to run.
+pub(super) fn passed_over(
+    (loaded, repo): (&Loaded, &fastgate_workspace::git::Repo),
+    (rungs, picked): (&[Rung], &[String]),
+    reference: &str,
+    (changed, inventory): (
+        &fastgate_workspace::git::Changed,
+        &fastgate_workspace::git::Inventory,
+    ),
+    sight: Sight<'_>,
+) -> Result<Vec<Diagnostic>, Failure> {
+    let mut found = Vec::new();
+    let may = |rung: &&Rung| {
+        let paths = changed.paths.iter().map(String::as_str);
+        selection::follows::may_pass_over(loaded, **rung, paths, picked)
+    };
+    for &rung in rungs.iter().filter(may) {
+        let configs =
+            super::native_check::pick::changed_configs_of(loaded, repo, changed, inventory)?;
+        let tracked = Some(&inventory.tracked[..]);
+        let from = (None, &configs, sight);
+        let made = changed_from(
+            loaded,
+            reference,
+            rung,
+            repo,
+            changed.clone(),
+            tracked,
+            from,
+        )?;
+        found.extend(selection::follows::passed_over(loaded, &made.plan, rung));
+    }
+    Ok(found)
 }
 
 pub(super) fn changed_from(

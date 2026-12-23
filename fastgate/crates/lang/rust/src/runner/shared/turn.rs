@@ -8,9 +8,11 @@
 
 use crate::builds::turn::{Grant, Place, Turns};
 use crate::jobs::Funding;
+use crate::jobserver;
 use crate::runner::{clock, incomplete, remaining};
 use fastgate_exec::process::Retire;
 use fastgate_run::contract::RunCtx;
+use fastgate_run::process::{CompilerJobs, Opening};
 use std::time::{Duration, Instant};
 
 /// How often a call that waits looks again.
@@ -23,6 +25,8 @@ const WORTH_A_NOTE: Duration = Duration::from_secs(1);
 pub(in crate::runner) struct Funded {
     jobs: Option<u32>,
     grant: Option<Grant>,
+    /// What starts right before the call, so that its jobs can change while it runs.
+    opening: Option<Opening>,
     /// Set once the call may have started a process, after which only [`Funded::settle`] gives
     /// the grant back.
     launched: bool,
@@ -35,8 +39,9 @@ pub(in crate::runner) fn whole_run(ctx: &RunCtx<'_>) -> impl FnOnce(&Funding) ->
 }
 
 impl Funded {
-    fn of(jobs: Option<u32>, grant: Option<Grant>) -> Self {
+    fn of(jobs: Option<u32>, grant: Option<Grant>, opening: Option<Opening>) -> Self {
         Self {
+            opening,
             jobs,
             grant,
             launched: false,
@@ -45,7 +50,7 @@ impl Funded {
 
     /// A call of one compiler job on the memory of `grant`, which is no build's turn.
     pub(in crate::runner) fn one_job(grant: Option<Grant>) -> Self {
-        Self::of(Some(1), grant)
+        Self::of(Some(1), grant, None)
     }
 
     /// The call is about to start its processes. From now on a drop, also in a panic, leaves the
@@ -63,17 +68,26 @@ impl Funded {
         self.jobs.map(crate::jobs::variable).into_iter().collect()
     }
 
-    /// Gives all of it back once the call's processes are gone, as `retired` says. Otherwise they
-    /// may still run, so it stays held, however the call itself ended, and the error says why.
+    pub(in crate::runner) fn opening(&self) -> Option<&Opening> {
+        self.opening.as_ref()
+    }
+
+    /// Gives all of it back once the call's processes are gone, as `retired` says, and gives the jobs
+    /// that the call had. Otherwise they may still run, so it stays held, however the call itself
+    /// ended, and the error says why.
     pub(in crate::runner) fn settle(
         mut self,
         retired: &fastgate_diag::Result<Retire>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<CompilerJobs>, String> {
+        let had = |most| {
+            let jobs = |start| CompilerJobs { start, most };
+            self.jobs.map(jobs)
+        };
         let Some(grant) = self.grant.take() else {
-            return Ok(());
+            return Ok(had(self.jobs.unwrap_or_default()));
         };
         match retired {
-            Ok(Retire::Clean | Retire::Killed) => grant.end(),
+            Ok(Retire::Clean | Retire::Killed) => grant.end_build().map(had),
             Ok(Retire::Unknown) => Err(grant.keep("its call's processes could not be shown gone")),
             Err(why) => Err(grant.keep(&format!("its call could not be retired: {}", why.cause))),
         }
@@ -110,24 +124,44 @@ pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
     }
 }
 
+/// What starts right before the call of `grant`, so that its jobs can change while it runs, when that
+/// `leads` to Cargo. Without it the build keeps its jobs, and the table charges it for no others.
+fn opened(
+    grant: &mut Grant,
+    leads: impl FnOnce(&Opening) -> bool,
+) -> Result<Option<Opening>, String> {
+    let Some((pipe, start)) = grant.tokens().zip(grant.jobs()) else {
+        return Ok(None);
+    };
+    let opening = jobserver::opening(pipe, start).filter(leads);
+    if opening.is_none() {
+        grant.keeps_its_jobs()?;
+    }
+    Ok(opening)
+}
+
 /// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
-/// the doctests the call runs itself. Meanwhile the target's clock stands still.
+/// the doctests the call runs itself. Meanwhile the target's clock stands still. The call starts with
+/// `extra_env` besides the target's own variables.
 pub(in crate::runner) fn fund(
     ctx: &RunCtx<'_>,
     funding: Option<&Funding>,
     (width, slots): (impl FnOnce(&Funding) -> u32, u32),
+    extra_env: &[(String, String)],
     deadline: Instant,
 ) -> fastgate_diag::Result<Funded> {
     let Some((funding, allowance)) = funding.and_then(|f| Some((f, f.allowance?))) else {
-        return Ok(Funded::of(funding.map(width), None));
+        return Ok(Funded::of(funding.map(width), None, None));
     };
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
     let began = Instant::now();
     let turns = Turns::open(place(ctx), allowance, funding.width).map_err(refused)?;
     let line = turns.line(&funding.member, funding.place);
-    let mut line = line.alone(funding.alone);
-    let grant = loop {
+    let mut line = line
+        .alone(funding.alone)
+        .growing(ctx.leads_back.told() != Some(false));
+    let mut grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {
             break grant;
@@ -143,7 +177,17 @@ pub(in crate::runner) fn fund(
             waited.as_secs_f64()
         ));
     }
-    Ok(Funded::of(grant.jobs(), Some(grant)))
+    // Only a build that can still get jobs pays for a start of the `wrap`.
+    let narrow = grant.jobs() < Some(width);
+    let asks = |opening: &Opening| narrow && ctx.leads_back.ask(ctx.launcher, extra_env, opening);
+    let leads = |opening: &Opening| ctx.leads_back.told().unwrap_or_else(|| asks(opening));
+    match opened(&mut grant, leads) {
+        Ok(opening) => Ok(Funded::of(grant.jobs(), Some(grant), opening)),
+        Err(why) => {
+            let _ = grant.end();
+            Err(refused(why))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +202,39 @@ mod tests {
         failed: false,
         takes: Takes::Unknown,
     };
+
+    /// A build whose pipe cannot be named in the words of a command keeps the job that it starts with,
+    /// so the run counts no others for it once it gets wider.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_build_that_cannot_be_told_of_jobs_is_charged_for_no_more() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().expect("a folder");
+        let allowance = Allowance {
+            memory: 64 * GIB,
+            most: None,
+        };
+        for (name, leads, threads) in [
+            (&b"run"[..], true, 8),
+            (b"run-\xff", true, 1),
+            (b"away", false, 1),
+        ] {
+            let folder = dir.path().join(std::ffi::OsStr::from_bytes(name));
+            let run = Claimed::claim(&folder).expect("the run's folder");
+            let place = Place {
+                run: &run,
+                memory: None,
+            };
+            let turns = Turns::open(place, allowance, 1).expect("the table");
+            let mut line = turns.line("a", 0);
+            let mut grant = line.ready(8, 0).unwrap().expect("the turn");
+            assert_eq!((grant.jobs(), grant.tokens().is_some()), (Some(1), true));
+            let opening = opened(&mut grant, |_| leads).unwrap();
+            assert_eq!(opening.is_some(), threads > 1, "{folder:?}");
+            assert_eq!(turns.width(Some(8)), Ok(threads), "{folder:?}");
+            assert_eq!(grant.end_build(), Ok(threads));
+        }
+    }
 
     /// A call that never started gives its memory back. One dropped after its launch, here in a
     /// panic of its exit hook, keeps it and stops the run, because nothing shows its processes

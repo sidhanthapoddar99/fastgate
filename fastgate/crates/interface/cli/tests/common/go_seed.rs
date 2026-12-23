@@ -27,15 +27,20 @@ pub(crate) enum Library {
     Trimmed,
     /// Without it, as a bare `go test` builds.
     Ordinary,
+    /// As [`Library::Trimmed`], and with a profile that has no samples. Go keys what it compiles by
+    /// what the profile holds, not by its path.
+    Profiled,
 }
 
 impl Library {
+    /// The two that need no setting of a project.
     pub(crate) const ALL: [Self; 2] = [Self::Trimmed, Self::Ordinary];
 
     pub(crate) fn flags(self) -> &'static [&'static str] {
         match self {
             Self::Trimmed => &["-trimpath"],
             Self::Ordinary => &[],
+            Self::Profiled => &["-trimpath", "-pgo=/dev/null"],
         }
     }
 
@@ -43,6 +48,7 @@ impl Library {
         match self {
             Self::Trimmed => "trimmed",
             Self::Ordinary => "ordinary",
+            Self::Profiled => "profiled",
         }
     }
 
@@ -82,6 +88,12 @@ pub(crate) fn cache_of(home: &Path, libraries: &[Library]) -> PathBuf {
 /// Fills [`project_cache`].
 pub(crate) fn fill_project(sample: &Sample) {
     fill_private(&project_cache(sample));
+}
+
+/// [`fill_project`] with `library` too.
+pub(crate) fn fill_project_with(sample: &Sample, library: Library) {
+    fill_project(sample);
+    fill(&project_cache(sample), library);
 }
 
 /// fastgate's own Go cache of the sample's project, which a run uses when no `GOCACHE` is set.

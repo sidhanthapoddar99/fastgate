@@ -149,7 +149,11 @@ zip = { version = "=9.10.0", default-features = false, features = ["deflate-flat
 # test binary is rewritten whole after an edit, and full debug info made most of it. For a debugger
 # session, CTL_RUST_DEBUG=full in the RUST section of .env restores full debug info for this
 # workspace's crates in every build ctl starts. Keep incremental builds for workspace crates.
+# The suites start this program tens of thousands of times, so a lightly optimised one costs a whole
+# run of them a quarter less core time. A build after an edit takes as long as without it. Only a
+# build from scratch takes three times as long.
 [profile.dev]
+opt-level = 1
 debug = "line-tables-only"
 
 [profile.dev.package."*"]

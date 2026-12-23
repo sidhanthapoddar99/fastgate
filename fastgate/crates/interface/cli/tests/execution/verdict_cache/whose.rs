@@ -238,6 +238,10 @@ fn project() -> Sample {
     sample
 }
 
+/// Where the config of each boundary lies. Each file there counts for every target, as every file of
+/// the config does and whatever it holds, so a run with one of them changed tells of them all.
+const BOUNDARIES: &str = ".fastgate/boundaries/";
+
 /// The document that fastgate prints for `args`.
 pub(super) fn asked(sample: &Sample, args: &[&str]) -> Value {
     let mut command = sample.kept_command();
@@ -299,6 +303,8 @@ fn wrong(first: usize) -> Vec<String> {
     let listed = git_command(dir, &["ls-files"]).output().unwrap();
     let listed = stdout(&listed) + "made/note.txt\n";
     let mut wrong = Vec::new();
+    let mut boundaries = listed.lines().filter(|path| path.starts_with(BOUNDARIES));
+    let run_for = boundaries.next().expect("the file of a boundary");
     for path in listed.lines().skip(first).step_by(4) {
         let at = dir.join(path);
         let link = LINKS.iter().find(|(link, ..)| *link == path);
@@ -310,7 +316,12 @@ fn wrong(first: usize) -> Vec<String> {
             fs::write(&at, [&kept[..], b"\n# two\n"].concat()).unwrap();
         }
         let selected = selected(&sample, path);
-        let ran = ran(&sample, &TARGETS);
+        let alike = path.starts_with(BOUNDARIES) && path != run_for;
+        let ran = if alike {
+            names(&TARGETS)
+        } else {
+            ran(&sample, &TARGETS)
+        };
         let must = link.map_or_else(|| selected.clone(), |(.., reach)| names(reach));
         let mut may = selected.clone();
         if selected.contains("inner") {

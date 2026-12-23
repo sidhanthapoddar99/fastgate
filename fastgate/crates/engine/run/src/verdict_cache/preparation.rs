@@ -9,10 +9,18 @@ use std::collections::BTreeMap;
 use std::io;
 use tempfile::NamedTempFile;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Revision {
     pub snapshot: String,
     pub paths: std::sync::Arc<Preparation>,
+    /// What the snapshot stands for, while the steps may still run again.
+    pub look: Option<super::unsettled::Look>,
+}
+
+impl PartialEq for Revision {
+    fn eq(&self, other: &Self) -> bool {
+        self.snapshot == other.snapshot && self.paths == other.paths
+    }
 }
 
 /// Each consumer's revision, or why its look gave none.
@@ -56,6 +64,9 @@ pub fn ready_after(before: &Revisions, after: &Revisions) -> bool {
 pub struct Seal {
     pub folders: Option<[u8; 32]>,
     pub change: Option<PreparationChange>,
+    /// Why the target stores no pass, though it may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsettled: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<SealedFile>,
     /// Why `details` is absent, when the coordinator tried to write it.
@@ -206,6 +217,7 @@ impl Run<'_> {
             Ok(Revision {
                 snapshot: before.key().into(),
                 paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
+                look: Some(before.look()),
             })
         });
         rows.insert(target.to_owned(), row);

@@ -127,7 +127,7 @@ impl RustRunner<'_> {
         let take = || {
             let jobs = |_: &crate::jobs::Funding| tests;
             let funding = self.funding.as_ref();
-            super::shared::turn::fund(ctx, funding, (jobs, tests), planned.deadline)
+            super::shared::turn::fund(ctx, funding, (jobs, tests), &[], planned.deadline)
         };
         let turns = docs::Turns { tests, take: &take };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);

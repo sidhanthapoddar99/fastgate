@@ -1,9 +1,11 @@
 //! Compose and start one workload under the launcher’s guard.
 
-use super::Launcher;
+use super::{Launcher, Opening};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::producer::{Composed, Gate, Producer, Spec, yielding};
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::{sync::atomic::Ordering, time::Instant};
 
 /// One command line, ready to start.
@@ -69,25 +71,71 @@ impl Launcher {
         (env, self.removed_env.iter().copied().chain(own).collect())
     }
 
-    pub(super) fn queue_controls_tmpdir(&self) -> bool {
-        self.work_check.is_some() && super::metered_tmpdir()
+    /// [`Self::bound_env`] of a build, whose `opening` sets some variables itself.
+    pub(super) fn build_env<'c>(
+        &'c self,
+        extra: &[(String, String)],
+        opening: Option<&'c Opening>,
+    ) -> (Vec<(String, String)>, Vec<&'c str>) {
+        let (mut env, mut removed) = self.bound_env(extra, None);
+        let sets = opening.map_or(&[][..], |opening| opening.sets);
+        env.retain(|(name, _)| !sets.contains(&name.as_str()));
+        removed.extend(sets);
+        (env, removed)
     }
 
-    /// The whole command line, the guard's marker, and the settings to start it with. Under a
-    /// guard, the settings are carried past the guard's own programs, which run with fastgate's
-    /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
-    pub(super) fn command_line(
+    /// All variables that the `wrap` of such a build starts with, or `None` when one is not text.
+    pub(crate) fn whole_build_env(
         &self,
-        argv: &[String],
-        mut env: Vec<(String, String)>,
-        removed: &[&str],
-        low: bool,
-    ) -> fastgate_diag::Result<ChildArgs> {
+        extra: &[(String, String)],
+        opening: &Opening,
+    ) -> Option<BTreeMap<String, String>> {
+        let (mut env, removed) = self.build_env(extra, Some(opening));
+        self.names_tmpdir(&mut env).ok()?;
+        let stripped = fastgate_base::env::LAUNCHER_STRIPPED_NAMES;
+        let launch = fastgate_base::env::LaunchEnv {
+            set: env.into_iter().collect(),
+            isolated: self.isolated_environment,
+            removed: (removed.into_iter().chain(stripped))
+                .map(str::to_owned)
+                .collect(),
+        };
+        launch.whole(std::env::vars_os())
+    }
+
+    /// The words that start before every command, and the folder where they do.
+    pub(crate) fn wrap(&self) -> (&[String], &Path) {
+        (&self.wrap, &self.root)
+    }
+
+    /// Adds the run's own `TMPDIR` to `env` when the start inherits nothing.
+    pub(super) fn names_tmpdir(
+        &self,
+        env: &mut Vec<(String, String)>,
+    ) -> fastgate_diag::Result<()> {
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
                 .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
             env.push(("TMPDIR".to_owned(), tmpdir));
         }
+        Ok(())
+    }
+
+    pub(super) fn queue_controls_tmpdir(&self) -> bool {
+        self.work_check.is_some() && super::metered_tmpdir()
+    }
+
+    /// The whole command line of `argv` behind the words of its `opening`, the guard's marker, and
+    /// the settings to start it with. Under a guard, the settings are carried past the guard's own programs, which run with fastgate's
+    /// environment alone, so a target's `PATH` or `LD_PRELOAD` cannot change the check.
+    pub(super) fn command_line(
+        &self,
+        (opening, argv): (&[String], &[String]),
+        mut env: Vec<(String, String)>,
+        removed: &[&str],
+        low: bool,
+    ) -> fastgate_diag::Result<ChildArgs> {
+        self.names_tmpdir(&mut env)?;
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
             .file_markers
@@ -95,7 +143,7 @@ impl Launcher {
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
         let first = if low { yielding() } else { Vec::new() };
-        let mut argv = crate::language::wrapped(&self.wrap, argv);
+        let mut argv = crate::language::wrapped(&self.wrap, opening.iter().chain(argv));
         argv.splice(..0, first);
         let spec = Spec {
             argv: &argv,

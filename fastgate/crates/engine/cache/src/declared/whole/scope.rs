@@ -3,10 +3,12 @@
 
 use super::{Kept, Request, Whole, kept::scopes, refusal};
 use crate::Unkeyable;
+use crate::declared::listing::everywhere;
 use crate::declared::{RunInputs, Scopes};
 use crate::files::{Kind, Opens};
 use crate::input::InputStamp;
 use crate::outputs::Outputs;
+use fastgate_workspace::boundary::Tracking;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,7 @@ impl RunInputs {
         if listing.files().is_scoped() {
             return Err(refusal("the computed program has only a partial inventory"));
         }
+        whole.kept.refuse(&|_| true)?;
         let files = listing.files();
         let prefix = Path::new(&listing.place.repo.prefix);
         // A project exclusion may already have been overridden by reads when
@@ -145,17 +148,16 @@ impl Lane {
         until: Instant,
     ) -> Result<Vec<PathBuf>, Unkeyable> {
         let files = &listed.files;
-        let mut refused = files.refused();
-        let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
-        if let Some((path, why)) = refused {
-            if crate::files::ignored::visible_path(path, |_| false).is_none() {
-                return Err(Unkeyable::new("cannot scope a protected input".into()));
-            }
-            return Err(Unkeyable::new(format!(
-                "cannot scope `{}`: {why}",
-                path.display()
-            )));
-        }
+        // Every key names some files. A target that reaches a link counts what lies behind it, also
+        // where a glob begins below the link.
+        listed.refuse(&|path| {
+            let name = path.to_str();
+            let tracking = name.map_or(Tracking::Tracked, |name| files.tracking(name));
+            (everywhere(files.prefix(), path)
+                || self.scope.holds(path, tracking)
+                || self.scope.reaches(path))
+                && name.is_none_or(|name| !made(name, path))
+        })?;
         let given = files.given(self.scope.owned(), until)?;
         let every = listed.everywhere();
         let mut kept = Vec::new();

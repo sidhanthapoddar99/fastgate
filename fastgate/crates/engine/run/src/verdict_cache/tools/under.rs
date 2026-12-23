@@ -2,15 +2,15 @@
 //! the same variables, in the same folder.
 
 use super::super::inside::{Inside, Under};
-use super::{Answers, LIMIT, MAX_BYTES, command, shared};
+use super::{Answers, MAX_BYTES, command, shared};
 use crate::language::ToolQuery;
 use fastgate_base::env::ASK_ONLY;
 use fastgate_exec::process::owned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 type Place = (Vec<String>, PathBuf, Vec<(OsString, OsString)>);
 type Cell = Arc<OnceLock<Result<Arc<Inside>, String>>>;
@@ -22,6 +22,8 @@ pub(super) type Moved = BTreeMap<String, BTreeSet<String>>;
 pub(super) struct Wraps {
     asked: Mutex<BTreeMap<Place, Cell>>,
     moved: Mutex<Moved>,
+    /// Each `wrap` that a look asked in a folder and that gave no answer.
+    refused: Mutex<BTreeSet<(Vec<String>, PathBuf)>>,
 }
 
 impl Wraps {
@@ -65,7 +67,12 @@ impl Answers {
                     .unwrap_or_else(PoisonError::into_inner)
             };
             let before = moved().get(&digest).cloned();
-            let (inside, twice) = under.look(self, before)?;
+            let looked = under.look(self, before).inspect_err(|_| {
+                let refused = self.wraps.refused.lock();
+                let mut refused = refused.unwrap_or_else(PoisonError::into_inner);
+                refused.insert((under.wrap.to_vec(), under.cwd.to_owned()));
+            });
+            let (inside, twice) = looked?;
             if twice {
                 moved().insert(digest, inside.moved().clone());
             }
@@ -80,21 +87,27 @@ impl Answers {
         shared::key_digest(&self.keys, &query, &under.launch.effective)
     }
 
-    /// Starts `query`, a question under a `wrap`, in the environment `env`, with `input` on stdin. A
-    /// stop of the run ends it with all that it started. Gives what it printed, which no message may
-    /// hold. When it fails, nobody knows the values that its `wrap` sets, so what
-    /// it wrote to stderr is not told either.
-    pub(in crate::verdict_cache) fn start_wrap(
-        &self,
-        query: &ToolQuery,
-        env: &BTreeMap<String, String>,
-        input: &str,
-    ) -> Option<String> {
-        let _tools = fastgate_base::trace::span("cache_tool_probe");
-        let mut command = command(query, env, None);
-        command.envs(ASK_ONLY);
-        let end = Instant::now() + LIMIT;
-        let printed = owned::answered_aside(&mut command, input.as_bytes(), MAX_BYTES, end);
-        String::from_utf8(printed.ok()??).ok()
+    /// Whether a look at this `wrap` in this folder got no answer that a key can hold.
+    pub(in crate::verdict_cache) fn refused_wrap(&self, wrap: &[String], cwd: &Path) -> bool {
+        let refused = self.wraps.refused.lock();
+        let refused = refused.unwrap_or_else(PoisonError::into_inner);
+        refused.contains(&(wrap.to_vec(), cwd.to_owned()))
     }
+}
+
+/// Starts `query`, a question under a `wrap`, in the environment `env`, with `input` on stdin, for at
+/// most `limit`. A stop of the run ends it with all that it started. Gives what it printed, which no
+/// message may hold. When it fails, nobody knows the values that its `wrap` sets, so what it wrote to
+/// stderr is not told either.
+pub(in crate::verdict_cache) fn start_wrap(
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    (input, limit): (&str, Duration),
+) -> Option<String> {
+    let _tools = fastgate_base::trace::span("cache_tool_probe");
+    let mut command = command(query, env, None);
+    command.envs(ASK_ONLY);
+    let end = Instant::now() + limit;
+    let printed = owned::answered_aside(&mut command, input.as_bytes(), MAX_BYTES, end);
+    String::from_utf8(printed.ok()??).ok()
 }

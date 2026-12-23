@@ -11,6 +11,7 @@ use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
 use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
+use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::{Changed, Inventory, Repo};
@@ -366,6 +367,25 @@ impl Inputs {
             .retain(|(name, _)| !seen.contains(name) && listed.insert(name.clone()));
         runview::covered::leave_out(&self.loaded, &mut picked, &[]);
         Ok(Some(picked).filter(|picked| !picked.targets.is_empty()))
+    }
+
+    /// The check units that this gate's changes pass over in their own boundary.
+    pub(super) fn passed_over(&self, mode: &Mode<'_>) -> Result<Vec<Diagnostic>, Failure> {
+        let (Scope::Changed(changed, inventory), Some(reference), false) =
+            (&self.scope, mode.reference(), mode.test_only())
+        else {
+            return Ok(Vec::new());
+        };
+        plan::passed_over(
+            (&self.loaded, &self.repo),
+            (
+                &[Rung::Format, Rung::Lint, Rung::Typecheck, Rung::Check],
+                &[],
+            ),
+            reference,
+            (changed, inventory),
+            self.sight(),
+        )
     }
 
     fn commands_on(
