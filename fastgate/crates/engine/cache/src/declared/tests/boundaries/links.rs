@@ -73,7 +73,8 @@ fn omitted_loose_link_may_reach_a_dependency_in_scope() {
         first
             .whole()
             .unwrap()
-            .ignored_files()
+            .ignored()
+            .counted()
             .contains_key("front/alias")
     );
     let before = first.whole().unwrap().parts();

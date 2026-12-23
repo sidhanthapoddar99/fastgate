@@ -47,7 +47,12 @@ impl Snapshot {
             // Each is a hash of the fields above.
             digest: _,
             toolchain: _,
-        } = self;
+            // Steps run before this target, and its worker looks after them.
+            unsaid: None,
+        } = self
+        else {
+            return None;
+        };
         Some(SnapshotHandoff {
             warning: warning.clone(),
             computed: computed.clone(),

@@ -5,8 +5,7 @@ mod tests;
 mod trace;
 
 use super::{Results, VerdictKey, VerdictNote};
-use crate::declared::Whole;
-use crate::files::ignored::visible_ignored;
+use crate::files::ignored::{Ignored, visible_ignored};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -14,7 +13,8 @@ use std::{
 };
 
 type Entries = BTreeMap<String, [u8; 32]>;
-const PART: &str = "ignored files";
+/// The part of a key that holds the ignored files.
+pub const PART: &str = "ignored files";
 const MAX_SHOWN: usize = 8;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -66,7 +66,7 @@ impl Results {
         root: &Path,
         target: &str,
         note: &VerdictNote,
-        whole: &Whole,
+        ignored: &Ignored,
         sensitive: impl Fn(&str) -> bool,
     ) {
         let Some(baseline) = &note.ignored_pass else {
@@ -78,7 +78,7 @@ impl Results {
         let _ = trace::write(
             &self.ignored_slot(root, target),
             &baseline.part,
-            whole.ignored_files(),
+            ignored.counted(),
             sensitive,
         );
     }
@@ -88,14 +88,14 @@ impl Results {
         root: &Path,
         target: &str,
         key: &VerdictKey,
-        whole: &Whole,
+        ignored: &Ignored,
         baseline: Option<&Baseline>,
     ) -> Option<Changes> {
         let old = baseline?;
         if key.parts.get(PART)? == &old.part {
             return None;
         }
-        let now = whole.ignored_files();
+        let now = ignored.counted();
         let mut changes = Changes {
             origin: old.origin.clone(),
             ..Default::default()
@@ -113,14 +113,14 @@ impl Results {
         &self,
         note: &mut VerdictNote,
         key: &VerdictKey,
-        whole: &Whole,
+        ignored: &Ignored,
         origin: &str,
     ) -> bool {
         let previous = note.ignored_pass.take();
         let Some(part) = key.parts.get(PART) else {
             return false;
         };
-        let count = whole.ignored_files().len();
+        let count = ignored.counted().len();
         let changed = previous.as_ref().is_none_or(|old| old.part != *part);
         note.ignored_pass = Some(Baseline {
             origin: origin.to_owned(),

@@ -229,8 +229,9 @@ impl Whole {
         self.reach_all
     }
 
-    pub(crate) fn ignored_files(&self) -> &std::collections::BTreeMap<String, [u8; 32]> {
-        self.ignored.counted()
+    /// The ignored files the key counts.
+    pub fn ignored(&self) -> &Ignored {
+        &self.ignored
     }
 
     /// The ignored folders that nobody watches for this target.
@@ -519,6 +520,16 @@ fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
         .and_then(|t| t.value.boundary.as_ref())
         .map(|b| b.value.clone())
         .ok_or_else(|| refusal("no boundary for the requested target"))
+}
+
+/// The ignored files that `request` counts, without the rest of its inputs.
+pub fn only_ignored(
+    request: &Request<'_>,
+    listing: &Listing<'_>,
+    until: Instant,
+) -> Result<Arc<Ignored>, Unkeyable> {
+    let wanted = wanted(request, listing, (Vec::new(), &linked(listing)), until)?;
+    ignored(listing, request, wanted, until)
 }
 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.

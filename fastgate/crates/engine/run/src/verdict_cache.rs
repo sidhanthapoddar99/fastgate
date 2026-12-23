@@ -166,6 +166,9 @@ pub struct Run<'a> {
     /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
     /// target whose folders alone moved names them.
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
+    /// The content of the ignored files at the run's first look, before any step, by target that a
+    /// step without `inputs` runs before.
+    pub start_ignored: BTreeMap<String, String>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
@@ -392,6 +395,7 @@ impl<'a> Run<'a> {
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
+            start_ignored: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
@@ -551,7 +555,7 @@ impl<'a> Run<'a> {
                 &self.loaded.root,
                 name,
                 &pending.choice.key,
-                pending.before.inputs().whole(),
+                pending.before.ignored(),
                 note.ignored_pass.as_ref(),
             );
         }
@@ -721,13 +725,13 @@ impl<'a> Run<'a> {
         let Some((_, note)) = self.decisions.get_mut(name) else {
             return;
         };
-        let whole = snapshot.inputs().whole();
-        if self.store.bind_ignored(note, key, whole, self.run_id) {
+        let ignored = snapshot.ignored();
+        if self.store.bind_ignored(note, key, ignored, self.run_id) {
             let redactor = self
                 .redactor
                 .get_or_init(|| run_redactor(&self.loaded.config, None));
             self.store
-                .keep_ignored(&self.loaded.root, name, note, whole, |path| {
+                .keep_ignored(&self.loaded.root, name, note, ignored, |path| {
                     redactor.protects(path)
                 });
         }

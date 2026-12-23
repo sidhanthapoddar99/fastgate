@@ -18,7 +18,8 @@ use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
+    VerdictState, ignored,
 };
 use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
@@ -297,7 +298,11 @@ impl<'a> Run<'a> {
                 }
                 // The checkout proof is independent of a refusal to reuse.
                 // Never let a refused snapshot reach the pass store.
-                let (snapshot, refusal) = outcome?;
+                let (mut snapshot, refusal) = outcome?;
+                if let Some(unsaid) = &mut snapshot.unsaid {
+                    let first = self.start_ignored.entry(job.target.clone());
+                    unsaid.begun = first.or_insert(unsaid.begun.clone()).clone();
+                }
                 refusal.map_or(Ok(snapshot), Err)
             })
             .collect();
@@ -495,12 +500,15 @@ impl<'a> Run<'a> {
         let steps = around::steps(&self.loaded.config, above, run);
         let inherits = self.inherits(run, &steps)?;
         let environment = written_environment(self.loaded, target, environment);
+        let unsaid = before.unsaid.iter();
+        let unsaid = unsaid.map(|unsaid| (ignored::PART.to_owned(), unsaid.begun.clone()));
+        let facts: Vec<_> = before.facts().iter().cloned().chain(unsaid).collect();
         let shared = SharedParts {
             environment: &environment,
             configs: &self.configs,
             inputs: before.inputs().stamps(),
             whole: Some(before.inputs().whole()),
-            facts: before.facts(),
+            facts: &facts,
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
         let hashed = self.store.keyed_inputs_with_global(
@@ -738,7 +746,7 @@ impl<'a> Run<'a> {
         self.store.bind_ignored(
             &mut note,
             &pending.choice.key,
-            pending.before.inputs().whole(),
+            pending.before.ignored(),
             &pass.origin,
         );
         self.decisions
