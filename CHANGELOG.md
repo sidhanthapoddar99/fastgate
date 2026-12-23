@@ -20,6 +20,11 @@ Changed
 - **What is kept of a project in a temporary folder goes by itself** seven days after its last run. Other projects keep their records as before.
 - **A run's details start with its run ID** and the copy sign, also in a small panel, and show the fastgate version it ran with.
 
+- **The build folders that nobody needs go by themselves.** A lint, a typecheck or a CMake build keeps its builds in fastgate's own folder, one for each checkout, and they stayed for ever, up to many gigabytes for each checkout that was gone. Once a day, after an answer, fastgate now removes those of checkouts that are gone, and those that nobody used for 30 days. One line says how many and their size. A run that a full disk would stop does it first.
+  - `fastgate cache status` and `fastgate cache prune` list these folders with their checkouts. `[retention] old-builds-after-days = 0` turns the removal off.
+  - When it is not sure, a folder stays. A drive that is not mounted or a network share does not make a checkout gone, and a container and its host never judge each other's checkouts. The 30 days count only when two looks, at least a day apart, find the folder unused, so a wrong clock removes nothing.
+  - The folders of older versions do not name their checkout, so they go after 30 days without use, and never while a program has a file in them open.
+
 Fixed
 
 - **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.

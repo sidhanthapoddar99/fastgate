@@ -34,7 +34,8 @@ fn versions(build: &Path) -> BTreeSet<String> {
 }
 
 /// Lets the next run clean the folder that keeps the time of its last cleanup in `beside`.
-fn a_day_later(beside: &Path) {
+fn a_day_later(lab: &Lab, beside: &Path) {
+    crate::common::looks::a_day_later(&lab.home().join("cache"));
     aged(&beside.join(".fastgate-old-builds/ended"), 25);
 }
 
@@ -45,7 +46,7 @@ fn with_old_builds() -> Option<(Lab, PathBuf)> {
     assert_eq!(lab.run(lab.first()).exit, 0);
     assert!(versions(&target).len() < 8);
     plant(&target);
-    a_day_later(&target);
+    a_day_later(&lab, &target);
     Some((lab, target))
 }
 
@@ -60,11 +61,20 @@ fn a_run_cleans_old_builds_once_a_day_after_its_answer_and_says_so() {
     let line = format!("of old incremental Rust builds in {}", target.display());
     assert!(out.status.success() && said.contains(&line), "{out:?}");
     assert_eq!(versions(&target).len(), 8);
-    // It was cleaned today.
+    // A look was done today, and one read says so, whatever the folder itself says.
     plant(&target);
+    aged(&target.join(".fastgate-old-builds/ended"), 25);
     let all = versions(&target).len();
     assert_eq!(lab.run(lab.first()).exit, 0);
     assert_eq!(versions(&target).len(), all);
+    // It did not see this checkout, as when the first run of the day was in another one.
+    let look = lab.home().join("cache/.last-look");
+    let mut day: Value = serde_json::from_slice(&fs::read(&look).expect("the look")).expect("JSON");
+    assert_eq!(day["checkouts"], serde_json::json!([lab.first()]));
+    day["checkouts"] = serde_json::json!([]);
+    fs::write(&look, day.to_string()).expect("a look elsewhere");
+    assert_eq!(lab.run(lab.first()).exit, 0);
+    assert_eq!(versions(&target).len(), 8);
 }
 
 #[test]
@@ -83,7 +93,7 @@ fn a_run_or_a_gate_that_failed_still_fails_and_says_nothing_more_in_json() {
     ];
     for words in [&RUN[..], &gate] {
         plant(&target);
-        a_day_later(&target);
+        a_day_later(&lab, &target);
         let failed = lab.report(lab.first(), words);
         assert_eq!((failed.exit, failed.stderr.as_str()), (1, ""), "{failed:?}");
         assert_eq!(versions(&target).len(), 8);
@@ -133,7 +143,7 @@ fn in_a_lane_each_checkout_keeps_its_own_newest_builds() {
         aged(&version, 24 * 30);
     }
     plant(&build);
-    a_day_later(&lab.lanes().join("1"));
+    a_day_later(&lab, &lab.lanes().join("1"));
     lab.run(&b).built_in(1, 0);
     let left = versions(&build);
     assert!(of_a.is_subset(&left), "{of_a:?} {left:?}");

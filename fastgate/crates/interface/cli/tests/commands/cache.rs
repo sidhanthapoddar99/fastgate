@@ -1,5 +1,7 @@
 use crate::common::{Sample, code, stdout};
+use fastgate_base::fs::upkeep;
 use fastgate_store::{Area, CacheShare, Home, Located, ProjectId, Source};
+use serde_json::json;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -265,20 +267,22 @@ fn applying_the_local_limit_only_removes_passes_of_that_project() {
 fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
     let f = Fixture::new();
     let all = f.home.cache_dir(CacheShare::Cmake, &f.project).unwrap().0;
-    let here = f.sample.dir.path().to_str().unwrap();
-    let build = |id: &str, checkout: &str| {
+    let here = f.sample.dir.path();
+    let [one, two] = ["one", "two"].map(|name| f.sample.home.path().join(name));
+    let build = |id: &str, checkout: &Path| {
         fs::create_dir_all(all.join(id).join("build")).unwrap();
         fs::write(all.join(id).join("build/object"), "12345").unwrap();
-        let lock = all.join(id).join("lock");
-        fs::write(&lock, checkout).unwrap();
-        File::options().append(true).open(lock).unwrap()
+        fs::create_dir_all(checkout).unwrap();
+        upkeep::share(&all.join(id), checkout).unwrap()
     };
-    build("used", here);
-    build("gone", "/nonexistent/one");
-    let old = SystemTime::now() - Duration::from_secs(31 * 86_400);
-    build("old", here).set_modified(old).unwrap();
-    let held = build("held", "/nonexistent/two");
-    held.lock().unwrap();
+    drop(build("used", here));
+    drop(build("gone", &one));
+    let old = SystemTime::now() - Duration::from_secs(32 * 86_400);
+    build("old", here).file().set_modified(old).unwrap();
+    drop(build("held", &two));
+    let _held = upkeep::locked(&all.join("held")).unwrap().unwrap();
+    fs::remove_dir(&one).unwrap();
+    fs::remove_dir(&two).unwrap();
 
     let ids = |builds: &serde_json::Value| {
         let builds = builds.as_array().unwrap().iter();
@@ -293,8 +297,20 @@ fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
     let builds = builds.as_array().unwrap();
     let held_row = builds.iter().find(|row| row["id"] == "held").unwrap();
     assert_eq!(held_row["busy"], true);
-    assert_eq!(held_row["checkout"], "/nonexistent/two");
-    assert_eq!(held_row["bytes"], 5 + "/nonexistent/two".len());
+    assert_eq!(held_row["checkout"], two.to_str().unwrap());
+    let note = fs::read(all.join("held/checkout")).unwrap();
+    assert_eq!(held_row["bytes"], 5 + note.len());
+    // The clock can be wrong today, so a folder is not old before a look on another day says so too.
+    let cache = f.home.path(Area::Cache);
+    let first = json!({"used": fastgate_base::time::unix_ms(old), "old_since": 1});
+    let name = all.join("old").strip_prefix(&cache).unwrap().to_owned();
+    let look = json!({"at": 1, "checkouts": [], "folders": {name.to_str().unwrap(): first}});
+    let (early, _) = f.sample.json(&["cache", "prune"]);
+    assert_eq!(
+        ids(&early["projects"]["retention"]["cmake_builds"]),
+        r#""gone""#
+    );
+    fs::write(cache.join(".last-look"), look.to_string()).unwrap();
     for words in [&["cache", "prune"][..], &["cache", "prune", "--apply"]] {
         assert!(all.join("gone").exists() && all.join("old").exists());
         let (pruned, out) = f.sample.json(words);

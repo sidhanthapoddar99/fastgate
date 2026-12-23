@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::isolation::unit_name;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 
 const NONCE: &str = "1cf5c180-eaf0-4b5f-86f1-08273c423c94";
 
@@ -18,6 +19,19 @@ fn kept_run(root: &Path, run: &str, lease: &str) -> PathBuf {
 
 #[test]
 fn a_sweep_retires_an_overlong_pending_slice_and_keeps_an_unconfirmed_one() {
+    const UNANSWERED: &str = "FG_TEST_UNANSWERED_CLAIMS";
+    if std::env::var_os(UNANSWERED).is_none() {
+        let lost = Rule::any().answer(Answer::Drop);
+        let bus = FakeSystemd::start(vec![lost]).expect("fake bus");
+        let name = "a_sweep_retires_an_overlong_pending_slice_and_keeps_an_unconfirmed_one";
+        let output = bus
+            .point(&mut crate::rerun::again(module_path!(), name))
+            .env(UNANSWERED, "1")
+            .output()
+            .expect("sweep without an answer");
+        crate::rerun::passed(&output, name);
+        return;
+    }
     let root = tempfile::tempdir_in("/dev/shm").expect("root");
     let lease = unit_name::component('q', "lease");
     let deep = format!("{}-{lease}", "a".repeat(unit_name::MAX_UNIT_BYTES));

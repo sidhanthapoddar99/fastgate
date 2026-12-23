@@ -69,7 +69,13 @@ pub fn whole(path: &Path) -> io::Result<()> {
 
 /// As [`whole`], but it stops at `until`, and says whether all of it is gone.
 pub fn whole_until(path: &Path, until: Instant) -> io::Result<bool> {
-    match until_then(path, until) {
+    counted(path, Some(until), &mut 0)
+}
+
+/// As [`whole`], but it stops at `until`, adds to `freed` the bytes of each file that went, and says
+/// whether all of it is gone.
+pub fn counted(path: &Path, until: Option<Instant>, freed: &mut u64) -> io::Result<bool> {
+    match until_then(path, until, freed) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(false),
         Err(e) => Err(e),
@@ -77,21 +83,21 @@ pub fn whole_until(path: &Path, until: Instant) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "linux")]
-fn until_then(path: &Path, until: Instant) -> io::Result<()> {
-    super::tree::remove_until(path, Some(until))
+fn until_then(path: &Path, until: Option<Instant>, freed: &mut u64) -> io::Result<()> {
+    super::tree::remove_until(path, until, Some(freed))
 }
 
 /// Removes the innermost folders first and looks at the time before each one.
 #[cfg(not(target_os = "linux"))]
-fn until_then(path: &Path, until: Instant) -> io::Result<()> {
-    if Instant::now() >= until {
+fn until_then(path: &Path, until: Option<Instant>, freed: &mut u64) -> io::Result<()> {
+    if until.is_some_and(|until| Instant::now() >= until) {
         return Err(io::ErrorKind::TimedOut.into());
     }
     if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         // A folder that can not be read here gets that access below.
         for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                match until_then(&entry.path(), until) {
+                match until_then(&entry.path(), until, freed) {
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => return Err(e),
                     // The folder around it is removed whole, and says what stops it.
                     _ => {}
@@ -99,7 +105,10 @@ fn until_then(path: &Path, until: Instant) -> io::Result<()> {
             }
         }
     }
-    whole(path)
+    let held = super::upkeep::bytes(path);
+    whole(path)?;
+    *freed += held;
+    Ok(())
 }
 
 /// Gives the owner read, write and enter on every folder of the tree at `dir`, so its entries can
@@ -160,7 +169,9 @@ mod tests {
         assert!(!whole_until(&tree, now).expect("stopped"));
         assert!(tree.join("a/b/file").exists());
         let later = now + std::time::Duration::from_secs(60);
-        assert!(whole_until(&tree, later).expect("removed"));
+        let mut freed = 0;
+        assert!(counted(&tree, Some(later), &mut freed).expect("removed"));
+        assert_eq!(freed, 1);
         assert!(!tree.exists());
         assert!(whole_until(&tree, later).expect("a tree that is gone is no error"));
     }

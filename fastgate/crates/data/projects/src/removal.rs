@@ -226,30 +226,20 @@ pub struct Swept {
     pub removed: Vec<String>,
     /// What went wrong, each with its project.
     pub failed: Vec<String>,
-    /// The time was up. The first run of another day goes on.
+    /// The time was up before all of them were gone.
     pub more: bool,
 }
 
-/// Removes the temporary projects whose last run is more than seven days old, once a day. It stops
-/// at `until`. The day is noted before the work, so what fails is tried once a day.
+/// Removes the temporary projects whose last run is more than seven days old. It stops at `until`.
 pub fn sweep(home: &Home, now_ms: i64, until: Instant) -> Swept {
     let mut swept = Swept::default();
-    // A store that can not be read or written is for the run itself to say.
-    if first_today(home).unwrap_or(false)
+    // A store that can not be read is for the run itself to say.
+    if matches!(timings::open_reader(home), Ok(Some(_)))
         && let Err(fault) = swept.work(home, now_ms, until)
     {
         swept.failed.push(fault.cause);
     }
     swept
-}
-
-fn first_today(home: &Home) -> Result<bool> {
-    let reader = timings::open_reader(home)?;
-    let looked = reader.map(|reader| projects::looked_today(&reader));
-    match looked.transpose()? {
-        Some(false) => projects::note_look(&mut Store::open(home)?),
-        _ => Ok(false),
-    }
 }
 
 impl Swept {

@@ -235,9 +235,25 @@ reports were written since the last time, so the directory stays under
 272 MiB and an old log may stay an hour past its 30 days.
 
 `fastgate cache prune` previews the stored passes and cache history over their byte
-caps and the build lanes no run holds. Add `--apply` to remove them. It keeps refusal
-records. A build lane that no run took for 30 days goes by itself at the end of the
-next `fastgate run`.
+caps, the build lanes no run holds, and the build folders of CMake and of lints that
+nobody needs. Add `--apply` to remove them. It keeps refusal records.
+
+fastgate keeps builds in its home: the build lanes, CMake's folders, and the folders that
+lints and typechecks build in. Once a day, after a run, a gate or a lint printed its answer,
+it removes such a folder of any project when its checkout is gone, or when nobody used it for
+30 days, and says so in one line. It never removes a folder that a run holds. When a disk is below
+its floor, the run that the floor would stop does this first.
+
+A folder that goes too early costs a cold build, and one that stays costs only space, so a folder
+stays when fastgate is not sure. A checkout on a drive that is not mounted, or on a network share,
+is not gone. The folder also says which machine or container saw the checkout, and another one that
+shares the home never calls it gone. A clock can be wrong, so the 30 days count only when two looks,
+at least a day apart, find the folder unused. A lint folder that fastgate 0.7.0 or older made does
+not name its checkout. It goes after the 30 days, and never while a program has a file in it open
+(only Linux and Windows tell that).
+
+That look, the one for old temporary projects and the one below are one: the file
+`cache/.last-look` says when it was, and a run that finds it done today does nothing more.
 
 Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
 the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
@@ -251,13 +267,13 @@ limit is in use. The gap leaves room for the next runs. Zero clears the project'
 passes after each run. A busy store waits for another run. Automatic cleanup leaves
 trace history, refusal records, and other projects alone.
 
-On Linux, a run or a gate that built Rust also cleans Cargo's `incremental` folders, at
-most once a day for each build folder: the checkout's own, when it lies in the checkout,
-and the project's build lanes. It removes a crate's version when no build wrote it for two
+On Linux, a run, a gate or a lint also cleans Cargo's `incremental` folders, at
+most once a day for each build folder: the checkout's own, when it lies in the checkout, and
+the build lanes and lint folders of every project. It removes a crate's version when no build wrote it for two
 days, the profile was built in on two later days, and eight newer versions of that crate are there.
 It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
 after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
-`[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns the daily cleanup off), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
+`[retention] old-builds-after-days` sets how many days unused make a build old (default 2, up to 30; 0 turns off this cleanup and that of the build folders above, and then only `fastgate cache prune --apply` removes them), and `old-builds-keep` how many of each crate always stay (default 8, 1 to 32).
 
 ### Retry-aware JUnit reports
 

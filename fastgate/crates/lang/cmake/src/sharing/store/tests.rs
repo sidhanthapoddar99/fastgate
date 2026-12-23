@@ -73,7 +73,7 @@ fn put(dir: &Path, store: &Store, name: &str, bytes: &[u8]) -> Hash {
 
 /// Whether the store's count is what a walk of it finds.
 fn exact(store: &Store) -> bool {
-    size::read(store.dir()) == Some(crate::folder::upkeep::bytes(store.dir()))
+    size::read(store.dir()) == Some(fastgate_base::fs::upkeep::bytes(store.dir()))
 }
 
 const MOST: u64 = 1 << 20;
