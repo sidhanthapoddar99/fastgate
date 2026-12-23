@@ -176,7 +176,12 @@ pub fn middle(mut values: Vec<Duration>) -> Option<Duration> {
         return None;
     }
     values.sort_unstable();
-    Some(values[(values.len() - 1) / 2])
+    middle_at(values.len()).map(|at| values[at])
+}
+
+/// Where the middle of so many sorted values is, by nearest rank. `None` for no value.
+pub(crate) fn middle_at(values: usize) -> Option<usize> {
+    Some(values.checked_sub(1)? / 2)
 }
 
 /// How long a target waited for a build that served several targets of its run: each of them waits

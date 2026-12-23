@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, and `fastgate analyze run <ID>` tells everything about one of them. Both read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, and `fastgate analyze trend <target>` since when. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -9,12 +9,15 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, and `fastgate ana
 | Where did the time of this project's runs go this week? | `fastgate analyze` |
 | Which targets and runs cost the most on this machine? | `fastgate analyze --all-projects` |
 | Why did this run take so long, or why did it fail? The user gave you a run ID | `fastgate analyze run <ID>` |
-| Did a release of fastgate or a change make runs faster? | `fastgate analyze --since 0.7.0 --result passed --full --target <name>`, then the same with `--until` for the time before |
+| Did a release of fastgate make runs faster? | `fastgate analyze compare --fastgate 0.6.2 0.7.0` |
+| Is this week faster than the week before? | `fastgate analyze compare` |
+| Why did this run take longer than that one? | `fastgate analyze compare <ID> <ID>`, the earlier one first |
+| Since when is this target slower? | `fastgate analyze trend <target>` |
 | What happened on another machine? | `fastgate analyze --from <zip>`, with a zip that `fastgate export` wrote there |
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the target |
 | Why would this target run again now? | `fastgate why <target>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze` and `fastgate schema analyze run` describe it.
+Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare` or `trend` after it, describes it.
 
 ## Many runs
 
@@ -128,11 +131,55 @@ Its report and log are no longer kept.
 
 A failed run also lists each cause once, says since when earlier runs met it, and gives the command that runs it again. When its report is still on this machine, the answer says why each target ran again, and it ends with the paths of the report and the log.
 
+## Did it get faster
+
+```sh
+fastgate analyze compare                                  # the last 7 days against the 7 before them
+fastgate analyze compare --since 2026-12-20 --before 10d  # from that day on, against the 10 days before it
+fastgate analyze compare --fastgate 0.6.2 0.7.0           # two versions, over all kept runs
+fastgate analyze compare 4f2a9c01d7be 5b3c8e1d0a42        # two runs, the earlier one first
+fastgate analyze trend api-tests                          # per day and per version, the last 30 days
+```
+
+A part of the output of `fastgate analyze compare --fastgate 0.6.2 0.7.0`:
+
+```text
+Targets that ran whole and green on both sides: 2
+  time          2 less, 0 more, 0 no clear difference
+  core time     1 less, 0 more, 1 no clear difference
+  threads used  0 less, 1 more, 1 no clear difference
+  over the runs after, the clear changes come to 3m43s less time and 9m56s less core time
+
+  2 of 2, the largest clear change first
+                          number        runs  before    usual spread  runs  after    usual spread  difference
+  api-tests               time            12   1m02s    59s to 1m06s     9    46s      45s to 49s  25% less
+    in fastgate run       core time       12   4m24s  4m06s to 4m37s     9  3m18s  3m05s to 3m27s  25% less
+    cases: 933, then 941  threads used    12     4.1      4.1 to 4.3     9    4.2      4.1 to 4.3  no clear difference
+  web-tests               time             8     39s      37s to 43s     7    27s      25s to 28s  30% less
+    in fastgate run       core time        8   1m04s  1m00s to 1m07s     7  1m07s  1m01s to 1m10s  no clear difference
+    cases: 671            threads used     8     1.6      1.6 to 1.6     7    2.4      2.4 to 2.5  50% more
+
+  Without a partner on the other side, 1 of 1
+                               runs before  runs after
+  mail-tests  in fastgate run            0           3
+  not compared of 19 after: 3 without a partner
+```
+
+The time is the core time divided by the threads used, so the two rows below it say why it changed. Here `api-tests` got faster because there was less work, and `web-tests` because the same work was spread over more threads.
+
+- **The rule.** A difference is clear when each side has at least 5 runs and the middle run of each side lies outside the usual spread of the other. The usual spread goes from the lowest run to the highest, without the lowest and the highest tenth. Report "no clear difference" as that, and never as "a bit faster".
+- **Like against like.** The table of targets compares a target with itself, when it ran whole and green under the same command, `run` or `gate`. The table of commands compares green commands with the same words that ran and reused the same targets. Everything left out is counted with its reason.
+- **Two runs** have no spread. They differ clearly when they are further apart than the usual spread of the last 20 runs like them is wide. When the two are not alike, the answer says why, and the targets that ran whole in both are still compared.
+- **`trend`** gives the time, the core time and the threads used each their own days of change, and names the versions of fastgate whose first run was on that day. Slow days in the middle need at least 10 runs to be named, and the table of days shows shorter ones.
+
 ## Traps
+
+- A period or a version differs in more than fastgate: the project's own code and tests changed too. Look at `cases` first, because more cases are more work. Only the same commit on the same machine proves that fastgate itself got faster.
+- When the machine was busier in one period, the time and the threads used say little. Trust the core time then.
 
 - "unknown" is not zero. `1h30m (2 unknown)` means at least 1h30m, because two parts were never measured. Never fill in a 0.
 - The times of targets add up to more than the runs took, because the targets of one run work side by side. Compare a target with itself, not with the run.
-- Red, stopped and narrowed runs count too. Before you compare two periods, keep like with like: `--result passed --full`.
+- Red, stopped and narrowed runs count in `fastgate analyze`. Do not compare two of its answers by hand; `fastgate analyze compare` leaves such runs out.
 - `--worktree <name>` does not filter. As on every command, it acts as if started in that worktree. `--in-worktree` filters.
 - In a folder without a project it reads every project. `--from` does too, because an export gives the projects plain names, such as `project-1`.
 - An export's period counts back from its last run, not from today. It hides paths outside the exported checkout, so a run's worktree can be unknown, and it never says why a target ran again. Two causes that differ only in a hidden path look the same in it, so "failed so before" can count more runs than on the machine itself. One made before 0.7.1 holds no run IDs, so name a run by the internal ID the answer shows, and it does not say what caused a failure.

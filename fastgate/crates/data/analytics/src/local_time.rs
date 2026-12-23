@@ -53,6 +53,41 @@ pub fn day(date: &str) -> fastgate_diag::Result<Option<(i64, i64)>> {
     .map_err(|e| failed(&e).into())
 }
 
+/// A local day: its name, such as `2026-12-19`, where it starts and where the next one does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day {
+    pub name: String,
+    pub from_ms: i64,
+    pub until_ms: i64,
+}
+
+/// Every local day from the one that holds the first of these moments to the one that holds the
+/// second, oldest first.
+pub fn days(first_ms: i64, last_ms: i64) -> fastgate_diag::Result<Vec<Day>> {
+    let conn = Connection::open_in_memory().map_err(|e| failed(&e))?;
+    let read = || -> rusqlite::Result<Vec<Day>> {
+        let mut ask = conn.prepare(
+            "WITH RECURSIVE days(day) AS (
+               SELECT date(?1, 'unixepoch', 'localtime')
+               UNION ALL
+               SELECT date(day, '+1 day') FROM days
+               WHERE day < date(?2, 'unixepoch', 'localtime'))
+             SELECT day, unixepoch(day, 'utc') * 1000, unixepoch(day, '+1 day', 'utc') * 1000
+             FROM days",
+        )?;
+        let seconds = [first_ms, last_ms].map(|ms| ms.div_euclid(1000));
+        let day = |row: &rusqlite::Row<'_>| {
+            Ok(Day {
+                name: row.get(0)?,
+                from_ms: row.get(1)?,
+                until_ms: row.get(2)?,
+            })
+        };
+        ask.query_map(seconds, day)?.collect()
+    };
+    read().map_err(|e| failed(&e).into())
+}
+
 fn failed(e: &rusqlite::Error) -> Diagnostic {
     Diagnostic::error(
         &codes::home::STORE_OPEN,
@@ -171,6 +206,23 @@ mod tests {
         for none in ["2026-02-31", "2026-13-01", "20261219", "now", "", "12:00"] {
             assert_eq!(day(none).expect("asked"), None, "{none}");
         }
+    }
+
+    #[test]
+    fn the_days_of_a_stretch_have_no_gap_and_hold_both_its_ends() {
+        let (first, last) = (SPRING - 3 * DAY_MS, AUTUMN + 3 * DAY_MS);
+        let days = super::days(first, last).expect("asked");
+        assert!((days[0].from_ms..days[0].until_ms).contains(&first));
+        let end = days.last().expect("a day");
+        assert!((end.from_ms..end.until_ms).contains(&last));
+        for pair in days.windows(2) {
+            assert_eq!(pair[0].until_ms, pair[1].from_ms, "{pair:?}");
+        }
+        for one in [&days[0], &days[100]] {
+            let same = day(&one.name).expect("asked");
+            assert_eq!(same, Some((one.from_ms, one.until_ms)));
+        }
+        assert_eq!(super::days(first, first).expect("asked"), [days[0].clone()]);
     }
 
     #[test]

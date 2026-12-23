@@ -3,7 +3,7 @@
 use super::args::Asked;
 use super::page::{Column, Page, count, known, maybe, moment, percent, time};
 use super::source::{Kind, Told};
-use fastgate_analyze::{Cost, Read, RunRow, Stage, Summary};
+use fastgate_analyze::{Cost, Filter, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
 
@@ -29,24 +29,31 @@ pub(super) fn text(told: &Told, asked: &Asked, read: &Read, summary: &Summary) -
 
 /// The first lines of every answer about many runs.
 pub(super) fn what_was_read(page: &mut Page, told: &Told, asked: &Asked, read: &Read) {
-    let from = match told.kind {
-        Kind::Store => "this machine's store".to_owned(),
-        Kind::Export => format!("the export {}", told.path.display()),
-    };
+    let from = place(told);
     page.line(format!(
         "{} from {} to {}, from {from}",
         count(read.runs, "run"),
         moment(asked.period.since_ms),
         moment(asked.period.until_ms),
     ));
-    let (listed, more) = read.projects.split_at(read.projects.len().min(asked.top));
+    projects_and_gaps(page, told, (&asked.filter, asked.top), read);
+}
+
+/// The projects of the runs, and what the runs and the source lack.
+pub(super) fn projects_and_gaps(
+    page: &mut Page,
+    told: &Told,
+    (filter, top): (&Filter, usize),
+    read: &Read,
+) {
+    let (listed, more) = read.projects.split_at(read.projects.len().min(top));
     let mut projects: Vec<String> = (listed.iter())
         .map(|p| format!("{} ({})", p.project, p.runs))
         .collect();
     if !more.is_empty() {
         projects.push(format!("{} more", more.len()));
     }
-    match (&asked.filter.project, projects.is_empty()) {
+    match (&filter.project, projects.is_empty()) {
         (Some(project), true) => page.line(format!("project: {project}")),
         (None, true) => {}
         (_, false) => page.line(format!("projects: {}", projects.join(", "))),
@@ -68,6 +75,14 @@ pub(super) fn what_was_read(page: &mut Page, told: &Told, asked: &Asked, read: &
         page.line(format!(
             "this fastgate does not know, and skipped: {skipped}"
         ));
+    }
+}
+
+/// Where the runs were read.
+pub(super) fn place(told: &Told) -> String {
+    match told.kind {
+        Kind::Store => "this machine's store".to_owned(),
+        Kind::Export => format!("the export {}", told.path.display()),
     }
 }
 

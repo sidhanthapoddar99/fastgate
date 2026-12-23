@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze trend --json",
+  "description": "One target over the days and the versions of fastgate.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "trends": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "what",
+              "runs",
+              "left_out",
+              "days",
+              "versions",
+              "time_turns",
+              "core_turns",
+              "threads_turns"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "what": {
+                "$ref": "envelope.json#/$defs/analyzed_target_key"
+              },
+              "runs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How often it ran whole and green. Only these times count."
+              },
+              "left_out": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How often it did not."
+              },
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "day",
+                    "runs",
+                    "time_ms",
+                    "core_ms",
+                    "threads_used"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "The local day, as 2026-12-19."
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The time in milliseconds, without the wait in line of a run."
+                    },
+                    "core_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The processor time in milliseconds: how much work there was."
+                    },
+                    "threads_used": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                    }
+                  }
+                },
+                "description": "The days on which it ran, oldest first."
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "fastgate",
+                    "runs",
+                    "time_ms",
+                    "core_ms",
+                    "threads_used"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "fastgate": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "time_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The time in milliseconds, without the wait in line of a run."
+                    },
+                    "core_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The processor time in milliseconds: how much work there was."
+                    },
+                    "threads_used": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+                    }
+                  }
+                },
+                "description": "In the order of their first run of it."
+              },
+              "time_turns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/turn"
+                },
+                "description": "The days from which its time was clearly another one, oldest first."
+              },
+              "core_turns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/turn"
+                },
+                "description": "The same for its core time."
+              },
+              "threads_turns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/turn"
+                },
+                "description": "The same for the threads used."
+              }
+            }
+          },
+          "description": "One for each project and command that ran it, the most runs first."
+        }
+      },
+      "dependentRequired": {
+        "trends": [
+          "source",
+          "period",
+          "filter",
+          "read"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "turn": {
+      "type": "object",
+      "required": [
+        "day",
+        "versions",
+        "change"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "type": "string"
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The versions of fastgate that first ran it on that day."
+        },
+        "change": {
+          "$ref": "envelope.json#/$defs/analyzed_change",
+          "description": "The days since the turn before it against the days from it to the next one."
+        }
+      }
+    }
+  }
+}

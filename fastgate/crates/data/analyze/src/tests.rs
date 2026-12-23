@@ -1,8 +1,11 @@
 //! The rules of every answer, over commands made by hand.
 
+mod compare;
 mod filters;
 mod stories;
 mod sums;
+mod trends;
+mod two;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
 use fastgate_analytics::commands::{Reused, TargetCost};
@@ -132,4 +135,23 @@ fn reused(target: &str, origin: &str) -> Reused {
         origin: origin.into(),
         saved: Some(secs(80)),
     }
+}
+
+/// A green run of `api` alone, whose tests took so long and kept so many threads busy.
+fn timed(id: &str, minute: i64, time: u64, threads: u32) -> Command {
+    let mut run = run(id, minute);
+    run.targets = vec![target("api", 15, 15 + time)];
+    run.targets[0].cpu = Ok(Busy {
+        cpu: secs(time) * threads,
+        waiting: None,
+    });
+    // 10 s in line and 10 s around the target.
+    run.whole = secs(time + 20);
+    run
+}
+
+/// One such run a minute, from this one on, for each time.
+fn all_timed(from: i64, threads: u32, times: &[u64]) -> Vec<Command> {
+    let run = |(at, time): (i64, &u64)| timed(&format!("{}", from + at), from + at, *time, threads);
+    (0..).zip(times).map(run).collect()
 }

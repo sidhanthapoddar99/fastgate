@@ -13,6 +13,10 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
 | `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
 | `story`, `Story` | one run: what it was, where its time went, what set its end, its targets, its usual time, its failures and whether earlier runs had them, and what came next |
+| `compare`, `Comparison` | two sets of runs, such as two weeks or two versions: like against like, with what has no partner counted and named |
+| `two_runs`, `TwoRuns` | one run against another, part by part and target by target, with the usual spread of the last runs like them |
+| `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
+| `Side`, `Change`, `Verdict`, `FEW` | one number on both sides of a comparison, and the only rule that says when a difference is one (`src/compare/judge.rs`) |
 
 Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.json` describes.
 
