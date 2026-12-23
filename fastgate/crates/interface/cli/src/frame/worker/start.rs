@@ -20,10 +20,21 @@ pub(crate) struct Start {
     /// When the look began, as Unix `(secs, nanos)`, so a worker names the files that changed
     /// later.
     began: Option<(i64, i64)>,
+    /// The content of the ignored files, for a leaf that a step without `inputs` runs before.
+    ignored: Option<String>,
 }
 
 /// The start of each leaf that a look gave one, by the leaf's name.
 pub(crate) type Starts = BTreeMap<String, Start>;
+
+/// Puts the starts of the look after the shared steps in the place of the first ones. The ignored
+/// files count from before the steps on, so what the first look knew of them stays.
+pub(crate) fn after_steps(starts: &mut Starts, later: Starts) {
+    for (leaf, mut start) in later {
+        start.ignored = starts.remove(&leaf).and_then(|first| first.ignored);
+        starts.insert(leaf, start);
+    }
+}
 
 /// The moment before a look, from which it gives the starts of its leaves.
 pub(crate) struct Look(Option<(i64, i64)>);
@@ -43,11 +54,11 @@ impl Look {
         let mut folders = verdicts.take_start_folders();
         let start = |(leaf, snapshot): (String, String)| {
             let folders = folders.remove(&leaf);
-            let began = self.0;
             let start = Start {
                 snapshot,
                 folders,
-                began,
+                began: self.0,
+                ignored: verdicts.start_ignored.remove(&leaf),
             };
             (leaf, start)
         };
@@ -62,6 +73,10 @@ impl Start {
         let snapshot = start.map(|start| start.snapshot.clone());
         let began = start.and_then(|start| start.began);
         verdicts.set_coordinator_snapshot(leaf, snapshot, began);
+        // No digest matches the empty one, so a leaf whose first look is not known stores no pass.
+        let ignored = start.and_then(|start| start.ignored.clone());
+        let ignored = ignored.unwrap_or_default();
+        verdicts.start_ignored.insert(leaf.to_owned(), ignored);
         if let Some(folders) = start.and_then(|start| start.folders.clone()) {
             verdicts.set_coordinator_folders(leaf, folders);
         }

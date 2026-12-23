@@ -57,6 +57,8 @@ pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};
 pub use identity::Admission;
 pub use identity::boot_id;
+#[cfg(feature = "test-queue")]
+pub(crate) use identity::private_disk_floor;
 pub(crate) use identity::private_runtime;
 use identity::queue_path;
 pub(crate) use launch::{AttachedTree, LaunchMove, illegal, stop_recorded};

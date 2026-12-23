@@ -461,7 +461,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 | Key | What to write |
 |---|---|
 | `command` | the program and its arguments, run from the project root. Write `cd` into a shell command when the tool needs another folder |
-| `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets |
+| `inputs` | files and folders the step reads. They count in the pass key of every target that needs the step, even outside its boundary or Git-ignored, and a change to one selects those targets. Without `inputs` every Git-ignored file counts, because the step may read any, and a step that writes new bytes to one in each run ends the reuse of its targets |
 | `outputs` | files and folders the step writes that tests read. They count in no key and are never watched, so a fresh write keeps the pass |
 | `timeout` | the step's limit, default `60m` |
 | `env`, `wrap` | the step's own variables and wrapper, as a target's |

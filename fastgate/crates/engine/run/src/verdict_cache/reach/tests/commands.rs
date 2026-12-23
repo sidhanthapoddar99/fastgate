@@ -441,3 +441,48 @@ fn env_split_does_not_swallow_a_literal_program() {
     let words = ["env", "-S", "serve"].map(String::from);
     assert_eq!(super::super::argv::program(&words), ["serve"]);
 }
+
+/// A script of the checkout is the same file by its whole path, whoever spells that path: a
+/// variable that holds the checkout's place, or a link that leads there.
+#[test]
+fn a_script_named_by_its_whole_path_is_followed_like_one_named_from_the_top() {
+    let dir = checkout(&[
+        ("app/entry", "sh ../lib.sh\n"),
+        ("lib.sh", "docker info\n"),
+        ("call.js", ""),
+    ]);
+    let top = fastgate_base::path::canonical(dir.path()).expect("the top");
+    let beside = tempfile::tempdir().expect("a folder");
+    let link = beside.path().join("link");
+    fastgate_base::fs::link::symlink(&top, &link).expect("a link");
+    let (top, link) = (top.to_str().expect("text"), link.to_str().expect("text"));
+    std::fs::write(
+        dir.path().join("call.js"),
+        format!("require('child_process').spawn('{top}/app/entry', []);"),
+    )
+    .expect("written");
+    let mut missed = Vec::new();
+    for argv in [
+        &["sh", &format!("{top}/app/entry")][..],
+        &["sh", &format!("{link}/app/entry")],
+        &["sh", "-c", &format!("sh {top}/app/entry")],
+        &["sh", "-c", &format!("cd {top}/app && sh entry")],
+        &["sh", "-c", "sh \"$TOP/app/entry\""],
+        &["env", "sh", &format!("{top}/./app/../app/entry")],
+        &["node", &format!("{top}/call.js")],
+    ] {
+        for cwd in ["", "app"] {
+            let found = from(dir.path(), cwd, argv);
+            if !found.is_err_and(|why| why.contains("`docker` in `lib.sh`")) {
+                missed.push((cwd, argv.join(" ")));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+    let other = beside.path().join("app/entry");
+    let other = ["sh", other.to_str().expect("text")];
+    assert!(
+        from(dir.path(), "", &other).is_ok(),
+        "another folder's file"
+    );
+}

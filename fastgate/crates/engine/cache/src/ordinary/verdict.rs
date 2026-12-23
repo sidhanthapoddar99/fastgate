@@ -2,7 +2,7 @@
 
 use super::{
     Attempt, BoundLookup, Lookup, PassCounts, Receipt, Results, SampleRate, VerdictEvidence,
-    checkout_id, feed, lookup, publish, recipe, unavailable,
+    checkout_id, feed, ignored, lookup, publish, recipe, unavailable,
 };
 use crate::Unkeyable;
 use crate::declared::{Stamps, Whole};
@@ -447,8 +447,10 @@ fn fact_parts(
     let mut tools = Sha256::new();
     let mut any = false;
     for (name, value) in facts {
-        if name.starts_with("resource ") {
-            parts.insert(name.clone(), part_hex(keys, Sha256::new_with_prefix(value)));
+        if name.starts_with("resource ") || name == ignored::PART {
+            let mut own = Sha256::new_with_prefix(value);
+            own.update(parts.get(name).map_or("", String::as_str));
+            parts.insert(name.clone(), part_hex(keys, own));
         } else {
             any = true;
             feed(&mut tools, b"fact", name.as_bytes());

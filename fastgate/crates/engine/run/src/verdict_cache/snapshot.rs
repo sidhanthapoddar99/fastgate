@@ -1,6 +1,7 @@
 //! The inputs of a target at one moment, as its key holds them.
 
 mod to_worker;
+mod unsaid;
 pub(super) use to_worker::SnapshotHandoff;
 
 use super::apart::Apart;
@@ -64,6 +65,9 @@ pub(super) struct Snapshot {
     pub(super) unbuilt: Vec<PathBuf>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
+    /// What counts because a step names no `inputs`. The pass rests on it, and [`Self::key`], the
+    /// proof of the steps, does not.
+    pub(super) unsaid: Option<unsaid::Unsaid>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
     inputs: Arc<RunInputs>,
     facts: Facts,
@@ -92,6 +96,7 @@ impl Snapshot {
             test_files: None,
             unbuilt: Vec::new(),
             files,
+            unsaid: None,
             inputs: inputs.into(),
             facts,
             outputs: Arc::new(outputs),
@@ -102,6 +107,12 @@ impl Snapshot {
 
     pub(super) fn inputs(&self) -> &RunInputs {
         &self.inputs
+    }
+
+    /// The ignored files that the target's pass rests on.
+    pub(super) fn ignored(&self) -> &fastgate_cache::files::ignored::Ignored {
+        let unsaid = self.unsaid.as_ref();
+        unsaid.map_or_else(|| self.inputs.whole().ignored(), |unsaid| &unsaid.ignored)
     }
 
     pub(super) fn facts(&self) -> &[(String, String)] {
@@ -157,7 +168,9 @@ impl Snapshot {
                 "the packages or their test targets changed during the command".into(),
             ));
         }
-        Ok(())
+        self.unsaid.as_ref().map_or(Ok(()), |unsaid| {
+            unsaid.verify(after.unsaid.as_ref(), redactor, self.files.exclusions())
+        })
     }
 
     /// The look one process hands another: three SHA-256 hex digests joined by `:`. The first
@@ -446,7 +459,7 @@ impl Reader<'_> {
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let which = around::which(self.answers, asked, (environment, launched));
-        let request = declared::Request {
+        let mut request = declared::Request {
             root: &loaded.root,
             cwd,
             compiled: &loaded.compiled,
@@ -512,6 +525,11 @@ impl Reader<'_> {
             Arc::new(inputs)
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
+        // Any other target counts every ignored file already.
+        if request.over == Sees::Folders {
+            request.over = Sees::Everything;
+            snapshot.unsaid = unsaid::Unsaid::of(&steps, &request, listing)?;
+        }
         snapshot.data_note = data_note;
         snapshot.draft = draft;
         snapshot.computed = reach.computed;
