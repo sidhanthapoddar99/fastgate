@@ -71,6 +71,10 @@ impl Place {
         self.root = Some(root);
         self
     }
+
+    pub(crate) fn report(&self) -> &Path {
+        &self.report
+    }
 }
 
 /// The open log.

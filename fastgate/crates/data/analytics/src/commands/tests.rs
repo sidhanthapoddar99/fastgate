@@ -1,6 +1,7 @@
 mod causes;
 mod dispatch;
 mod reuse;
+mod short_ids;
 mod window;
 use super::*;
 use crate::store::MIGRATIONS;
@@ -53,6 +54,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
 fn command(id: &str, started_ms: i64) -> Command {
     Command {
         id: id.into(),
+        short_id: None,
         project: "p".into(),
         started_ms,
         command: "run".into(),
@@ -62,6 +64,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         commit: None,
         filter: None,
         fastgate: "0".into(),
+        report: None,
         exit: 0,
         whole: Duration::from_secs(4),
         parts: Err("the stages were left out".into()),
@@ -461,6 +464,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     let [theirs, ours] = read.commands.as_slice() else {
         panic!("{:?}", read.commands);
     };
+    c.short_id = Some(c.made_short_id());
     assert_eq!(ours, &c);
     assert_eq!((theirs.grant_bytes, theirs.grant_threads), (Some(2), None));
     assert_eq!(theirs.targets[0].peak_bytes, Some(9));
@@ -717,6 +721,7 @@ fn what_was_written_reads_back_whole() {
     c.args = Some(vec!["--set".into(), "a = \"b c\"".into()]);
     c.edited = Some("Files changed.".into());
     c.grant_bytes = Some(1 << 33);
+    c.report = Some("/h/1/report.json".into());
     c.grant_threads = Some(24);
     c.started_by = Starter::from_parts(Some("agent"), Some("Codex".into()), Some("1f".into()));
     c.exit = 1;
@@ -775,6 +780,7 @@ fn what_was_written_reads_back_whole() {
     let read = read(&reader, NOW, (Listing::all(10), 10))
         .expect("read")
         .expect("kept");
+    c.short_id = Some(c.made_short_id());
     assert_eq!(read.commands, [c]);
     assert_eq!((read.kept, read.oldest_ms), (1, Some(now - 5_000)));
     let [seen] = read.causes.as_slice() else {

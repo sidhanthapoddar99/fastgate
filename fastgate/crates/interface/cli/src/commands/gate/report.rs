@@ -121,6 +121,8 @@ pub(super) struct Report {
     /// Where the gate's log and report are kept, once it has an ID.
     #[serde(skip)]
     pub(super) kept: Option<Kept>,
+    /// The short ID of the gate's record, once its costs are known.
+    short_id: Option<String>,
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
@@ -366,6 +368,7 @@ impl Report {
             lost_stages: None,
             origin: None,
             kept: None,
+            short_id: None,
             packages: None,
             day_old: None,
             again: None,

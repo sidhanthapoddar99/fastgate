@@ -20,7 +20,7 @@ pub use dump::Dumped;
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     KEYED_CASE_ROWS, MEANS_SCHEMA, NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA,
-    STARTER_SCHEMA, SUMMARIES_SCHEMA, TIMINGS_SCHEMA, TRACKED_SCHEMA,
+    SHORT_ID_SCHEMA, STARTER_SCHEMA, SUMMARIES_SCHEMA, TIMINGS_SCHEMA, TRACKED_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 pub use snapshot::Snapshot;
@@ -127,10 +127,10 @@ impl Store {
         })
     }
 
-    /// Whether this store was opened with step `schema`, so its writes may use what it made. A
-    /// store opened with fewer steps writes as the build those steps stand for.
-    pub(crate) fn knows(&self, schema: u32) -> bool {
-        self.known >= schema
+    /// The last step this store was opened with. Its writes use only what the steps up to it made,
+    /// so a store opened with fewer steps writes as the build those steps stand for.
+    pub(crate) fn known(&self) -> u32 {
+        self.known
     }
 
     /// The store's two numbers now.

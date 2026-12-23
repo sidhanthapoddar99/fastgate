@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, Fri 16:48, by A…  ✗ failed in 3m 26s
  │ 1 ●3  │
- │▌2     │ ╭ Failures ────────────────────────────────────────────────────────╮
+ │▌2     │ ╭ Failures ───────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
  │ 3 ✗2  │ │ ✗ 3 of 1,395 tests failed, first at                              │
  │ 4     │ │   crates/api/tests/projects.rs:161                               │
  │ 5     │ │   assertion: rename returns 200                                  │
@@ -31,7 +31,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s       │ │ 1,388 passed          │ │ 11.4 GB      │ │ 13.1 GiB     │ │ 12.2 of 32     │
  │                    │ │ usual 2m 44s │ │ ✗ 3 failed, 4 skipped │ │ usual 8.9 GB │ │ by api       │ │ on average     │
  │ Speed            4 │ ╰──────────────╯ ╰───────────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────────╯
- │ Disk             5 │ ╭ Failures ───────────────────────────────────────────────────────────────────────────────────╮
+ │ Disk             5 │ ╭ Failures ──────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
  │ Analytics        6 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
  │ Improve          7 │ │   assertion: rename returns 200   in projects::rename_returns_200                           │
  │ Vulnerable    !2 · │ │ ! 2 files changed while it ran, so this result is for older code.                           │
@@ -63,7 +63,7 @@
  │ ○ this project     │ │    test billing::case_4104 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back                            ? explain  q quit
+ ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                 ? explain  q quit
 === a gate that failed at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                            ✗ failed in 3m 26s
@@ -72,7 +72,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB          │ │ 12.2 of 32           │
  │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one target: api        │ │ on average           │
  │ Speed            4 │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰───────────────────────────╯ ╰──────────────────────╯
- │ Disk             5 │ ╭ Failures ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Disk             5 │ ╭ Failures ──────────────────────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
  │ Analytics        6 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
  │ Improve          7 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
  │ Vulnerable    !2 · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back                                                                    ? explain  q quit
+ ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                         ? explain  q quit
 === a gate that passed at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › fastgate gate in slot-4, 14:19, by Cla…  ✓ passed in 3m 12s
@@ -121,7 +121,7 @@
  │ 3 ✗2  │ │ 3m 12s        │ │ 2,310 passed  │ │ 5.2 GB    │ │ 9.3 GiB        │
  │ 4     │ │ no usual yet  │ │ 6 skipped     │ │ to disk   │ │ by fastgate    │
  │ 5     │ ╰───────────────╯ ╰───────────────╯ ╰───────────╯ ╰────────────────╯
- │ 6     │ ╭ Run it again ────────────────────────────────────────────── ⧉ c ─╮
+ │ 6     │ ╭ Run it again ──────────────────── Run ID 6af440fd49bf  ⧉ i  ⧉ c ─╮
  │ 7     │ │ fastgate gate                                                    │
  │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
@@ -137,7 +137,7 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- Tab target  c copy  Esc back                                 ? explain  q quit
+ Tab target  c copy  i copy ID  Esc back                      ? explain  q quit
 === a check that could not run at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › lumen gate in main, 13:48, by you           ! not run in 6s
@@ -146,7 +146,7 @@
  │ 3 ✗2  │ │ 6s           │ │ —           │ │ —             │ │ —             │
  │ 4     │ │ no usual yet │ │ no test ran │ │ no target ran │ │ no target ran │
  │ 5     │ ╰──────────────╯ ╰─────────────╯ ╰───────────────╯ ╰───────────────╯
- │ 6     │ ╭ Failures ────────────────────────────────────────────────────────╮
+ │ 6     │ ╭ Failures ───────────────────────────── Run ID a14bc9fd25d0  ⧉ i ─╮
  │ 7     │ │ ! gate could not run                                             │
  │ · !2  │ │   uv was not found on PATH                                       │
  │ ·     │ │ ── Run it again ──────────────────────────────────────────── ⧉ c │
@@ -162,7 +162,7 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- c copy  Esc back                                             ? explain  q quit
+ c copy  i copy ID  Esc back                                  ? explain  q quit
 === a gate that reused everything at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs › harbor gate in slot-3, 13:31, by Antigrav…  ✓ passed in 14s
@@ -171,7 +171,7 @@
  │ 3 ✗2  │ │ 14s          │ │ —            │ │ —            │ │ —             │
  │ 4     │ │ no usual yet │ │ every targe… │ │ no target r… │ │ no target ran │
  │ 5     │ ╰──────────────╯ ╰──────────────╯ ╰──────────────╯ ╰───────────────╯
- │ 6     │ ╭ Run it again ────────────────────────────────────────────── ⧉ c ─╮
+ │ 6     │ ╭ Run it again ──────────────────── Run ID c30ddcf43674  ⧉ i  ⧉ c ─╮
  │ 7     │ │ fastgate gate                                                    │
  │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
@@ -187,7 +187,7 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- c copy  Esc back                                             ? explain  q quit
+ c copy  i copy ID  Esc back                                  ? explain  q quit
 === its log alone at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2    ✗ failed in 3m 26s
@@ -228,7 +228,7 @@
  │ ○ this project     │ │    test billing::case_4127 ... ok                                                           │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  c copy  Esc time line                                       ? explain  q quit
+ ↑↓ log  Tab target  f failure  / search  c copy  i copy ID  Esc time line                            ? explain  q quit
 === the mouse over the row of web at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs › harbor gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                            ✗ failed in 3m 26s
@@ -237,7 +237,7 @@
  │ Errors        ✗2 3 │ │ 3m 26s              │ │ 1,388 passed                 │ │ 11.4 GB             │ │ 13.1 of 24.0 GiB          │ │ 12.2 of 32           │
  │                    │ │ usual 2m 44s        │ │ ✗ 3 failed, 4 skipped        │ │ usual 8.9 GB        │ │ by one target: api        │ │ on average           │
  │ Speed            4 │ ╰─────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────╯ ╰───────────────────────────╯ ╰──────────────────────╯
- │ Disk             5 │ ╭ Failures ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Disk             5 │ ╭ Failures ──────────────────────────────────────────────────────────────────────────────────────────────── Run ID ea33ac9b92a3  ⧉ i ─╮
  │ Analytics        6 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                                                                │
  │ Improve          7 │ │   assertion: rename returns 200   in projects::rename_returns_200                                                                   │
  │ Vulnerable    !2 · │ │ ! 2 files changed while it ran, so this result is for older code.                                                                   │
@@ -277,7 +277,7 @@
  │ ○ this project     │ │ 4,108    test billing::case_4107 ... ok                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back                                                                    ? explain  q quit
+ ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  i copy ID  Esc back                                                         ? explain  q quit
 === a cause whose run is gone at 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors › notebook rust, its run is no longer listed                              ✓ passes now

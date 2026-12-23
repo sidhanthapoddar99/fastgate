@@ -3,6 +3,7 @@
 //! separator no rule touches, because a pass per string costs more than the scrubbing itself.
 
 use super::{Out, argument_secrets};
+use fastgate_analytics::commands::{SHORT_ID_LEN, is_short_id};
 use fastgate_base::secret::{Always, MASK, hides};
 use serde_json::Value;
 
@@ -20,6 +21,8 @@ enum Piece {
     Nested(Value),
     /// A value under a name that marks a secret, such as `password`: masked whole.
     Secret,
+    /// A run's short ID, as it stands: a hash, by which a reader of the export asks for the run.
+    ShortId(String),
 }
 
 impl Out<'_> {
@@ -100,6 +103,7 @@ impl Out<'_> {
                     self.projects.plain(&name)
                 }
                 Piece::Nested(inner) => self.json(inner).to_string(),
+                Piece::ShortId(id) => id,
                 Piece::Secret => {
                     *self.redactions.entry("credential").or_default() += 1;
                     MASK.into()
@@ -112,6 +116,9 @@ impl Out<'_> {
 /// How `text` under `key` is scrubbed. The key is the value's label, so a value goes as the text
 /// rule takes out `password=...`: by the names live output hides a command's words by.
 fn piece(key: Option<&str>, text: String) -> Piece {
+    if key == Some("short_id") && text.len() == SHORT_ID_LEN && is_short_id(&text) {
+        return Piece::ShortId(text);
+    }
     if key.is_some_and(|k| hides(k, &text, Always::Commands)) && text != MASK {
         return Piece::Secret;
     }

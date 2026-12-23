@@ -24,6 +24,7 @@ pub(in crate::pages::now) const QUEUE: &str = "fastgate queue";
 pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Detail {
     let (sign, word, role) = outcome(&r.result);
     let which = Which {
+        run_id: r.short_id.as_deref(),
         project: &r.project,
         worktree: &r.worktree,
         started_ms: Some(r.started_ms),

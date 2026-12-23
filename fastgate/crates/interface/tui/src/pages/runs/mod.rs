@@ -193,6 +193,10 @@ impl PageModel for Runs {
             .map_or_else(gone, |run| Copied::run(run, None))
     }
 
+    fn run_id(&self, cx: &Cx<'_>, at: usize) -> Option<String> {
+        self.run(cx, at)?.short_id.clone()
+    }
+
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
         let of_row = at.and_then(|at| Some((&self.rows[at], self.run(cx, at)?)));
         explain::explain(cx, of_row, &self.counted)

@@ -14,6 +14,7 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
+        "short_id": { "$ref": "envelope.json#/$defs/short_id" },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "checkout": { "$ref": "envelope.json#/$defs/checkout" },
         "lease": { "type": ["string", "null"], "description": "The gate's admitted machine lease, or null before admission." },

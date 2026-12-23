@@ -148,7 +148,7 @@
  │ 18.6/41.3/64.0 GiB │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              fastgate · fastgate in       │
  │                    │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              slot-1                       │
  │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │ Last runs    one passed, in 20s, at 13:55 │
- │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ ID           notebook-5e6f7a8b9c0d        │
+ │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ Project ID   notebook-5e6f7a8b9c0d        │
  │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │                                           │
  │ ○ this project     │ │            10 minutes ago      now            │ │                                           │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰───────────────────────────────────────────╯
@@ -189,37 +189,37 @@
  │ Speed            4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
  │ Disk             5 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
  │ Analytics        6 │ ╭ Nothing is running. These finished last ──────╮ ╭ Details ─────────────────────── ✗ failed ─╮
- │ Improve          7 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      harbor                       ▐
- │ Vulnerable    !2 · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/harbor/           ▐
- │ Remote CI        · │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │              .worktrees/slot-3            ▐
- │ Slop guard       · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Started      14:24, by Antigravity        ▐
- │                    │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    ▐
- │ Settings           │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
- │ In force         8 │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ What broke   1 of 183 tests failed        ▐
- │ Global        !1 9 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Cause        timed out after 30s waiting  ▐
- │ Project          · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             ▐
- │ Project local    · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     ▐
- │ Export           · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          ▐
- │                    │ ╰───────────────────────────────────────────────╯ │ ── Run it again ───────────────────── ⧉ c ▐
- │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ fastgate run web                          ▐
- │ Integrations     · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ID           harbor-3c1d2e4f5a6b          ▐
- │                    │ │ 72% now                                       │ │                                           ▐
- │ Machine            │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ── Where the time went ─────── 58s in all ▐
- │ Processor      72% │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ ░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ ▐
- │ ━━━━━━━━━━╸━━╸──── │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ ░ got ready 4s   ▓ built 20s              ▐
- │ 18.8/23.1/32       │ │            ▃████████▅▇▁▄▄▂████████            │ │ █ tested 32s   ▒ finished up 2s           ▐
- │                    │ │            ███████████▄▄▆█████████          0 │ │                                           ▐
- │ Memory         65% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ ── What it used ───────────────────────── ▐
- │ ━━━━━━━━━━━╸────── │ │ 65% now                                       │ │ Threads      9.0 of 24 busy on average    ▐
- │ 18.6/41.3/64.0 GiB │ │            ▃▂             ▁▃▃▄▃▂              │ │              ━━━━━━━━━───────────────     ▐
- │                    │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │ Idle         62% of the thread time it    ▐
- │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │              held, 13m 00s in all         ▐
- │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ Memory       3.6 GiB on average, 6.0 GiB  ▐
- │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │              at most of 24.0 GiB          ▐
- │ ○ this project     │ │            10 minutes ago      now            │ │              ━━━╸━━╸─────────────────     │
- ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 1 below, J or the wheel ─╯
+ │ Improve          7 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Run ID       df3b3ede94d5  ⧉ i            ▐
+ │ Vulnerable    !2 · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Project      harbor                       ▐
+ │ Remote CI        · │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │ Folder       ~/projects/harbor/           ▐
+ │ Slop guard       · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              .worktrees/slot-3            ▐
+ │                    │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Started      14:24, by Antigravity        ▐
+ │ Settings           │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Ran on       this machine, dev-desktop    ▐
+ │ In force         8 │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ System       Ubuntu 24.04.1 LTS · x86_64  ▐
+ │ Global        !1 9 │ │ ! ● lumen     gate       you        6s  13:48 │ │ What broke   1 of 183 tests failed        ▐
+ │ Project          · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ Cause        timed out after 30s waiting  ▐
+ │ Project local    · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              for .sidebar, at             ▐
+ │ Export           · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              tests/sidebar.spec.ts:31     ▐
+ │                    │ ╰───────────────────────────────────────────────╯ │ It took      58s                          ▐
+ │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ ── Run it again ───────────────────── ⧉ c ▐
+ │ Integrations     · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ fastgate run web                          ▐
+ │                    │ │ 72% now                                       │ │ Project ID   harbor-3c1d2e4f5a6b          ▐
+ │ Machine            │ │               ▁▆▆▄▁         ▃▅▆▅              │ │                                           ▐
+ │ Processor      72% │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ ── Where the time went ─────── 58s in all ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ ░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ ▐
+ │ 18.8/23.1/32       │ │            ▃████████▅▇▁▄▄▂████████            │ │ ░ got ready 4s   ▓ built 20s              ▐
+ │                    │ │            ███████████▄▄▆█████████          0 │ │ █ tested 32s   ▒ finished up 2s           ▐
+ │ Memory         65% │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │                                           ▐
+ │ ━━━━━━━━━━━╸────── │ │ 65% now                                       │ │ ── What it used ───────────────────────── ▐
+ │ 18.6/41.3/64.0 GiB │ │            ▃▂             ▁▃▃▄▃▂              │ │ Threads      9.0 of 24 busy on average    ▐
+ │                    │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │              ━━━━━━━━━───────────────     ▐
+ │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │ Idle         62% of the thread time it    ▐
+ │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │              held, 13m 00s in all         ▐
+ │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │ Memory       3.6 GiB on average, 6.0 GiB  │
+ │ ○ this project     │ │            10 minutes ago      now            │ │              at most of 24.0 GiB          │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 2 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  p project                                             ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project                                  ? explain  q quit
 === No usual time, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?

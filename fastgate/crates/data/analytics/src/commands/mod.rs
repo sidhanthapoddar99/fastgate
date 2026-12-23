@@ -8,6 +8,7 @@ mod cause;
 mod disk;
 mod parts;
 mod read;
+mod short_id;
 mod sums;
 #[cfg(test)]
 mod tests;
@@ -18,10 +19,13 @@ pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
-    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity, read, window,
+    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity, project_of,
+    read, window,
 };
+pub(crate) use short_id::fill_all;
+pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, find, is_short_id};
 pub use sums::spread;
-pub use write::{Ended, project_of, record_ended};
+pub use write::{Ended, record_ended};
 
 use fastgate_base::starter::Starter;
 use std::time::Duration;
@@ -37,6 +41,10 @@ pub type Measured<T> = Result<T, String>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Command {
     pub id: String,
+    /// Its short ID, which a person copies and every command takes. In a command to write, `None`
+    /// has the store work it out. In one read back, `None` means that it came from an export made
+    /// before short IDs, because only the machine it came from can tell it.
+    pub short_id: Option<String>,
     pub project: String,
     /// When it started, in milliseconds since the Unix epoch.
     pub started_ms: i64,
@@ -55,6 +63,8 @@ pub struct Command {
     /// The cases asked for, when the command ran only some. Such a pass says nothing of the rest.
     pub filter: Option<String>,
     pub fastgate: String,
+    /// Where its report was written. `None` when it kept none, or was not recorded.
+    pub report: Option<String>,
     pub exit: u8,
     /// From the command to its verdict.
     pub whole: Duration,

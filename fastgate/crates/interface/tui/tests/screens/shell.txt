@@ -109,8 +109,8 @@
  │ ·     │ │ Time         58s  no usual time yet                              │
  │ ?     │ │ Why          timed out after 30s waiting for .sidebar            │
  │ ·     │ │              tests/sidebar.spec.ts:31                            │
+ │       │ │ Run ID       df3b3ede94d5  ⧉ i                                   │
  │       │ │ Project      harbor                                              │
- │       │ │ Folder       ~/projects/harbor/.worktrees/slot-3                 │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
@@ -132,10 +132,10 @@
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
  │ ·     │ │ Time         2m 41s  no usual time yet                           │
- │ ?     │ │ Project      harbor                                              │
- │ ·     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │ ?     │ │ Run ID       d993cdafc3d6  ⧉ i                                   │
+ │ ·     │ │ Project      harbor                                              │
+ │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  │       │ │ Started      14:27, by Claude Code                               │
- │       │ │ Ran on       this machine, dev-desktop                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit

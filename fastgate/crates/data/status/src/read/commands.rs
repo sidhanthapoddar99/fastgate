@@ -102,6 +102,7 @@ fn gone(worktree: &str) -> bool {
 pub(crate) fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
+        short_id: c.short_id.clone(),
         project: c.project.clone(),
         worktree: c.worktree.clone(),
         worktree_gone: false,

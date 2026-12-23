@@ -7,6 +7,8 @@ mod recent;
 mod targets;
 mod window;
 
+pub(in crate::commands) use recent::{columns, command, whole};
+
 pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
 pub use window::{Anchor, By, Find, Window, WindowAsk, window};
 
@@ -16,7 +18,7 @@ use crate::Reader;
 use crate::commands::sums::{self, Source};
 use crate::store::{COMMANDS_SCHEMA, SUMMARIES_SCHEMA};
 use fastgate_diag::{Diagnostic, codes::home as code};
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -206,6 +208,24 @@ pub fn read(
                 Diagnostic::error(&code::STORE_OPEN, cause).boxed()
             })
     })
+}
+
+/// The project the newest command in `worktree` belonged to, for one that failed before it could
+/// read its own.
+pub fn project_of(reader: &Reader, worktree: &str) -> fastgate_diag::Result<Option<String>> {
+    if reader.schema().written < COMMANDS_SCHEMA {
+        return Ok(None);
+    }
+    let sql =
+        "SELECT project FROM command_run WHERE worktree = ?1 ORDER BY started_ms DESC LIMIT 1";
+    reader
+        .connection()
+        .query_row(sql, [worktree], |row| row.get(0))
+        .optional()
+        .map_err(|e| {
+            let cause = format!("reading a checkout's project from the store failed: {e}");
+            Diagnostic::error(&code::STORE_OPEN, cause).boxed()
+        })
 }
 
 fn read_rows(

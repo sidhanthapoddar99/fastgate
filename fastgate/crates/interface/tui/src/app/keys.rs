@@ -314,6 +314,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(
+        BOTH,
+        "i",
+        "copy the ID of the run, which `fastgate why --run` takes",
+        &[(Char('i'), Act::CopyId)],
+    ),
+    key(
         PAGE,
         "o",
         "Errors: the cause's newest run, on the Runs page",

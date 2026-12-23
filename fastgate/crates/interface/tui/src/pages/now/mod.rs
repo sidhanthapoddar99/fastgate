@@ -228,6 +228,13 @@ impl PageModel for Now {
         }
     }
 
+    fn run_id(&self, cx: &Cx<'_>, at: usize) -> Option<String> {
+        match self.at(cx, at)? {
+            Row::Ended(r) => r.short_id.clone(),
+            _ => None,
+        }
+    }
+
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
         explain::row(cx, at.and_then(|at| self.at(cx, at)))
     }

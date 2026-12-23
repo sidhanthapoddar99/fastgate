@@ -10,7 +10,7 @@ fn origin(home: &Path) -> Origin {
     };
     Origin {
         home: Home::open(&located).expect("home"),
-        project: Some(ProjectId::explicit("p").expect("project")),
+        project: ProjectId::explicit("p").expect("project"),
         root: home.to_owned(),
         commit: None,
         filter: None,

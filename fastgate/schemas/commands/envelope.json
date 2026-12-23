@@ -163,6 +163,11 @@
     }
   },
   "$defs": {
+    "short_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$",
+      "description": "The run's short ID, which the live view shows and `fastgate why --run` takes, whole or its first 6 characters or more. Absent when nothing of the run was kept."
+    },
     "starter": {
       "type": "object",
       "description": "Who started the command. A reader takes a kind it does not know as unknown.",

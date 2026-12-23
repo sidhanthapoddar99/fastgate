@@ -24,6 +24,7 @@
         "run_dir": {
           "type": "string"
         },
+        "short_id": { "$ref": "envelope.json#/$defs/short_id" },
         "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "base": {
           "type": [

@@ -169,6 +169,7 @@ exit: Some(0)
       "runs": [
         {
           "id": "<run>",
+          "short_id": <live>,
           "project": "<project-name>-<hex>",
           "worktree": "<project>",
           "command": "run",

@@ -238,6 +238,9 @@ impl Stream {
         }
         // Taken before the output is made, because a long report drops fields to fit its limit.
         let costs = self.costs(origin, doc, trace, (elapsed_ms, printed.exit));
+        if let Some(costs) = &costs {
+            doc["short_id"] = json!(costs.command.short_id);
+        }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
             Mode::Json => printed.stdout = json_document(doc),
