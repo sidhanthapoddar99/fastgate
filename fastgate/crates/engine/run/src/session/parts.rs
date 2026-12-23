@@ -348,6 +348,7 @@ fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
 
 fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     let mut exit = None::<u8>;
+    let mut waits = None::<super::Waits>;
     for record in records {
         let part = match record {
             Part::Observed(mut leaf, reason) => {
@@ -377,9 +378,12 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                     Some(_) => crate::process::busy::memory::both(combined.average, leaf.average),
                 };
                 combined.phases = combined.phases.and(leaf.phases);
-                // The parts ran one after another.
-                let waits = combined.start_wait.take().into_iter();
-                combined.start_wait = waits.chain(leaf.start_wait.take()).reduce(Room::and);
+                // The parts ran one after another, and one that reused its pass waited for nobody.
+                if !leaf.wall.is_zero() {
+                    waits = Some(waits.map_or(leaf.waits, |before| before.and(leaf.waits)));
+                }
+                let starts = combined.start_wait.take().into_iter();
+                combined.start_wait = starts.chain(leaf.start_wait.take()).reduce(Room::and);
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
                 merge(combined, *leaf, reason)
             }
@@ -388,6 +392,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
         };
         combined.parts.push(part);
     }
+    combined.waits = waits.unwrap_or_default();
     exit
 }
 

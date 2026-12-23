@@ -1,6 +1,7 @@
 //! One run against another, with the runs like them as the measure.
 
-use super::{all_timed, failed, never_started, reused, run, secs, target, timed, unmeasured};
+use super::{all_timed, failed, never_started, older, reused, run, secs, target, timed};
+use super::{unmeasured, waited};
 use crate::{Did, TwoRuns, Unlike, Verdict, two_runs};
 use fastgate_analytics::commands::Command;
 
@@ -36,6 +37,26 @@ fn two_runs_differ_when_they_are_further_apart_than_the_usual_spread_is_wide() {
         assert_eq!(target.verdict, Some(verdict), "{what}");
         assert_eq!(target.before, Some(before as f64 * 1000.0), "{what}");
     }
+}
+
+#[test]
+fn a_target_that_waited_for_others_in_one_of_two_runs_is_not_slower() {
+    let history = all_timed(0, 2, &[50, 55, 60, 65, 70]);
+    let before = timed("x", 100, 52, 2);
+    let after = |run: Command| {
+        let found = two_runs(&before, &run, &history);
+        let time = found.targets[0].numbers.time_ms.clone();
+        (time.verdict.expect("alike"), time.can_be_waiting)
+    };
+    let quick = || timed("y", 101, 52, 2);
+    let slow = || timed("y", 101, 102, 2);
+    assert_eq!(after(slow()), (Verdict::More, false));
+    assert_eq!(
+        after(waited(quick(), 50, 0)),
+        (Verdict::NoClearDifference, false)
+    );
+    assert_eq!(after(waited(quick(), 0, 50)), (Verdict::More, true));
+    assert_eq!(after(older(slow())), (Verdict::More, true));
 }
 
 #[test]

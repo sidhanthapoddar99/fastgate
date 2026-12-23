@@ -58,6 +58,7 @@
                     "day",
                     "runs",
                     "time_ms",
+                    "waited_ms",
                     "core_ms",
                     "threads_used"
                   ],
@@ -73,7 +74,11 @@
                     },
                     "time_ms": {
                       "$ref": "envelope.json#/$defs/analyzed_side",
-                      "description": "The time in milliseconds, without the wait in line of a run."
+                      "description": "The time in milliseconds, without what the target waited for others where the run recorded it, which fastgate does since 0.7.1. How many runs do not say is in `waited_ms.unknown`."
+                    },
+                    "waited_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "How long the target waited for others and ran nothing itself, in milliseconds."
                     },
                     "core_ms": {
                       "$ref": "envelope.json#/$defs/analyzed_side",
@@ -95,6 +100,7 @@
                     "fastgate",
                     "runs",
                     "time_ms",
+                    "waited_ms",
                     "core_ms",
                     "threads_used"
                   ],
@@ -109,7 +115,11 @@
                     },
                     "time_ms": {
                       "$ref": "envelope.json#/$defs/analyzed_side",
-                      "description": "The time in milliseconds, without the wait in line of a run."
+                      "description": "The time in milliseconds, without what the target waited for others where the run recorded it, which fastgate does since 0.7.1. How many runs do not say is in `waited_ms.unknown`."
+                    },
+                    "waited_ms": {
+                      "$ref": "envelope.json#/$defs/analyzed_side",
+                      "description": "How long the target waited for others and ran nothing itself, in milliseconds."
                     },
                     "core_ms": {
                       "$ref": "envelope.json#/$defs/analyzed_side",

@@ -44,7 +44,7 @@ fn that_ran(page: &mut Page, story: &Story) {
             t.status.replace('_', " "),
             ms(t.start_ms),
             duration(t.time_ms),
-            ms(waited(t)),
+            ms(t.waited_ms),
             ms(t.built_ms),
             ms(t.tested_ms),
             ms(other(t)),
@@ -56,6 +56,15 @@ fn that_ran(page: &mut Page, story: &Story) {
     };
     let rows: Vec<_> = story.targets.iter().map(row).collect();
     page.table("The targets that ran", &columns, &rows);
+    for target in &story.targets {
+        if let Some(waited) = target.broker_wait_ms.filter(|ms| *ms > 0) {
+            page.line(format!(
+                "  {} waited {} for connections to the test database that other runs held",
+                target.target,
+                duration(waited)
+            ));
+        }
+    }
 }
 
 fn reused(page: &mut Page, story: &Story) {
@@ -74,12 +83,7 @@ fn reused(page: &mut Page, story: &Story) {
     page.table("The passes it reused", &columns, &rows);
 }
 
-/// For the lock of another command's build, and for a build that served several targets of the run.
-fn waited(t: &Ran) -> Option<u64> {
-    Some(t.lock_wait_ms? + t.build_wait_ms?)
-}
-
 /// The rest of its time. Tests can run while the build goes on, so there can be less than none.
 fn other(t: &Ran) -> Option<u64> {
-    Some((t.time_ms).saturating_sub(waited(t)? + t.built_ms? + t.tested_ms?))
+    Some((t.time_ms).saturating_sub(t.waited_ms? + t.built_ms? + t.tested_ms?))
 }

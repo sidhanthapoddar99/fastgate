@@ -198,6 +198,7 @@ mod tests {
         let run = Run {
             id: "leaf".into(),
             wall_ms: 1,
+            waits: Default::default(),
             log: log.to_str().map(str::to_owned),
             tool: None,
         };
@@ -215,6 +216,7 @@ mod tests {
         let run = Run {
             id: "r".into(),
             wall_ms: 1,
+            waits: Default::default(),
             log: None,
             tool: None,
         };

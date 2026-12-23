@@ -94,9 +94,9 @@ fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Res
             return Ok(held);
         }
     }
-    let started = Instant::now();
+    let waiting = fastgate_base::waited::DATABASE_BROKER.waiting();
     let held = board::first_freed(places, until);
-    fastgate_base::waited::DATABASE_BROKER.add(started.elapsed());
+    drop(waiting);
     held?.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, format!("waited {waited}")))
 }
 
@@ -150,7 +150,7 @@ mod tests {
         let port = socket.local_addr().unwrap().port();
         let first = take(port, Traffic::Management, None).unwrap();
         let second = take(port, Traffic::Management, None).unwrap();
-        let waited = || fastgate_base::waited::DATABASE_BROKER.ms();
+        let waited = || fastgate_base::waited::DATABASE_BROKER.so_far();
         let before = waited();
         let (sent, taken) = std::sync::mpsc::channel();
         let waiter = std::thread::spawn(move || {
@@ -169,7 +169,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the place let go goes to the waiter");
         let held = waiter.join().unwrap().unwrap();
-        assert!(waited() >= before + 5, "the wait is counted");
+        assert!(
+            waited() >= before + std::time::Duration::from_millis(5),
+            "the wait is counted"
+        );
         drop((first, held));
     }
 

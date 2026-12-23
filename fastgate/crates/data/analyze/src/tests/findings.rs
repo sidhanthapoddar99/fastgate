@@ -1,6 +1,6 @@
 //! What each rule counts, on runs whose lost time is known because they are made up.
 
-use super::{SHOP, failed, reused, run, secs, target, timed};
+use super::{SHOP, failed, older, reused, run, secs, target, timed};
 use crate::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
 use fastgate_analytics::commands::{Busy, Command, Phases};
 use fastgate_analytics::local_time::Day;
@@ -397,6 +397,25 @@ fn more_cases_and_a_longer_wait_make_no_target_slower() {
         run.targets[0].phases = Err("not measured".into());
     }
     assert_eq!(with(waited), None, "nobody knows what it did");
+}
+
+#[test]
+fn a_target_whose_waits_can_explain_its_time_did_not_get_slower() {
+    let was = worked(0, &[(40, 100); 5]);
+    let since = |change: &dyn Fn(Command) -> Command| {
+        let since = worked(1, &[(60, 100); 5]).into_iter().map(change);
+        slower(&was.iter().cloned().chain(since).collect::<Vec<_>>())
+    };
+    assert!(since(&|run| run).is_some());
+    let broker = |time: u64| {
+        since(&move |mut run| {
+            run.targets[0].waits.broker = Some(secs(time));
+            run
+        })
+    };
+    assert_eq!(broker(20), None);
+    assert!(broker(10).is_some(), "the wait explains half of it");
+    assert_eq!(since(&older), None, "nobody recorded a wait");
 }
 
 #[test]

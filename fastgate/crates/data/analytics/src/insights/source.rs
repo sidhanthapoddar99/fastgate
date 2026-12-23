@@ -4,7 +4,7 @@ mod output;
 
 use super::MemorySample;
 use super::cache::Observations;
-use super::detect::{Case, Gate, Input, Target, UnitKind};
+use super::detect::{Case, Gate, Input, Own, Target, UnitKind};
 use crate::timings::insights as records;
 use fastgate_store::{Area, ProjectId};
 use std::{path::Path, time::Instant};
@@ -27,6 +27,7 @@ pub(super) fn history(
         .collect();
     targets.extend(observed.native_units.iter().map(|unit| Target {
         wall_ms: unit.wall_ms.clone(),
+        own: Own::exact(&unit.wall_ms),
         ..empty(unit.name.clone(), unit.kind)
     }));
     for memory in &observed.memory {
@@ -90,6 +91,7 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
         kind: UnitKind::Test,
         width: target.width,
         wall_ms: target.runs.iter().map(|run| run.wall_ms).collect(),
+        own: Own::of(target.runs.iter().map(|run| (run.wall_ms, run.waits))),
         cases,
         log_bytes,
         memory: None,
@@ -106,6 +108,7 @@ fn empty(name: String, kind: UnitKind) -> Target {
         name,
         kind,
         wall_ms: Vec::new(),
+        own: Own::default(),
         width: None,
         cases: Vec::new(),
         log_bytes: Vec::new(),

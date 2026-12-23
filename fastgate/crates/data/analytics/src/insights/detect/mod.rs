@@ -5,8 +5,10 @@ mod signals;
 mod split;
 
 use super::MemorySample;
+use crate::commands::Waits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
@@ -77,11 +79,51 @@ pub(crate) struct Target {
     pub kind: UnitKind,
     /// Comparable measured wall times, newest first.
     pub wall_ms: Vec<u64>,
+    /// The same runs without what they waited for others.
+    pub own: Own,
     /// Measured execution width for the same cohort as the case data.
     pub width: Option<u32>,
     pub cases: Vec<Case>,
     pub log_bytes: Vec<u64>,
     pub memory: Option<MemorySample>,
+}
+
+/// How long a target took for itself in each of its runs, newest first.
+#[derive(Clone, Default)]
+pub(crate) struct Own {
+    /// No longer than this: a wait that the run recorded is taken off.
+    pub most_ms: Vec<u64>,
+    /// No less than this. It ends before the first run that does not say what it waited, whose
+    /// whole time can have been a wait.
+    pub least_ms: Vec<u64>,
+}
+
+impl Own {
+    pub(crate) fn of(runs: impl Iterator<Item = (u64, Waits)>) -> Self {
+        let mut own = Self::default();
+        let mut known = true;
+        for (wall_ms, waits) in runs {
+            let ms = |wait: Duration| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+            let most = wall_ms.saturating_sub(waits.others.map_or(0, ms));
+            own.most_ms.push(most);
+            known &= waits.others.is_some();
+            if known {
+                // Other cases can have run while one waited for the broker, so it takes off at most
+                // the whole wait.
+                let broker = waits.broker.map_or(0, ms);
+                own.least_ms.push(most.saturating_sub(broker));
+            }
+        }
+        own
+    }
+
+    /// Times that hold no wait for others.
+    pub(crate) fn exact(ms: &[u64]) -> Self {
+        Self {
+            most_ms: ms.to_vec(),
+            least_ms: ms.to_vec(),
+        }
+    }
 }
 
 pub(crate) struct Case {

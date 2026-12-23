@@ -119,6 +119,8 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
             // A target's average memory, which one that ends within a sample does not have.
             (r"\n *\x22average_bytes\x22: (null|[0-9]+),", ""),
+            // What a target waited for others, which only the run knows.
+            (r"\n *\x22others_wait_ms\x22: [0-9]+,", ""),
             // The second hex part of a project's log folder, when it holds no letter.
             (r"<project-name>-<hex>-[0-9]{12}\b", "<project-name>-<hex>-<hex>"),
             // Run IDs: a millisecond clock and a process ID.
