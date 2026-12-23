@@ -1,9 +1,9 @@
 # Resources: the services, databases and files a test needs
 
-From 0.5.0. A resource is anything a test needs that has a state of its own: a container, a Compose stack, a database, a mock API, a local server or a writable folder. You describe it once, in one YAML file of plain commands. fastgate starts it for a test that must run, gives the test its address, stops it afterwards, and counts it in the pass. An unchanged test reuses its pass and starts nothing.
+A resource is anything a test needs that has a state of its own: a container, a Compose stack, a database, a mock API, a local server or a writable folder. You describe it once, in one YAML file of plain commands. fastgate starts it for a test that must run, gives the test its address, stops it afterwards, and counts it in the pass. An unchanged test reuses its pass and starts nothing.
 
 - Use a `command` target, including `per-file`, native `rust` cases or a `pytest` target with `split = false`. Other launch shapes stop with FG6024 before pass lookup.
-- `[database.<name>]` still works in 0.5.0. Keep existing broker targets on it (`02_config.md` § A fresh database for each case). `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
+- A `[database.<name>]` table keeps working. Leave the targets that a project already has on it (`02_config.md` § A fresh database for each case). `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
 - `container-images` stays for tests that start their own containers, such as Testcontainers (`04_reuse.md` § Containers).
 - Resources need Linux with systemd, or macOS. On macOS use only files or a server that fastgate supervises (`background: true`), with `stop: []`: a `stop` or `release` command stops with FG6024 before anything starts. On Windows, and on Linux without systemd, every resource stops with FG8011.
 
@@ -21,7 +21,7 @@ Copy the files of the nearest recipe from this skill's `recipes/` folder into th
 | a server program without Docker | the example below | | § A resource file |
 | a prepared file, such as a SQLite database | the example below | | § Prepare once |
 
-Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is reused before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
+Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is reused before that. Set `[general] min-version = "0.5.2"`, because the recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
 
 ## A resource file
 
@@ -73,7 +73,7 @@ resources = [] # this one needs none
 | `share` | `per-worker`, the default: each test gets a copy of its own. `run`: one copy for the whole run |
 | `copies` | how many copies one test command gets at once, for a runner that starts its own workers |
 | `max-copies` | the most copies of one warm service, over every run on the machine |
-| `memory` | what each copy, or a warm service with all its copies, may use, such as `768MiB`. fastgate reserves it (§ Memory). From 0.5.2 |
+| `memory` | what each copy, or a warm service with all its copies, may use, such as `768MiB`. fastgate reserves it (§ Memory) |
 | `cache: never` | always prepare again and store no pass |
 
 Each command is `run`, a list with the program first, and may have an `env` map. The program's name is fixed text, with no placeholder in it. `background: true` goes only on the last `start` command and needs a `ready` command.
@@ -303,7 +303,7 @@ stop:
 - Name and label everything with `{id}` or `{generation}`, and find it again by that label. A port, a tag or a name such as `test-db` can belong to someone else by then.
 - Make `stop` safe to run twice and after a `start` that broke off halfway. When it cannot tell whether something is still there, let it fail. A failed `stop` keeps the resource on the list, and that is right.
 - `stop` runs in a private copy of the resource's input files, so it sees no other project file. Use relative paths. An absolute path outside the project, `{dir}` and `{prepared}` is refused, even `/dev/null` as an argument.
-- `stop` and `release` start the programs that were found when the resource started. From fastgate 0.6.2 a program can come from a version manager, such as mise or pyenv, or from a virtualenv in the project. In an older version such a program stops the target with FG6024, so name the system's program by its full path, such as `/usr/bin/python3`. Write the full path too when a step gives each copy a `HOME` or a manager's variable of its own, such as `HOME: "{dir}"`, because then nobody can tell which version the manager picks.
+- `stop` and `release` start the programs that were found when the resource started. A program can come from a version manager, such as mise or pyenv, or from a virtualenv in the project. Write the full path of the system's program, such as `/usr/bin/python3`, when a step gives each copy a `HOME` or a manager's variable of its own, such as `HOME: "{dir}"`, because then nobody can tell which version the manager picks.
 - A script that `stop` starts looks for its own programs inside the private copy. When a version manager chooses them, list its version file, such as `.tool-versions`, under `inputs`, because the copy holds only those files.
 - `fastgate resources status` lists what fastgate still holds. `fastgate resources gc` tries again what failed and releases warm services that no test uses. For a resource without a warm service, restore the original files first if it reports an input change (`03_commands.md` § Inspect external resources).
 
@@ -312,7 +312,7 @@ stop:
 Say in the resource's file how much memory its service may use. fastgate reserves that for each private copy, and once for a warm service with all its copies:
 
 ```yaml
-memory: 768MiB # a size in KiB, MiB, GiB or TiB, from fastgate 0.5.2
+memory: 768MiB # a size in KiB, MiB, GiB or TiB
 start:
   - run: [docker, run, --detach, --name, "fg-{id}", --memory, "{memory}", --memory-swap, "{memory}", "{identity}"]
 ```
@@ -329,11 +329,11 @@ start:
 container-memory = "512MiB"
 ```
 
-From 0.6.2 a run waits until its containers fit beside a runner that can do something (`06_queue-and-status.md` § How memory is asked for).
+A run waits until its containers fit beside a runner that can do something (`06_queue-and-status.md` § How memory is asked for).
 
-"container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`. Services of `share: run` that do not all fit take turns: fastgate runs their targets one after another, so that a build job and a test case still fit. From 0.6.0 a run whose services leave a Rust target no room does this by itself. On an older one, "the run's memory cannot fund one Rust case" has the same remedy.
+"container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`. Services of `share: run` that do not all fit take turns: fastgate runs their targets one after another, so that a build job and a test case still fit.
 
-**A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`. `postgres.sh` does. Three rules for a script of your own:
+**A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`, as `docker.sh` and `postgres.sh` do. Three rules for a script of your own:
 
 - Start the container without `--rm`, or nothing is left to ask.
 - A `prepare`, `start` or `ready` that failed because of it prints the line and exits with an error.

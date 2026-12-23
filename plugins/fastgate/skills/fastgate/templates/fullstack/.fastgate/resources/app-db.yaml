@@ -1,0 +1,22 @@
+# One PostgreSQL server that stays warm between runs, and a private copy of the migrated database
+# for each test, in DATABASE_URL. A changed migration makes a new server and runs its tests again.
+inputs: ["backend/migrations/*.sql"]
+# The server runs this exact image. Pull it once: docker pull postgres:19.0-alpine
+identity:
+  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
+# What the server may use, its data folder in memory included. fastgate reserves the same for it.
+memory: 1GiB
+prepare:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}", -c, max_connections=200]
+  - run: [sqlx, migrate, run, --source, backend/migrations]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, seal]
+release:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, release]
+# At most ten copies of 16 connections live at once, within the server's 200.
+max-copies: 10
+start:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, copy]
+ready:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, ready]
+stop:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, drop]

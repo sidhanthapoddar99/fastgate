@@ -3,7 +3,8 @@
 # containers, because it holds the resource's own ID, which no other container has.
 #   images <compose flags...>            the ID of each image a stack uses, on one line, for `identity`
 #   export <label> <port> <NAME=text...> pass each NAME to the test, with %p as the host's port
-#   remove <label>                       remove the containers and their unnamed volumes
+#   killed <label>                       say so when a container was killed for memory
+#   remove <label>                       the same, then remove the containers and their unnamed volumes
 #   removed <label>                      fail while a container, network or volume is left
 set -eu
 
@@ -38,7 +39,18 @@ export_port() {
   done > "$FASTGATE_ENV"
 }
 
+# fastgate looks for these words, and then names the resource and its `memory` key. It never fails,
+# because the steps after it must still remove the containers.
+killed() {
+  # shellcheck disable=SC2046 # one word for each container
+  case $(docker inspect --format '{{.State.OOMKilled}}' \
+    $(docker ps -aq --no-trunc --filter "label=$1") 2> /dev/null) in
+    *true*) echo "docker.sh: a container was killed for memory" ;;
+  esac
+}
+
 remove() {
+  killed "$1"
   tries=0
   while :; do
     # Stopped and never started containers count too.
@@ -62,7 +74,7 @@ removed() {
 
 verb=${1:?a verb}; shift
 case $verb in
-  images|remove|removed) "$verb" "$@" ;;
+  images|killed|remove|removed) "$verb" "$@" ;;
   export) export_port "$@" ;;
   *) fail "unknown verb $verb" ;;
 esac

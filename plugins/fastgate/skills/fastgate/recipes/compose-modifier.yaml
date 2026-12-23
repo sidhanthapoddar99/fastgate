@@ -11,6 +11,8 @@ inputs: [compose.yaml, compose.modifier.yaml]
 identity:
   run: [sh, .fastgate/resources/scripts/docker.sh, images, --file, compose.yaml, --file, compose.modifier.yaml]
   env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+# What the whole stack may use: the sum of the `mem_limit` lines. fastgate reserves the same for it.
+memory: 256MiB
 start:
   # Give a variable the files interpolate in `env`, in each step that reads them.
   - run: [docker, compose, --project-name, "fg-{id}", --file, compose.yaml, --file, compose.modifier.yaml,
@@ -20,6 +22,8 @@ ready:
   - run: [sh, .fastgate/resources/scripts/docker.sh, export, "com.docker.compose.project=fg-{id}",
           "6379", "REDIS_URL=redis://127.0.0.1:%p/0"]
 stop:
+  # First, because `down` removes the containers it asks about.
+  - run: [sh, .fastgate/resources/scripts/docker.sh, killed, "com.docker.compose.project=fg-{id}"]
   - run: [docker, compose, --project-name, "fg-{id}", --file, compose.yaml, --file, compose.modifier.yaml,
           down, --volumes, --remove-orphans, --timeout, "0"]
     env: { COMPOSE_DISABLE_ENV_FILE: "1" }

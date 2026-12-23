@@ -12,7 +12,7 @@
 # `go vet` runs on the gate's lint rung as a command unit in each module's boundary file.
 
 [general]
-min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit
+min-version = "0.4.2"        # raise it with the first key that needs a newer release
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
