@@ -88,10 +88,13 @@ struct Turn {
     grows: Option<Jobs>,
     /// The most jobs it had.
     most: u32,
+    /// The jobs that it is charged for and that it may never have been told of, because the process
+    /// that was to tell it is gone. They stay charged until the build ends, and it gets no more.
+    unsure: u32,
 }
 
-/// The compiler jobs that a build asks for: at most `width`, of `each` bytes, with `beside` bytes
-/// left free for a case.
+/// The compiler jobs that a build asks for: at most `width`, of `each` bytes, beside a case that takes
+/// at most `beside` bytes. What the case is charged can change while the build runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Jobs {
@@ -248,6 +251,7 @@ impl Table {
                         beside,
                     }),
                     most: room.jobs,
+                    unsure: 0,
                 });
                 // It waited for them once, so no later build does again.
                 self.silent.retain(|silent, _| *silent > place);
@@ -292,7 +296,7 @@ impl Table {
                 width: width.min(self.slots).max(1),
                 slots: slots.min(self.slots),
                 each,
-                beside: self.allowance.charge(beside),
+                beside,
                 yields,
                 grows,
             }),
@@ -397,7 +401,7 @@ impl Table {
                 ..
             } => {
                 let jobs = |free: Room| {
-                    build_jobs(width.min(slots).min(free.slots), free.bytes, (each, beside))
+                    self.build_jobs(width.min(slots).min(free.slots), free.bytes, (each, beside))
                 };
                 let least = jobs(self.free(false)).div_ceil(2);
                 let jobs = Some(jobs(free)).filter(|jobs| *jobs >= least)?;
@@ -418,7 +422,18 @@ impl Table {
     fn compiles(&self, width: u32, (each, beside): (u64, u64)) -> u32 {
         let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
         let left = self.allowance.memory.saturating_sub(suites);
-        build_jobs(width, left, (each, beside))
+        self.build_jobs(width, left, (each, beside))
+    }
+
+    /// The jobs, of `each` bytes, of a build of at most `width` on `left` bytes: what these hold
+    /// beside a case that takes at most `beside`, so one of another target can still start beside it.
+    /// At least one job when there is room for it.
+    fn build_jobs(&self, width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
+        if left < each {
+            return 0;
+        }
+        let beside = left.saturating_sub(self.allowance.charge(beside)) / each.max(1);
+        width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
     }
 
     /// Gives the running build the jobs that one which starts now would get, as far as their memory
@@ -428,7 +443,8 @@ impl Table {
         let Some((room, jobs)) = self.growing() else {
             return;
         };
-        if self.refused.is_some() || self.keeper().is_some() {
+        let unsure = self.turn.as_ref().is_some_and(|turn| turn.unsure > 0);
+        if unsure || self.refused.is_some() || self.keeper().is_some() {
             return;
         }
         let wanted = self.compiles(jobs.width.min(self.slots), (jobs.each, jobs.beside));
@@ -467,7 +483,21 @@ impl Table {
         {
             turn.room.jobs = jobs;
             turn.room.bytes = each.saturating_mul(jobs.into());
-            turn.most = turn.most.max(jobs);
+            turn.unsure = turn.unsure.min(jobs.saturating_sub(1));
+        }
+    }
+
+    /// The running build is about to be told of the last `more` of its jobs.
+    pub(super) fn tells(&mut self, more: u32) {
+        if let Some(turn) = &mut self.turn {
+            turn.unsure = more;
+        }
+    }
+
+    /// The running build was told of its jobs.
+    pub(super) fn told(&mut self) {
+        if let Some(turn) = &mut self.turn {
+            (turn.unsure, turn.most) = (0, turn.most.max(turn.room.jobs));
         }
     }
 
@@ -658,10 +688,13 @@ impl Table {
     }
 
     /// How many threads are in use, as the answer's slots: a slot for each test process that has one,
-    /// and the compiler jobs of the build beyond the slots it holds itself.
+    /// and the compiler jobs of the build beyond the slots it holds itself. Jobs that it may not know
+    /// of keep no thread in the run.
     pub(super) fn in_use(&self) -> Answer {
-        let build = self.turn.as_ref().map_or(Room::default(), |turn| turn.room);
-        let jobs = build.jobs.saturating_sub(build.slots);
+        let jobs = self.turn.as_ref().map_or(0, |turn| {
+            let own = turn.room.slots.saturating_add(turn.unsure);
+            turn.room.jobs.saturating_sub(own)
+        });
         let slots = self.held(true).slots.saturating_sub(self.beyond);
         Answer::Granted(Room {
             slots: slots.saturating_add(jobs),
@@ -696,17 +729,6 @@ impl Table {
         self.within();
         self.waiting.retain(|_, (who, ..)| who != member);
     }
-}
-
-/// The jobs, of `each` bytes, of a build of at most `width` on `left` bytes: what these hold beside
-/// the `beside` bytes of one case, so a case of another target can still start beside it. At least
-/// one job when there is room for it.
-fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
-    if left < each {
-        return 0;
-    }
-    let beside = left.saturating_sub(beside) / each.max(1);
-    width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
 }
 
 /// Whether `next` is a case that failed the last time, so this run repeats it.

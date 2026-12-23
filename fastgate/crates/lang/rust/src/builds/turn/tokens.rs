@@ -46,6 +46,7 @@ impl Tokens {
         })
     }
 
+    /// Adds all of `tokens`, or none and an error.
     pub(super) fn add(&self, tokens: u32) -> io::Result<()> {
         put(&sys::open(&self.path)?, tokens)
     }
@@ -66,7 +67,13 @@ impl Tokens {
     }
 }
 
+/// The kernel writes up to this many bytes to a pipe all at once, or none of them.
+const AT_ONCE: usize = 4096;
+
 fn put(mut pipe: &File, tokens: u32) -> io::Result<()> {
+    if tokens as usize > AT_ONCE {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     pipe.write_all(&vec![b'+'; tokens as usize])
 }
 

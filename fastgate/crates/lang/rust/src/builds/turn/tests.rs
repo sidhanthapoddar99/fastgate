@@ -421,6 +421,60 @@ fn the_tokens_of_a_build_follow_the_threads_of_its_run() {
     assert_eq!(build.end_build(), Ok(8));
 }
 
+/// Tokens that cannot be added are no jobs: the memory and the threads are free for others at once.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_that_gets_no_tokens_is_not_charged_for_them() {
+    let (_dir, _run, turns) = turns(17 * GIB + GIB / 2);
+    turns.width(Some(3)).unwrap();
+    let build = turns.line("a", 0).ready(8, 0).unwrap().expect("free");
+    std::fs::remove_file(build.tokens().expect("a pipe")).unwrap();
+    assert_eq!(turns.width(Some(8)), Ok(3));
+    assert_eq!(turns.width(None), Ok(3));
+    let rest = turns.launch(("b", 1), ANY, (11 * GIB, None)).unwrap();
+    rest.expect("all but three jobs are free").end().unwrap();
+    assert_eq!(build.end_build(), Ok(3));
+}
+
+/// A process was killed after it charged the build for seven more jobs and before it gave them. Nobody
+/// can tell whether the build has them, so their memory stays charged until it ends. They keep none
+/// of the threads that the run gives back.
+#[cfg(target_os = "linux")]
+#[test]
+fn jobs_that_a_killed_process_did_not_give_keep_no_thread() {
+    for given in [0, 7] {
+        let (_dir, _run, turns) = turns(17 * GIB + GIB / 2);
+        turns.width(Some(1)).unwrap();
+        let build = turns.line("a", 0).ready(8, 0).unwrap().expect("free");
+        let held = turns.store.lock().unwrap();
+        let (mut table, _) = read(&held)
+            .unwrap()
+            .next("", Ask::Width { slots: Some(8) })
+            .unwrap();
+        table.tells(7);
+        write(&held, &table).unwrap();
+        drop(held);
+        let cargo = compilers(&build);
+        cargo.add(given).unwrap();
+        assert_eq!(turns.width(None), Ok(1));
+        assert_eq!(cargo.take(9).unwrap(), given, "nobody gives them again");
+        assert_eq!(turns.width(Some(2)), Ok(1));
+        let case = turns.launch(("b", 1), ANY, (2 * GIB, None)).unwrap();
+        assert!(case.is_none(), "the build may use that memory");
+        // What comes back is free again.
+        cargo.add(given).unwrap();
+        turns.width(None).unwrap();
+        let case = turns.launch(("b", 1), ANY, (2 * GIB, None)).unwrap();
+        assert_eq!(case.is_some(), given > 0);
+        case.map(Grant::end).transpose().unwrap();
+        turns.no_launch(("b", 1)).unwrap();
+        build.end().unwrap();
+        let next = turns.line("c", 2).ready(8, 0).unwrap().expect("free");
+        assert_eq!((next.jobs(), turns.width(Some(8))), (Some(2), Ok(8)));
+        next.end().unwrap();
+    }
+}
+
 /// A killed Cargo takes the tokens of its compilers along. They go with its build, so the next one
 /// gets every job and the memory is whole. Its pipe is gone too, for whoever reads the run's folder.
 #[cfg(target_os = "linux")]

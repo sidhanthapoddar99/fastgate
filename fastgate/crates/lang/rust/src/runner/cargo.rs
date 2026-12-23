@@ -858,7 +858,7 @@ pub(super) fn run_build(
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let env = asking_only(&env);
-    let opening = funded.opening(ctx);
+    let opening = funded.opening();
     let run = |launcher: &Launcher| {
         let ran = super::lock_wait::watched(ctx, |watch| {
             let left = remaining(ctx, deadline)?;

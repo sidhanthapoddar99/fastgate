@@ -35,6 +35,7 @@ fn a_build_that_runs_gets_what_one_that_starts_would_get() {
         assert_eq!(run.jobs(), Some(gets), "{asks} {slots}");
         assert_eq!(in_use(&mut run), gets);
         assert_eq!(run.held(true).bytes, u64::from(gets) * JOB);
+        run.told();
         assert_eq!(most(&mut run, "a"), gets);
         let mut late = table(memory, slots);
         assert_eq!(jobs(&mut late, "a", build(0, asks)), Some(gets));
@@ -60,6 +61,21 @@ fn cases_go_before_a_build_that_grows() {
     assert!(starts(&mut run, "b", case(1)));
 }
 
+/// In a plain run a case counts for at most its thread's part of the memory. When that gets larger
+/// while a build runs, the build leaves room for the larger case.
+#[test]
+fn a_build_that_grows_leaves_room_for_a_case_as_it_counts_by_then() {
+    let mut run = Table::new(plain_run(JOB, 2), 2);
+    assert_eq!(jobs(&mut run, "a", build(0, 8)), Some(1));
+    let more = plain_run(7168 * MIB, 4);
+    run = run.raised(more);
+    granted(&mut run, "run", Ask::Width { slots: Some(4) });
+    let mut late = Table::new(more, 4);
+    assert_eq!(jobs(&mut late, "a", build(0, 8)), Some(2));
+    assert_eq!(run.jobs(), Some(2));
+    assert!(starts(&mut run, "b", case(1)), "{run:?}");
+}
+
 /// The cases that hold every thread wait for one, so no memory is kept for them.
 #[test]
 fn a_build_grows_beside_cases_that_wait_for_a_thread() {
@@ -69,6 +85,22 @@ fn a_build_grows_beside_cases_that_wait_for_a_thread() {
     assert!(!starts(&mut run, "b", case(1)), "no thread is left");
     run = run.raised(gate(2 * JOB + 2 * CASE));
     assert_eq!(run.jobs(), Some(2));
+}
+
+/// The same in every order, also when the run gets narrower again.
+#[test]
+fn no_order_of_a_growing_build_and_larger_cases_leaves_a_case_without_room() {
+    let actors = [
+        ("a", build(0, 8)),
+        ("b", case(1)),
+        ("b", case(1)),
+        ("c", build(2, 2)),
+    ];
+    for memory in [6144, 7168, 9216] {
+        let start = World::new(Table::new(plain_run(JOB, 2), 2), &actors, Looks::Nothing);
+        let more = plain_run(memory * MIB, 4);
+        walk_from(start.growing((4, more)), &actors);
+    }
 }
 
 /// Long work that waits for the cases to end keeps the room that comes free.
@@ -131,8 +163,8 @@ fn no_order_of_a_growing_build_and_cases_on_a_loan_passes_the_memory() {
     let actors = [("a", build(0, 4)), ("b", case(1)), ("b", case(1))];
     // From one thread to three, and from two busy ones to memory for a job more or two cases, not both.
     for ((slots, memory), more) in [
-        ((1, JOB + CASE), (3, 3 * JOB + CASE)),
-        ((2, JOB + 2 * CASE), (3, 2 * JOB + CASE)),
+        ((1, JOB + CASE), (3, gate(3 * JOB + CASE))),
+        ((2, JOB + 2 * CASE), (3, gate(2 * JOB + CASE))),
     ] {
         let start = World::new(Table::new(gate(memory), slots), &actors, Looks::Lend);
         let worlds = walk_from(start.growing(more), &actors);

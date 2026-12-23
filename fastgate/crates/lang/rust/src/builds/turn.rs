@@ -235,7 +235,7 @@ struct Changed {
     answer: Answer,
     /// The pipe of a build that starts.
     pipe: Option<Pipe>,
-    /// The jobs that the running build gave back, after the answer was made.
+    /// The jobs that the running build gave back or could not get, after the answer was made.
     taken: u32,
 }
 
@@ -473,15 +473,26 @@ impl Turns {
             }
             _ => {}
         }
+        let before = table.jobs().or(next.jobs()).unwrap_or(0);
+        let more = next.jobs().map_or(0, |now| now.saturating_sub(before));
+        if more > 0 {
+            next.tells(more);
+        }
         if next != table {
             write(&held, &next)?;
         }
-        // Only what the table charges by now may start.
-        if let (Some(before), Some(now)) = (table.jobs(), next.jobs())
-            && now > before
-        {
-            // Without them the build is narrower than it is charged for, which is safe.
-            let _ = tokens.add(now - before);
+        // Only what the table charges by now may start. The table says so until the build has the
+        // tokens, so whoever comes after a process that died here knows that it may not have them.
+        if more > 0 {
+            match tokens.add(more) {
+                Ok(()) => next.told(),
+                Err(_) => {
+                    taken = more;
+                    next.resize(before);
+                    next.tells(0);
+                }
+            }
+            write(&held, &next)?;
         }
         Ok(Changed {
             answer,

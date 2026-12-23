@@ -166,7 +166,7 @@ struct World {
     /// The most threads that the run's lease has at any time.
     threads: u32,
     /// The threads and the memory that the lease still gets, before it shrinks.
-    gets: Option<(u32, u64)>,
+    gets: Option<(u32, Allowance)>,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
     looks: Looks,
@@ -210,10 +210,10 @@ impl World {
     }
 
     /// The world of a run that gets wider, up to `threads` and `memory`, at any time.
-    fn growing(self, (threads, memory): (u32, u64)) -> Self {
+    fn growing(self, (threads, allowance): (u32, Allowance)) -> Self {
         Self {
             threads,
-            gets: Some((threads, memory)),
+            gets: Some((threads, allowance)),
             ..self
         }
     }
@@ -331,10 +331,10 @@ impl World {
         if self.looks == Looks::Lend {
             worlds.push(self.lent(if self.charged > 0 { 0 } else { CASE }));
         }
-        if let Some((slots, memory)) = self.gets {
+        if let Some((slots, allowance)) = self.gets {
             let mut next = self.clone();
             next.gets = None;
-            next.table = next.table.raised(gate(memory));
+            next.table = next.table.raised(allowance);
             worlds.push(next.told("coordinator", Ask::Width { slots: Some(slots) }));
         }
         // A compiler ends, and the token it had goes to the run instead of the next one.
@@ -389,6 +389,40 @@ impl World {
         used
     }
 
+    /// The build that runs holds no more than one that started now would get, and a case for which
+    /// that one would leave room starts beside it. A suite that started later took what was left.
+    fn leaves_what_a_new_build_would(&self, actors: &[Actor]) {
+        let is_turn = |member: &str| {
+            let turn = self.table.turn.as_ref();
+            turn.is_some_and(|turn| turn.member == member && turn.grows.is_some())
+        };
+        let build = |((member, ask), _): &(&Actor, &At)| is_build(ask) && is_turn(member);
+        let Some(((member, ask), _)) = actors.iter().zip(&self.at).find(build) else {
+            return;
+        };
+        if self.lost || self.table.over() > 0 || !self.table.suites.is_empty() {
+            return;
+        }
+        let mut fresh = Table::new(self.table.allowance, self.table.slots);
+        let gets = jobs(&mut fresh, member, *ask).expect("nothing else runs");
+        let holds = self.table.jobs().expect("its jobs can change");
+        assert!(holds <= gets, "{holds} and not {gets} jobs: {self:?}");
+        let asks = |n: &usize| {
+            let (member, ask) = &actors[*n];
+            let lives = self.workers[member] == Worker::Lives && self.at[*n] == At::Asks;
+            lives && matches!(ask, Ask::Case { .. })
+        };
+        let cases: Vec<usize> = (0..actors.len()).filter(asks).collect();
+        let first = cases.first().map(|n| actors[*n]);
+        let room = first.is_some_and(|(member, ask)| starts(&mut fresh, member, ask));
+        // What a dead worker waited for counts until the worker is settled.
+        let settled = self.workers.values().all(|worker| *worker != Worker::Died);
+        if room && settled && self.table.cases.is_empty() && self.table.line.is_empty() {
+            let mut starts = cases.iter().map(|n| self.asked(actors, *n).1);
+            assert!(starts.any(|started| started), "no case starts: {self:?}");
+        }
+    }
+
     fn check(&self, actors: &[Actor]) {
         let Room { bytes, slots, .. } = self.used();
         let most = self.table.allowance.memory + self.charged;
@@ -408,6 +442,7 @@ impl World {
         let builds = builds.filter(|((_, ask), at)| is_build(ask) && matches!(at, At::Runs(_)));
         assert!(builds.count() <= 1, "two builds run: {self:?}");
         assert!(!self.stuck(actors), "nothing can go on: {self:?}");
+        self.leaves_what_a_new_build_would(actors);
         let over = self.at.iter().all(|at| *at == At::Over);
         let died = self.workers.values().any(|worker| *worker == Worker::Died);
         if over && !died && !self.lost {
@@ -438,6 +473,12 @@ fn walk_from(start: World, actors: &[Actor]) -> BTreeSet<World> {
     seen
 }
 
+/// What the work of a run that is no gate shares, on `slots` threads.
+fn plain_run(memory: u64, slots: u64) -> Allowance {
+    let most = Some(memory / slots);
+    Allowance { memory, most }
+}
+
 /// Walks through every order of `actors` on a run that is short of memory, on one that has plenty and
 /// on a plain one, each with a thread for one test and for three, and with idle cores on one of two
 /// threads.
@@ -455,7 +496,7 @@ fn holds(actors: &[Actor]) {
     }
     walk(Table::new(amounts[2], 2), actors, Looks::Idle);
     let narrow = World::new(Table::new(amounts[1], 1), actors, Looks::Nothing);
-    walk_from(narrow.growing((3, 9216 * MIB)), actors);
+    walk_from(narrow.growing((3, amounts[2])), actors);
 }
 
 fn small(place: u32) -> Ask<'static> {

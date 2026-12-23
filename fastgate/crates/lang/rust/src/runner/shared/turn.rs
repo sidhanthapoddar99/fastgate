@@ -67,9 +67,10 @@ impl Funded {
 
     /// The words that start right before the call's own, so that its jobs can change while it runs:
     /// none when they cannot.
-    pub(in crate::runner) fn opening(&self, ctx: &RunCtx<'_>) -> Vec<String> {
+    pub(in crate::runner) fn opening(&self) -> Vec<String> {
         let tokens = self.grant.as_ref().and_then(Grant::tokens);
-        tokens.map_or_else(Vec::new, |pipe| jobserver::opening(pipe, &ctx.run.env))
+        let words = tokens.zip(self.jobs);
+        words.map_or_else(Vec::new, |(pipe, start)| jobserver::opening(pipe, start))
     }
 
     /// Gives all of it back once the call's processes are gone, as `retired` says, and gives the jobs

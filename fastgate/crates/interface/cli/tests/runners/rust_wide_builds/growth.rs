@@ -120,6 +120,18 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
     assert!(!log.contains("jobserver"), "{log}");
 }
 
+/// A job count that the words of `wrap` set is the build's own, so it does not grow.
+#[test]
+fn a_build_keeps_the_job_count_that_its_wrap_sets() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("{}wrap = ['env', 'CARGO_BUILD_JOBS=2']\n", rust("big"));
+    let sample = workspace(&config, &[("big", 24, 1)]);
+    let (.., jobs) = a_build_beside_a_peer(&sample);
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, 2), "{jobs:?}");
+}
+
 /// A focused run has one target and so no coordinator. It starts on the one thread its peer leaves
 /// free, and its cases take the others within seconds once the peer is gone.
 #[test]
