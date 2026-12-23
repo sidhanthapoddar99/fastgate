@@ -459,7 +459,9 @@ fn leaf_path(name: &str, mut m: &ArgMatches) -> Vec<String> {
 /// first; it still exits 2 when the view closes, so a script that met that check still fails.
 fn bare(root: &clap::Command, json: bool) -> Printed {
     let viewed = crate::commands::tui::invited(json);
-    if viewed && let Err(failure) = crate::commands::tui::open(false) {
+    if viewed
+        && let Err(failure) = crate::commands::tui::open(false, crate::commands::tui::Opens::Now)
+    {
         return emit::result(false, "tui", Err(failure));
     }
     let names: Vec<&str> = crate::commands::ALL.iter().map(|s| s.name).collect();

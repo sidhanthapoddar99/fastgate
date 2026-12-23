@@ -12,6 +12,7 @@ mod late;
 mod logs;
 mod menu;
 mod mouse;
+mod place;
 mod restart;
 mod selection;
 

@@ -34,13 +34,14 @@ pub enum Area {
     Db,
     Resources,
     Tui,
+    LastPage,
     Reports,
     Update,
     Vulnerabilities,
 }
 
 impl Area {
-    pub const ALL: [Area; 13] = [
+    pub const ALL: [Area; 14] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -51,6 +52,7 @@ impl Area {
         Self::Db,
         Self::Resources,
         Self::Tui,
+        Self::LastPage,
         Self::Reports,
         Self::Update,
         Self::Vulnerabilities,
@@ -69,6 +71,7 @@ impl Area {
             Self::Db => "db",
             Self::Resources => "resources",
             Self::Tui => "tui.toml",
+            Self::LastPage => "last-page",
             Self::Reports => "reports",
             Self::Update => "update.json",
             Self::Vulnerabilities => "vulnerabilities",
@@ -77,7 +80,7 @@ impl Area {
 
     pub const fn kind(self) -> Kind {
         match self {
-            Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
+            Self::Config | Self::Store | Self::Tui | Self::LastPage | Self::Update => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
             Self::Queue
             | Self::Tools
@@ -99,7 +102,7 @@ impl Area {
             Self::Logs => "fastgate-store",
             Self::Tools | Self::Resources => "fastgate-run",
             Self::Db => "fastgate-db",
-            Self::Tui | Self::Reports => "fastgate-store",
+            Self::Tui | Self::LastPage | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
         }
@@ -127,6 +130,10 @@ impl Area {
             Self::Tui => {
                 "the live view's own settings, such as its colour theme, kept out of fastgate.toml \
                  so fastgate versions without the view never read them"
+            }
+            Self::LastPage => {
+                "where the live view was left, for `fastgate tui --last-page`; without it the \
+                 view opens on Now"
             }
             Self::Reports => {
                 "drafted reports about fastgate, each a redacted Markdown file that is sent to \
