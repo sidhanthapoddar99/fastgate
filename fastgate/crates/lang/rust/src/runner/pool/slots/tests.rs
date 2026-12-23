@@ -1,5 +1,5 @@
 use super::*;
-use crate::builds::turn::Takes;
+use crate::builds::turn::{Place, Takes};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_run::machine::Allowance;
 
@@ -20,7 +20,11 @@ fn members<const N: usize>(slots: u32, caps: [u32; N]) -> (tempfile::TempDir, [M
     let mut place = 0;
     let members = caps.map(|cap| {
         place += 1;
-        let turns = Turns::open(&run, allowance, slots).expect("the table");
+        let table = Place {
+            run: &run,
+            memory: None,
+        };
+        let turns = Turns::open(table, allowance, slots).expect("the table");
         Member::new(cap, Some((turns, (format!("t{place}"), place))), later())
     });
     (dir, members)

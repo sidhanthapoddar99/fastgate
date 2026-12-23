@@ -18,6 +18,7 @@ Changed
 - The live view's page Slop guard is called AI slop guard.
 - A disk that falls below its floor no longer stops a run that has started. The run warns once (`FG8036`) and goes on, down to a last 1 % or 512 MiB, where it starts nothing more (`FG8037`). New runs still wait.
 - While cores are idle, a run starts more Rust cases than it has threads, as far as its memory goes (Linux with systemd). `threads` sets the most.
+- On Linux, a run keeps the list of its running Rust cases in memory. It wrote that list to the disk twice for each case, so on a busy disk many short cases waited for each other.
 - A pytest suite with a range of copies starts on the threads that are free, at least half of what it could use.
 - `in_run_queue_reason` can also be `memory` or `copies`.
 - A run borrows free memory while cores are idle, starts more cases with it, and gives it back when another run waits. An older fastgate that is started inside such a run can end with exit 3: update it too.

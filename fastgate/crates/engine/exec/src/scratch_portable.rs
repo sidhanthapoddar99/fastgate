@@ -48,6 +48,11 @@ impl Scratch {
         self.folder.as_ref().expect("live scratch").path()
     }
 
+    /// The folder, when it is in memory, which nothing shows here.
+    pub fn memory(&self) -> Option<&Path> {
+        None
+    }
+
     pub fn staging(&self) -> PathBuf {
         self.path().join("producer-stage")
     }

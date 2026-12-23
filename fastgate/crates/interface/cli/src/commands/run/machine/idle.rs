@@ -6,7 +6,7 @@
 //! start ([`Turns::look`]). After a look that measured nothing no such case starts. Where the run's
 //! memory is used up, the same look borrows what that case needs, and gives it back afterwards.
 
-use super::{Failure, Folder, Reserved, Work, fault, is_rust, owns_grant};
+use super::{Failure, Place, Reserved, Work, fault, is_rust, owns_grant};
 use crate::frame::WorkerPlan;
 use fastgate_lang_rust::builds::turn::{Busy, Turns};
 use fastgate_queue::Lease;
@@ -26,16 +26,16 @@ pub(super) struct Looks<'a> {
 }
 
 impl Reserved {
-    /// Does the `work` of a run in the folder `run` that has no coordinator, with the looks at its
-    /// cores when it has a Rust target.
+    /// Does the `work` of a run at `place` that has no coordinator, with the looks at its cores
+    /// when it has a Rust target.
     pub(in crate::commands::run) fn looking<T>(
         &self,
         (work, plan): (&Work<'_>, Option<&WorkerPlan>),
-        run: &Folder,
+        place: Place<'_>,
         does: impl FnOnce() -> T,
     ) -> T {
         let targets = work.picked.targets.iter().map(String::as_str);
-        let turns = || Turns::open(run, self.allowance?, self.width).ok();
+        let turns = || Turns::open(place, self.allowance?, self.width).ok();
         let limits = owns_grant(&self.lease, plan, work.run_id).then_some(&self.limits);
         Looks::new((&self.lease, limits), &work.loaded.config, targets, turns).during(does)
     }
