@@ -4,29 +4,29 @@
 
 use crate::cx::Cx;
 use crate::fmt;
-use crate::pages::analytics::data::{Data, Starter};
-use crate::pages::analytics::say::{self, amount, share_bar, who};
-use crate::pages::analytics::sums::Sums;
-use crate::pages::analytics::timeline;
+use crate::pages::activity::data::{Data, Starter};
+use crate::pages::activity::say::{self, amount, share_bar, who};
+use crate::pages::activity::sums::Sums;
+use crate::pages::activity::timeline;
 use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::Role;
 use crate::widgets::{dash, label};
 use ratatui::text::{Line, Span};
 
 /// The column of the names at the left of each line.
-pub(in crate::pages::analytics) const NAMES: u16 = 14;
+pub(in crate::pages::activity) const NAMES: u16 = 14;
 const NAME: u16 = 14;
 /// Lines in the box at most.
 const MOST: usize = 8;
 const EIGHTHS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
-pub(in crate::pages::analytics) fn rows(data: &Data) -> u16 {
+pub(in crate::pages::activity) fn rows(data: &Data) -> u16 {
     // A strip each with a blank line between two, and the time under them.
     let strips = u16::try_from(data.starters.len().clamp(1, MOST)).unwrap_or(1);
     2 + 1 + 2 * strips - 1
 }
 
-pub(in crate::pages::analytics) fn graph(
+pub(in crate::pages::activity) fn graph(
     cx: &Cx<'_>,
     data: &Data,
     room: Room,
@@ -84,7 +84,7 @@ pub(in crate::pages::analytics) fn graph(
             Role::Dim,
             format!(
                 " {most:>width$}",
-                width = usize::from(crate::pages::analytics::data::GUTTER) - 1
+                width = usize::from(crate::pages::activity::data::GUTTER) - 1
             ),
         ));
         lines.push(line);
@@ -100,9 +100,9 @@ pub(in crate::pages::analytics) fn graph(
     Some(Detail::titled(cx, title, "", lines))
 }
 
-pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::activity) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     let mut columns = vec![Column::left("Who", NAME), Column::right("Runs", 6)];
-    if !crate::pages::analytics::few(cx) {
+    if !crate::pages::activity::few(cx) {
         columns.push(Column::right("Sessions", 9));
         columns.push(Column::right("A session", 10));
         columns.push(Column::right("Between", 9));
@@ -112,7 +112,7 @@ pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-pub(in crate::pages::analytics) fn cells(
+pub(in crate::pages::activity) fn cells(
     cx: &Cx<'_>,
     s: &Starter,
     drawn: Drawn<'_>,
@@ -137,7 +137,7 @@ pub(in crate::pages::analytics) fn cells(
     })
 }
 
-pub(in crate::pages::analytics) fn detail(
+pub(in crate::pages::activity) fn detail(
     cx: &Cx<'_>,
     data: &Data,
     s: &Starter,
@@ -190,7 +190,7 @@ pub(in crate::pages::analytics) fn detail(
                 .map_or_else(unknown, |g| format!("{g:.1} runs")),
         ),
     ];
-    if let Some(sentence) = crate::pages::analytics::tabs::summary::insight(data, s) {
+    if let Some(sentence) = crate::pages::activity::tabs::summary::insight(data, s) {
         lines.push(Line::default());
         lines.extend(crate::widgets::wrapped(
             t,

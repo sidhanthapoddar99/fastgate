@@ -1,11 +1,11 @@
-//! What `?` says on Analytics: its words, and for the numbers in view what they leave out.
+//! What `?` says on Activity: its words, and for the numbers in view what they leave out.
 
 use super::data::Data;
 use crate::cx::Cx;
 use crate::fmt;
 
-pub(super) const ABOUT: &str = "How much is tested, what it costs and who does it, from every run \
-    the store keeps. `v` turns the tabs, `t` the days, `m` what the graphs count and `b` what \
+pub(super) const ABOUT: &str = "Who runs fastgate, how often, and what: agents and people, from \
+    every run the store keeps, with its tests and its cost. `v` turns the tabs, `t` the days, `m` what the graphs count and `b` what \
     colours the bars. The selected row is the column the graph marks.";
 
 pub(super) const WORDS: &[(&str, &str)] = &[

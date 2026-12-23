@@ -56,7 +56,7 @@ pub trait Source: Send + 'static {
     /// Whether the case lists are read: only while a page shows them, because one read walks
     /// every case the store keeps.
     fn want_cases(&mut self, wanted: bool);
-    /// Whether the sums behind Analytics are read: only while it shows, because one read adds up
+    /// Whether the sums behind Activity are read: only while it shows, because one read adds up
     /// every command the store keeps.
     fn want_activity(&mut self, wanted: bool);
     /// Whose newest runs the document lists: the project the view shows, or `None` for every

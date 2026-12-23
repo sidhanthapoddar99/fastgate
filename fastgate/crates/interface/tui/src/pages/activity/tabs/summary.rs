@@ -4,8 +4,8 @@
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::look::Measure;
-use crate::pages::analytics::data::{Data, Starter};
-use crate::pages::analytics::say::{self, hours, share, share_bar, who};
+use crate::pages::activity::data::{Data, Starter};
+use crate::pages::activity::say::{self, hours, share, share_bar, who};
 use crate::pages::{Column, Detail, Drawn, Item, Room, RowKey, Section, Sort, Val};
 use crate::theme::Role;
 use crate::widgets::{dash, label, wrapped};
@@ -17,7 +17,7 @@ const ENOUGH: u64 = 5;
 /// The most sentences the box holds.
 const MOST: usize = 6;
 
-pub(in crate::pages::analytics) const SORTS: &[Sort] = &[
+pub(in crate::pages::activity) const SORTS: &[Sort] = &[
     Sort::down("Runs"),
     Sort::down("Tests run"),
     Sort::down("Time"),
@@ -25,7 +25,7 @@ pub(in crate::pages::analytics) const SORTS: &[Sort] = &[
     Sort::up("Who"),
 ];
 
-pub(in crate::pages::analytics) fn items(data: &Data) -> Vec<Item> {
+pub(in crate::pages::activity) fn items(data: &Data) -> Vec<Item> {
     data.starters
         .iter()
         .map(|s| Item {
@@ -43,24 +43,24 @@ pub(in crate::pages::analytics) fn items(data: &Data) -> Vec<Item> {
         .collect()
 }
 
-pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::activity) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     let mut columns = vec![
         Column::left("Who", NAME),
         Column::right("Runs", 6),
         Column::left("Share", 16),
     ];
-    if !crate::pages::analytics::few(cx) {
+    if !crate::pages::activity::few(cx) {
         columns.push(Column::right("Tests run", 10));
         columns.push(Column::right("Time", 9));
     }
     columns.push(Column::right("Red", 5));
-    if !crate::pages::analytics::few(cx) {
+    if !crate::pages::activity::few(cx) {
         columns.push(Column::right("Sessions", 9));
     }
     vec![Section::new(Some("Who runs tests".into()), true, columns)]
 }
 
-pub(in crate::pages::analytics) fn cells(
+pub(in crate::pages::activity) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     s: &Starter,
@@ -93,7 +93,7 @@ pub(in crate::pages::analytics) fn cells(
     })
 }
 
-pub(in crate::pages::analytics) fn detail(
+pub(in crate::pages::activity) fn detail(
     cx: &Cx<'_>,
     data: &Data,
     s: &Starter,
@@ -202,7 +202,7 @@ fn habits(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
 }
 
 /// One sentence of what stands out of a starter, when its runs carry one.
-pub(in crate::pages::analytics) fn insight(data: &Data, s: &Starter) -> Option<String> {
+pub(in crate::pages::activity) fn insight(data: &Data, s: &Starter) -> Option<String> {
     let a = &s.sums;
     let name = say::name(&s.name);
     if a.runs < ENOUGH {
@@ -253,13 +253,13 @@ pub(in crate::pages::analytics) fn insight(data: &Data, s: &Starter) -> Option<S
     })
 }
 
-pub(in crate::pages::analytics) fn graph_rows(cx: &Cx<'_>, data: &Data) -> u16 {
+pub(in crate::pages::activity) fn graph_rows(cx: &Cx<'_>, data: &Data) -> u16 {
     let lines = told(cx, data, cx.wide).len();
     2 + u16::try_from(lines).unwrap_or(u16::MAX)
 }
 
 /// The box of what stands out, over the list.
-pub(in crate::pages::analytics) fn graph(cx: &Cx<'_>, data: &Data, room: Room) -> Option<Detail> {
+pub(in crate::pages::activity) fn graph(cx: &Cx<'_>, data: &Data, room: Room) -> Option<Detail> {
     let mut lines = told(cx, data, room.width);
     lines.truncate(usize::from(room.rows));
     Some(Detail::titled(cx, "What stands out", "", lines))
@@ -297,7 +297,7 @@ fn told(cx: &Cx<'_>, data: &Data, width: u16) -> Vec<Line<'static>> {
 }
 
 /// `Numbers since 3 Dec; the store keeps the newest 92 days that have runs.`
-pub(in crate::pages::analytics) fn since(cx: &Cx<'_>, data: &Data) -> String {
+pub(in crate::pages::activity) fn since(cx: &Cx<'_>, data: &Data) -> String {
     let mut words = match (data.kept, data.oldest) {
         (true, None) => format!(
             "The day of the oldest kept run is unknown, because the local time is; the store keeps the newest {} days that have runs.",

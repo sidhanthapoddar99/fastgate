@@ -1,5 +1,5 @@
-//! The Analytics page: how much is tested, what it costs and who does it, from the store's sums,
-//! which the program reads only while this page shows. Five tabs share the key numbers on top;
+//! The Activity page: who runs fastgate, how often, and what it tests and costs, from the store's
+//! sums, which the program reads only while this page shows. Five tabs share the key numbers on top;
 //! each has a graph across the page whose selected column is the selected row.
 
 mod data;
@@ -12,7 +12,7 @@ mod tests;
 mod tiles;
 mod timeline;
 
-use tabs::{activity, agents, counts, machine, summary};
+use tabs::{agents, calendar, counts, machine, summary};
 
 use crate::cx::{Cx, Gap};
 use crate::model::look::{Look, Tab};
@@ -22,7 +22,7 @@ use crate::widgets::wrapped;
 use data::Data;
 use ratatui::text::Line;
 
-struct Analytics {
+struct Activity {
     look: Look,
     data: Result<Data, Gap>,
 }
@@ -31,7 +31,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let look = cx.scope.look;
     let data = cx.activity().map(|a| Data::of(cx, a));
     let items: Vec<Item> = match &data {
-        Ok(d) if d.now.runs > 0 || look.tab == Tab::Activity => items(cx, look.tab, d),
+        Ok(d) if d.now.runs > 0 || look.tab == Tab::Calendar => items(cx, look.tab, d),
         _ => Vec::new(),
     };
     let fixed = Fixed {
@@ -43,14 +43,14 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         words: explain::WORDS,
         about: explain::ABOUT,
     };
-    (fixed, Box::new(Analytics { look, data }))
+    (fixed, Box::new(Activity { look, data }))
 }
 
 fn items(cx: &Cx<'_>, tab: Tab, data: &Data) -> Vec<Item> {
     match tab {
         Tab::Summary | Tab::Agents => summary::items(data),
         Tab::Runs | Tab::Machine => timeline::items(cx, data),
-        Tab::Activity => activity::items(),
+        Tab::Calendar => calendar::items(),
     }
 }
 
@@ -60,14 +60,14 @@ fn few(cx: &Cx<'_>) -> bool {
     cx.narrow() || cx.width == crate::cx::Width::Compact
 }
 
-impl Analytics {
+impl Activity {
     fn starter(&self, at: usize) -> Option<(&Data, &data::Starter)> {
         let data = self.data.as_ref().ok()?;
         Some((data, data.starters.get(at)?))
     }
 }
 
-impl PageModel for Analytics {
+impl PageModel for Activity {
     /// None before the store has a run, because every number would be a zero that says nothing.
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
         match &self.data {
@@ -82,7 +82,7 @@ impl PageModel for Analytics {
             Tab::Runs => counts::sections(cx),
             Tab::Machine => machine::sections(cx),
             Tab::Agents => agents::sections(cx),
-            Tab::Activity => activity::sections(cx),
+            Tab::Calendar => calendar::sections(cx),
         }
     }
 
@@ -99,7 +99,7 @@ impl PageModel for Analytics {
             Tab::Agents => self
                 .starter(at)
                 .map_or_else(Vec::new, |(_, s)| agents::cells(cx, s, drawn)),
-            Tab::Activity => activity::cells(cx, data, at),
+            Tab::Calendar => calendar::cells(cx, data, at),
         };
         // A slot without numbers has the graphs' sign for one in each cell.
         let fill = cells.last().cloned().unwrap_or_default();
@@ -136,7 +136,7 @@ impl PageModel for Analytics {
             Tab::Agents => self
                 .starter(at)
                 .map_or_else(Detail::default, |(d, s)| agents::detail(cx, d, s, room)),
-            Tab::Activity => activity::detail(cx, data, at, room),
+            Tab::Calendar => calendar::detail(cx, data, at, room),
         }
     }
 
@@ -147,7 +147,7 @@ impl PageModel for Analytics {
             Tab::Runs => counts::graph(cx, data, room, at),
             Tab::Machine => machine::graph(cx, data, room, at),
             Tab::Agents => agents::graph(cx, data, room, at),
-            Tab::Activity => activity::graph(cx, data, room, at),
+            Tab::Calendar => calendar::graph(cx, data, room, at),
         }
     }
 
@@ -155,7 +155,7 @@ impl PageModel for Analytics {
         let Ok(data) = &self.data else {
             return 0;
         };
-        if data.now.runs == 0 && self.look.tab != Tab::Activity {
+        if data.now.runs == 0 && self.look.tab != Tab::Calendar {
             return 0;
         }
         match self.look.tab {
@@ -163,7 +163,7 @@ impl PageModel for Analytics {
             Tab::Runs => counts::rows(cx),
             Tab::Machine => machine::rows(cx),
             Tab::Agents => agents::rows(data),
-            Tab::Activity => activity::rows(),
+            Tab::Calendar => calendar::rows(),
         }
     }
 

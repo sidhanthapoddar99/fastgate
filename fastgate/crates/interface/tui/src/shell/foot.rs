@@ -208,7 +208,8 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         hints.push(at(Act::OpenRun, "its run", 6));
     }
     if let Some(cx) = app.cx() {
-        if !cx.facts.names.projects().is_empty() && !app.page.is_setup() {
+        let filtered = crate::shell::bars::filter::has_line(app.page);
+        if filtered && !cx.facts.names.projects().is_empty() {
             hints.push(at(Act::Project, "project", 7));
         }
         if app.page.has_range() {
@@ -221,9 +222,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         if app.page == Page::Vulnerabilities {
             hints.push(at(Act::ReadLists, "read lists", 8));
         }
-        if app.page == Page::Analytics {
+        if app.page == Page::Activity {
             hints.push(at(Act::Tab(1), "tab", 2));
-            hints.extend(analytics_keys(app, &at));
+            hints.extend(activity_keys(app, &at));
         }
         hints.push(at(Act::Explain, "explain", 3));
     }
@@ -235,11 +236,11 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
 }
 
 /// `m` and `b`, on the tabs whose graphs they change.
-fn analytics_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+fn activity_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     use crate::model::look::Tab;
     match app.scope.look.tab {
         Tab::Runs => vec![at(Act::Measure, "count", 4), at(Act::Colour, "colours", 6)],
-        Tab::Agents | Tab::Activity => vec![at(Act::Measure, "count", 4)],
+        Tab::Agents | Tab::Calendar => vec![at(Act::Measure, "count", 4)],
         Tab::Summary | Tab::Machine => Vec::new(),
     }
 }

@@ -88,13 +88,16 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics, 7 Improve, \
-Vulnerabilities, and Remote CI and Slop guard, which are coming soon, and the settings: 8 In force, 9 Global, Project and \
-Project local. Keys: 1 to 9 or Tab to change page, arrows or j and k to select a row, Enter to open \
-it, Esc to go back, / to find, s to sort, p to show one project, t to change the time range, n to \
-show or hide narrowed runs, those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the command that the \
-row stands for, r to read everything again, R to restart at once into another fastgate installed in \
-this one's place, as the view does by itself once you pause for 10 seconds, ? to explain the page, q to quit.";
+const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors. Resources: 4 Speed, 5 Disk, 6 Activity, \
+Remote CI. Analytics: Analytics, 7 Improve, Vulnerabilities, AI slop guard, Code quality. \
+Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integrations. Remote CI, \
+Analytics, AI slop guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
+page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to find, s to \
+sort, p to show one project, t to change the time range, n to show or hide narrowed runs, \
+those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the \
+command that the row stands for, r to read everything again, R to restart at once into another \
+fastgate installed in this one's place, as the view does by itself once you pause for 10 \
+seconds, ? to explain the page, q to quit.";
 
 fn command() -> Command {
     let names: Vec<&'static str> = Scheme::ALL.iter().map(|s| s.name()).collect();

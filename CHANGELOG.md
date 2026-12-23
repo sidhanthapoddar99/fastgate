@@ -7,6 +7,12 @@ Added
 - **`fastgate analyze` says where the time of your runs went:** core time, the time to the verdict, what was waited, built and tested, and the targets and runs that cost the most. `fastgate analyze run <ID>` tells why one run took that long or failed. Both read another machine's export with `--from <zip>`.
 - **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
 
+Changed
+
+- **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
+- **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
+- The live view's page Slop guard is called AI slop guard.
+
 Fixed
 
 - **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.

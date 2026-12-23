@@ -5,10 +5,10 @@ use crate::cx::Cx;
 use crate::fmt;
 use crate::model::look::{Colour, Look, Measure};
 use crate::model::runs::outcome;
-use crate::pages::analytics::data::Data;
-use crate::pages::analytics::say::{self, amount, measured, who};
-use crate::pages::analytics::sums::{Slot, Sums};
-use crate::pages::analytics::timeline::{self, slot};
+use crate::pages::activity::data::Data;
+use crate::pages::activity::say::{self, amount, measured, who};
+use crate::pages::activity::sums::{Slot, Sums};
+use crate::pages::activity::timeline::{self, slot};
 use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, scaled};
@@ -23,7 +23,7 @@ const NAME: u16 = 12;
 /// The names of the parts, with their dot.
 const PART: u16 = 15;
 
-pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
+pub(in crate::pages::activity) fn rows(cx: &Cx<'_>) -> u16 {
     match cx.page {
         crate::cx::Width::Wide => 16,
         _ => 12,
@@ -31,14 +31,14 @@ pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
 }
 
 /// The box of bars under Summary's list: its edges, the bars and the time under them.
-pub(in crate::pages::analytics) fn below_rows(cx: &Cx<'_>) -> u16 {
+pub(in crate::pages::activity) fn below_rows(cx: &Cx<'_>) -> u16 {
     match cx.page {
         crate::cx::Width::Wide => 2 + 8 + 1,
         _ => 2 + 5 + 1,
     }
 }
 
-pub(in crate::pages::analytics) fn graph(
+pub(in crate::pages::activity) fn graph(
     cx: &Cx<'_>,
     data: &Data,
     room: Room,
@@ -194,8 +194,8 @@ fn undrawn(cx: &Cx<'_>, data: &Data, s: &Slot) -> Option<String> {
     (!small.is_empty()).then(|| small.join(", "))
 }
 
-pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
-    let columns = match crate::pages::analytics::few(cx) {
+pub(in crate::pages::activity) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+    let columns = match crate::pages::activity::few(cx) {
         true => vec![
             Column::rest("When"),
             Column::right("Runs", 6),
@@ -215,7 +215,7 @@ pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-pub(in crate::pages::analytics) fn cells(
+pub(in crate::pages::activity) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,
@@ -227,7 +227,7 @@ pub(in crate::pages::analytics) fn cells(
     };
     let when = Line::raw(say::slot(cx, s.span));
     if !s.held {
-        return vec![when, crate::pages::analytics::say::missing(t)];
+        return vec![when, crate::pages::activity::say::missing(t)];
     }
     let a = &s.all;
     drawn.row(|name, _| match name {
@@ -253,7 +253,7 @@ fn measured_cell(t: &Theme, a: &Sums, measure: Measure) -> Line<'static> {
     }
 }
 
-pub(in crate::pages::analytics) fn detail(
+pub(in crate::pages::activity) fn detail(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,

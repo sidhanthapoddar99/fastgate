@@ -107,7 +107,7 @@ fn the_case_lists_are_read_only_while_speed_is_open() {
 }
 
 #[test]
-fn the_sums_behind_analytics_are_read_only_while_it_is_open() {
+fn the_sums_behind_activity_are_read_only_while_it_is_open() {
     let mut s = Stage::new(story());
     // Its tabs and its days are not a new page, so they ask for nothing.
     s.press("6 v t 1");

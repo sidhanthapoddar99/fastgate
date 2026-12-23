@@ -27,7 +27,7 @@ enum Asks {
     Entry(Entry),
     /// The switch that shows only the project the view was opened in.
     ThisProject,
-    /// A chip of the filter line, or of Analytics' tabs.
+    /// A chip of the filter line, or of Activity's tabs.
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),

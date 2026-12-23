@@ -1,4 +1,4 @@
-//! The sums behind Analytics in the story: two weeks of runs by three agents, a person and CI over
+//! The sums behind Activity in the story: two weeks of runs by three agents, a person and CI over
 //! five projects, by hour for the last seven days. Before the oldest kept run there are none.
 
 use super::at;
