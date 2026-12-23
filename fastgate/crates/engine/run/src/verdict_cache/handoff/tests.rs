@@ -390,16 +390,19 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
         moved: vec![key("moved")],
         key: key("own"),
         grouped: Some(key("grouped")),
-        more: true,
         failed: key("failed"),
         looked: std::time::UNIX_EPOCH,
         sampled: Some(VerdictPass {
-            origin: "an earlier run".into(),
-            counts: PassCounts {
-                passed: std::num::NonZeroUsize::MIN,
-                skipped: 3,
-            },
-            cases: "cases".into(),
+            names: Some("names".into()),
+            left_over: vec![1],
+            ..VerdictPass::new(
+                "an earlier run",
+                PassCounts {
+                    passed: std::num::NonZeroUsize::MIN,
+                    skipped: 3,
+                },
+                "cases".into(),
+            )
         }),
     };
     pending.before.warning = Some("a warning".into());
@@ -437,7 +440,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 9), ("/before", 7)] {
+    for (part, count) in [("", 7), ("/choice", 8), ("/before", 7)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

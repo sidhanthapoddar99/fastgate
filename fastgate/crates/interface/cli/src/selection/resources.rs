@@ -107,6 +107,7 @@ fn confirmed(
         let scope = Scope {
             loaded,
             scoped: &BTreeMap::new(),
+            filters: Default::default(),
             home: &home,
             project: &project,
             run_id: "plan",

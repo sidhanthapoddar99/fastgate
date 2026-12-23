@@ -126,12 +126,11 @@ impl Command {
     /// `None`: not recorded, or the target never started.
     pub fn why_ran(&self, target: &TargetCost) -> Option<WhyRan> {
         if target.wall.is_zero() {
-            None
-        } else if self.filter.is_some() {
-            Some(WhyRan::new(WhyRan::CHOSEN))
-        } else {
-            self.why_new(target.why_ran.as_ref())
+            return None;
         }
+        // No pass answered for chosen cases before fastgate kept why a target ran.
+        let chosen = || self.filter.as_ref().map(|_| WhyRan::new(WhyRan::CHOSEN));
+        self.why_new(target.why_ran.as_ref()).or_else(chosen)
     }
 
     /// The same for `unit`, one of its own. The cases that a command chose are the tests' only.

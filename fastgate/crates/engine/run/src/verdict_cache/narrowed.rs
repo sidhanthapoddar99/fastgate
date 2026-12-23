@@ -1,14 +1,16 @@
-//! A Rust target that the run narrows to what a change reaches.
+//! A target that the run narrows: a Rust target to what a change reaches, or any to the cases that
+//! a filter takes.
 //!
 //! A pass of the whole target answers it, because that pass covers more than the run asks. Without
-//! one, a pass of exactly this part does. The key of such a pass names the part's packages, which
-//! the whole target leaves to Cargo, so it answers neither the whole target nor another part. It
-//! names no build, because the part's own build and the whole target's each judge the part.
+//! one, a pass of exactly this part does. The key of such a pass names the part's packages or the
+//! filter, so it answers neither the whole target nor another part. The key of some packages names
+//! no build, because the part's own build and the whole target's each judge the part.
 //!
 //! Both rest on the files of the whole target. A test can read a file of a package that its own one
 //! does not depend on, and what the config says the target reads is said of the whole target.
 
 use super::Run;
+use super::filtered::CHOSEN;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass};
 use fastgate_workspace::config::{Reuse, RunKind};
@@ -16,89 +18,134 @@ use fastgate_workspace::config::{Reuse, RunKind};
 /// The most packages that a note names.
 const NAMED: usize = 8;
 
+/// The keys of one pass, by the build that made it.
+pub(super) struct Builds {
+    pub(super) alone: VerdictKey,
+    /// For a build that the target shares with its group, when the build folder decides.
+    pub(super) grouped: Option<VerdictKey>,
+}
+
+impl Builds {
+    fn each_mut(&mut self) -> impl Iterator<Item = &mut VerdictKey> {
+        std::iter::once(&mut self.alone).chain(&mut self.grouped)
+    }
+
+    fn each(&self) -> impl Iterator<Item = &VerdictKey> {
+        std::iter::once(&self.alone).chain(&self.grouped)
+    }
+}
+
 /// What a target's passes are stored under, for the files as they are at one moment.
 pub(super) struct Keys {
     /// For what the run makes: the whole target, or a part of it.
-    pub(super) own: VerdictKey,
-    /// For a build that the target shares with its group, when the build folder decides.
-    pub(super) grouped: Option<VerdictKey>,
+    pub(super) own: Builds,
     /// For the whole target, when the run makes only a part.
-    pub(super) whole: Option<VerdictKey>,
-    /// For a failure of the target, in whole or in part and in whichever build. The three above
-    /// find no pass from before the last one.
+    pub(super) whole: Option<Builds>,
+    /// For a failure of the target, in whole or in part and in whichever build. Those above find
+    /// no pass from before the last one.
     pub(super) failed: VerdictKey,
+}
+
+impl Keys {
+    /// Every key that a pass is looked for under.
+    pub(super) fn passes(&self) -> impl Iterator<Item = &VerdictKey> {
+        self.own
+            .each()
+            .chain(self.whole.iter().flat_map(Builds::each))
+    }
+
+    pub(super) fn passes_mut(&mut self) -> impl Iterator<Item = &mut VerdictKey> {
+        let whole = self.whole.iter_mut().flat_map(Builds::each_mut);
+        self.own.each_mut().chain(whole)
+    }
+}
+
+/// Where a pass that a look found is stored, and what it is of.
+#[derive(Clone)]
+pub(super) struct Place {
+    pub(super) key: VerdictKey,
+    /// Whether it is of the whole target although the run makes only a part.
+    pub(super) whole: bool,
+    /// Whether a run can repeat what it proves, and so check it. A run may build the target
+    /// another way than its group did, and one that a change narrows starts only some packages.
+    pub(super) checkable: bool,
 }
 
 /// The first look at a target's stored passes.
 pub(super) struct Found {
-    pub(super) key: VerdictKey,
     pub(super) attempt: Attempt,
     pub(super) decision: Lookup<VerdictPass>,
-    /// Whether `key` is for more than the run makes: the whole target, or a group's build.
-    pub(super) more: bool,
+    /// Where the pass of `decision` is, or else where the run looked for one of its own.
+    pub(super) place: Place,
     /// The keys whose pass rests on a file beside the key that is another one now.
     pub(super) moved: Vec<VerdictKey>,
 }
 
 impl Run<'_> {
-    /// Looks for a pass of `target`: that of the whole target, which may answer a part, then that
-    /// of what the run makes, and then one that this checkout made with the target's group, whose
-    /// build its folder holds. A pass drawn for a check is of what the run makes, because the run
-    /// may not repeat what another one proved.
+    /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
+    /// that of what the run makes. Of each, one that the target built alone comes before one that
+    /// this checkout made with the target's group, whose build its folder holds. A pass drawn for a
+    /// check is one that the run can repeat.
     pub(super) fn find(
         &self,
         target: &str,
-        keys: Keys,
+        keys: &Keys,
         stamps: &Stamps,
         sample: SampleRate,
     ) -> Result<Found, String> {
         let root = &self.loaded.root;
-        let mut moved = Vec::new();
-        let mut look = |key: &VerdictKey| -> Result<_, String> {
-            let found = self.store.lookup_verdict(root, target, key, stamps, sample);
-            if found.moved() {
-                moved.push(key.clone());
+        let filtered = self.filters.on(target).is_some();
+        let narrowed = filtered || self.scoped.contains_key(target);
+        let (mut moved, mut refused, mut own) = (Vec::new(), None, None);
+        let whole = keys.whole.iter().map(|builds| (builds, true));
+        for (builds, whole) in whole.chain([(&keys.own, false)]) {
+            if !whole && narrowed && self.loaded.config.reuse == Reuse::Whole {
+                return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
             }
-            let (attempt, decision) = found.into_attempt()?;
-            let old = matches!(decision, Lookup::Hit(_))
-                .then(|| self.too_old(target, key))
-                .flatten();
-            Ok((attempt, old.map_or(decision, Lookup::Miss)))
-        };
-        let mut refused = None;
-        if let Some(whole) = keys.whole.filter(|_| self.shadow.is_none()) {
-            let (attempt, decision) = look(&whole)?;
-            if let Lookup::Hit(_) = decision {
-                return Ok(Found {
-                    key: whole,
-                    attempt,
-                    decision,
-                    more: true,
-                    moved,
-                });
+            for (key, grouped) in builds.each().zip([false, true]) {
+                let checkable = !grouped && (!whole || filtered);
+                // Shadow mode runs the target to compare it with the pass.
+                if !checkable && self.shadow.is_some() || grouped && !self.store.made_in(root, key)
+                {
+                    continue;
+                }
+                let found = self.store.lookup_verdict(root, target, key, stamps, sample);
+                if found.moved() {
+                    moved.push(key.clone());
+                }
+                let (attempt, decision) = found.into_attempt()?;
+                let decision = match decision {
+                    Lookup::Hit(_) if let Some(old) = self.too_old(target, key) => {
+                        Lookup::Miss(old)
+                    }
+                    Lookup::Sample(_) if !checkable => continue,
+                    decision if whole && filtered => self.recall(target, decision),
+                    decision => decision,
+                };
+                let place = Place {
+                    key: key.clone(),
+                    whole,
+                    checkable,
+                };
+                match decision {
+                    Lookup::Hit(_) | Lookup::Sample(_) => {
+                        return Ok(Found {
+                            attempt,
+                            decision,
+                            place,
+                            moved,
+                        });
+                    }
+                    decision => {
+                        refused = refused.or_else(|| decision.refused().map(str::to_owned));
+                        if !whole && !grouped {
+                            own = Some((attempt, decision, place));
+                        }
+                    }
+                }
             }
-            refused = decision.refused().map(str::to_owned);
         }
-        if self.scoped.contains_key(target) && self.loaded.config.reuse == Reuse::Whole {
-            return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
-        }
-        let (attempt, mut decision) = look(&keys.own)?;
-        let grouped = keys.grouped.filter(|_| self.shadow.is_none());
-        if let Lookup::Miss(_) = decision
-            && let Some(grouped) = grouped.filter(|key| self.store.made_in(root, key))
-        {
-            let (attempt, decision) = look(&grouped)?;
-            if let Lookup::Hit(_) = decision {
-                return Ok(Found {
-                    key: grouped,
-                    attempt,
-                    decision,
-                    more: true,
-                    moved,
-                });
-            }
-            refused = refused.or_else(|| decision.refused().map(str::to_owned));
-        }
+        let (attempt, mut decision, place) = own.expect("a run looks for a pass of its own");
         // A pass under another key was there and did not count, which says more than that none is
         // under this one.
         if let Lookup::Miss(why) = &mut decision
@@ -108,16 +155,32 @@ impl Run<'_> {
             *why = refused;
         }
         Ok(Found {
-            key: keys.own,
             attempt,
             decision,
-            more: false,
+            place,
             moved,
         })
     }
 
+    /// What `decision`, on a pass of the whole of `target`, says of the cases that the run keeps to.
+    fn recall(&self, target: &str, decision: Lookup<VerdictPass>) -> Lookup<VerdictPass> {
+        let (pass, kept): (_, fn(VerdictPass) -> _) = match decision {
+            Lookup::Hit(pass) => (pass, Lookup::Hit),
+            Lookup::Sample(pass) => (pass, Lookup::Sample),
+            none => return none,
+        };
+        match self.recalled(target, pass) {
+            Ok(Some(pass)) => kept(pass),
+            Ok(None) => Lookup::none(),
+            Err(why) => Lookup::Miss(why.to_owned()),
+        }
+    }
+
     /// What the run narrows `target` to, as a note says it. `None` for a whole target.
     pub(super) fn part(&self, target: &str) -> Option<String> {
+        if self.filters.on(target).is_some() {
+            return Some(CHOSEN.to_owned());
+        }
         let RunKind::Rust(rust) = &self.scoped.get(target)?.kind else {
             return None;
         };

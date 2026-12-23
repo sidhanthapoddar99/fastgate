@@ -170,35 +170,39 @@ fn started(args: Option<&str>, filter: Option<&str>) -> Status {
 }
 
 #[test]
-fn a_run_that_may_reuse_no_pass_says_which_flag_did_that() {
+fn only_the_flag_for_fresh_runs_keeps_a_run_from_a_pass() {
     let by = |args, filter| {
         let mut doc = started(args, filter);
-        crate::model::runs::reuses_none(&commands(&mut doc).runs[0])
+        crate::model::runs::asked_fresh(&commands(&mut doc).runs[0])
     };
-    assert_eq!(by(Some("web --filter save"), None), Some("--filter"));
-    assert_eq!(by(Some("--filter=save web"), None), Some("--filter"));
-    assert_eq!(by(Some("web --case a::b"), None), Some("--case"));
-    assert_eq!(by(Some("--no-cache"), None), Some("--no-cache"));
-    assert_eq!(by(None, Some("--case a::b")), Some("--case"));
-    // Nothing in these records keeps a run from a pass.
-    assert_eq!(by(Some("web --no-fail-fast"), None), None);
-    assert_eq!(by(Some("web -- --no-cache"), None), None);
-    assert_eq!(by(None, None), None);
+    assert!(by(Some("--no-cache"), None));
+    assert!(by(Some("web --filter save --no-cache"), None));
+    for args in ["web --filter save", "web --case a::b", "web -- --no-cache"] {
+        assert!(!by(Some(args), None), "{args}");
+    }
+    assert!(!by(None, Some("--case a::b")));
+    assert!(!by(None, None));
 }
 
 #[test]
 fn the_reason_stands_on_the_reused_line_and_on_the_opened_run() {
-    let why = "a run with --filter reuses no pass";
-    let filtered = || started(Some("web --filter save"), Some("--filter save"));
-    // Runs with a filter are hidden at first.
-    let said = flowing(&screen(filtered(), WIDE, "n")).join(" ");
+    let why = "a run with --no-cache reuses no pass";
+    let fresh = || started(Some("web --no-cache"), None);
+    let said = flowing(&screen(fresh(), WIDE, "")).join(" ");
     assert!(said.contains("Reused 0 of "), "{said}");
     assert!(said.contains(why), "{said}");
-    let opened = screen(filtered(), WIDE, "n enter");
-    assert!(opened.contains("│ --filter, no reuse "), "{opened}");
+    let opened = screen(fresh(), WIDE, "enter");
+    assert!(opened.contains("│ --no-cache, no reuse "), "{opened}");
     let plain = || started(Some("web"), None);
-    for keys in ["", "enter"] {
-        let said = screen(plain(), WIDE, keys);
+    let filtered = || started(Some("web --filter save"), Some("--filter save"));
+    // Runs with a filter are hidden at first.
+    for (doc, keys) in [
+        (plain(), ""),
+        (plain(), "enter"),
+        (filtered(), "n"),
+        (filtered(), "n enter"),
+    ] {
+        let said = screen(doc, WIDE, keys);
         assert!(
             !said.contains("reuses no pass") && !said.contains("no reuse"),
             "{said}"

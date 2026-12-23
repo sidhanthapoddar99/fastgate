@@ -39,6 +39,19 @@ pub(super) struct Turns<'a> {
     pub take: &'a dyn Fn() -> fastgate_diag::Result<Funded>,
 }
 
+/// Whether a run can hand `filter` to rustdoc. Cargo passes it through rustdoc's `--test-args`,
+/// which splits on whitespace, as a doctest's own name does.
+pub(super) fn takes(filter: &Filter) -> bool {
+    match filter {
+        Filter::Holds(texts) => !texts.iter().any(|text| spaced(text)),
+        Filter::Case(id) => !is_doc(id),
+    }
+}
+
+fn spaced(text: &str) -> bool {
+    text.contains(char::is_whitespace)
+}
+
 pub(super) fn run(
     settings: &RustTest,
     ctx: &RunCtx<'_>,
@@ -62,11 +75,7 @@ pub(super) fn run(
         Some(Filter::Holds(texts)) => texts.as_slice(),
         None => settings.filter.as_slice(),
     };
-    // Cargo passes filters through rustdoc's `--test-args`, which splits on whitespace.
-    let spaced = selection
-        .iter()
-        .any(|text| text.contains(char::is_whitespace));
-    if spaced && !packages.is_empty() {
+    if selection.iter().any(|text| spaced(text)) && !packages.is_empty() {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
     if packages.is_empty() {

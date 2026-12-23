@@ -22,7 +22,41 @@ fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [Ver
         facts: &[],
     };
     let hashed = store.keyed_inputs(scope, shared);
-    builds.map(|build| hashed.key("t", &[build.into()], &[]))
+    builds.map(|build| hashed.key("t", &[build.into()], &[], &[]))
+}
+
+/// A run that keeps to some cases asks another question of a target that did not change.
+#[test]
+fn another_filter_has_passes_of_its_own_and_is_no_change() {
+    let fixture = Fixture::new();
+    let (store, root) = (&fixture.store, fixture.root.path());
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let shared = SharedParts {
+        environment: &[],
+        configs: &[],
+        inputs: &[],
+        whole: None,
+        facts: &[],
+    };
+    let hashed = store.keyed_inputs(scope, shared);
+    let [whole, a, b] = [&b""[..], b"a", b"b"].map(|chosen| hashed.key("t", &[], &[], chosen));
+    let selectors: BTreeSet<_> = [&whole, &a, &b].map(|key| &key.selector).into();
+    assert_eq!(selectors.len(), 3);
+    for (last, now) in [(&whole, &a), (&a, &b), (&b, &whole)] {
+        keep(store, root, Some(last), 0);
+        let diff = store.verdict_changes(root, "t", &[now]).unwrap();
+        assert_eq!(diff.parts, Vec::<String>::new());
+        let kept = store.previous_parts(root, "t");
+        assert_eq!(
+            kept.as_ref(),
+            Some(&whole.parts),
+            "no note names the filter"
+        );
+    }
 }
 
 /// Keeps a note of `t` in the checkout at `root`, as written `age` seconds ago.

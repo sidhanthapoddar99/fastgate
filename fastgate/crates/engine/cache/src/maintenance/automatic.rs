@@ -12,8 +12,21 @@ use std::{fs, io};
 
 const COUNT: &str = ".passes";
 
+/// What the name of a pass starts with, and that of a list of the cases of passes.
+pub(crate) const PASS: &str = "pass-";
+pub(crate) const NAMES: &str = "names-";
+
 pub(crate) fn pass(name: &str) -> bool {
-    name.strip_prefix("pass-")
+    kept(name, PASS)
+}
+
+/// Whether the limit for passes counts the file `name`.
+pub(crate) fn counts(name: &str) -> bool {
+    pass(name) || kept(name, NAMES)
+}
+
+fn kept(name: &str, start: &str) -> bool {
+    name.strip_prefix(start)
         .and_then(|name| name.strip_suffix(".json"))
         .is_some_and(super::digest)
 }
@@ -115,7 +128,7 @@ fn inventory(dir: &Path) -> io::Result<Vec<(OsString, Identity)>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if !entry.file_name().to_str().is_some_and(pass) {
+        if !entry.file_name().to_str().is_some_and(counts) {
             continue;
         }
         let meta = entry.metadata()?;

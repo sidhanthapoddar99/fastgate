@@ -296,6 +296,7 @@ packages = ['a']
                 let scope = verdict_cache::Scope {
                     loaded: &loaded,
                     scoped: &NARROWED,
+                    filters: Default::default(),
                     home: &home,
                     project: &project,
                     run_id: "1-1",

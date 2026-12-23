@@ -78,8 +78,8 @@ pub struct Named {
     pub times: usize,
 }
 
-/// The runs that chose some of the cases. No pass answers for such a run and it leaves none, so
-/// this is a choice of who started it and no fault.
+/// The runs that chose some of the cases and started something. Before fastgate 0.7.1 no pass
+/// answered for such a run and it left none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Chosen {
     pub runs: usize,

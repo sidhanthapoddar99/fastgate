@@ -847,11 +847,12 @@
     "reused_pass": {
       "type": "object",
       "description": "The verified pass credited for this whole target or part, so none of it ran. For a target split into parts, the first part's pass and all their cases.",
-      "required": ["origin", "passed"],
+      "required": ["origin", "passed", "says"],
       "additionalProperties": false,
       "properties": {
         "origin": { "type": "string" },
-        "passed": { "type": "integer", "minimum": 1 }
+        "passed": { "type": "integer", "minimum": 1 },
+        "says": { "type": "string", "description": "In words that nothing ran, and how to run it fresh. A test that fails now and then is not proved by this answer." }
       }
     },
     "part": {

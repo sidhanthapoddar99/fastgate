@@ -164,6 +164,14 @@ impl Runner for RustRunner<'_> {
             Err(why) => Executed::stopped(*why),
         }
     }
+
+    /// A filter takes the place of the target's own, which kept some of its cases out of the whole
+    /// run and out of its names.
+    fn recalls(&self, _: &str, filter: &Filter, case: &CaseId, _: bool) -> Option<bool> {
+        let named = self.settings.filter.is_none();
+        let asked = || (!is_doc(case) || docs::takes(filter)).then(|| filter.matches(case));
+        named.then(asked).flatten()
+    }
 }
 
 impl RustRunner<'_> {

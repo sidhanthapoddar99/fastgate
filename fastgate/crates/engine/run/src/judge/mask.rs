@@ -21,6 +21,9 @@ pub fn shown(
         c.result.output = redact(&c.result.output);
         c.result.message = c.result.message.as_deref().map(redact);
     }
+    for id in &mut v.skipped {
+        id.0 = redact(&id.0);
+    }
     for d in &mut v.diagnostics {
         mask_diagnostic(d, redact);
     }

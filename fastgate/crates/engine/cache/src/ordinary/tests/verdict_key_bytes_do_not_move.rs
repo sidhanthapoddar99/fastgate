@@ -183,11 +183,7 @@ fn a_pass_of_the_last_format_is_not_found() {
     let key = pinned_key(store, b"{\"build\":{}}");
     let mut last = key.clone();
     last.selector = LAST_FORMAT_SELECTOR.into();
-    let pass = VerdictPass {
-        origin: "last".into(),
-        counts: counts(),
-        cases: store.verdict_cases(["case"]),
-    };
+    let pass = VerdictPass::new("last", counts(), store.verdict_cases(["case"]));
     let attempt = attempt(store, root, "unit:core", &last);
     store
         .remember_verdict(root, &attempt, &last, pass, Vec::new())

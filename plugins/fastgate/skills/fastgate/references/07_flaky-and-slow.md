@@ -17,6 +17,18 @@ In a JUnit report, a case counts as retried when it has a `flakyFailure`, `flaky
 
 The built-in runners need no reporter. When you run Vitest as a `command` with `junit = true`, its JUnit report does not show retries. Ask the user for a fastgate checkout then, copy `fastgate/reporters/vitest-retries.mjs` into the project, and pass `--reporter=./vitest-retries.mjs` to `vitest run`. It needs Vitest 5.1 or newer: Vitest 3 cannot load it, and with Vitest 4 a test that passed on a retry shows as a plain pass.
 
+## A case that passes only sometimes
+
+Run it many times with `--no-cache`:
+
+```sh
+for i in $(seq 20); do fastgate run core --case 'core parser::reads_a_line' --no-cache || break; done
+```
+
+Without `--no-cache` only the first run starts the case. Each later one answers from that pass, and its line says `reused from the last pass, nothing ran`. Twenty such answers are one run. The same holds for `--filter`, and for a whole target.
+
+Add it too when you ask whether a case passes alone. The pass of the whole target says that the case passed among the others, and one that needs what another case left behind can still fail by itself.
+
 ## A case that ran over its time limit
 
 | Code | Exit | Meaning | Fix |

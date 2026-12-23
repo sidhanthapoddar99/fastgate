@@ -181,7 +181,7 @@ pub(crate) fn of(
 ) -> Option<Costs> {
     let parts = stages.parts(whole);
     let tests = rungs::tests(rungs).unwrap_or(doc);
-    let mut targets = targets::run(tests, stages, origin.filter.is_some());
+    let mut targets = targets::run(tests, stages);
     targets.extend(rungs::run(rungs, stages));
     // A worker that is stopped sends no report, so what comes after the wait is not "finishing".
     let silent = exit == STOPPED && targets.is_empty() && origin.grant_bytes.is_some();

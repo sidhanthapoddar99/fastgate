@@ -248,7 +248,7 @@ fn a_pass_of_some_packages_answers_no_other_question() {
 }
 
 #[test]
-fn a_red_run_and_a_filtered_one_store_nothing() {
+fn a_red_run_stores_nothing_and_a_filtered_one_nothing_for_the_part() {
     let project = Project::new(CONFIG);
     project.edit("alpha", "edited");
     project.fail_alpha(true);
@@ -257,8 +257,8 @@ fn a_red_run_and_a_filtered_one_store_nothing() {
         project.run_in(project.root(), &CHANGED, (1, &["alpha"]));
     }
     project.fail_alpha(false);
-    for _ in 0..2 {
-        project.run(&["--changed", "HEAD", "--filter", "alpha"], &["alpha"]);
+    for ran in [&["alpha"][..], &[]] {
+        project.run(&["--changed", "HEAD", "--filter", "alpha"], ran);
     }
     project.run(&CHANGED, &["alpha"]);
     project.reused(&CHANGED, ALPHA);

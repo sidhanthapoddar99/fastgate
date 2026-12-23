@@ -8,7 +8,7 @@ use std::fmt;
 /// Which earlier passes a run may reuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reuse {
-    /// A whole target's, and the packages' of a Rust target that a change reaches.
+    /// A whole target's, the packages' of a Rust target that a change reaches, and chosen cases'.
     #[default]
     Parts,
     /// A whole target's only.

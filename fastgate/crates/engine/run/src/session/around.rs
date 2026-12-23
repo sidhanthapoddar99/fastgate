@@ -188,7 +188,9 @@ fn merge(
     }
     primary.verdict.cases.append(&mut around.cases);
     primary.verdict.diagnostics.append(&mut around.diagnostics);
-    primary.verdict.skipped = primary.verdict.skipped.max(around.skipped);
+    if around.skipped.len() > primary.verdict.skipped.len() {
+        primary.verdict.skipped = around.skipped;
+    }
 }
 
 pub(super) fn mask(phase: &mut Phase, ctx: &RunCtx<'_>) {

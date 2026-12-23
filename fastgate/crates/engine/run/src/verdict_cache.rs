@@ -14,6 +14,7 @@ mod compiled;
 mod containers;
 mod created;
 mod decide;
+mod filtered;
 mod handoff;
 mod inside;
 mod key;
@@ -48,6 +49,7 @@ pub(crate) use around::{started, unsaid};
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
+pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
 pub use inside::{LeadsBack, answer as answer_inside};
 pub use mark::Mark;
@@ -82,6 +84,7 @@ use fastgate_workspace::{
     config::{JobId, LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
+use proof::Proved;
 use serde::{Deserialize, Serialize};
 use snapshot::Snapshot;
 use std::{
@@ -103,6 +106,8 @@ pub struct Scope<'a> {
     pub loaded: &'a Loaded,
     /// The runs of the Rust targets that the run narrows, in place of the config's.
     pub scoped: &'a BTreeMap<String, TargetRun>,
+    /// The cases that the run keeps to.
+    pub filters: Filters,
     pub home: &'a Home,
     pub project: &'a ProjectId,
     pub run_id: &'a str,
@@ -120,6 +125,7 @@ pub type TellsTools<'a> = Box<dyn Fn(String) + 'a>;
 pub struct Run<'a> {
     loaded: &'a Loaded,
     scoped: &'a BTreeMap<String, TargetRun>,
+    filters: Filters,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     resources: resources::Batch,
@@ -306,13 +312,12 @@ struct Choice {
     /// The keys whose pass rests on a file beside the key that was another one at the look, so a
     /// failure of this run leaves that pass.
     moved: Vec<VerdictKey>,
+    /// The key of what the run makes, under which a green end stores its pass.
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
     /// two the run makes.
     #[serde(deserialize_with = "Option::deserialize")]
     grouped: Option<VerdictKey>,
-    /// Whether `key` is for more than the run makes: the whole target, or a group's build.
-    more: bool,
     /// The key that a failure is remembered under.
     failed: VerdictKey,
     /// When the store held no pass.
@@ -372,6 +377,7 @@ impl<'a> Run<'a> {
         Some(Self {
             loaded: run.loaded,
             scoped: run.scoped,
+            filters: run.filters,
             languages: run.languages,
             answers: {
                 let mut answers = tools::Answers::new(keys);
@@ -695,11 +701,11 @@ impl<'a> Run<'a> {
                         .map(Cow::Borrowed)
                 })
             };
-            let loaded = self.loaded;
+            let (loaded, filters) = (self.loaded, &self.filters);
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| (None, unpermitted_reason_for(loaded, &target.name)));
+                .or_insert_with(|| (None, unpermitted_reason_for(loaded, filters, &target.name)));
             if target.rested() > 0 {
                 note.why.push_str(&format!(
                     ". {} of its packages that can start programs rested, because the change holds only \
@@ -827,10 +833,10 @@ impl<'a> Run<'a> {
         }
         // A reused pass says that each entry's case exists and was left out, so one that found no
         // case makes none.
-        if target.status == TargetStatus::Passed && !target.skip_list.unmatched.is_empty() {
+        if target.status == TargetStatus::Passed && self.missed_a_skip(target) {
             return Ok("an entry of the skip list matches no case, so its pass is not stored");
         }
-        let proved = pass.as_ref().map(|(pass, _)| pass);
+        let proved = pass.as_ref().map(|proved| &proved.pass);
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.
         if (unchanged.is_ok() || target.status == TargetStatus::Failed)
@@ -893,9 +899,11 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => None,
         };
-        // Selection asks this list for test targets alone.
+        // Selection asks this list for test targets alone, each of them whole.
+        let some_cases = self.filters.on(&target.name).is_some();
         if let Some(extras) = &extras
             && !self.checked.contains_key(&target.name)
+            && !some_cases
         {
             self.list_compiled(&target.name, &extras.named);
         }
@@ -915,7 +923,12 @@ impl<'a> Run<'a> {
                 "the target was red elsewhere or started again while it ran, so its pass is not stored",
             );
         }
-        if let Some((pass, report)) = pass {
+        if let Some(Proved {
+            mut pass,
+            report,
+            names,
+        }) = pass
+        {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
@@ -926,12 +939,14 @@ impl<'a> Run<'a> {
                 true => None,
                 false => self.created_key((target, &pending), (outputs.created, &after)),
             };
+            self.complete(target, &mut pass, names);
             let before = (key, &pending.before);
             let (named, at) = created.as_ref().map_or(before, |created| (created, &after));
             let ignored = at.ignored();
             let named = ignored.and_then(|ignored| Baseline::of(named, ignored, &pass.origin));
             let of = (target.name.as_str(), &after);
-            let record = self.record(of, (&artifacts, learned.opened), since, named);
+            let record =
+                (!some_cases).then(|| self.record(of, (&artifacts, learned.opened), since, named));
             if borrows {
                 self.defer(&pending, key, pass, (artifacts, record));
                 return Ok("pass awaits shared resource retirement");
@@ -948,22 +963,26 @@ impl<'a> Run<'a> {
                 });
                 store(key, pass, artifacts).is_ok().then_some(created)
             };
-            let place = (self.loaded.root.as_path(), target.name.as_str());
-            let kept = self.store.keep_counted(place, &record, publish);
+            let kept = self.keep_counted(&target.name, record.as_ref(), publish);
             let Ok(kept) = kept else {
                 return Ok("what the pass counts could not be recorded, so it was not stored");
             };
             let Some(reused) = kept else {
                 return Ok("the pass could not be stored");
             };
-            if let Some(created) = &reused {
-                self.record_ignored(&target.name, created, &after);
-            } else {
-                self.record_ignored(&target.name, key, &pending.before);
+            if !some_cases {
+                let (key, at) = match &reused {
+                    Some(created) => (created, &after),
+                    None => (key, &pending.before),
+                };
+                self.record_ignored(&target.name, key, at);
+            }
+            if reused.is_none() {
                 self.tell_what_it_left(&target.name, &outputs);
             }
             self.stored.insert(target.name.clone());
             return Ok(match self.scoped.contains_key(&target.name) {
+                _ if some_cases => "a verified pass of the chosen cases alone was stored",
                 true => "a verified pass of that part alone was stored",
                 false => "a verified pass was stored",
             });
@@ -1168,20 +1187,31 @@ fn shown_changes(
 }
 
 /// Why a target the run never looked up reuses nothing.
-fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> VerdictNote {
+fn unpermitted_reason_for(loaded: &Loaded, filters: &Filters, target: &str) -> VerdictNote {
     match permit::refusal(loaded, target, Always::Runs) {
         Some(reason) => VerdictNote {
             code: reason.code.map(|code| code.id.to_owned()),
             ..fresh(reason.why)
         },
-        None => fresh("a run of chosen cases reuses no pass"),
+        None => fresh(
+            filters
+                .refusal(target)
+                .unwrap_or("the run did not look for a pass"),
+        ),
     }
 }
 
 impl Run<'_> {
-    /// Whether the config permits reusing a pass of `target` in this run.
+    /// Whether the config permits reusing a pass of `target` in this run, and one can answer for
+    /// the cases that the run keeps to.
     pub(crate) fn permits(&self, target: &str) -> bool {
         permit::refusal(self.loaded, target, self.always).is_none()
+            && self.filters.refusal(target).is_none()
+    }
+
+    /// Whether the run looks for passes of the cases that `filter` takes, and of all without one.
+    pub(crate) fn keeps_to(&self, filter: Option<&crate::contract::Filter>) -> bool {
+        self.filters.are_of(filter)
     }
 
     /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. The
@@ -1267,12 +1297,9 @@ impl Run<'_> {
         use fastgate_reuse::program::Mode;
         // A program that does not run is not watched, so the ignored files it reads would be
         // missing from the new pass while a watch is planned or running.
-        if self.audit
-            || self
-                .pending
-                .get(target)
-                .is_some_and(|pending| pending.watch.watching())
-        {
+        let pending = self.pending.get(target);
+        let watching = pending.is_some_and(|pending| pending.watch.watching());
+        if self.audit || watching || self.filters.on(target).is_some() {
             return None;
         }
         let settled = self.settled.get(target)?.clone();

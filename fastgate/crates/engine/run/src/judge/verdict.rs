@@ -126,7 +126,7 @@ impl TargetStatus {
 pub struct Verdict {
     pub cases: Vec<Judged>,
     /// Cases the runner reported as skipped, which are not selected and prove nothing.
-    pub skipped: usize,
+    pub skipped: Vec<CaseId>,
     pub status: TargetStatus,
     pub diagnostics: Vec<Diagnostic>,
     /// The filter matched none of the target's cases and nothing else is wrong: the one miss
@@ -153,11 +153,11 @@ pub fn decide(e: &Evidence) -> Verdict {
         Listing::Missed(why) | Listing::Unbuilt(why) => {
             diags.push(why.clone());
             no_rows(e, &mut diags);
-            (shown_anyway(e, &mut diags), 0)
+            (shown_anyway(e, &mut diags), Vec::new())
         }
         Listing::Unknown(why) => {
             diags.push(why.clone());
-            (shown_anyway(e, &mut diags), 0)
+            (shown_anyway(e, &mut diags), Vec::new())
         }
     };
     count_faults(&e.target, &cases, &mut diags);
@@ -180,7 +180,7 @@ fn selected_cases(
     e: &Evidence,
     selected: &[CaseId],
     diags: &mut Vec<Diagnostic>,
-) -> (Vec<Judged>, usize) {
+) -> (Vec<Judged>, Vec<CaseId>) {
     let rows = rows(e);
     let mut unique = BTreeSet::new();
     if let Some(id) = selected.iter().find(|id| !unique.insert(*id)) {
@@ -195,7 +195,8 @@ fn selected_cases(
     let skipped = rows
         .iter()
         .filter(|r| r.reported == Reported::Skipped && !selected.contains(&r.id))
-        .count();
+        .map(|r| r.id.clone())
+        .collect();
     // A report that contradicts itself is a fault even when it selects nothing, such as one whose
     // every row is a skip.
     let by_id = by_case(&e.target, rows, selected, diags);

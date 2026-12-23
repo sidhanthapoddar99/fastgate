@@ -27,6 +27,12 @@ Added
 
 Changed
 
+- **A run with `--filter` or `--case` answers from an earlier pass when nothing that the target reads changed.** Before, it always ran, also when the same command had just been green. Now the last pass of the whole target answers for the cases it holds, or an earlier green run of the same filter does. The files, settings and tools are compared as for a whole target, and a red case ends every pass over the same files.
+  - A green run of some cases never counts for the whole target or for another filter.
+  - The run says `reused from the last pass, nothing ran, --no-cache runs fresh`, also in `--json` as `reused.says`. Add `--no-cache` when you look for a flaky test, because a reused answer starts none.
+  - Some filters are answered only by an earlier run of the same filter: those that take a pytest or .NET case by its parameters, a Rust doctest named with `--case`, or a case that Vitest, Jest or Bun skipped, and those on a Rust target with a `filter` of its own.
+  - A pass from an older version does not hold the names of its cases, so the first run after the update runs once more.
+  - `fastgate analyze reuse` and the live view no longer say that such a run reuses nothing. They still say it of a run by an older version.
 - **The live view's side menu has two new headings:** Resources, with Speed, Disk, Activity and Remote CI, and Analytics, with Analytics, Improve, Vulnerable, AI slop guard and Code quality. The keys 1 to 9 open the same pages as before. On a terminal with fewer than 45 rows, the machine at the foot of the menu shows its numbers without the bars.
 - **The live view's page Analytics is called Activity now,** because it shows who runs fastgate, how often and what. Its key is still 6, and its tab Activity is called Calendar. The name Analytics is now a page of its own, which will show where the time went and why. That page and the new page Code quality say what they will show, and are coming soon.
 - The live view's page Slop guard is called AI slop guard.

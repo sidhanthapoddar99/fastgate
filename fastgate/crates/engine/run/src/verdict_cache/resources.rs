@@ -397,7 +397,8 @@ pub struct DeferredPass {
     failed: super::VerdictKey,
     pass: super::VerdictPass,
     artifacts: Vec<super::InputStamp>,
-    record: Box<Record>,
+    /// What the pass counts, for one of the whole target.
+    record: Option<Box<Record>>,
 }
 
 impl std::fmt::Debug for DeferredPass {
@@ -422,7 +423,7 @@ impl Run<'_> {
         pending: &super::Pending,
         key: &super::VerdictKey,
         pass: super::VerdictPass,
-        (artifacts, record): (Vec<super::InputStamp>, Record),
+        (artifacts, record): (Vec<super::InputStamp>, Option<Record>),
     ) {
         self.resources.deferred = Some(DeferredPass {
             snapshot: pending.before.key().to_owned(),
@@ -431,7 +432,7 @@ impl Run<'_> {
             failed: pending.choice.failed.clone(),
             pass,
             artifacts,
-            record: Box::new(record),
+            record: record.map(Box::new),
         });
     }
 
@@ -458,7 +459,7 @@ impl Run<'_> {
                         .remember_verdict(root, &attempt, key, pass, artifacts)
                         .ok()
                 };
-                let _ = store.keep_counted((root, &target), &proof.record, stored);
+                let _ = self.keep_counted(&target, proof.record.as_deref(), stored);
             }
         }
     }

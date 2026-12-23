@@ -78,25 +78,15 @@ pub(crate) fn run_reused(r: &CommandRun) -> Option<(usize, usize)> {
     (all > 0).then_some((r.reused.len(), all))
 }
 
-/// The flag that kept the run from any earlier pass, as its record has it. `None` when it reused
-/// one, or when the record names no such flag.
-pub(crate) fn reuses_none(r: &CommandRun) -> Option<&'static str> {
-    const FLAGS: [&str; 3] = ["--filter", "--case", "--no-cache"];
-    let own = r.args.iter().flatten().map(String::as_str);
+/// The flag that keeps a run from any earlier pass.
+pub(crate) const FRESH: &str = "--no-cache";
+
+/// Whether [`FRESH`] kept the run from any earlier pass, as its record has it.
+pub(crate) fn asked_fresh(r: &CommandRun) -> bool {
+    let own = r.args.iter().flatten();
     // What stands after `--` is no flag of fastgate's.
-    let own = own.take_while(|arg| *arg != "--");
-    // A run without its arguments may still have kept how it was narrowed.
-    let kept = r.filter.iter().flat_map(|kept| kept.split_whitespace());
-    let kept = kept.filter(|_| r.args.is_none());
-    let given: Vec<&str> = own.chain(kept).collect();
-    let gives = |flag: &&str| {
-        let flag = *flag;
-        given.iter().any(|arg| arg.split('=').next() == Some(flag))
-    };
-    FLAGS
-        .into_iter()
-        .find(gives)
-        .filter(|_| r.reused.is_empty())
+    let mut own = own.take_while(|arg| *arg != "--");
+    own.any(|arg| arg == FRESH) && r.reused.is_empty()
 }
 
 /// Stopping itself takes a few milliseconds. A run that was stopped in line has them after its

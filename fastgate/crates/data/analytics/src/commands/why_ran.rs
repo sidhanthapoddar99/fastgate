@@ -18,7 +18,8 @@ pub struct WhyRan {
 }
 
 impl WhyRan {
-    /// The command chose some of the cases. Such a run answers from no pass, and leaves none.
+    /// The command chose some of the cases, and its fastgate, one before 0.7.1, answered such a run
+    /// from no pass.
     pub const CHOSEN: &str = "chosen";
     /// The command asked for new runs.
     pub const NO_CACHE: &str = "no_cache";

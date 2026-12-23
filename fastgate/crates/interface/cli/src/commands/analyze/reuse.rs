@@ -49,8 +49,8 @@ pub(super) fn command() -> Command {
              lint, typecheck and check, and why the others ran, with the time and the core time \
              that took. fastgate records the reasons and the units of a gate since 0.7.1. The \
              reason is unknown for older runs, and older gates are counted apart. The runs that \
-             chose some of the cases stand apart too: no pass answers for them, which is a choice \
-             and no fault. --target names a test target, and then no unit counts. It reads the \
+             chose some of the cases stand apart too, because before 0.7.1 no pass answered for \
+             them. --target names a test target, and then no unit counts. It reads the \
              records only and changes nothing.",
         )
         .arg(source::from_arg())
@@ -164,7 +164,7 @@ fn chosen(page: &mut Page, chosen: &Chosen) {
     let again = chosen.repeated;
     page.part("The runs that chose some of the cases");
     page.line(format!(
-        "  {} took {} after the wait in line. No pass answers for such a run and it leaves none, which is a choice and no fault",
+        "  {} took {} after the wait in line. Since fastgate 0.7.1 an earlier pass can answer for such a run, of the whole target or of the same choice",
         count(chosen.runs, "run"),
         time(&chosen.time),
     ));

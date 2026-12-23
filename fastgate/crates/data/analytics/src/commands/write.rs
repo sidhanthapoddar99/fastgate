@@ -315,7 +315,7 @@ fn add_total(
 /// A reused pass saved the time of the run that earned it.
 fn insert_reused(tx: &Transaction<'_>, day: &str, c: &Command) -> rusqlite::Result<()> {
     for r in &c.reused {
-        let saved = earned(tx, &c.project, r)?;
+        let saved = earned(tx, c, r)?;
         tx.prepare_cached(
             "INSERT INTO command_reused (command_id, target, origin, saved_ns)
              VALUES (?1, ?2, ?3, ?4)",
@@ -345,17 +345,21 @@ const EARNED_SQL: &str = "SELECT t.wall_ns
 /// How long the run that earned `r` took. A run of several targets names each by a private ID the
 /// history does not hold, and the history drops old runs; then the target's newest whole pass
 /// stands in for it. `None` without one among the project's newest commands, and what the pass
-/// saved is then unknown.
-fn earned(tx: &Transaction<'_>, project: &str, r: &Reused) -> rusqlite::Result<Option<i64>> {
+/// saved is then unknown. So is what a command saved that chose some of the cases, unless the run
+/// chose the same ones, because the whole target says nothing of how long they take.
+fn earned(tx: &Transaction<'_>, c: &Command, r: &Reused) -> rusqlite::Result<Option<i64>> {
     let named = tx
-        .prepare_cached("SELECT wall_ns FROM target_run WHERE run_id = ?1 AND target = ?2")?
-        .query_row([&r.origin, &r.target], |row| row.get(0))
+        .prepare_cached(
+            "SELECT t.wall_ns FROM target_run t JOIN run r ON r.id = t.run_id
+             WHERE t.run_id = ?1 AND t.target = ?2 AND (?3 IS NULL OR r.filter = ?3)",
+        )?
+        .query_row(params![r.origin, r.target, c.filter], |row| row.get(0))
         .optional()?;
-    if named.is_some() {
+    if named.is_some() || c.filter.is_some() {
         return Ok(named);
     }
     tx.prepare_cached(EARNED_SQL)?
-        .query_row(params![project, &r.target, NEWEST_FOR_A_PASS], |row| {
+        .query_row(params![c.project, r.target, NEWEST_FOR_A_PASS], |row| {
             row.get(0)
         })
         .optional()
