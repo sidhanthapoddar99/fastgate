@@ -1,10 +1,5 @@
-paths = [
-    "services/api/**",
-    "schema/**",
-    ".mise.toml",
-    "fastgate.toml",
-    ".fastgate/**",
-]
+paths = ["services/api/**"]
+uses = ["shared"]
 ignore = [
     # Recorded responses no test reads, except the schema they follow.
     "services/api/tests/recorded/**",
@@ -21,6 +16,14 @@ rung = "lint"
 root = "services/api"
 executable = ".venv/bin/ruff"
 version = "0.17.7"
+follows = ["api"]
+
+# `ruff format` has no native unit, so it runs as a command unit on the format rung.
+[target.api-ruff-format]
+runner = "command"
+rung = "format"
+cwd = "services/api"
+command = [".venv/bin/ruff", "format", "--check"]
 follows = ["api"]
 
 # The gate's typecheck rung holds tsc for the frontend, so a changed .py file needs a Python

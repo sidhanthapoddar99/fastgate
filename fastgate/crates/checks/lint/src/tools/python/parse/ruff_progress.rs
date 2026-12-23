@@ -39,28 +39,21 @@ pub(super) fn read(stderr: &str) -> Result<Vec<String>, String> {
     Ok(sources)
 }
 
+/// Two records are evidence: the file Ruff checks, and how many it checked. A record with other words
+/// for either leaves the two without a match, so `read` refuses it. Every other debug note is Ruff's own
+/// matter: its words change with a release, and a project's settings decide which ones it writes. A
+/// warning or an error is no debug note, and stays unread output.
 fn record(line: &str) -> Result<Record<'_>, &'static str> {
     let (target, message) = debug(line).ok_or("unexpected Ruff stderr output")?;
+    let file = message.strip_prefix("Checking: ");
     match target {
-        "ruff::diagnostics" => message
-            .strip_prefix("Checking: ")
-            .filter(|path| path_value(path))
-            .map(Record::File)
+        "ruff::diagnostics" if let Some(path) = file => path_value(path)
+            .then_some(Record::File(path))
             .ok_or("invalid Ruff check record"),
-        "ruff::commands::check" => {
-            if let Some(time) = message.strip_prefix("Identified files to lint in: ") {
-                return duration(time)
-                    .then_some(Record::Note)
-                    .ok_or("invalid Ruff discovery time");
-            }
-            summary(message)
-                .map(Record::Summary)
-                .ok_or("invalid Ruff check summary")
-        }
-        // What a rule or its settings note says nothing about which files were checked.
-        _ if target.starts_with("ruff_linter::") => Ok(Record::Note),
-        _ if progress(target, message) => Ok(Record::Note),
-        _ => Err("unrecognized Ruff progress record"),
+        "ruff::commands::check" if message.starts_with("Checked ") => summary(message)
+            .map(Record::Summary)
+            .ok_or("invalid Ruff check summary"),
+        _ => Ok(Record::Note),
     }
 }
 
@@ -94,127 +87,6 @@ fn duration(value: &str) -> bool {
             .and_then(|n| n.parse::<f64>().ok())
             .is_some_and(|n| n.is_finite() && n >= 0.0)
     })
-}
-
-fn progress(target: &str, message: &str) -> bool {
-    match target {
-        "ruff::resolve" => resolve_note(message),
-        "ruff_workspace::pyproject" => config_note(message),
-        "ruff_workspace::resolver" => walker_note(message),
-        "ignore::gitignore" => message
-            .strip_prefix("opened gitignore file: ")
-            .is_some_and(path_value),
-        "ignore::walk" => ignore_note(message).is_some(),
-        _ => false,
-    }
-}
-
-fn resolve_note(message: &str) -> bool {
-    matches!(
-        message,
-        "Using Ruff default settings" | "Isolated mode, not reading any pyproject.toml"
-    ) || [
-        "Using configuration file (via parent) at: ",
-        "Using configuration file (via cwd) at: ",
-        "Using user-specified configuration file at: ",
-    ]
-    .iter()
-    .any(|prefix| message.strip_prefix(prefix).is_some_and(path_value))
-        || message
-            .strip_prefix(
-                "Derived `target-version` from found `requires-python`: PythonVersion { major: ",
-            )
-            .and_then(|rest| rest.strip_suffix(" }"))
-            .and_then(|rest| rest.split_once(", minor: "))
-            .is_some_and(|(major, minor)| {
-                major.parse::<u8>().is_ok() && minor.parse::<u8>().is_ok()
-            })
-}
-
-fn config_note(message: &str) -> bool {
-    message
-        .strip_prefix("Detected minimum supported `requires-python` version: ")
-        .and_then(|v| v.split_once('.'))
-        .is_some_and(|(major, minor)| major.parse::<u32>().is_ok() && minor.parse::<u32>().is_ok())
-        || message
-            .strip_prefix("No `target-version` found in `")
-            .and_then(|path| path.strip_suffix('`'))
-            .is_some_and(path_value)
-}
-
-fn walker_note(message: &str) -> bool {
-    [
-        "Included path via `include`: ",
-        "Included path via `extend-include`: ",
-        "Ignored path via `exclude`: ",
-        "Ignored path via `extend-exclude`: ",
-        "Ignored path due to error in parsing: ",
-    ]
-    .iter()
-    .any(|prefix| {
-        message
-            .strip_prefix(prefix)
-            .and_then(quoted)
-            .is_some_and(|(path, rest)| path_value(&path) && rest.is_empty())
-    })
-}
-
-fn ignore_note(message: &str) -> Option<()> {
-    if let Some(size) = message
-        .strip_prefix("ignoring ")
-        .and_then(|rest| rest.strip_suffix(" bytes"))
-        && let Some((path, bytes)) = size.rsplit_once(": ")
-        && path_value(path)
-        && bytes.bytes().all(|b| b.is_ascii_digit())
-        && bytes.parse::<u64>().is_ok()
-    {
-        return Some(());
-    }
-    let (path, reason, whitelist) = if let Some(rest) = message.strip_prefix("ignoring ") {
-        let (path, reason) = rest.rsplit_once(": Ignore(IgnoreMatch(")?;
-        (path, reason, "false")
-    } else {
-        let rest = message.strip_prefix("whitelisting ")?;
-        let (path, reason) = rest.rsplit_once(": Whitelist(IgnoreMatch(")?;
-        (path, reason, "true")
-    };
-    let reason = reason.strip_suffix("))")?;
-    if !path_value(path) {
-        return None;
-    }
-    if reason == "Hidden" && whitelist == "false" {
-        return Some(());
-    }
-    gitignore_note(reason, whitelist)
-}
-
-fn gitignore_note(reason: &str, expected_whitelist: &str) -> Option<()> {
-    let from = reason.strip_prefix("Gitignore(Glob { from: ")?;
-    let rest = if let Some(rest) = from.strip_prefix("None") {
-        rest
-    } else {
-        let (path, rest) = quoted(from.strip_prefix("Some(")?)?;
-        if !path_value(&path) {
-            return None;
-        }
-        rest.strip_prefix(')')?
-    };
-    let (_, rest) = quoted(rest.strip_prefix(", original: ")?)?;
-    let (_, rest) = quoted(rest.strip_prefix(", actual: ")?)?;
-    let (whitelist, directory) = rest
-        .strip_prefix(", is_whitelist: ")?
-        .strip_suffix(" })")?
-        .split_once(", is_only_dir: ")?;
-    (whitelist == expected_whitelist && matches!(directory, "true" | "false")).then_some(())
-}
-
-fn quoted(value: &str) -> Option<(String, &str)> {
-    if !value.starts_with('"') {
-        return None;
-    }
-    let mut json = serde_json::Deserializer::from_str(value).into_iter::<String>();
-    let path = json.next()?.ok()?;
-    Some((path, &value[json.byte_offset()..]))
 }
 
 fn path_value(value: &str) -> bool {

@@ -6,13 +6,13 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
 
-A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. From 0.6.0 `lint`, `typecheck` and the whole `gate` do it too. It needs every unit to keep a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § A gate with nothing else to run).
+A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. `lint`, `typecheck` and the whole `gate` do it too, when every unit kept a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § A gate with nothing else to run).
 
 The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
 
-A suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
+A long suite that is offered only few threads waits up to 10 s for more (§ Limits for one project or target).
 
-A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them, up to what its first memory grant covers. Targets that start later use them, and so do the cases of a running Rust target. A command that already runs keeps the threads it started with, because it read its count when it started.
+A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. A command that already runs keeps the threads it started with, because it read its count when it started.
 
 | Command | Shows |
 |---|---|
@@ -59,7 +59,7 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
 | `threads` on a `command` target | the most threads the command can receive. Ready commands can share a smaller grant, but never less than half of the smaller of `threads` and the run's grant, rounded up. Read the assigned count from `FASTGATE_LEASE_THREADS` |
 | `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build. Inside a run, a pytest, Vitest, Jest or Bun target with `threads` starts once half of the smaller of `threads` and the run's grant is free, rounded up, and not on fewer, because it keeps the count it starts with. The CPU a past run measured never lowers that start |
-| `threads` on a Rust target | the most of its test cases that run at once. It starts on one thread when no more are free, and its cases take more threads, up to `threads`, as they free up |
+| `threads` on a Rust target | the most of its test cases that run at once. It starts on one thread when no more are free, and its cases take more threads, up to `threads`, as they free up. The cases of all Rust targets of a run share its threads and memory: a free thread goes to the longest case that waits, after those that failed the last time. Doctests start once half of the threads they can use are free |
 | the width of a Rust build | not capped by `threads`. The Rust targets of one run build one at a time, each on all of the run's threads and at a low priority, so the tests beside it keep their speed. For fewer compiler jobs, set `CARGO_BUILD_JOBS` in the target's `env`. Waiting for another target's build does not count toward the target's `timeout`. The build and the Rust and pytest cases beside it share the run's memory: 2 GiB for each compiler job, 1.5 GiB for each Rust case and 1 GiB for each pytest process. In a plain `fastgate run` without services, a case is charged at most its thread's part of the memory. In a run of several targets a build leaves room for one case, so 8 threads and 16 GiB build with 7 compiler jobs. The build of a run's only target leaves none and gets 8. What does not fit waits. A gate, or a run with services, whose memory cannot hold one compiler job stops with exit 3; a plain run then builds with one job |
 
 Most test tools keep the number of threads they start with. So a whole test run that is offered fewer than a quarter of the threads it could have, or fewer than 2, waits a moment for more. Only the time in which it is offered some threads counts. It is up to 10 s for a run fastgate has not measured yet, and for a measured one a twentieth of its best time, from 1 to 10 s. The run starts as soon as enough threads are free, and after that moment on what is free. `fastgate queue` then says "it waits for 6 threads, 1 is free, and it starts on what is free within 8s", and `--json` gives the reason `narrow` with `need`, `free` and `within_ms`. These never wait for more threads:
@@ -75,13 +75,13 @@ Of two such runs the older one starts first. A run with `--filter` still goes ah
 
 A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
 
-A run of Rust tests does not keep its first width. When other runs or programs leave threads free, its cases spread over them, and its memory limit grows along, to at most what a run that starts at that moment would get. On Linux without a user systemd manager, on macOS and on Windows the limit stays, and so does the width it pays for.
+The cases of a run of Rust tests also spread over threads that other programs leave free, and the memory limit grows to at most what a run that starts at that moment would get.
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
 
-From 0.6.2, two more keys of `[reserve]` say what fastgate leaves to a machine at work. They are for the user to choose, on the live view's Global page or in `fastgate setup`:
+Two more keys of `[reserve]` say what fastgate leaves to a machine at work. They are for the user to choose, on the live view's Global page or in `fastgate setup`:
 
 ```toml
 [reserve]
@@ -94,7 +94,7 @@ priority = "low"     # builds, tests and checks give way to every other program
 - `priority` is `normal` by default. With `low`, everything a run starts has a lower priority: `nice` 10 on Linux and macOS, "below normal" on Windows. Rust builds are a step lower still. A container keeps the priority Docker gives it. A test with a tight time limit can run over it while other programs work.
 - Do not set `lend` without `low` on a machine someone works at: a run then takes every core at the same priority as the desktop.
 
-From 0.3.4, one command can change the reserve for itself with `--set reserve.cpu=<value>`, `--set reserve.memory=<value>` or `--set reserve.memory-floor=<value>`, with the values `[reserve]` takes. `run`, `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take them. On a machine kept for one job, such as a CI runner, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Other runs' grants, `[share]` and the process's own limits still apply, and no pass key changes. Elsewhere, ask the user first, because the reserve is the room the user and other agents work in. `fastgate config show --set reserve.cpu=0` names the flag as the source, and `run --json` has the settings in force as `reserve` (`08_json-and-exit-codes.md`).
+One command can change the reserve for itself with `--set reserve.cpu=<value>`, `--set reserve.memory=<value>` or `--set reserve.memory-floor=<value>`, with the values `[reserve]` takes. `run`, `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take them. On a machine kept for one job, such as a CI runner, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Other runs' grants, `[share]` and the process's own limits still apply, and no pass key changes. Elsewhere, ask the user first, because the reserve is the room the user and other agents work in. `fastgate config show --set reserve.cpu=0` names the flag as the source, and `run --json` has the settings in force as `reserve` (`08_json-and-exit-codes.md`).
 
 ## Run another command in the queue
 
@@ -106,7 +106,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 - The default is 1 thread, and 1 GiB for each thread. Here `--memory` is a hard limit, so give more when the command stops for memory.
 - `--no-wait` exits 3 instead of waiting.
-- A range such as `1-4` may wait up to 1 s to start on 2 threads rather than 1, because nothing measured the command. With `--no-wait` it starts on what is free.
+- A range such as `1-4` may wait to start on 2 threads rather than 1, because nothing measured the command: up to 10 s while another run may free some, else up to 1 s. With `--no-wait` or `--edit` it starts on what is free.
 - The command finds its thread count in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 - It exits 1 when the command exits with any other code than 0.
 - `--estimate <key>` uses the peaks of earlier runs with the same key, so a command that asks for much and uses little waits less.

@@ -1,0 +1,2 @@
+# fastgate.toml for vite 1bec96efa: the unit suite. The end-to-end suite, which has a Vitest config of
+# its own, is not part of the comparison.

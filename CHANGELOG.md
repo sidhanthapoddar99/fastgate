@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1
+
+Added
+
+- **`fastgate analyze` says where the time of your runs went:** core time, the time to the verdict, what was waited, built and tested, and the targets and runs that cost the most. `fastgate analyze run <ID>` tells why one run took that long or failed. Both read another machine's export with `--from <zip>`.
+- **Each run has a short ID,** twelve hexadecimal characters. The live view shows it in a run's details with a copy sign, and `why --run` and `report draft --run` take it.
+
+Fixed
+
+- **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.
+- **A Ruff unit reads the debug notes of every Ruff release.** With Ruff 0.17.7, a project with `requires-python` and no `[tool.ruff]` ended with exit 3 and `FG9004`, because one note had new words. fastgate now reads only the files that Ruff names and their count, which must match.
+- **An export keeps which failures share a cause,** and the names of its columns.
+
 ## 0.7.0
 
 fastgate's code is simpler inside, and the clean-up found several ways in which a run could answer green from an old pass. This release closes the ones below.

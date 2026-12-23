@@ -343,7 +343,8 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let temp_root = if call.tree == Tree::Child || !temp::AVAILABLE {
         None
     } else {
-        match TempRun::root(store.root_id()).and_then(|p| temp::sweep(&p).map(|()| p)) {
+        let queue = store.root_id();
+        match TempRun::root(queue).and_then(|p| temp::sweep_queue(&p, queue).map(|()| p)) {
             Ok(root) => Some(root),
             Err(e) => {
                 let _ = ack.line(&format!(
