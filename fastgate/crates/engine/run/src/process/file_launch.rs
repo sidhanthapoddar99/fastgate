@@ -3,7 +3,7 @@
 use super::{Launcher, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
-use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::fs::claimed::{Claimed as Folder, Passing};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
@@ -182,16 +182,18 @@ impl Launcher {
         *redactor = Arc::new(Redactor::clone(&redactor).with_vars(pairs));
     }
 
-    /// A new folder of one native case, named for the runner and numbered by this launcher.
+    /// A new folder of one native case, named for the runner and numbered by this launcher. It goes
+    /// with the case, unless the case left something in it.
     pub fn native_case_folder(
         &self,
         folder: &Folder,
         runner: &str,
-    ) -> fastgate_diag::Result<Folder> {
+    ) -> fastgate_diag::Result<Passing> {
         fastgate_base::trace::record_case_temp_dir();
         let index = self.starts.fetch_add(1, Ordering::Relaxed);
         folder
             .claim_child(&format!("{runner}-{index}"))
+            .map(Passing::new)
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
     }
 
