@@ -14,7 +14,7 @@
 use super::ack::{AckFile, StartNote, StartNotes, started_line};
 use super::handoff::{ExecProof, Handoff, LeaseUnit, Payload, Pending};
 
-use super::temp::{self, Owner, TempRun};
+use super::temp::{self, Owner, QueueFolder, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::machine::units::group::reaper::Reaper;
@@ -340,12 +340,13 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let temp_root = if call.tree == Tree::Child || !temp::AVAILABLE {
+    let folder = if call.tree == Tree::Child || !temp::AVAILABLE {
         None
     } else {
         let queue = store.root_id();
-        match TempRun::root(queue).and_then(|p| temp::sweep_queue(&p, queue).map(|()| p)) {
-            Ok(root) => Some(root),
+        let opened = QueueFolder::open(queue);
+        match opened.and_then(|f| temp::sweep_queue(f.path(), queue).map(|()| f)) {
+            Ok(folder) => Some(folder),
             Err(e) => {
                 let _ = ack.line(&format!(
                     "failed private RAM temporary space is unavailable: {e}"
@@ -373,7 +374,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         resources,
         owner,
         handoff_wait,
-    } = match call.start(&store, &asked, temp_root.as_deref(), &mut ack) {
+    } = match call.start(&store, &asked, folder, &mut ack) {
         Ok(Some(attached)) => attached,
         Ok(None) => {
             let _ = ack.line("cancelled");
@@ -435,6 +436,8 @@ struct Attached {
 
 pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
+    /// The queue's folder that `temp` lies in, let go after it.
+    pub(super) folder: Option<QueueFolder>,
     pub(super) units: Option<[HeldUnit; 2]>,
     pub(super) cap_baseline: [Option<crate::scope::CapBaseline>; 2],
     pub(super) scope_owner: crate::scope::SliceOwnership,
@@ -461,13 +464,13 @@ impl Call {
         &self,
         store: &Store,
         asked: &Arc<AtomicBool>,
-        temp_root: Option<&Path>,
+        folder: Option<QueueFolder>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
         let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
         let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
         let prepared = fastgate_base::bounded_io::within_cutoff(Some(self.startup.opening), || {
-            self.prepare(store, asked, temp_root, opening)
+            self.prepare(store, asked, folder, opening)
         });
         let Some(mut resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
             return Ok(None);
@@ -506,7 +509,7 @@ impl Call {
         &self,
         store: &Store,
         asked: &AtomicBool,
-        temp_root: Option<&Path>,
+        folder: Option<QueueFolder>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
         let a = store
@@ -517,7 +520,7 @@ impl Call {
         };
         let owner = self.prepare_owned(store, &record)?;
         a.release().map_err(|e| e.to_string())?;
-        self.prepare_resources(store, asked, record, owner, temp_root, opening)
+        self.prepare_resources(store, asked, record, owner, folder, opening)
     }
 
     fn prepare_resources(
@@ -526,17 +529,17 @@ impl Call {
         asked: &AtomicBool,
         record: LaunchRecord,
         owner: Option<(Owner, TempLimits)>,
-        temp_root: Option<&Path>,
+        folder: Option<QueueFolder>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
-        let temp = match (owner, temp_root) {
+        let temp = match (owner, &folder) {
             (None, None) => None,
             // No RAM-backed temporary space exists here, so the run has none to own.
             (Some(_), None) if !temp::AVAILABLE => None,
-            (Some((owner, limits)), Some(root)) => Some(
-                TempRun::start(root, self.registration.clone(), owner, limits).map_err(|e| {
-                    format!("private RAM temporary space could not be claimed: {e}")
-                })?,
+            (Some((owner, limits)), Some(folder)) => Some(
+                TempRun::start(folder.path(), self.registration.clone(), owner, limits).map_err(
+                    |e| format!("private RAM temporary space could not be claimed: {e}"),
+                )?,
             ),
             _ => return Err("private RAM temporary space was not prepared".into()),
         };
@@ -576,6 +579,7 @@ impl Call {
         Ok(Some(Resources {
             write_cap,
             temp,
+            folder,
             units,
             cap_baseline,
             scope_owner,

@@ -41,11 +41,25 @@ pub(crate) enum Owner {
 /// A run's temporary folders. None can be made here.
 pub(crate) struct TempRun(Never);
 
-impl TempRun {
-    pub(crate) fn root(_queue: &str) -> io::Result<PathBuf> {
+/// The use of a queue's folder in RAM. None can be made here.
+#[derive(Debug)]
+pub(crate) struct QueueFolder(Never);
+
+impl QueueFolder {
+    pub(crate) fn open(_queue: &str) -> io::Result<Self> {
         Err(absent())
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        match self.0 {}
+    }
+
+    pub(crate) fn again(&self) -> io::Result<()> {
+        match self.0 {}
+    }
+}
+
+impl TempRun {
     pub(crate) fn start(
         root: &Path,
         registration: Registration,

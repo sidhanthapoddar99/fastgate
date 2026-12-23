@@ -104,7 +104,7 @@ fn many_files_fold_into_their_folder_only_where_git_lists_nothing_else_in_it() {
         Some("A glob such as `gen/**` is accepted too")
     );
     let hint = offered_beside("", &files, 0, &["gen/kept.txt"]).expect("a line");
-    let line = format!("rewrites = [{}]  # and 1 more file", quoted(&names[..8]));
+    let line = format!("rewrites = [{}]", quoted(&names));
     assert_eq!(hint.line, line);
     assert_eq!(hint.note, None);
     // A file deeper down leaves the folder's own files to fold, but not everything below it.
@@ -133,29 +133,29 @@ fn without_a_listing_nothing_folds_and_no_folder_is_offered() {
     let files: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
     let files = files.iter().map(PathBuf::as_path);
     let hint = rewrites(Path::new(""), files, 0, || None).expect("a line");
-    let line = format!("rewrites = [{}]  # and 1 more file", quoted(&names[..8]));
+    let line = format!("rewrites = [{}]", quoted(&names));
     assert_eq!(hint.line, line);
     assert_eq!(hint.note, None);
 }
 
 #[test]
 fn past_the_bound_the_line_counts_the_folders_and_files_it_leaves_out() {
-    let files: Vec<String> = (0..11).map(|n| format!("f{n:02}/one.txt")).collect();
+    let files: Vec<String> = (0..67).map(|n| format!("f{n:02}/one.txt")).collect();
+    let named = quoted(&files[..64]);
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
     let hint = offered("", &files, 5).expect("a line");
-    let named: Vec<String> = (0..8).map(|n| format!("f{n:02}/one.txt")).collect();
-    let line = format!("rewrites = [{}]  # and 8 more files", quoted(&named));
+    let line = format!("rewrites = [{named}]  # and 8 more files");
     assert_eq!(hint.line, line);
-    let hint = offered("", &files[..9], 1).expect("a line");
+    let hint = offered("", &files[..65], 1).expect("a line");
     assert!(hint.line.ends_with("  # and 2 more files"), "{}", hint.line);
-    let pairs: Vec<String> = (0..9)
-        .flat_map(|n| [format!("g{n}/a"), format!("g{n}/b")])
+    let pairs: Vec<String> = (0..65)
+        .flat_map(|n| [format!("g{n:02}/a"), format!("g{n:02}/b")])
         .collect();
     let pairs: Vec<&str> = pairs.iter().map(String::as_str).collect();
     let hint = offered("", &pairs, 2).expect("a line");
     assert!(
         hint.line
-            .ends_with("\"g7/*\"]  # and 1 more folder and 2 more files"),
+            .ends_with("\"g63/*\"]  # and 1 more folder and 2 more files"),
         "{}",
         hint.line
     );

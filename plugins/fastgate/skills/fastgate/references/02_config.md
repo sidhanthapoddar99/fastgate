@@ -433,6 +433,8 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - Leave the reporter, the worker count and the snapshot mode out of `args`. fastgate sets them and refuses those flags.
 - Update snapshots with the tool itself. A missing snapshot fails, as on CI, and so does a Vitest file with an obsolete one.
 - Vitest needs version 3 or newer, and Jest 29 or newer. Run an older one as a `command`.
+- fastgate is tried against Vitest 3.2.7, 4.1.12 and 5.1.2, Jest 29.7.0 and 30.5.2, and Bun 1.5.0. Another release can word a crash or a broken file differently, so compare one red run with the tool's own output after you move to a new major version.
+- When a test process crashes, Vitest 3 stops and names no file. fastgate then fails each file that had not ended and says that the crash was in it or in another one. Later versions name the file and run the rest.
 - A skipped test does not fail the target. The verdict line counts it, as in `2 skipped`. A forgotten `.only` fails in Vitest and Bun. In Jest only the skipped count shows it.
 - When the package's own script must pick the test files or load its own config, end `launcher` with `{args}`, as in `launcher = ["bun", "run", "test:unit", "{args}"]`. fastgate then runs that command and hands it the paths, the reporter and the flags it would give the tool. The script must pass them on and end with the tool's exit status. For Bun it also schedules the files. Such a target takes no `executable`, always runs fresh, and says why, so leave out `cache-inputs`; `"declared"` is refused.
 

@@ -20,13 +20,22 @@ const MOST: usize = 1 << 20;
 #[derive(Debug)]
 pub struct Board {
     path: PathBuf,
+    /// Let go after the file, which is removed first.
+    folder: temp::QueueFolder,
 }
 
 impl Board {
     /// Replaces the whole file at once, so a reader never sees half of it.
     pub fn write(&self, targets: &[Target]) -> io::Result<()> {
         let fresh = fresh(&self.path);
-        std::fs::write(&fresh, serde_json::to_vec(targets)?)?;
+        let text = serde_json::to_vec(targets)?;
+        match std::fs::write(&fresh, &text) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {
+                self.folder.again()?;
+                std::fs::write(&fresh, &text)?;
+            }
+            written => written?,
+        }
         std::fs::rename(&fresh, &self.path)
     }
 }
@@ -46,10 +55,14 @@ fn fresh(path: &Path) -> PathBuf {
 impl Store {
     /// The file for `run`, which holds a lease of this queue. Nothing is written yet.
     pub fn board(&self, run: &RunId) -> io::Result<Board> {
-        let root = temp::TempRun::root(self.root_id())?;
-        self.sweep_boards(&root)?;
+        let folder = temp::QueueFolder::open(self.root_id())?;
+        match self.sweep_boards(folder.path()) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+            _ => {}
+        }
         Ok(Board {
-            path: root.join(format!("{PREFIX}{run}")),
+            path: folder.path().join(format!("{PREFIX}{run}")),
+            folder,
         })
     }
 

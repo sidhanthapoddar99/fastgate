@@ -1,8 +1,10 @@
+use super::folder::{queue_folder, queue_root};
 use super::*;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::PermissionsExt;
 
+mod last_use;
 mod names;
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -94,7 +96,7 @@ fn two_queues_with_the_same_run_number_keep_apart_folders() {
         .iter()
         .map(|id| {
             let name = queue_folder(id).expect("name");
-            queue_root(&base, &name).expect("queue root");
+            queue_root(&base, OsStr::new(&name)).expect("queue root");
             fixture.path().join(name)
         })
         .collect();

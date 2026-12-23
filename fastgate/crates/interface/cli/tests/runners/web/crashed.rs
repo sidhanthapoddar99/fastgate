@@ -17,9 +17,12 @@ fn fails(runner: &str, modules: &str, import: &str, alone: &str) {
     );
     sample.write("b.test.js", &fine);
     let (exit, passed, _, failures, doc) = run(&sample, &[]);
-    assert_eq!((exit, passed), (1, 1), "{doc:#}");
+    assert_eq!(exit, 1, "{doc:#}");
     let (name, why) = failures.first_key_value().expect("a failed file");
     assert!(name.starts_with("a.test.js") && why == "failed", "{doc:#}");
+    // Vitest 3 stops at a crash, and then the other file may not have ended.
+    let other = failures.get("b.test.js").map(String::as_str);
+    assert!(passed > 0 || other == Some("failed"), "{doc:#}");
 }
 
 #[test]
