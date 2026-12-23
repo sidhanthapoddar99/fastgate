@@ -9,7 +9,7 @@ Says what fastgate keeps of each project on this machine, and removes it. The li
 | `read`, `Project` | every project with its runs, its last run, whether it is active, temporary or gone, and whether a removal of it was stopped. `Project::measure` adds its `Bytes`, which walks its folders in the home |
 | `Choice`, `Filter`, `Chosen`, `Kept` | which projects a removal is about, by name or by filter, and which ones stay and why |
 | `Removal`, `Removed`, `Stopped` | the one removal that runs in a home: `finish_stopped` finishes earlier ones, `remove` takes one project out. Both can be given a moment to stop at |
-| `sweep`, `Swept` | once a day, removes the temporary projects whose last run is more than seven days old. It notes the day first, so what fails is tried once a day |
+| `sweep`, `Swept` | removes the temporary projects whose last run is more than seven days old, until a moment. The CLI calls it in its one look a day |
 
 ## Rules
 

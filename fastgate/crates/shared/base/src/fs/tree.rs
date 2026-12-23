@@ -28,11 +28,16 @@ pub const WITHIN: ResolveFlags = ResolveFlags::BENEATH
 /// Removes everything in `directory`. It goes on after an entry it cannot remove, and gives the
 /// first error.
 pub fn clear(directory: &impl AsFd) -> io::Result<()> {
-    clear_until(directory, None)
+    clear_until(directory, None, None)
 }
 
-/// As [`clear`], and at `until` it stops with [`io::ErrorKind::TimedOut`].
-fn clear_until(directory: &impl AsFd, until: Option<Instant>) -> io::Result<()> {
+/// As [`clear`], and at `until` it stops with [`io::ErrorKind::TimedOut`]. It adds to `freed` the
+/// bytes of each file that went.
+fn clear_until(
+    directory: &impl AsFd,
+    until: Option<Instant>,
+    mut freed: Option<&mut u64>,
+) -> io::Result<()> {
     let mut result = Ok(());
     for entry in Dir::read_from(directory)? {
         if until.is_some_and(|until| Instant::now() >= until) {
@@ -42,7 +47,7 @@ fn clear_until(directory: &impl AsFd, until: Option<Instant>) -> io::Result<()> 
             if matches!(entry.file_name().to_bytes(), b"." | b"..") {
                 Ok(())
             } else {
-                remove_entry(directory, &entry, until)
+                remove_entry(directory, &entry, until, freed.as_deref_mut())
             }
         });
         result = result.and(cleared);
@@ -50,39 +55,64 @@ fn clear_until(directory: &impl AsFd, until: Option<Instant>) -> io::Result<()> 
     result
 }
 
-fn remove_entry(parent: &impl AsFd, entry: &DirEntry, until: Option<Instant>) -> io::Result<()> {
+fn remove_entry(
+    parent: &impl AsFd,
+    entry: &DirEntry,
+    until: Option<Instant>,
+    freed: Option<&mut u64>,
+) -> io::Result<()> {
     let name = entry.file_name();
     if matches!(entry.file_type(), FileType::Directory | FileType::Unknown) {
-        return remove_in(parent, name, until);
+        return remove_in(parent, name, until, freed);
     }
-    unlink(parent, name, AtFlags::empty())
+    remove_file(parent, name, freed)
 }
 
-fn remove_in(parent: &impl AsFd, name: &CStr, until: Option<Instant>) -> io::Result<()> {
+fn remove_in(
+    parent: &impl AsFd,
+    name: &CStr,
+    until: Option<Instant>,
+    freed: Option<&mut u64>,
+) -> io::Result<()> {
     match open_to_clear(parent, name) {
         Ok(directory) => {
-            clear_until(&directory, until)?;
+            clear_until(&directory, until, freed)?;
             unlink(parent, name, AtFlags::REMOVEDIR)
         }
         Err(Errno::NOENT) => Ok(()),
-        Err(Errno::NOTDIR | Errno::LOOP) => unlink(parent, name, AtFlags::empty()),
+        Err(Errno::NOTDIR | Errno::LOOP) => remove_file(parent, name, freed),
         Err(why) => Err(why.into()),
     }
 }
 
-/// Removes the file or folder at `path`. One that is gone already is no error.
-pub fn remove(path: &Path) -> io::Result<()> {
-    remove_until(path, None)
+fn remove_file(parent: &impl AsFd, name: &CStr, freed: Option<&mut u64>) -> io::Result<()> {
+    let Some(freed) = freed else {
+        return unlink(parent, name, AtFlags::empty());
+    };
+    let size = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_or(0, |stat| stat.st_size);
+    unlink(parent, name, AtFlags::empty())?;
+    *freed += u64::try_from(size).unwrap_or(0);
+    Ok(())
 }
 
-/// As [`remove`], and at `until` it stops with [`io::ErrorKind::TimedOut`].
-pub fn remove_until(path: &Path, until: Option<Instant>) -> io::Result<()> {
+/// Removes the file or folder at `path`. One that is gone already is no error.
+pub fn remove(path: &Path) -> io::Result<()> {
+    remove_until(path, None, None)
+}
+
+/// As [`remove`], and at `until` it stops with [`io::ErrorKind::TimedOut`]. It adds to `freed` the
+/// bytes of each file that went.
+pub fn remove_until(
+    path: &Path,
+    until: Option<Instant>,
+    freed: Option<&mut u64>,
+) -> io::Result<()> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let name = CString::new(name.as_encoded_bytes())?;
     match open(parent, DIRECTORY - OFlags::NOFOLLOW, Mode::empty()) {
-        Ok(parent) => remove_in(&parent, &name, until),
+        Ok(parent) => remove_in(&parent, &name, until, freed),
         Err(Errno::NOENT | Errno::NOTDIR) => Ok(()),
         Err(why) => Err(why.into()),
     }

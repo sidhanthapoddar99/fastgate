@@ -2,11 +2,10 @@
 //! only from a run fastgate could judge, and only while what mypy leaves out of its keys is the
 //! same.
 
-use crate::run::{BuildDirFault, Ctx, Watch, build_dir, invoke};
+use crate::run::{BuildDirFault, CheckoutDir, Ctx, Watch, invoke, unit_folder};
 use crate::tool::Argv;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_workspace::check::Unit;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -20,27 +19,29 @@ pub(crate) struct Cache {
     _alone: FileLock,
 }
 
+/// The cache of a call, with the hold on the checkout's folder it lies in.
+pub(crate) type Held = (Cache, CheckoutDir);
+
 /// Turns on the cache in `argv` and holds its folder.
 pub(crate) fn take(
     unit: &Unit,
     ctx: &Ctx<'_>,
     watch: &Watch,
     argv: &mut Argv,
-) -> invoke::Result<Cache> {
-    let mut key = Sha256::new();
-    key.update(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
-    key.update([0]);
-    key.update(&unit.name);
-    let key = fastgate_base::hex::encode(&key.finalize()[..16]);
-    let dir = build_dir(ctx, &format!("mypy-{key}")).map_err(|fault| match fault {
+) -> invoke::Result<Held> {
+    let failed = |fault| match fault {
         BuildDirFault::Home(fault) => fault,
         _ => invoke::unreadable(unit, "has no folder outside the checkout for mypy's cache"),
-    })?;
+    };
+    let own = CheckoutDir::open(ctx).map_err(failed)?;
+    let name = unit_folder(unit, "mypy", &unit.cwd(ctx.root));
+    let dir = own.folder(&name).map_err(failed)?;
     let words = dir
         .to_str()
         .ok_or_else(|| invoke::unreadable(unit, "needs a UTF-8 path for mypy's cache"))?;
     turn_on(argv, words);
     Cache::open(&dir, stamp(unit, ctx, watch)?)
+        .map(|cache| (cache, own))
         .map_err(|e| invoke::unreadable(unit, &format!("could not prepare mypy's cache: {e}")))
 }
 
