@@ -8,18 +8,13 @@ use std::time::{Duration, Instant};
 /// after the command that started it.
 const WORTH_SAYING: Duration = Duration::from_secs(1);
 
-/// The most bytes of a command that a supervisor passes on, and the most characters shown.
-#[cfg(target_os = "linux")]
-const PASSED_ON: usize = 512;
-const SHOWN: usize = 120;
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Left {
     /// How long fastgate waited after the command's own process had ended.
     pub waited_ms: u64,
-    /// The first of the processes, where the system names it.
+    /// The program of the first of the processes, where the system names it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
+    pub program: Option<String>,
     /// fastgate stopped it, so its work may be unfinished. Else it ended by itself.
     pub stopped: bool,
     /// The case that left it, in the report of a whole target.
@@ -28,25 +23,11 @@ pub struct Left {
 }
 
 impl Left {
-    /// The same with `redact` applied to the command. It is cut only after that, because half a
-    /// secret would not be found.
-    pub fn shown(self, redact: impl Fn(&str) -> String) -> Self {
-        let command = self.command.map(|command| {
-            let mut line = String::new();
-            fastgate_base::plain::line(&redact(&command).replace(['\n', '\r'], " "), &mut line);
-            if let Some((at, _)) = line.char_indices().nth(SHOWN) {
-                line.replace_range(at.., "…");
-            }
-            line
-        });
-        Self { command, ..self }
-    }
-
     /// The wait in one line, for what `whose` left running.
     pub fn said(&self, whose: &str) -> String {
         let waited = fastgate_base::format::duration(self.waited_ms);
-        let command = self.command.as_ref().map(|command| format!("`{command}`"));
-        let what = command.as_deref().unwrap_or("a process");
+        let program = self.program.as_ref().map(|name| format!("`{name}`"));
+        let what = program.as_deref().unwrap_or("a process");
         let end = if self.stopped {
             ", then stopped it"
         } else {
@@ -62,7 +43,7 @@ pub(crate) struct Waiting {
     /// When the wait is long enough to look for what it is for.
     #[cfg(unix)]
     look_at: Duration,
-    command: Option<String>,
+    program: Option<String>,
 }
 
 impl Waiting {
@@ -72,7 +53,7 @@ impl Waiting {
         Self {
             began: Instant::now(),
             look_at: WORTH_SAYING.min(grace / 2),
-            command: None,
+            program: None,
         }
     }
 
@@ -83,7 +64,7 @@ impl Waiting {
             began,
             #[cfg(unix)]
             look_at: Duration::MAX,
-            command: None,
+            program: None,
         }
     }
 
@@ -91,8 +72,8 @@ impl Waiting {
     /// of the wait, because a process has no name after its end.
     #[cfg(unix)]
     pub(crate) fn look(&mut self, live: impl FnOnce() -> Vec<u32>) {
-        if self.command.is_none() && self.began.elapsed() >= self.look_at {
-            self.command = live().into_iter().find_map(command);
+        if self.program.is_none() && self.began.elapsed() >= self.look_at {
+            self.program = live().into_iter().find_map(program);
         }
     }
 
@@ -102,81 +83,76 @@ impl Waiting {
         let stopped = retired == Retire::Killed;
         (stopped || waited >= WORTH_SAYING).then(|| Left {
             waited_ms: fastgate_base::time::millis(waited),
-            command: self.command,
+            program: self.program,
             stopped,
             case: None,
         })
     }
 }
 
-/// The command line of a live process, cut between two words for the same reason.
+/// The file name of the program that a live process runs. Its words are never read, because a secret
+/// can stand in them, and its own name for itself is not used, because it can write that.
 #[cfg(target_os = "linux")]
-pub(crate) fn command(pid: u32) -> Option<String> {
-    let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let line = String::from_utf8_lossy(&line);
-    let mut length = 0;
-    let fits = |word: &&str| {
-        length += word.len() + 1;
-        length <= PASSED_ON
-    };
-    let words: Vec<_> = line.split_terminator('\0').take_while(fits).collect();
-    (!words.is_empty()).then(|| words.join(" "))
+pub(crate) fn program(pid: u32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let name = path.file_name()?.to_string_lossy();
+    // The system adds this once the file is gone or replaced.
+    Some(plain(name.strip_suffix(" (deleted)").unwrap_or(&name)))
 }
 
-/// The name of a live process. Only unsafe code could read its arguments.
 #[cfg(target_os = "macos")]
-pub(crate) fn command(pid: u32) -> Option<String> {
-    libproc::libproc::proc_pid::name(pid.try_into().ok()?).ok()
+pub(crate) fn program(pid: u32) -> Option<String> {
+    let path = libproc::libproc::proc_pid::pidpath(pid.try_into().ok()?).ok()?;
+    Some(plain(std::path::Path::new(&path).file_name()?.to_str()?))
 }
 
-#[cfg(test)]
+#[cfg(unix)]
+fn plain(name: &str) -> String {
+    let mut line = String::new();
+    fastgate_base::plain::line(name, &mut line);
+    line
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    fn shown(command: &str, secret: &str) -> String {
-        let left = Left {
-            waited_ms: 10_003,
-            command: Some(command.to_owned()),
-            stopped: true,
-            case: None,
-        };
-        left.shown(|text| text.replace(secret, "[redacted]"))
-            .said("the case")
-    }
-
-    /// A secret is hidden whole where the shown command ends within it, and where it has lines.
+    /// The name stays when an update replaces the file, and it cannot change a terminal's line.
     #[test]
-    fn a_long_command_is_cut_after_its_secrets_are_hidden() {
-        let said = shown(&format!("serve {} key-417 end", "a".repeat(108)), "key-417");
-        let command = format!("serve {} [reda…", "a".repeat(108));
-        assert_eq!(
-            said,
-            format!(
-                "fastgate waited 10s for `{command}`, which the case left running, then stopped it"
-            )
-        );
-        assert!(shown("serve one\ntwo end", "one\ntwo").contains("`serve [redacted] end`"));
-        assert!(shown("sh -c a\nb\u{1b}[31m", "none").contains("`sh -c a b`"));
-    }
-
-    /// A word that does not fit is left out whole, because half a secret would not be found.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_command_line_is_passed_on_in_whole_words() {
-        let long = "k".repeat(PASSED_ON);
-        let mut child = std::process::Command::new("sh")
-            .args(["-c", "echo ready; read line", "helper", &long])
+    fn a_program_is_named_by_its_file_also_after_that_is_gone() {
+        // A link, because a copy that another test's start still holds open cannot run.
+        let own = std::env::current_exe().expect("this program");
+        let dir = tempfile::tempdir_in(own.parent().expect("a folder")).expect("a folder");
+        let file = dir.path().join("ser\u{1b}[31mver\n");
+        std::fs::hard_link(&own, &file).expect("a program");
+        let mut child = std::process::Command::new(&file)
+            .args([
+                "--exact",
+                "process::left::tests::waits",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("FG_HELPER", "wait")
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
             .spawn()
             .expect("a child");
-        // The kernel shows the new command line only a moment after the child started.
-        let mut said = child.stdout.take().expect("its output");
-        std::io::Read::read_exact(&mut said, &mut [0; 6]).expect("it runs");
-        let named = command(child.id());
+        let before = program(child.id());
+        std::fs::remove_file(&file).expect("remove the program");
+        let after = program(child.id());
         drop(child.stdin.take());
         child.wait().expect("its end");
-        let whole = "sh -c echo ready; read line helper";
-        assert_eq!(named.as_deref(), Some(whole));
+        assert_eq!(before.as_deref(), Some("server"));
+        assert_eq!(after, before);
+        assert_eq!(program(child.id()), None, "it has ended");
+    }
+
+    #[test]
+    #[ignore = "run by the test above as a child"]
+    fn waits() {
+        if std::env::var_os("FG_HELPER").is_some() {
+            let read = std::io::stdin().read_line(&mut String::new());
+            read.expect("the end");
+        }
     }
 }

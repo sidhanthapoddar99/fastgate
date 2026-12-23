@@ -193,13 +193,13 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          log: /tmp/r/run.log\n"
     );
     let mut left = settled("red", true);
-    let wait = |ms: u64| json!({"waited_ms": ms, "command": "sleep 600", "stopped": ms > 10_000});
+    let wait = |ms: u64| json!({"waited_ms": ms, "program": "sleep", "stopped": ms > 10_000});
     left["failures"][0]["left_running"] = wait(10_003);
     left["targets"][1]["left_running"] = wait(4_000);
     let left = text(&run::summary(&summary(&left, None), 120, &theme()));
     for line in [
-        "left 3, right 4\n     fastgate waited 10s for `sleep 600`, which the case left running, then stopped it\n",
-        "waited: target `web`: fastgate waited 4.0s for `sleep 600`, which it left running\n",
+        "left 3, right 4\n     fastgate waited 10s for `sleep`, which the case left running, then stopped it\n",
+        "waited: target `web`: fastgate waited 4.0s for `sleep`, which it left running\n",
     ] {
         assert!(left.contains(line), "{left}");
     }
