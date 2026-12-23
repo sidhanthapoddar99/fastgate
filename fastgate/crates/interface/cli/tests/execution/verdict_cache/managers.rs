@@ -13,14 +13,23 @@ fn project() -> Project {
 /// One green run, which must end in `state`.
 #[track_caller]
 fn runs(project: &Project, tools: &Tools, state: &str) -> Value {
+    runs_all(project, tools, &["t"], state)
+}
+
+/// One green run of `targets`, each of which must end in `state`.
+#[track_caller]
+fn runs_all(project: &Project, tools: &Tools, targets: &[&str], state: &str) -> Value {
     tools.start_count();
     let mut command = project.sample.kept_command();
     command.env("PATH", &tools.path);
-    let out = command.args(["run", "--json", "t"]).output().unwrap();
+    let out = command.args(["run", "--json"]).args(targets).output();
+    let out = out.unwrap();
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let cache = &target(&report, "t")["cache"];
-    assert_eq!(cache["state"], state, "{cache:#}");
+    for name in targets {
+        let cache = &target(&report, name)["cache"];
+        assert_eq!(cache["state"], state, "{name}: {cache:#}");
+    }
     report
 }
 
@@ -45,8 +54,9 @@ fn an_unchanged_run_asks_each_question_once_and_mise_only_for_its_folders() {
     for name in ["node", "npm", TOOL] {
         assert_eq!(asked("mise", &format!("which {name}")), 1, "{mise}");
     }
-    // Once for the look before the run, and once for the worker's own before it starts.
-    assert_eq!(asked("mise", "bin-paths"), 2, "{mise}");
+    // Once for the look before the run, once for the worker's own before it starts, and once beside
+    // mise's own answers after the command.
+    assert_eq!(asked("mise", "bin-paths"), 3, "{mise}");
     let rustup = tools.read("rustup");
     for name in ["cargo", "rustc"] {
         assert_eq!(asked("rustup", &format!("which {name}")), 3, "{rustup}");
@@ -83,6 +93,43 @@ fn a_mise_that_disagrees_with_its_folders_for_one_program_stores_no_pass() {
     std::fs::remove_file(tools.dir().join(says)).unwrap();
     runs(&project, &tools, "fresh");
     runs(&project, &tools, "reused");
+}
+
+/// The program that mise names lies behind its stand-in on the search path too, so the look before
+/// the run and the one after it find the same file. Only mise's answer tells that its folders do not
+/// hold it, also in the environment that a `wrap` makes, where a worker asks nothing before the run.
+#[test]
+fn a_disagreement_behind_a_wrap_stores_no_pass_when_both_looks_find_one_file() {
+    if guard_off() {
+        return;
+    }
+    // The worker of each of two targets takes the look of the run's coordinator.
+    let both = ["t", "u"];
+    for wrap in ["", "wrap = ['env', 'FLAVOUR=one']\n"] {
+        let target = |name: &str| {
+            format!("[target.{name}]\nrunner = 'command'\ncommand = ['./tool']\n{wrap}")
+        };
+        let project = Project::command(&both.map(target).concat());
+        let tool = project.root().join("tool");
+        write_script(&tool, "#!/usr/bin/env lang\n");
+        crate::common::commit(project.root(), "a script of a language that mise manages");
+        let tools = Tools::new();
+        tools.stand_in("lang");
+        runs_all(&project, &tools, &both, "fresh");
+        runs_all(&project, &tools, &both, "reused");
+
+        let behind = tools.dir().join("bin/lang");
+        std::fs::rename(tools.dir().join("one/lang"), &behind).unwrap();
+        tools.write("says-lang", &format!("{}\n", behind.display()));
+        for text in ["two", "three"] {
+            project.write("data/input.txt", text);
+            let report = runs_all(&project, &tools, &both, "fresh");
+            for name in both {
+                let why = crate::common::target(&report, name)["cache"]["why"].to_string();
+                assert!(why.contains("mise which lang"), "{name}, {wrap}: {why}");
+            }
+        }
+    }
 }
 
 /// Another release of mise could find programs in another way, so it is part of the key, also when

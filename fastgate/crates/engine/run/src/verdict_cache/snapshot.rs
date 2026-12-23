@@ -794,7 +794,7 @@ impl Reader<'_> {
 
     /// How the programs of the target `run` start, asked from the folder `asked`, when fastgate
     /// starts the target as `outer`.
-    fn own(
+    pub(super) fn own(
         &self,
         (run, asked): (&fastgate_workspace::config::Run, &Path),
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
@@ -898,11 +898,11 @@ impl Reader<'_> {
 }
 
 /// How a target starts.
-struct Own {
+pub(super) struct Own {
     /// How fastgate starts it: its `wrap`, when it has one.
-    outer: Launch,
+    pub(super) outer: Launch,
     /// How its own programs start.
-    launch: Launch,
+    pub(super) launch: Launch,
     /// What its key holds of the difference.
     fact: Option<String>,
     /// What [`Snapshot::leads_back`] says.

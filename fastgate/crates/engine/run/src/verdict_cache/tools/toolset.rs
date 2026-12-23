@@ -6,8 +6,8 @@
 //! matters changes the list or what the folders hold.
 //!
 //! This is mise's rule and not its answer, so no pass rests on the rule alone. The look after a run
-//! asks mise for each program itself, and stores no pass where one answer is another. The key holds
-//! mise's own program, so a pass answers only for the very mise that kept to the rule.
+//! asks mise for each program itself and for its folders, and stores no pass where the two differ.
+//! The key holds mise's own program, so a pass answers only for the very mise that kept to the rule.
 
 use super::NO_ANSWER;
 use super::shared::is_manager_which;
@@ -24,7 +24,7 @@ pub(super) fn folders_of(query: &ToolQuery) -> Option<ToolQuery> {
 }
 
 /// What `query` answers when mise lists `folders`, or `None` when they cannot tell.
-pub(super) fn foretold(query: &ToolQuery, folders: &str) -> Option<Result<String, String>> {
+pub(super) fn given(query: &ToolQuery, folders: &str) -> Option<Result<String, String>> {
     let found = in_folders(folders, query.args.get(1)?)?;
     let asked = || format!("`{} {}` {NO_ANSWER}", query.program, query.args.join(" "));
     Some(match found {
@@ -33,11 +33,11 @@ pub(super) fn foretold(query: &ToolQuery, folders: &str) -> Option<Result<String
     })
 }
 
-/// Why the answer `said` after a run is another than the one `foretold` before it, or `None` when
+/// Why the answer `said` after a run is another than the one `given` by the folders, or `None` when
 /// both name the same program or none. A question that failed otherwise gave no answer.
 pub(super) fn differs(
     query: &ToolQuery,
-    foretold: &Result<String, String>,
+    given: &Result<String, String>,
     said: &Result<String, String>,
 ) -> Option<String> {
     let named = |answer: &Result<String, String>| match answer {
@@ -46,10 +46,10 @@ pub(super) fn differs(
         Err(_) => "no program".to_owned(),
     };
     let failed = matches!(said, Err(why) if !why.ends_with(NO_ANSWER));
-    let (before, now) = (named(foretold), named(said));
-    (!failed && before != now).then(|| {
+    let (given, said) = (named(given), named(said));
+    (!failed && given != said).then(|| {
         let asked = format!("{} {}", query.program, query.args.join(" "));
-        format!("after the run `{asked}` names {now}, and before it mise's folders gave {before}")
+        format!("after the run `{asked}` names {said}, and mise's folders give {given}")
     })
 }
 

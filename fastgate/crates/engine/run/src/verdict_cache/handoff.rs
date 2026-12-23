@@ -11,8 +11,9 @@ mod sealed;
 pub use sealed::{Handed, SealedFile};
 
 use super::decide::{Decided, Looked};
+use super::inside::Launch;
 use super::key::{Built, action, effective_environment, settings};
-use super::snapshot::{Snapshot, SnapshotHandoff};
+use super::snapshot::{Own, Snapshot, SnapshotHandoff};
 use super::tools::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
 use super::{CheckoutIdentity, Choice, Pending, Run, Start, around, boundary};
 use fastgate_base::bounded_io::{BoundedWriter, ByteCounter};
@@ -353,9 +354,9 @@ impl Run<'_> {
             && bundle.exclude == self.place.exclude
     }
 
-    /// Re-runs every recorded version-manager `which` probe for each matched target's effective
-    /// environment and working directory, rejecting the handoff unless every manager still selects
-    /// the coordinator's exact answer.
+    /// Asks each version manager again what the coordinator asked it for each matched target, and
+    /// rejects the handoff unless it still selects the same program. What starts under a `wrap` is
+    /// asked for in the environment that the `wrap` makes now.
     fn verify_manager_checks(
         &self,
         matched: &[MatchedHandoff<'_>],
@@ -373,18 +374,35 @@ impl Run<'_> {
             // its own `cwd`, so each check it rests on has that `cwd`. A question asked from a
             // parent folder belongs to a target with steps, whose worker looks for itself.
             let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
-            let env_dig = env_digest(keys, effective);
-            for check in checks
-                .iter()
-                .filter(|c| c.env_digest == env_dig && c.cwd == target_cwd)
-            {
+            let here: Vec<_> = checks.iter().filter(|c| c.cwd == target_cwd).collect();
+            if here.is_empty() {
+                continue;
+            }
+            let own = self.reader().own((run, target_cwd), (effective, launched));
+            let Ok(Own { outer, launch, .. }) = own else {
+                return false;
+            };
+            let of = |launch: &Launch| env_digest(keys, &launch.effective);
+            let (outside, inside) = (of(&outer), of(&launch));
+            // Without a check from inside the `wrap`, all of them can be of other targets, or the
+            // `wrap` sets another value now. Only a look of the worker's own can tell.
+            let asked_inside = here.iter().any(|check| check.env_digest == inside);
+            if !run.wrap.is_empty() && !asked_inside {
+                return false;
+            }
+            for check in here {
+                let launch = match &check.env_digest {
+                    digest if *digest == inside => &launch,
+                    digest if *digest == outside => &outer,
+                    _ => continue,
+                };
                 let query = check.query();
                 if !is_manager_which(&query)
                     || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()
                 {
                     return false;
                 }
-                let current = self.answers.ask(&query, effective, launched);
+                let current = self.answers.ask(&query, &launch.effective, &launch.env);
                 if manager_answer_digest(keys, &current).as_deref()
                     != Some(check.answer_digest.as_str())
                 {

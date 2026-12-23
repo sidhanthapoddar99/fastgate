@@ -117,8 +117,6 @@ pub(super) struct Answers {
     unanswered: missing::Unanswered,
     /// What each `wrap` changes for the programs under it.
     wraps: under::Wraps,
-    /// What mise's folders gave for each program before the run.
-    foretold: Mutex<BTreeMap<Asked, Result<String, String>>>,
     /// Whether every command ended and a pass rests on what the tools say now.
     after_run: bool,
     #[cfg(test)]
@@ -191,7 +189,6 @@ impl Answers {
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
             wraps: under::Wraps::default(),
-            foretold: Mutex::default(),
             after_run: false,
             #[cfg(test)]
             calls: AtomicUsize::new(0),
@@ -591,7 +588,7 @@ impl Answers {
     }
 
     /// What the tool says now. Before a run, the folders that mise lists say which programs it
-    /// starts. After it, mise says so itself, and an answer that the folders did not give is an
+    /// starts. After it, mise says so itself, and an answer that its folders do not give is an
     /// error, so no pass rests on them.
     fn told(
         &self,
@@ -599,14 +596,11 @@ impl Answers {
         (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
         limit: Duration,
     ) -> Result<String, String> {
-        let foretold = || (self.foretold.lock()).unwrap_or_else(PoisonError::into_inner);
-        let folders = toolset::folders_of(query);
-        if let Some(asked) = folders.as_ref().filter(|_| !self.after_run)
-            && let Ok(folders) = self.ask_within(asked, effective, env, limit)
-            && let Some(answer) = toolset::foretold(query, &folders)
-        {
-            foretold().insert((query.clone(), effective.to_vec()), answer.clone());
-            return answer;
+        let folders = toolset::folders_of(query)
+            .and_then(|asked| self.ask_within(&asked, effective, env, limit).ok());
+        let given = folders.and_then(|folders| toolset::given(query, &folders));
+        if let Some(given) = given.as_ref().filter(|_| !self.after_run) {
+            return given.clone();
         }
         #[cfg(test)]
         {
@@ -617,13 +611,10 @@ impl Answers {
         }
         let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
             .map_err(|failed| self.unanswered.told(failed, env));
-        if folders.is_some()
-            && let Some(before) = foretold().get(&(query.clone(), effective.to_vec()))
-            && let Some(why) = toolset::differs(query, before, &answer)
-        {
-            return Err(why);
+        match given.and_then(|given| toolset::differs(query, &given, &answer)) {
+            Some(why) => Err(why),
+            None => answer,
         }
-        answer
     }
 }
 

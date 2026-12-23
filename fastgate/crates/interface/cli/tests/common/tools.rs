@@ -14,8 +14,8 @@ const SYSTEM: &str = "/usr/bin:/bin";
 pub(crate) const TOOL: &str = "perl";
 
 /// `perl` is mise's stand-in, and mise lists the folders in `folders`, or in `later` once it was
-/// asked for them `switch` times. For a program with a file `says-<name>`, `mise which` prints that
-/// file, whatever its folders hold.
+/// asked for them `switch` times. For a program with a file `says-<name>`, mise names and starts what
+/// that file says, whatever its folders hold.
 pub(crate) struct Tools {
     dir: tempfile::TempDir,
     pub(crate) path: String,
@@ -36,10 +36,11 @@ impl Tools {
             "#!/bin/sh\ncd '{root}' || exit 1\nlist() {{\n  switch=$(cat switch 2>/dev/null || echo 99)\n  \
              if [ \"$(grep -c bin-paths mise)\" -gt \"$switch\" ]; then cat later; else cat folders; fi\n}}\n\
              find() {{ for d in $(list); do [ -x \"$d/$1\" ] && echo \"$d/$1\" && return; done; return 1; }}\n\
+             which() {{ cat \"says-$1\" 2>/dev/null || find \"$1\"; }}\n\
              case \"${{0##*/}} $1\" in\n\
              'mise bin-paths') echo \"$*\" >> mise; list;;\n\
-             'mise which') echo \"$*\" >> mise; cat \"says-$2\" 2>/dev/null || find \"$2\";;\n\
-             *) p=$(find \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
+             'mise which') echo \"$*\" >> mise; which \"$2\";;\n\
+             *) p=$(which \"${{0##*/}}\") || exit 1; exec \"$p\" \"$@\";;\nesac\n"
         );
         write_script(&dir.path().join("bin/mise"), &mise);
         let path = format!("{root}/shims:{root}/bin:{SYSTEM}");
