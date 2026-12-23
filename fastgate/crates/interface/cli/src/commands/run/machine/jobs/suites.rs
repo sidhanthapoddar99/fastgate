@@ -3,8 +3,7 @@
 //! what the end of each target frees.
 
 use fastgate_base::RunId;
-use fastgate_base::fs::claimed::Claimed;
-use fastgate_lang_rust::builds::turn::{Lack, Suite, Turns};
+use fastgate_lang_rust::builds::turn::{Lack, Place, Suite, Turns};
 use fastgate_run::machine::Allowance;
 use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
@@ -22,14 +21,14 @@ pub(super) struct Suites {
 }
 
 impl Suites {
-    /// The run in folder `dir` shares `allowance` and one slot for each of its `width` threads.
+    /// The run at `place` shares `allowance` and one slot for each of its `width` threads.
     pub(super) fn open(
         &mut self,
-        dir: &Claimed,
+        place: Place<'_>,
         allowance: Allowance,
         width: u32,
     ) -> Result<(), String> {
-        self.turns = Some(Turns::open(dir, allowance, width)?);
+        self.turns = Some(Turns::open(place, allowance, width)?);
         Ok(())
     }
 
@@ -158,6 +157,7 @@ pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool, control
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::fs::claimed::Claimed;
 
     const GIB: u64 = 1 << 30;
 
@@ -175,10 +175,14 @@ mod tests {
     fn opened(memory: u64) -> (tempfile::TempDir, Suites, Turns) {
         let dir = tempfile::tempdir().expect("a folder");
         let run = Claimed::claim(&dir.path().join("run")).expect("the run's folder");
+        let place = Place {
+            run: &run,
+            memory: None,
+        };
         let allowance = Allowance { memory, most: None };
         let mut suites = Suites::default();
-        suites.open(&run, allowance, 8).expect("the run's table");
-        let worker = Turns::open(&run, allowance, 8).expect("a worker's view of it");
+        suites.open(place, allowance, 8).expect("the run's table");
+        let worker = Turns::open(place, allowance, 8).expect("a worker's view of it");
         (dir, suites, worker)
     }
 

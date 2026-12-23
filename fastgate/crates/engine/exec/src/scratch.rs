@@ -144,6 +144,13 @@ impl Scratch {
         &self.path
     }
 
+    /// The folder, when it is in memory. A capture's folder can lie on a disk.
+    pub fn memory(&self) -> Option<&Path> {
+        runtime::in_memory(&self.path)
+            .is_ok()
+            .then_some(self.path.as_path())
+    }
+
     pub fn record_slice(
         &self,
         claim: &crate::isolation::systemd::scope::SliceClaim,

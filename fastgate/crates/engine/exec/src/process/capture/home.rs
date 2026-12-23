@@ -86,6 +86,11 @@ impl Session {
         run.producer()
     }
 
+    /// The session's private folder, when it is in memory, which nothing shows here.
+    pub fn memory(&self) -> Option<&Path> {
+        None
+    }
+
     /// Claim a staging folder that lives until the captured consumers retire.
     pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
         let path = self.folder.path().join("stage");

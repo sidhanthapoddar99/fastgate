@@ -75,28 +75,30 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// An error unless `path` is a private folder on tmpfs.
+pub(super) fn in_memory(path: &Path) -> io::Result<()> {
+    check_private(path)?;
+    use rustix::fs::{Mode, OFlags, fstatfs, open};
+    let fd = open(
+        path,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    if fstatfs(&fd)?.f_type != 0x0102_1994 {
+        return Err(io::Error::other(format!(
+            "{} is not RAM-backed tmpfs",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn runtime_root(path: &Path) -> io::Result<PathBuf> {
-    let ram_directory = |path: &Path| -> io::Result<()> {
-        check_private(path)?;
-        use rustix::fs::{Mode, OFlags, fstatfs, open};
-        let fd = open(
-            path,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        if fstatfs(&fd)?.f_type != 0x0102_1994 {
-            return Err(io::Error::other(format!(
-                "{} is not RAM-backed tmpfs",
-                path.display()
-            )));
-        }
-        Ok(())
-    };
-    ram_directory(path)?;
+    in_memory(path)?;
     let root = private(&path.join("fastgate"))?;
-    ram_directory(&root)?;
+    in_memory(&root)?;
     let scratch = private(&root.join("scratch"))?;
-    ram_directory(&scratch)?;
+    in_memory(&scratch)?;
     Ok(scratch)
 }
 
