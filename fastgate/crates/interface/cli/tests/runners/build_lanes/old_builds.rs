@@ -35,7 +35,7 @@ fn versions(build: &Path) -> BTreeSet<String> {
 
 /// Lets the next run clean the folder that keeps the time of its last cleanup in `beside`.
 fn a_day_later(lab: &Lab, beside: &Path) {
-    crate::common::looks::a_day_later(&lab.home().join("cache"));
+    crate::common::looks::a_day_later(&lab.home());
     aged(&beside.join(".fastgate-old-builds/ended"), 25);
 }
 
@@ -68,7 +68,7 @@ fn a_run_cleans_old_builds_once_a_day_after_its_answer_and_says_so() {
     assert_eq!(lab.run(lab.first()).exit, 0);
     assert_eq!(versions(&target).len(), all);
     // It did not see this checkout, as when the first run of the day was in another one.
-    let look = lab.home().join("cache/.last-look");
+    let look = lab.home().join("cleanup/last-look.json");
     let mut day: Value = serde_json::from_slice(&fs::read(&look).expect("the look")).expect("JSON");
     assert_eq!(day["checkouts"], serde_json::json!([lab.first()]));
     day["checkouts"] = serde_json::json!([]);

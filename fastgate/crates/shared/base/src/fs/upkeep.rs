@@ -176,6 +176,11 @@ fn alone(dir: &Path) -> Option<Vec<flock::FileLock>> {
     Some(vec![flock::FileLock::from_locked(locked(dir).ok()??)])
 }
 
+/// Whether `name` is a key of `digits` digits, as fastgate names what it makes from a hash.
+pub fn is_key(name: &str, digits: usize) -> bool {
+    name.len() == digits && name.bytes().all(|ch| ch.is_ascii_hexdigit())
+}
+
 /// Whether the folder at `dir` is what a cleanup that did not end left.
 pub fn is_left(dir: &Path) -> bool {
     let name = dir.file_name().unwrap_or_default();
@@ -263,6 +268,7 @@ pub fn folders(all: &Path) -> Vec<PathBuf> {
 pub fn list(folders: Vec<PathBuf>) -> Vec<Info> {
     let sized = |dir: PathBuf| Info {
         bytes: bytes(&dir),
+        busy: is_busy(&dir),
         ..info(&dir)
     };
     let mut all: Vec<Info> = folders.into_iter().map(sized).collect();
@@ -270,16 +276,21 @@ pub fn list(folders: Vec<PathBuf>) -> Vec<Info> {
     all
 }
 
-/// The folder at `dir` without its size.
-fn info(dir: &Path) -> Info {
+/// Whether somebody has the folder at `dir`.
+fn is_busy(dir: &Path) -> bool {
     let lock = dir.join(LOCK);
+    lock.exists() && flock::held(&lock) != Some(false)
+}
+
+/// The folder at `dir` without its size, and as if nobody had it.
+fn info(dir: &Path) -> Info {
     let root = place(dir).map(|place| place.root.display().to_string());
     Info {
         id: dir.file_name().unwrap_or_default().to_string_lossy().into(),
         checkout: root.unwrap_or_default(),
         bytes: 0,
         last_used_unix_ms: used(dir).and_then(crate::time::unix_ms),
-        busy: lock.exists() && flock::held(&lock) != Some(false),
+        busy: false,
     }
 }
 

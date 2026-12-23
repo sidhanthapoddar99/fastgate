@@ -152,10 +152,12 @@ pub(super) fn prune(
     let (mut text, mut rows) = (String::new(), serde_json::Map::new());
     let mut stayed = Vec::new();
     let all = home.map_or_else(PathBuf::new, |home| home.path(Area::Cache));
-    let mut turn = apply.then(|| Turn::take(&all, true)).flatten();
+    let mut turn = home
+        .filter(|_| apply)
+        .and_then(|home| Turn::take(home, true));
     let notes = match &mut turn {
         Some(turn) => turn.notes(),
-        None => daily::notes(&all),
+        None => home.map(daily::notes).unwrap_or_default(),
     };
     let mut look = Look::new(&all, how, notes, now_ms());
     for (id, old) in &projects {

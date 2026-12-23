@@ -2,8 +2,8 @@
 //! skipped files there are no builds: every checkout shares them.
 //!
 //! An older fastgate gave each tool's folder a name from a hash alone. Such a folder cannot say
-//! which checkout it is for, so only its age counts, and it goes only when no program has a file in
-//! it open. The small locks and marks beside it stay, because two runs of an older fastgate may
+//! which checkout it is for, so only its age counts, and it goes only when no program uses a
+//! file in it. The small locks and marks beside it stay, because two runs of an older fastgate may
 //! still wait for each other there.
 
 use super::build_dir::CHECKOUT;
@@ -33,7 +33,7 @@ fn named(dir: &Path, starts: &[&str]) -> bool {
     let Some((start, key)) = name.rsplit_once('-') else {
         return false;
     };
-    starts.contains(&start) && key.len() == 32 && key.bytes().all(|ch| ch.is_ascii_hexdigit())
+    starts.contains(&start) && upkeep::is_key(key, 32)
 }
 
 fn is_older(dir: &Path) -> bool {

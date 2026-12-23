@@ -1,7 +1,7 @@
 //! The project's CMake build folders and the compiled files they share, for the cleanup of
 //! fastgate's home.
 
-use super::{OBJECTS, PASSES, USED};
+use super::{DIGEST, OBJECTS, USED};
 use fastgate_base::fs::upkeep::{self, Info, Look, Pruned, Rule};
 use fastgate_base::time::unix_ms;
 use serde::Serialize;
@@ -58,11 +58,13 @@ fn used(dir: &Path) -> Option<SystemTime> {
     dir.join(USED).metadata().ok()?.modified().ok()
 }
 
+/// The build folders that fastgate made below `all`. Whatever else lies there is not looked into.
 fn folders(all: &Path) -> Vec<PathBuf> {
     let mut dirs = upkeep::folders(all);
-    dirs.retain(|dir| {
-        !dir.file_name()
-            .is_some_and(|name| name == OBJECTS || name == PASSES)
-    });
+    let is_build = |dir: &Path| {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        upkeep::is_key(&name, 2 * DIGEST)
+    };
+    dirs.retain(|dir| upkeep::is_left(dir) || is_build(dir));
     dirs
 }

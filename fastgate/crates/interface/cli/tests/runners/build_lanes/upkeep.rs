@@ -197,7 +197,7 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
     };
     // Any run that starts a test does it, also one that builds nothing.
     let quick = || assert_eq!(lab.report(&b, &["run", "--no-cache", "quick"]).exit, 0);
-    let a_day_later = || crate::common::looks::a_day_later(&lab.home().join("cache"));
+    let a_day_later = || crate::common::looks::a_day_later(&lab.home());
     a_day_later();
     last_used(1, 32);
     last_used(2, 29);

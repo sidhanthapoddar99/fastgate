@@ -93,15 +93,19 @@ fn told() -> Option<String> {
 
 /// What is mounted at `/`, without the numbers of this boot: the folder of it, its kind, its source
 /// and its settings, among which an overlay names its own layers. The last mount there covers the
-/// others.
+/// others. `None` for an overlay that does not name its own layer, as in a container without root's
+/// rights, because nothing tells it from the next one.
 #[cfg(target_os = "linux")]
 fn root_mount(mounts: &str) -> Option<String> {
-    mounts.lines().rev().find_map(|line| {
+    let (folder, what) = mounts.lines().rev().find_map(|line| {
         let (place, what) = line.split_once(" - ")?;
         let mut place = place.split(' ').skip(3);
         let folder = place.next()?;
-        (place.next()? == "/").then(|| format!("{folder} {what}"))
-    })
+        (place.next()? == "/").then_some((folder, what))
+    })?;
+    let kind = what.split(' ').next()?;
+    let is_told = !kind.contains("overlay") || what.contains("upperdir=");
+    is_told.then(|| format!("{folder} {what}"))
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -141,5 +145,10 @@ mod tests {
             "started again"
         );
         assert!(!machine().is_empty());
+        // Without root's rights an overlay does not name its own layer, so two of them look alike.
+        for kind in ["fuse.fuse-overlayfs fuse-overlayfs", "overlay overlay"] {
+            let mounts = format!("{host}900 800 0:55 / / rw,relatime - {kind} rw,lowerdir=/l/A\n");
+            assert_eq!(root_mount(&mounts), None, "{kind}");
+        }
     }
 }

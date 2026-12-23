@@ -67,10 +67,12 @@ impl Look {
         }
     }
 
-    /// The notes for the next look, without those of folders that are gone.
+    /// The notes for the next look, without those of folders that are gone. A name that is no text
+    /// has none, because the file of the notes holds text only.
     pub fn into_notes(mut self) -> Notes {
         let all = &self.all;
-        self.notes.0.retain(|dir, _| all.join(dir).exists());
+        let stays = |dir: &Path| dir.to_str().is_some() && all.join(dir).exists();
+        self.notes.0.retain(|dir, _| stays(dir));
         self.notes
     }
 

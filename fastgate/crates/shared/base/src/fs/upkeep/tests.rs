@@ -255,6 +255,21 @@ fn a_clock_that_jumps_removes_nothing() {
     assert_eq!(ids(&gone), ["two"]);
 }
 
+/// The file of the notes holds text only, so one such name would leave no note of any folder.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_whose_name_is_no_text_costs_no_other_note() {
+    use std::os::unix::ffi::OsStrExt;
+    let case = Case::new();
+    case.build("one");
+    let odd = case.at("all").join(std::ffi::OsStr::from_bytes(b"odd\xff"));
+    drop(share(&odd, &case.at("work/two")).expect("a folder"));
+    let mut notes = Notes::default();
+    assert!(ids(&case.look(How::Whole, now_ms(), &mut notes)).is_empty());
+    let noted = serde_json::to_string(&notes).expect("notes that can be written");
+    assert!(noted.contains("one") && !noted.contains("odd"), "{noted}");
+}
+
 #[test]
 fn a_look_whose_time_is_over_counts_only_what_went() {
     let case = Case::new();
@@ -279,6 +294,71 @@ fn an_open_file_below_a_folder_is_seen() {
     let open = File::open(dir.join("a/b/object")).expect("a file");
     assert!(opened::below(&dir) && !opened::below(&case.at("work")));
     drop(open);
+    assert!(!opened::below(&dir));
+}
+
+/// A program that runs from a folder, or works in it, has no file there open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_runs_from_a_folder_or_works_in_it_is_seen() {
+    use std::process::{Command, Stdio};
+    let case = Case::new();
+    case.build("one");
+    let dir = case.at("all/one");
+    let cat = dir.join("a/cat");
+    fs::copy("/bin/cat", &cat).expect("a program");
+    let started = |command: &mut Command| {
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::null());
+        command.spawn().expect("a program that waits")
+    };
+    let from = started(Command::new(&cat).current_dir("/"));
+    let within = started(Command::new("/bin/cat").current_dir(dir.join("a")));
+    for mut program in [from, within] {
+        // The other one is not there, or has ended.
+        assert!(opened::below(&dir));
+        program.kill().expect("its end");
+        program.wait().expect("its end");
+    }
+    assert!(!opened::below(&dir));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_that_a_program_loaded_from_a_folder_is_seen() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let maps = fs::read_to_string("/proc/self/maps").expect("the maps");
+    let library = |line: &str| line.find('/').map(|at| line[at..].to_owned());
+    let library = maps
+        .lines()
+        .filter_map(library)
+        .find(|path| path.contains("libgcc_s"));
+    let Some(library) = library else { return };
+    let case = Case::new();
+    case.build("one");
+    let dir = case.at("all/one");
+    let copy = dir.join("a/library.so");
+    fs::copy(library, &copy).expect("a library");
+    let mut program = Command::new("/bin/cat")
+        .env("LD_PRELOAD", &copy)
+        .current_dir("/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("a program that waits");
+    // Once it answers, it has loaded everything.
+    let (mut to, mut from) = (program.stdin.take(), program.stdout.take());
+    to.as_mut()
+        .expect("its input")
+        .write_all(b"x")
+        .expect("a byte");
+    from.as_mut()
+        .expect("its output")
+        .read_exact(&mut [0])
+        .expect("a byte");
+    assert!(opened::below(&dir));
+    program.kill().expect("its end");
+    program.wait().expect("its end");
     assert!(!opened::below(&dir));
 }
 

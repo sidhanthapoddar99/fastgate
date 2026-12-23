@@ -1,10 +1,12 @@
 //! The one look a day, after an answer, at what fastgate keeps and nobody needs: old temporary
 //! projects, the build folders of every project, and the old versions of crates that Cargo keeps.
 //! One small file says when that was, and a command that finds a look done today does nothing more.
+//! A look that could not say so would come again after every answer, so without that file is none.
 
 use super::old_builds::{Builds, automatic, cargo_runs, removed, rest};
 use crate::frame::spec::Ctx;
 use fastgate_base::format;
+use fastgate_base::fs::atomic;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::fs::upkeep::{self, DAY_MS, How, Look, Notes, Pruned};
 use fastgate_base::time::now_ms;
@@ -24,24 +26,26 @@ use std::time::{Duration, Instant};
 
 /// How long a command that gave its answer goes on for the look. The next one does the rest.
 const AFTER_AN_ANSWER: Duration = Duration::from_secs(2);
-/// The file among the projects' caches that holds a [`Day`]. Who looks holds its lock.
-const LAST_LOOK: &str = ".last-look";
+/// The file in [`Area::Cleanup`] that holds a [`Day`].
+const LAST_LOOK: &str = "last-look.json";
+/// The lock of who looks. A file of its own, because each write puts a new file at [`LAST_LOOK`].
+const LOCK: &str = "lock";
 
 /// The last look.
 #[derive(Default, Serialize, Deserialize)]
 struct Day {
     /// When it came to its end, in milliseconds of Unix time.
     at: u64,
-    /// The checkouts whose old versions were cleaned since.
-    checkouts: BTreeSet<PathBuf>,
+    /// The checkouts whose old versions were cleaned since, as [`name`] gives them.
+    checkouts: BTreeSet<String>,
     /// What it saw of each build folder.
     folders: Notes,
 }
 
 impl Day {
     /// One that cannot be read says that nobody looked yet.
-    fn read(cache: &Path) -> Self {
-        let kept = std::fs::read(cache.join(LAST_LOOK)).ok();
+    fn read(home: &Home) -> Self {
+        let kept = std::fs::read(home.path(Area::Cleanup).join(LAST_LOOK)).ok();
         let kept = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
         kept.unwrap_or_default()
     }
@@ -51,23 +55,34 @@ impl Day {
     }
 }
 
+/// The checkout at `root` among those that a look cleaned. Two paths that are no text can get one
+/// name, and then one of them waits for another day.
+fn name(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
 /// The last look, held against every other command that looks.
 pub(super) struct Turn {
-    lock: FileLock,
+    _lock: FileLock,
+    path: PathBuf,
     day: Day,
 }
 
 impl Turn {
-    /// `None` when the file cannot be locked, or when another command has it and this one does not
+    /// `None` when nothing can be locked, or when another command has it and this one does not
     /// `wait` for that one's end.
-    pub(super) fn take(cache: &Path, wait: bool) -> Option<Self> {
-        let file = open_lock_file(&cache.join(LAST_LOOK)).ok()?;
+    pub(super) fn take(home: &Home, wait: bool) -> Option<Self> {
+        let dir = home.path(Area::Cleanup);
+        let file = open_lock_file(&dir.join(LOCK)).ok()?;
         let lock = match wait {
             true => FileLock::exclusive(file).ok()?,
             false => FileLock::try_exclusive(file).ok()?,
         };
-        let day = Day::read(cache);
-        Some(Self { lock, day })
+        Some(Self {
+            _lock: lock,
+            path: dir.join(LAST_LOOK),
+            day: Day::read(home),
+        })
     }
 
     pub(super) fn notes(&mut self) -> Notes {
@@ -80,20 +95,16 @@ impl Turn {
         self.write();
     }
 
-    /// One that is not written whole is as good as none.
-    fn write(&self) {
-        let mut file = self.lock.file();
-        if let Ok(text) = serde_json::to_vec(&self.day)
-            && file.set_len(0).is_ok()
-        {
-            let _ = file.write_all(&text);
-        }
+    /// Writes the note whole and says whether that worked. The one before stays when it did not.
+    fn write(&self) -> bool {
+        let text = serde_json::to_vec(&self.day);
+        text.is_ok_and(|text| atomic::write_unflushed(&self.path, &text).is_ok())
     }
 }
 
 /// The notes of the last look, for a command that changes nothing.
-pub(super) fn notes(cache: &Path) -> Notes {
-    Day::read(cache).folders
+pub(super) fn notes(home: &Home) -> Notes {
+    Day::read(home).folders
 }
 
 /// What to clean after a run's answer, once the run gave back its share of the machine.
@@ -148,15 +159,17 @@ impl AfterAnswer {
 
     /// The look of the day, when it is due, with a line for each thing that went.
     fn look(&self) -> Vec<String> {
-        let cache = self.home.path(Area::Cache);
-        let day = Day::read(&cache);
+        let day = Day::read(&self.home);
         if !day.is_over() && !self.is_new(&day) {
             return Vec::new();
         }
         // Another command that looks now does it for this one too.
-        let Some(mut turn) = Turn::take(&cache, false) else {
+        let Some(mut turn) = Turn::take(&self.home, false) else {
             return Vec::new();
         };
+        if !turn.write() {
+            return Vec::new();
+        }
         let (every, here) = (turn.day.is_over(), self.is_new(&turn.day));
         let until = Instant::now() + AFTER_AN_ANSWER;
         let (mut said, mut ended) = (Vec::new(), true);
@@ -165,15 +178,14 @@ impl AfterAnswer {
         }
         let (rule, how) = (self.rule(), How::Until(until));
         if let Some(rule) = rule.filter(|_| every) {
+            let cache = self.home.path(Area::Cache);
             ended &= every_project(&cache, &mut turn, rule, how, &mut said);
         }
         if every && ended {
             turn.day.checkouts.clear();
         }
         if (every || here) && rule.is_none_or(|rule| self.own_versions(rule, how, &mut said)) {
-            // The file holds no other path, and without this one the next run here looks again.
-            let root = self.root.to_str().map(PathBuf::from);
-            turn.day.checkouts.extend(root);
+            turn.day.checkouts.insert(name(&self.root));
         }
         if every && ended {
             turn.day.at = now_ms();
@@ -184,7 +196,7 @@ impl AfterAnswer {
 
     /// Whether a run here builds with Cargo, and nobody cleaned this checkout since the last look.
     fn is_new(&self, day: &Day) -> bool {
-        !self.runs.is_empty() && !day.checkouts.contains(&self.root)
+        !self.runs.is_empty() && !day.checkouts.contains(&name(&self.root))
     }
 
     /// The rule of the global settings, or `None` when they turn the cleanup of builds off.
@@ -197,7 +209,7 @@ impl AfterAnswer {
     fn make_room(&self) -> Vec<String> {
         let (cache, mut said) = (self.home.path(Area::Cache), Vec::new());
         if let Some(rule) = self.rule()
-            && let Some(mut turn) = Turn::take(&cache, true)
+            && let Some(mut turn) = Turn::take(&self.home, true)
         {
             every_project(&cache, &mut turn, rule, How::Whole, &mut said);
             turn.write();
@@ -265,8 +277,7 @@ fn every_project(
     turn.day.folders = look.into_notes();
     said.extend(folders_line(&all, &shared));
     let folders = projects.iter().flat_map(|it| Builds::at(it).cargo());
-    let ended = old_versions(folders, rule, how, said);
-    ended && !all.unfinished
+    !all.unfinished && old_versions(folders, rule, how, said)
 }
 
 /// `removed 2 build folders that nobody needs (3.1 GiB)`, or `None` when nothing went.
@@ -292,10 +303,13 @@ fn old_versions(
     said: &mut Vec<String>,
 ) -> bool {
     let (mut bytes, mut versions, mut ended) = (0, 0, true);
-    for folder in folders.filter(Folder::due) {
+    for folder in folders {
         if how.is_over() {
             ended = false;
             break;
+        }
+        if !folder.due() {
+            continue;
         }
         let cleaned = folder.clean(how.until(), rule);
         bytes += cleaned.bytes;
@@ -331,3 +345,6 @@ fn temporary_projects(home: &Home, until: Instant, said: &mut Vec<String>) -> bo
     }
     swept.more
 }
+
+#[cfg(all(test, unix))]
+mod tests;

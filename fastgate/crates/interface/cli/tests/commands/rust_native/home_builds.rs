@@ -68,7 +68,7 @@ impl Case {
     }
 
     fn a_day_later(&self) {
-        crate::common::looks::a_day_later(&self.cache());
+        crate::common::looks::a_day_later(&self.home());
     }
 
     fn set(&self, config: &str) {

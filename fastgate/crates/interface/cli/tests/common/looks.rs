@@ -4,10 +4,10 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
-/// Lets the next command that gives an answer look at the projects' `cache` again, as on the day
-/// after the last look.
-pub(crate) fn a_day_later(cache: &Path) {
-    let path = cache.join(".last-look");
+/// Lets the next command that gives an answer look at what is in `home` again, as on the day after
+/// the last look.
+pub(crate) fn a_day_later(home: &Path) {
+    let path = home.join("cleanup/last-look.json");
     let Ok(text) = fs::read(&path) else { return };
     let mut day: Value = serde_json::from_slice(&text).expect("the last look");
     day["at"] = json!(0);

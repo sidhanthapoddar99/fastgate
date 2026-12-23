@@ -2,6 +2,7 @@ use crate::common::{Sample, code, stdout};
 use fastgate_base::fs::upkeep;
 use fastgate_store::{Area, CacheShare, Home, Located, ProjectId, Source};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -268,6 +269,8 @@ fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
     let f = Fixture::new();
     let all = f.home.cache_dir(CacheShare::Cmake, &f.project).unwrap().0;
     let here = f.sample.dir.path();
+    // Each is named as fastgate names them.
+    let [gone, held, old, used] = ["a", "b", "c", "d"].map(|digit| digit.repeat(24));
     let [one, two] = ["one", "two"].map(|name| f.sample.home.path().join(name));
     let build = |id: &str, checkout: &Path| {
         fs::create_dir_all(all.join(id).join("build")).unwrap();
@@ -275,51 +278,53 @@ fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
         fs::create_dir_all(checkout).unwrap();
         upkeep::share(&all.join(id), checkout).unwrap()
     };
-    drop(build("used", here));
-    drop(build("gone", &one));
-    let old = SystemTime::now() - Duration::from_secs(32 * 86_400);
-    build("old", here).file().set_modified(old).unwrap();
-    drop(build("held", &two));
-    let _held = upkeep::locked(&all.join("held")).unwrap().unwrap();
+    drop(build(&used, here));
+    drop(build(&gone, &one));
+    let long_ago = SystemTime::now() - Duration::from_secs(32 * 86_400);
+    build(&old, here).file().set_modified(long_ago).unwrap();
+    drop(build(&held, &two));
+    let _held = upkeep::locked(&all.join(&held)).unwrap().unwrap();
     fs::remove_dir(&one).unwrap();
     fs::remove_dir(&two).unwrap();
 
     let ids = |builds: &serde_json::Value| {
         let builds = builds.as_array().unwrap().iter();
-        let mut ids: Vec<_> = builds.map(|row| row["id"].to_string()).collect();
-        ids.sort();
-        ids.join(" ")
+        let ids = builds.map(|row| row["id"].as_str().unwrap().to_owned());
+        ids.collect::<BTreeSet<_>>()
     };
+    let named = |ids: &[&String]| ids.iter().map(|id| (*id).clone()).collect();
     let (status, _) = f.sample.json(&["cache", "status"]);
     crate::common::conforms(&f.sample, &["cache", "status"], &status);
     let builds = &status["projects"][0]["cmake_builds"];
-    assert_eq!(ids(builds), r#""gone" "held" "old" "used""#);
+    let every: BTreeSet<_> = named(&[&gone, &held, &old, &used]);
+    assert_eq!(ids(builds), every);
     let builds = builds.as_array().unwrap();
-    let held_row = builds.iter().find(|row| row["id"] == "held").unwrap();
+    let held_row = builds.iter().find(|row| row["id"] == *held).unwrap();
     assert_eq!(held_row["busy"], true);
     assert_eq!(held_row["checkout"], two.to_str().unwrap());
-    let note = fs::read(all.join("held/checkout")).unwrap();
+    let note = fs::read(all.join(&held).join("checkout")).unwrap();
     assert_eq!(held_row["bytes"], 5 + note.len());
     // The clock can be wrong today, so a folder is not old before a look on another day says so too.
     let cache = f.home.path(Area::Cache);
-    let first = json!({"used": fastgate_base::time::unix_ms(old), "old_since": 1});
-    let name = all.join("old").strip_prefix(&cache).unwrap().to_owned();
+    let first = json!({"used": fastgate_base::time::unix_ms(long_ago), "old_since": 1});
+    let name = all.join(&old).strip_prefix(&cache).unwrap().to_owned();
     let look = json!({"at": 1, "checkouts": [], "folders": {name.to_str().unwrap(): first}});
     let (early, _) = f.sample.json(&["cache", "prune"]);
     assert_eq!(
         ids(&early["projects"]["retention"]["cmake_builds"]),
-        r#""gone""#
+        named(&[&gone])
     );
-    fs::write(cache.join(".last-look"), look.to_string()).unwrap();
+    let cleanup = f.home.path(Area::Cleanup).join("last-look.json");
+    fs::write(cleanup, look.to_string()).unwrap();
     for words in [&["cache", "prune"][..], &["cache", "prune", "--apply"]] {
-        assert!(all.join("gone").exists() && all.join("old").exists());
+        assert!(all.join(&gone).exists() && all.join(&old).exists());
         let (pruned, out) = f.sample.json(words);
         assert_eq!(code(&out), 0, "{}", stdout(&out));
         crate::common::conforms(&f.sample, &["cache", "prune"], &pruned);
         let project = &pruned["projects"]["retention"];
-        assert_eq!(ids(&project["cmake_builds"]), r#""gone" "old""#);
+        assert_eq!(ids(&project["cmake_builds"]), named(&[&gone, &old]));
         assert_eq!(project["busy"], true);
     }
-    let left = ["gone", "held", "old", "used"].map(|id| all.join(id).join("build/object").exists());
+    let left = [&gone, &held, &old, &used].map(|id| all.join(id).join("build/object").exists());
     assert_eq!(left, [false, true, false, true]);
 }

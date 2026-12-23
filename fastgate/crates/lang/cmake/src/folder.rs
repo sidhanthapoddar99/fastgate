@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(50);
 const RECORD: &str = "record.json";
+/// How many bytes of a hash name a build folder.
+pub(crate) const DIGEST: usize = 12;
 /// The folder of the shared compiled files, and the file in it whose time says when a build last
 /// used them.
 pub(crate) const OBJECTS: &str = "compiled";
