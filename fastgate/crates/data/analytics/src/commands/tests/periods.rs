@@ -4,6 +4,7 @@ use super::{NOON, command, cost, keep, open};
 use crate::commands::{
     Cause, Command, Failed, Reused, first_of_version, newest_end, projects, started_in,
 };
+use crate::insights::track;
 use crate::store::{COMMAND_TABLES, Import, MIGRATIONS};
 use crate::{Reader, Snapshot};
 use std::collections::BTreeMap;
@@ -166,4 +167,20 @@ fn a_failure_of_an_older_export_stays_with_an_unknown_cause() {
         assert!(failure.cause.lines.iter().all(String::is_empty));
         assert_eq!(failure.cause.location, None);
     }
+}
+
+#[test]
+fn a_suggestion_of_an_older_export_has_an_unknown_run_and_version() {
+    let row = r#"{"project":"p","key":"improve:unused:p","first_ms":5,"last_seen_ms":6,"seen":2,"missing":0,"status":"fixed","set_by":"fastgate","set_ms":7}"#;
+    let mut import = Import::new().expect("a store");
+    import.rows("suggestion", row.as_bytes()).expect("a row");
+    let (elsewhere, unknown) = import.done().expect("whole");
+    assert_eq!(unknown, Vec::<String>::new());
+    let [one] = &track::read(&elsewhere, "p").expect("read")[..] else {
+        panic!("one suggestion");
+    };
+    assert_eq!((&one.first, &one.last, one.seen), (&None, &None, 2));
+    let set = one.set.as_ref().expect("a status that was set");
+    assert_eq!(set.fastgate, None);
+    assert_eq!(one.shown(), "fixed", "no version says that it is gone");
 }

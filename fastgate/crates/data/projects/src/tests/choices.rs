@@ -110,3 +110,46 @@ fn a_project_has_to_fit_every_filter() {
         ["old", "there", "real"]
     );
 }
+
+/// A run that began and ended between the preview and the yes left things that nobody saw.
+#[test]
+fn one_that_ran_again_after_its_preview_stays() {
+    let mut again = project("again");
+    let mut first = project("first");
+    first.last_run_ms = None;
+    let shown =
+        [&again, &project("idle"), &first].map(|one| (one.project.clone(), one.last_run_ms));
+    again.last_run_ms = Some(101);
+    first.last_run_ms = Some(101);
+    let choice = Choice::Shown(shown.into_iter().collect());
+    let all = vec![again, project("idle"), first, project("other")];
+    let chosen = choice.of(all).expect("a choice");
+    assert_eq!(names(&chosen), ["idle"]);
+    let why = "it ran again after the preview";
+    let stay = chosen.stay.iter().map(|kept| (&*kept.project, &*kept.why));
+    assert_eq!(stay.collect::<Vec<_>>(), [("again", why), ("first", why)]);
+}
+
+/// Between a list on a screen and the yes of a person, a run can begin and a project can go. The
+/// others still go.
+#[test]
+fn one_chosen_from_a_list_stays_when_it_runs_or_is_gone_by_now() {
+    let mut busy = project("busy");
+    busy.active = Some("its run of web is alive".to_owned());
+    let all = vec![busy, project("idle"), project("other")];
+    let ids = ["busy", "idle", "went"].map(str::to_owned).to_vec();
+    let chosen = Choice::Listed(ids).of(all).expect("a choice");
+    assert_eq!(names(&chosen), ["idle"]);
+    let stay: Vec<(&str, &str)> = chosen
+        .stay
+        .iter()
+        .map(|kept| (kept.project.as_str(), kept.why.as_str()))
+        .collect();
+    assert_eq!(
+        stay,
+        [
+            ("busy", "its run of web is alive"),
+            ("went", "fastgate keeps nothing of it any more"),
+        ]
+    );
+}

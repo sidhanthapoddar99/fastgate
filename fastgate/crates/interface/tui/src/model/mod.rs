@@ -11,3 +11,9 @@ pub(crate) mod spent;
 pub(crate) mod sum;
 pub(crate) mod time;
 pub(crate) mod totals;
+
+/// The projects the document says are in temporary folders, by ID; none when that is not known.
+pub(crate) fn temporary(doc: &fastgate_status::Status) -> &[String] {
+    let read = doc.temporary.as_ref().and_then(fastgate_status::Part::read);
+    read.map_or(&[], |known| &known.projects)
+}

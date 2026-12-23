@@ -10,7 +10,7 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_analytics::{Reader, timings};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_projects::{Choice, Filter, Kept, Project, Removal, Removed, Stopped};
-use fastgate_store::{Home, ProjectId};
+use fastgate_store::{Home, Located, ProjectId};
 use serde::Serialize;
 
 pub(crate) const SPEC: Spec = Spec {
@@ -165,23 +165,31 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn remove(home: Option<&Home>, all: Vec<Project>, m: &ArgMatches) -> Result<Outcome, Failure> {
-    let chosen = choice(m)?.of(all)?;
-    let mut done = Done {
-        applied: m.get_flag("apply"),
-        stay: chosen.stay,
-        ..Done::default()
-    };
-    if let Some(home) = home {
-        let history = timings::open_reader(home)?;
-        for project in chosen.go {
-            done.remove.push(Row::of(home, history.as_ref(), project)?);
-        }
-        drop(history);
-        if done.applied {
-            done.apply(home)?;
-        }
-    }
+    let done = Done::of(home, all, &choice(m)?, m.get_flag("apply"))?;
     Ok(done.outcome())
+}
+
+/// The projects of a home for the live view. `measured`: with what each takes.
+pub(crate) fn listed(located: &Located, measured: bool) -> Result<Vec<Project>, Failure> {
+    let Some(home) = Home::existing(located)? else {
+        return Ok(Vec::new());
+    };
+    let mut all = fastgate_projects::read(&home)?;
+    if measured {
+        all.iter_mut().for_each(|project| project.measure(&home));
+    }
+    Ok(all)
+}
+
+/// The preview of a removal in the live view, or with `apply` the removal itself.
+pub(crate) fn remove_chosen(
+    located: &Located,
+    choice: &Choice,
+    apply: bool,
+) -> Result<Done, Failure> {
+    let home = Home::existing(located)?;
+    let all = home.as_ref().map(fastgate_projects::read).transpose()?;
+    Done::of(home.as_ref(), all.unwrap_or_default(), choice, apply)
 }
 
 fn choice(m: &ArgMatches) -> Result<Choice, Failure> {
@@ -214,12 +222,12 @@ fn total<'a>(all: impl IntoIterator<Item = &'a Project>) -> Option<u64> {
 
 /// A project of the preview or of the removal.
 #[derive(Debug, Serialize)]
-struct Row {
+pub(crate) struct Row {
     #[serde(flatten)]
-    project: Project,
+    pub(crate) project: Project,
     /// How many rows of the store are its own.
-    rows: u64,
-    removed: bool,
+    pub(crate) rows: u64,
+    pub(crate) removed: bool,
 }
 
 impl Row {
@@ -237,16 +245,42 @@ impl Row {
 
 /// What the command showed or did.
 #[derive(Debug, Default)]
-struct Done {
+pub(crate) struct Done {
     applied: bool,
-    remove: Vec<Row>,
-    stay: Vec<Kept>,
+    pub(crate) remove: Vec<Row>,
+    pub(crate) stay: Vec<Kept>,
     /// Earlier removals that were stopped, and are finished now.
     finished: Vec<String>,
-    faults: Vec<Diagnostic>,
+    pub(crate) faults: Vec<Diagnostic>,
 }
 
 impl Done {
+    /// What goes and what stays of `all`, and with `apply` the removal itself.
+    fn of(
+        home: Option<&Home>,
+        all: Vec<Project>,
+        choice: &Choice,
+        apply: bool,
+    ) -> Result<Self, Failure> {
+        let chosen = choice.of(all)?;
+        let mut done = Self {
+            applied: apply,
+            stay: chosen.stay,
+            ..Self::default()
+        };
+        if let Some(home) = home {
+            let history = timings::open_reader(home)?;
+            for project in chosen.go {
+                done.remove.push(Row::of(home, history.as_ref(), project)?);
+            }
+            drop(history);
+            if apply {
+                done.apply(home)?;
+            }
+        }
+        Ok(done)
+    }
+
     /// Removes each project of the preview. One that fails or began to run stays, and the others
     /// still go.
     fn apply(&mut self, home: &Home) -> Result<(), Failure> {

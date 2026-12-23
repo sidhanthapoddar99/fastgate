@@ -353,6 +353,7 @@ pub(crate) struct RowKey(pub(crate) String);
 
 const SETTING: &str = "setting:";
 const FILE: &str = "file:";
+const PROJECT: &str = "project:";
 
 impl RowKey {
     /// Speed's rows, which Improve opens.
@@ -369,6 +370,30 @@ impl RowKey {
     /// The setting this row is, when it is one.
     pub(crate) fn as_setting(&self) -> Option<&str> {
         self.0.strip_prefix(SETTING)
+    }
+
+    /// The row of a project that can be chosen for a removal.
+    pub(crate) fn project(id: &str) -> Self {
+        Self(format!("{PROJECT}{id}"))
+    }
+
+    pub(crate) fn as_project(&self) -> Option<&str> {
+        self.0.strip_prefix(PROJECT)
+    }
+
+    /// Whether the row is a project, their sum, or what chooses and removes them.
+    pub(crate) fn is_of_projects(&self) -> bool {
+        self.0.starts_with(PROJECT) || self.0.starts_with("projects:")
+    }
+
+    /// The sum under the projects.
+    pub(crate) fn projects_sum() -> Self {
+        Self("projects:sum".into())
+    }
+
+    /// The row that shows what removing the chosen projects takes.
+    pub(crate) fn remove_projects() -> Self {
+        Self("projects:remove".into())
     }
 
     /// A config file's row, which opens the file's text.
@@ -505,9 +530,22 @@ pub(crate) struct Section {
     /// At the right of the top edge while every row is in view, such as a count.
     pub(crate) note: Option<Line<'static>>,
     pub(crate) columns: Vec<Column>,
+    /// At most so many rows are in view, and the last row, their sum, always is. For a box on a
+    /// page that scrolls as a whole.
+    pub(crate) limit: Option<usize>,
 }
 
+/// The column with the mark that says whether a row is chosen, which a click changes.
+pub(crate) const CHOSEN: &str = "chosen";
+
 impl Section {
+    pub(crate) fn at_most(self, rows: usize) -> Self {
+        Self {
+            limit: Some(rows),
+            ..self
+        }
+    }
+
     /// Spanning the page.
     pub(crate) fn wide(self) -> Self {
         Self { wide: true, ..self }
@@ -520,6 +558,7 @@ impl Section {
             wide: false,
             note: None,
             columns,
+            limit: None,
         }
     }
 }

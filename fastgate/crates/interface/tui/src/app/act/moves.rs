@@ -39,6 +39,17 @@ impl App {
                     let tops = preview.offers.len().saturating_sub(rows) + 1;
                     preview.top = moved(preview.top, tops, rows, by);
                 }
+                SettingPage::Removal(asks) => match by {
+                    By::Rows(by) => asks.pick(by > 0),
+                    By::First => asks.pick(false),
+                    By::Last => asks.pick(true),
+                    By::Screens(_) => {
+                        let rows = crate::shell::over::removal::rows(self.size);
+                        let listed = crate::shell::over::removal::listed(asks);
+                        let tops = listed.saturating_sub(rows) + 1;
+                        asks.top = moved(asks.top, tops, rows, by);
+                    }
+                },
             },
         }
     }
@@ -64,6 +75,11 @@ impl App {
             return;
         };
         let at = moved(at, shown.rows.len(), screen, by);
+        self.select_seen(at);
+    }
+
+    /// Selects the row, and brings it into view with what belongs to it.
+    pub(super) fn select_seen(&mut self, at: usize) {
         self.select(at);
         if let Some(top) = layout::Body::of(self).and_then(|body| body.landed(at)) {
             self.state_mut().top = top;
@@ -112,6 +128,39 @@ impl App {
         self.state_mut().top = top;
         if row != at {
             self.select(row);
+        }
+        true
+    }
+
+    /// Turns the box under the mouse that shows only some of its rows. `false` where none is, or its
+    /// rows end that way, so the page turns.
+    pub(super) fn turn_box(&mut self, at: ratatui::layout::Position, by: i8) -> bool {
+        if !matches!(self.mode, Mode::Menu | Mode::Page) {
+            return false;
+        }
+        let found = layout::Body::of(self).and_then(|body| {
+            let at = body.under(at)?;
+            let boxed = body
+                .boxes
+                .into_iter()
+                .find(|b| b.limited && b.area.contains(at))?;
+            let sum = usize::from(boxed.sum);
+            let shown = boxed.shown() - sum;
+            let last = (boxed.rows.len() - sum).saturating_sub(shown);
+            let top = boxed.top.saturating_add_signed(by.into()).min(last);
+            let rows = boxed.rows[..boxed.rows.len() - sum].to_vec();
+            (top != boxed.top).then_some((rows, top, shown))
+        });
+        let Some((rows, top, shown)) = found else {
+            return false;
+        };
+        self.step(crate::app::mode::Step::Into);
+        self.state_mut().rows = top;
+        // The selection never leaves the screen: a row of the box moves with it.
+        let at = self.position().filter(|at| rows.contains(at));
+        if let Some(at) = at {
+            let near = at.clamp(rows[top], rows[top + shown - 1]);
+            self.select(near);
         }
         true
     }
@@ -167,7 +216,11 @@ impl App {
             return;
         }
         if let Some(body) = layout::Body::of(self) {
+            let rows = body.boxes.iter().find(|b| b.limited).map(|b| b.top);
             self.state_mut().top = body.top();
+            if let Some(rows) = rows {
+                self.state_mut().rows = rows;
+            }
         }
     }
 }

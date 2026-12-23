@@ -80,6 +80,9 @@ impl App {
         if scope.narrowed {
             said.push(("narrowed", "shown".to_owned()));
         }
+        if scope.temporary {
+            said.push(("temporary", "shown".to_owned()));
+        }
         if !matches!(
             self.mode,
             Mode::Menu
@@ -145,6 +148,7 @@ impl App {
         let scope = &mut self.scope;
         scope.project = owned("project");
         scope.narrowed = said("narrowed") == Some("shown");
+        scope.temporary = said("temporary") == Some("shown");
         scope.range = known(&RANGES, range, said("days")).unwrap_or(scope.range);
         let look = &mut scope.look;
         look.days = known(&DAYS, Days::short, said("graph-days")).unwrap_or(look.days);
