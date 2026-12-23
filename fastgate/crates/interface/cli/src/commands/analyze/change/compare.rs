@@ -20,26 +20,18 @@ pub(in super::super) const DOC: Doc = Doc {
             does: "This project's last 7 days against the 7 days before them: which targets and commands got faster, by core time and by threads used",
         },
         Example {
-            run: "fastgate analyze compare --fastgate 0.6.2 0.7.0 --from export.zip --project shop --target t --command run",
-            does: "Two versions of fastgate over the same target of another machine's export",
-        },
-        Example {
-            run: "fastgate analyze compare 4f2a9c01d7be 5b3c8e",
-            does: "Two runs, part by part and target by target, by their IDs or the first 6 characters",
+            run: "fastgate analyze compare --fastgate 0.6.2 0.7.0 --from export.zip --project shop --target t --command run --filtered",
+            does: "Two versions of fastgate over the same target of another machine's export, for the runs that chose the same cases",
         },
         Example {
             run: "fastgate analyze compare --since 3d --until 1h --before 10d --all-projects --in-worktree main --starter codex --full --top 5",
             does: "The whole runs that Codex made in the folder main in the last 3 days, against those of the 10 days before",
         },
-        Example {
-            run: "fastgate analyze compare --filtered",
-            does: "Only the runs that chose some of the cases, each against runs that chose the same",
-        },
     ],
     failing: &[
         Example {
             run: "fastgate analyze compare 4f2a9c01d7be",
-            does: "Exit 2: one run has nothing to be held against",
+            does: "Exit 2: one run has nothing to be held against. Two IDs, or their first 6 characters, show both runs part by part",
         },
         Example {
             run: "fastgate analyze compare --fastgate 0.1.0 0.7.0",
