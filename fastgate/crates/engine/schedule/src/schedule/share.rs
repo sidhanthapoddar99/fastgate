@@ -111,6 +111,7 @@ impl Walk<'_> {
         sooner.then_some(Reason::Threads {
             need: part,
             free: threads,
+            outside: None,
         })
     }
 }

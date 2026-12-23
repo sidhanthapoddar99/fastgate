@@ -22,6 +22,7 @@ Added
 - **The live view's page Global lists the projects and removes the ones you choose.** Space or a click chooses one, `a` every temporary one, and `X` shows what a removal takes. Only a yes there removes it, with the same code as the command.
 - **Suggestions and failure causes name the run and the fastgate version** that first and last showed them.
 - A start that waits over a second for disk, memory or memory pressure says so, with its cause and numbers, in the progress, the log, the report (`start_wait`) and `fastgate queue`. The wait no longer counts as test time or against a timeout.
+- **A run that waits for threads says when other programs take them:** `it needs 1 thread and 0 are free; other programs use 30 of 32 cores, fastgate's runs 2`. Before, it named only the threads, so the runs beside it looked at fault. The progress, `fastgate queue`, the live view and `fastgate analyze` show it, and no start time is guessed from the end of other runs then.
 
 Changed
 

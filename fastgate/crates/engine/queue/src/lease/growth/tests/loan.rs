@@ -355,6 +355,30 @@ fn a_loan_goes_back_for_a_run_that_waits() {
     run.end();
 }
 
+/// The queue lends what a run leaves idle once the run had its width for a while. A loan of memory
+/// is written several times a second, and gives the run no new width.
+#[test]
+fn a_loan_of_memory_does_not_make_the_width_new() {
+    let case = "lease::growth::tests::loan::a_loan_of_memory_does_not_make_the_width_new";
+    let Some(root) = private_queue(case) else {
+        return;
+    };
+    let run = Runs::new(root);
+    let since = crate::clock::boot_ms().saturating_sub(60_000);
+    // It gave threads to another run and has them again.
+    written(&run.lease, |record| {
+        (record.gave_way, record.width_since_ms) = (true, Some(since));
+    });
+    let events = run.events();
+    for gib in [3, 1, 0] {
+        assert_eq!(run.lend(&events, gib, gib), gib);
+        let scan = run.lease.store.scan().unwrap();
+        let live = scan.registered(&run.lease.registration()).unwrap();
+        assert!(live.grown_ms >= Some(60_000), "{gib} GiB: {live:?}");
+    }
+    run.end();
+}
+
 /// A worker of the run borrowed memory and a thread, and was killed. The run goes on without them.
 #[test]
 fn a_run_takes_back_what_its_worker_borrowed() {
@@ -370,7 +394,16 @@ fn a_run_takes_back_what_its_worker_borrowed() {
     assert_eq!(run.stands(), (4, 8, 4));
     run.lease.end_loans().unwrap();
     assert_eq!(run.stands(), (4, 4, 4));
-    assert_eq!(run.record(), before);
+    let after = run.record();
+    assert!(after.width_since_ms.is_some(), "it has its own width again");
+    let width_since_ms = None;
+    assert_eq!(
+        LaunchRecord {
+            width_since_ms,
+            ..after
+        },
+        before
+    );
     run.end();
 }
 

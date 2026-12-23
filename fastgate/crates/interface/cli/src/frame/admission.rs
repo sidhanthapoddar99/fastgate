@@ -273,6 +273,7 @@ fn same_check(before: &Reason, current: &Reason) -> bool {
             a == b
         }
         (Damaged { run: a }, Damaged { run: b }) => a == b,
+        (Threads { outside: a, .. }, Threads { outside: b, .. }) => a.is_some() == b.is_some(),
         _ => std::mem::discriminant(before) == std::mem::discriminant(current),
     }
 }
@@ -288,7 +289,14 @@ mod tests {
         waits.asks_memory_because(&run, "an earlier run was stopped".into());
         let reasons = [
             (Reason::Memory { need: 2, free: 1 }, true),
-            (Reason::Threads { need: 2, free: 1 }, false),
+            (
+                Reason::Threads {
+                    need: 2,
+                    free: 1,
+                    outside: None,
+                },
+                false,
+            ),
         ];
         for (reason, told) in reasons {
             waits.observe(&run, "t", &Verdict::Waits { reason, place: 1 });
@@ -302,5 +310,27 @@ mod tests {
                 assert_eq!(end.cause, if says { why } else { "it ended" });
             }
         }
+    }
+
+    /// The first look has no measured load yet, so the cause comes with a later one.
+    #[test]
+    fn a_wait_whose_cause_is_found_later_is_told_again() {
+        let outside = fastgate_schedule::schedule::Outside {
+            cores: 32,
+            others: 30,
+            runs: 2,
+        };
+        let threads = |outside| Reason::Threads {
+            need: 1,
+            free: 0,
+            outside,
+        };
+        assert!(same_check(&threads(None), &threads(None)));
+        assert!(!same_check(&threads(None), &threads(Some(outside))));
+        let more = fastgate_schedule::schedule::Outside {
+            others: 31,
+            ..outside
+        };
+        assert!(same_check(&threads(Some(outside)), &threads(Some(more))));
     }
 }

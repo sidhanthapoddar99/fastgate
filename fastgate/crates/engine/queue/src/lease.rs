@@ -65,7 +65,7 @@ impl Lease {
         if record.registered == Some(registration.seq)
             && remaining < record.charged_width(self.threads())
         {
-            record.remaining_threads = Some(remaining);
+            record.set_width(record.expanded_threads, Some(remaining));
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())

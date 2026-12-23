@@ -136,6 +136,7 @@ impl Walk<'_> {
             need,
             free: offered,
             within_ms,
+            outside: self.room.outside(need),
         })
     }
 }
