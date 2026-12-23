@@ -53,6 +53,7 @@ mod format_pass;
 #[cfg(unix)]
 mod gate_always;
 mod gate_look;
+mod home_builds;
 mod lint_credit;
 mod modules;
 mod selection_reads;
@@ -127,9 +128,7 @@ fn clippy_names_the_build_it_waited_for() {
     let doc = report(&sample, &["lint"], 0);
     let folder = clippy(&doc);
     assert!(
-        folder
-            .as_str()
-            .is_some_and(|f| f.contains("rust-checkout-")),
+        folder.as_str().is_some_and(|f| f.contains("/rust-")),
         "{doc:#}"
     );
     fs::write(&source, format!("{LIB}// another-build-first, as text\n")).unwrap();

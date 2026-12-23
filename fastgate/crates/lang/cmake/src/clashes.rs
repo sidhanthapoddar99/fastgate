@@ -1,8 +1,8 @@
 //! The tests of a target that run apart from the others, as its earlier runs showed. The record
 //! only places a test and spares a second attempt. It never answers for one.
 
-use crate::folder::upkeep::KEPT;
 use crate::listing::Tests;
+use fastgate_base::fs::upkeep::KEPT;
 use fastgate_base::fs::{atomic, regular};
 use fastgate_run::CaseId;
 use serde::{Deserialize, Serialize};

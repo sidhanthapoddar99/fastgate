@@ -586,12 +586,25 @@ fn failed_start_cleanup_does_not_renew_an_expired_start_budget() {
 }
 
 #[test]
-fn a_runner_sweep_retains_an_absent_claim_and_recovers_the_late_slice() {
+fn a_runner_sweep_without_an_answer_retains_an_absent_claim_and_recovers_the_late_slice() {
+    const SWEPT: &str = "FG_TEST_UNANSWERED_SWEEP";
+    if let Some(root) = std::env::var_os(SWEPT) {
+        return sweep_runner_claims(Path::new(&root));
+    }
     let root = tempfile::tempdir().expect("scratch root");
     let root = root.path();
     let id = fixture_name(root);
     let pending = pending_runner(root, &id);
-    sweep_runner_claims(root);
+    let lost = Rule::any().answer(Answer::Drop);
+    let bus = FakeSystemd::start(vec![lost]).expect("fake bus");
+    let name =
+        "a_runner_sweep_without_an_answer_retains_an_absent_claim_and_recovers_the_late_slice";
+    let output = bus
+        .point(&mut crate::rerun::again(module_path!(), name))
+        .env(SWEPT, root)
+        .output()
+        .expect("sweep without an answer");
+    crate::rerun::passed(&output, name);
     assert!(
         root.join(&id).join("scope").is_file(),
         "a create can still arrive"
@@ -606,6 +619,23 @@ fn a_runner_sweep_retains_an_absent_claim_and_recovers_the_late_slice() {
         !owned.0.dir.exists(),
         "recovery stopped the claimed late unit"
     );
+}
+
+/// A run that was killed sends nothing more, and systemd takes calls in the order they came. So its
+/// answer to a later call shows what became of the start: here none was sent, or the slice ended
+/// before the run could record it.
+#[test]
+fn a_sweep_that_systemd_answers_removes_the_claim_of_a_slice_that_is_not_there() {
+    for started in [false, true] {
+        let root = tempfile::tempdir().expect("scratch root");
+        let id = fixture_name(root.path());
+        let pending = pending_runner(root.path(), &id);
+        if started {
+            drop(LiveRunner::create(pending));
+        }
+        sweep_runner_claims(root.path());
+        assert!(!root.path().join(&id).exists(), "started: {started}");
+    }
 }
 
 #[test]
