@@ -315,32 +315,17 @@ impl Lease {
         let watch = crate::launch::Watch::for_lease(&self.record);
         let lease = self.record.clone();
         let inherited = self.is_inherited();
-        let claims = self
-            .claim_files
-            .iter()
-            .map(|file| file.path().to_owned())
-            .collect::<Vec<_>>();
         move |phase, deadline, authorize| {
             let mut wait = Wait::new(&tell);
             let waits = phase == WorkPhase::Preflight;
-            // A worker's producer must recheck its own output claims. A sibling's paths
-            // remain charged for disk admission and cannot prevent unrelated producers.
-            let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
             let admission = crate::launch::check_start_until(
                 deadline,
                 waits.then_some(&mut wait),
                 &stop,
                 |deadline| {
-                    let disk = store.observe_start_disks(&registration, &includes_claim)?;
                     let admission = store.admission_for_start(deadline)?;
                     let record = store.registered_launch(&registration)?;
-                    store.allow_captured_start(
-                        &registration,
-                        &watch,
-                        &disk,
-                        inherited,
-                        &includes_claim,
-                    )?;
+                    store.resources_allow_start(&registration, &watch, inherited)?;
                     if direct && !waits {
                         verify_capture_scope(record, &lease)?;
                     }

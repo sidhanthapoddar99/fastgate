@@ -263,10 +263,14 @@ fn why_text(w: &Why) -> String {
         for why in waits(r) {
             let _ = write!(text, "; {why}");
         }
-        for why in [&r.disk_start_block, &w.memory_start_block]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(why) = &r.disk_start_block {
+            let who = match r.waiting_to_start {
+                true => "new work must wait",
+                false => "it goes on, and no new run starts",
+            };
+            let _ = write!(text, "; {who}: {why}");
+        }
+        if let Some(why) = &w.memory_start_block {
             let _ = write!(text, "; new work must wait: {why}");
         }
         if let Some(why) = &r.launch_uncertainty {
@@ -388,6 +392,29 @@ mod tests {
         };
         let text = why_text(&why);
         assert!(text.ends_with(&format!("for 4.2s; {said}\n")), "{text}");
+    }
+
+    /// A disk below its floor holds back a run that did not start yet, and no other.
+    #[test]
+    fn a_low_disk_holds_back_only_a_run_that_did_not_start() {
+        let mut r = running(4_200);
+        r.disk_start_block = Some("/ is low".into());
+        let text = |r: &Running| {
+            why_text(&Why {
+                run: &r.run,
+                state: "running",
+                ahead: Vec::new(),
+                waiting: None,
+                running: Some(r),
+                memory_start_block: Some("memory is low".into()),
+            })
+        };
+        let memory = "; new work must wait: memory is low\n";
+        let goes_on = format!("for 4.2s; it goes on, and no new run starts: / is low{memory}");
+        assert!(text(&r).ends_with(&goes_on), "{}", text(&r));
+        r.waiting_to_start = true;
+        let waits = format!("for 4.2s; new work must wait: / is low{memory}");
+        assert!(text(&r).ends_with(&waits), "{}", text(&r));
     }
 
     #[test]

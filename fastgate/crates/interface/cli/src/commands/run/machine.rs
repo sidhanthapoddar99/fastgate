@@ -944,6 +944,7 @@ fn settle_report<'a>(
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
     next_ask: Option<String>,
 ) -> Result<Settled, Failure> {
+    warnings.extend(finished.warnings(0));
     let exit = match &finished.ended {
         Ended::Retired(why) => {
             let mut d = Diagnostic::error(fastgate_queue::launch::retirement_code(why), why);
@@ -980,7 +981,6 @@ fn settle_report<'a>(
             .ok_or_else(|| fault(format!("the runner was stopped by {status}")))?,
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
-    warnings.extend(finished.limit_warning(0));
     if exit != 130 && !interrupted {
         return settled_run(ctx, file, exit, (warnings, cleanup), Some(finished));
     }

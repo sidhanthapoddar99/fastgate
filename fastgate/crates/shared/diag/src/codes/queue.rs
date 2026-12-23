@@ -308,6 +308,18 @@ skip itself after an error, read the run's log.",
     next: Some("fastgate queue"),
 };
 
+pub const DISK_LOW: Code = Code {
+    id: "FG8036",
+    exit: ExitClass::CouldNotRun,
+    title: "a disk fell below its floor while the run worked",
+    explain: "fastgate starts no new run while a disk that it writes to has less free space than \
+`[reserve] disk-floor`. A run that has its share goes on, because its wait would free nothing. The \
+message names the disk, what was free when it first fell below the floor, and the floor. The \
+result holds. If a tool then says that no space is left, the disk is full: free some space and run \
+again.",
+    next: Some("fastgate doctor"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -337,4 +349,5 @@ pub const ALL: &[&Code] = &[
     &NESTED_PROJECT_MISMATCH,
     &MEMORY_BUDGET_KILLED,
     &MEMORY_LIMIT_REACHED,
+    &DISK_LOW,
 ];

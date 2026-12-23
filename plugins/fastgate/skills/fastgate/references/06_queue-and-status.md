@@ -24,7 +24,7 @@ A run that holds its share can still wait before each command it starts: while t
 | `fastgate tui` | the same as a live view; its Vulnerabilities page shows every project's findings |
 
 - The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
-- fastgate starts no new work while a disk it writes to is almost full. Free some space then.
+- fastgate starts no new run while a disk it writes to is almost full (`[reserve] disk-floor`). Free some space then. From 0.7.1 a run that has its share goes on, because its wait would free nothing, and its end says once what the disk had left (FG8036).
 - Once a run has waited for 10 minutes, no newer run may pass it (`[reserve] starve-after` in the global config).
 
 ## How memory is asked for

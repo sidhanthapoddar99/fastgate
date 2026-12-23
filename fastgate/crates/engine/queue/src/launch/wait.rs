@@ -344,6 +344,7 @@ impl Started {
             cap_at_peak: memory.cap_at_peak,
             hard_memory_limit: memory.hard_memory_limit,
             memory_max_events: memory.memory_max_events,
+            disk_low: self.disks.low(),
         }
     }
 
@@ -412,6 +413,8 @@ impl Started {
             }
             if !matches!(startup, Startup::Executed) {
                 (startup, command) = self.observe_startup(startup, memory)?;
+            } else if self.owns {
+                self.disks.look(&self.store, &self.registration);
             }
         }
     }
@@ -892,6 +895,7 @@ mod tests {
             owner_hold: None,
             progress: None,
             launcher_scope: None,
+            disks: Default::default(),
         }
     }
 

@@ -328,7 +328,7 @@ fn start(
         failure.0.extend_from_slice(&warnings);
         failure
     })?;
-    warnings.extend(finished.limit_warning(report::PROVISIONAL_PASS));
+    warnings.extend(finished.warnings(report::PROVISIONAL_PASS));
     let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     let printed = relay(
         pick.kind,

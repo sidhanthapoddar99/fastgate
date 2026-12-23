@@ -403,6 +403,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     history("pass")
         .record_whole(MeasuredRun::judged(&sample, 0).unwrap(), Some(4))

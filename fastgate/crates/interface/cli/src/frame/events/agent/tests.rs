@@ -303,3 +303,22 @@ fn a_headline_folds_a_long_value_and_the_block_keeps_it_whole() {
     );
     assert_eq!(failure_block(&short)[1..3], ["  left: 409", "  right: 201"]);
 }
+
+/// A build that finds no space left is easier to understand beside the disk that was low.
+#[test]
+fn the_end_says_that_a_disk_was_low() {
+    let doc = json!({
+        "verdict": {"state": "red"},
+        "targets": [],
+        "diagnostics": [
+            {"code": "FG2049", "severity": "warning", "cause": "of no interest here"},
+            {"code": "FG8036", "severity": "warning", "cause": "/ has 1 B free. The run went on"},
+        ],
+    });
+    let text = result(&doc, 20, Some("/log"));
+    assert!(
+        text.contains("\nwarning[FG8036]: / has 1 B free. The run went on\n"),
+        "{text}"
+    );
+    assert!(!text.contains("FG2049"), "{text}");
+}

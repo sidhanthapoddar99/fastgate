@@ -353,7 +353,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         BUILDS_NOT_SHARED, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
         SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 8] = [
+    const SHOWN: [&str; 9] = [
         fastgate_diag::codes::select::COMPUTED_PROGRAM.id,
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
@@ -362,6 +362,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         RUN_LEAVES_INPUT.id,
         SKIP_MATCHES_NOTHING.id,
         SKIP_OVER.id,
+        fastgate_diag::codes::queue::DISK_LOW.id,
     ];
     doc["diagnostics"]
         .as_array()

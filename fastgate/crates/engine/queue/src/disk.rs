@@ -3,7 +3,7 @@
 use crate::Store;
 use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::model::DiskPolicy;
+use fastgate_schedule::model::{DiskPolicy, Registration};
 use fastgate_schedule::schedule::Reason;
 #[cfg(unix)]
 use rustix::fs;
@@ -163,26 +163,82 @@ impl ProbeSet {
     }
 }
 
-/// The filesystem policies of one live run, with those of its active inherited claims.
+/// The filesystem policies of one live run, and with `claims` those of its active inherited claims.
 pub(crate) fn policies_for<'a>(
     leases: &'a [fastgate_schedule::schedule::Live],
-    registration: &'a fastgate_schedule::model::Registration,
-    includes_claim: impl Fn(&fastgate_base::RunId) -> bool + 'a,
+    registration: &'a Registration,
+    claims: bool,
 ) -> impl Iterator<Item = &'a DiskPolicy> {
     leases.iter().filter_map(move |live| {
         let ticket = &live.lease.ticket;
         (ticket.registration() == *registration
-            || (ticket.supplemental_parent() == Some(registration) && includes_claim(&ticket.run)))
+            || (claims && ticket.supplemental_parent() == Some(registration)))
         .then_some(ticket.disk.as_ref())
         .flatten()
     })
+}
+
+/// Reads the disks of a run that works. The run goes on when one falls below its floor, because
+/// its wait would free nothing, and says at its end what was left.
+#[derive(Debug, Default)]
+pub(crate) struct Watched {
+    asked: Vec<(Amount, Arc<Pending>)>,
+    next: Option<Instant>,
+    low: Option<String>,
+}
+
+impl Watched {
+    const EVERY: Duration = Duration::from_secs(1);
+
+    /// Never waits for a disk: each look takes what the one before it asked for.
+    pub(crate) fn look(&mut self, store: &Store, registration: &Registration) {
+        static READER: OnceLock<ProbeReader> = OnceLock::new();
+        let now = Instant::now();
+        if self.low.is_some() || self.next.is_some_and(|next| now < next) {
+            return;
+        }
+        self.next = Some(now + Self::EVERY);
+        self.low = low(&std::mem::take(&mut self.asked));
+        let Ok(scan) = store.scan() else { return };
+        let (reader, end) = (READER.get_or_init(ProbeReader::default), disk_deadline());
+        for policy in policies_for(&scan.leases, registration, true) {
+            let reads = reader.submit_paths(policy.paths(), end).into_iter();
+            self.asked
+                .extend(reads.map(|(_, read)| (policy.floor(), read)));
+        }
+    }
+
+    /// What the first disk that fell below its floor had left then, and its floor.
+    pub(crate) fn low(self) -> Option<String> {
+        self.low
+    }
+}
+
+/// Each disk of `reads` that is below its floor, once however many of the paths lie on it.
+fn low(reads: &[(Amount, Arc<Pending>)]) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let low: Vec<_> = reads
+        .iter()
+        .filter_map(|(floor, read)| {
+            let space = read.ready()?;
+            let floor = floor.of(space.total);
+            (space.available < floor && seen.insert(space.filesystem_device)).then(|| {
+                fastgate_schedule::reason::reason_text(&Reason::DiskFloor {
+                    path: space.path,
+                    available: space.available,
+                    floor,
+                })
+            })
+        })
+        .collect();
+    (!low.is_empty()).then(|| low.join(". "))
 }
 
 fn disk_deadline() -> Instant {
     Instant::now() + fastgate_base::bounded_io::remaining(fastgate_base::bounded_io::READ_TIMEOUT)
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Pending {
     measured: Mutex<Option<Reading>>,
     changed: Condvar,
@@ -194,6 +250,12 @@ impl Pending {
             *value = Some(reading);
             self.changed.notify_all();
         }
+    }
+
+    /// The space read so far; `None` too for a disk that could not be read or that is memory.
+    fn ready(&self) -> Option<Space> {
+        let measured = self.measured.lock().ok()?;
+        measured.clone()?.ok().flatten()
     }
 
     fn wait(&self, end: Instant) -> Reading {
@@ -483,6 +545,38 @@ pub(crate) mod test_probe {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// What a run says of its disks: each one below its floor once, a full one too. A disk that did
+    /// not answer yet, that could not be read or that is memory says nothing.
+    #[test]
+    fn a_working_run_names_each_low_disk_once() {
+        let space = |path: &str, filesystem_device, available| Space {
+            path: path.into(),
+            filesystem_device,
+            total: 100 << 30,
+            user_capacity_ceiling: 90 << 30,
+            available,
+            floor: 0,
+        };
+        let read = |reading: Reading| {
+            let pending = Pending::default();
+            pending.finish(reading);
+            (Amount::Percent(5), Arc::new(pending))
+        };
+        let mut reads = vec![
+            (Amount::Percent(5), Arc::new(Pending::default())),
+            read(Err("no such disk".into())),
+            read(Ok(None)),
+            read(Ok(Some(space("/roomy", 1, 5 << 30)))),
+        ];
+        assert_eq!(low(&reads), None);
+        reads.push(read(Ok(Some(space("/home", 2, 4 << 30)))));
+        reads.push(read(Ok(Some(space("/home/build", 2, 4 << 30)))));
+        reads.push(read(Ok(Some(space("/full", 3, 0)))));
+        let said = "/home has 4.0 GiB free, below the disk floor of 5.0 GiB. \
+                    /full has 0 B free, below the disk floor of 5.0 GiB";
+        assert_eq!(low(&reads).as_deref(), Some(said));
+    }
 
     #[test]
     fn a_kept_reader_reuses_a_stalled_probe_instead_of_starting_another() {

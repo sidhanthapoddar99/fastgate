@@ -207,6 +207,7 @@ fn used(peak: u64) -> crate::history::MeasuredRun {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     crate::history::MeasuredRun::judged(&finished, 0).expect("measured")
 }

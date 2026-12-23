@@ -131,6 +131,7 @@ fn used(peak: u64) -> MeasuredRun {
         handoff_wait: None,
         temp: None,
         unmeasured: None,
+        disk_low: None,
     };
     MeasuredRun::judged(&finished, 0).unwrap()
 }
