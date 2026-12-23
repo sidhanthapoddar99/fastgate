@@ -740,6 +740,7 @@ mod tests {
             handoff: None,
             baseline: Default::default(),
             starts: Default::default(),
+            unsettled: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
             warnings: Vec::new(),

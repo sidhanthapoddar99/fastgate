@@ -80,6 +80,8 @@ fn look_up_eligible<'t>(
         decision.reused.remove(name);
         let first = job.passed.first().map_or(name, String::as_str);
         done.unverified(cache.blocked_preparation(name, first, &job.seal));
+    } else if let (Some(name), Some(job)) = (consumer, req.prepared) {
+        cache.rest_on_prepared(name, &job.seal);
     }
     decision.reused
 }
@@ -120,6 +122,31 @@ pub(super) fn behind(
     cache: &verdict_cache::Run<'_>,
 ) -> Vec<verdict_cache::Asked> {
     let passed = |name: &String| done.reports.iter().any(|s| s.passed && s.name == *name);
+    needing(req, step, place, cache, |name, steps, above| {
+        steps.iter().all(passed) && verdict_cache::unsaid(req.config, above, &req.config.runs[name])
+    })
+}
+
+/// Each target or part of the run that needs `step` and may reuse a pass, but whose own turn has
+/// not come.
+pub(super) fn waiting(
+    req: &Request<'_>,
+    step: &str,
+    place: (&dyn crate::machine::Share, Option<&super::RunUnit>),
+    cache: &verdict_cache::Run<'_>,
+) -> Vec<verdict_cache::Asked> {
+    needing(req, step, place, cache, |name, _, _| cache.waits(name))
+}
+
+/// Each target or part of the run that needs `step`, may reuse a pass and that `keep` keeps. It
+/// gets the name, every step the target needs, and those of the `parts` target above it.
+fn needing(
+    req: &Request<'_>,
+    step: &str,
+    place: (&dyn crate::machine::Share, Option<&super::RunUnit>),
+    cache: &verdict_cache::Run<'_>,
+    keep: impl Fn(&str, &[String], &[String]) -> bool,
+) -> Vec<verdict_cache::Asked> {
     let mut asked = Vec::new();
     for (index, name) in req.targets.iter().enumerate() {
         for leaf in req.config.graph.leaves(name).unwrap_or_default() {
@@ -130,8 +157,7 @@ pub(super) fn behind(
             };
             if req.part.is_none_or(|part| part == name)
                 && leaf.prepares.iter().any(|needed| needed == step)
-                && leaf.prepares.iter().all(passed)
-                && verdict_cache::unsaid(req.config, above, &req.config.runs[name])
+                && keep(name, &leaf.prepares, above)
                 && let Some((name, env)) = keyed(req, (index, name), place, cache)
             {
                 asked.push((name, env, above.to_vec()));

@@ -333,8 +333,10 @@ mod cargo_hint;
 mod ignored_parents;
 mod made_cwd;
 mod made_languages;
+mod one_after_another;
 mod preparation;
 mod provisional;
+mod rewritten;
 mod timeout;
 
 /// The width variables a child of the run left in `file`: its threads, then Cargo's jobs.

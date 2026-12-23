@@ -366,6 +366,34 @@ impl Whole {
         self.moved(after).filter(same).cloned().collect()
     }
 
+    /// Whether the later look `now` found the same content in every listed file of the key, and if
+    /// not, one path that differs when the key opens it.
+    pub(super) fn same_content(&self, now: &Self) -> Result<(), Option<PathBuf>> {
+        if self.files() == now.files() {
+            return Ok(());
+        }
+        let (was, is) = (&self.kept.files, &now.kept.files);
+        let mut paths = was.paths().chain(is.paths());
+        let differs =
+            |path: &&Path| (self.opens(path) || now.opens(path)) && was.file(path) != is.file(path);
+        Err(paths.find(differs).map(Path::to_owned))
+    }
+
+    /// An ignored file that `counts` holds and that the later look `now` found changed. With
+    /// `writes` also one that something wrote again with what it held, unless a step may.
+    pub fn ignored_change(
+        &self,
+        now: &Self,
+        writes: bool,
+        counts: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        let mut moved = self.ignored.moved(&now.ignored).into_iter();
+        moved.find(|path| {
+            let same = self.ignored.same(&now.ignored, path);
+            counts(path) && (!same || writes && !self.made.may_write(path, false))
+        })
+    }
+
     /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.
     pub(super) fn folder_stamps(&self) -> Option<[u8; 32]> {
         self.ignored.folder_stamps()

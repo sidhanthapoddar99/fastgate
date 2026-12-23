@@ -31,6 +31,8 @@ Changed
 
 Fixed
 
+- **A pass no longer describes a file that its step did not see.** When several targets ran one after another behind one step, and somebody edited a file while the step or an earlier target ran, a later target could store a pass for the new file although the step had read the old one. Now it stores none, says which file changed, and the next run starts it again.
+- **Two targets behind a step that writes one of their files again no longer end every run with exit 3** (`FG6025`), also when the file holds the same bytes. They run, and the note names the file. They keep no pass until the step leaves the file alone or names it in `outputs`, as one such target always did. If Git ignores the file and the step names no `inputs`, the pass is kept.
 - **On Linux, tests can put a socket into their temporary folder again.** Its path had 78 characters, and a socket's path may have about 100 in all, so .NET projects on the new test platform ended with exit 3 and `FG6021`. The path is 28 characters shorter now.
 - **A Ruff unit reads the debug notes of every Ruff release.** With Ruff 0.17.7, a project with `requires-python` and no `[tool.ruff]` ended with exit 3 and `FG9004`, because one note had new words. fastgate now reads only the files that Ruff names and their count, which must match.
 - **A warning of uv no longer stops a lint or typecheck unit** with `launcher = ["uv", "run"]`. uv writes one for a project without `requires-python`, for example, and the unit ended with exit 3 and `FG9003`.

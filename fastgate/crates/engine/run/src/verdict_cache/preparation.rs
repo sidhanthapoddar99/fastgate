@@ -12,6 +12,8 @@ use tempfile::NamedTempFile;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Revision {
     pub snapshot: String,
+    /// The digest of what no file of the checkout holds, such as the tools.
+    pub facts: String,
     pub paths: std::sync::Arc<Preparation>,
 }
 
@@ -56,6 +58,9 @@ pub fn ready_after(before: &Revisions, after: &Revisions) -> bool {
 pub struct Seal {
     pub folders: Option<[u8; 32]>,
     pub change: Option<PreparationChange>,
+    /// Why the target stores no pass, though it may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsettled: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<SealedFile>,
     /// Why `details` is absent, when the coordinator tried to write it.
@@ -205,6 +210,7 @@ impl Run<'_> {
         let row = before.map_err(|why| why.0.clone()).and_then(|before| {
             Ok(Revision {
                 snapshot: before.key().into(),
+                facts: before.facts_digest(),
                 paths: before.inputs().shared_preparation().map_err(|why| why.0)?,
             })
         });

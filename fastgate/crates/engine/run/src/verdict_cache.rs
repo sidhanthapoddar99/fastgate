@@ -36,6 +36,8 @@ mod shadow;
 mod snapshot;
 mod suites;
 mod tools;
+pub mod unsettled;
+mod waiting;
 
 pub use after_steps::Content;
 use after_steps::IgnoredLook;
@@ -171,6 +173,9 @@ pub struct Run<'a> {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// What the run found of the ignored files right after the steps of each target.
     after_steps: BTreeMap<String, IgnoredLook>,
+    /// The last look at each target that waits for its turn while a step it needs runs for
+    /// another one.
+    seen: BTreeMap<String, waiting::Seen>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
     /// Whether this process may still make them. A worker never may, because its coordinator did.
@@ -396,6 +401,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             after_steps: BTreeMap::new(),
+            seen: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
             makes_build_folders: true,
             run_started: None,
@@ -1164,6 +1170,9 @@ impl Run<'_> {
             return Decided::default();
         }
         let mut decided = self.decide_all(&once);
+        for (target, _) in &once {
+            self.rest_on_steps(target);
+        }
         self.make_build_folders(&once, &mut decided);
         decided
     }

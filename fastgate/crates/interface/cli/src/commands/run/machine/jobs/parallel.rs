@@ -29,6 +29,7 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
+use fastgate_run::verdict_cache::unsettled::Unsettled;
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -150,6 +151,8 @@ struct Batch {
     /// From where each leaf that may store a pass starts: the look before the first worker or, for
     /// one that needs the shared steps, the look after them.
     starts: Starts,
+    /// The leaves that store no pass, because the shared steps never left their inputs alone.
+    unsettled: Unsettled,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
     /// The memory that the run's builds and test processes share, once it is known.
@@ -272,6 +275,7 @@ impl Driver<'_, '_> {
             handoff: None,
             baseline: Default::default(),
             starts: Starts::new(),
+            unsettled: Unsettled::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             allowance: None,
             warnings: Vec::new(),
@@ -645,6 +649,8 @@ impl Driver<'_, '_> {
                         .filter(|_| prepare::needs_steps(config, id))
                         .cloned()
                         .map(|mut prepared| {
+                            let unsettled = batch.unsettled.get(id.run_name());
+                            prepared.seal.unsettled = unsettled.cloned();
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
                                 for peer in batch.active.keys().take(3) {
@@ -967,6 +973,7 @@ impl Driver<'_, '_> {
         }
         batch.starts.extend(after.starts);
         batch.baseline = after.revisions;
+        batch.unsettled = after.unsettled;
         batch.steps.extend(reports);
         batch.steps_said = said;
         batch.prepared = Some(prepared);

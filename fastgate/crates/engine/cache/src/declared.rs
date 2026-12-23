@@ -260,6 +260,18 @@ impl RunInputs {
         Ok(())
     }
 
+    /// Whether the later look `now` found what this one did in every listed file and declared
+    /// input, whoever wrote one of them again in between. An error names a path that differs.
+    pub fn same_content(&self, now: &Self) -> Result<(), Option<PathBuf>> {
+        self.whole.same_content(&now.whole)?;
+        let differs = |(was, is): &(&InputStamp, &InputStamp)| was != is;
+        match self.stamps.iter().zip(&now.stamps).find(differs) {
+            Some((stamp, _)) => Err(Some(stamp.key().0.to_path_buf())),
+            None if self.stamps.len() != now.stamps.len() => Err(None),
+            None => Ok(()),
+        }
+    }
+
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
     /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
     /// folders of declared reads, which [`Self::folder_stamps`] gives.

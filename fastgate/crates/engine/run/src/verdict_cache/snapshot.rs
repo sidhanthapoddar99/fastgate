@@ -211,6 +211,16 @@ impl Snapshot {
         })
     }
 
+    /// The digest of every fact.
+    pub(super) fn facts_digest(&self) -> String {
+        let hash = Sha256::new_with_prefix(b"fastgate-snapshot-facts-v1\0");
+        format!(
+            "{}:{}",
+            self.with_facts(hash, false),
+            self.toolchain_digest()
+        )
+    }
+
     /// The digest of `hash` with the compiler and Cargo facts, or with every other one, added.
     fn with_facts(&self, mut hash: Sha256, toolchain: bool) -> String {
         for (key, value) in &self.facts {
