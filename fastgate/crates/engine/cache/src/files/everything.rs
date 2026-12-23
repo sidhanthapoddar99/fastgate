@@ -4,10 +4,11 @@
 pub(crate) mod git;
 
 use super::ignored::Entries;
-use super::stamp::{Stamp, shut};
+use super::stamp::Stamp;
 use super::{Files, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
+use fastgate_base::fs::file::shut;
 use sha2::{Digest, Sha256};
 use std::fs::{self, Metadata};
 use std::io;

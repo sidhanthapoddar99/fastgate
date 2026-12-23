@@ -190,7 +190,7 @@ fn folders_past_the_bound_are_one_gap() {
 }
 
 #[test]
-fn unreadable_folder_is_a_gap_and_others_still_work() {
+fn a_folder_that_opens_only_by_name_is_a_gap_and_others_still_work() {
     let (_dir, root) = root();
     let (locked, open) = (root.join("locked"), root.join("open/f"));
     put(&locked.join("x"), "x");
@@ -202,9 +202,20 @@ fn unreadable_folder_is_a_gap_and_others_still_work() {
         return;
     }
     settle(&[&open]);
-    let observer = arm(&root);
-    read(&open);
-    let observed = observer.finish();
+    let observe = || {
+        let observer = arm(&root);
+        read(&open);
+        observer.finish()
+    };
+    let shut = observe();
+    assert_eq!(shut.stable, set(&[&open]));
+    assert!(
+        shut.gaps.is_empty(),
+        "nobody here reads in it: {:?}",
+        shut.gaps
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+    let observed = observe();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(observed.stable, set(&[&open]));
     assert_eq!(observed.gaps.len(), 1, "{:?}", observed.gaps);

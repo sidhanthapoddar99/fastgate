@@ -401,3 +401,18 @@ fn later() -> (i64, i64) {
 fn hashed() -> u64 {
     HASHED.with(|hashed| hashed.load(std::sync::atomic::Ordering::Relaxed))
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_shut_to_this_user_has_not_moved_until_it_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = ignoring("data\n");
+    fixture.write("data/kept/version", "19");
+    let kept = fixture.root.join("data/kept");
+    let mode = |mode| fs::set_permissions(&kept, fs::Permissions::from_mode(mode)).expect("a mode");
+    mode(0o0);
+    let counted = record(&fixture, &all());
+    assert_eq!(moved(&fixture, &counted), None);
+    mode(0o700);
+    assert_eq!(moved(&fixture, &counted).as_deref(), Some("data/kept/"));
+}

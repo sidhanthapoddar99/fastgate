@@ -185,9 +185,15 @@ fn list(
             });
         }
     };
-    let entries = fs::read_dir(path)
-        .map_err(|error| cannot(error, gaps))
-        .ok()?;
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        // Nothing that the run starts can read or write in it.
+        Err(error) if fastgate_base::fs::file::shut(path, &error) => return None,
+        Err(error) => {
+            cannot(error, gaps);
+            return None;
+        }
+    };
     let (mut files, mut folders) = (HashMap::new(), Vec::new());
     for entry in entries {
         let entry = entry.map_err(|error| cannot(error, gaps)).ok()?;

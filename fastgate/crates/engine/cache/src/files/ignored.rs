@@ -38,6 +38,9 @@ use std::time::Instant;
 pub use walk::runs as is_program;
 use walk::{Phase, Walk};
 
+/// What stands for a folder that this user may not open.
+const SHUT: [u8; 32] = [1; 32];
+
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];
 
@@ -448,6 +451,7 @@ fn collect(
         mut unwatched,
         mut uncovered,
         counted,
+        shut,
         folder_links,
         chains,
         ends,
@@ -473,10 +477,15 @@ fn collect(
         chain.bind(&name, &mut read)?;
     }
     // The slash keeps a folder apart from a file of the same name.
-    let counted = counted.into_iter().map(|path| (path + "/", [0; 32]));
+    let content = |path: &String| if shut.contains(path) { SHUT } else { [0; 32] };
+    let counted = counted.into_iter().map(|path| {
+        let content = content(&path);
+        (path + "/", content)
+    });
     read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
+    revisions.extend(shut.iter().map(|path| (format!("{path}/"), SHUT)));
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),

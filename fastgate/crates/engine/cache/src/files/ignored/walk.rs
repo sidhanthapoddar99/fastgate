@@ -71,6 +71,8 @@ pub(super) struct Walk<'a> {
     /// not count. A test that writes into it fails in a checkout that lacks it. One that holds only
     /// folders is there when they are, and says nothing when all of them are caches.
     pub(super) counted: Vec<String>,
+    /// The folders among them that this user may not open.
+    pub(super) shut: BTreeSet<String>,
     /// The links to folders that lie where the key looks, whatever the walk makes of them. What
     /// lies behind one counts where it lies, which a key over some folders may not hold.
     pub(super) folder_links: BTreeSet<String>,
@@ -114,6 +116,7 @@ impl<'a> Walk<'a> {
             unwatched: Vec::new(),
             uncovered: Vec::new(),
             counted: Vec::new(),
+            shut: BTreeSet::new(),
             folder_links: BTreeSet::new(),
             chains: BTreeMap::new(),
             ends: BTreeSet::new(),

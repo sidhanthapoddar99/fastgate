@@ -194,8 +194,15 @@ fn a_folder_that_nobody_here_may_open_ends_no_reuse() {
             set_permissions(&kept, Permissions::from_mode(0o0)).expect("a mode");
             assert!(!project.reused(), "the first run");
             let (reused, notes) = project.green();
+            let shut = project.selected();
             set_permissions(&kept, Permissions::from_mode(0o700)).expect("a mode");
             assert!(reused, "{step}{notes}");
+            assert_eq!(shut, 0, "{step}");
+            assert_eq!(
+                project.selected(),
+                project.targets.len(),
+                "it opened: {step}"
+            );
         });
     }
 }

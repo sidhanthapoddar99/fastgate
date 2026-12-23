@@ -1,9 +1,10 @@
 //! What one look at one path finds.
 
 use super::Stop;
-use super::stamp::{Stamp, Time, denied, refused, sealed, unreadable};
+use super::stamp::{Stamp, Time, refused, sealed, unreadable};
 use crate::outputs::excluded;
 use fastgate_base::forbidden;
+use fastgate_base::fs::file::denied;
 use fastgate_base::fs::regular;
 use sha2::{Digest, Sha256};
 use std::fs;

@@ -207,6 +207,8 @@ impl Recheck {
         };
         let found = match installed {
             _ if was.0 == Row::THERE => return Now::Same,
+            // A folder that counts by itself and has a revision was shut to this user.
+            false if path.ends_with('/') => self.shut(path).then(|| was.clone()),
             true => self.mark(path, was),
             false => self.file(path, was, there),
         };
@@ -221,6 +223,11 @@ impl Recheck {
         } else {
             Now::Again(row)
         }
+    }
+
+    fn shut(&self, folder: &str) -> bool {
+        let full = self.look.root.join(folder);
+        std::fs::read_dir(&full).is_err_and(|why| file::shut(&full, &why))
     }
 
     fn link(&self, folder: &str) -> bool {
