@@ -2,11 +2,14 @@
 //! claim protect its descendants if the launcher dies. Recovery only removes marked directories.
 
 mod claim;
+mod folder;
 mod read;
 mod tree;
 mod usage;
 
 use claim::Claim;
+use folder::{QUEUE_PREFIX, queue_root_at};
+pub(crate) use folder::{QueueFolder, existing_root};
 pub use read::staging_logs;
 use usage::Root;
 pub use usage::TempUsage;
@@ -74,28 +77,16 @@ pub(crate) struct TempRun {
 }
 
 impl TempRun {
-    /// The folder for the run folders of the queue whose identity is `queue`, made when missing.
-    /// Every queue of the account has its own, because two queues number their runs separately:
-    /// in one shared folder, a sweep by one could remove a folder the other still uses.
-    pub(crate) fn root(queue: &str) -> io::Result<PathBuf> {
-        let (base, parent) = open_root(true)?;
-        let name = queue_folder(queue)?;
-        queue_root(&parent, &name)?;
-        Ok(base.join(name))
-    }
-
     pub(crate) fn start(
         root: &Path,
         registration: Registration,
         owner: Owner,
         limits: TempLimits,
     ) -> io::Result<Self> {
-        let handle = tree::open_dir(root)?;
-        check_private(&handle)?;
-        if !is_tmpfs(&handle)? {
-            return Err(io::Error::other("temporary root is not RAM-backed tmpfs"));
-        }
+        queue_root_at(root)?;
         let (mut claim, reservation) = Claim::reserve(root, registration, owner)?;
+        // The claim in it keeps the folder from here on, so this is the one the claim is in.
+        let handle = queue_root_at(root)?;
         fs::mkdirat(&handle, claim.name(), Mode::RWXU)?;
         let directory = tree::subdir(&handle, claim.name())?;
         check_private(&directory)?;
@@ -149,15 +140,6 @@ impl TempRun {
         self.claim.remove(&self.root)?;
         Ok((!self.incomplete).then_some(self.usage))
     }
-}
-
-/// The folder for the run folders of the queue whose identity is `queue`, to read in. Nothing is
-/// made.
-pub(crate) fn existing_root(queue: &str) -> io::Result<PathBuf> {
-    let (base, parent) = open_root(false)?;
-    let name = queue_folder(queue)?;
-    check_private(&tree::subdir(&parent, OsStr::new(&name))?)?;
-    Ok(base.join(name))
 }
 
 /// The folder that holds every run's temporary folders: the one the user names, or the first of
@@ -218,29 +200,6 @@ fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
     Ok((base.join(name), root))
 }
 
-const QUEUE_PREFIX: &str = "queue-";
-
-/// The name of a queue's folder under the account's RAM folder: the first group of its identity,
-/// which is random. Tests put sockets into the folders below, and a socket's path may only have
-/// about a hundred characters, so the whole identity takes too many.
-fn queue_folder(queue: &str) -> io::Result<String> {
-    fastgate_base::RunId::new(queue)
-        .map_err(|_| io::Error::other("the queue's identity is not a plain name"))?;
-    let first = queue.split('-').next().unwrap_or(queue);
-    Ok(format!("{QUEUE_PREFIX}{first}"))
-}
-
-/// The queue's folder `name` in the account's RAM folder `parent`, made when missing, private.
-fn queue_root(parent: &OwnedFd, name: &str) -> io::Result<OwnedFd> {
-    match fs::mkdirat(parent, name, Mode::RWXU) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-        Err(error) => return Err(error.into()),
-    }
-    let root = tree::subdir(parent, OsStr::new(name))?;
-    check_private(&root)?;
-    Ok(root)
-}
-
 /// The folder that holds this account's run folders, there or not. A test build names one only
 /// when `FASTGATE_TMPFS_DIR` sets its base, so it never reaches the account's own.
 pub fn tmpfs_folder() -> Option<PathBuf> {
@@ -280,17 +239,18 @@ fn is_tmpfs(fd: &OwnedFd) -> io::Result<bool> {
 pub(crate) fn sweep_queue(root: &Path, queue: &str) -> io::Result<()> {
     sweep(root)?;
     let earlier = root.with_file_name(format!("{QUEUE_PREFIX}{queue}"));
-    match sweep(&earlier) {
-        Err(why) if why.kind() != io::ErrorKind::NotFound => {
-            eprintln!("fastgate: could not sweep {}: {why}", earlier.display());
-        }
-        _ => {}
+    if let Err(why) = sweep(&earlier) {
+        eprintln!("fastgate: could not sweep {}: {why}", earlier.display());
     }
     Ok(())
 }
 
 fn sweep(root: &Path) -> io::Result<()> {
-    let root = tree::open_dir(root)?;
+    let root = match tree::open_dir(root) {
+        // The last run in it removed it, so nothing is left to sweep.
+        Err(rustix::io::Errno::NOENT) => return Ok(()),
+        root => root?,
+    };
     check_private(&root)?;
     let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;
     for entry in Dir::read_from(&root)? {

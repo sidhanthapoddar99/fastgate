@@ -1,9 +1,13 @@
 //! What a person is told about the watch on ignored files: each line names the file and the
 //! config line that settles it.
 
-use super::observed::{BOUND, Stamped};
+use super::Withheld;
+use super::observed::{BOUND, Stamped, with_more};
 use crate::process::redact::Redactor;
 use crate::verdict_cache::Run;
+use crate::verdict_cache::{Pending, snapshot::Snapshot};
+use fastgate_cache::Unkeyable;
+use fastgate_cache::declared::{FoundFiles, Outputs};
 use fastgate_diag::{
     Diagnostic,
     codes::{
@@ -13,7 +17,7 @@ use fastgate_diag::{
 };
 use fastgate_reuse::observe::Gap;
 use fastgate_workspace::config::FastIgnore;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Run<'_> {
     /// One warning per run for what could not be watched. It never keeps a pass from being stored.
@@ -27,35 +31,86 @@ impl Run<'_> {
         }
     }
 
-    /// `path`, an ignored file, was read and changed during the run, so the run stores no pass. The
-    /// watch sees that a file was read, and not by which program.
-    pub(super) fn warn_changed(&mut self, target: &str, path: &Path, why: &mut String) {
-        let Some(shown) = self.visible_ignored(path) else {
-            self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a program read it while `{target}` ran. The pass was not stored."));
-            return;
-        };
-        let mut text = format!(
-            "`{shown}` changed while `{target}` ran, after a program read it, and Git ignores it, so \
-             the pass is not stored and the next run starts `{target}` again."
-        );
-        if let Some(advice) = super::super::cargo_advice::program(
-            self.loaded,
-            &self.place.repo,
-            self.redactor(),
-            path,
-            true,
-        ) {
-            why.push_str(". ");
-            why.push_str(&advice);
-            text.push(' ');
-            text.push_str(&advice);
-            self.warn(&RUN_WRITES_INPUT, &text);
-            return;
+    /// The end of a target whose pass is `held` back, with the look after its run, which says what
+    /// else the run wrote. All of it is told now, so no later run finds one more.
+    pub(in crate::verdict_cache) fn hold_back(
+        &mut self,
+        target: &str,
+        held: Withheld,
+        looked: Option<(Pending, Result<Snapshot, Unkeyable>)>,
+    ) -> String {
+        if held.changed.is_empty() {
+            return held.why;
         }
-        if let Some(offer) = self.rewrites_line([path], 0) {
+        let mut wrote = Outputs::default();
+        if let Some((pending, Ok(after))) = &looked {
+            let outputs = Some(&mut wrote);
+            // The pass is refused whatever this answers.
+            let _ = (pending.before).verify_unchanged(after, outputs, self.redactor(), &|_| None);
+        }
+        let why = self.refuse_changed(target, held, &wrote.put_back);
+        if let Some(change) = wrote.warning.take() {
+            self.tell_what_it_writes(target, change, &wrote.changed_in);
+        }
+        why
+    }
+
+    /// The ignored files that `held` names were read and changed during the run, so the run stores no
+    /// pass. The watch sees that a file was read, and not by which program. The files `put_back` would
+    /// be the next reason, so the lines to commit name them too. Gives why no pass is stored.
+    fn refuse_changed(&mut self, target: &str, held: Withheld, put_back: &FoundFiles) -> String {
+        let Withheld { mut why, changed } = held;
+        let shown: Vec<_> = changed
+            .iter()
+            .filter_map(|path| self.visible_ignored(path))
+            .collect();
+        let Some(first) = shown.first() else {
+            self.warn(&RUN_WRITES_INPUT, &protected_text(target, changed.len()));
+            return why;
+        };
+        let mut text = changed_text(target, first, changed.len());
+        if let Some(first) = put_back.files.first() {
+            let back = with_more(format!("`{}`", first.display()), put_back.count());
             text.push_str(&format!(
-                " If `{target}` is the only program that writes it during its run, commit these \
+                " {back} {} written too, with what was there before.",
+                was(put_back.count())
+            ));
+        }
+        // A program in a build folder has advice of its own, and no line settles it.
+        let advice = |path: &PathBuf| self.program_advice(path);
+        let (programs, files): (Vec<_>, Vec<_>) =
+            changed.iter().partition(|path| advice(path).is_some());
+        if let Some(advice) = programs.first().and_then(|path| advice(path)) {
+            why.push_str(&format!(". {advice}"));
+            text.push_str(&format!(" {advice}"));
+        }
+        // A line without the protected files would not settle it.
+        if shown.len() == changed.len() {
+            text.push_str(&self.changed_remedy(target, &files, put_back));
+        }
+        self.warn(&RUN_WRITES_INPUT, &text);
+        why
+    }
+
+    fn program_advice(&self, path: &Path) -> Option<String> {
+        let repo = &self.place.repo;
+        super::super::cargo_advice::program(self.loaded, repo, self.redactor(), path, true)
+    }
+
+    /// The lines that say the run writes `files` and `put_back`, and for one file alone the rule that
+    /// leaves it out.
+    fn changed_remedy(&self, target: &str, files: &[&PathBuf], put_back: &FoundFiles) -> String {
+        let mut text = String::new();
+        let all = files.iter().copied().chain(&put_back.files);
+        if let Some(offer) = self.rewrites_line(all.map(PathBuf::as_path), put_back.more) {
+            text.push_str(&format!(
+                " If `{target}` is the only program that writes {} during its run, commit these \
                  lines in {}:\n[target.{target}]\n{}\n",
+                if files.len() + put_back.count() == 1 {
+                    "it"
+                } else {
+                    "them"
+                },
                 self.config_of(target),
                 offer.line
             ));
@@ -63,11 +118,12 @@ impl Run<'_> {
                 text.push_str(&format!("{note}."));
             }
         }
-        if let Some(hint) = self.place.exclude.hint(path) {
-            text.push(' ');
-            text.push_str(&hint);
+        if let ([only], true) = (files, put_back.is_empty())
+            && let Some(hint) = self.place.exclude.hint(only)
+        {
+            text.push_str(&format!(" {hint}"));
         }
-        self.warn(&RUN_WRITES_INPUT, &text);
+        text
     }
 
     /// The pass of `target` now checks ignored files a test opened.
@@ -92,6 +148,29 @@ impl Run<'_> {
         let shown = self.redactor().apply(text);
         self.wrong.push(Diagnostic::warning(code, shown));
     }
+}
+
+fn was(count: usize) -> &'static str {
+    if count == 1 { "was" } else { "were" }
+}
+
+fn protected_text(target: &str, count: usize) -> String {
+    let (files, them) = match count {
+        1 => ("1 protected ignored file".to_owned(), "it"),
+        n => (format!("{n} protected ignored files"), "them"),
+    };
+    format!(
+        "{files} changed after a program read {them} while `{target}` ran. The pass was not stored."
+    )
+}
+
+fn changed_text(target: &str, first: &str, count: usize) -> String {
+    let files = with_more(format!("`{first}`"), count);
+    let them = if count == 1 { "it" } else { "them" };
+    format!(
+        "{files} changed while `{target}` ran, after a program read {them}, and Git ignores {them}, so \
+         the pass is not stored and the next run starts `{target}` again."
+    )
 }
 
 fn stamped_text(

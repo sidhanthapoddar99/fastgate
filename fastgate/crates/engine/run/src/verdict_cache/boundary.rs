@@ -184,6 +184,22 @@ pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
     })
 }
 
+/// Why a run stores no pass of a target that passed.
+pub(super) struct Withheld {
+    pub(super) why: String,
+    /// The ignored files that were read and changed, relative to the checkout's top.
+    pub(super) changed: Vec<PathBuf>,
+}
+
+impl Withheld {
+    pub(super) fn new(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            changed: Vec::new(),
+        }
+    }
+}
+
 impl Run<'_> {
     /// Plans the watch of a target that runs fresh: the ignored entries its key leaves out, in
     /// its reach.
@@ -264,13 +280,30 @@ impl Run<'_> {
         }
     }
 
-    /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
-    /// passing target can store a pass, so only its watch costs a stamp or a warning.
-    pub(super) fn conclude_watch(
+    /// Why the run stores no pass of `target`, which passed: what the watch saw, and what became of
+    /// the files its last pass learned. Both looks end before anything is said, so one run names every
+    /// file. What the watch adds to the pass goes into `pending`.
+    pub(super) fn withheld(
         &mut self,
         target: &TargetReport,
         pending: &mut Pending,
-    ) -> Option<String> {
+    ) -> Option<Withheld> {
+        let watched = self.conclude_watch(target, pending);
+        let learned = self.recheck_learned(target, pending);
+        match (watched, learned) {
+            (Some(mut watched), Some(learned)) => {
+                let named = |path: &PathBuf| watched.changed.contains(path);
+                let more: Vec<_> = learned.changed.into_iter().filter(|p| !named(p)).collect();
+                watched.changed.extend(more);
+                Some(watched)
+            }
+            (watched, learned) => watched.or(learned),
+        }
+    }
+
+    /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
+    /// passing target can store a pass, so only its watch costs a stamp or a warning.
+    fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let observed = std::mem::take(&mut pending.watch).observed()?;
         if target.status != TargetStatus::Passed {
             return None;
@@ -281,7 +314,7 @@ impl Run<'_> {
         }
         let claims = match self.claims(target, pending) {
             Ok(claims) => claims,
-            Err(why) => return Some(format!("{why}, so no pass is stored")),
+            Err(why) => return Some(Withheld::new(format!("{why}, so no pass is stored"))),
         };
         let root = pending.before.files.root();
         let view = observed::View {
@@ -293,15 +326,13 @@ impl Run<'_> {
                     || fastgate_base::ignored::build_state(path)
             },
         };
-        let mut done = observed::conclude(observed, &view, observed::BOUND);
-        if let (Some(path), Some(why)) = (&done.changed, &mut done.withhold) {
-            self.warn_changed(&target.name, path, why);
-        }
+        let done = observed::conclude(observed, &view, observed::BOUND);
         if let Some(stamped) = &done.stamped {
             self.warn_stamped(&target.name, stamped);
         }
         pending.observed.extend(done.stamps);
         pending.learned.learn(&done.learned);
-        done.withhold
+        let changed = done.changed;
+        done.withhold.map(|why| Withheld { why, changed })
     }
 }

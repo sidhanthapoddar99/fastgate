@@ -31,6 +31,8 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
         let path = Path::new(path.trim());
         assert!(path.starts_with(&ram) && path.ends_with("data"), "{path:?}");
         assert!(!path.exists(), "{path:?} survived lease retirement");
+        let queue = path.ancestors().nth(2).unwrap();
+        assert!(!queue.exists(), "{queue:?} is left with no run in it");
         path.to_owned()
     };
     invoke();

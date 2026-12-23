@@ -99,6 +99,72 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
+/// A suite that builds its fixtures again, in folders whose names keep them out of the key, and that
+/// puts a listed file back. One message names all of it, and the line it prints settles all of it.
+#[test]
+fn every_file_a_run_reads_and_writes_is_named_in_the_first_message() {
+    let files = [
+        "a/dist/x.js",
+        "b/dist/x.js",
+        "c/dist/x.js",
+        "c/dist/deep/x.js",
+        "d/dist/x.js",
+        "e/dist/x.js",
+        "f/dist/x.js",
+        "g/dist/x.js",
+    ];
+    let names = files.map(|file| format!("data/{file}"));
+    let script = format!(
+        "for f in {}; do cat $f > /dev/null; printf seed > $f; done\n\
+         kept=$(cat data/seed.txt); printf '%s' \"$kept\" > data/seed.txt\n",
+        names.join(" ")
+    );
+    let project = lane(&script);
+    project.write(".gitignore", "/target\ndist/\n/data/fixture.log\n");
+    for name in names.iter().map(String::as_str).chain(["data/seed.txt"]) {
+        project.write(name, "seed");
+    }
+    commit(project.root(), "a suite that builds its fixtures");
+    for run in ["the first run", "the second run"] {
+        let report = project.fresh(run);
+        let warned = said(&report, "FG6038");
+        assert_eq!(warned.len(), 1, "{report}");
+        let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+        let line = format!(
+            "[target.t]\nrewrites = [\"data/seed.txt\", {}]\n",
+            quoted.join(", ")
+        );
+        assert!(warned[0].contains(&line), "{line}: {}", warned[0]);
+        assert!(!why(&report).contains("was stored"), "{report}");
+        if run == "the second run" {
+            let rewrites = line.lines().nth(1).expect("a line");
+            project.configure(&format!("{LANE}{rewrites}\n"));
+        }
+    }
+    let report = project.fresh("the line as it was printed");
+    assert!(said(&report, "FG6038").is_empty(), "{report}");
+    assert!(why(&report).contains("was stored"), "{report}");
+}
+
+/// One file that the key counts and one that it leaves out, each in its own ignored folder.
+#[test]
+fn a_counted_file_that_changed_is_named_in_the_same_run_as_one_only_read() {
+    let script = "echo run >> data/state/log\ncat data/dist/fixture.json > /dev/null\n\
+                  echo B > data/dist/fixture.json\n";
+    let project = lane(script);
+    project.write(".gitignore", "/target\n/data/dist/\n/data/state/\n");
+    project.write("data/state/log", "seed\n");
+    commit(project.root(), "a suite with a log");
+    let report = project.fresh("the first run");
+    let warned = said(&report, "FG6038");
+    assert_eq!(warned.len(), 2, "{report}");
+    assert!(
+        warned[0].contains("`data/dist/fixture.json` changed"),
+        "{report}"
+    );
+    assert!(warned[1].contains("`data/state/log` changed"), "{report}");
+}
+
 /// A file a test read once is an input from then on. A later run whose test does not read it, while
 /// another program puts other bytes there and the first ones back, stores no pass.
 #[test]
