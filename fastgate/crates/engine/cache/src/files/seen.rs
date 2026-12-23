@@ -1,7 +1,7 @@
 //! What one look at one path finds.
 
 use super::Stop;
-use super::stamp::{Stamp, Time, refused, sealed, unreadable};
+use super::stamp::{Stamp, Time, denied, refused, sealed, unreadable};
 use crate::outputs::excluded;
 use fastgate_base::forbidden;
 use fastgate_base::fs::regular;
@@ -131,8 +131,10 @@ impl Look {
             if let Some(hint) = hint.filter(|hint| hint.vouches(Kind::File, &stamp, None)) {
                 return Ok(*hint);
             }
-            if let Some(digest) = self.read(path, &full, &stamp)? {
-                return Ok(self.seen(Kind::File, stamp, digest));
+            match self.read(path, &full, &stamp)? {
+                Bytes::Hashed(digest) => return Ok(self.seen(Kind::File, stamp, digest)),
+                Bytes::Denied => return Ok(self.private(stamp, None)),
+                Bytes::Moved => {}
             }
         }
         Err(refused(path, "kept changing while it was read"))
@@ -219,23 +221,28 @@ impl Look {
                 false => ("unopened", behind.unopened()),
             });
         }
-        let content = self.read(path, &real, behind)?;
-        let why = "leads to a file that changed while it was read";
-        Ok(("file", content.ok_or_else(|| refused(path, why))?))
+        match self.read(path, &real, behind)? {
+            Bytes::Hashed(content) => Ok(("file", content)),
+            Bytes::Denied => Ok(("unopened", behind.unopened())),
+            Bytes::Moved => Err(refused(
+                path,
+                "leads to a file that changed while it was read",
+            )),
+        }
     }
 
-    /// The digest of the file's bytes, or `None` when they were not those of `stamp` from the
-    /// first to the last.
-    fn read(&self, path: &str, full: &Path, stamp: &Stamp) -> Result<Option<[u8; 32]>, Stop> {
+    /// The digest of the file's bytes, when they were those of `stamp` from the first to the last.
+    fn read(&self, path: &str, full: &Path, stamp: &Stamp) -> Result<Bytes, Stop> {
         let mut file = match regular::open(full) {
             Ok(Some(file)) => file,
-            Ok(None) | Err(regular::Refused::NotRegular(_)) => return Ok(None),
+            Ok(None) | Err(regular::Refused::NotRegular(_)) => return Ok(Bytes::Moved),
+            Err(regular::Refused::Failed(why)) if denied(&why) => return Ok(Bytes::Denied),
             Err(regular::Refused::Failed(why)) => return Err(unreadable(path, &why)),
             Err(regular::Refused::TooLong) => return Err(refused(path, "is too long")),
         };
         let failed = |why: io::Error| unreadable(path, &why);
         if Stamp::of(&file).map_err(failed)? != *stamp {
-            return Ok(None);
+            return Ok(Bytes::Moved);
         }
         let mut hash = Sha256::new();
         // One byte more than the file holds, so one read sees its end.
@@ -258,8 +265,20 @@ impl Look {
                 .fetch_add(stamp.size, std::sync::atomic::Ordering::Relaxed);
             super::tests::after_read();
         }
-        Ok((Stamp::of(&file).map_err(failed)? == *stamp).then(|| hash.finalize().into()))
+        if Stamp::of(&file).map_err(failed)? != *stamp {
+            return Ok(Bytes::Moved);
+        }
+        Ok(Bytes::Hashed(hash.finalize().into()))
     }
+}
+
+/// What one read of a file found.
+enum Bytes {
+    Hashed([u8; 32]),
+    /// The system lets this user not open it, so it counts as a file that is never opened.
+    Denied,
+    /// It is not the file that was looked at before.
+    Moved,
 }
 
 /// Whether a link leads back to itself, and so to nothing.

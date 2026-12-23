@@ -204,6 +204,18 @@ fn shown(path: &str) -> bool {
     super::ignored::visible_ignored(path, |_| false)
 }
 
+/// Whether the system denied the look that failed with `why` to this user. A test and a step run as
+/// the same user, so what fastgate may not open, they may not open either.
+pub(super) fn denied(why: &io::Error) -> bool {
+    why.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// Whether the folder at `full`, whose listing failed with `why`, is shut to this user, who can
+/// enter it no more than list it. One that can be entered still opens a file whose name is known.
+pub(super) fn shut(full: &Path, why: &io::Error) -> bool {
+    denied(why) && fs::symlink_metadata(full.join(".")).is_err_and(|why| denied(&why))
+}
+
 pub(super) fn unreadable(path: &str, why: &io::Error) -> Stop {
     refused(path, &format!("could not be read: {why}"))
 }

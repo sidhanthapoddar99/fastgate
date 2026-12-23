@@ -41,6 +41,7 @@ Runs and the queue
 - A failed pytest case is no longer lost when a database hook leaves a process running. Before, the report said "1 passed, 0 failures", with exit 3.
 - A process that fastgate stopped no longer reads as a possible kill for memory.
 - On a busy Linux machine, a run whose tests all passed no longer ends with exit 3 and "memory.events could not be read" when a finished job is cleaned up at that moment.
+- **An ignored folder that you may not open, such as a container's data folder, no longer ends a run with exit 3** and "incomplete evidence during shared preparation". Your tests may not open it either, so it counts by itself, and a file by its size and time. Only a glob that spells the folder out still needs to read it.
 - On Linux, a run started inside a script that holds the checkout's lock no longer waits for that script for ever when a process between them ends at the wrong moment.
 - A run started inside another run is recognised as part of it in a container where fastgate is process 1, and on a machine without systemd when a parent process ends at that moment. If fastgate cannot tell, it says so.
 - A nested run whose outer run has ended is counted once, not twice. Without systemd slices, a run that idled and is busy again is charged for the threads it uses now.

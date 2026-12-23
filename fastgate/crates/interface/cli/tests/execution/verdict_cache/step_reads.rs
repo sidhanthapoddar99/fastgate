@@ -177,6 +177,29 @@ fn what_a_step_writes_ends_no_reuse() {
     }
 }
 
+/// A container can keep its data in a folder of the checkout that its user may not open. Neither may
+/// a step or a test, so the folder costs no pass, also where a step outside the boundary makes the
+/// whole checkout count.
+#[test]
+fn a_folder_that_nobody_here_may_open_ends_no_reuse() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt;
+    for step in [SCRIPT, "command = ['sh', 'prepare.sh']\n"] {
+        each(step, SAME, |project| {
+            let dir = project.sample.dir.path();
+            write(dir, "prepare.sh", SAME);
+            commit(dir, "a script beside the boundary");
+            write(dir, "data/kept/version", "19\n");
+            let kept = dir.join("data/kept");
+            set_permissions(&kept, Permissions::from_mode(0o0)).expect("a mode");
+            assert!(!project.reused(), "the first run");
+            let (reused, notes) = project.green();
+            set_permissions(&kept, Permissions::from_mode(0o700)).expect("a mode");
+            assert!(reused, "{step}{notes}");
+        });
+    }
+}
+
 #[test]
 fn what_a_step_writes_inside_the_boundary_ends_no_reuse() {
     for bytes in ["echo same", "date +%s%N"] {
