@@ -9,6 +9,7 @@ mod bun;
 mod crashed;
 mod keyed;
 mod lease;
+mod managed;
 mod near;
 mod real;
 mod said;

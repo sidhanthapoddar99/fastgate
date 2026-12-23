@@ -148,10 +148,12 @@ fn keep_a_command(home: &fastgate_store::Home) {
         wait_kind: None,
         edited: None,
         saved_ms: None,
+        uncommitted: None,
         grant_bytes: None,
         grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     };
     let held = Snapshot {

@@ -1,13 +1,16 @@
 //! Everything about one run: what it was, where its time went, what set its end, how it compares
-//! with its usual, what failed, and what came next. `history` is every kept command of its project,
-//! so all of it comes from the records and none of it from a log.
+//! with its usual, what failed, and what came next. `history` is every kept command of its project
+//! and `beside` the commands of every project that can have held it up, so all of it comes from the
+//! records and none of it from a log.
 
+mod behind;
 mod end;
 mod failure;
 mod usual;
 
-pub(crate) use end::alone_at_the_end;
+pub use behind::{Behind, Holder, held_up_in};
 pub use end::{Before, End, Step};
+pub(crate) use end::{alone_at_the_end, from_first_to_last};
 pub use failure::Failure;
 pub(crate) use failure::known_key;
 pub(crate) use usual::LAST;
@@ -15,7 +18,7 @@ pub use usual::{Difference, Usual};
 
 use crate::numbers::{self, Cost, Stage, core_of, core_time, millis, past_wait, stages};
 use crate::summary::RunRow;
-use fastgate_analytics::commands::{Cases, Command, TargetCost, WhyRan};
+use fastgate_analytics::commands::{Cases, Command, TargetCost, UnitCost, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use serde::Serialize;
@@ -26,12 +29,16 @@ pub struct Story {
     pub about: About,
     pub cost: Cost,
     pub stages: Vec<Stage>,
+    /// `None` when it hardly waited in line, or nobody knows.
+    pub behind: Option<Behind>,
     pub grant: Grant,
     /// `None` when no target ran, or when nobody knows when they started and ended.
     pub end: Option<End>,
     /// Those that ran, in the order they started.
     pub targets: Vec<Ran>,
     pub reused: Vec<Pass>,
+    /// Those of a gate's lint, typecheck and check, in the order of their steps' names.
+    pub units: Vec<Unit>,
     /// `None` below three earlier green runs of the same command.
     pub usual: Option<Usual>,
     /// Each cause once.
@@ -50,6 +57,8 @@ pub struct About {
     /// `None` in an export that hides it.
     pub worktree: Option<String>,
     pub commit: Option<String>,
+    /// How many uncommitted files it had, zero for a clean checkout. `None` when nobody knows.
+    pub uncommitted: Option<u32>,
     pub fastgate: String,
     pub started_by: Starter,
     /// What it waited for the longest: the queue's word and its sentence.
@@ -116,6 +125,21 @@ pub struct Pass {
     pub saved_ms: Option<u64>,
 }
 
+/// One unit of a gate's step, such as one linter in one folder.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Unit {
+    /// `lint`, `typecheck` or `check`.
+    pub step: String,
+    pub unit: String,
+    pub status: String,
+    /// Whether an earlier pass answered it.
+    pub reused: bool,
+    /// How long it ran, or for a reused one how long it took when a kept gate last ran it green.
+    pub time_ms: Option<u64>,
+    /// Why no earlier pass answered for it. `None`: not recorded.
+    pub why_ran: Option<WhyRan>,
+}
+
 /// What came after it in its worktree.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Later {
@@ -125,8 +149,9 @@ pub struct Later {
     pub green: Option<RunRow>,
 }
 
-/// The story of `run`, with `history`, the commands of its project, oldest first.
-pub fn story(run: &Command, history: &[Command]) -> Story {
+/// The story of `run`, with `history`, the commands of its project, oldest first, and `beside`, those
+/// of every project that started [`held_up_in`] the time that counts for it.
+pub fn story(run: &Command, history: &[Command], beside: &[Command]) -> Story {
     let earlier: Vec<&Command> = (history.iter())
         .filter(|other| (other.started_ms, &other.id) < (run.started_ms, &run.id))
         .collect();
@@ -134,10 +159,12 @@ pub fn story(run: &Command, history: &[Command]) -> Story {
         about: about(run),
         cost: Cost::of([run]),
         stages: stages([run]),
+        behind: behind::behind(run, beside),
         grant: grant(run),
         end: end::of(run),
         targets: run.targets.iter().map(|t| ran(run, t)).collect(),
         reused: reused(run, &earlier),
+        units: run.units.iter().map(|u| unit(run, u)).collect(),
         usual: usual::of(run, &earlier),
         failures: failure::all(run, &earlier),
         later: (!run.worktree.is_empty()).then(|| later(run, history)),
@@ -152,6 +179,7 @@ pub(crate) fn about(run: &Command) -> About {
         ended_ms: run.started_ms.saturating_add(whole),
         worktree: Some(run.worktree.clone()).filter(|path| !path.is_empty()),
         commit: run.commit.clone(),
+        uncommitted: run.uncommitted,
         fastgate: run.fastgate.clone(),
         started_by: run.started_by.clone(),
         wait_kind: run.wait_kind.clone(),
@@ -201,6 +229,17 @@ fn ran(run: &Command, t: &TargetCost) -> Ran {
         skipped: count(|c| c.skipped),
         not_run: count(|c| c.not_run),
         why_ran: run.why_ran(t),
+    }
+}
+
+fn unit(run: &Command, unit: &UnitCost) -> Unit {
+    Unit {
+        step: unit.step.clone(),
+        unit: unit.unit.clone(),
+        status: unit.status.clone(),
+        reused: unit.reused,
+        time_ms: unit.time.map(millis),
+        why_ran: run.why_unit_ran(unit),
     }
 }
 

@@ -1,0 +1,107 @@
+//! The units of a gate's lint, typecheck and check steps, such as one linter in one folder: which
+//! of them an earlier pass answered, and how long the others took.
+
+use super::{Command, NEWEST_FOR_A_PASS, WhyRan, duration, why_ran};
+use crate::store::UNITS_SCHEMA;
+use crate::timings::nanos;
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::time::Duration;
+
+/// The command that has such units.
+const GATE: &str = "gate";
+
+/// One unit of a gate's step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitCost {
+    /// The gate's step: `lint`, `typecheck` or `check`.
+    pub step: String,
+    pub unit: String,
+    /// `passed`, `failed` or `not_run`.
+    pub status: String,
+    /// Whether an earlier pass answered it, so that nothing of it ran.
+    pub reused: bool,
+    /// How long it ran. For one that a pass answered: how long it took when a kept gate last ran it
+    /// green, which the store works out as it writes the command, so it is ignored in a command to
+    /// write. `None` when it never started, or no such gate is kept.
+    pub time: Option<Duration>,
+    /// What its own look for a pass said. `None`: not recorded, or it did not look.
+    pub why_ran: Option<WhyRan>,
+}
+
+pub(super) fn insert(tx: &Transaction<'_>, c: &Command, known: u32) -> rusqlite::Result<()> {
+    if known < UNITS_SCHEMA {
+        return Ok(());
+    }
+    for unit in &c.units {
+        let time = match unit.reused {
+            true => earned(tx, &c.project, unit)?,
+            false => unit.time.map(nanos),
+        };
+        let (why, changed, name) = why_ran::cells(unit.why_ran.as_ref());
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO command_unit
+               (command_id, step, unit, status, reused, time_ns, why_ran, ran_changed, ran_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?
+        .execute(params![
+            c.id,
+            unit.step,
+            unit.unit,
+            unit.status,
+            unit.reused,
+            time,
+            why,
+            changed,
+            name,
+        ])?;
+    }
+    Ok(())
+}
+
+/// How long the unit took when it last ran green, among the project's newest commands. The row of a
+/// unit that a pass answered holds that time too, so the newest gate that knows it is enough.
+fn earned(tx: &Transaction<'_>, project: &str, unit: &UnitCost) -> rusqlite::Result<Option<i64>> {
+    tx.prepare_cached(
+        "SELECT u.time_ns
+         FROM (SELECT id, started_ms, command FROM command_run WHERE project = ?1
+               ORDER BY started_ms DESC LIMIT ?4) c
+           CROSS JOIN command_unit u
+         WHERE c.command = 'gate' AND u.command_id = c.id AND u.step = ?2 AND u.unit = ?3
+           AND u.status = 'passed' AND u.time_ns IS NOT NULL
+         ORDER BY c.started_ms DESC LIMIT 1",
+    )?
+    .query_row(
+        params![project, unit.step, unit.unit, NEWEST_FOR_A_PASS],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// Gives each gate of `commands` its units, from a store at schema `written`.
+pub(super) fn fill(
+    conn: &Connection,
+    written: u32,
+    commands: &mut [Command],
+) -> rusqlite::Result<()> {
+    if written < UNITS_SCHEMA {
+        return Ok(());
+    }
+    let mut units = conn.prepare_cached(
+        "SELECT step, unit, status, reused, time_ns, why_ran, ran_changed, ran_name
+         FROM command_unit WHERE command_id = ?1 ORDER BY step, unit",
+    )?;
+    for gate in commands.iter_mut().filter(|c| c.command == GATE) {
+        let rows = units.query_map([&gate.id], |row| {
+            Ok(UnitCost {
+                step: row.get(0)?,
+                unit: row.get(1)?,
+                status: row.get(2)?,
+                reused: row.get(3)?,
+                time: duration(row, 4)?,
+                why_ran: why_ran::read(row, 5)?,
+            })
+        })?;
+        gate.units = rows.collect::<Result<_, _>>()?;
+    }
+    Ok(())
+}

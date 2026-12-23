@@ -138,29 +138,31 @@ pub struct Around<'a> {
     /// Whether the target counts only what its own boundaries, reads and rules reach, also in a
     /// look that holds more files for the targets beside it.
     pub own: bool,
-    /// The steps that start in an environment other than the target's, whose programs are found
-    /// as they find them.
+    /// What starts in an environment other than the target's, a step or a `wrap`, whose programs are
+    /// found as it finds them.
     pub elsewhere: &'a [Elsewhere<'a>],
 }
 
-/// Where a step that starts in its own environment finds its programs: from the project root, with
-/// its own search path and version managers.
+/// Where a step or a `wrap` that starts in its own environment finds its programs: from the folder it
+/// starts in, with its own search path and version managers.
 #[derive(Clone, Copy)]
 pub struct Elsewhere<'a> {
     /// The programs it starts itself. Each must be found, and each is read whole with the
     /// interpreters its scripts name.
     pub tools: &'a [String],
+    /// The programs it may start without naming them.
+    pub programs: &'a [&'a str],
+    pub cwd: &'a Path,
     pub search: &'a OsStr,
     pub which: &'a Which<'a>,
 }
 
 impl<'a> Request<'a> {
-    /// The request as the step `elsewhere` finds its programs: what it starts itself, and the
-    /// programs a command may start without naming them.
+    /// The request as `elsewhere` finds its programs.
     fn elsewhere(&self, elsewhere: &Elsewhere<'a>) -> Self {
         Self {
             root: self.root,
-            cwd: self.root,
+            cwd: elsewhere.cwd,
             compiled: self.compiled,
             targets: self.targets.clone(),
             tools: elsewhere.tools,
@@ -168,6 +170,7 @@ impl<'a> Request<'a> {
             search: elsewhere.search,
             project: self.project,
             around: Around {
+                programs: elsewhere.programs,
                 which: Some(elsewhere.which),
                 elsewhere: &[],
                 ..self.around

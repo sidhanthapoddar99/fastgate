@@ -61,6 +61,7 @@ fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
     let live = |age_ms: u64, grown_ms: Option<u64>| Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
+        held: 0,
         cpu_threads: None,
         remaining_threads: None,
         age_ms,
@@ -351,6 +352,7 @@ fn a_peers_own_load_takes_no_wait() {
     let mut live = Live {
         lease: fixture_lease("peer", 8),
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
@@ -517,6 +519,7 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 2),
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
@@ -567,6 +570,7 @@ fn held(threads: u32, age_ms: u64, orphan: bool) -> Live {
     Live {
         lease,
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
@@ -669,6 +673,7 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
@@ -714,6 +719,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
     let mut held = vec![Live {
         lease: asleep_lease,
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
@@ -848,6 +854,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
     let mut lease = Live {
         lease: Lease::fixture(ticket, 4),
         memory_now: None,
+        held: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,

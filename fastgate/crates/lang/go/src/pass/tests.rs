@@ -149,6 +149,12 @@ fn what_go_does_not_say_gives_no_key() {
     }
 }
 
+/// The Go target, whose programs get no more than its own variables.
+fn go_run(loaded: &fastgate_workspace::config::Loaded) -> (&Run, &BTreeMap<String, String>) {
+    let run = &loaded.config.runs["go"];
+    (run, &run.env)
+}
+
 /// Only the list of packages is kept from before a run's commands to after them, and what settles
 /// it are the very questions of Go's release and settings that a key asks beside it.
 #[test]
@@ -165,7 +171,7 @@ fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
         asked.lock().expect("asked").push(query.clone());
         Err("not here".to_owned())
     };
-    assert!(inputs(&loaded.root, &loaded.config.runs["go"], &ask).is_err());
+    assert!(inputs(&loaded.root, go_run(&loaded), &ask).is_err());
     let mut asked = asked.into_inner().expect("asked");
     asked.sort();
     let list = asked.iter().find(|query| query.args[0] == "list");
@@ -535,7 +541,7 @@ fn inputs_fails_when_go_mod_edit_json_fails() {
             other => Err(format!("unexpected query: {other:?}")),
         }
     };
-    let err = inputs(&loaded.root, &loaded.config.runs["go"], &ask).expect_err(
+    let err = inputs(&loaded.root, go_run(&loaded), &ask).expect_err(
         "failed go mod edit -json must return Err from pass::inputs instead of silently dropping local replace manifests",
     );
     assert!(err.contains("go mod edit failed"), "{err}");
@@ -852,7 +858,7 @@ fn the_folders_go_builds_in_are_named_before_the_first_build() {
                 _ => module.clone(),
             })
         };
-        let found = inputs(&root, &loaded.config.runs["go"], &ask).expect("inputs");
+        let found = inputs(&root, go_run(&loaded), &ask).expect("inputs");
         let mut named = vec![cache.clone()];
         named.extend((!temp.is_empty()).then(|| PathBuf::from(&temp)));
         assert_eq!(found.build_outputs, named);

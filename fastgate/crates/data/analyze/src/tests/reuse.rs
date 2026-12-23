@@ -144,3 +144,59 @@ fn no_runs_have_no_reason() {
         (0, 0, 0)
     );
 }
+
+#[test]
+fn the_units_of_a_gate_count_and_a_gate_that_names_none_is_counted_apart() {
+    let lint = || {
+        let mut lint = target("lint", 0, 5);
+        lint.kind = "lint".into();
+        lint
+    };
+    let gate = |id: &str, minute, units: &[UnitCost]| {
+        let mut gate = run(id, minute);
+        gate.command = "gate".into();
+        gate.targets.push(lint());
+        gate.units = units.to_vec();
+        gate
+    };
+    let answered = |name: &str, seconds| UnitCost {
+        reused: true,
+        ..unit(name, seconds, None)
+    };
+    let runs = [
+        gate("1", 1, &[]),
+        gate(
+            "2",
+            2,
+            &[
+                unit("api", Some(9), Some(WhyRan::CHANGED)),
+                unit("web", None, None),
+            ],
+        ),
+        gate("3", 3, &[answered("api", Some(9)), answered("web", None)]),
+        run("4", 4),
+    ];
+    let all = answer(&runs, None, 10);
+    assert_eq!((all.reused, ms(all.saved)), (2, (Some(secs(9)), 1)));
+    assert_eq!((all.ran.times, all.ran.time.total()), (5, Some(secs(329))));
+    assert_eq!(
+        ms(all.ran.core),
+        (Some(secs(640)), 1),
+        "nobody measures a unit's"
+    );
+    assert_eq!(all.gates_unstated, 1);
+    let rows: Vec<_> = (all.targets.iter())
+        .map(|t| (t.kind.as_str(), t.target.as_str(), t.reused, t.ran.times))
+        .collect();
+    let of_two_kinds = [
+        ("test", "api", 0, 4),
+        ("lint", "api", 1, 1),
+        ("lint", "web", 1, 0),
+    ];
+    assert_eq!(rows, of_two_kinds);
+    let named = answer(&runs, Some("api"), 10);
+    assert_eq!(
+        (named.reused, named.ran.times, named.gates_unstated),
+        (0, 4, 0)
+    );
+}

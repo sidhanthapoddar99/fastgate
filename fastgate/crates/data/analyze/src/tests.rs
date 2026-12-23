@@ -1,8 +1,11 @@
 //! The rules of every answer, over commands made by hand.
 
 mod compare;
+mod failures;
 mod filters;
 mod findings;
+mod hours;
+mod machine;
 mod reuse;
 mod stories;
 mod sums;
@@ -10,7 +13,7 @@ mod trends;
 mod two;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost, Waits, WhyRan};
+use fastgate_analytics::commands::{Reused, TargetCost, UnitCost, Waits, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use std::time::Duration;
@@ -29,6 +32,7 @@ fn run(id: &str, minute: i64) -> Command {
         project: SHOP.into(),
         started_ms: minute * 60_000,
         saved_ms: None,
+        uncommitted: None,
         command: "run".into(),
         args: Some(vec!["api".into()]),
         started_by: Starter::Agent {
@@ -56,6 +60,7 @@ fn run(id: &str, minute: i64) -> Command {
         grant_threads: Some(4),
         targets: vec![target("api", 15, 95)],
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     }
 }
@@ -89,6 +94,18 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
         why_ran: None,
         average_bytes: None,
         log: None,
+    }
+}
+
+/// One unit of a gate's lint, which ran so many seconds.
+fn unit(name: &str, seconds: Option<u64>, why: Option<&str>) -> UnitCost {
+    UnitCost {
+        step: "lint".into(),
+        unit: name.into(),
+        status: outcome::PASSED.into(),
+        reused: false,
+        time: seconds.map(secs),
+        why_ran: why.map(WhyRan::new),
     }
 }
 

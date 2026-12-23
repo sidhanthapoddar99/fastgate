@@ -15,10 +15,11 @@ use std::io::BufRead;
 use std::path::Path;
 
 /// The tables that hold the kept commands and what became of them.
-pub const COMMAND_TABLES: [&str; 5] = [
+pub const COMMAND_TABLES: [&str; 6] = [
     "command_run",
     "command_target",
     "command_reused",
+    "command_unit",
     "command_failure",
     "failure_cause",
 ];

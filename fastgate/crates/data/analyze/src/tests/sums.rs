@@ -1,5 +1,5 @@
 use super::{failed, never_started, reused, run, secs, target, unmeasured};
-use crate::{Cost, Filter, Read, Time, middle, stages, summary};
+use crate::{Bytes, Cost, Filter, Read, Time, middle, stages, summary};
 use fastgate_analytics::commands::Command;
 use serde_json::json;
 use std::time::Duration;
@@ -9,11 +9,29 @@ fn a_sum_says_how_many_of_its_parts_are_unknown_and_none_is_no_zero() {
     let some = Time::of([Some(secs(1)), None, Some(secs(2))]);
     assert_eq!(some.total(), Some(secs(3)));
     assert_eq!(some.whole(), None);
-    assert_eq!(serde_json::json!(some), json!({"ms": 3000, "unknown": 1}));
+    assert_eq!(
+        json!(some),
+        json!({"ms": 3000, "recorded": 2, "unknown": 1})
+    );
     let none = Time::of([None]);
     assert_eq!(none.total(), None);
-    assert_eq!(json!(none), json!({"ms": null, "unknown": 1}));
+    let told = json!({"ms": null, "recorded": 0, "unknown": 1});
+    assert_eq!(json!(none), told);
     assert_eq!(Time::default().whole(), Some(Duration::ZERO));
+    let bytes = Bytes::of([Some(5), Some(7)]);
+    let told = json!({"bytes": 12, "recorded": 2, "unknown": 0});
+    assert_eq!(json!(bytes), told);
+}
+
+#[test]
+fn a_sum_of_less_than_half_of_its_parts_is_not_told_as_one() {
+    let sum = |known: usize, unknown: usize| {
+        let parts = std::iter::repeat_n(Some(1), known);
+        Bytes::of(parts.chain(std::iter::repeat_n(None, unknown)))
+    };
+    assert_eq!(sum(2, 2).mostly(), Some(2));
+    assert_eq!((sum(2, 3).mostly(), sum(2, 3).total()), (None, Some(2)));
+    assert_eq!(sum(0, 0).mostly(), Some(0));
 }
 
 #[test]
@@ -125,6 +143,13 @@ fn a_targets_row_adds_up_its_runs_and_keeps_each_project_apart() {
     assert_eq!(all.targets[0].time.whole(), Some(secs(110)));
     assert_eq!(all.targets[0].core.whole(), Some(secs(220)));
     assert_eq!(all.targets[0].waited.whole(), Some(Duration::ZERO));
+
+    // One run was red, and it is in the sums and not in what one run takes.
+    let whole = &all.targets[0].whole;
+    assert_eq!(
+        (whole.runs, whole.sides.time_ms.middle),
+        (1, Some(80_000.0))
+    );
 
     let asked = Filter {
         target: Some("web".into()),

@@ -19,6 +19,9 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = fastgate_lang_cmake::stand_in() {
         return code;
     }
+    if let Some(exit) = fastgate_run::verdict_cache::answer_inside() {
+        return exit;
+    }
     languages::register_lint();
     version::register();
     if let Err(error) = fastgate_exec::isolation::enter_held() {

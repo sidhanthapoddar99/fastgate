@@ -3,12 +3,11 @@
 use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
-use crate::commands::WhyRan;
-use crate::commands::short_id;
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
+use crate::commands::{short_id, units, why_ran};
 use crate::store::{
     ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
 };
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
@@ -47,7 +46,7 @@ pub(in crate::commands) fn columns(written: u32) -> String {
     format!(
         "c.id, c.project, c.started_ms, c.command, c.worktree, c.commit_id, c.filter, c.fastgate,
          c.exit, c.whole_ns, c.waited_ns, c.ready_ns, c.built_ns, c.tested_ns, c.finished_ns,
-         c.parts_reason, c.wait_reason, {}, {}, {}, {}, {}",
+         c.parts_reason, c.wait_reason, {}, {}, {}, {}, {}, {}",
         newest(
             ASKED_SCHEMA,
             "c.args, c.wait_kind, c.edited, c.grant_bytes",
@@ -61,6 +60,7 @@ pub(in crate::commands) fn columns(written: u32) -> String {
         ),
         newest(MEANS_SCHEMA, "c.grant_threads", "NULL"),
         newest(SHORT_ID_SCHEMA, "c.short_id, c.report", "NULL, NULL"),
+        newest(UNITS_SCHEMA, "c.uncommitted", "NULL"),
     )
 }
 
@@ -116,6 +116,7 @@ pub(in crate::commands) fn whole(
             .query_map([&command.id, &command.project], failure)?
             .collect::<Result<_, _>>()?;
     }
+    units::fill(conn, written, &mut commands)?;
     Ok(commands)
 }
 
@@ -141,6 +142,7 @@ pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         project,
         started_ms,
         saved_ms: row.get(21)?,
+        uncommitted: row.get(28)?,
         command: name,
         worktree: row.get(4)?,
         commit: row.get(5)?,
@@ -163,6 +165,7 @@ pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         grant_threads: row.get(25)?,
         targets: Vec::new(),
         reused: Vec::new(),
+        units: Vec::new(),
         failures: Vec::new(),
     })
 }
@@ -185,13 +188,6 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
         lock_wait: duration(row, 14)?,
     };
     let placement: Option<String> = row.get(16)?;
-    let why_ran = row.get::<_, Option<String>>(28)?.map(|why| {
-        Ok::<_, rusqlite::Error>(WhyRan {
-            why,
-            changed: lines(row.get::<_, Option<String>>(29)?.as_deref()),
-            name: row.get(30)?,
-        })
-    });
     let counts: [Option<u32>; 4] = [row.get(20)?, row.get(21)?, row.get(22)?, row.get(23)?];
     Ok(TargetCost {
         kind: row.get(0)?,
@@ -216,7 +212,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
             others: duration(row, 26)?,
             broker: duration(row, 27)?,
         },
-        why_ran: why_ran.transpose()?,
+        why_ran: why_ran::read(row, 28)?,
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,

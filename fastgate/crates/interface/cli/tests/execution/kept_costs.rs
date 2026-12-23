@@ -437,9 +437,10 @@ exit 1
     assert!(!kept[0].contains(secret), "{kept:?}");
 }
 
-/// How long an agent writes after its last save is what an early build could use.
+/// How long an agent writes after its last save is what an early build could use. No uncommitted file
+/// is something else than nobody knows.
 #[test]
-fn a_run_keeps_when_its_newest_uncommitted_file_was_saved() {
+fn a_run_keeps_its_uncommitted_files_and_when_the_newest_was_saved() {
     let sample = Sample::new();
     config(
         &sample,
@@ -448,12 +449,11 @@ fn a_run_keeps_when_its_newest_uncommitted_file_was_saved() {
     commit(sample.dir.path(), "all");
     let saved = "SELECT ifnull(started_ms - saved_ms, 'none') || '' FROM command_run \
                  ORDER BY started_ms DESC LIMIT 1";
+    let files = "SELECT ifnull(uncommitted, 'unknown') || '' FROM command_run \
+                 ORDER BY started_ms DESC LIMIT 1";
     let (doc, _) = sample.json(&["run", "--json"]);
-    assert_eq!(
-        rows(&sample, saved),
-        ["none"],
-        "nothing is uncommitted: {doc}"
-    );
+    assert_eq!(rows(&sample, saved), ["none"], "{doc}");
+    assert_eq!(rows(&sample, files), ["0"], "a clean checkout: {doc}");
     for (name, age) in [("older.txt", 90), ("newest.txt", 30)] {
         let file = fs::File::create(sample.dir.path().join(name)).expect("a file");
         let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
@@ -462,6 +462,7 @@ fn a_run_keeps_when_its_newest_uncommitted_file_was_saved() {
     let (doc, _) = sample.json(&["run", "--json"]);
     let age: i64 = rows(&sample, saved)[0].parse().expect("a number");
     assert!((29_000..45_000).contains(&age), "{age}: {doc}");
+    assert_eq!(rows(&sample, files), ["2"], "{doc}");
 }
 
 /// Why no earlier pass answered, as the run's own report says it.

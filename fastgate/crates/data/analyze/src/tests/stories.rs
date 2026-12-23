@@ -1,11 +1,11 @@
-use super::{failed, never_started, older, reused, run, secs, target, unmeasured, waited};
-use crate::{Story, story};
-use fastgate_analytics::commands::{Command, Phases};
+use super::{failed, never_started, older, reused, run, secs, target, unit, unmeasured, waited};
+use crate::{Story, held_up_in, story};
+use fastgate_analytics::commands::{Command, Phases, WhyRan};
 
 /// The story of the run with this ID among all of them.
 fn of(id: &str, history: &[Command]) -> Story {
     let run = history.iter().find(|run| run.id == id).expect("a run");
-    story(run, history)
+    story(run, history, history)
 }
 
 #[test]
@@ -225,4 +225,90 @@ fn a_target_says_what_it_waited_and_an_older_run_only_what_its_phases_tell() {
         [(Some(9_000), Some(7_000), Some(3_000)), web]
     );
     assert_eq!(waits(&older(with_web))[0], (Some(2_000), None, None));
+}
+
+/// The run with this wait in line at its start.
+fn in_line(mut run: Command, waited: u64) -> Command {
+    let mut parts = run.parts.clone().expect("its parts");
+    parts.waited = secs(waited);
+    run.parts = Ok(parts);
+    run
+}
+
+#[test]
+fn a_run_waited_behind_those_that_had_threads_meanwhile() {
+    let other = |id: &str, start_s: i64, waited: u64, threads: u32| {
+        let mut run = in_line(run(id, 0), waited);
+        run.started_ms = 600_000 + start_s * 1_000;
+        run.grant_threads = Some(threads);
+        run
+    };
+    // It waits from 0 to 50 s. Each other one has its threads until 100 s after it started.
+    let waited = other("me", 0, 50, 4);
+    let mut unmeasured = unmeasured(other("unknown", -40, 0, 8));
+    unmeasured.grant_threads = Some(8);
+    let mut elsewhere = other("long", -60, 5, 4);
+    elsewhere.project = "other-1".into();
+    elsewhere.grant_bytes = Some(9);
+    let beside = [
+        elsewhere,
+        other("wide", -80, 5, 9),
+        other("before", -100, 0, 32),
+        other("late", 0, 49, 2),
+        other("behind it too", 1, 60, 16),
+        other("small", -51, 5, 1),
+        unmeasured,
+        waited.clone(),
+    ];
+    let told = |run: &Command| {
+        let behind = story(run, &[], &beside).behind?;
+        let holders = behind.runs.into_iter();
+        let holders = holders.map(|h| (h.run.run_id, h.threads, h.together_ms));
+        Some((holders.collect::<Vec<_>>(), behind.in_all))
+    };
+    let named = |id: &str, threads, ms| (id.to_owned(), threads, ms);
+    let holders = vec![
+        named("wide", 9, 20_000),
+        named("long", 4, 40_000),
+        named("small", 1, 49_000),
+    ];
+    assert_eq!(told(&waited), Some((holders, 4)));
+    let first = story(&waited, &[], &beside).behind.expect("it waited");
+    assert_eq!(first.runs[1].memory_bytes, Some(9));
+    assert_eq!(first.runs[1].run.project, "other-1");
+    assert_eq!(
+        held_up_in(&waited),
+        Some((600_000 - 24 * 3_600_000, 650_000))
+    );
+
+    let alone = story(&waited, &[], &[]).behind.expect("it waited");
+    assert_eq!((alone.runs.len(), alone.in_all), (0, 0));
+    assert_eq!(told(&in_line(waited.clone(), 0)), None, "it did not wait");
+    assert_eq!(told(&super::unmeasured(waited)), None, "nobody knows");
+}
+
+#[test]
+fn a_gate_tells_which_units_a_pass_answered_and_why_the_others_ran() {
+    let mut gate = run("g", 0);
+    gate.uncommitted = Some(0);
+    gate.units = vec![unit("py", Some(9), None), {
+        let mut reused = unit("web", Some(4), None);
+        reused.reused = true;
+        reused
+    }];
+    let told = |gate: &Command| of("g", std::slice::from_ref(gate));
+    let story = told(&gate);
+    assert_eq!(story.about.uncommitted, Some(0));
+    let units: Vec<_> = (story.units.iter())
+        .map(|u| (u.unit.as_str(), u.reused, u.time_ms, u.why_ran.is_some()))
+        .collect();
+    let known = [
+        ("py", false, Some(9_000), false),
+        ("web", true, Some(4_000), false),
+    ];
+    assert_eq!(units, known);
+    gate.args = Some(vec!["--no-cache".into()]);
+    let why = |at: usize| told(&gate).units[at].why_ran.clone();
+    assert_eq!(why(0), Some(WhyRan::new(WhyRan::NO_CACHE)));
+    assert_eq!(why(1), None, "a pass answered it");
 }
