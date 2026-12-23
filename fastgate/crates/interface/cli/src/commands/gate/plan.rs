@@ -378,7 +378,10 @@ impl Inputs {
         };
         plan::passed_over(
             (&self.loaded, &self.repo),
-            &[Rung::Format, Rung::Lint, Rung::Typecheck, Rung::Check],
+            (
+                &[Rung::Format, Rung::Lint, Rung::Typecheck, Rung::Check],
+                &[],
+            ),
             reference,
             (changed, inventory),
             self.sight(),

@@ -215,7 +215,7 @@ fn load_pick(
         )?);
         notices.extend(super::plan::passed_over(
             (&loaded, &repo),
-            kind.rungs(),
+            (kind.rungs(), &[&names[..], &pick.commands[..]].concat()),
             reference,
             (&changed, &inventory),
             sight,

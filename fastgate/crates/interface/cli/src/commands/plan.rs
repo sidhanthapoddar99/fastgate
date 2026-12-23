@@ -303,10 +303,10 @@ pub(crate) fn changed(
 }
 
 /// The units on `rungs` that the changes since `reference` pass over in their own boundary. A plan is
-/// made only for a rung where the config allows that.
+/// made only for a rung where the config allows that and a unit is not among those `picked` to run.
 pub(super) fn passed_over(
     (loaded, repo): (&Loaded, &fastgate_workspace::git::Repo),
-    rungs: &[Rung],
+    (rungs, picked): (&[Rung], &[String]),
     reference: &str,
     (changed, inventory): (
         &fastgate_workspace::git::Changed,
@@ -315,7 +315,10 @@ pub(super) fn passed_over(
     sight: Sight<'_>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let mut found = Vec::new();
-    let may = |rung: &&Rung| selection::follows::may_pass_over(loaded, **rung);
+    let may = |rung: &&Rung| {
+        let paths = changed.paths.iter().map(String::as_str);
+        selection::follows::may_pass_over(loaded, **rung, paths, picked)
+    };
     for &rung in rungs.iter().filter(may) {
         let configs =
             super::native_check::pick::changed_configs_of(loaded, repo, changed, inventory)?;
