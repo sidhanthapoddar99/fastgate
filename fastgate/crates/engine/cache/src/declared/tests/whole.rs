@@ -49,7 +49,7 @@ impl Checkout {
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
         request.around.own = false;
-        request.over = Over::Whole(sees);
+        request.over = sees;
         request.around.made = &self.made;
         let derived = Derived {
             folders,
@@ -61,7 +61,7 @@ impl Checkout {
     /// The parts of the key that the checkout gives.
     fn parts(&self) -> [(&'static str, [u8; 32]); 3] {
         let inputs = self.inputs(Sees::Everything, &[]).unwrap();
-        inputs.whole().unwrap().parts()
+        inputs.whole().parts()
     }
 
     /// Why a hit whose two looks see `change` is no hit, when it is none.
@@ -79,7 +79,7 @@ impl Checkout {
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);
         request.around.own = false;
-        request.over = Over::Whole(Sees::Everything);
+        request.over = Sees::Everything;
         request.around.made = &self.made;
         let collect = |listing: &Listing<'_>| {
             collect_shared_verdict(&request, &Derived::default(), listing, deadline()).unwrap()
@@ -120,7 +120,7 @@ fn a_read_and_the_folder_behind_a_link_count_also_when_git_ignores_them() {
     let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
     let parts = || {
         let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
-        inputs.unwrap().whole().unwrap().parts()
+        inputs.unwrap().whole().parts()
     };
     fs::create_dir(app.join("src")).unwrap();
     checkout.write("app/data/in.txt", "one");
@@ -149,7 +149,7 @@ fn a_link_named_like_a_cache_counts_by_its_text() {
     let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
     let parts = || {
         let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
-        inputs.unwrap().whole().unwrap().parts()
+        inputs.unwrap().whole().parts()
     };
     checkout.write("app/src/gen/kept.txt", "one");
     checkout.write("app/one/x.txt", "one");
@@ -172,7 +172,7 @@ fn a_link_to_a_folder_does_not_push_loose_files_past_the_bound_they_count_by_con
     let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
     let parts = || {
         let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
-        inputs.unwrap().whole().unwrap().parts()
+        inputs.unwrap().whole().parts()
     };
     checkout.write("app/src/main.txt", "one");
     for at in 0..2_000 {
@@ -338,7 +338,7 @@ fn a_runner_that_names_its_folders_sees_no_other_ignored_file() {
     let parts = |sees| {
         let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
         let inputs = checkout.inputs(sees, &[app]).unwrap();
-        inputs.whole().unwrap().parts()
+        inputs.whole().parts()
     };
     let (every, own) = (parts(Sees::Everything), parts(Sees::Folders));
     checkout.write("dist/app.js", "one");

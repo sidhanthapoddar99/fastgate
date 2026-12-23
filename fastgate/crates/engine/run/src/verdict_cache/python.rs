@@ -26,7 +26,7 @@ const UNKNOWN: [&str; 5] = ["conda", "hatch", "mamba", "micromamba", "virtualenv
 /// Where a command looks for its programs.
 pub(super) struct Place<'a> {
     pub(super) files: &'a Files,
-    pub(super) inventory: Option<&'a fastgate_cache::declared::Whole>,
+    pub(super) inventory: &'a fastgate_cache::declared::Whole,
     pub(super) cwd: &'a Path,
     /// Where its tools are asked from, which is `cwd` once that is there.
     pub(super) asked: &'a Path,
@@ -125,7 +125,7 @@ impl Place<'_> {
         let name = format!("packages of {}", self.shown(home));
         if self
             .inventory
-            .is_some_and(|whole| whole.records_installation(&home.join("pyvenv.cfg")))
+            .records_installation(&home.join("pyvenv.cfg"))
         {
             return Ok((name, "checkout installation".into()));
         }

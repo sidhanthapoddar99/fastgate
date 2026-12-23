@@ -10,33 +10,13 @@ mod around;
 mod boundaries;
 mod derived;
 mod exclusions;
+#[cfg(unix)]
+mod hints;
 mod ignored;
 mod leads;
 mod listing;
 mod lists;
 pub(crate) mod whole;
-
-/// How the guards of the key ask for its files and read them. They were written while a key could
-/// also count declared files alone, and they stand unedited while that way goes.
-struct Over;
-
-#[expect(non_snake_case)]
-impl Over {
-    fn Whole(sees: Sees) -> Sees {
-        sees
-    }
-}
-
-trait Held: Sized {
-    fn unwrap(self) -> Self {
-        self
-    }
-}
-
-impl Held for &Whole {}
-
-/// Why a walk that meets an ignored dependency store gives no key.
-const UNPROVEN: &str = "an ignored dependency store has no installed-content proof";
 
 struct Fixture {
     _repo: tempfile::TempDir,
@@ -96,12 +76,6 @@ command = ["/bin/sh", "test.sh"]
 
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
         request_for_project(&self.project, root, tools)
-    }
-
-    /// What the key over declared files alone would hold, which no run asks for any more.
-    fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
-        let request = self.request(&self.project.root, &[]);
-        declared_alone(&request, &Derived::default(), &look(&request)?)
     }
 
     /// What a run of `t` is keyed by now.
@@ -169,23 +143,6 @@ fn keyed(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unke
 fn same_key(left: &RunInputs, right: &RunInputs) -> bool {
     compare_inputs(left.stamps(), right.stamps()).is_ok()
         && left.whole().parts() == right.whole().parts()
-}
-
-/// The stamps of the key over declared files alone, which no run asks for any more.
-fn declared_alone(
-    request: &Request<'_>,
-    derived: &Derived<'_>,
-    listing: &Listing<'_>,
-) -> Result<Vec<InputStamp>, Unkeyable> {
-    let paths = declared(request, derived, listing, deadline())?;
-    let content = paths
-        .into_iter()
-        .map(|path| (request.root.join(path), InputKind::Content));
-    let tools = verdict_tools::paths(request, deadline())?;
-    let tools = tools
-        .into_iter()
-        .map(|path| (path, InputKind::NativeContent));
-    stamps::snapshot(content.chain(tools), request.root, listing, deadline())
 }
 
 thread_local! {
@@ -324,11 +281,6 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
         "{}\nreads = [{reads}]\n\n[[rule]]\npaths = [\"app/**\"]\nexcept = [{except}]\nowner = \"t\"\n{later}",
         fixture.config
     );
-    let config = if config.contains("[cache]") {
-        config.replacen("[cache]", "[cache]\ngit-ignore = false", 1)
-    } else {
-        format!("{config}\n[cache]\ngit-ignore = false\n")
-    };
     fastgate_workspace::config::migrate::write_test_project(&fixture.project.file, &config)
         .unwrap();
     fixture.config = config;
@@ -341,31 +293,11 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
 
 #[cfg(unix)]
 fn linked_dependencies(except: &str) -> Fixture {
-    let fixture = owned_tree(except, "", "\n[cache]\ndefault-excludes = false\n");
+    let fixture = owned_tree(except, "", "");
     let root = &fixture.project.root;
     fs::create_dir(root.join("dependency")).unwrap();
     std::os::unix::fs::symlink("../dependency", root.join("app/node_modules")).unwrap();
     fixture
-}
-
-/// The declared inputs of a pass that a second look finds unchanged.
-#[cfg(unix)]
-fn prime_run(fixture: &Fixture) -> Vec<InputStamp> {
-    let passed = fixture.run_inputs().unwrap();
-    assert!(!passed.is_empty(), "a pass needs declared inputs");
-    assert!(!misses(fixture, &passed), "nothing changed");
-    passed
-}
-
-#[cfg(unix)]
-fn misses(fixture: &Fixture, passed: &[InputStamp]) -> bool {
-    compare_inputs(passed, &fixture.run_inputs().unwrap()).is_err()
-}
-
-#[cfg(unix)]
-#[test]
-fn a_fully_excluded_linked_directory_allows_a_declared_run_hit() {
-    prime_run(&linked_dependencies(EXCLUDED_TREE));
 }
 
 #[cfg(unix)]
@@ -374,16 +306,6 @@ fn a_file_outside_the_exclusion_still_invalidates_the_run() {
     let fixture = linked_dependencies(EXCLUDED_TREE);
     fixture.track();
     assert!(fixture.moves("app/node_modules-copy/source.txt", "after"));
-}
-
-#[cfg(unix)]
-#[test]
-fn excluding_only_the_descendants_does_not_prune_a_linked_directory() {
-    let fixture = linked_dependencies(r#""app/node_modules/**""#);
-    match fixture.run_inputs() {
-        Err(why) => assert!(why.0.contains("linked directory"), "{}", why.0),
-        Ok(_) => panic!("a partially excluded link was pruned"),
-    }
 }
 
 #[test]
@@ -427,5 +349,3 @@ fn a_look_at_the_whole_checkout_holds_the_same_owned_files() {
     fixture.write("app/node_modules-copy/source.txt", "after");
     assert_ne!(before, files());
 }
-
-mod git_ignore;

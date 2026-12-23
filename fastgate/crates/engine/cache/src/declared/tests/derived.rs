@@ -2,10 +2,8 @@
 //! another boundary does not, and an unchanged tree keys alike in two runs and two checkouts of
 //! one commit.
 
-use super::{declared_alone, git, keyed, look, request_for_project, verdict};
-use crate::Unkeyable;
+use super::{git, keyed, request_for_project, verdict};
 use crate::declared::{Derived, Hints, Sees};
-use crate::input::InputStamp;
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
@@ -298,41 +296,6 @@ fn submodule(fixture: &Fixture, at: &str) -> tempfile::TempDir {
         ],
     );
     module
-}
-
-/// The key over declared files alone, of a target whose language derived `folder`. No run asks for
-/// it any more.
-fn older(fixture: &Fixture, folder: &str) -> Result<Vec<InputStamp>, Unkeyable> {
-    let folders = [fixture.main.root.join(folder)];
-    let derived = Derived {
-        folders: &folders,
-        files: &[],
-    };
-    let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    declared_alone(&request, &derived, &look(&request).unwrap())
-}
-
-fn refusal(fixture: &Fixture, folder: &str) -> String {
-    match older(fixture, folder) {
-        Ok(_) => panic!("a folder whose files Git does not list was keyed"),
-        Err(why) => why.0,
-    }
-}
-
-#[test]
-fn a_package_folder_that_is_a_submodule_is_refused() {
-    let fixture = Fixture::new();
-    let _module = submodule(&fixture, "sub");
-    let why = refusal(&fixture, "sub");
-    assert!(why.contains("nested Git repository"), "{why}");
-}
-
-#[test]
-fn a_package_folder_that_holds_a_submodule_is_refused() {
-    let fixture = Fixture::new();
-    let _module = submodule(&fixture, "shared/vendored");
-    let why = refusal(&fixture, "shared");
-    assert!(why.contains("nested Git repository"), "{why}");
 }
 
 /// Git lists a submodule's own files like the rest.

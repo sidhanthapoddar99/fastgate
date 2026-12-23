@@ -4,7 +4,6 @@ mod boundary;
 mod excludes;
 mod explicit;
 mod handoff;
-mod links;
 mod listing;
 mod managers;
 mod owned;
@@ -176,12 +175,6 @@ impl<'a> Request<'a> {
             over: self.over,
         }
     }
-}
-
-/// The `targets` and each unit whose work they do, through every step of `covered-by`.
-pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
-    let covers = targets.iter().map(|target| compiled.leads().covers(target));
-    covers.flatten().flatten().map(String::as_str).collect()
 }
 
 /// What the config says that `targets` read or write again, themselves or through another unit.
@@ -394,27 +387,6 @@ fn additional_reads(
     });
     let beside = named.filter(|(name, _)| !alone(name));
     Ok(beside.map(|(name, _)| name.into()).collect())
-}
-
-/// The files that the target declares, and those its language derives, relative to the project.
-/// No key counts its inputs this way: only the tests of this older way still ask for it.
-#[cfg_attr(not(test), expect(dead_code, reason = "only tests still ask for it"))]
-fn declared(
-    request: &Request<'_>,
-    derived: &Derived<'_>,
-    listing: &Listing<'_>,
-    until: Instant,
-) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let root = listing.root();
-    let folders = inside(root, derived.folders)?;
-    let folders = links::linked_folders(root, folders, listing)?;
-    boundary::verify_derived_folders(root, &folders, listing)?;
-    let mut paths = explicit::paths(request, until, listing)?;
-    let listed = listing.inventory().iter().map(Path::new);
-    let derived = listed
-        .filter(|path| settings(path) || folders.iter().any(|folder| path.starts_with(folder)));
-    paths.extend(derived.map(PathBuf::from));
-    Ok(paths)
 }
 
 /// Each folder as a path relative to the checkout's resolved root; the root itself is empty.

@@ -28,7 +28,7 @@ fn a_left_out_entry_is_judged_once_and_looked_at_once() {
     taken_on_disk();
     taken_proofs();
     let inputs = scoped(root).unwrap();
-    let uncovered = inputs.whole().unwrap().uncovered().to_vec();
+    let uncovered = inputs.whole().uncovered().to_vec();
     let proofs = taken_proofs();
     let looked: Vec<_> = taken_on_disk()
         .into_iter()
@@ -75,7 +75,7 @@ fn an_entry_that_became_a_link_after_its_folder_was_listed_is_not_left_out_as_a_
     };
     crate::files::tests::after_listing("front/dist", Box::new(swap));
     if let Ok(inputs) = scoped(root) {
-        let uncovered = inputs.whole().unwrap().uncovered().to_vec();
+        let uncovered = inputs.whole().uncovered().to_vec();
         let left = PathBuf::from("front/dist/omit-0.js");
         assert!(!uncovered.contains(&left), "{uncovered:?}");
     }

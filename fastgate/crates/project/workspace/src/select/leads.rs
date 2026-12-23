@@ -98,7 +98,6 @@ impl Suite {
 #[derive(Debug, Default)]
 pub struct Leads {
     led: BTreeMap<String, Led>,
-    covers: BTreeMap<String, BTreeSet<String>>,
     /// The `parts` targets that something leads to beside what leads to their parts.
     suites: Vec<Suite>,
 }
@@ -113,12 +112,9 @@ impl Leads {
                 }
             }
         }
-        let names = || model.targets.keys();
-        let covers: BTreeMap<_, _> = names()
-            .map(|name| (name.clone(), covered(model, name)))
-            .collect();
-        let led: BTreeMap<_, _> = names()
-            .map(|name| (name.clone(), led(model, &rules, name, &covers[name])))
+        let names = model.targets.keys();
+        let led: BTreeMap<_, _> = names
+            .map(|name| (name.clone(), led(model, &rules, name)))
             .collect();
         let suites = model.parts.iter();
         let suites = suites.map(|(name, parts)| suite(&led, name, parts));
@@ -127,7 +123,6 @@ impl Leads {
         };
         Self {
             suites: suites.filter(any).collect(),
-            covers,
             led,
         }
     }
@@ -151,11 +146,6 @@ impl Leads {
         let suites = self.suites.iter().filter(move |suite| suite.runs(target));
         let paths = own.chain(suites.flat_map(|suite| &suite.listed));
         paths.map(|glob| glob.glob.as_str())
-    }
-
-    /// The target and each unit it runs the work of, through every step of `covered-by`.
-    pub fn covers(&self, target: &str) -> Option<&BTreeSet<String>> {
-        self.covers.get(target)
     }
 
     /// The `parts` targets that something leads to beside what leads to their parts.
@@ -201,15 +191,10 @@ fn closed(from: &str, next: impl Fn(&str, &mut Vec<String>)) -> BTreeSet<String>
     found
 }
 
-fn led(
-    model: &Model,
-    rules: &BTreeMap<String, BTreeSet<usize>>,
-    target: &str,
-    covers: &BTreeSet<String>,
-) -> Led {
+fn led(model: &Model, rules: &BTreeMap<String, BTreeSet<usize>>, target: &str) -> Led {
     let mut led = Led::default();
-    for unit in covers {
-        for (name, followed) in picks(model, unit) {
+    for unit in covered(model, target) {
+        for (name, followed) in picks(model, &unit) {
             led.rules.extend(rules.get(&name).into_iter().flatten());
             // A group and `@default` are selected by rules alone.
             let Some(at) = model.targets.get(&name) else {
@@ -231,7 +216,7 @@ fn led(
                 description: _,
                 source: _,
             } = at;
-            if name == *unit {
+            if name == unit {
                 led.reads.extend(reads.iter().cloned());
                 led.rewrites.extend(rewrites.iter().cloned());
             } else {

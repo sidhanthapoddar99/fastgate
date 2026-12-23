@@ -26,7 +26,7 @@ fn a_walk_never_lists_an_installed_tree_that_an_include_cannot_reach() {
         fs::write(path, "first").unwrap();
     }
     taken_on_disk();
-    let parts = scoped(root).unwrap().whole().unwrap().parts();
+    let parts = scoped(root).unwrap().whole().parts();
     let installed = fastgate_base::path::canonical(root).unwrap();
     let installed = installed.join("front/a/web/node_modules/pkg");
     let read: Vec<_> = taken_on_disk()
@@ -35,7 +35,7 @@ fn a_walk_never_lists_an_installed_tree_that_an_include_cannot_reach() {
         .collect();
     assert!(read.is_empty(), "{read:?}");
     fs::write(root.join("front/a/vendor/lib.js"), "second").unwrap();
-    assert_ne!(scoped(root).unwrap().whole().unwrap().parts(), parts);
+    assert_ne!(scoped(root).unwrap().whole().parts(), parts);
 }
 
 /// A character class may hold a `/` in its text, so a route through one is never ruled out by
@@ -54,9 +54,9 @@ fn an_include_with_a_character_class_still_counts_an_installed_file() {
     fs::create_dir_all(&package).unwrap();
     fs::write(package.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
     fs::write(package.join("index.js"), "first").unwrap();
-    let parts = scoped(root).unwrap().whole().unwrap().parts();
+    let parts = scoped(root).unwrap().whole().parts();
     fs::write(package.join("index.js"), "second").unwrap();
-    assert_ne!(scoped(root).unwrap().whole().unwrap().parts(), parts);
+    assert_ne!(scoped(root).unwrap().whole().parts(), parts);
 }
 
 /// A `.fastignore` exception that reopens a file in a Cargo folder Git ignores counts that file for
@@ -75,13 +75,13 @@ fn an_exception_into_a_cargo_folder_counts_its_file_without_programs() {
     let parts = || {
         let project = project(root);
         let mut request = request_for_project(&project, &project.root, &[]);
-        request.over = Over::Whole(Sees::Folders);
+        request.over = Sees::Folders;
         let at = boundary_look(&request).unwrap();
         let mut inputs =
             collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
         let outputs = at.outputs(&request).unwrap();
         inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
-        inputs.whole().unwrap().parts()
+        inputs.whole().parts()
     };
     let first = parts();
     fs::write(objects.join("fixture.json"), "second").unwrap();
