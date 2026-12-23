@@ -15,7 +15,7 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 
 In a JUnit report, a case counts as retried when it has a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element, or a `fastgate.retries` property above zero.
 
-The built-in runners need no reporter. When you run Vitest as a `command` with `junit = true`, its JUnit report does not show retries. Ask the user for a fastgate checkout then, copy `fastgate/reporters/vitest-retries.mjs` into the project, and pass `--reporter=./vitest-retries.mjs` to `vitest run`.
+The built-in runners need no reporter. When you run Vitest as a `command` with `junit = true`, its JUnit report does not show retries. Ask the user for a fastgate checkout then, copy `fastgate/reporters/vitest-retries.mjs` into the project, and pass `--reporter=./vitest-retries.mjs` to `vitest run`. It needs Vitest 5.1 or newer: Vitest 3 cannot load it, and with Vitest 4 a test that passed on a retry shows as a plain pass.
 
 ## A case that ran over its time limit
 
@@ -33,7 +33,7 @@ A preparation step has its own `timeout`. FG6025 names the exceeded limit and th
 `fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6918, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
 
 - FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
-- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
+- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. From 0.7.1 its `time` is what the runs of the last 7 days could win by it at most, and the most comes first (`19_analyze.md` § What is worth doing). `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.
 - The Improve page of `fastgate tui` lists the saved ones with the page's own, one row each: the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. A person moves a stored one's status with `x`, which saves it as `fastgate improve set` does. A suggestion the page works out from the week's runs has no status, and its Details say so. Details say what a suggestion saves, or why nothing measured says.

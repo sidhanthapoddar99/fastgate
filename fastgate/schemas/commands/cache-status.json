@@ -19,7 +19,8 @@
               "lanes",
               "removed_lane_bytes",
               "cmake_builds",
-              "cmake_shared_compiles"
+              "cmake_shared_compiles",
+              "lint_builds"
             ],
             "properties": {
               "project": {
@@ -49,6 +50,11 @@
                 "description": "The project's CMake build folders, one for each checkout and set of options.",
                 "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
               },
+              "lint_builds": {
+                "type": "array",
+                "description": "The builds that lints and typechecks keep, one folder for each checkout. `checkout` is empty when it is not known.",
+                "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
+              },
               "cmake_shared_compiles": {
                 "type": ["object", "null"],
                 "description": "The compiled C and C++ files that the project's worktrees share, or null when there are none.",
@@ -59,7 +65,7 @@
         },
         "incremental_builds": {
           "type": "array",
-          "description": "What Cargo keeps to build a workspace's own crates again faster, in the checkout around the current folder and in the build lanes.",
+          "description": "What Cargo keeps to build a workspace's own crates again faster, in the checkout around the current folder, in the build lanes and in the builds of lints.",
           "items": {
             "type": "object",
             "required": ["folder", "bytes", "versions", "old_bytes", "old_versions"],

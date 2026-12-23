@@ -35,6 +35,10 @@ pub struct Commands {
 pub struct Listed {
     /// The project, or `None` for every project.
     pub project: Option<String>,
+    /// Projects a live view hides, whose commands and causes take no place here. The sums of the
+    /// days hold them. Never written in a document.
+    #[serde(skip)]
+    pub without: Vec<String>,
     /// At most this many, the newest; 0 when the document does not say.
     pub limit: u64,
 }

@@ -78,8 +78,26 @@ fn runs(side: &Side) -> String {
     }
 }
 
-/// `24% less`, `31% more`, `3.2 times as much`, or that there is no clear difference.
-fn said(verdict: Verdict, by: Option<f64>) -> String {
+/// What a target's time holds, and what `can be a wait` beside a difference says.
+const WAITS: &str = "\
+    A target's time is without what it waited for others and ran nothing itself, such as a build of \
+    the run that serves it too, a test slot or memory. fastgate records that since 0.7.1, so the \
+    time of an older run can hold such waits. A difference that `can be a wait` is no proof that \
+    the target changed: some runs of the slower side do not say what they waited, or their waits \
+    for the test database, which other runs held, are long enough to make it.";
+
+/// `24% less`, `31% more`, `3.2 times as much`, or that there is no clear difference, and whether a
+/// clear one can be a wait for others.
+fn said(verdict: Verdict, by: Option<f64>, can_be_waiting: bool) -> String {
+    let wait = if can_be_waiting {
+        ", can be a wait"
+    } else {
+        ""
+    };
+    format!("{}{wait}", differs(verdict, by))
+}
+
+fn differs(verdict: Verdict, by: Option<f64>) -> String {
     match verdict {
         Verdict::NoClearDifference => "no clear difference".to_owned(),
         Verdict::TooFewRuns => "no clear difference (too few runs)".to_owned(),

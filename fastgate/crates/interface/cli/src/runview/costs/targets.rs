@@ -1,16 +1,18 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
-use super::{Stages, rows};
-use fastgate_analytics::commands::{Busy, Cases, Measured, Parts, Phases, Reused, TargetCost};
+use super::{Stages, rows, why_ran};
+use fastgate_analytics::commands::{
+    Busy, Cases, Measured, Parts, Phases, Reused, TargetCost, Waits,
+};
 use fastgate_analytics::outcome;
 use serde_json::Value;
 use std::time::Duration;
 
 /// Every target that did not reuse a pass, in the report's order.
-pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
+pub(super) fn run(doc: &Value, stages: &Stages, chose_cases: bool) -> Vec<TargetCost> {
     rows(doc, "targets")
         .filter(|target| origin(target).is_none())
-        .filter_map(|target| cost(target, stages))
+        .filter_map(|target| cost(target, stages, chose_cases))
         .collect()
 }
 
@@ -33,6 +35,8 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         writes: Err(STOPPED.into()),
         cpu: Err(STOPPED.into()),
         phases: Err(STOPPED.into()),
+        waits: Waits::default(),
+        why_ran: None,
         placement: None,
         peak_bytes: None,
         average_bytes: None,
@@ -52,11 +56,11 @@ pub(super) fn reused(doc: &Value) -> Vec<Reused> {
         .collect()
 }
 
-fn origin(target: &Value) -> Option<&str> {
+pub(super) fn origin(target: &Value) -> Option<&str> {
     target["reused"]["origin"].as_str()
 }
 
-fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
+fn cost(target: &Value, stages: &Stages, chose_cases: bool) -> Option<TargetCost> {
     let name = target["name"].as_str()?;
     let wall = target["wall_ms"]
         .as_f64()
@@ -79,6 +83,14 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
         writes: ran(started, cut, || writes(target)),
         cpu: ran(started, cut, || busy(target)),
         phases: ran(started, cut, || phases(&target["phases"])),
+        waits: match cut {
+            true => Waits::default(),
+            false => waits(target),
+        },
+        // A run of chosen cases looks for no pass, and its own row says that it chose them.
+        why_ran: (started && !chose_cases)
+            .then(|| why_ran::of(target))
+            .flatten(),
         placement: target["build_placement"].as_str().map(|name| {
             let reason = target["build_placement_reason"].as_str();
             (name.to_owned(), reason.map(str::to_owned))
@@ -135,6 +147,16 @@ fn phases(phases: &Value) -> Measured<Phases> {
         test: millis(&phases["test_ms"]),
         lock_wait: millis(&phases["lock_wait_ms"]),
     })
+}
+
+fn waits(target: &Value) -> Waits {
+    let others = millis(&target["others_wait_ms"]);
+    // The report leaves the broker out for a target without a database, which waits for none.
+    let none = others.map(|_| Duration::ZERO);
+    Waits {
+        others,
+        broker: millis(&target["broker_wait_ms"]).or(none),
+    }
 }
 
 fn cases(counts: &Value) -> Option<Cases> {

@@ -10,11 +10,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// A session that can be ended, and ended again after a failure, with what is left.
 pub trait Close: Send + Sync + 'static {
     fn close(&self) -> Vec<Diagnostic>;
+
+    /// Those of `faults` that the session did not tell before.
+    fn news(&self, faults: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        faults
+    }
 }
 
 impl Close for crate::Target {
     fn close(&self) -> Vec<Diagnostic> {
         crate::Target::close(self)
+    }
+
+    fn news(&self, faults: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        crate::Target::news(self, faults)
     }
 }
 
@@ -43,13 +52,15 @@ impl<T: Close> Claimed<T> {
         &self.target
     }
 
-    /// Ends the session; once that succeeds, the stop handler has nothing left to end.
+    /// Ends the session; once that succeeds, the stop handler has nothing left to end. What is
+    /// still left and was told before, such as a copy that its case could not drop, is not told
+    /// again.
     pub fn close(&self) -> Vec<Diagnostic> {
         let faults = self.target.close();
         if faults.is_empty() {
             lock(&self.claim).take();
         }
-        faults
+        self.target.news(faults)
     }
 }
 

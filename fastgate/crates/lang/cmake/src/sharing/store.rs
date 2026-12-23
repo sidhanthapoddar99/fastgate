@@ -61,7 +61,7 @@ impl Store {
     /// only when the count is unknown or has reached `most`. Says whether it walked.
     pub(crate) fn settle_within(&self, most: u64) -> io::Result<bool> {
         size::add(&self.dir, index::fold(&self.dir)?);
-        let walk = || crate::folder::upkeep::bytes(&self.dir);
+        let walk = || fastgate_base::fs::upkeep::bytes(&self.dir);
         let (bytes, walked) = size::measured(&self.dir, most, &walk)?;
         if bytes >= most {
             let away = self

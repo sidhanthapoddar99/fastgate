@@ -14,8 +14,10 @@ pub(super) fn text(told: &Told, story: &Story, kept: &Kept) -> String {
     let mut page = Page::default();
     about(&mut page, told, story);
     went(&mut page, story);
-    if let Some(end) = &story.end {
-        ended(&mut page, end);
+    match &story.end {
+        Some(end) => ended(&mut page, end),
+        None if story.targets.is_empty() => {}
+        None => page.part("What set its end: unknown, because not every target says when it ran"),
     }
     targets::all(&mut page, story, kept);
     if let Some(usual) = &story.usual {

@@ -69,18 +69,14 @@ impl Out<'_> {
             Value::String(text) => pieces.push(piece(key, text.clone())),
             Value::Array(items) => {
                 // Under a secret key every item is masked whole, so no word rule may take over.
-                let secrets = if under {
-                    Vec::new()
-                } else {
-                    argument_secrets(items)
-                };
+                let secrets = (!under).then(|| argument_secrets(items)).flatten();
                 for item in items {
-                    match item {
-                        Value::String(word) if !secrets.is_empty() => {
-                            let word = self.masked(word, &secrets);
+                    match (item, &secrets) {
+                        (Value::String(word), Some(secrets)) => {
+                            let word = self.masked(word, secrets);
                             pieces.push(piece(key, word));
                         }
-                        other => self.collect(key, other, under, pieces),
+                        _ => self.collect(key, item, under, pieces),
                     }
                 }
             }

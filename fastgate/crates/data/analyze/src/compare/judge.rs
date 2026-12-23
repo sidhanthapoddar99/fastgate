@@ -95,6 +95,9 @@ pub struct Change {
     /// How much more the middle is after than before, as a part of it: -0.25 is a quarter less.
     pub by: Option<f64>,
     pub verdict: Verdict,
+    /// A clear difference can be a wait for others: the slower side does not say what it waited, or
+    /// its waits for the database broker are long enough.
+    pub can_be_waiting: bool,
 }
 
 impl Change {
@@ -112,6 +115,7 @@ impl Change {
             before,
             after,
             verdict,
+            can_be_waiting: false,
         }
     }
 

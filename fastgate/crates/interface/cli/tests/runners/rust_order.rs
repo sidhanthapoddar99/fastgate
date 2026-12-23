@@ -104,6 +104,7 @@ fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: 
         status: "passed".into(),
         completion: Completion::Complete,
         wall: Duration::from_secs(1),
+        waits: Default::default(),
         tool: None,
         peak_bytes: None,
         peak_scope: None,

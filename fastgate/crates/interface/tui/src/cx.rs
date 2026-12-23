@@ -1,6 +1,7 @@
 //! What a page may read: the document, what was worked out from it once, and the choices of the
 //! person in front of it. A page never reads a clock, a file or the terminal.
 
+use crate::model::aside::{Aside, Left};
 use crate::model::causes;
 use crate::model::names::Names;
 use crate::model::time::Time;
@@ -136,6 +137,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) catalogue: &'a Catalogued,
     /// The agents the skill can be added to, for Integrations.
     pub(crate) agents: &'a Agents,
+    /// The projects of this machine, for Global.
+    pub(crate) projects: &'a crate::projects::Projects,
     /// Where the export stands, for Export.
     pub(crate) export: &'a crate::export::Export,
     /// How far the view is with a newer fastgate.
@@ -162,8 +165,9 @@ pub(crate) struct Facts {
     pub(crate) time: Time,
     /// The project of the folder in view.
     pub(crate) here: Option<String>,
-    /// The rows of narrowed runs the toggle took out of the document.
-    pub(crate) aside: crate::model::aside::Aside,
+    /// The rows the toggles took out of the document: those of narrowed runs, and those of projects
+    /// in temporary folders.
+    pub(crate) aside: Aside,
 }
 
 impl Facts {
@@ -176,8 +180,21 @@ impl Facts {
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,
-            aside: crate::model::aside::Aside::default(),
+            aside: Aside::default(),
         }
+    }
+
+    /// Takes out of `doc` what `left` names, once what was taken before is back. `false`: just that
+    /// is out already.
+    pub(crate) fn leave_out(&mut self, doc: &mut Status, left: Left) -> bool {
+        if self.aside.is_for(&left) {
+            return false;
+        }
+        std::mem::take(&mut self.aside).give(doc);
+        self.aside = Aside::take(doc, left);
+        // What was worked out from the rows of before.
+        (self.failing, self.by_work) = (RefCell::default(), OnceCell::new());
+        true
     }
 }
 
@@ -313,6 +330,15 @@ impl<'a> Cx<'a> {
     /// Whether the project filter lets this project through.
     pub(crate) fn shows(&self, project: &str) -> bool {
         self.scope.project.as_deref().is_none_or(|p| p == project)
+    }
+
+    /// How many projects in temporary folders the toggle hides, or would hide while it shows them.
+    pub(crate) fn temporary(&self) -> usize {
+        let (here, only) = (self.facts.here.as_ref(), self.scope.project.as_ref());
+        let known = crate::model::temporary(self.doc).iter();
+        known
+            .filter(|id| here != Some(id) && only != Some(id))
+            .count()
     }
 
     /// Whether the project filter and the narrowed toggle let this run through.

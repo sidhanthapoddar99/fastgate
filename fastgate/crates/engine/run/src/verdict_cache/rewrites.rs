@@ -2,13 +2,16 @@
 //! every such file at once. A few files are each named by their path. Past that, the files of a
 //! folder fold into a glob of it only where Git lists no other file in that folder, so the line
 //! never declares a file the run did not write again, and a file at the project's top is always
-//! named itself. The line names a few entries and counts the rest.
+//! named itself. The line names all of them, because each one it leaves out costs another run that
+//! stores no pass, and counts only what lies past a bound.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// How many files are each named by their path before a folder's files fold.
+const EACH: usize = 8;
 /// How many entries the line names before it counts the rest.
-const ENTRIES: usize = 8;
+const ENTRIES: usize = 64;
 
 /// The line to commit, and a sentence that says a wider glob is accepted too.
 #[derive(Debug, PartialEq, Eq)]
@@ -38,7 +41,7 @@ pub(super) fn rewrites<'a>(
     let judged = folders.keys().any(|folder| !folder.is_empty());
     let others = judged.then(listed).flatten();
     let others = others.map(|listed| Others::of(&listed, &folders));
-    let fold = count + more > ENTRIES;
+    let fold = count + more > EACH;
     let entries = folders
         .iter()
         .flat_map(|folder| entries(folder, fold, others.as_ref()));

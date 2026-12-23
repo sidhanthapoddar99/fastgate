@@ -87,6 +87,12 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     );
     let waited = wait["waited_ms"].as_u64().expect("a wait");
     assert!((2_500..15_000).contains(&waited), "{target}");
+    let others = target["others_wait_ms"].as_u64().expect("the same wait");
+    let wall = target["wall_ms"].as_f64().expect("a time") as u64;
+    assert!(
+        others + 100 >= waited && others + 1_900 <= wall,
+        "the command's own two seconds are no wait: {target}"
+    );
 
     let of = format!(
         "for room to start a command: {}",

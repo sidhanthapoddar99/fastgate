@@ -17,7 +17,7 @@ use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section
 use crate::setup::Choice;
 use ability::Ability;
 use fastgate_status::Switch;
-use parts::{Boxed, files, languages, storage, updates};
+use parts::{Boxed, files, languages, projects, storage, updates};
 use ratatui::text::Line;
 
 /// Says everything about the settings, also why they do not load.
@@ -89,6 +89,30 @@ enum Place {
     Look,
     /// The install of a newer fastgate. Enter starts it.
     Install,
+    /// A project that fastgate keeps something of, by its place among them.
+    Project(usize),
+    /// The sum of them.
+    ProjectSum,
+    /// Why there is no project to list.
+    NoProjects,
+    /// Enter chooses every temporary project.
+    ChooseTemporary,
+    /// Enter shows what removing the chosen ones takes, and asks.
+    RemoveProjects,
+}
+
+impl Place {
+    /// Whether the row is about the projects.
+    fn is_of_projects(self) -> bool {
+        matches!(
+            self,
+            Self::Project(_)
+                | Self::ProjectSum
+                | Self::NoProjects
+                | Self::ChooseTemporary
+                | Self::RemoveProjects
+        )
+    }
 }
 
 /// Why the page has no settings to list.
@@ -110,6 +134,8 @@ struct Setup {
     entries: Vec<Entry>,
     /// The page's other config files.
     sources: Vec<Source>,
+    /// How each project is called, on the machine's page.
+    projects: Vec<String>,
     /// Every other config file of the project, which names a value it sets.
     others: Vec<String>,
     /// The project's root, which names its files shortly.
@@ -133,6 +159,10 @@ pub(crate) fn model(cx: &Cx<'_>, shelf: Shelf) -> (Fixed, Box<dyn PageModel>) {
         behind: Vec::new(),
         entries: Vec::new(),
         sources: Vec::new(),
+        projects: match shelf {
+            Shelf::Machine => projects::names(cx),
+            _ => Vec::new(),
+        },
         others: Vec::new(),
         root: None,
         problems: Vec::new(),
@@ -252,8 +282,11 @@ impl PageModel for Setup {
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
-        let place = self.place(at);
-        place.map_or_else(Vec::new, |place| rows::cells(self, cx, place, drawn.widths))
+        match self.place(at) {
+            None => Vec::new(),
+            Some(place) if place.is_of_projects() => projects::cells(self, cx, place, drawn),
+            Some(place) => rows::cells(self, cx, place, drawn.widths),
+        }
     }
 
     /// The machine's page always has the theme. The others say where their settings would go.
@@ -277,11 +310,10 @@ impl PageModel for Setup {
             Some(Place::Command(at)) => note(storage::COMMANDS[at].0, storage::COMMANDS[at].1),
             Some(Place::Remote) => note("Remote", REMOTE),
             Some(Place::Quiet) => note("Experimental", QUIET),
+            Some(Place::Project(at)) => projects::detail(self, cx, at, room),
             // A setting's and a file's own pop-up draw them, so the words live in one place. The
             // rows of an update open nothing.
-            Some(Place::Entry(_) | Place::Source(_) | Place::Look | Place::Install) | None => {
-                Detail::default()
-            }
+            Some(_) | None => Detail::default(),
         }
     }
 
@@ -295,6 +327,9 @@ impl PageModel for Setup {
             Some(Place::Command(_)) => Enter::Copy,
             Some(Place::Look) => Enter::CheckUpdates,
             Some(Place::Install) => Enter::InstallUpdate,
+            Some(Place::ChooseTemporary) => Enter::ChooseTemporary,
+            Some(Place::RemoveProjects) => Enter::RemoveProjects,
+            Some(Place::ProjectSum | Place::NoProjects) => Enter::Nothing,
             Some(_) => Enter::Setting,
             None => Enter::Nothing,
         }
@@ -319,8 +354,9 @@ impl PageModel for Setup {
             Some(Place::Look) => updates::LOOKS.0.into(),
             Some(Place::Install) => updates::INSTALLS.0.into(),
             Some(Place::Source(at)) => self.sources[at].file.clone(),
+            Some(place) if place.is_of_projects() => projects::command(cx, place),
             Some(Place::Remote | Place::Quiet) => return nothing("There is nothing to copy."),
-            Some(Place::Said | Place::Problem(_)) | None => SHOW.into(),
+            Some(_) | None => SHOW.into(),
         };
         Copied::Text {
             text,
@@ -342,6 +378,7 @@ impl PageModel for Setup {
                 ]
             }
             Some(place @ (Place::Look | Place::Install)) => updates::explain(cx, place),
+            Some(place) if place.is_of_projects() => projects::explain(cx, place),
             _ => Vec::new(),
         }
     }

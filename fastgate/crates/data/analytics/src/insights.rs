@@ -6,7 +6,7 @@ mod source;
 pub mod track;
 
 pub use crate::timings::insights::CurrentRun;
-pub use detect::{Insight, UnitKind};
+pub use detect::{Insight, UnitKind, Wins, wins};
 
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};

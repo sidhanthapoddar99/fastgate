@@ -134,9 +134,8 @@ pub struct TargetReport {
     pub compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
     /// From this run's grant to dispatch, including setup. Outside the target's wall time.
     pub in_run_queue_ms: Option<u64>,
-    /// How long the target's process waited, while the target ran, for a place among the test
-    /// database broker's own connections, which other runs held. `None` without a database.
-    pub broker_wait_ms: Option<u64>,
+    /// What it waited for others while it ran.
+    pub waits: Waits,
     /// The longest wait for a process that the target or one of its cases left running.
     pub left_running: Option<Left>,
     /// How long its commands waited until the machine had room to start them. The target's wall
@@ -156,6 +155,31 @@ pub struct TargetReport {
     pub phases: crate::process::Phases,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
+}
+
+/// What a target waited for others while it ran, inside its wall time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Waits {
+    /// How long it waited and ran nothing itself: for a build of the run that serves it too, for a
+    /// test slot or memory that other targets of the run held, or until the machine had room to
+    /// start its command. `None` when nobody measured it.
+    pub others: Option<Duration>,
+    /// How long at least one of its cases waited for a place among the test database broker's own
+    /// connections, which other runs held, whatever ran beside it. `None` without a database.
+    pub broker: Option<Duration>,
+}
+
+impl Waits {
+    /// Of two parts of one target that ran one after the other.
+    fn and(self, other: Self) -> Self {
+        Self {
+            others: self.others.zip(other.others).map(|(a, b)| a + b),
+            broker: match (self.broker, other.broker) {
+                (Some(a), Some(b)) => Some(a + b),
+                (a, b) => a.or(b),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -193,7 +217,7 @@ impl TargetReport {
             stale_guard: None,
             compiled_inputs: None,
             in_run_queue_ms: None,
-            broker_wait_ms: None,
+            waits: Waits::default(),
             left_running: None,
             start_wait: None,
             wall: Duration::ZERO,

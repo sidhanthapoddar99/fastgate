@@ -224,11 +224,18 @@ pub struct RustGroup {
     pub targets: RustTargets,
     /// Each member's own share of the build, in member order.
     pub shares: Vec<RustShare>,
+    /// Targets that name their kinds, and whose packages the members test with Cargo's default
+    /// kinds. In a run, those that take their tests from this build, which they add nothing to.
+    pub guests: Vec<RustShare>,
     /// The agreed build settings every member of the group shares.
     pub build_settings: BuildSettings,
-    /// Whether the target takes this build only when its build folder already holds it, and
-    /// builds its own packages alone when the folder does not.
+    /// Whether the target takes this build only when its build folder already holds it, and else
+    /// builds its own packages alone.
     pub only_held: bool,
+    /// Whether the target's tests may come from this build or from its own packages alone, so that
+    /// each has its own pass: with `only_held`, and for a guest, which builds alone where no member
+    /// runs beside it or this build may lack one of its tests.
+    pub either: bool,
 }
 
 /// What one member of a group asks of the group's build.

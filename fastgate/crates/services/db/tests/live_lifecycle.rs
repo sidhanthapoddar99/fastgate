@@ -21,6 +21,7 @@ use std::time::Duration;
 
 mod broker;
 mod cleanup;
+mod full;
 mod setup;
 
 const HELPER: &str = "live_lifecycle::helper";
@@ -77,15 +78,21 @@ fn scenario(root: &Path) -> (PathBuf, Database) {
     (marks, db)
 }
 
-#[test]
-fn lifecycle_live() {
-    if !common::in_fixture_queue("live_lifecycle::lifecycle_live") {
-        return;
-    }
+/// A project with one migration.
+fn project() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("root");
     std::fs::create_dir(root.path().join("migrations")).expect("mkdir");
     std::fs::write(root.path().join("migrations/1.sql"), "one").expect("write");
-    let root = root.path();
+    root
+}
+
+#[test]
+fn setup_live() {
+    if !common::in_fixture_queue("live_lifecycle::setup_live") {
+        return;
+    }
+    let project = project();
+    let root = project.path();
     setup::registered_targets_share_small_servers(root);
     setup::failed_setup_returns_every_copy(root);
     setup::a_copy_registers_each_name_before_it_exists(root);
@@ -93,8 +100,44 @@ fn lifecycle_live() {
     setup::a_short_server_runs_fewer_cases_at_once(root);
     setup::a_template_build_holds_one_cases_room(root);
     setup::a_target_waiting_for_room_lets_the_build_turn_go(root);
+}
+
+#[test]
+fn room_live() {
+    if !common::in_fixture_queue("live_lifecycle::room_live") {
+        return;
+    }
+    let project = project();
+    let root = project.path();
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     broker::a_close_past_the_deadline_waits_for_a_busy_place(root);
+    broker::cases_that_hold_their_room_copy_at_once(root);
+    broker::a_copy_that_uses_all_its_room_leaves_one_connection_for_its_drop(root);
+    broker::a_room_is_returned_on_a_brokers_place(root);
+    broker::a_standby_copy_that_fails_is_dropped_on_a_brokers_place(root);
+}
+
+#[test]
+fn full_live() {
+    if !common::in_fixture_queue("live_lifecycle::full_live") {
+        return;
+    }
+    let project = project();
+    let root = project.path();
+    full::every_case_of_a_full_server_opens_its_last_connection(root);
+    full::a_hold_on_the_server_takes_no_connection_of_a_case(root);
+    full::a_run_of_the_whole_server_leaves_room_for_both_its_holds(root);
+    full::a_run_beside_one_of_the_whole_server_is_refused_at_once(root);
+    full::a_run_killed_as_its_rooms_go_back_takes_none_of_the_next_ones(root);
+}
+
+#[test]
+fn lifecycle_live() {
+    if !common::in_fixture_queue("live_lifecycle::lifecycle_live") {
+        return;
+    }
+    let project = project();
+    let root = project.path();
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);
@@ -270,6 +313,9 @@ fn helper() {
         }
         Ok("case") => case(),
         Ok("collect") => cleanup::collect(),
+        Ok("drops") => fastgate_db::test_fixture::drop_copies_of(&PathBuf::from(
+            std::env::var_os("FG_RUN_FILE").expect("run file"),
+        )),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
             let ended =

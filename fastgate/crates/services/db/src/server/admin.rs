@@ -2,6 +2,15 @@
 //!
 //! Two places serve the management database. One permits a secondary connection for schema
 //! preparation and scanning. One is held for a template builder's own PostgreSQL client.
+//!
+//! The places are for connections that no reservation counts. The rooms of the cases leave one
+//! connection for each of them out ([`OWN_CONNECTIONS`]), and every connection beyond them could
+//! take one that a case was promised. The room a case reserves counts one connection
+//! for the broker, so a connection that works for one case leaves its place once that room is
+//! reserved, the first drop of its copy opens on that room, and a place is held again before the
+//! room is returned ([`crate::capacity::take`] and [`crate::capacity::give_back`]). As many copies
+//! are then made and dropped at once as cases run, and a place is held only while a case asks for
+//! its room or returns it.
 
 use crate::lock::{self, Held, Mode};
 use std::cell::Cell;
@@ -10,6 +19,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 pub(super) const SLOTS: u32 = 4;
+
+/// Every connection that no reservation counts: the places, and the idle watcher's in the container.
+pub(crate) const OWN_CONNECTIONS: u32 = SLOTS + 1;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Traffic {
@@ -39,6 +51,12 @@ pub(crate) fn within<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(DEADLINE.replace(until));
     work()
+}
+
+/// The deadline of the work on this thread, or a minute from now for work that has none.
+pub(crate) fn deadline() -> Instant {
+    let own = DEADLINE.get();
+    own.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(60))
 }
 
 /// A place for `traffic` on the server at `port`. When every place is taken, waits until one is
@@ -83,9 +101,9 @@ fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Res
             return Ok(held);
         }
     }
-    let started = Instant::now();
+    let waiting = fastgate_base::waited::DATABASE_BROKER.waiting();
     let held = board::first_freed(places, until);
-    fastgate_base::waited::DATABASE_BROKER.add(started.elapsed());
+    drop(waiting);
     held?.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, format!("waited {waited}")))
 }
 
@@ -139,7 +157,7 @@ mod tests {
         let port = socket.local_addr().unwrap().port();
         let first = take(port, Traffic::Management, None).unwrap();
         let second = take(port, Traffic::Management, None).unwrap();
-        let waited = || fastgate_base::waited::DATABASE_BROKER.ms();
+        let waited = || fastgate_base::waited::DATABASE_BROKER.so_far();
         let before = waited();
         let (sent, taken) = std::sync::mpsc::channel();
         let waiter = std::thread::spawn(move || {
@@ -158,7 +176,10 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the place let go goes to the waiter");
         let held = waiter.join().unwrap().unwrap();
-        assert!(waited() >= before + 5, "the wait is counted");
+        assert!(
+            waited() >= before + std::time::Duration::from_millis(5),
+            "the wait is counted"
+        );
         drop((first, held));
     }
 

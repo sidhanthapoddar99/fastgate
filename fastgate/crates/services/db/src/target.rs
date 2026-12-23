@@ -13,7 +13,7 @@ use crate::{BorrowerMaintenance, handout, lifecycle};
 use fastgate_base::{env, sync::lock};
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,6 +71,8 @@ pub struct Target {
     file: RunFile,
     session: Mutex<State>,
     shards: Mutex<crate::refusals::Shards>,
+    /// The causes of the faults told so far.
+    told: Mutex<BTreeSet<String>>,
 }
 
 /// Stop a worker server only after all SQL cleanup succeeded and its shared lock was released.
@@ -145,6 +147,7 @@ impl Target {
             file: session.file.clone(),
             session: Mutex::new(State::Open(Box::new(session))),
             shards: Mutex::default(),
+            told: Mutex::default(),
         };
         let mut failed = None;
         let opened = Session::within(db_dir, db, share, within, workers, |session| {
@@ -200,7 +203,10 @@ impl Target {
         let drop = || handout::drop_in(&self.file, name, std::process::id(), None);
         crate::server::admin::within(self.until(), || {
             match lifecycle::once_more(&self.file, drop(), drop) {
-                Some((first, _)) => Err(first),
+                Some((first, _)) => {
+                    lock(&self.told).insert(first.cause.clone());
+                    Err(first)
+                }
                 None => Ok(()),
             }
         })
@@ -247,6 +253,13 @@ impl Target {
         crate::server::admin::within(until, || self.close_within())
     }
 
+    /// Those of `faults` that were not told before, which counts them as told.
+    pub(crate) fn news(&self, mut faults: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        let mut told = lock(&self.told);
+        faults.retain(|fault| told.insert(fault.cause.clone()));
+        faults
+    }
+
     fn close_within(&self) -> Vec<Diagnostic> {
         let mut state = lock(&self.session);
         if let State::Open(session) = &*state {
@@ -273,9 +286,34 @@ impl Drop for Target {
         // A launcher that lost control of a borrower cannot assume it exited.
         // Its starter recovers the registered fleet after verifying retirement.
         if !fastgate_exec::process::owned::launches_blocked() {
-            for failure in self.close() {
+            for failure in self.news(self.close()) {
                 eprintln!("database cleanup failed: {}", failure.cause);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy that could not be dropped is told by its case, and the close meets it again.
+    #[test]
+    fn a_fault_that_was_told_is_not_told_again() {
+        let dir = tempfile::tempdir().expect("dir");
+        let target = Target {
+            file: RunFile::fixture(dir.path()),
+            session: Mutex::new(State::Closed),
+            shards: Mutex::default(),
+            told: Mutex::default(),
+        };
+        let fault = |cause: &str| {
+            Diagnostic::error(&fastgate_diag::codes::db::DROP_FAILED, cause.to_owned())
+        };
+        let dropped = target.drop("no such copy").expect_err("nothing to drop");
+        let again = target.news(vec![*dropped, fault("another")]);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(again[0].cause, "another");
+        assert!(target.news(again).is_empty());
     }
 }

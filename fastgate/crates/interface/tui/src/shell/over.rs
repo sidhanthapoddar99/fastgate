@@ -6,5 +6,6 @@ mod edit;
 mod explain;
 pub(crate) mod file;
 pub(crate) mod picker;
+pub(crate) mod removal;
 pub(crate) mod setting;
 pub(crate) mod tip;

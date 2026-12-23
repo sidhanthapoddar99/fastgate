@@ -12,11 +12,14 @@ mod short_id;
 mod sums;
 #[cfg(test)]
 mod tests;
+mod waits;
+mod why_ran;
 mod write;
 
 pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
+pub(crate) use read::duration;
 pub use read::{
     Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
     Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity,
@@ -26,6 +29,8 @@ pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};
 pub(crate) use short_id::{SHOWN_COLUMNS, shown, shown_columns};
 pub use sums::spread;
+pub use waits::for_what;
+pub use why_ran::WhyRan;
 pub use write::{Ended, record_ended};
 
 use crate::outcome;
@@ -97,6 +102,27 @@ impl Command {
             _ => outcome::NOT_RUN,
         }
     }
+
+    /// Whether it was asked to answer from no pass.
+    pub fn asked_for_new_runs(&self) -> bool {
+        let mut words = self.args.iter().flatten();
+        words.any(|word| word == "--no-cache")
+    }
+
+    /// Why `target`, one of its own, ran though an earlier pass could have answered for it. The
+    /// command itself can be the reason for all of them, which every version of fastgate kept.
+    /// `None`: not recorded, or the target never started.
+    pub fn why_ran(&self, target: &TargetCost) -> Option<WhyRan> {
+        if target.wall.is_zero() {
+            None
+        } else if self.filter.is_some() {
+            Some(WhyRan::new(WhyRan::CHOSEN))
+        } else if self.asked_for_new_runs() {
+            Some(WhyRan::new(WhyRan::NO_CACHE))
+        } else {
+            target.why_ran.clone()
+        }
+    }
 }
 
 /// What one target that ran cost.
@@ -115,6 +141,11 @@ pub struct TargetCost {
     pub writes: Measured<(u64, String)>,
     pub cpu: Measured<Busy>,
     pub phases: Measured<Phases>,
+    /// What it waited for others inside its wall time.
+    pub waits: Waits,
+    /// What its own look for a pass said. `None`: not recorded, as before 0.7.1, or it did not
+    /// look. [`Command::why_ran`] has the whole answer.
+    pub why_ran: Option<WhyRan>,
     /// Where its build outputs went and why, when it keeps any.
     pub placement: Option<(String, Option<String>)>,
     pub peak_bytes: Option<u64>,
@@ -148,6 +179,19 @@ pub struct Phases {
     pub build: Option<Duration>,
     pub test: Option<Duration>,
     pub lock_wait: Option<Duration>,
+}
+
+/// What a target waited for others while it ran. `None`: nobody recorded it, as in every row that
+/// fastgate wrote before 0.7.1.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waits {
+    /// How long it waited and ran nothing itself: for a build of the run that serves it too, for a
+    /// test slot or memory that other targets of the run held, or until the machine had room to
+    /// start its command.
+    pub others: Option<Duration>,
+    /// How long at least one of its cases waited for a connection of the test database broker that
+    /// other runs held. Other cases of the target can have run meanwhile.
+    pub broker: Option<Duration>,
 }
 
 /// A target whose verified pass was reused.

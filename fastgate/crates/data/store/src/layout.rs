@@ -39,10 +39,11 @@ pub enum Area {
     Update,
     Vulnerabilities,
     Removed,
+    Cleanup,
 }
 
 impl Area {
-    pub const ALL: [Area; 15] = [
+    pub const ALL: [Area; 16] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -58,6 +59,7 @@ impl Area {
         Self::Update,
         Self::Vulnerabilities,
         Self::Removed,
+        Self::Cleanup,
     ];
 
     /// The entry's name inside the home.
@@ -78,6 +80,7 @@ impl Area {
             Self::Update => "update.json",
             Self::Vulnerabilities => "vulnerabilities",
             Self::Removed => "removed",
+            Self::Cleanup => "cleanup",
         }
     }
 
@@ -90,7 +93,8 @@ impl Area {
             | Self::Db
             | Self::Resources
             | Self::Reports
-            | Self::Vulnerabilities => Kind::Dir,
+            | Self::Vulnerabilities
+            | Self::Cleanup => Kind::Dir,
         }
     }
 
@@ -109,6 +113,7 @@ impl Area {
             Self::Update => "fastgate-update",
             Self::Vulnerabilities => "fastgate-vulnerabilities",
             Self::Removed => "fastgate-projects",
+            Self::Cleanup => "fastgate-base",
         }
     }
 
@@ -149,6 +154,9 @@ impl Area {
             }
             Self::Removed => {
                 "what a removal of a project has taken out of the other folders, until it is deleted"
+            }
+            Self::Cleanup => {
+                "when fastgate last cleaned up by itself, and when it saw each build folder in use"
             }
         }
     }

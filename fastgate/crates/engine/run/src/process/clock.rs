@@ -49,6 +49,13 @@ impl Work {
     }
 }
 
+/// How long the clock of this worker's targets stood still so far. What one target waited for others
+/// is the difference of two readings.
+pub fn stood() -> Duration {
+    let work = lock(&TARGET);
+    work.stood + work.since.map_or(Duration::ZERO, |since| since.elapsed())
+}
+
 /// Now, on the target's clock.
 pub fn now() -> Instant {
     let work = lock(&TARGET);

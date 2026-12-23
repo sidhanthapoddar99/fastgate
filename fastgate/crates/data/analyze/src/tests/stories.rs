@@ -1,4 +1,4 @@
-use super::{failed, never_started, reused, run, secs, target, unmeasured};
+use super::{failed, never_started, older, reused, run, secs, target, unmeasured, waited};
 use crate::{Story, story};
 use fastgate_analytics::commands::{Command, Phases};
 
@@ -34,6 +34,11 @@ fn the_way_to_the_end_goes_through_the_targets_that_let_the_next_one_start() {
     let end = of("a", &[chained]).end.expect("its spans are known");
     assert_eq!(end.way.len(), 1);
     assert_eq!(of("a", &[unmeasured(run("a", 0))]).end, None);
+    // One that does not say when it ran can be the one that ended last.
+    let mut partly = run("a", 0);
+    partly.targets.push(target("web", 5, 30));
+    partly.targets[1].span = None;
+    assert_eq!(of("a", &[partly]).end, None);
 }
 
 #[test]
@@ -202,4 +207,22 @@ fn a_number_that_nobody_measured_is_unknown_in_a_targets_row_and_in_the_grant() 
     assert_eq!(told.targets[1].threads_used, None, "of no time");
     let used = told.grant.threads_used.expect("known");
     assert!((used - 160.0 / 90.0).abs() < 1e-9, "{used}");
+}
+
+#[test]
+fn a_target_says_what_it_waited_and_an_older_run_only_what_its_phases_tell() {
+    let mut with_web = waited(run("a", 0), 7, 3);
+    with_web.targets[0].phases.as_mut().unwrap().lock_wait = Some(secs(2));
+    with_web.targets.push(never_started("web"));
+    let waits = |run: &Command| {
+        let told = of("a", std::slice::from_ref(run)).targets.into_iter();
+        let waits = told.map(|t| (t.waited_ms, t.others_wait_ms, t.broker_wait_ms));
+        waits.collect::<Vec<_>>()
+    };
+    let web = (Some(0), Some(0), Some(0));
+    assert_eq!(
+        waits(&with_web),
+        [(Some(9_000), Some(7_000), Some(3_000)), web]
+    );
+    assert_eq!(waits(&older(with_web))[0], (Some(2_000), None, None));
 }

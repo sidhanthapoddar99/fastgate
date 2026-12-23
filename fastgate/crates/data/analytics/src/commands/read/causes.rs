@@ -75,6 +75,8 @@ pub(in crate::commands) struct At<'a> {
     pub(in crate::commands) before_ms: i64,
     /// The store's schema.
     pub(in crate::commands) written: u32,
+    /// Projects whose causes take no other's place.
+    pub(in crate::commands) without: &'a [String],
 }
 
 impl At<'_> {
@@ -116,6 +118,9 @@ fn newest(at: &At<'_>, limit: usize) -> rusqlite::Result<Vec<Chosen>> {
             break;
         }
         let (project, key): (String, String) = (row.get(0)?, row.get(1)?);
+        if at.without.contains(&project) {
+            continue;
+        }
         let cause = Cause {
             target: row.get(2)?,
             location: row.get(3)?,

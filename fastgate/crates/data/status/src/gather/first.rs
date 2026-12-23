@@ -22,6 +22,7 @@ impl Gatherer {
             disks: not_read(),
             insights: not_read(),
             vulnerabilities: not_read(),
+            temporary: not_read(),
         };
         self.document(live, now, at_ms)
     }

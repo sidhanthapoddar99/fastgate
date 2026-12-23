@@ -26,6 +26,7 @@ pub(crate) const fn holds(area: Area) -> Holds {
         // It can name a project. The view writes it again, and drops a project that is gone.
         Area::LastPage => Holds::Shared("where the live view was left"),
         Area::Update => Holds::Shared("the last look for a release"),
+        Area::Cleanup => Holds::Shared("the last look for builds that nobody needs"),
         Area::Tools => Holds::Shared("tools by their version, for every project"),
         Area::Db => Holds::Shared("test databases by their server, which `fastgate db gc` ends"),
         Area::Resources => {
@@ -44,6 +45,41 @@ pub(crate) fn folder(home: &Home, area: Area, project: &ProjectId) -> PathBuf {
         Area::Queue => fastgate_queue::history::of_project(&dir, project.as_str()),
         _ => dir.join(project.folder_name()),
     }
+}
+
+/// How the name of a folder begins that was moved aside where it lies, which no project's ID does.
+const ASIDE: &str = ".removed-";
+
+/// Where the folder that an entry keeps for `project` is moved to when the entry lies on another disk
+/// than the home, so no part of it can be used any more. `at` tells one removal's from another's.
+pub(crate) fn aside(folder: &Path, at: u32) -> Option<PathBuf> {
+    let name = folder.file_name()?.to_str()?;
+    Some(folder.with_file_name(format!("{ASIDE}{name}-{at}")))
+}
+
+/// The folders of `project` that were moved aside like that and are not deleted yet.
+pub(crate) fn left_aside(home: &Home, project: &ProjectId) -> io::Result<Vec<PathBuf>> {
+    let mut left = Vec::new();
+    for area in areas() {
+        let folder = folder(home, area, project);
+        let (Some(entry), Some(name)) = (folder.parent(), folder.file_name()) else {
+            continue;
+        };
+        let all = match std::fs::read_dir(entry) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            all => all?,
+        };
+        let before = format!("{ASIDE}{}-", name.to_string_lossy());
+        for one in all {
+            let path = one?.path();
+            let name = path.file_name().and_then(|name| name.to_str());
+            let at = name.and_then(|name| name.strip_prefix(&before));
+            if at.is_some_and(|at| at.parse::<u32>().is_ok()) {
+                left.push(path);
+            }
+        }
+    }
+    Ok(left)
 }
 
 /// The entries that keep a folder for each project, without the one a removal moves them to.
@@ -78,7 +114,7 @@ impl Bytes {
                 .zip(passes)
                 .map(|(all, passes)| all.saturating_sub(passes)),
             passes,
-            removed: taken(&folder(home, Area::Removed, project)),
+            removed: left(home, project),
         }
     }
 
@@ -88,6 +124,18 @@ impl Bytes {
             .into_iter()
             .try_fold(0u64, |sum, part| Some(sum.saturating_add(part?)))
     }
+}
+
+/// What a removal of `project` that was stopped has moved and not deleted. Nothing without the folder
+/// that says so.
+fn left(home: &Home, project: &ProjectId) -> Option<u64> {
+    let moved = folder(home, Area::Removed, project);
+    if moved.symlink_metadata().is_err() {
+        return Some(0);
+    }
+    let aside = left_aside(home, project).ok()?;
+    let mut all = std::iter::once(moved).chain(aside);
+    all.try_fold(0u64, |sum, path| Some(sum.saturating_add(taken(&path)?)))
 }
 
 /// What the tree at `path` takes, nothing when it is not there, and `None` when it can not be read.

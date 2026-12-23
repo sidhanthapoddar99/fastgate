@@ -148,13 +148,26 @@ impl RunFile {
         crate::server::target(self.ports[shard], &self.password, database)
     }
 
-    /// A connection to the management database of `shard`, as the broker.
     /// A connection to the management database of `shard`, as the broker. A target's wait for
     /// the broker's place ends at the target's deadline.
     pub fn management(&self, shard: usize) -> Result<crate::wire::Conn, crate::wire::PgError> {
+        crate::wire::Conn::connect(&self.management_target(shard))
+    }
+
+    /// [`Self::management`] on the one connection that the room of the copy `room` keeps for the
+    /// broker, so it waits for no place.
+    pub(crate) fn management_in_room(
+        &self,
+        shard: usize,
+        room: &str,
+    ) -> Result<crate::wire::Conn, crate::wire::PgError> {
+        crate::wire::Conn::connect_in_room(&self.management_target(shard), room)
+    }
+
+    fn management_target(&self, shard: usize) -> crate::wire::Target {
         let mut target = self.target(shard, crate::ident::MANAGEMENT_DB);
         target.until = self.within.as_ref().map(|within| within.until);
-        crate::wire::Conn::connect(&target)
+        target
     }
 
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {

@@ -116,7 +116,7 @@ pub(crate) fn row_at(body: &Body, at: Position) -> Option<usize> {
 }
 
 /// The same with the name of the column the place lies in.
-pub(super) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
+pub(crate) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize, &'static str)> {
     let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
     let inner = panel::inner(boxed.area);
     let row = row_at(body, at).filter(|_| inner.contains(at))?;
@@ -135,10 +135,11 @@ pub(super) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize
 /// The page's own note, or how many rows are in view when not all of them are.
 fn note(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {
     let t = cx.theme;
-    let shown = boxed.shown();
+    let sum = usize::from(boxed.sum);
+    let shown = boxed.shown() - sum;
     // A list read in windows counts every row of the list, read or not.
     let paged = app.shown.as_ref().and_then(crate::app::Shown::paged);
-    let all = paged.map_or(boxed.rows.len(), |p| p.total);
+    let all = paged.map_or(boxed.rows.len() - sum, |p| p.total);
     if shown < all {
         let hidden: Vec<usize> = boxed
             .rows

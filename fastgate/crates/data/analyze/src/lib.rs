@@ -9,7 +9,9 @@
 
 mod compare;
 mod filter;
+mod findings;
 mod numbers;
+mod reuse;
 mod story;
 mod summary;
 #[cfg(test)]
@@ -22,7 +24,9 @@ pub use compare::{
     Verdict, compare, two_runs,
 };
 pub use filter::Filter;
+pub use findings::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
 pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
+pub use reuse::{Chosen, Named, Reason, Repeats, Reuse, ReusedOf, Runs, reuse};
 pub use story::{
     About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
 };

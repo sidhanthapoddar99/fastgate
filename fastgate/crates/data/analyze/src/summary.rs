@@ -64,7 +64,7 @@ impl Read {
 }
 
 /// The runs by what `key` gives for each.
-fn groups<'a, K: Ord>(
+pub(crate) fn groups<'a, K: Ord>(
     runs: &[&'a Command],
     key: impl Fn(&Command) -> K,
 ) -> BTreeMap<K, Vec<&'a Command>> {
@@ -243,9 +243,7 @@ impl OfTarget {
         self.failed += usize::from(target.status == outcome::FAILED);
         self.time.add(Some(target.wall));
         let phase = |phase: fn(&Phases) -> Option<Duration>| numbers::phase(target, phase);
-        let waited = phase(|p| p.lock_wait).zip(numbers::build_wait(target));
-        self.waited
-            .add(waited.map(|(lock, build)| lock.saturating_add(build)));
+        self.waited.add(numbers::known_waits(target));
         self.built.add(phase(|p| p.build));
         self.tested.add(phase(|p| p.test));
         self.core.add(core_time(target));
