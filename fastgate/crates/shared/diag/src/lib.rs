@@ -12,7 +12,7 @@ pub mod findings;
 /// boxed; one alias means every crate answers clippy's `result_large_err` the same way.
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -67,7 +67,7 @@ pub struct Code {
 }
 
 /// Where a problem sits: a file, and when known the line, the column and the config key.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Location {
     pub file: PathBuf,
     pub line: Option<u32>,

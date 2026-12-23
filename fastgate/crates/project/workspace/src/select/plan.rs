@@ -132,7 +132,7 @@ pub enum Why {
 }
 
 /// How a target's pass counts a file that Git never lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Unseen {
     /// The config names ignored files for the target, so a new one may count.
     Declared,

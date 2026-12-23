@@ -54,7 +54,7 @@ pub struct DatabasePaths {
 }
 
 /// One glob and where it was written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pattern {
     pub glob: String,
     pub source: Location,

@@ -10,10 +10,14 @@ use fastgate_cache::ordinary::{Results, Stored};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::select::{Changes, Pattern, Reason, Unseen, Why};
+use fastgate_workspace::select::{Changes, Pattern, Unseen};
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
+use told::Found;
+pub(crate) use told::Seen;
+
+pub(crate) mod told;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
 pub(crate) struct Candidates<'a> {
@@ -58,33 +62,41 @@ pub(crate) enum Settle {
     ReadOnly,
 }
 
-/// Each target and the reason a file Git never lists gives to look it up, and the targets whose
-/// records show no change. With [`Settle::Save`], a recorded file that moved but holds the recorded
-/// content selects nothing, and the record keeps its revision now, so later looks read it no more.
+/// The targets that a file Git never lists gives a reason to look up, and those whose records show
+/// no change, together with what this process was told when it started. With [`Settle::Save`], a
+/// recorded file that moved but holds the recorded content selects nothing, and the record keeps
+/// its revision now, so later looks read it no more.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
     settle: Settle,
-) -> (Vec<(String, Reason)>, BTreeSet<String>) {
+) -> Seen {
+    told::with(|| look(loaded, candidates, changes, settle))
+}
+
+fn look(loaded: &Loaded, candidates: &Candidates<'_>, changes: &Changes, settle: Settle) -> Seen {
     let repo = candidates.repo;
     let store = store(loaded, repo);
     let records = records(loaded, store.as_ref());
-    let mut found = declared(loaded, candidates, &records);
+    let mut seen = Seen {
+        found: declared(loaded, candidates, &records),
+        ..Seen::default()
+    };
     let from_top = from_top(repo, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
-        found.extend(compiled(store, &from_top, &found));
+        let built = compiled(store, &from_top, &seen);
+        seen.found.extend(built);
     }
-    let mut settled = BTreeSet::new();
     let Some(store) = store.filter(|_| !records.is_empty()) else {
-        return (found, settled);
+        return seen;
     };
     let redactor = OnceCell::new();
     // A plan reads no file, because it could not keep what it found out.
     let save = settle == Settle::Save;
-    let look = Recheck::new(&repo.top, &loaded.project.fastignore, save);
+    let recheck = Recheck::new(&repo.top, &loaded.project.fastignore, save);
     for (target, record) in &records {
-        if found.iter().any(|(name, _)| name == target) {
+        if seen.finds(target) {
             continue;
         }
         let refresh = |was: Option<&Record>, counted| {
@@ -98,23 +110,24 @@ pub(crate) fn unseen(
                 .map(|path| (path, Unseen::Linked))
                 .or_else(|| in_reach(loaded, target, counted, &changes.paths))
         };
-        let reason = reason(record.as_ref(), &look, refresh, listed);
+        let reason = reason(record.as_ref(), &recheck, refresh, listed);
         if let Some((path, by)) = reason {
-            let why = Why::Unseen { by, kept_by: None };
-            let reason = Reason {
-                path: path.and_then(|name| {
-                    redactor
-                        .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
-                        .visible_ignored(Path::new(name))
-                }),
-                why,
-            };
-            found.push(((*target).to_owned(), reason));
+            let shown = path.and_then(|name| {
+                redactor
+                    .get_or_init(|| fastgate_run::session::run_redactor(&loaded.config, None))
+                    .visible_ignored(Path::new(name))
+            });
+            seen.found.push(Found {
+                target: (*target).to_owned(),
+                path: shown,
+                by,
+                kept_by: None,
+            });
         } else {
-            settled.insert((*target).to_owned());
+            seen.settled.insert((*target).to_owned());
         }
     }
-    (found, settled)
+    seen
 }
 
 /// Why a target with this record is looked up, with the path when there is one to show: a file it
@@ -147,21 +160,16 @@ fn reason<'a>(
 
 /// The targets a build of which read a changed path that the config does not count for them, as the
 /// project's list has it, less those `found` already.
-fn compiled(
-    store: &Results,
-    changed: &[String],
-    found: &[(String, Reason)],
-) -> Vec<(String, Reason)> {
+fn compiled(store: &Results, changed: &[String], seen: &Seen) -> Vec<Found> {
     let list = store.compiled();
-    let new = |target: &str| found.iter().all(|(known, _)| known != target);
-    let targets = list.iter().filter(|(target, _)| new(target));
+    let targets = list.iter().filter(|(target, _)| !seen.finds(target));
     let picked = targets.filter_map(|(target, _)| {
-        let path = Some(list.first(target, changed)?.to_owned());
-        let why = Why::Unseen {
+        Some(Found {
+            target: target.to_owned(),
+            path: Some(list.first(target, changed)?.to_owned()),
             by: Unseen::Compiled,
             kept_by: None,
-        };
-        Some((target.to_owned(), Reason { path, why }))
+        })
     });
     picked.collect()
 }
@@ -172,11 +180,7 @@ fn compiled(
 /// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
 /// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
 /// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
-fn declared(
-    loaded: &Loaded,
-    candidates: &Candidates<'_>,
-    records: &Records<'_>,
-) -> Vec<(String, Reason)> {
+fn declared(loaded: &Loaded, candidates: &Candidates<'_>, records: &Records<'_>) -> Vec<Found> {
     let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
     let spells = |name: &str| {
@@ -204,14 +208,15 @@ fn declared(
         None => spells(name).then_some(None),
     };
     let targets = loaded.config.model.targets.keys();
-    let found = targets.filter_map(|name| declares(name).map(|kept_by| (name, kept_by)));
-    found
-        .map(|(name, kept_by)| {
-            let by = Unseen::Declared;
-            let why = Why::Unseen { by, kept_by };
-            (name.clone(), Reason { path: None, why })
+    let found = targets.filter_map(|name| {
+        Some(Found {
+            target: name.clone(),
+            path: None,
+            by: Unseen::Declared,
+            kept_by: declares(name)?,
         })
-        .collect()
+    });
+    found.collect()
 }
 
 /// The `.fastignore` lines that keep a file Git ignores, found once for every target.

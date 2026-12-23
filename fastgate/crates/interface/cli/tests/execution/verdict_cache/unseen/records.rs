@@ -3,7 +3,8 @@
 
 use super::super::whole::Project;
 use super::{changed, planned};
-use crate::common::commit;
+use crate::common::{commit, document};
+use crate::execution::run::after_a_wait;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -151,4 +152,71 @@ fn an_edit_to_an_ignored_file_the_build_compiled_in_selects_the_target() {
     let before = project.ran();
     let (report, _) = changed(&project);
     assert_eq!(project.ran(), before + 1, "{report}");
+}
+
+/// The settings of a project with one thread, where each target starts after the one before it
+/// passed.
+const IN_TURN: &str = "[share]\ncpu = '1'\n";
+
+/// Three lanes whose tests open one ignored file that no config names. All passed once.
+fn sharing(settings: &str) -> Project {
+    let lane = |name: &str| {
+        format!(
+            "[boundary.lane-{name}]\npaths = ['{name}.sh', 'data/**']\n[target.{name}]\n\
+             boundary = 'lane-{name}'\nrunner = 'command'\ncommand = ['sh', '{name}.sh']\n"
+        )
+    };
+    let lanes = ["a", "b", "c"].map(lane).concat();
+    let project = Project::command(&format!("{settings}{lanes}"));
+    project.write(".gitignore", "/data/dist/\n");
+    project.write(OPENED, "A");
+    for name in ["a", "b", "c"] {
+        let test = format!("echo {name} >> 'GIT/ran'\ncat {OPENED}\n");
+        project.write(&format!("{name}.sh"), &test);
+    }
+    commit(project.root(), "three lanes that open one ignored file");
+    let all = project
+        .sample
+        .kept_command()
+        .args(["run", "--json"])
+        .output();
+    let (report, exit) = document(&all.expect("the binary runs"));
+    assert_eq!((exit, project.ran()), (0, 3), "{report}");
+    project
+}
+
+/// A pass renews the record of its target, which then shows no change. The targets that start
+/// later belong to the same run all the same.
+#[test]
+fn a_run_keeps_its_selection_while_its_targets_pass() {
+    let project = sharing(IN_TURN);
+    project.write(OPENED, "B");
+    let before = project.ran();
+    let (report, exit) = changed(&project);
+    assert_eq!((exit, project.ran()), (0, before + 3), "{report}");
+    let (report, exit) = changed(&project);
+    assert_eq!(exit, 3, "every record is of the new pass: {report}");
+}
+
+/// An edit that lands while the run waits for the machine changes what the run was asked to check.
+#[test]
+fn an_edit_to_an_ignored_file_while_the_run_waits_ends_it() {
+    for (edits, exit) in [(false, 0), (true, 3)] {
+        let project = sharing("");
+        let edited = format!("echo b >> 'GIT/ran'\ntrue\ncat {OPENED}\n");
+        project.write("b.sh", &edited);
+        let mut command = project.sample.kept_command();
+        let command = command.args(["run", "--json", "--changed", "HEAD"]);
+        let out = after_a_wait(&project.sample, command, || {
+            if edits {
+                project.write(OPENED, "B");
+            }
+        });
+        let (report, ended) = document(&out);
+        let ran = usize::from(!edits);
+        assert_eq!((ended, project.ran()), (exit, 3 + ran), "{report}");
+        let said = report.to_string();
+        let changed = said.contains("selected targets changed while the run waited");
+        assert_eq!(changed, edits, "{report}");
+    }
 }

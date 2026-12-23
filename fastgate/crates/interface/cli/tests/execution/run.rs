@@ -64,16 +64,25 @@ command = ["true"]
 }
 
 fn run_with_full_queue(sample: &Sample, names: &[&str]) -> Value {
+    let mut command = sample.command();
+    let out = after_a_wait(sample, command.args(["run", "--json"]).args(names), || ());
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    serde_json::from_slice(&out.stdout).expect("stdout contains one receipt")
+}
+
+/// How `command`, a run, ends when it had to wait for the machine, and `meanwhile` was done then.
+pub(super) fn after_a_wait(
+    sample: &Sample,
+    command: &mut std::process::Command,
+    meanwhile: impl FnOnce(),
+) -> std::process::Output {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let mut full = crate::queue::fill(sample);
 
-    let log = tempfile::NamedTempFile::new_in(sample.dir.path()).expect("progress capture");
-    let child = sample
-        .command()
-        .args(["run", "--json"])
-        .args(names)
+    let log = tempfile::NamedTempFile::new().expect("progress capture");
+    let child = command
         .stdout(Stdio::piped())
         .stderr(log.reopen().expect("stderr writer"))
         .spawn()
@@ -89,13 +98,13 @@ fn run_with_full_queue(sample: &Sample, names: &[&str]) -> Value {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    meanwhile();
     let cancelled = sample.run(&["queue", "cancel", "full"]);
     assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
     assert_eq!(full.ends(Duration::from_secs(10)), Some(3));
     let out = child.wait_with_output().expect("the job completed");
     assert!(saw_wait, "{}", std::fs::read_to_string(log.path()).unwrap());
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    serde_json::from_slice(&out.stdout).expect("stdout contains one receipt")
+    out
 }
 
 fn waiting_tickets(text: &str) -> usize {
