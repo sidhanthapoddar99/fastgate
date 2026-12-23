@@ -9,7 +9,9 @@
 //! its own packages. No call of the other targets that name their kinds names its packages.
 //!
 //! So a guest's pass can come from either build, and each run asks for both, as a run of one member
-//! does: a guest always plans the group, and is among the group's `guests` only where it takes part.
+//! does. One member that runs with guests is still a run of one member: they all take the group's
+//! build where the folder holds it. A guest always plans the group, and is among the group's
+//! `guests` only where it takes part.
 
 use super::{features_stay_own, group, keeping_features_apart};
 use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare};

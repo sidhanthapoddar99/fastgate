@@ -89,16 +89,20 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         group
             .guests
             .retain(|share| beside && guests.contains(&share.name));
-        let one = members.len() + group.guests.len() < 2;
+        // Guests do not count: from a cold folder, one member and its guests compile less in their
+        // own builds than with the packages of members that do not run. A group of one member has
+        // no such packages.
+        let one = members.len() < 2 && (group.members.len() > 1 || group.guests.is_empty());
         if one && config.rust.one_target == OneTarget::Alone {
             continue;
         }
+        group.only_held = one && config.rust.one_target == OneTarget::Auto;
+        group.either = group.only_held;
         // Either of two builds makes a guest's tests, as [`guests`] says.
         let as_guest = RustGroup {
-            only_held: true,
+            either: true,
             ..group.clone()
         };
-        group.only_held = one && config.rust.one_target == OneTarget::Auto;
         chosen.extend([(members, group), (guests, as_guest)]);
     }
     chosen.retain(|(names, _)| !names.is_empty());
@@ -194,6 +198,7 @@ pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
     };
     let mut group = group(vec![share], build.settings.clone());
     group.only_held = true;
+    group.either = true;
     group
 }
 
@@ -208,6 +213,7 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         guests: Vec::new(),
         build_settings,
         only_held: false,
+        either: false,
     };
     for share in shares {
         join(&mut group, share);

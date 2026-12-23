@@ -58,6 +58,7 @@ pub(super) fn group(shares: Vec<RustShare>) -> RustGroup {
         guests: Vec::new(),
         build_settings: Default::default(),
         only_held: false,
+        either: false,
     }
 }
 

@@ -229,10 +229,13 @@ pub struct RustGroup {
     pub guests: Vec<RustShare>,
     /// The agreed build settings every member of the group shares.
     pub build_settings: BuildSettings,
-    /// Whether the target takes this build only when it proves fit, and else builds its own
-    /// packages alone: a member when its build folder already holds the build, a guest when a
-    /// member runs beside it and the build surely has all its tests.
+    /// Whether the target takes this build only when its build folder already holds it, and else
+    /// builds its own packages alone.
     pub only_held: bool,
+    /// Whether the target's tests may come from this build or from its own packages alone, so that
+    /// each has its own pass: with `only_held`, and for a guest, which builds alone where no member
+    /// runs beside it or this build may lack one of its tests.
+    pub either: bool,
 }
 
 /// What one member of a group asks of the group's build.

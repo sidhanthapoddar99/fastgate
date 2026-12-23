@@ -142,6 +142,19 @@ fn two_targets_of_one_package_compile_it_once_after_an_edit() {
     }
 }
 
+/// In a folder that does not hold the members' build, one member does not compile the other
+/// members' packages for a guest.
+#[test]
+fn one_member_and_a_guest_build_their_own_packages_in_a_cold_folder() {
+    let sample = workspace();
+    let both = go(&sample, &["core", "core-it"]);
+    assert_eq!(both.calls.len(), 2, "{:?}", both.calls);
+    for (call, name) in both.calls.iter().zip(["core", "core-it"]) {
+        assert_eq!(packages(call), ["core"], "{:?}", both.calls);
+        both.passed_two_cases(name, "alone");
+    }
+}
+
 /// The first run compiles `dep` for the features of `core` alone, and no later one does.
 #[test]
 fn a_guest_without_a_member_builds_its_own_package_alone() {
@@ -242,6 +255,7 @@ fn a_guest_that_names_programs_its_package_lacks_is_never_green() {
 #[test]
 fn a_broken_test_that_a_guest_does_not_name_never_fails_it() {
     let sample = workspace();
+    go(&sample, &ALL);
     write(sample.dir.path(), "core/tests/broken.rs", "fn broken( {}\n");
     // The members' call tests `core` too. `core` itself would fail and stop the run.
     let ran = go(&sample, &["app", "core-it"]);
