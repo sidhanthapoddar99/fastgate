@@ -288,11 +288,7 @@ pub(super) fn run(
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
     let pool_copies = workers.as_deref().and_then(|w| w.pool);
     let leads_back = leads_back.map_or_else(
-        || {
-            let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-            let shared = (req.invocation_folder, req.case_key);
-            LeadsBack::unknown((&t.run.wrap, cwd), (&env, &t.run.env), shared)
-        },
+        || LeadsBack::unknown(&t.run.env, (req.invocation_folder, req.case_key)),
         LeadsBack::known,
     );
     let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {

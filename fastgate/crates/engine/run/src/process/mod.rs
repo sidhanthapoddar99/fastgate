@@ -213,7 +213,7 @@ impl Launcher {
     }
 
     #[cfg(test)]
-    fn with_log(
+    pub(crate) fn with_log(
         root: &Path,
         wrap: &[String],
         env: &BTreeMap<String, String>,
@@ -664,16 +664,12 @@ impl Launcher {
             Binding::Build(_, opening) => (true, opening),
             Binding::Tool | Binding::Test(..) => (false, None),
         };
-        let (mut env, mut removed) = match binding {
+        let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
             Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
-            Binding::Build(extra_env, _) => self.bound_env(extra_env, None),
+            Binding::Build(extra_env, opening) => self.build_env(extra_env, opening),
         };
-        let words = opening.map_or(&[][..], |opening| {
-            env.retain(|(name, _)| !opening.sets.contains(&name.as_str()));
-            removed.extend(opening.sets);
-            &opening.words[..]
-        });
+        let words = opening.map_or(&[][..], |opening| &opening.words[..]);
         let args = self.command_line((words, argv), env, &removed, low)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),

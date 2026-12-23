@@ -131,12 +131,8 @@ impl Launcher {
         let own = case.own_values || case.copy.is_some();
         let args = crate::language::wrapped(&self.wrap, case.argv);
         let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
-        if self.isolated_environment && self.queue_controls_tmpdir() {
-            let Ok(tmpdir) = std::env::var("TMPDIR") else {
-                let why = Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR);
-                return NativeRan::unstarted(why.into());
-            };
-            env.push(("TMPDIR".to_owned(), tmpdir));
+        if let Err(why) = self.names_tmpdir(&mut env) {
+            return NativeRan::unstarted(why);
         }
         env.retain(|(key, _)| key != SLICE_ENV);
         if !self.isolated_environment

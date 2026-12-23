@@ -131,7 +131,8 @@ fn a_build_grows_behind_a_wrap_that_closes_descriptors() {
 }
 
 /// A run that chooses its cases or uses no stored pass looks up no pass, so nobody asked where the
-/// `wrap` leads. The build asks once, and only when it could still get wider.
+/// `wrap` leads. The build asks once, and only when it could still get wider. The `wrap` then finds the
+/// variables that it finds for the build, also those that a target inherits.
 #[test]
 fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
     if guard_off() {
@@ -142,13 +143,20 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
         asked.unwrap_or_default().lines().count()
     };
     let config = format!(
-        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate-inside*) echo >> asked;; esac; exec \"$@\"', 'bash']\n",
+        "{}wrap = ['bash', '-c', 'case \"$*\" in *__fastgate-inside*) echo >> asked;; esac; \
+        [ \"$LEADS\" = here ] || exit 1; exec \"$@\"', 'bash']\n",
         rust("big")
     );
-    for more in [&["--filter", "case"][..], &["--no-cache"]] {
-        let sample = workspace(&config, &[("big", 30, 1)]);
-        let settings = &JOB_MEMORY;
-        let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), settings);
+    let strict = "[cache]\nenv-mode = 'strict'\npass-env = ['LEADS']\n";
+    let inherits = "[cache]\nenv-mode = 'inherit'\n";
+    let leads = ("LEADS", "here");
+    for (more, mode) in [
+        (&["--filter", "case"][..], strict),
+        (&["--no-cache"], inherits),
+    ] {
+        let sample = workspace(&format!("{mode}{config}"), &[("big", 30, 1)]);
+        let settings = [&JOB_MEMORY[..], &[leads]].concat();
+        let (doc, ended) = a_peer_that_ends_beside(&sample, ("build-times", more), &settings);
         let jobs = spans(sample.dir.path(), "build-times");
         assert_eq!(jobs.len(), 30);
         let after = most(&jobs, ended);
@@ -158,10 +166,10 @@ fn a_build_that_starts_narrow_asks_where_its_wrap_leads() {
         );
         assert_eq!(asked(&sample), 1, "{more:?}");
     }
-    let sample = workspace(&config, &[("big", 12, 1)]);
+    let sample = workspace(&format!("{inherits}{config}"), &[("big", 12, 1)]);
     let mut run = sample.kept_command();
     let run = run
-        .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
+        .envs([FIXED_QUEUE, leads])
         .env("FG_TEST_COLD_MEMORY_MIB", "24576")
         .args(["run", "big", "--json", "--no-cache"]);
     let (doc, exit) = crate::common::document(&run.output().expect("the run ends"));

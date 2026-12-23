@@ -505,10 +505,15 @@ impl Table {
         }
     }
 
-    /// The build of `member` starts with the jobs it has by now and never gets others.
+    /// The build of `member`, which has not started, starts with the jobs that it has by now and never
+    /// gets others. Those that it may not know of count for no thread, so the run may have given
+    /// their threads away. They go back with their memory, and so does what is beyond the run's threads.
     fn keeps(&mut self, member: &str) -> Result<Room, String> {
-        let turn = self.turn.as_mut().filter(|turn| turn.member == member);
+        let turn = self.turn.as_ref().filter(|turn| turn.member == member);
         let turn = turn.ok_or("no build holds the turn that is to keep its jobs")?;
+        let known = turn.room.jobs.saturating_sub(turn.unsure);
+        self.resize(known.min(self.slots).max(1));
+        let turn = self.turn.as_mut().ok_or("the build is gone")?;
         (turn.grows, turn.unsure, turn.most) = (None, 0, turn.room.jobs);
         Ok(turn.room)
     }

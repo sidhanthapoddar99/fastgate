@@ -347,8 +347,22 @@ impl World {
             (next.wide, next.gets) = (false, None);
             worlds.push(next);
         }
+        // Whoever gave the running build more jobs can die before it told of them.
+        let untold = worlds.iter().filter_map(|world| {
+            let more = world.table.jobs()?.checked_sub(self.table.jobs()?)?;
+            let mut next = world.clone();
+            next.table.tells(more);
+            (more > 0).then_some(next)
+        });
+        worlds.extend(untold.collect::<Vec<_>>());
         let used = worlds.into_iter();
         used.map(|world| world.uses_its_jobs(actors)).collect()
+    }
+
+    /// The threads that the running build's jobs keep in the run.
+    fn build_threads(&self) -> u32 {
+        let jobs = |turn: &Turn| turn.room.jobs - turn.unsure;
+        self.table.turn.as_ref().map_or(0, jobs)
     }
 
     /// Every world that one event of the running build leads to.
@@ -484,6 +498,9 @@ fn walk_from(start: World, actors: &[Actor]) -> BTreeSet<World> {
     while let Some(world) = left.pop() {
         world.check(actors);
         for next in world.after(actors) {
+            // The run gives away each thread that nothing keeps.
+            let most = world.build_threads().max(next.table.slots);
+            assert!(next.build_threads() <= most, "{world:?} to {next:?}");
             if seen.insert(next.clone()) {
                 left.push(next);
             }

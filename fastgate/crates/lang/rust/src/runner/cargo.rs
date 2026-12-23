@@ -409,7 +409,7 @@ pub(super) fn guarded_build(
 
     // Call 1 takes the run's turn before it probes `rustc -vV` and takes Step 1's snapshot, so
     // Step 1 always observes the settled records of the build before it.
-    let turn = || fund(ctx, funding, (whole_run(ctx), 0), deadline);
+    let turn = || fund(ctx, funding, (whole_run(ctx), 0), extra_env, deadline);
     let first = turn()?;
     let collect_observed = !matches!(
         ctx.builder_compiler,

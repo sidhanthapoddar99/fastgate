@@ -9,7 +9,8 @@
 
 use super::tools::{Answers, LIMIT, Told, start_wrap};
 use crate::language::ToolQuery;
-use fastgate_base::env::{ASK_ONLY, LAUNCHER_STRIPPED_NAMES};
+use crate::process::{Launcher, Opening};
+use fastgate_base::env::{ASK_ONLY, LAUNCHER_STRIPPED_NAMES, SLICE_ENV};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::fs::file::id_following;
 use fastgate_store::CaseKeys;
@@ -437,16 +438,16 @@ pub struct LeadsBack<'a> {
 
 /// The question of [`LeadsBack`] that no look asked.
 struct Asks<'a> {
-    wrap: &'a [String],
-    cwd: &'a Path,
-    launch: Launch,
-    /// The folder that all of the run share, and the file there with the answer, so another target of
-    /// the run with the same `wrap`, folder and variables starts nothing.
-    told: (&'a Claimed, Option<String>),
+    /// The variables that the target sets itself.
+    own: &'a Env,
+    /// The folder that all of the run share. A file there has the answer, so another target of the
+    /// run with the same `wrap`, folder and variables starts nothing.
+    folder: &'a Claimed,
+    digest: Names<'a>,
 }
 
 /// Names a text with a secret, or `None` when there is none.
-type Names<'d> = &'d dyn Fn(&str) -> Option<String>;
+type Names<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
 
 /// How long the `wrap` may take to answer for a build, which waits meanwhile.
 const SOON: Duration = Duration::from_secs(5);
@@ -462,32 +463,15 @@ impl<'a> LeadsBack<'a> {
         }
     }
 
-    /// For a target that no look asked. It starts under `wrap` in `cwd` with the variables `env`, of
-    /// which it sets `own` itself.
-    /// `digest` names the question with the store's secret, because a variable can be a credential.
-    pub(crate) fn unknown(
-        (wrap, cwd): (&'a [String], &'a Path),
-        (env, own): (&Env, &Env),
-        (folder, digest): (&'a Claimed, Names<'_>),
-    ) -> Self {
-        let effective = super::key::effective_environment(env, own);
-        let mut text = Some(format!("{COMMAND} {wrap:?} {cwd:?}"));
-        for (name, value) in &effective {
-            let set = name.to_str().zip(value.to_str());
-            text = text.zip(set).map(|(text, set)| format!("{text} {set:?}"));
-        }
-        let name = text.and_then(|text| digest(&text));
-        let launch = Launch {
-            env: env.clone(),
-            effective,
-        };
+    /// For a target that no look asked, and that sets the variables `own` itself. `digest` names a
+    /// question with the store's secret, because a variable can be a credential.
+    pub(crate) fn unknown(own: &'a Env, (folder, digest): (&'a Claimed, Names<'a>)) -> Self {
         Self {
             known: None,
             asks: Some(Asks {
-                wrap,
-                cwd,
-                launch,
-                told: (folder, name.map(|name| format!("wrap-{name}"))),
+                own,
+                folder,
+                digest,
             }),
         }
     }
@@ -497,31 +481,45 @@ impl<'a> LeadsBack<'a> {
         self.known
     }
 
-    /// The answer. The first to ask in the run starts the `wrap` once.
-    pub fn ask(&self) -> bool {
-        self.known
-            .unwrap_or_else(|| self.asks.as_ref().is_some_and(Asks::answer))
+    /// The answer for a build of `launcher` with the variables `extra` and with `opening`. The `wrap`
+    /// starts once for it, as it starts for that build, when no other target of the run asked.
+    pub fn ask(&self, launcher: &Launcher, extra: &[(String, String)], opening: &Opening) -> bool {
+        let asks = || {
+            let asks = self.asks.as_ref()?;
+            let env = launcher.whole_build_env(extra, opening)?;
+            Some(asks.answer(launcher.wrap(), env))
+        };
+        // Without an answer the build keeps the jobs that it starts with.
+        self.known.or_else(asks).unwrap_or(false)
     }
 }
 
 impl Asks<'_> {
-    fn answer(&self) -> bool {
-        let (folder, name) = &self.told;
-        let before = name.as_ref().map(|name| folder.read_bounded(name, 1));
+    fn answer(&self, (wrap, cwd): (&[String], &Path), env: Env) -> bool {
+        let effective = super::key::effective_environment(&env, self.own);
+        let mut text = Some(format!("{COMMAND} {wrap:?} {cwd:?}"));
+        // Each target has a slice of its own.
+        for (name, value) in effective.iter().filter(|(name, _)| name != SLICE_ENV) {
+            let set = name.to_str().zip(value.to_str());
+            text = text.zip(set).map(|(text, set)| format!("{text} {set:?}"));
+        }
+        let name = text.and_then(|text| (self.digest)(&text));
+        let name = name.map(|name| format!("wrap-{name}"));
+        let before = name.as_ref().map(|name| self.folder.read_bounded(name, 1));
         if let Some(Ok(Some(told))) = before {
             return told == YES;
         }
         let under = Under {
-            wrap: self.wrap,
-            cwd: self.cwd,
-            launch: &self.launch,
+            wrap,
+            cwd,
+            launch: &Launch { effective, env },
             steady: &|_| true,
         };
         let said = under.said(SOON);
         let leads = said.is_ok_and(|said| said.arguments == ARGUMENTS);
         if let Some(name) = name {
             // Without the file, another target asks for itself.
-            let _ = folder.write_once(name, if leads { YES } else { NO });
+            let _ = self.folder.write_once(&name, if leads { YES } else { NO });
         }
         leads
     }

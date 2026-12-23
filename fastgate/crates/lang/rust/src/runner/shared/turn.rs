@@ -39,10 +39,9 @@ pub(in crate::runner) fn whole_run(ctx: &RunCtx<'_>) -> impl FnOnce(&Funding) ->
 }
 
 impl Funded {
-    fn of(jobs: Option<u32>, grant: Option<Grant>) -> Self {
-        let tokens = grant.as_ref().and_then(Grant::tokens).zip(jobs);
+    fn of(jobs: Option<u32>, grant: Option<Grant>, opening: Option<Opening>) -> Self {
         Self {
-            opening: tokens.and_then(|(pipe, start)| jobserver::opening(pipe, start)),
+            opening,
             jobs,
             grant,
             launched: false,
@@ -51,7 +50,7 @@ impl Funded {
 
     /// A call of one compiler job on the memory of `grant`, which is no build's turn.
     pub(in crate::runner) fn one_job(grant: Option<Grant>) -> Self {
-        Self::of(Some(1), grant)
+        Self::of(Some(1), grant, None)
     }
 
     /// The call is about to start its processes. From now on a drop, also in a panic, leaves the
@@ -125,16 +124,34 @@ pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
     }
 }
 
+/// What starts right before the call of `grant`, so that its jobs can change while it runs, when that
+/// `leads` to Cargo. Without it the build keeps its jobs, and the table charges it for no others.
+fn opened(
+    grant: &mut Grant,
+    leads: impl FnOnce(&Opening) -> bool,
+) -> Result<Option<Opening>, String> {
+    let Some((pipe, start)) = grant.tokens().zip(grant.jobs()) else {
+        return Ok(None);
+    };
+    let opening = jobserver::opening(pipe, start).filter(leads);
+    if opening.is_none() {
+        grant.keeps_its_jobs()?;
+    }
+    Ok(opening)
+}
+
 /// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
-/// the doctests the call runs itself. Meanwhile the target's clock stands still.
+/// the doctests the call runs itself. Meanwhile the target's clock stands still. The call starts with
+/// `extra_env` besides the target's own variables.
 pub(in crate::runner) fn fund(
     ctx: &RunCtx<'_>,
     funding: Option<&Funding>,
     (width, slots): (impl FnOnce(&Funding) -> u32, u32),
+    extra_env: &[(String, String)],
     deadline: Instant,
 ) -> fastgate_diag::Result<Funded> {
     let Some((funding, allowance)) = funding.and_then(|f| Some((f, f.allowance?))) else {
-        return Ok(Funded::of(funding.map(width), None));
+        return Ok(Funded::of(funding.map(width), None, None));
     };
     let refused = |why: String| incomplete(ctx, why);
     let width = width(funding);
@@ -161,15 +178,16 @@ pub(in crate::runner) fn fund(
         ));
     }
     // Only a build that can still get jobs pays for a start of the `wrap`.
-    let asks = || grant.jobs() < Some(width) && ctx.leads_back.ask();
-    if grant.tokens().is_some()
-        && !ctx.leads_back.told().unwrap_or_else(asks)
-        && let Err(why) = grant.keeps_its_jobs()
-    {
-        let _ = grant.end();
-        return Err(refused(why));
+    let narrow = grant.jobs() < Some(width);
+    let asks = |opening: &Opening| narrow && ctx.leads_back.ask(ctx.launcher, extra_env, opening);
+    let leads = |opening: &Opening| ctx.leads_back.told().unwrap_or_else(|| asks(opening));
+    match opened(&mut grant, leads) {
+        Ok(opening) => Ok(Funded::of(grant.jobs(), Some(grant), opening)),
+        Err(why) => {
+            let _ = grant.end();
+            Err(refused(why))
+        }
     }
-    Ok(Funded::of(grant.jobs(), Some(grant)))
 }
 
 #[cfg(test)]
@@ -184,6 +202,39 @@ mod tests {
         failed: false,
         takes: Takes::Unknown,
     };
+
+    /// A build whose pipe cannot be named in the words of a command keeps the job that it starts with,
+    /// so the run counts no others for it once it gets wider.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_build_that_cannot_be_told_of_jobs_is_charged_for_no_more() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().expect("a folder");
+        let allowance = Allowance {
+            memory: 64 * GIB,
+            most: None,
+        };
+        for (name, leads, threads) in [
+            (&b"run"[..], true, 8),
+            (b"run-\xff", true, 1),
+            (b"away", false, 1),
+        ] {
+            let folder = dir.path().join(std::ffi::OsStr::from_bytes(name));
+            let run = Claimed::claim(&folder).expect("the run's folder");
+            let place = Place {
+                run: &run,
+                memory: None,
+            };
+            let turns = Turns::open(place, allowance, 1).expect("the table");
+            let mut line = turns.line("a", 0);
+            let mut grant = line.ready(8, 0).unwrap().expect("the turn");
+            assert_eq!((grant.jobs(), grant.tokens().is_some()), (Some(1), true));
+            let opening = opened(&mut grant, |_| leads).unwrap();
+            assert_eq!(opening.is_some(), threads > 1, "{folder:?}");
+            assert_eq!(turns.width(Some(8)), Ok(threads), "{folder:?}");
+            assert_eq!(grant.end_build(), Ok(threads));
+        }
+    }
 
     /// A call that never started gives its memory back. One dropped after its launch, here in a
     /// panic of its exit hook, keeps it and stops the run, because nothing shows its processes

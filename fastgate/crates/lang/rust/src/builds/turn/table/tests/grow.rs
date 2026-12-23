@@ -91,6 +91,22 @@ fn a_build_that_keeps_its_jobs_leaves_the_rest_to_others() {
     assert_eq!(most(&mut run, "a"), 2);
 }
 
+/// The process that gave the build more jobs died before it told of them. The run then gives their
+/// threads away, so a build that starts afterwards does not have them.
+#[test]
+fn a_build_starts_without_the_jobs_that_nobody_told_it_of() {
+    let mut run = table(JOB + CASE, 1);
+    assert_eq!(jobs(&mut run, "a", build(0, 12)), Some(1));
+    becomes(&mut run, 12, 64 * JOB);
+    run.tells(11);
+    granted(&mut run, "run", Ask::Width { slots: Some(2) });
+    assert_eq!((run.jobs(), in_use(&mut run)), (Some(12), 1));
+    let room = granted(&mut run, "a", Ask::Keeps).expect("its room");
+    assert_eq!((room.jobs, room.bytes), (1, JOB));
+    assert_eq!((in_use(&mut run), run.held(true).bytes), (1, JOB));
+    assert_eq!(most(&mut run, "a"), 1);
+}
+
 /// The cases that hold every thread wait for one, so no memory is kept for them.
 #[test]
 fn a_build_grows_beside_cases_that_wait_for_a_thread() {

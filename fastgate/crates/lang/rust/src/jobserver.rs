@@ -79,10 +79,18 @@ fn variables(
     env
 }
 
-/// The place in make's `flags` of the `--` after which come variables and no options.
+/// The place in make's `flags` of the word `--`, after which come variables and no options.
 fn options_end(flags: &str) -> usize {
-    // The space in front moves each place by one, to that of the `--` itself.
-    format!(" {flags} ").find(" -- ").unwrap_or(flags.len())
+    let is_word = |(at, dashes): &(usize, &str)| {
+        let before = flags[..*at].chars().next_back();
+        let after = flags[at + dashes.len()..].chars().next();
+        [before, after]
+            .into_iter()
+            .flatten()
+            .all(char::is_whitespace)
+    };
+    let end = flags.match_indices("--").find(is_word);
+    end.map_or(flags.len(), |(at, _)| at)
 }
 
 /// Whether make's `flags` hold a job count or a jobserver.
@@ -161,6 +169,8 @@ mod tests {
             "j=1",
             "k -- X=-j4 -j4",
             "-- -j4",
+            "k\t--\t-j4",
+            "k --\n-j4",
         ] {
             assert!(!sets_jobs(flags), "{flags}");
         }
@@ -186,6 +196,12 @@ mod tests {
             ("-k", format!("-k {OWN}")),
             ("k -- A=x\\ \\ y", format!("k {OWN} -- A=x\\ \\ y")),
             ("-- A=b", format!("{OWN} -- A=b")),
+            ("k\t--\tA=b", format!("k {OWN} --\tA=b")),
+            ("k\n-- A=b", format!("k {OWN} -- A=b")),
+            ("--\tA=b", format!("{OWN} --\tA=b")),
+            ("k\t--", format!("k {OWN} --")),
+            ("--", format!("{OWN} --")),
+            ("--no-silent", format!("--no-silent {OWN}")),
         ] {
             let env = given(&[(FLAGS[0], flags), ("MAKEFLAGS", "w")]);
             assert_eq!(env, [(JOBS, "2".to_owned()), (FLAGS[0], told)]);

@@ -80,7 +80,7 @@ pub struct Request<'a> {
     /// The files the run's change holds, relative to `root`, for runners to order by.
     pub changed: &'a [String],
     pub machine: &'a dyn Machine,
-    pub case_key: &'a dyn Fn(&str) -> Option<String>,
+    pub case_key: &'a (dyn Fn(&str) -> Option<String> + Sync),
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// Preparation verified by the coordinator of this leaf.
     pub prepared: Option<&'a Prepared>,
