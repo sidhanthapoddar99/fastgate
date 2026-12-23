@@ -12,7 +12,8 @@ module.exports = class FastgateSequencer extends ownSequencer() {
   async sort(tests) {
     const sorted = await super.sort(tests);
     const failed = (test) => (this.hasFailed?.(test) ? 0 : 1);
-    return nearFirst(sorted, answer, root, (test) => test.path, failed);
+    // Jest's own sort notes on each test how long it took last time.
+    return nearFirst(sorted, answer, root, (test) => test.path, failed, (test) => test.duration);
   }
 };
 

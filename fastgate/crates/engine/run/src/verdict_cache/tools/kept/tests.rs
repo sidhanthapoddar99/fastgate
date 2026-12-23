@@ -96,10 +96,15 @@ impl Fixture {
 
     /// A new look at the checkout.
     fn look(&self) -> Arc<Files> {
+        self.look_without(&Default::default())
+    }
+
+    /// A new look that leaves out what `rules` name.
+    fn look_without(&self, rules: &fastgate_workspace::config::FastIgnore) -> Arc<Files> {
         let repo = Repo::open(&self.root()).unwrap();
         let until = Instant::now() + Duration::from_secs(10);
         let folder = self.dir.path().join("index");
-        Arc::new(Files::look(&repo, &folder, &Default::default(), until).unwrap())
+        Arc::new(Files::look(&repo, &folder, rules, until).unwrap())
     }
 
     /// One snapshot's questions at the look `files`, as a language asks them.
@@ -276,6 +281,7 @@ fn holds_answer_rejects_appearing_ignored_private_name_for_embeds_without_readin
     let fixture = Fixture::new();
     let root = fixture.root();
     let files = fixture.look();
+    let nothing = |_: &str, _| false;
     // Synthetic inventories only: no private file exists on disk or is ever opened.
     let before = Entries::from_paths([]);
     let after = Arc::new(Entries::from_paths([(
@@ -293,10 +299,25 @@ fn holds_answer_rejects_appearing_ignored_private_name_for_embeds_without_readin
             &files,
             Some(&before),
             || Some(Arc::clone(&after)),
-            &with_embed
+            (&with_embed, &nothing)
         ),
         "embed-aware check must decline reuse when an ignored private filename appears"
     );
+
+    // The rule that skips a private name elsewhere does not skip it where files are embedded.
+    std::fs::create_dir_all(root.join("app/testdata")).unwrap();
+    std::fs::create_dir_all(root.join("app/web")).unwrap();
+    for (embedded, holds) in [("app/testdata", false), ("app/web", true)] {
+        let answer = SettledAnswer {
+            folders: vec![root.clone()],
+            whole: vec![root.join(embedded)],
+            skip_ignored: |path, _| fastgate_base::forbidden(std::path::Path::new(path)),
+            ..SettledAnswer::default()
+        };
+        let after = || Some(Arc::clone(&after));
+        let held = super::holds_answer(&files, Some(&before), after, (&answer, &nothing));
+        assert_eq!(held, holds, "{embedded}");
+    }
 
     let without_embed = SettledAnswer {
         folders: vec![root],
@@ -306,7 +327,49 @@ fn holds_answer_rejects_appearing_ignored_private_name_for_embeds_without_readin
         ..SettledAnswer::default()
     };
     assert!(
-        super::holds_answer(&files, Some(&before), || Some(after), &without_embed),
+        super::holds_answer(
+            &files,
+            Some(&before),
+            || Some(after),
+            (&without_embed, &nothing)
+        ),
         "non-embedding target keeps ordinary reuse when an ignored private filename appears"
     );
+}
+
+/// An ignored folder, such as what the tests of an earlier run left, can hold a file that the answer
+/// rests on, unless the project's own rules leave the folder out. Where files are embedded, any file
+/// is an input.
+#[test]
+fn holds_answer_leaves_out_an_ignored_folder_that_the_project_s_rules_name() {
+    use crate::language::SettledAnswer;
+    use fastgate_cache::files::ignored::Entries;
+    use fastgate_workspace::config::FastIgnore;
+
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    std::fs::create_dir_all(root.join("app/data")).unwrap();
+    let rules = [(".fastignore".to_owned(), "data\n".to_owned())];
+    let named = FastIgnore::parse(rules.into()).unwrap();
+    let left = || Entries::from_paths([("app/data".into(), true)]);
+    let watched = |whole: &str| SettledAnswer {
+        folders: vec![root.clone()],
+        whole: (!whole.is_empty())
+            .then(|| root.join(whole))
+            .into_iter()
+            .collect(),
+        ..SettledAnswer::default()
+    };
+    for (rules, whole, holds) in [
+        (&FastIgnore::default(), "", false),
+        (&named, "", true),
+        (&named, "app/data", false),
+    ] {
+        let files = fixture.look_without(rules);
+        let after = || Some(Arc::new(left()));
+        let left_out = |path: &str, folder| files.exclusions().skips(path.as_ref(), folder);
+        let answer = (&watched(whole), &left_out as &super::LeftOut<'_>);
+        let held = super::holds_answer(&files, Some(&left()), after, answer);
+        assert_eq!(held, holds, "{whole:?}");
+    }
 }

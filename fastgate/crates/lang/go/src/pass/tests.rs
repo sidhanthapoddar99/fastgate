@@ -219,11 +219,13 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
     std::fs::write(&plain_mod, "module x\n\ngo 1.24\n").expect("plain go.mod");
     let plain_str = plain_mod.to_str().expect("utf8");
     assert_eq!(named(plain_str, ""), Some(vec![plain_mod.clone()]));
-    assert_eq!(
-        named(plain_str, "/far/go.work"),
-        None,
-        "workspace mode loads sibling manifests outside go.work itself"
-    );
+    let work = plain_dir.path().join("go.work");
+    std::fs::write(&work, "go 1.24\n\nuse .\n").expect("go.work");
+    let in_workspace = || named(plain_str, work.to_str().expect("utf8"));
+    assert_eq!(in_workspace(), Some(vec![work.clone()]));
+    let sums = plain_dir.path().join("go.work.sum");
+    std::fs::write(&sums, "").expect("go.work.sum");
+    assert_eq!(in_workspace(), Some(vec![work.clone()]), "Go's own file");
     assert_eq!(named("", ""), None, "no module cannot vouch for go list");
     assert_eq!(
         named("/dev/null", ""),
@@ -300,6 +302,66 @@ fn local_replace_manifests_uses_go_mod_edit_json_and_skips_plain_go_mod() {
     assert!(gomod::local_replace_manifests(&plain_mod, &app_dir, &bad_ask, &mut sums).is_err());
 }
 
+/// The list of a workspace rests on the manifest of every module that `go.work` names, listed
+/// packages or not, and on each folder that one of them or `go.work` puts in a module's place.
+#[test]
+fn a_workspace_s_list_rests_on_the_manifests_of_all_its_modules() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let top = dir.path();
+    let write = |path: &str, text: &str| {
+        let path = top.join(path);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(path, text).expect("file");
+    };
+    write("go.work", "go 1.24\n");
+    write("go.mod", "module x\n\ngo 1.24\n");
+    write("tools/go.mod", "module t\n\nreplace y => ../y\n");
+    write("tools/go.sum", "");
+    let list = ToolQuery::new("go", ["list", "-deps", "-test", "./..."], top);
+    let env_query = ToolQuery::new("go", SETTINGS, top);
+    let at = |path: &str| top.join(path).to_str().expect("utf8").to_owned();
+    let env = BTreeMap::from([("GOMOD", at("go.mod")), ("GOWORK", at("go.work"))]);
+    let env_json = serde_json::to_string(&env).expect("json");
+    let printed = format!(
+        r#"{{"ImportPath":"x/a","Name":"a","Dir":"{w}/a","Module":{{"Main":true,"Dir":"{w}","GoMod":"{w}/go.mod"}},"GoFiles":["a.go"]}}"#,
+        w = top.display(),
+    );
+    let ask = |asked: &ToolQuery| {
+        match (asked.args[0].as_str(), &asked.args[3]) {
+        ("work", file) if *file == at("go.work") => Ok(
+            r#"{"Use":[{"DiskPath":"."},{"DiskPath":"./tools"}],"Replace":[{"Old":{"Path":"z"},"New":{"Path":"./z"}}]}"#
+                .to_owned(),
+        ),
+        ("mod", file) if *file == at("tools/go.mod") => {
+            Ok(r#"{"Replace":[{"Old":{"Path":"y"},"New":{"Path":"../y"}}]}"#.to_owned())
+        }
+        _ => Err(format!("unexpected question {asked:?}")),
+    }
+    };
+    let settlers = [(&env_query, env_json.as_str())];
+    let settled = settled_answer(&list, &printed, &settlers, &ask).expect("settled");
+    for file in [
+        "go.mod",
+        "tools/go.mod",
+        "tools/go.sum",
+        "y/go.mod",
+        "z/go.mod",
+        "a/a.go",
+    ] {
+        assert!(
+            settled.files.contains(&top.join(file)),
+            "{file}: {:?}",
+            settled.files
+        );
+    }
+    assert!(settled.folders.contains(&top.join("tools")));
+    assert!(settled.outputs.contains(&top.join("go.work.sum")));
+
+    // Without Go's reading of the workspace, the list is asked again.
+    let refused = |_: &ToolQuery| Err("no answer".to_owned());
+    assert!(settled_answer(&list, &printed, &settlers, &refused).is_none());
+}
+
 #[test]
 fn settled_answer_names_own_module_manifests_files_folders_and_outputs() {
     let dir = tempfile::tempdir().expect("settled dir");
@@ -338,7 +400,7 @@ fn settled_answer_names_own_module_manifests_files_folders_and_outputs() {
 }
 
 #[test]
-fn settled_answer_keeps_hidden_dirs_when_embeds_or_explicit_patterns_reach_them() {
+fn settled_answer_watches_what_embeds_and_explicit_patterns_reach() {
     let dir = tempfile::tempdir().expect("hidden dir test");
     let gomod = dir.path().join("go.mod");
     std::fs::write(&gomod, "module x\n\ngo 1.24\n").expect("go.mod");
@@ -354,6 +416,7 @@ fn settled_answer_keeps_hidden_dirs_when_embeds_or_explicit_patterns_reach_them(
     );
     let settled =
         settled_answer(&list, &plain, &[(&env_query, env_json.as_str())], &no_ask).expect("plain");
+    assert!(settled.whole.is_empty());
     assert!((settled.skip_ignored)("testdata", true));
     assert!((settled.skip_ignored)(".env", false));
     assert!(!(settled.skip_ignored)("sub/go.mod", false));
@@ -372,13 +435,13 @@ fn settled_answer_keeps_hidden_dirs_when_embeds_or_explicit_patterns_reach_them(
         &no_ask,
     )
     .expect("embed");
-    assert!(!(settled_embed.skip_ignored)("testdata", true));
-    assert!(!(settled_embed.skip_ignored)(".hidden", true));
-    assert!(
-        !(settled_embed.skip_ignored)("app/testdata/.env.local", false),
-        "all: embed can match ignored dotfiles including private names"
+    let testdata = dir.path().join("a/testdata");
+    assert_eq!(
+        settled_embed.whole,
+        [testdata],
+        "every file there can be embedded"
     );
-    assert!((settled_embed.omitted_affects)("README.md"));
+    assert!(!(settled_embed.omitted_affects)("README.md"));
 
     let explicit_list = ToolQuery::new(
         "go",
@@ -396,7 +459,7 @@ fn settled_answer_keeps_hidden_dirs_when_embeds_or_explicit_patterns_reach_them(
 }
 
 #[test]
-fn settled_answer_keeps_hidden_dirs_when_test_embeds_present() {
+fn settled_answer_watches_what_the_embeds_of_tests_reach() {
     let dir = tempfile::tempdir().expect("test embeds dir");
     let gomod = dir.path().join("go.mod");
     std::fs::write(&gomod, "module x\n\ngo 1.24\n").expect("go.mod");
@@ -424,14 +487,12 @@ fn settled_answer_keeps_hidden_dirs_when_test_embeds_present() {
     ] {
         let settled = settled_answer(&list, &case, &[(&env_query, env_json.as_str())], &no_ask)
             .expect("settled");
-        assert!(
-            !(settled.skip_ignored)("testdata", true),
-            "test embed case must not skip testdata: {case}"
-        );
-        assert!(
-            !(settled.skip_ignored)(".hidden", true),
-            "test embed case must not skip hidden dir: {case}"
-        );
+        let testdata = dir.path().join("a/testdata");
+        let embedded = settled
+            .whole
+            .iter()
+            .any(|place| testdata.starts_with(place));
+        assert!(embedded, "a test's embed must watch testdata: {case}");
     }
 }
 

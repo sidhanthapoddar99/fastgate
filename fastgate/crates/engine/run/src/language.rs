@@ -92,6 +92,9 @@ pub struct SettledAnswer {
     pub folders: Vec<PathBuf>,
     /// Build-output folders (such as `GOCACHE`) excluded from the ignored-entry check.
     pub outputs: Vec<PathBuf>,
+    /// Files and folders inside the checkout in which every entry counts, whatever the two rules
+    /// below say of it.
+    pub whole: Vec<PathBuf>,
     /// Whether a Git-ignored entry relative to a watched folder (with `is_folder`) cannot affect
     /// this language's tool answer. Defaults to skipping nothing.
     pub skip_ignored: fn(&str, bool) -> bool,
@@ -106,6 +109,7 @@ impl Default for SettledAnswer {
             files: Vec::new(),
             folders: Vec::new(),
             outputs: Vec::new(),
+            whole: Vec::new(),
             skip_ignored: |_, _| false,
             omitted_affects: |_| true,
         }

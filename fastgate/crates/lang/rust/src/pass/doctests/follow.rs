@@ -1,9 +1,11 @@
 //! One source read as rustc reads it, with each file that it brings in as code read the same way
 //! after it, and the files that its doc macros name counted.
 
+use super::reading::{self, Said};
 use super::{Scanner, Source};
 use fastgate_reuse::rust::docs::{self, Base, Macro, Named};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 impl Scanner<'_> {
     /// Reads `source` of the package in `folder`, then each file that it or those after it bring
@@ -11,15 +13,15 @@ impl Scanner<'_> {
     pub(super) fn source(&mut self, folder: &Path, source: Source) {
         let mut pending = vec![source];
         while let Some(source) = pending.pop() {
-            if let Some(text) = self.open(&source) {
-                self.parsed(folder, &source, &text, &mut pending);
+            if let Some(said) = self.open(&source) {
+                self.parsed(folder, &source, &said, &mut pending);
             }
         }
     }
 
-    /// The text of `source`, `None` for one already read from the same folder, or that is not to
-    /// be read.
-    fn open(&mut self, source: &Source) -> Option<String> {
+    /// What `source` says, `None` for one already read from the same folder, or that is not to be
+    /// read.
+    fn open(&mut self, source: &Source) -> Option<Arc<Said>> {
         let seen = (source.real.clone(), source.base.clone());
         if !self.sources.insert(seen) {
             return None;
@@ -30,25 +32,27 @@ impl Scanner<'_> {
             self.warn(&source.named, 1, "lies outside the checkout");
             return None;
         }
-        read(&source.named, &source.real)
+        let named = (source.named.clone(), source.real.clone());
+        self.ahead
+            .remove(&named)
+            .unwrap_or_else(|| reading::said(&source.named, &source.real))
             .map_err(|why| self.warn(&source.named, 1, why))
             .ok()
     }
 
-    fn parsed(&mut self, folder: &Path, source: &Source, text: &str, pending: &mut Vec<Source>) {
+    fn parsed(&mut self, folder: &Path, source: &Source, said: &Said, pending: &mut Vec<Source>) {
         let named = &source.named;
-        if !docs::mentions(text) {
-            return;
-        }
-        let Some(found) = docs::named(text) else {
-            return self.warn(named, line_of(text, "include"), "could not be lexed");
+        let found = match said {
+            Said::Nothing => return,
+            Said::Unlexed(line) => return self.warn(named, *line, "could not be lexed"),
+            Said::Names(found) => found,
         };
-        self.doubts(named, &found);
+        self.doubts(named, found);
         let at = (named.as_path(), found.line.unwrap_or(1));
-        for module in found.modules {
+        for module in &found.modules {
             self.follow(at, source.base.join(module), pending);
         }
-        for (kind, from, path) in found.files {
+        for (kind, from, path) in &found.files {
             let path = match from {
                 Base::Source => source.base.join(path),
                 Base::Package => folder.join(path),
@@ -98,7 +102,7 @@ impl Scanner<'_> {
     /// The files that the examples of the Markdown document `file` read, which a source whose
     /// relative paths begin in `base` brings in as doc text.
     fn markdown(&mut self, folder: &Path, base: &Path, file: &Path) {
-        let text = match read(file, file) {
+        let text = match reading::text(file, file) {
             Ok(text) => text,
             Err(why) => return self.warn(file, 1, why),
         };
@@ -120,18 +124,4 @@ impl Scanner<'_> {
             }
         }
     }
-}
-
-fn line_of(text: &str, word: &str) -> usize {
-    text.lines()
-        .position(|s| s.contains(word))
-        .map_or(1, |i| i + 1)
-}
-
-/// The text of the file `named`, whose real path is `real`. Either name can mark a credential file.
-fn read(named: &Path, real: &Path) -> Result<String, &'static str> {
-    if fastgate_base::forbidden(named) || fastgate_base::forbidden(real) {
-        return Err("is a credential file, which fastgate never opens");
-    }
-    std::fs::read_to_string(real).map_err(|_| "cannot be read")
 }
