@@ -7,7 +7,9 @@
 //! member's packages, turns each member's features on in its own package by writing them
 //! `package/feature`, and selects every target kind a member names; each member takes only its
 //! own tests from it. Targets that take Cargo's default kinds group only with each other, because
-//! a call that names kinds no longer selects Cargo's defaults.
+//! a call that names kinds no longer selects Cargo's defaults. A target that names its kinds is a
+//! guest of their group when they test each of its packages, as [`guests`] says: it builds with
+//! them beside a member that runs, and alone in every other run.
 //!
 //! A target keeps its own build when Cargo cannot say its part of that call: it names no packages,
 //! so Cargo picks them; it runs documentation tests alone; or it sets features and names several
@@ -36,8 +38,11 @@ use fastgate_workspace::config::{
     BuildSettings, Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets,
     RustTest,
 };
+use guests::Declared;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+mod guests;
 
 /// `loaded` with the config a run with `selection` uses: each selected Rust target that builds with
 /// its group carries that group. Unchanged when no target does. A target's reused pass is keyed by
@@ -59,7 +64,7 @@ pub fn loaded_for_run<'a>(loaded: &'a Loaded, selection: &[String]) -> Cow<'a, L
     Cow::Owned(planned)
 }
 
-/// For each group that builds together in this run: its selected members and its build.
+/// The selected targets that plan the same build in this run, with the group they plan it with.
 fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)> {
     if !config.rust.build_once {
         return Vec::new();
@@ -69,34 +74,50 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .flat_map(|target| config.execution_names(target))
         .collect();
     let waits = waits_in(config, selection);
-    declared(config)
+    let of = |shares: &[RustShare]| -> Vec<String> {
+        let names = shares.iter().map(|share| &share.name);
+        let run = names.filter(|name| selected.contains(name.as_str()));
+        run.cloned().collect()
+    };
+    let mut chosen = Vec::new();
+    for mut group in declared(config) {
+        let (mut members, guests) = (of(&group.shares), of(&group.guests));
+        if !wait_alike(&waits, &members) {
+            members.clear();
+        }
+        let beside = !members.is_empty() && wait_alike(&waits, members.iter().chain(&guests));
+        group
+            .guests
+            .retain(|share| beside && guests.contains(&share.name));
+        // Guests do not count: from a cold folder, one member and its guests compile less in their
+        // own builds than with the packages of members that do not run. A group of one member has
+        // no such packages.
+        let one = members.len() < 2 && (group.members.len() > 1 || group.guests.is_empty());
+        if one && config.rust.one_target == OneTarget::Alone {
+            continue;
+        }
+        group.only_held = one && config.rust.one_target == OneTarget::Auto;
+        group.either = group.only_held;
+        // Either of two builds makes a guest's tests, as [`guests`] says.
+        let as_guest = RustGroup {
+            either: true,
+            ..group.clone()
+        };
+        chosen.extend([(members, group), (guests, as_guest)]);
+    }
+    chosen.retain(|(names, _)| !names.is_empty());
+    chosen
+}
+
+/// Whether every one of `names` waits for the same steps before it builds.
+fn wait_alike<'n>(
+    waits: &BTreeMap<&str, BTreeSet<BTreeSet<&str>>>,
+    names: impl IntoIterator<Item = &'n String>,
+) -> bool {
+    let steps = names
         .into_iter()
-        .filter_map(|mut group| {
-            let members: Vec<String> = group
-                .members
-                .iter()
-                .filter(|name| selected.contains(name.as_str()))
-                .cloned()
-                .collect();
-            let recipes: BTreeSet<_> = members
-                .iter()
-                .filter_map(|name| waits.get(name.as_str()))
-                .flatten()
-                .collect();
-            if recipes.len() > 1 {
-                return None;
-            }
-            let together = match (members.len(), config.rust.one_target) {
-                (0, _) | (1, OneTarget::Alone) => false,
-                (1, OneTarget::Auto) => {
-                    group.only_held = true;
-                    true
-                }
-                _ => true,
-            };
-            together.then_some((members, group))
-        })
-        .collect()
+        .filter_map(|name| waits.get(name.as_str()));
+    steps.flatten().collect::<BTreeSet<_>>().len() <= 1
 }
 
 /// The steps each run of `selection` waits for before it builds, once for each of its leaves: its
@@ -137,9 +158,9 @@ fn waits_in<'c>(
 /// The first run of a group that agrees, and the steps its parents wait for.
 type Agreement<'c> = (&'c Run, BTreeSet<&'c str>);
 
-/// Every declared group of two or more targets, in target name order.
+/// Every declared group of two or more targets, its guests included.
 pub fn declared(config: &Config) -> Vec<RustGroup> {
-    let mut agreeing: Vec<(Agreement<'_>, Vec<RustShare>)> = Vec::new();
+    let mut agreeing: Vec<(Agreement<'_>, Declared)> = Vec::new();
     for (name, run) in &config.runs {
         let RunKind::Rust(test) = &run.kind else {
             continue;
@@ -151,20 +172,17 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         let joins =
             |((first, theirs), _): &&mut (Agreement<'_>, _)| *theirs == waits && agree(first, run);
         match agreeing.iter_mut().find(joins) {
-            Some((_, shares)) => shares.push(share),
-            None => agreeing.push(((run, waits), vec![share])),
+            Some((_, declared)) => declared.add(share),
+            None => {
+                let mut declared = Declared::with(test.build.settings.clone());
+                declared.add(share);
+                agreeing.push(((run, waits), declared));
+            }
         }
     }
-    agreeing
-        .into_iter()
-        .map(|((first, _), shares)| {
-            let build_settings = match &first.kind {
-                RunKind::Rust(test) => test.build.settings.clone(),
-                _ => BuildSettings::default(),
-            };
-            group(keeping_features_apart(shares), build_settings)
-        })
-        .filter(|group| group.members.len() >= 2)
+    let groups = agreeing.into_iter().flat_map(|(_, found)| found.groups());
+    groups
+        .filter(|group| group.members.len() + group.guests.len() >= 2)
         .collect()
 }
 
@@ -180,6 +198,7 @@ pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
     };
     let mut group = group(vec![share], build.settings.clone());
     group.only_held = true;
+    group.either = true;
     group
 }
 
@@ -191,8 +210,10 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         features: Vec::new(),
         targets: RustTargets::default(),
         shares: Vec::new(),
+        guests: Vec::new(),
         build_settings,
         only_held: false,
+        either: false,
     };
     for share in shares {
         join(&mut group, share);
@@ -347,8 +368,7 @@ fn parents_wait_for<'c>(config: &'c Config, name: &str) -> BTreeSet<&'c str> {
         .collect()
 }
 
-/// Whether two Rust runs build the same way apart from their packages, features and kinds. Kinds
-/// merge only between targets that each name theirs.
+/// Whether two Rust runs build the same way apart from their packages, features and kinds.
 fn agree(a: &Run, b: &Run) -> bool {
     let (RunKind::Rust(x), RunKind::Rust(y)) = (&a.kind, &b.kind) else {
         return false;
@@ -361,7 +381,6 @@ fn agree(a: &Run, b: &Run) -> bool {
         && x.build.target_dir == y.build.target_dir
         && x.build.profile == y.build.profile
         && x.build.settings == y.build.settings
-        && x.build.targets.is_default() == y.build.targets.is_default()
 }
 
 #[cfg(test)]

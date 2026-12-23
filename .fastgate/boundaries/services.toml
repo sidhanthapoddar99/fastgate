@@ -12,4 +12,4 @@ runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
 packages = ["fastgate-resources", "fastgate-db", "fastgate-update"]
-budget = "2m" # one case runs thirteen live-database scenarios on one database fixture, about 30s
+budget = "2m" # one case runs 28 live-database scenarios one after another, about 75s

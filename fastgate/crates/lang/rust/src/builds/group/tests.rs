@@ -1,3 +1,5 @@
+mod guests;
+
 use super::*;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 

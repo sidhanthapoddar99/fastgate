@@ -1336,6 +1336,7 @@ dependencies = [
 name = "fastgate-workspace"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "fastgate-base",
  "fastgate-diag",
  "fastgate-workspace",
