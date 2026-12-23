@@ -50,6 +50,7 @@ fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
         placement: None,
         peak_bytes: None,
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: None,
         log: None,
     }
@@ -440,6 +441,7 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
     c.grant_threads = Some(24);
     c.targets = vec![TargetCost {
         waits: Waits::default(),
+        why_ran: None,
         average_bytes: Some(4),
         ..cost("api", Ok(5))
     }];
@@ -757,6 +759,7 @@ fn what_was_written_reads_back_whole() {
             placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
             waits: Waits::default(),
+            why_ran: None,
             average_bytes: Some(4),
             log: Some("/l".into()),
             ..cost("api", Ok(5))

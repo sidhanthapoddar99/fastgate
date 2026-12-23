@@ -3,13 +3,14 @@
 mod compare;
 mod filters;
 mod findings;
+mod reuse;
 mod stories;
 mod sums;
 mod trends;
 mod two;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost, Waits};
+use fastgate_analytics::commands::{Reused, TargetCost, Waits, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use std::time::Duration;
@@ -85,6 +86,7 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
             others: Some(Duration::ZERO),
             broker: Some(Duration::ZERO),
         },
+        why_ran: None,
         average_bytes: None,
         log: None,
     }
@@ -130,6 +132,14 @@ fn unmeasured(mut run: Command) -> Command {
         target.cpu = Err("not measured".into());
         target.phases = Err("not measured".into());
         target.span = None;
+    }
+    run
+}
+
+/// The run with this one word for why each of its targets ran.
+fn ran_for(mut run: Command, why: &str) -> Command {
+    for target in &mut run.targets {
+        target.why_ran = Some(WhyRan::new(why));
     }
     run
 }
