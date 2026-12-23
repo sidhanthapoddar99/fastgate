@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze failures --json",
+  "description": "What went red in many runs.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "failures": {
+          "type": "object",
+          "required": [
+            "failed",
+            "not_run",
+            "time",
+            "without_cause",
+            "causes",
+            "causes_in_all",
+            "met_once",
+            "both_ways",
+            "both_ways_in_all",
+            "with_targets",
+            "without_state"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "failed": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many runs failed."
+            },
+            "not_run": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many could not run or be judged."
+            },
+            "time": {
+              "$ref": "envelope.json#/$defs/analyzed_time",
+              "description": "What both took after their wait in line."
+            },
+            "without_cause": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many of both name no cause."
+            },
+            "causes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "project",
+                  "target",
+                  "runs",
+                  "time",
+                  "cases",
+                  "case",
+                  "worktrees",
+                  "first",
+                  "last",
+                  "location",
+                  "cause"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string",
+                    "description": "Empty for what failed before any target."
+                  },
+                  "runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "What these runs took after their wait in line. A run with several causes counts for each."
+                  },
+                  "cases": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many cases met it, as far as the runs name them. A run names only the first ones."
+                  },
+                  "case": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The first of them by name."
+                  },
+                  "worktrees": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "description": "How many worktrees it was met in. Null when a run does not say its own."
+                  },
+                  "first": {
+                    "$ref": "envelope.json#/$defs/analyzed_run"
+                  },
+                  "last": {
+                    "$ref": "envelope.json#/$defs/analyzed_run"
+                  },
+                  "location": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "As file:line:column, where it was met first."
+                  },
+                  "cause": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The first lines of the message, as it was met first."
+                  }
+                }
+              },
+              "description": "The causes that took the most time and those that the most runs met, as many of each as --top says and each once, the most time first."
+            },
+            "causes_in_all": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many causes there are, listed or not."
+            },
+            "met_once": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many of them one run alone met."
+            },
+            "both_ways": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "project",
+                  "kind",
+                  "target",
+                  "states",
+                  "red",
+                  "green",
+                  "time",
+                  "cases",
+                  "case",
+                  "case_runs",
+                  "last"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "project": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "states": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "In how many states it was both."
+                  },
+                  "red": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How often it was red in them."
+                  },
+                  "green": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "time": {
+                    "$ref": "envelope.json#/$defs/analyzed_time",
+                    "description": "What the target took in the red runs, from its start to its end."
+                  },
+                  "cases": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "How many cases were red in them."
+                  },
+                  "case": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The one that was red in the most of these runs."
+                  },
+                  "case_runs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "last": {
+                    "$ref": "envelope.json#/$defs/analyzed_run",
+                    "description": "The last red run."
+                  }
+                }
+              },
+              "description": "The targets that were red and green in one state, the most time first, as many as --top says. One state is the same command, worktree, commit and version of fastgate, with no newer uncommitted file. Nobody recorded whether a file was reverted or deleted."
+            },
+            "both_ways_in_all": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "with_targets": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many runs with targets there are."
+            },
+            "without_state": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many of these do not say in what state they ran."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

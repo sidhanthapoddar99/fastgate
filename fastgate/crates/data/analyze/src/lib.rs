@@ -8,8 +8,11 @@
 //! are unknown.
 
 mod compare;
+mod failures;
 mod filter;
 mod findings;
+mod hours;
+mod machine;
 mod numbers;
 mod story;
 mod summary;
@@ -22,11 +25,16 @@ pub use compare::{
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
     Verdict, compare, two_runs,
 };
+pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
-pub use numbers::{Cost, ENOUGH, Stage, Time, middle, share, stages};
+pub use hours::{By, Clock, Hours, Row, What, hours, rest};
+pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
+pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};
 pub use story::{
     About, Before, Difference, End, Failure, Grant, Later, Pass, Ran, Step, Story, Usual, story,
 };
-pub use summary::{Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, summary};
+pub use summary::{
+    Lacking, OfProject, OfResult, OfTarget, Read, RunRow, Summary, Wait, Whole, summary,
+};
 pub use trend::{OfDay, OfVersion, Trend, Turn, trend};

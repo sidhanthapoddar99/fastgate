@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate analyze machine --json",
+  "description": "Whether the machine held the runs back.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "envelope.json#/$defs/analyzed_source"
+        },
+        "period": {
+          "$ref": "envelope.json#/$defs/analyzed_period"
+        },
+        "filter": {
+          "$ref": "envelope.json#/$defs/analyzed_filter"
+        },
+        "read": {
+          "$ref": "envelope.json#/$defs/analyzed_read"
+        },
+        "machine": {
+          "type": "object",
+          "required": [
+            "cost",
+            "stages",
+            "waits",
+            "longest",
+            "beside",
+            "memory"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cost": {
+              "$ref": "envelope.json#/$defs/analyzed_cost"
+            },
+            "stages": {
+              "$ref": "envelope.json#/$defs/analyzed_stages"
+            },
+            "waits": {
+              "type": "array",
+              "items": {
+                "$ref": "envelope.json#/$defs/analyzed_wait"
+              },
+              "description": "What the runs waited for in line, the longest first."
+            },
+            "longest": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "run",
+                  "kind",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "run": {
+                    "$ref": "envelope.json#/$defs/analyzed_run"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The queue's word for what held it the longest. Null when it was not recorded."
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The queue's sentence for it."
+                  }
+                }
+              },
+              "description": "The runs that waited the longest, first, as many as --top says."
+            },
+            "beside": {
+              "type": "object",
+              "description": "How many of these runs were at work at once, from the first target that started to the last one that ended. A run is at work from the start of its first target to the end of its last one.",
+              "required": [
+                "at_once",
+                "runs",
+                "unknown"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "at_once": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "runs",
+                      "ms",
+                      "share",
+                      "threads"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "runs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6,
+                        "description": "So many were at work. The last one, 6, also counts the time with more."
+                      },
+                      "ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The time of the clock."
+                      },
+                      "share": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Of the time from the first target to the last one."
+                      },
+                      "threads": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "The threads that these runs were granted together, on average."
+                      }
+                    }
+                  },
+                  "description": "From none on; a number of runs that never came is left out."
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many runs with targets are in it."
+                },
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many are not, because they do not say when their targets ran or how many threads they had."
+                }
+              }
+            },
+            "memory": {
+              "type": "object",
+              "description": "The memory that the runs were granted, against what their targets held.",
+              "required": [
+                "rows",
+                "in_all",
+                "runs",
+                "unknown"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "project",
+                      "targets",
+                      "runs",
+                      "share",
+                      "granted_bytes",
+                      "held_bytes",
+                      "held_share"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "project": {
+                        "type": "string"
+                      },
+                      "targets": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "The targets that ran."
+                      },
+                      "runs": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "share": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "Of all the memory granted, for as long as the runs had it."
+                      },
+                      "granted_bytes": {
+                        "$ref": "envelope.json#/$defs/analyzed_side",
+                        "description": "What one run was granted, in bytes."
+                      },
+                      "held_bytes": {
+                        "$ref": "envelope.json#/$defs/analyzed_side",
+                        "description": "The most that each target held, added up over the run's targets, in bytes. It is at least what they held together. Containers and services are not in it."
+                      },
+                      "held_share": {
+                        "$ref": "envelope.json#/$defs/analyzed_side",
+                        "description": "The second as a part of the first, run by run. It can be more than 1, because the targets need not have held the most at the same moment."
+                      }
+                    }
+                  },
+                  "description": "By the targets that ran, the most memory granted over time first, as many as --top says."
+                },
+                "in_all": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many rows there are, listed or not."
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many runs with targets say both."
+                },
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many do not, and are in no row."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

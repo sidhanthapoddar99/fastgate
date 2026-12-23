@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, and `fastgate analyze trend <target>` since when. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, and `fastgate analyze trend <target>` since when. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -8,6 +8,11 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 |---|---|
 | Where did the time of this project's runs go this week? | `fastgate analyze` |
 | What is worth doing about it? | the last part of `fastgate analyze` |
+| On which day, in which worktree, at which hour, or by which agent did the time go? | `fastgate analyze time --by day`, or `worktree`, `hour`, `starter`, `session`, `project`, `command` |
+| What does one run of each target take, and how often does it fail? | `fastgate analyze time --by target` |
+| How much did the runs write to disk? | the last column of `fastgate analyze time` |
+| Did the machine hold the runs back? What did they wait for? | `fastgate analyze machine --all-projects` |
+| What goes red again and again? Which test is unsteady? | `fastgate analyze failures` |
 | Which targets and runs cost the most on this machine? | `fastgate analyze --all-projects` |
 | Why did this run take so long, or why did it fail? The user gave you a run ID | `fastgate analyze run <ID>` |
 | Did a release of fastgate make runs faster? | `fastgate analyze compare --fastgate 0.6.2 0.7.0` |
@@ -18,7 +23,7 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the target |
 | Why would this target run again now? | `fastgate why <target>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare` or `trend` after it, describes it.
+Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `time`, `machine` or `failures` after it, describes it.
 
 ## Many runs
 
@@ -65,9 +70,9 @@ What the runs waited for the longest
 
 The targets that ran the longest, 3 of 4. Those of one run work side by side, so their times add up to more than the runs took
   target      kind  ran  reused  failed    time  waited   built  tested  without parts          core time  most memory
-  api-tests   test   52       0       3  39m38s  13m09s  10m44s  15m58s              2  1h30m (2 unknown)      8.7 GiB
-  web-tests   test   33       0       1  28m36s  10m37s   5m13s  12m53s              1  1h00m (1 unknown)      8.5 GiB
-  mail-tests  test   10       1       0  10m15s   6m09s   4m29s   2m38s              0              7m54s      5.6 GiB
+  api-tests   test   52       0  3 (6%)  39m38s  13m09s  10m44s  15m58s              2  1h30m (2 unknown)      8.7 GiB
+  web-tests   test   33       0  1 (3%)  28m36s  10m37s   5m13s  12m53s              1  1h00m (1 unknown)      8.5 GiB
+  mail-tests  test   10  1 (9%)       0  10m15s   6m09s   4m29s   2m38s              0              7m54s      5.6 GiB
 
 The runs that took the longest
   ID            started           result   time  waited  command
@@ -118,6 +123,75 @@ Start with the first one and run its last line. The hours are time from a comman
 - A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
 - `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
+
+## The time by one thing
+
+`fastgate analyze time` takes the same filters and splits the time into rows by day, or by what `--by` names: `project`, `target`, `command`, `worktree`, `starter`, `session`, `day` or `hour`. `fastgate analyze time --project shop` ends with:
+
+```text
+Where the time went by day, all 3. It is the time from command to verdict, and runs side by side each count
+  day         runs  failed    time  share  waited  built  tested   rest  unknown          core time  granted threads used                    written
+  2026-12-21    20       1  17m30s    33%   1m20s  7m25s   7m41s  1m04s                      58m10s                   29%                   41.2 GiB
+  2026-12-22    25       2  22m12s    42%   3m00s  9m10s   8m10s    56s      56s  1h14m (4 unknown)                   30%       52.8 GiB (3 unknown)
+  2026-12-23    15       1  13m20s    25%   1m10s  5m20s   5m30s  1m20s                      44m30s                   31%  unknown (4 of 19 recorded)
+  rest: getting ready and finishing. unknown: the time of runs that do not say where it went
+```
+
+- `waited`, `built`, `tested`, `rest` and `unknown` add up to `time`. `hour` is the hour of the day of all days together, so it shows when the machine is full.
+- With less than half of its parts recorded, a sum reads `unknown (4 of 19 recorded)`. Do not work with the part that is known; `--json` holds it with both counts.
+- `session` shows the first 8 characters of an agent's session, and `--json` has all of it.
+- By `target` the time is the target's own, from its start to its end. A second table, "What one run takes", gives the middle run and the usual spread of the runs of all its cases that were green, as `trend` does for one target. `failed` counts red runs of chosen cases too, so a high share there is often an agent at work on one test.
+
+## Did the machine hold the runs back
+
+`fastgate analyze machine --all-projects` shows what the runs waited for in line, the longest waits, how many runs were at work at once, and how much of their memory their targets held. A part of its output:
+
+```text
+waited in line 24m10s, 9% of the time from command to verdict
+
+What the runs waited for in line. The time is that of all of them together
+  waited                 runs    time  one run  usual spread  longest
+  for threads (threads)    61  19m40s     2.1s  260ms to 48s    3m12s
+  for memory (floor)        9   4m30s      21s  4.0s to 1m02s   1m20s
+
+How many of the runs were at work at once. The time is that of the clock, from the first target that started to the last one that ended
+  at once   time  share  threads granted
+  none     5h10m    69%
+  1        1h40m    22%             15.8
+  2       38m00s     9%             25.1
+
+The memory that one run was granted, and what its targets held of it, 1 of 9
+  runs of    runs  share   granted         usual spread  held at most          usual spread  of the granted  usual spread
+  api-tests   104    46%  16.0 GiB  8.0 GiB to 16.0 GiB       1.9 GiB  780.2 MiB to 3.1 GiB             12%     5% to 24%
+  Nine in ten runs of api-tests held no more than 24% of the memory they were granted, so fastgate could charge such a run less, unless its containers and services need the rest, which no run records
+```
+
+- Waits of a share below a tenth are no reason to change anything. When threads hold the runs back, start fewer runs at once or narrower ones (`06_queue-and-status.md`), and look at `fastgate analyze time --by hour` for when.
+- `none` for most of the time, with long waits elsewhere, means that the runs came in bursts, not that the machine is too small.
+- Only the runs that the filters keep count. Without `--all-projects`, the other projects' runs are missing from "at once".
+- "Held at most" adds up the most of each target, so it is never too low for the targets. Containers and services are not in it. fastgate sets the grant by itself, from what earlier runs used and from what is free, so change no setting for the sentence at the end. Tell the user about it when runs also waited for memory.
+
+## What goes red
+
+`fastgate analyze failures` lists each cause once, those that took the most time and those that the most runs met, and then the targets that were red and green in one state. A part of its output:
+
+```text
+31 runs failed and 2 could not run or be judged, which took 41m20s after their wait in line
+
+The causes that took the most time or that the most runs met, 2 of 14. A run with several counts whole for each, so their times add up to more than the runs took
+  target      runs    time  cases  worktrees  first             last              last ID       cause
+  api-tests      8  12m05s      3          2  2026-12-21 09:14  2026-12-23 11:05  6fc6a981e8d6  the test process reached its time cap
+  mail-tests     6   4m40s      1          1  2026-12-22 16:20  2026-12-22 17:02  5ae14b97e682  no server answers on port 2525
+  11 of the 14 causes were met by one run alone
+
+Red and green in one state, 1 of 1. The time is the target's own, from its start to its end
+  target     kind  states  red  green  time of the red  last red ID   cases  the case that was red most often
+  api-tests  test       2    3      4            2m10s  6fc6a981e8d6      1  shop-api tests::login::a_slow_server_is_asked_again (3)
+```
+
+1. Take the first cause, and read all of it with `fastgate analyze run <last ID>`.
+2. A cause in several worktrees over several days is not one agent's change. Fix it on the main branch.
+3. A target that was red and green in one state is likely unsteady. Check first that no file was reverted or deleted in between, because the records do not say so. Then make the named case steady (`07_flaky-and-slow.md`).
 
 ## One run
 
@@ -215,6 +289,7 @@ The time is the core time divided by the threads used, so the two rows below it 
 - A period or a version differs in more than fastgate: the project's own code and tests changed too. Look at `cases` first, because more cases are more work. Only the same commit on the same machine proves that fastgate itself got faster.
 - When the machine was busier in one period, the time and the threads used say little. Trust the core time then.
 
+- There is no `analyze targets`, `waits`, `who`, `disk` or `cases`. Each of these words names the command that shows it.
 - "unknown" is not zero. `1h30m (2 unknown)` means at least 1h30m, because two parts were never measured. Never fill in a 0.
 - The times of targets add up to more than the runs took, because the targets of one run work side by side. Compare a target with itself, not with the run.
 - Red, stopped and narrowed runs count in `fastgate analyze`. Do not compare two of its answers by hand; `fastgate analyze compare` leaves such runs out.

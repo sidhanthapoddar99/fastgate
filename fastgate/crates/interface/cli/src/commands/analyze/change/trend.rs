@@ -195,7 +195,8 @@ fn turned(unit: Unit, turn: &Turn) -> String {
     )
 }
 
-fn columns(first: &'static str) -> [Column; 9] {
+/// The columns of one run of a target, with what each row is of at their left.
+pub(in super::super) fn columns(first: &'static str) -> [Column; 9] {
     [
         Column::Words(first),
         Column::Number("runs"),
@@ -209,7 +210,7 @@ fn columns(first: &'static str) -> [Column; 9] {
     ]
 }
 
-fn row(name: &str, runs: usize, sides: &Sides) -> Vec<String> {
+pub(in super::super) fn row(name: &str, runs: usize, sides: &Sides) -> Vec<String> {
     let time = &sides.time_ms;
     let mut row = vec![
         name.to_owned(),

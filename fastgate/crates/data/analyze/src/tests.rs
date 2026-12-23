@@ -1,8 +1,11 @@
 //! The rules of every answer, over commands made by hand.
 
 mod compare;
+mod failures;
 mod filters;
 mod findings;
+mod hours;
+mod machine;
 mod stories;
 mod sums;
 mod trends;

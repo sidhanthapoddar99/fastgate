@@ -9,12 +9,15 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | Type or function | What it gives |
 |---|---|
 | `Filter` | which runs an answer is about. Every view takes the same filter |
-| `Time`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks, the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
+| `Time`, `Bytes`, `Cost`, `Stage`, `stages`, `share`, `middle`, `ENOUGH` | the shared numbers: a sum that knows what it lacks and whether half of it is known (`mostly`), the three numbers of some runs (core time, time to the verdict, and how much of the granted threads was used), and the stages of the time to the verdict. A new view is made of these |
 | `Read` | the first lines of every answer: how many runs, of which projects, and how many of them lack a number |
 | `summary`, `Summary` | many runs: their cost, stages, waits and results, and the targets and runs that took the most |
 | `story`, `Story` | one run: what it was, where its time went, what set its end, its targets, its usual time, its failures and whether earlier runs had them, and what came next |
 | `compare`, `Comparison` | two sets of runs, such as two weeks or two versions: like against like, with what has no partner counted and named |
 | `two_runs`, `TwoRuns` | one run against another, part by part and target by target, with the usual spread of the last runs like them |
+| `hours`, `Hours`, `By`, `Clock` | where the time went, in rows by one thing: project, target, command, worktree, starter, session, day or hour. By target the rows are those of `summary` |
+| `machine`, `Machine` | what the runs waited for in line, how many were at work at once, and the memory they were granted against what their targets held |
+| `failures`, `Failures` | each red cause once with its runs, and the targets that were red and green in one state |
 | `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
 | `findings`, `Finding`, `Rule`, `Sure` | what is worth doing about the time of some runs: at most five findings, the most hours first, each with its evidence, how sure it is, how much of its time an earlier finding counts too, and what shows more. Each file of `src/findings/` says what its rules count |
 | `TargetCosts` | what the suggestions about one target can win, by the same rules, for `fastgate improve` |

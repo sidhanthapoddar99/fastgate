@@ -10,39 +10,86 @@ use std::time::Duration;
 /// Fewer values than this say nothing about what is usual.
 pub const ENOUGH: usize = 3;
 
-/// A sum of times, and how many of its parts nobody measured.
+/// A sum of times or of bytes, and how many of its parts nobody measured.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Time {
-    known: Duration,
-    parts: u64,
+pub struct Sum<T> {
+    known: T,
+    recorded: u64,
     unknown: u64,
 }
 
-impl Time {
-    pub fn add(&mut self, part: Option<Duration>) {
+pub type Time = Sum<Duration>;
+pub type Bytes = Sum<u64>;
+
+/// What can be added up.
+pub trait Part: Copy + Default {
+    /// What the number counts, as its name in JSON.
+    const UNIT: &'static str;
+
+    fn plus(self, other: Self) -> Self;
+    fn number(self) -> u64;
+}
+
+impl Part for Duration {
+    const UNIT: &'static str = "ms";
+
+    fn plus(self, other: Self) -> Self {
+        self.saturating_add(other)
+    }
+
+    fn number(self) -> u64 {
+        millis(self)
+    }
+}
+
+impl Part for u64 {
+    const UNIT: &'static str = "bytes";
+
+    fn plus(self, other: Self) -> Self {
+        self.saturating_add(other)
+    }
+
+    fn number(self) -> u64 {
+        self
+    }
+}
+
+impl<T: Part> Sum<T> {
+    pub fn add(&mut self, part: Option<T>) {
         match part {
             Some(part) => {
-                self.known = self.known.saturating_add(part);
-                self.parts += 1;
+                self.known = self.known.plus(part);
+                self.recorded += 1;
             }
             None => self.unknown += 1,
         }
     }
 
-    pub fn of(parts: impl IntoIterator<Item = Option<Duration>>) -> Self {
+    pub fn of(parts: impl IntoIterator<Item = Option<T>>) -> Self {
         let mut sum = Self::default();
         parts.into_iter().for_each(|part| sum.add(part));
         sum
     }
 
     /// What the known parts add up to. `None` when there are parts and not one is known.
-    pub fn total(&self) -> Option<Duration> {
-        (self.parts > 0 || self.unknown == 0).then_some(self.known)
+    pub fn total(&self) -> Option<T> {
+        (self.recorded > 0 || self.unknown == 0).then_some(self.known)
+    }
+
+    /// The same when at least half of the parts are known. A sum of fewer tells how much was
+    /// recorded, and a reader would take it for how much there was.
+    pub fn mostly(&self) -> Option<T> {
+        self.total().filter(|_| self.recorded >= self.unknown)
     }
 
     /// The sum when it lacks nothing.
-    pub fn whole(&self) -> Option<Duration> {
+    pub fn whole(&self) -> Option<T> {
         (self.unknown == 0).then_some(self.known)
+    }
+
+    /// How many parts are known.
+    pub fn recorded(&self) -> u64 {
+        self.recorded
     }
 
     /// How many parts are unknown.
@@ -51,11 +98,13 @@ impl Time {
     }
 }
 
-/// `{"ms": 1200, "unknown": 0}`, with null for the time when no part of it is known.
-impl Serialize for Time {
+/// `{"ms": 1200, "recorded": 3, "unknown": 0}`, with null for the time when no part of it is
+/// known, and `bytes` in place of `ms` for bytes.
+impl<T: Part> Serialize for Sum<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_struct("Time", 2)?;
-        object.serialize_field("ms", &self.total().map(millis))?;
+        let mut object = serializer.serialize_struct("Sum", 3)?;
+        object.serialize_field(T::UNIT, &self.total().map(T::number))?;
+        object.serialize_field("recorded", &self.recorded)?;
         object.serialize_field("unknown", &self.unknown)?;
         object.end()
     }
@@ -110,6 +159,14 @@ pub(crate) fn core_time(target: &TargetCost) -> Option<Duration> {
     }
 }
 
+/// The bytes a target wrote. One that never started wrote none.
+pub(crate) fn written(target: &TargetCost) -> Option<u64> {
+    match &target.writes {
+        Ok((bytes, _)) => Some(*bytes),
+        Err(_) => target.wall.is_zero().then_some(0),
+    }
+}
+
 pub(crate) fn core_of(run: &Command) -> Time {
     Time::of(run.targets.iter().map(core_time))
 }
@@ -161,7 +218,7 @@ pub fn stages<'a>(runs: impl IntoIterator<Item = &'a Command>) -> Vec<Stage> {
         share: time.total().and_then(|time| share(time, whole)),
         time,
     };
-    let known = |(stage, time): &(&str, Time)| *stage != "unknown" || time.parts > 0;
+    let known = |(stage, time): &(&str, Time)| *stage != "unknown" || time.recorded > 0;
     names
         .into_iter()
         .zip(times)

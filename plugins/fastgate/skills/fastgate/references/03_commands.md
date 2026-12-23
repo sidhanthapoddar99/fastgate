@@ -166,6 +166,9 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate analyze` | from 0.7.1, the kept runs added up: core time, time to the verdict, threads used, the targets and runs that took the most, and at most five findings, the most hours first (`19_analyze.md`) |
 | `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
+| `fastgate analyze time` | from 0.7.1, where the time went by day, or with `--by` by project, target, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
+| `fastgate analyze machine` | from 0.7.1, what the runs waited for, how many were at work at once, and how much of their memory their targets held |
+| `fastgate analyze failures` | from 0.7.1, what went red, each cause once, and the targets that were red and green in one state |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, from 0.7.1 the time it can win at most, the most first, the version and the run ID that first and last showed it, and what to change |
 | `fastgate improve set <id> <status>` | saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash |

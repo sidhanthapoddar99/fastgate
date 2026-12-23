@@ -618,9 +618,10 @@
     },
     "analyzed_time": {
       "type": "object",
-      "description": "A sum of times. `ms` adds up what is known and is null when no part is; `unknown` counts the parts that nobody measured, so a sum with some is a least amount.",
+      "description": "A sum of times. `ms` adds up what is known and is null when no part is. `recorded` counts the parts that are known and `unknown` those that nobody measured, so a sum with some is a least amount; with less than half of them recorded, the text says unknown.",
       "required": [
         "ms",
+        "recorded",
         "unknown"
       ],
       "additionalProperties": false,
@@ -630,6 +631,37 @@
             "integer",
             "null"
           ],
+          "minimum": 0
+        },
+        "recorded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "analyzed_bytes": {
+      "type": "object",
+      "description": "A sum of bytes, told as a sum of times is.",
+      "required": [
+        "bytes",
+        "recorded",
+        "unknown"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "recorded": {
+          "type": "integer",
           "minimum": 0
         },
         "unknown": {
@@ -708,6 +740,155 @@
         }
       },
       "description": "Where the time from command to verdict went, in that order. The parts add up to it."
+    },
+    "analyzed_wait": {
+      "type": "object",
+      "required": [
+        "kind",
+        "runs",
+        "time",
+        "each_ms",
+        "longest_ms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The queue's word for what held a run the longest. Null when it was not recorded."
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "time": {
+          "$ref": "#/$defs/analyzed_time"
+        },
+        "each_ms": {
+          "$ref": "#/$defs/analyzed_side",
+          "description": "The wait of one run, in milliseconds."
+        },
+        "longest_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "The runs that one reason held in line the longest."
+    },
+    "analyzed_target": {
+      "type": "object",
+      "description": "What one target of one project cost over all the runs.",
+      "required": [
+        "project",
+        "kind",
+        "target",
+        "ran",
+        "reused",
+        "failed",
+        "time",
+        "waited",
+        "built",
+        "tested",
+        "core",
+        "written",
+        "peak_bytes",
+        "whole"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`test`, or the gate's step. Null for a target that only reused passes."
+        },
+        "target": {
+          "type": "string"
+        },
+        "ran": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often it started."
+        },
+        "reused": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often an earlier pass stood in for a run of it."
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "time": {
+          "$ref": "#/$defs/analyzed_time",
+          "description": "From its start to its end, over the times it ran."
+        },
+        "waited": {
+          "$ref": "#/$defs/analyzed_time",
+          "description": "Of that, for the build of another command, and for a build of its run that served it too."
+        },
+        "built": {
+          "$ref": "#/$defs/analyzed_time"
+        },
+        "tested": {
+          "$ref": "#/$defs/analyzed_time"
+        },
+        "core": {
+          "$ref": "#/$defs/analyzed_time"
+        },
+        "written": {
+          "$ref": "#/$defs/analyzed_bytes",
+          "description": "What it wrote to disk."
+        },
+        "peak_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The most memory it took at once in any run."
+        },
+        "whole": {
+          "type": "object",
+          "description": "One run of it, over the runs of all its cases that were green.",
+          "required": [
+            "runs",
+            "time_ms",
+            "waited_ms",
+            "core_ms",
+            "threads_used"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "runs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "time_ms": {
+              "$ref": "#/$defs/analyzed_side",
+              "description": "The time in milliseconds, without what the target waited for others where the run recorded it, which fastgate does since 0.7.1. How many runs do not say is in `waited_ms.unknown`."
+            },
+            "waited_ms": {
+              "$ref": "#/$defs/analyzed_side",
+              "description": "How long the target waited for others and ran nothing itself, in milliseconds."
+            },
+            "core_ms": {
+              "$ref": "#/$defs/analyzed_side",
+              "description": "The processor time in milliseconds: how much work there was."
+            },
+            "threads_used": {
+              "$ref": "#/$defs/analyzed_side",
+              "description": "The threads busy on average, the core time divided by the time: how well the work was spread."
+            }
+          }
+        }
+      }
     },
     "analyzed_run": {
       "type": "object",

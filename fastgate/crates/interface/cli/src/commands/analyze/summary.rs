@@ -2,9 +2,9 @@
 
 use super::args::Asked;
 use super::findings;
-use super::page::{Column, Page, count, known, maybe, moment, percent, time};
+use super::page::{Column, Page, count, known, maybe, moment, mostly, percent, time};
 use super::source::{Kind, Told};
-use fastgate_analyze::{Cost, Filter, Read, RunRow, Stage, Summary};
+use fastgate_analyze::{Cost, Filter, OfTarget, Read, RunRow, Stage, Summary};
 use fastgate_base::format::{bytes, duration};
 use fastgate_status::wait::for_what;
 
@@ -26,7 +26,8 @@ pub(super) fn text(
     results(&mut page, summary);
     waits(&mut page, summary);
     let several = read.projects.len() > 1;
-    targets(&mut page, summary, several);
+    let (title, columns, rows) = targets(&summary.targets, summary.targets_in_all, several);
+    page.table(title, &columns, &rows);
     longest(&mut page, &summary.longest, several);
     findings.write(&mut page);
     page.line("");
@@ -140,26 +141,41 @@ fn results(page: &mut Page, summary: &Summary) {
     page.table("How the runs ended", &columns, &rows);
 }
 
+/// What a run waited for, in words and with the queue's own word.
+pub(super) fn waited_for(kind: Option<&str>) -> String {
+    match kind {
+        Some(kind) => match for_what(kind) {
+            Some(words) => format!("{words} ({kind})"),
+            None => kind.to_owned(),
+        },
+        None => "for something not recorded".to_owned(),
+    }
+}
+
 fn waits(page: &mut Page, summary: &Summary) {
     let columns = [
         Column::Words("waited"),
         Column::Number("runs"),
         Column::Number("time"),
     ];
-    let said = |kind: Option<&str>| match kind {
-        Some(kind) => match for_what(kind) {
-            Some(words) => format!("{words} ({kind})"),
-            None => kind.to_owned(),
-        },
-        None => "for something not recorded".to_owned(),
-    };
     let rows: Vec<_> = (summary.waits.iter())
-        .map(|w| vec![said(w.kind.as_deref()), w.runs.to_string(), time(&w.time)])
+        .map(|w| {
+            vec![
+                waited_for(w.kind.as_deref()),
+                w.runs.to_string(),
+                time(&w.time),
+            ]
+        })
         .collect();
     page.table("What the runs waited for the longest", &columns, &rows);
 }
 
-fn targets(page: &mut Page, summary: &Summary, several: bool) {
+/// The title, the columns and the rows of the table of targets.
+pub(super) fn targets(
+    targets: &[OfTarget],
+    in_all: usize,
+    several: bool,
+) -> (String, Vec<Column>, Vec<Vec<String>>) {
     let columns = [
         Column::Words("target"),
         Column::Words("kind"),
@@ -175,31 +191,37 @@ fn targets(page: &mut Page, summary: &Summary, several: bool) {
         Column::Number("core time"),
         Column::Number("most memory"),
     ];
-    let row = |t: &fastgate_analyze::OfTarget| {
+    // A count, with its share of all the times the target was asked for or ran.
+    let of = |part: usize, all: usize| match part {
+        0 => "0".to_owned(),
+        // Both are far below what a float holds.
+        #[allow(clippy::cast_precision_loss)]
+        _ => format!("{part} ({})", percent(part as f64 / all as f64)),
+    };
+    let row = |t: &OfTarget| {
         vec![
             t.target.clone(),
             t.kind.clone().unwrap_or_default(),
             t.ran.to_string(),
-            t.reused.to_string(),
-            t.failed.to_string(),
+            of(t.reused, t.reused + t.ran),
+            of(t.failed, t.ran),
             time(&t.time),
-            known(&t.waited),
-            known(&t.built),
-            known(&t.tested),
+            mostly(&t.waited),
+            mostly(&t.built),
+            mostly(&t.tested),
             t.tested.unknown().to_string(),
             time(&t.core),
             maybe(t.peak_bytes, bytes),
         ]
     };
-    let rows: Vec<_> = summary.targets.iter().map(row).collect();
-    let projects = summary.targets.iter().map(|t| &t.project);
+    let rows: Vec<_> = targets.iter().map(row).collect();
+    let projects = targets.iter().map(|t| &t.project);
     let (columns, rows) = of_project(several, &columns, rows, projects);
     let title = format!(
-        "The targets that ran the longest, {} of {}. Those of one run work side by side, so their times add up to more than the runs took",
-        summary.targets.len(),
-        summary.targets_in_all
+        "The targets that ran the longest, {} of {in_all}. Those of one run work side by side, so their times add up to more than the runs took",
+        targets.len(),
     );
-    page.table(title, &columns, &rows);
+    (title, columns, rows)
 }
 
 fn longest(page: &mut Page, runs: &[RunRow], several: bool) {
@@ -218,7 +240,7 @@ fn longest(page: &mut Page, runs: &[RunRow], several: bool) {
 }
 
 /// The table with the project of each row at its left, when the rows can be of `several`.
-fn of_project<'a>(
+pub(super) fn of_project<'a>(
     several: bool,
     columns: &[Column],
     mut rows: Vec<Vec<String>>,

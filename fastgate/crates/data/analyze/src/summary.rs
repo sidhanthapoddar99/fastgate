@@ -1,8 +1,11 @@
 //! Many runs in one answer: the three numbers, where the time went, how the runs ended, what they
 //! waited for, and the targets and runs that took the most.
 
+use crate::compare::{Sample, Side, Sides, is_whole_and_green};
 use crate::filter::Filter;
-use crate::numbers::{self, Cost, Stage, Time, core_of, core_time, millis, past_wait, stages};
+use crate::numbers::{
+    self, Bytes, Cost, Stage, Time, core_of, core_time, millis, past_wait, stages, written,
+};
 use fastgate_analytics::commands::{Command, Phases, TargetCost};
 use fastgate_analytics::outcome;
 use serde::Serialize;
@@ -98,6 +101,9 @@ pub struct Wait {
     pub kind: Option<String>,
     pub runs: usize,
     pub time: Time,
+    /// The wait of one run.
+    pub each_ms: Side,
+    pub longest_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -108,14 +114,14 @@ pub struct OfResult {
 }
 
 /// What one target of one project cost over all the runs.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OfTarget {
     pub project: String,
     /// `test`, or the gate's step: `lint`, `typecheck` or `check`. `None` for a target whose
     /// every pass was reused.
     pub kind: Option<String>,
     pub target: String,
-    /// How often it ran, its earlier pass was reused, and it failed.
+    /// How often it started, its earlier pass was reused, and it failed.
     pub ran: usize,
     pub reused: usize,
     pub failed: usize,
@@ -126,8 +132,18 @@ pub struct OfTarget {
     pub built: Time,
     pub tested: Time,
     pub core: Time,
+    pub written: Bytes,
     /// The most memory it took at once in any run.
     pub peak_bytes: Option<u64>,
+    pub whole: Whole,
+}
+
+/// What one run of a target took, over the runs of all its cases that were green.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Whole {
+    pub runs: usize,
+    #[serde(flatten)]
+    pub sides: Sides,
 }
 
 /// One run in a list.
@@ -164,9 +180,7 @@ impl RunRow {
 
 /// The answer about these runs, which `filter` kept, with at most `top` rows in a list.
 pub fn summary(runs: &[&Command], filter: &Filter, top: usize) -> Summary {
-    let mut targets = targets(runs, filter.target.as_deref());
-    let targets_in_all = targets.len();
-    targets.truncate(top);
+    let (targets, targets_in_all) = targets(runs, filter.target.as_deref(), top);
     let mut longest = runs.to_vec();
     longest.sort_by_key(|run| std::cmp::Reverse(run.whole));
     Summary {
@@ -180,17 +194,27 @@ pub fn summary(runs: &[&Command], filter: &Filter, top: usize) -> Summary {
     }
 }
 
-fn waits(runs: &[&Command]) -> Vec<Wait> {
-    let waited = |run: &Command| run.parts.as_ref().map_or(Duration::ZERO, |p| p.waited);
+/// How long the run waited in line. Zero for a run that does not say it.
+pub(crate) fn in_line(run: &Command) -> Duration {
+    run.parts.as_ref().map_or(Duration::ZERO, |p| p.waited)
+}
+
+/// What the runs that waited in line waited for, the longest first.
+pub(crate) fn waits(runs: &[&Command]) -> Vec<Wait> {
     let held: Vec<&Command> = (runs.iter().copied())
-        .filter(|run| !waited(run).is_zero())
+        .filter(|run| !in_line(run).is_zero())
         .collect();
     let mut waits: Vec<Wait> = groups(&held, |run| run.wait_kind.clone())
         .into_iter()
         .map(|(kind, runs)| Wait {
             kind,
             runs: runs.len(),
-            time: Time::of(runs.iter().map(|run| Some(waited(run)))),
+            time: Time::of(runs.iter().map(|run| Some(in_line(run)))),
+            each_ms: Side::of((runs.iter()).map(|run| Some(in_line(run).as_secs_f64() * 1000.0))),
+            longest_ms: (runs.iter())
+                .map(|run| millis(in_line(run)))
+                .max()
+                .unwrap_or(0),
         })
         .collect();
     waits.sort_by_key(|wait| std::cmp::Reverse(wait.time.total()));
@@ -210,43 +234,68 @@ fn results(runs: &[&Command]) -> Vec<OfResult> {
     results
 }
 
-/// Every target, or only the one asked for, by the time it ran.
-fn targets(runs: &[&Command], only: Option<&str>) -> Vec<OfTarget> {
+/// The sums over the times a target ran.
+#[derive(Default)]
+struct Ran<'a> {
+    kind: Option<&'a str>,
+    times: Vec<(&'a Command, &'a TargetCost)>,
+    reused: usize,
+}
+
+/// The targets that ran the longest, or only the one asked for, and how many there are.
+pub(crate) fn targets(runs: &[&Command], only: Option<&str>, top: usize) -> (Vec<OfTarget>, usize) {
     let asked = |target: &str| only.is_none_or(|only| only == target);
-    let mut found: BTreeMap<(&str, &str), OfTarget> = BTreeMap::new();
+    let mut found: BTreeMap<(&str, &str), Ran<'_>> = BTreeMap::new();
     for run in runs {
         for target in run.targets.iter().filter(|t| asked(&t.target)) {
-            let row = found.entry((&run.project, &target.target)).or_default();
-            row.kind = Some(target.kind.clone());
-            row.add(target);
+            let ran = found.entry((&run.project, &target.target)).or_default();
+            ran.kind = Some(&target.kind);
+            ran.times
+                .extend((!target.wall.is_zero()).then_some((*run, target)));
         }
         for reused in run.reused.iter().filter(|r| asked(&r.target)) {
-            let row = found.entry((&run.project, &reused.target)).or_default();
-            row.reused += 1;
+            let ran = found.entry((&run.project, &reused.target)).or_default();
+            ran.reused += 1;
         }
     }
-    let mut rows: Vec<OfTarget> = found
-        .into_iter()
-        .map(|((project, target), row)| OfTarget {
-            project: project.to_owned(),
-            target: target.to_owned(),
-            ..row
-        })
-        .collect();
-    rows.sort_by_key(|row| std::cmp::Reverse(row.time.total()));
-    rows
+    let in_all = found.len();
+    let time = |ran: &Ran<'_>| -> Duration { ran.times.iter().map(|(_, t)| t.wall).sum() };
+    let mut found: Vec<_> = found.into_iter().collect();
+    found.sort_by_key(|(_, ran)| std::cmp::Reverse(time(ran)));
+    found.truncate(top);
+    let rows = found.into_iter();
+    let rows = rows.map(|((project, target), ran)| OfTarget::of(project, target, &ran));
+    (rows.collect(), in_all)
 }
 
 impl OfTarget {
-    fn add(&mut self, target: &TargetCost) {
-        self.ran += 1;
-        self.failed += usize::from(target.status == outcome::FAILED);
-        self.time.add(Some(target.wall));
-        let phase = |phase: fn(&Phases) -> Option<Duration>| numbers::phase(target, phase);
-        self.waited.add(numbers::known_waits(target));
-        self.built.add(phase(|p| p.build));
-        self.tested.add(phase(|p| p.test));
-        self.core.add(core_time(target));
-        self.peak_bytes = self.peak_bytes.max(target.peak_bytes);
+    fn of(project: &str, target: &str, ran: &Ran<'_>) -> Self {
+        let times = || ran.times.iter().map(|(_, target)| *target);
+        let phase = |phase: fn(&Phases) -> Option<Duration>| {
+            Time::of(times().map(|target| numbers::phase(target, phase)))
+        };
+        let whole: Vec<Sample> = (ran.times.iter())
+            .filter(|(run, target)| is_whole_and_green(run, target))
+            .map(|(_, target)| Sample::target(target))
+            .collect();
+        Self {
+            project: project.to_owned(),
+            kind: ran.kind.map(str::to_owned),
+            target: target.to_owned(),
+            ran: ran.times.len(),
+            reused: ran.reused,
+            failed: times().filter(|t| t.status == outcome::FAILED).count(),
+            time: Time::of(times().map(|target| Some(target.wall))),
+            waited: Time::of(times().map(numbers::known_waits)),
+            built: phase(|p| p.build),
+            tested: phase(|p| p.test),
+            core: Time::of(times().map(core_time)),
+            written: Bytes::of(times().map(written)),
+            peak_bytes: times().filter_map(|target| target.peak_bytes).max(),
+            whole: Whole {
+                runs: whole.len(),
+                sides: Sides::of(&whole),
+            },
+        }
     }
 }
