@@ -3,7 +3,7 @@
 //! edited source, an opted-out target and a compiler that changed during the
 //! run each run fresh.
 
-use crate::common::{Sample, assert_reused, commit, document, fixture, write_script};
+use crate::common::{Sample, assert_moved, assert_reused, commit, document, fixture, write_script};
 use serde_json::Value;
 use std::fs;
 
@@ -368,6 +368,7 @@ fn changing_the_global_rust_test_profile_invalidates_a_stored_pass() {
     set(0);
     let changed = run(&project, &[]);
     assert_eq!(count(&project), before + 1, "{changed}");
+    assert_moved(&changed, "rust", "settings");
     assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
     assert!(
         changed["targets"][0]["cache"]["origin"].is_null(),
@@ -396,6 +397,7 @@ fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
         fs::write(&file, body).unwrap();
         let changed = run(&project, &[]);
         assert_eq!(count(&project), before + 1, "{}: {changed}", file.display());
+        assert_moved(&changed, "rust", "tools");
         assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
         assert!(
             changed["targets"][0]["cache"]["origin"].is_null(),
@@ -452,6 +454,6 @@ fn main() {
     assert_eq!(saved(), "first");
     assert_reused(&run(&project, &[]), &["rust"]);
     configure("second");
-    run(&project, &[]);
+    assert_moved(&run(&project, &[]), "rust", "tools");
     assert_eq!(saved(), "second");
 }

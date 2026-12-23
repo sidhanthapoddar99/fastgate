@@ -3,7 +3,7 @@
 //! committed `rewrites` line says that the target is the file's one writer.
 
 use super::whole::{COMMAND, NOTE, Project, why};
-use crate::common::{commit, document};
+use crate::common::{assert_moved, commit, document};
 use serde_json::Value;
 use std::fs;
 
@@ -86,7 +86,8 @@ fn a_rewrites_line_is_part_of_the_key_and_must_be_committed() {
     project.fresh_once("the first run");
     let declared = format!("{COMMAND}rewrites = ['data/input.txt']\n");
     project.configure(&declared);
-    project.fresh_once("the declaration");
+    let report = project.fresh_once("the declaration");
+    assert_moved(&report, "t", "configuration");
     project.configure(COMMAND);
     project.reused("the config of the first run");
 

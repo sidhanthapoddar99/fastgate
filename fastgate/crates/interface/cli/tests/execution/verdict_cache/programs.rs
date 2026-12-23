@@ -245,7 +245,8 @@ fn declared_data_names_are_local_keyed_inputs_and_visible_in_why() {
         );
     }
     project.write("helper", "docker ps");
-    project.fresh_once("the copied script still counts");
+    let report = project.fresh_once("the copied script still counts");
+    crate::common::assert_moved(&report, "t", "tools");
     project.write("other.ts", "const x=['helper'].includes(name);");
     project.write(
         "note",

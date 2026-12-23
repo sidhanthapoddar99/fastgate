@@ -148,23 +148,29 @@ fn symlink_on_the_way_retarget_and_escape_are_handled_safely() {
     fs::create_dir_all(root.join("sch/b")).unwrap();
     fs::write(root.join("sch/a/v.rs"), PASSING_LIB).unwrap();
     fs::write(root.join("sch/b/v.rs"), FAILING_LIB).unwrap();
-    symlink("a", root.join("sch/cur")).unwrap();
     fs::write(
         root.join("mathlib/src/lib.rs"),
         "include!(\"../../sch/cur/v.rs\");\n",
     )
     .unwrap();
-    commit_workspace(root);
+    // The key holds no ignored link outside the packages, so there only the build tells of it.
+    for ignored in ["/sch\n", ""] {
+        fs::write(root.join(".gitignore"), format!("/target\n{ignored}")).unwrap();
+        let _ = fs::remove_file(root.join("sch/cur"));
+        symlink("a", root.join("sch/cur")).unwrap();
+        commit_workspace(root);
+        settle_pass(&project);
 
-    settle_pass(&project);
-
-    // Retargeting `sch/cur` from `a` to `b` must rebuild and fail.
-    fs::remove_file(root.join("sch/cur")).unwrap();
-    symlink("b", root.join("sch/cur")).unwrap();
-    commit_workspace(root);
-    let (ca, after) = run_leaf(&project);
-    assert_eq!(ca, 1, "retargeted symlink must fail: {after:#}");
-    assert!(!matched_pass(&after));
+        // Retargeting `sch/cur` from `a` to `b` must rebuild and fail.
+        fs::remove_file(root.join("sch/cur")).unwrap();
+        symlink("b", root.join("sch/cur")).unwrap();
+        let (ca, after) = run_leaf(&project);
+        assert_eq!(
+            ca, 1,
+            "{ignored:?}: retargeted symlink must fail: {after:#}"
+        );
+        assert!(!matched_pass(&after));
+    }
 
     // A symlink chain leaving the checkout must refuse to store the pass.
     let outside = tempfile::tempdir().unwrap();

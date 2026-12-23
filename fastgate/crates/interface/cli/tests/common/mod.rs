@@ -572,6 +572,15 @@ pub(crate) fn assert_reused(doc: &Value, names: &[&str]) {
     }
 }
 
+/// The target `name` ran again because `part` of its key changed. Another part often holds the same
+/// change, and would hide that this one no longer does.
+#[track_caller]
+pub(crate) fn assert_moved(doc: &Value, name: &str, part: &str) {
+    let changed = target(doc, name)["cache"]["changed"].as_array();
+    let moved = changed.is_some_and(|parts| parts.iter().any(|it| it == part));
+    assert!(moved, "{name}: `{part}` of the key is as it was: {doc}");
+}
+
 #[track_caller]
 pub(crate) fn assert_json_exit(out: &Output, expected: i32) -> Value {
     let stdout = String::from_utf8_lossy(&out.stdout);

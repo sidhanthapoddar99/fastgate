@@ -39,7 +39,7 @@ mod step_context;
 mod unseen;
 mod whole;
 
-use crate::common::{Sample, assert_reused, code, stdout, write_script};
+use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;
 use std::{
     ffi::OsString,
@@ -168,12 +168,16 @@ impl Fixture {
         report
     }
 
-    fn changed(&self, change: impl FnOnce(&Self)) {
+    /// Makes `change` beside a stored pass, and checks that the target runs again because `part` of
+    /// its key changed.
+    #[track_caller]
+    fn changed(&self, part: &str, change: impl FnOnce(&Self)) {
         self.prime();
         change(self);
         let before = self.count();
-        self.run("one");
+        let report = self.run("one");
         assert_eq!(self.count(), before + 1);
+        assert_moved(&report, "t", part);
     }
 }
 
@@ -184,6 +188,13 @@ fn commit_config(root: &Path, text: &str) {
     crate::common::git(root, &[&["add"], &files[..]].concat());
     let commit = ["commit", "-qm", "Set the test boundary"];
     crate::common::git(root, &[&commit[..], &files].concat());
+}
+
+/// Whether the run stored the pass it proved, which its cache note's why ends by saying.
+fn stored(report: &Value) -> bool {
+    report["targets"][0]["cache"]["why"]
+        .as_str()
+        .is_some_and(|why| why.ends_with("a verified pass was stored"))
 }
 
 fn passed(out: Output) -> Value {
@@ -217,12 +228,12 @@ fn a_command_that_says_never_or_a_project_without_reuse_runs_every_time() {
 
 #[test]
 fn a_changed_internal_dependency_runs_fresh() {
-    Fixture::new().changed(|f| f.write("shared.in", "dependency two"));
+    Fixture::new().changed("files", |f| f.write("shared.in", "dependency two"));
 }
 
 #[test]
 fn a_changed_root_config_runs_fresh() {
-    Fixture::new().changed(|f| {
+    Fixture::new().changed("configuration", |f| {
         f.write(
             "fastgate.toml",
             &format!("{CONFIG}\n# changed root config\n"),
@@ -232,24 +243,28 @@ fn a_changed_root_config_runs_fresh() {
 
 #[test]
 fn an_optional_input_appearing_runs_fresh() {
-    Fixture::new().changed(|f| f.write("optional.in", "now present"));
+    Fixture::new().changed("files", |f| f.write("optional.in", "now present"));
 }
 
 #[test]
 fn a_changed_install_marker_runs_fresh() {
     let f = Fixture::new();
     f.write("node_modules/.package-lock.json", "{}");
-    f.changed(|f| f.write("node_modules/.package-lock.json", "{\"stale\":true}"));
+    f.changed("installed packages", |f| {
+        f.write("node_modules/.package-lock.json", "{\"stale\":true}")
+    });
 }
 
 #[test]
 fn a_changed_lockfile_runs_fresh() {
-    Fixture::new().changed(|f| f.write("package-lock.json", "{\"lockfileVersion\":3}"));
+    Fixture::new().changed("files", |f| {
+        f.write("package-lock.json", "{\"lockfileVersion\":3}")
+    });
 }
 
 #[test]
 fn a_changed_tool_version_runs_fresh() {
-    Fixture::new().changed(|f| f.tool("two"));
+    Fixture::new().changed("tools", |f| f.tool("two"));
 }
 
 #[test]
@@ -277,12 +292,13 @@ fn changing_and_restoring_bytes_during_a_run_cannot_store_a_pass() {
 
 fn amended_during_run(restore: bool) {
     let f = Fixture::new();
-    f.run_held(|f| {
+    let held = f.run_held(|f| {
         f.write("fixture.in", "changed during run");
         if restore {
             f.write("fixture.in", "stable");
         }
     });
+    assert!(!stored(&held), "{held}");
     f.run("one");
     assert_eq!(f.count(), 2);
 }
@@ -322,7 +338,7 @@ fn a_revert_can_reuse_the_first_pass() {
     f.commit_inputs();
     f.prime();
     f.write("shared.in", "dependency two");
-    f.run("one");
+    assert_moved(&f.run("one"), "t", "files");
     f.git(&["restore", "shared.in"]);
     f.assert_reused();
 }

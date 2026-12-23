@@ -4,7 +4,7 @@
 //! when both runs select as many targets and the coordinator is the one deciding.
 
 use super::{a_worker_ran, executions, run_targets, workspace_with};
-use crate::common::{Sample, assert_reused, target};
+use crate::common::{Sample, assert_moved, assert_reused, target};
 use serde_json::Value;
 
 /// A run of `names`, started as a shell starts it, with `PWD` naming its folder.
@@ -47,6 +47,7 @@ fn ran_fresh(project: &Sample, names: &[&str], build: &str) {
         "fresh",
         "alpha built as {build} matched a pass built the other way: {report}"
     );
+    assert_moved(&report, "alpha", "action");
     assert_eq!(target(&report, "alpha")["rust_build"], build, "{report}");
     assert!(
         executions(project)[before..]
