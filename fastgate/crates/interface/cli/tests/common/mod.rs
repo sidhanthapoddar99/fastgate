@@ -11,6 +11,7 @@ pub(crate) mod busy;
 pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod go_seed;
+mod history;
 pub(crate) mod interrupt;
 pub(crate) mod recorder;
 pub(crate) mod sample_repo;

@@ -16,6 +16,9 @@ const PLANTED: [&str; 7] = [
     "test_only_",
 ];
 
+/// The short ID of the one kept command.
+const SHORT_ID: &str = "4f2a9c01d7be";
+
 /// Writes `text` to `file`, making its folder.
 pub(super) fn put(file: &Path, text: &str) {
     std::fs::create_dir_all(file.parent().expect("a folder")).expect("folder");
@@ -98,7 +101,8 @@ pub(super) fn made_up(dir: &Path) -> Source {
     std::fs::create_dir_all(&project).expect("project");
     fastgate_workspace::config::migrate::write_test_project(
         project.join("fastgate.toml"),
-        "[boundary.api]\npaths = ['**']\nenv = { API_TOKEN = 'planted-config-secret' }\n\
+        "[boundary.api]\npaths = ['**']\n\
+         env = { API_TOKEN = 'planted-config-secret', OTHER_TOKEN = '4f2a9c01d7be' }\n\
          [target.api-tests]\nboundary = 'api'\nrunner = 'command'\n\
          command = ['deploy', '--token', 'TEST_ONLY_COMMAND']\n",
     )
@@ -119,6 +123,8 @@ fn keep_a_command(home: &fastgate_store::Home) {
             .expect("store");
     let command = Command {
         id: "1-1".into(),
+        // The same text as a secret, which a hash can be by chance.
+        short_id: Some(SHORT_ID.into()),
         project: "OrchidShop-aaaaaaaaaaaa".into(),
         started_ms: 1_797_076_800_000,
         command: "run".into(),
@@ -132,6 +138,7 @@ fn keep_a_command(home: &fastgate_store::Home) {
         commit: None,
         filter: None,
         fastgate: "0".into(),
+        report: Some("/srv/OrchidShop/.fastgate/logs/1-1/report.json".into()),
         exit: 0,
         whole: std::time::Duration::from_secs(4),
         parts: Err("the stages were left out".into()),
@@ -370,6 +377,9 @@ fn one_zip_holds_each_part_and_none_of_the_planted_secrets() {
     );
     assert!(settings("settings/home/tui.toml.txt").contains("theme = \"onyx\""));
     keeps_what_is_plain_beside_masked_json(&files);
+    let runs = settings("analytics/command_run.jsonl");
+    let run: serde_json::Value = serde_json::from_str(runs).expect("one run");
+    assert_eq!(run["short_id"], SHORT_ID, "a reader finds the run by it");
     let manifest = manifest_of(&files);
     lists_the_environment_files(&manifest);
     lists_what_fastgate_s_processes_hand_each_other(&manifest);

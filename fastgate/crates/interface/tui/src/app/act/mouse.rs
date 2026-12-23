@@ -33,7 +33,7 @@ enum Asks {
     Row(usize),
     /// A target of an opened run, by its bar or its row in the table.
     Target(usize),
-    /// A button in the detail: copy, as `c` does, or open, as `o` does.
+    /// A button in the detail: copy, as `c` and `i` do, or open, as `o` does.
     Button(Button),
     Wheel {
         menu: bool,
@@ -72,6 +72,7 @@ impl App {
             Some(Asks::Row(row)) => self.click_row(row),
             Some(Asks::Target(target)) => self.click_target(at, target),
             Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
+            Some(Asks::Button(Button::CopyId)) => self.act(Act::CopyId),
             Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
             Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Chip(chip)) => self.chip(chip),
@@ -221,11 +222,10 @@ impl App {
         }
     }
 
-    /// Whether the mouse is where a click copies the command in view.
-    pub(crate) fn over_command(&self) -> bool {
+    /// The button under the mouse, or whose text is.
+    pub(crate) fn over_button(&self) -> Option<Button> {
         let fits = crate::shell::layout::fits(self.size);
-        let at = self.mouse_at.filter(|_| fits);
-        at.is_some_and(|at| self.button_at(at) == Some(Button::Copy))
+        self.button_at(self.mouse_at.filter(|_| fits)?)
     }
 
     /// The target whose bar or row in the table is drawn at `at`.

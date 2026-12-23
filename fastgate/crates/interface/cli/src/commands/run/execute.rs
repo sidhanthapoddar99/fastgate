@@ -154,7 +154,7 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
         let filter = selected.filter.as_ref();
         live.origin(runview::costs::Origin {
             home: begun.home.clone(),
-            project: Some(begun.project.clone()),
+            project: begun.project.clone(),
             root: loaded.root.clone(),
             commit: begun.commit.clone(),
             filter: filter

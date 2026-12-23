@@ -15,7 +15,7 @@ pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
 use super::{rows, started::Started};
-use fastgate_analytics::commands::{Command, Measured, Span, split};
+use fastgate_analytics::commands::{self, Command, Measured, Span, split};
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
 use fastgate_store::{Home, ProjectId};
@@ -27,8 +27,7 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub(crate) struct Origin {
     pub home: Home,
-    /// `None` when the command failed before it could read its project.
-    pub project: Option<ProjectId>,
+    pub project: ProjectId,
     pub root: PathBuf,
     pub commit: Option<String>,
     pub filter: Option<String>,
@@ -52,8 +51,8 @@ impl Origin {
         let home = Home::existing(&fastgate_store::locate().ok()?).ok()??;
         let repo = fastgate_workspace::git::Repo::open(&std::env::current_dir().ok()?).ok()?;
         Some(Self {
+            project: project_of(&home, &repo)?,
             home,
-            project: None,
             commit: repo.head().ok().flatten(),
             root: repo.top,
             filter: None,
@@ -71,6 +70,20 @@ impl Origin {
     }
 }
 
+/// The project of a checkout whose config cannot be read: the one its last command belonged to,
+/// or else the one its shared git folder names.
+fn project_of(home: &Home, repo: &fastgate_workspace::git::Repo) -> Option<ProjectId> {
+    let worktree = super::canonical_worktree(&repo.top).ok()?;
+    let reader = fastgate_analytics::timings::open_reader(home)
+        .ok()
+        .flatten();
+    let known = reader.and_then(|reader| {
+        let known = commands::project_of(&reader, &worktree.to_string_lossy());
+        ProjectId::explicit(&known.ok()??).ok()
+    });
+    known.or_else(|| Some(ProjectId::from_git_common_dir(&repo.common_dir().ok()?)))
+}
+
 /// One command's costs and where they belong.
 #[derive(Debug)]
 pub(crate) struct Costs {
@@ -81,25 +94,9 @@ pub(crate) struct Costs {
 }
 
 impl Costs {
-    /// The command as it ended, under its project's name. `fastgate last` learns how it ended too,
-    /// until its report is kept.
-    pub(crate) fn settled(
-        mut self,
-        store: &mut fastgate_analytics::Store,
-        exit: u8,
-    ) -> fastgate_diag::Result<Command> {
+    /// The command as it ended. `fastgate last` learns how it ended too, until its report is kept.
+    pub(crate) fn settled(mut self, exit: u8) -> Command {
         self.command.exit = exit;
-        if self.command.project.is_empty() {
-            let known = fastgate_analytics::commands::project_of(store, &self.command.worktree)?;
-            self.command.project = match known {
-                Some(project) => project,
-                None => {
-                    let repo = fastgate_workspace::git::Repo::open_kept(&self.origin.root)?;
-                    let id = ProjectId::from_git_common_dir(&repo.common_dir()?);
-                    id.as_str().to_owned()
-                }
-            };
-        }
         // An interrupted run has kept its report by now.
         if exit != STOPPED {
             let command = &self.command;
@@ -107,11 +104,11 @@ impl Costs {
                 .ended(command.started_ms, exit, self.code)
                 .keep(
                     &self.origin.home,
-                    &ProjectId::explicit(&command.project)?,
+                    &self.origin.project,
                     Path::new(&command.worktree),
                 );
         }
-        Ok(self.command)
+        self.command
     }
 }
 
@@ -201,18 +198,15 @@ pub(crate) fn of(
             str::to_owned,
         );
     let (wait_reason, wait_kind) = asked::wait(doc);
-    Some(Costs {
+    let mut costs = Costs {
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())
             .map(str::to_owned),
         command: Command {
             id,
-            project: origin
-                .project
-                .as_ref()
-                .map(|project| project.as_str().to_owned())
-                .unwrap_or_default(),
+            short_id: None,
+            project: origin.project.as_str().to_owned(),
             started_ms: now_ms.saturating_sub(whole_ms),
             saved_ms: origin.saved.known(),
             command: name.to_owned(),
@@ -225,6 +219,7 @@ pub(crate) fn of(
             commit: origin.commit.clone(),
             filter: origin.filter.clone(),
             fastgate: crate::version::shown().to_owned(),
+            report: doc["log"]["report"].as_str().map(str::to_owned),
             exit,
             whole,
             parts: if silent || cut {
@@ -242,7 +237,9 @@ pub(crate) fn of(
             reused,
         },
         origin,
-    })
+    };
+    costs.command.short_id = Some(costs.command.made_short_id());
+    Some(costs)
 }
 
 /// What a run's settled report says it cost.

@@ -103,6 +103,7 @@ Every error code, its exit code and its title:
   FG1030  3  a fastgate run is active, so it was not updated
   FG1031  3  the installed program could not be replaced
   FG1032  3  the export could not be written
+  FG1033  2  the ID names no one kept run
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found

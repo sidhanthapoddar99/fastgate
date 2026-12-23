@@ -1,0 +1,205 @@
+use super::{failed, never_started, reused, run, secs, target, unmeasured};
+use crate::{Story, story};
+use fastgate_analytics::commands::{Command, Phases};
+
+/// The story of the run with this ID among all of them.
+fn of(id: &str, history: &[Command]) -> Story {
+    let run = history.iter().find(|run| run.id == id).expect("a run");
+    story(run, history)
+}
+
+#[test]
+fn the_way_to_the_end_goes_through_the_targets_that_let_the_next_one_start() {
+    let mut chained = run("a", 0);
+    chained.targets = vec![
+        target("first", 5, 30),
+        target("beside", 5, 80),
+        target("second", 30, 60),
+        target("last", 60, 95),
+        never_started("web"),
+    ];
+    let end = of("a", &[chained.clone()])
+        .end
+        .expect("its spans are known");
+    let way: Vec<&str> = end.way.iter().map(|step| step.target.as_str()).collect();
+    assert_eq!(way, ["first", "second", "last"]);
+    let before = end.before.expect("another one ran");
+    assert_eq!(
+        (before.target.as_str(), before.earlier_ms),
+        ("beside", 15_000)
+    );
+
+    // Nothing ended right before the last one began, so it waited for no target.
+    chained.targets = vec![target("first", 5, 30), target("last", 40, 95)];
+    let end = of("a", &[chained]).end.expect("its spans are known");
+    assert_eq!(end.way.len(), 1);
+    assert_eq!(of("a", &[unmeasured(run("a", 0))]).end, None);
+}
+
+#[test]
+fn the_way_goes_through_the_build_that_served_several_targets() {
+    let mut shared = run("a", 0);
+    let mut last = target("last", 26, 95);
+    // It says no build, and its time began long before its first test.
+    last.wall = secs(90);
+    last.phases = Ok(Phases {
+        build: None,
+        test: Some(secs(69)),
+        lock_wait: Some(secs(0)),
+    });
+    shared.targets = vec![target("builder", 5, 80), last.clone()];
+    let told = of("a", &[shared]);
+    assert_eq!(told.targets[1].build_wait_ms, Some(21_000));
+    assert_eq!(told.targets[0].build_wait_ms, Some(0));
+    let way = told.end.expect("its spans are known").way;
+    let steps: Vec<_> = (way.iter())
+        .map(|step| (step.target.as_str(), step.only_build, step.end_ms))
+        .collect();
+    assert_eq!(steps, [("builder", true, 25_000), ("last", false, 95_000)]);
+
+    // A target that names no phase of its own, such as a plain command, waited for no build.
+    last.phases = Ok(Phases::default());
+    let mut plain = run("b", 0);
+    plain.targets = vec![target("builder", 5, 80), last];
+    let told = of("b", &[plain]);
+    assert_eq!(told.targets[1].build_wait_ms, Some(0));
+    assert_eq!(told.end.expect("its spans are known").way.len(), 1);
+}
+
+#[test]
+fn the_usual_time_is_that_of_earlier_green_runs_of_the_same_command_without_their_wait() {
+    let took = |id: &str, minute: i64, whole: u64| {
+        let mut run = run(id, minute);
+        run.whole = secs(whole);
+        run
+    };
+    let mut other_words = took("other", 3, 900);
+    other_words.args = Some(vec!["web".into()]);
+    let history = [
+        took("a", 0, 60),
+        took("b", 1, 70),
+        failed(took("red", 2, 900), "login", "boom"),
+        other_words,
+        unmeasured(took("unknown", 4, 900)),
+        took("this", 5, 100),
+        took("later", 6, 900),
+    ];
+    assert_eq!(of("this", &history).usual, None, "two are too few");
+    let mut history = history.to_vec();
+    history.insert(0, took("c", 0, 80));
+    let usual = of("this", &history).usual.expect("three earlier ones");
+    assert_eq!(
+        (usual.runs, usual.time_ms, usual.this_ms),
+        (3, 60_000, Some(90_000))
+    );
+    let api = &usual.targets[0];
+    assert_eq!(
+        (api.target.as_str(), api.usual_ms, api.this_ms),
+        ("api", 80_000, 80_000)
+    );
+}
+
+#[test]
+fn a_cause_stands_once_with_the_earlier_runs_that_met_it() {
+    let mut elsewhere = failed(run("b", 1), "login", "boom in /code/shop/slot-1/api.rs");
+    elsewhere.worktree = "/code/shop/slot-1".into();
+    let mut this = failed(run("this", 3), "login", "boom in /code/shop/main/api.rs");
+    this = failed(this, "logout", "boom in /code/shop/main/api.rs");
+    this = failed(this, "sign up", "another one");
+    let history = [
+        failed(run("a", 0), "login", "boom in /code/shop/main/api.rs"),
+        elsewhere,
+        failed(run("c", 2), "login", "quite another one"),
+        this,
+        failed(run("later", 4), "login", "boom in /code/shop/main/api.rs"),
+    ];
+    let failures = of("this", &history).failures;
+    let told: Vec<_> = (failures.iter())
+        .map(|f| (f.case.as_deref(), f.cases, f.earlier_runs))
+        .collect();
+    assert_eq!(
+        told,
+        [(Some("login"), 2, Some(2)), (Some("sign up"), 1, Some(0))]
+    );
+    let ids = |row: &Option<crate::RunRow>| row.as_ref().map(|run| run.run_id.clone());
+    assert_eq!(ids(&failures[0].first).as_deref(), Some("a"));
+    assert_eq!(ids(&failures[0].last).as_deref(), Some("b"));
+    assert_eq!(failures[1].first, None);
+}
+
+#[test]
+fn failures_whose_cause_is_not_known_are_not_one_and_nobody_met_them_before() {
+    let unknown = |id: &str, minute| {
+        let mut run = failed(failed(run(id, minute), "login", ""), "logout", "");
+        for failure in &mut run.failures {
+            failure.cause.location = None;
+        }
+        run
+    };
+    let failures = of("this", &[unknown("a", 0), unknown("this", 1)]).failures;
+    let told: Vec<_> = (failures.iter())
+        .map(|f| (f.case.as_deref(), f.earlier_runs))
+        .collect();
+    assert_eq!(told, [(Some("login"), None), (Some("logout"), None)]);
+}
+
+#[test]
+fn what_came_next_is_the_same_command_in_the_same_worktree() {
+    let mut elsewhere = run("elsewhere", 1);
+    elsewhere.worktree = "/code/shop/slot-1".into();
+    let mut other_words = run("other", 2);
+    other_words.args = Some(vec!["web".into()]);
+    let history = [
+        failed(run("this", 0), "login", "boom"),
+        elsewhere,
+        other_words,
+        failed(run("next", 3), "login", "boom"),
+        failed(run("third", 4), "login", "boom"),
+        run("green", 5),
+        run("greener", 6),
+    ];
+    let later = of("this", &history).later.expect("its worktree is known");
+    assert_eq!(later.next.expect("it ran again").run_id, "next");
+    assert_eq!(later.green.expect("it got green").run_id, "green");
+
+    let next_is_green = of("green", &history).later.expect("its worktree is known");
+    assert_eq!(next_is_green.next.expect("it ran again").run_id, "greener");
+    assert_eq!(next_is_green.green, None, "said once");
+
+    let mut hidden = history.to_vec();
+    hidden.iter_mut().for_each(|run| run.worktree.clear());
+    assert_eq!(of("this", &hidden).later, None, "nobody knows where it ran");
+}
+
+#[test]
+fn a_reused_pass_names_the_run_that_earned_it_by_the_id_that_is_still_kept() {
+    let mut this = run("this", 1);
+    this.targets.clear();
+    this.reused = vec![reused("api", "a"), reused("web", "gone")];
+    let told = of("this", &[run("a", 0), this]);
+    let passes: Vec<_> = (told.reused.iter())
+        .map(|pass| (pass.origin.as_str(), pass.origin_short_id.as_deref()))
+        .collect();
+    assert_eq!(passes, [("a", Some("short-a")), ("gone", None)]);
+    assert_eq!(told.end, None);
+}
+
+#[test]
+fn a_number_that_nobody_measured_is_unknown_in_a_targets_row_and_in_the_grant() {
+    let told = of("a", &[unmeasured(run("a", 0))]);
+    let api = &told.targets[0];
+    assert_eq!(
+        (api.built_ms, api.tested_ms, api.core_ms),
+        (None, None, None)
+    );
+    assert_eq!((api.start_ms, api.threads_used), (None, None));
+    assert_eq!((told.grant.threads, told.grant.threads_used), (None, None));
+
+    let mut measured = run("a", 0);
+    measured.targets.push(never_started("web"));
+    let told = of("a", &[measured]);
+    assert_eq!(told.targets[1].core_ms, Some(0));
+    assert_eq!(told.targets[1].threads_used, None, "of no time");
+    let used = told.grant.threads_used.expect("known");
+    assert!((used - 160.0 / 90.0).abs() < 1e-9, "{used}");
+}

@@ -32,6 +32,7 @@ pub(super) fn detail(
     let set = super::row::set(cx, old);
     let beside = super::row::told(cx, row, run, (set, room.width));
     let which = Which {
+        run_id: run.short_id.as_deref(),
         project: &run.project,
         worktree: &run.worktree,
         started_ms: Some(run.started_ms),

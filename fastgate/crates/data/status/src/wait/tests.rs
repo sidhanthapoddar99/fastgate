@@ -114,3 +114,20 @@ fn a_run_that_starts_at_its_next_check_starts_now() {
     let wait = of(&v, "mine").expect("it waits");
     assert_eq!((wait.place, wait.waiting, wait.start_ms), (0, 0, Some(0)));
 }
+
+#[test]
+fn a_wait_is_said_by_the_queues_own_word_for_it() {
+    let said = [
+        ("memory", Some("for memory")),
+        ("share-memory", Some("for memory")),
+        ("share-threads", Some("for threads")),
+        ("runs-alone", Some("to run alone")),
+        ("behind-lock", Some("in line")),
+        ("disk-floor", Some("for disk")),
+        ("narrow", Some("for threads")),
+        ("stalled", None),
+    ];
+    for (kind, text) in said {
+        assert_eq!(for_what(kind), text, "{kind}");
+    }
+}

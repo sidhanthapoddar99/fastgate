@@ -437,7 +437,7 @@
  │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ b          Analytics: colour the bars by who started     │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            them, by project or by result                 │
  │ fastgate slot-3    │                                                                            │ c          copy the command                              │
- │ ○ this project     │                                                                            │ o          Errors: the cause's newest run, on the Runs   │
- ╰────────────────────╯                                                                            │            page                                          │
+ │ ○ this project     │                                                                            │ i          copy the ID of the run, which `fastgate why   │
+ ╰────────────────────╯                                                                            │            --run` takes                                  │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

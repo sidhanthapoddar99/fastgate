@@ -1,0 +1,135 @@
+//! The rules of every answer, over commands made by hand.
+
+mod filters;
+mod stories;
+mod sums;
+
+use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
+use fastgate_analytics::commands::{Reused, TargetCost};
+use fastgate_analytics::outcome;
+use fastgate_base::starter::Starter;
+use std::time::Duration;
+
+const SHOP: &str = "shop-4f2a9c01d7be";
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+/// A green run of `api` that began in this minute: 100 s, of which 10 s in line, with 4 threads.
+fn run(id: &str, minute: i64) -> Command {
+    Command {
+        id: id.into(),
+        short_id: Some(format!("short-{id}")),
+        project: SHOP.into(),
+        started_ms: minute * 60_000,
+        saved_ms: None,
+        command: "run".into(),
+        args: Some(vec!["api".into()]),
+        started_by: Starter::Agent {
+            name: "Claude Code".into(),
+            session: None,
+        },
+        worktree: "/code/shop/main".into(),
+        commit: None,
+        filter: None,
+        fastgate: "0.7.0".into(),
+        report: None,
+        exit: 0,
+        whole: secs(100),
+        parts: Ok(Parts {
+            waited: secs(10),
+            ready: secs(5),
+            built: secs(20),
+            tested: secs(60),
+            finished: secs(5),
+        }),
+        wait_reason: None,
+        wait_kind: None,
+        edited: None,
+        grant_bytes: None,
+        grant_threads: Some(4),
+        targets: vec![target("api", 15, 95)],
+        reused: Vec::new(),
+        failures: Vec::new(),
+    }
+}
+
+/// A target that ran from one second to the other with two threads busy, the first 20 s building.
+fn target(name: &str, start: u64, end: u64) -> TargetCost {
+    let wall = secs(end - start);
+    TargetCost {
+        kind: "test".into(),
+        target: name.into(),
+        status: outcome::PASSED.into(),
+        span: Some((secs(start), secs(end))),
+        wall,
+        cases: Some(Cases::default()),
+        writes: Err("not measured".into()),
+        cpu: Ok(Busy {
+            cpu: wall * 2,
+            waiting: None,
+        }),
+        phases: Ok(Phases {
+            build: Some(secs(20)),
+            test: Some(wall.saturating_sub(secs(20))),
+            lock_wait: None,
+        }),
+        placement: None,
+        peak_bytes: Some(1 << 20),
+        average_bytes: None,
+        log: None,
+    }
+}
+
+/// A target that never started, because an earlier one ended the run.
+fn never_started(name: &str) -> TargetCost {
+    TargetCost {
+        status: outcome::NOT_RUN.into(),
+        span: None,
+        wall: Duration::ZERO,
+        cpu: Err("it did not run".into()),
+        phases: Err("it did not run".into()),
+        peak_bytes: None,
+        ..target(name, 0, 0)
+    }
+}
+
+/// The run as it is when nobody measured where its time went, nor what its targets used.
+fn unmeasured(mut run: Command) -> Command {
+    run.parts = Err("the run was stopped".into());
+    run.grant_threads = None;
+    for target in &mut run.targets {
+        target.cpu = Err("not measured".into());
+        target.phases = Err("not measured".into());
+        target.span = None;
+    }
+    run
+}
+
+fn failed(mut run: Command, case: &str, line: &str) -> Command {
+    run.exit = 1;
+    run.failures.push(Failed {
+        cause: Cause {
+            target: "api".into(),
+            location: Some("tests/api.rs:12:5".into()),
+            lines: vec![line.into()],
+        },
+        case_id: case.into(),
+        status: outcome::FAILED.into(),
+        why: None,
+        same_cause: 0,
+        same_cases: Vec::new(),
+        rerun: Some(format!("fastgate run api --case {case}")),
+        log: None,
+    });
+    run
+}
+
+fn reused(target: &str, origin: &str) -> Reused {
+    Reused {
+        target: target.into(),
+        origin: origin.into(),
+        saved: Some(secs(80)),
+    }
+}

@@ -78,7 +78,10 @@ fn tip(run: &CommandRun, phase: Phase, parts: &CommandParts) -> Tip {
     let ms = phase.of(parts);
     let share = fmt::percent(ms, run.whole_ms);
     let share = share.map_or_else(String::new, |share| format!(", {share} of the run"));
-    let held = run.wait_kind.as_deref().and_then(say::wait);
+    let held = run
+        .wait_kind
+        .as_deref()
+        .and_then(fastgate_status::wait::for_what);
     Tip::new(say::first_up(phase.words()))
         .fact("Took", format!("{}{share}", fmt::took(ms)))
         .maybe(

@@ -3,6 +3,7 @@
 //! `gh` logged in, only the run's FG codes go out, to find open issues that may be the same.
 
 use super::{gh, redact};
+use crate::commands::named_run;
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use crate::runview::retained::{History, Saved};
 use clap::{Arg, ArgMatches, Command};
@@ -67,7 +68,7 @@ pub(super) fn command() -> Command {
             Arg::new("run")
                 .long("run")
                 .value_name("ID")
-                .help("The run the report is about [default: the last run in this checkout]"),
+                .help("The run the report is about: its ID, or the first 6 characters or more [default: the last run in this checkout]"),
         )
         .args(crate::commands::load_args::load_args())
 }
@@ -184,7 +185,12 @@ fn run_of(loaded: &Loaded, id: Option<&String>) -> Result<Option<Saved>, Failure
     let Some(id) = id else {
         return history.last(false);
     };
-    match history.by_id(id)? {
+    let named = named_run::of_project(loaded, id)?;
+    let ids = named.map_or_else(
+        || vec![id.clone()],
+        |run| std::iter::once(run.id).chain(run.short_id).collect(),
+    );
+    match history.by_id(&ids)? {
         Some(saved) => Ok(Some(saved)),
         None => Err(Diagnostic::error(
             &cli_code::REPORT_NO_RUN,

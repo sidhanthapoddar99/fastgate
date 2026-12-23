@@ -1,8 +1,10 @@
 //! A private copy of the store to read from, so a reader that must change nothing in the home,
 //! such as an export, never makes a `-wal` or `-shm` file there and still sees every committed
-//! row, those a brief writer left in the write-ahead log included.
+//! row, those a brief writer left in the write-ahead log included. The copy is brought up to this
+//! build's schema, so what it holds does not depend on which build wrote to the store last.
 
-use super::{Migration, Reader, peek};
+use super::{Migration, Reader, Store, peek};
+use crate::commands::fill_all;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use std::io::Read;
@@ -70,6 +72,9 @@ impl Reader {
                     .map_err(|why| failed("copied", why))?;
             }
             if moment(path).map_err(|why| failed("copied", why))? == before {
+                // A store that cannot be read, or that has no schema yet, is said to be so.
+                drop(Self::open(&target, steps)?);
+                fill_all(&mut Store::open_at(&target, steps)?)?;
                 let reader = Self::open(&target, steps)?;
                 return Ok(Snapshot {
                     reader,

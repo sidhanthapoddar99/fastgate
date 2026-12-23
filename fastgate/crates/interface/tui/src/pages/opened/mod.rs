@@ -15,13 +15,16 @@ use crate::app::opened::{Opened, What};
 use crate::cx::Cx;
 use crate::pages::{Detail, Room, Tile};
 use crate::theme::Role;
-use ratatui::text::Line;
+use crate::widgets::{APART, details};
+use ratatui::text::{Line, Span};
 pub(crate) use timebox::TimeBox;
 
 /// A head and two rows: the time line says nothing with fewer.
 pub(crate) const TIMELINE: usize = 3;
 /// At most this many rows say what else failed.
 const CAUSES: usize = 4;
+/// The cells of a box's edge that no title and no note may take.
+const EDGE_ENDS: usize = 4;
 
 /// `Runs › harbor gate in slot-3, Fri 16:48`, and how it ended at the right edge.
 pub(crate) fn title(cx: &Cx<'_>, opened: &Opened, width: u16) -> Line<'static> {
@@ -55,15 +58,35 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -
     }
     lines.extend(causes);
     if lines.is_empty() {
-        return chosen::again_alone(cx, opened, width);
+        let alone = chosen::again_alone(cx, opened, width);
+        return with_id(cx, opened, alone, width);
     }
     lines.extend(chosen::again(cx, opened, width, short));
-    Detail {
+    let failed = Detail {
         title: Line::from(t.span(Role::Bad, "Failures")),
         right: note,
         lines,
         hints: Vec::new(),
+    };
+    with_id(cx, opened, failed, width)
+}
+
+/// The run's ID with its copy button on the box's edge, where it costs the page no row. What
+/// stands there already gives way where both do not fit.
+fn with_id(cx: &Cx<'_>, opened: &Opened, mut boxed: Detail, width: u16) -> Detail {
+    let Some(id) = opened.run_id() else {
+        return boxed;
+    };
+    let mut right = Line::from(cx.theme.span(Role::Dim, "Run ID "));
+    right.spans.extend(details::run_id(cx.theme, id));
+    let edge = std::mem::take(&mut boxed.right);
+    let both = boxed.title.width() + right.width() + edge.width() + 2 * APART + EDGE_ENDS;
+    if edge.width() > 0 && both < usize::from(width) {
+        right.push_span(Span::raw(" ".repeat(APART)));
+        right.spans.extend(edge.spans);
     }
+    boxed.right = right;
+    boxed
 }
 
 /// The log in `room`: whose it is and which failure is in view, which of its lines show, and

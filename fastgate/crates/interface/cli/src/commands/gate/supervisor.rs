@@ -197,7 +197,7 @@ fn supervise(
     } = Machine::open(inputs)?;
     report.origin = Some(runview::costs::Origin {
         home: home.clone(),
-        project: Some(project.clone()),
+        project: project.clone(),
         root: inputs.loaded.root.clone(),
         commit: inputs.head().ok().flatten().map(str::to_owned),
         filter: None,

@@ -86,6 +86,14 @@ impl Opened {
         }
     }
 
+    /// The ID of the run in view. A cause whose run is gone has none.
+    pub(crate) fn run_id(&self) -> Option<&str> {
+        match &self.what {
+            What::Run(run) => run.short_id.as_deref(),
+            What::Cause(_) => None,
+        }
+    }
+
     /// Opens at this target, else at the first one that failed, else at the first. Its log is
     /// not asked for yet.
     pub(crate) fn new(what: What, target: Option<&str>) -> Self {

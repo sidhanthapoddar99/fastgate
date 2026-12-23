@@ -47,6 +47,10 @@ fn is_false(flag: &bool) -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandRun {
     pub id: String,
+    /// What a person copies to ask about this run, and every command takes. `None`: this document
+    /// is from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_id: Option<String>,
     pub project: String,
     pub worktree: String,
     /// That folder is not there any more, so its commands cannot be run in it.

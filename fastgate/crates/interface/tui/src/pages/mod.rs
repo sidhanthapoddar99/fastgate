@@ -289,6 +289,10 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The ID of the run that the row's detail is about, which `i` copies.
+    fn run_id(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// The status the row's suggestion takes next on `x`, or why it has none. Only Improve's
     /// stored suggestions have one.
     fn mark(&self, _cx: &Cx<'_>, _at: usize) -> Result<Mark, String> {

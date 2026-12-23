@@ -275,7 +275,8 @@ fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16
 
 #[test]
 fn the_targets_end_with_the_colours_that_their_bars_have() {
-    let screen = friday(|_| (), SIZE).screen(SIZE.0, SIZE.1);
+    let tall = (SIZE.0, SIZE.1 + 2);
+    let screen = friday(|_| (), tall).screen(tall.0, tall.1);
     in_order(&screen, &["targets", "lint ", "▓ Build   █ Test"]);
     let line = legend(&screen).expect("a legend");
     assert!(
@@ -291,7 +292,7 @@ fn the_targets_end_with_the_colours_that_their_bars_have() {
             phases.test_ms = Some(api.wall_ms / 2);
         }
     };
-    let screen = friday(waits, SIZE).screen(SIZE.0, SIZE.1);
+    let screen = friday(waits, tall).screen(tall.0, tall.1);
     let line = legend(&screen).expect("a legend");
     assert!(line.contains("· Wait   ▓ Build   █ Test"), "{screen}");
 }

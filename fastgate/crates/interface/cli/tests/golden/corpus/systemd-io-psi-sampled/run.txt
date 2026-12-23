@@ -185,7 +185,8 @@ exit: Some(0)
     "ignored_files_stamped": 0,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 
@@ -450,7 +451,8 @@ exit: Some(1)
     "ignored_files_stamped": 1,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 
@@ -755,7 +757,8 @@ exit: Some(1)
     "ignored_files_stamped": 1,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 
@@ -939,7 +942,8 @@ exit: Some(0)
     "ignored_files_stamped": 2,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 
@@ -996,7 +1000,8 @@ exit: Some(2)
     "reason": "no target is named `missing`",
     "command": "fastgate plan"
   },
-  "log": null
+  "log": null,
+  "short_id": <live>
 }
 --- stderr
 
@@ -1050,7 +1055,8 @@ exit: Some(2)
     "reason": "FASTGATE_GUARD=\"bogus\": it takes `required` or `off`",
     "command": "fastgate help run"
   },
-  "log": null
+  "log": null,
+  "short_id": <live>
 }
 --- stderr
 
@@ -1253,7 +1259,8 @@ exit: Some(0)
     "ignored_files_stamped": 0,
     "child_processes": <live>,
     "re_execs": 1
-  }
+  },
+  "short_id": <live>
 }
 --- stderr
 
