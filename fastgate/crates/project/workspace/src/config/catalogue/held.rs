@@ -66,14 +66,7 @@ fn shown(node: &Node, path: &[&str], kind: &Kind) -> String {
 /// Every URL password in the value's text hidden.
 fn masked(value: Json) -> Json {
     match value {
-        Json::String(text) => {
-            let mut passwords: Vec<&str> = fastgate_base::secret::url_passwords(&text).collect();
-            if passwords.is_empty() {
-                return Json::String(text);
-            }
-            passwords.sort_unstable_by_key(|p| std::cmp::Reverse(p.len()));
-            Json::String(crate::config::secret::mask_values(&text, &passwords))
-        }
+        Json::String(text) => Json::String(crate::config::secret::mask_url_passwords(&text)),
         Json::Array(items) => Json::Array(items.into_iter().map(masked).collect()),
         other => other,
     }

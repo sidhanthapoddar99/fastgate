@@ -78,13 +78,7 @@ fn mask(rows: &mut [Row]) {
                 if secret_key {
                     *text = fastgate_base::secret::MASK.to_owned();
                 } else {
-                    let mut passwords: Vec<_> =
-                        fastgate_base::secret::url_passwords(text).collect();
-                    if !passwords.is_empty() {
-                        passwords
-                            .sort_unstable_by_key(|password| std::cmp::Reverse(password.len()));
-                        *text = crate::config::secret::mask_values(text, &passwords);
-                    }
+                    *text = crate::config::secret::mask_url_passwords(text);
                 }
             }
         }
