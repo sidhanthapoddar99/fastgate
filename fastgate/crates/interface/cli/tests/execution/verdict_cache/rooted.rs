@@ -1,3 +1,4 @@
+use super::whole::{COMMAND, NOTE, Project};
 use super::*;
 
 /// The variables name the checkout in a plain path and in the middle of a word, where nothing but
@@ -64,4 +65,23 @@ fn another_text_that_gives_the_same_value_is_another_key() {
     let report = f.run("one");
     assert_eq!(f.count(), before + 1);
     assert_moved(&report, "t", "environment");
+}
+
+/// A config that spells the checkout's path out names the same script as one that starts at its
+/// top, so what the script starts counts, outside the target's boundary too.
+#[test]
+fn what_a_script_named_by_its_whole_path_starts_counts() {
+    let project = Project::command(COMMAND);
+    project.write("note", &format!("{NOTE}sh data/helper.sh\n"));
+    project.write("data/helper.sh", "true\n");
+    let root = fastgate_base::path::canonical(project.root()).unwrap();
+    project.configure(&format!(
+        "[boundary.script]\npaths = ['note']\n[target.t]\nboundary = 'script'\n\
+         runner = 'command'\ncommand = ['sh', '{}/note']\n",
+        root.display()
+    ));
+    project.fresh_once("the first run");
+    project.write("data/helper.sh", "false || true\n");
+    let report = project.fresh_once("the script that the command starts changed");
+    assert_moved(&report, "t", "files");
 }
