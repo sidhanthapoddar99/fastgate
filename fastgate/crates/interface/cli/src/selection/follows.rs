@@ -4,7 +4,7 @@
 use super::boundaries;
 use fastgate_diag::{Diagnostic, codes::lint::UNIT_NOT_FOLLOWED};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Plan, Rung, SelectionKind};
+use fastgate_workspace::select::{Plan, RuleAction, Rung, SelectionKind};
 use std::collections::BTreeSet;
 
 /// The automatic units of `rung` whose own `follows` leaves out their boundary, each with it.
@@ -19,9 +19,33 @@ fn apart(loaded: &Loaded, rung: Rung) -> impl Iterator<Item = (&str, &str)> {
         })
 }
 
-/// Whether a change can pass over a unit of `rung` in its own boundary.
-pub(crate) fn may_pass_over(loaded: &Loaded, rung: Rung) -> bool {
-    rung != Rung::Test && apart(loaded, rung).next().is_some()
+/// Whether a change of `paths` can pass over a unit of `rung` in its own boundary, when the units
+/// `picked` run. The rules of the config answer that, so nobody has to read a tool's graph.
+pub(crate) fn may_pass_over<'p>(
+    loaded: &Loaded,
+    rung: Rung,
+    paths: impl Iterator<Item = &'p str>,
+    picked: &[String],
+) -> bool {
+    if rung == Rung::Test {
+        return false;
+    }
+    let mut left = apart(loaded, rung)
+        .filter(|(name, _)| !picked.iter().any(|one| one == name))
+        .map(|(_, boundary)| boundary)
+        .peekable();
+    if left.peek().is_none() {
+        return false;
+    }
+    let left: BTreeSet<&str> = left.collect();
+    let rules = &loaded.compiled.model().rules;
+    let mut paths = paths;
+    paths.any(|path| {
+        let hits = loaded.compiled.rules().hits(path);
+        hits.iter().any(|hit| {
+            matches!(&rules[hit.rule].action, RuleAction::Owner(owner) if left.contains(owner.as_str()))
+        })
+    })
 }
 
 /// A warning for each unit that `plan`, a plan of `rung`, leaves out although a changed path
