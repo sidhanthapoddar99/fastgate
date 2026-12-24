@@ -151,8 +151,39 @@ fn a_suite_waits_for_a_run_that_ends_soon_rather_than_start_on_one_thread() {
     starts(offered(40_000, |_| ()));
     starts(offered(0, |next| next.pace = None));
     starts(offered(0, |next| next.policy.starve_after_ms = 1_000));
-    // A suite of 2 s starts at once.
-    starts(offered(0, |next| next.pace = Pace::new(2_000, 24_000_000)));
+    // A suite that one thread ends in 8 s starts at once.
+    starts(offered(0, |next| next.pace = Pace::new(2_000, 8_000_000)));
+}
+
+/// Two runs of one suite on 8 cores, 2 of them the reserve. It takes 8.7 s on 6 threads and 48 s on
+/// one. The first gave one thread back after 6.2 s, and has 2.5 s left.
+#[test]
+fn a_suite_that_is_short_only_on_many_threads_waits_for_them() {
+    let (mut machine, budget) = eight(5.0, 2);
+    machine.cpu_window_ms = Some(1_000);
+    let suite = |run: &str| {
+        let mut ticket = growing(run, (1, 8), 0);
+        ticket.pace = Pace::new(8_700, 48_000_000);
+        ticket
+    };
+    let mut first = live(suite("first"), 6);
+    (first.age_ms, first.cpu_threads, first.remaining_threads) = (6_200, Some(5.0), Some(5));
+    let next = |machine: &Machine, leases: &[Live]| {
+        let waiting = keeping(&budget, vec![suite("next")]);
+        plan(&budget, machine, leases, &waiting, 6_200)
+    };
+    let (need, free, outside) = (6, 1, None);
+    let waits = reason(&next(&machine, &[first]), "next");
+    assert_eq!(
+        waits,
+        Reason::Threads {
+            need,
+            free,
+            outside
+        }
+    );
+    machine.busy_threads = 0.0;
+    assert_eq!(widths(&next(&machine, &[])), [6]);
 }
 
 #[test]

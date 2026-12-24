@@ -147,7 +147,7 @@ fn a_run_alone_on_an_idle_machine_starts_at_once_on_every_thread() {
 
 #[test]
 fn the_floor_leaves_short_fixed_and_impatient_runs_alone() {
-    let short = Pace::new(4_000, 20_000_000);
+    let short = Pace::new(4_000, 8_000_000);
     let mut fixed = lane("fixed", 0, Some(POLLY));
     fixed.ask.threads_max = 1;
     let mut edit = lane("edit", 0, Some(POLLY));
@@ -160,6 +160,15 @@ fn the_floor_leaves_short_fixed_and_impatient_runs_alone() {
         let plan = plan_at(7.0, &[], vec![t], 10);
         assert_eq!(granted(&plan), [(run.clone(), 1)], "{run}");
     }
+}
+
+/// 4 s on many threads, and 20 s on the one that is free.
+#[test]
+fn a_suite_that_is_short_only_on_many_threads_waits_a_moment_for_its_floor() {
+    let suite = || lane("p", 0, Pace::new(4_000, 20_000_000));
+    assert_eq!(reason(&after(0, &[], suite(), 0), "p"), narrow(1_000));
+    let starts = after(1_000, &[], suite(), 1_000);
+    assert_eq!(granted(&starts), [("p".to_owned(), 1)]);
 }
 
 #[test]

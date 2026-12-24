@@ -12,7 +12,8 @@
 use super::{Live, Reason, Waiter, walk::Walk};
 use crate::model::{Budget, Class, Pace, Ticket};
 
-/// A suite shorter than this starts at once: waiting costs it more than a poor width.
+/// A suite that ends within this on the threads it is offered starts at once: waiting costs it more
+/// than a poor width. One that is short on many threads can still take long on a few.
 pub const LONG_MS: u64 = 10_000;
 
 /// How fast `t` runs, when it is a suite of its own that can take any width.
@@ -80,7 +81,7 @@ impl Walk<'_> {
 
     /// Why `t` starts later rather than on `threads` now, when that gets it done sooner.
     pub(super) fn too_few(&self, t: &Ticket, threads: u32, leases: &[Live]) -> Option<Reason> {
-        let pace = flexible(t).filter(|pace| pace.wall_ms >= LONG_MS)?;
+        let pace = flexible(t).filter(|pace| pace.wall_at(threads) >= LONG_MS)?;
         // What it would start on with the machine to itself and its like.
         let budget = self.room.budget_threads().min(t.ask.threads_max);
         let part = if pace.leaves_idle(budget) {

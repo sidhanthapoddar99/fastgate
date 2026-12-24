@@ -12,7 +12,7 @@ The queue shares CPU across runs. Once a run has started and the machine has a f
 
 What other programs keep busy beyond the reserve comes off the threads that runs can get. On a full machine even a run that needs 1 thread waits, although no run or only idle ones hold threads. From 0.7.1 the line then says who takes them: `it needs 1 thread and 0 are free; other programs use 30 of 32 cores, fastgate's runs 2`. A build or a test started without fastgate counts as another program. Start it through fastgate, or wait for it. A smaller `threads` on a run that holds idle threads does not help here. `fastgate analyze run <ID>` still shows the line afterwards. It names nobody while fastgate has no measured load yet, or when the runs alone fill the budget.
 
-A long suite that is offered only few threads waits up to 10 s for more (§ Limits for one target).
+A suite that would take long on the few threads it is offered waits up to 10 s for more (§ Limits for one target).
 
 A `fastgate run` that started on fewer threads than its targets can use takes more when another run gives threads back and no run waits for them. On Linux with a user systemd manager its memory limit grows along; elsewhere its first memory grant caps the growth. Targets that start later use them, and so do the cases of a running Rust target. While a core is idle, more of those cases can run than the run has threads (`02_config.md` § Rust targets, at `threads`). A command that already runs keeps the threads it started with, because it read its count when it started.
 
@@ -79,7 +79,7 @@ Most test tools keep the number of threads they start with. So a whole test run 
 
 - a run with `--filter` or `--case`;
 - a run with a fixed number of threads;
-- a run that fastgate knows to be short;
+- a run that fastgate expects to end within 10 s on the threads that are free;
 - a run whose own deadline is less than 10 s away.
 
 A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s.
