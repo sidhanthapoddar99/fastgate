@@ -169,23 +169,29 @@ fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
 }
 
 #[test]
-fn the_pace_is_that_of_the_busiest_recent_run() {
+fn the_pace_has_the_threads_of_the_busiest_run_and_the_time_of_the_last() {
     let fixture = Fixture::new();
     assert_eq!(fixture.history().pace(), None, "nothing has measured it");
-    // The last one ran on a single thread, and one has no CPU count.
-    for (wall_ms, cpu_usec) in [
-        (20_000, Some(80_000_000)),
-        (5_000, None),
-        (90_000, Some(90_000_000)),
+    // A cold build, one without a CPU count, one that idled, one on a single thread, and one that
+    // does not say on how many it ran.
+    for (wall_ms, cpu_usec, width, expected) in [
+        (200_000, Some(800_000_000), Some(8), 200_000),
+        (5_000, None, Some(8), 5_000),
+        (30_000, Some(60_000_000), Some(8), 30_000),
+        (90_000, Some(60_000_000), Some(1), 22_500),
+        (40_000, Some(60_000_000), None, 40_000),
     ] {
         let mut finished = exited(0, GIB, GIB);
         let measured = finished.measured.as_mut().expect("sampled");
         (measured.wall_ms, measured.cpu_usec) = (wall_ms, cpu_usec);
-        let run = MeasuredRun::exited(&finished).expect("a measured run");
+        let mut run = MeasuredRun::exited(&finished).expect("a measured run");
+        if let Some(width) = width {
+            run = run.started_on(width);
+        }
         fixture.history().record_pass(run).expect("recorded");
+        let pace = fixture.history().pace().expect("measured");
+        assert_eq!((pace.wall_ms, pace.millithreads), (expected, 4_000));
     }
-    let pace = fixture.history().pace().expect("measured");
-    assert_eq!((pace.wall_ms, pace.millithreads), (20_000, 4_000));
 }
 
 /// What a run may borrow threads on: the use of each thread of a fresh run, the largest of the

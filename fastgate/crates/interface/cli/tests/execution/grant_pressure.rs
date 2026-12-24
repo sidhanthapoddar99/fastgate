@@ -192,7 +192,14 @@ command = ["sh", "-ec", "exec sh junit-fixture"]
     assert_eq!(code, 0, "{warm}");
     assert_eq!(warm["cases"]["passed"], 2, "{warm}");
     assert_eq!(granted_memory(&sample), 512 * MIB);
-    assert_eq!(measurements(&work_history(&sample)).len(), 2);
+    let history = work_history(&sample);
+    assert_eq!(measurements(&history).len(), 2);
+    // The next run plans with the time of this one on the threads that it had.
+    let kept: Value = serde_json::from_slice(&fs::read(&history).unwrap()).unwrap();
+    assert_eq!(
+        kept["runs"][1]["width"], warm["admission"]["threads"],
+        "{kept}"
+    );
 }
 
 #[test]

@@ -105,6 +105,13 @@ impl MeasuredRun {
         self
     }
 
+    /// The sample with the threads that the run started on.
+    #[must_use]
+    pub fn started_on(mut self, threads: u32) -> Self {
+        self.0.width = Some(threads);
+        self
+    }
+
     fn exited_sample(finished: &Finished, code: i32, measured: Option<Measured>) -> Option<Self> {
         let Ended::Exited(status) = finished.ended else {
             return None;
@@ -116,6 +123,7 @@ impl MeasuredRun {
             measured: measured.filter(|sample| sample.peak != 0)?,
             used: finished.measured.map(|sample| sample.peak),
             threads: None,
+            width: None,
             rest: Map::new(),
         }))
     }
@@ -136,12 +144,22 @@ impl WorkloadHistory {
         walls.get(walls.len() / 2).copied()
     }
 
-    /// How fast the recent run went that kept the most threads busy. A run on few threads says
-    /// little about a wide one, so the busiest is the one to plan with.
+    /// How fast the next run goes: it can keep as many threads busy as the busiest of the recent
+    /// runs, and takes the time of the last one. The busiest run is often a cold build, which takes
+    /// many times as long as the runs after it. A last run on fewer threads would have taken less on
+    /// all that it can use.
     pub fn pace(&self) -> Option<Pace> {
         let runs = self.peaks.runs.iter().map(|sample| sample.measured);
-        runs.filter_map(|run| Pace::new(run.wall_ms, run.cpu_usec?))
-            .max_by_key(|pace| pace.millithreads)
+        let busiest = runs
+            .filter_map(|run| Pace::new(run.wall_ms, run.cpu_usec?))
+            .max_by_key(|pace| pace.millithreads)?;
+        let last = self.peaks.runs.last()?;
+        let had = last
+            .width
+            .map_or(u64::MAX, |width| u64::from(width) * 1_000);
+        let all = u64::from(busiest.millithreads);
+        let wall_ms = last.measured.wall_ms.saturating_mul(had.min(all)) / all;
+        Some(Pace { wall_ms, ..busiest })
     }
 
     pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
@@ -169,6 +187,9 @@ struct Sample {
     /// for a time, which only makes the memory for each of them look larger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     threads: Option<u32>,
+    /// The threads that the run started on, whatever work it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -334,6 +355,7 @@ mod tests {
                 measured,
                 used: None,
                 threads: None,
+                width: None,
                 rest: Map::new(),
             }))
         }

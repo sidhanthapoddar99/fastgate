@@ -153,7 +153,7 @@ pub(super) fn record(
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
-        let sample = sample.without_loan(lease);
+        let sample = sample.without_loan(lease).started_on(lease.threads());
         let _ = if judged.fresh(picked) {
             history.record_whole(sample, threads.filter(|_| !judged.cached))
         } else {
