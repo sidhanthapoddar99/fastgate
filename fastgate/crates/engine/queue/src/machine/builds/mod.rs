@@ -483,7 +483,7 @@ fn scan_caches(
 const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
-    let root = store.map_or_else(|| disk::shared_mount().into(), disk::path);
+    let root = store.map_or_else(|| fastgate_base::fs::memory::mount().into(), disk::path);
     let parent = if root.is_dir() {
         &root
     } else {

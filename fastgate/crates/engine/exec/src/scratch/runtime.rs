@@ -1,12 +1,83 @@
-//! Where scratch roots live: the account's runtime folder, or the system's temporary folder when
-//! that is not private tmpfs. A test build uses its fixture's runtime folder instead and refuses
-//! the account's own, so no test sweeps, claims or writes the scratch of real runs.
+//! Where scratch roots live: the account's runtime folder, or its folder on the memory disk when
+//! there is no such private tmpfs, as in a container. A test build uses its fixture's folders
+//! instead and refuses the account's own, so no test sweeps, claims or writes the scratch of real
+//! runs.
 
+use fastgate_base::env::TMPFS_DIR_ENV;
+use fastgate_base::fs::memory;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-/// The folder scratch roots live under: the account's runtime folder.
+/// The scratch folder below the account's runtime folder or its folder on the memory disk.
+const SCRATCH: &str = "fastgate/scratch";
+
+/// The two folders in RAM a scratch root can lie in.
+pub(super) struct Places {
+    runtime: PathBuf,
+    /// The memory disk that holds the account's folder. A test build has one only when its
+    /// fixture names it.
+    memory: Option<PathBuf>,
+}
+
+impl Places {
+    /// The memory disk is the machine's own, whatever the caller's environment names, because runs
+    /// that chose differently would each hold their own lock on shared step outputs. Only a machine
+    /// without one uses the disk that [`TMPFS_DIR_ENV`] names.
+    pub(super) fn here() -> io::Result<Self> {
+        let named = std::env::var_os(TMPFS_DIR_ENV);
+        let memory = if cfg!(any(test, feature = "test-scratch")) {
+            named.map(PathBuf::from)
+        } else if memory::in_ram(memory::mount()) {
+            Some(memory::mount().to_owned())
+        } else {
+            Some(memory::base(named))
+        };
+        Ok(Self {
+            runtime: scratch_runtime()?,
+            memory,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn only(runtime: &Path) -> Self {
+        Self {
+            runtime: runtime.to_owned(),
+            memory: None,
+        }
+    }
+
+    /// Every root a run of this account may have used. The one on the memory disk counts only when
+    /// the account's folder there is private, because others may write beside it.
+    pub(super) fn roots(&self) -> impl Iterator<Item = PathBuf> {
+        let memory = self.memory.as_ref();
+        let memory = memory.and_then(|disk| memory::account_folder(disk, false).ok());
+        [Some(self.runtime.clone()), memory.map(|(folder, _)| folder)]
+            .into_iter()
+            .flatten()
+            .map(|folder| folder.join(SCRATCH))
+    }
+
+    /// The root for this run, made when missing: in the runtime folder when that is private and in
+    /// RAM, or else on the memory disk. What is wrong below a good runtime folder stays an error.
+    pub(super) fn root(&self) -> io::Result<PathBuf> {
+        let Err(no_runtime) = in_memory(&self.runtime) else {
+            return runtime_root(&self.runtime);
+        };
+        let Some(disk) = &self.memory else {
+            return Err(no_runtime);
+        };
+        memory::account_folder(disk, true)
+            .and_then(|(folder, _)| runtime_root(&folder))
+            .map_err(|why| {
+                io::Error::other(format!(
+                    "no private folder in RAM: {no_runtime}, and on the memory disk: {why}"
+                ))
+            })
+    }
+}
+
+/// The account's runtime folder.
 #[cfg(not(any(test, feature = "test-scratch")))]
 pub(super) fn scratch_runtime() -> io::Result<PathBuf> {
     Ok(crate::isolation::systemd::cgroup::manager::runtime_dir())
@@ -41,8 +112,8 @@ pub(super) fn tools_folder() -> String {
     format!("fastgate-tools-{}", rustix::process::geteuid().as_raw())
 }
 
-/// The folder a capture's fallback root lives under when the runtime folder is not private
-/// tmpfs: the system's temporary folder, or in a test build the fixture runtime.
+/// The folder a capture's fallback root lives under when the account has no private folder in
+/// RAM: the system's temporary folder, or in a test build the fixture runtime.
 pub(super) fn capture_temp() -> io::Result<PathBuf> {
     if cfg!(any(test, feature = "test-scratch")) {
         scratch_runtime()
@@ -62,7 +133,9 @@ pub(super) fn private(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) fn check_private(path: &Path) -> io::Result<()> {
-    let meta = path.symlink_metadata()?;
+    let meta = path
+        .symlink_metadata()
+        .map_err(|why| io::Error::new(why.kind(), format!("{}: {why}", path.display())))?;
     if !meta.is_dir()
         || meta.uid() != rustix::process::geteuid().as_raw()
         || meta.mode() & 0o777 != 0o700
@@ -78,13 +151,13 @@ pub(super) fn check_private(path: &Path) -> io::Result<()> {
 /// An error unless `path` is a private folder on tmpfs.
 pub(super) fn in_memory(path: &Path) -> io::Result<()> {
     check_private(path)?;
-    use rustix::fs::{Mode, OFlags, fstatfs, open};
+    use rustix::fs::{Mode, OFlags, open};
     let fd = open(
         path,
         OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    if fstatfs(&fd)?.f_type != 0x0102_1994 {
+    if !memory::is_tmpfs(&fd)? {
         return Err(io::Error::other(format!(
             "{} is not RAM-backed tmpfs",
             path.display()
@@ -127,13 +200,13 @@ fn fixture_only(runtime: &Path) -> io::Result<()> {
 /// lock, sweep or place there fails before it opens or writes anything.
 #[cfg(any(test, feature = "test-scratch"))]
 pub(super) fn outside_account(path: &Path) -> io::Result<()> {
-    outside(
-        path,
-        &[
-            crate::isolation::systemd::cgroup::manager::runtime_dir().join("fastgate"),
-            std::env::temp_dir().join(tools_folder()),
-        ],
-    )
+    let mut account = vec![
+        crate::isolation::systemd::cgroup::manager::runtime_dir().join("fastgate"),
+        std::env::temp_dir().join(tools_folder()),
+    ];
+    let own = memory::account_name();
+    account.extend(memory::MOUNTS.map(|disk| Path::new(disk).join(&own).join("fastgate")));
+    outside(path, &account)
 }
 
 /// An error when `path` lies in one of the `account` folders: by its spelling, or because it or

@@ -19,7 +19,7 @@ use cleanup::{OpenRun, clear_producers, open_run};
 use kept::Kept;
 use lock::{ROOT_LOCK, RootLock, lock, lock_file};
 use recovery::{BootId, Recovered, recover};
-use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime, tools_folder};
+use runtime::{Places, capture_temp, check_private, private, tools_folder};
 pub use shared::SharedOutputLock;
 
 const CLAIM: &str = ".fastgate-claim";
@@ -36,16 +36,16 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// Sweeps and claims an exclusive run folder in the user runtime tmpfs. The home is not used
-    /// here; it is in the signature because the portable backend keeps its shared-output lock
+    /// Sweeps and claims an exclusive run folder in the account's folder in RAM. The home is not
+    /// used here; it is in the signature because the portable backend keeps its shared-output lock
     /// there.
     pub fn start(
         _home: &Path,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fastgate_diag::Result<Self> {
-        let runtime = scratch_runtime().map_err(cannot)?;
-        let scratch = Self::start_with_open(&runtime, run, warnings, open_run)?;
+        let places = Places::here().map_err(cannot)?;
+        let scratch = Self::start_with_open(&places, run, warnings, open_run)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(scratch.staging())
@@ -59,15 +59,14 @@ impl Scratch {
         private(&fallback).map_err(cannot)?;
         let mut warnings = Vec::new();
         let fallback = fallback.join("scratch");
-        let runtime = scratch_runtime().map_err(cannot)?;
-        let (root, legacy) = match runtime_root(&runtime) {
-            Ok(root) => (root, fallback),
-            Err(_) => (
-                private(&fallback).map_err(cannot)?,
-                runtime.join("fastgate/scratch"),
-            ),
+        let places = Places::here().map_err(cannot)?;
+        let root = match places.root() {
+            Ok(root) => root,
+            Err(_) => private(&fallback).map_err(cannot)?,
         };
-        try_sweep(&legacy, &mut warnings, open_run);
+        for other in places.roots().chain([fallback]).filter(|r| *r != root) {
+            try_sweep(&other, &mut warnings, open_run);
+        }
         let scratch = Self::start_claim(root, run, &mut warnings, open_run)?;
         crate::process::owned::track_capture(scratch.path());
         Ok(scratch)
@@ -79,12 +78,15 @@ impl Scratch {
     }
 
     fn start_with_open(
-        runtime: &Path,
+        places: &Places,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
         open_run: OpenRun,
     ) -> fastgate_diag::Result<Self> {
-        let root = runtime_root(runtime).map_err(cannot)?;
+        let root = places.root().map_err(cannot)?;
+        for other in places.roots().filter(|other| *other != root) {
+            try_sweep(&other, warnings, open_run);
+        }
         Self::start_claim(root, run, warnings, open_run)
     }
 
@@ -134,8 +136,12 @@ impl Scratch {
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
     pub fn sweep_only(diagnostics: &mut Vec<Diagnostic>) {
-        match scratch_runtime() {
-            Ok(runtime) => try_sweep(&runtime.join("fastgate/scratch"), diagnostics, open_run),
+        match Places::here() {
+            Ok(places) => {
+                for root in places.roots() {
+                    try_sweep(&root, diagnostics, open_run);
+                }
+            }
             Err(why) => diagnostics.push(warning(&format!("scratch sweep: {why}"))),
         }
     }
@@ -230,13 +236,17 @@ impl Drop for Scratch {
     }
 }
 
-/// This account's scratch folders, there or not: the `fastgate` folder in the runtime folder, and
-/// the capture fallback in the temporary folder. A test build names its fixture's instead.
+/// This account's scratch folders: the `fastgate` folder in the runtime folder, there or not, the
+/// one on the memory disk where a run made it, and the capture fallback in the temporary folder. A
+/// test build names its fixture's instead.
 pub fn account_folders() -> io::Result<Vec<PathBuf>> {
-    Ok(vec![
-        scratch_runtime()?.join("fastgate"),
-        capture_temp()?.join(tools_folder()),
-    ])
+    let places = Places::here()?;
+    let scratch = places.roots();
+    let mut folders: Vec<PathBuf> = scratch
+        .filter_map(|root| root.parent().map(Path::to_path_buf))
+        .collect();
+    folders.push(capture_temp()?.join(tools_folder()));
+    Ok(folders)
 }
 
 pub(crate) fn record(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -461,16 +471,21 @@ mod tests {
     fn missing_openat2_refuses_the_run_before_it_has_scratch() {
         let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
-        let root = runtime_root(&runtime).expect("fixture scratch root");
+        let root = Places::only(&runtime).root().expect("fixture scratch root");
         let stale = claimed_run(&root, "previous-claim");
         let run = "no-openat2";
         let mut warnings = Vec::new();
-        let result = Scratch::start_with_open(&runtime, run, &mut warnings, |parent, name| {
-            if name == "." {
-                return Err(Errno::NOSYS);
-            }
-            open_run(parent, name)
-        });
+        let result = Scratch::start_with_open(
+            &Places::only(&runtime),
+            run,
+            &mut warnings,
+            |parent, name| {
+                if name == "." {
+                    return Err(Errno::NOSYS);
+                }
+                open_run(parent, name)
+            },
+        );
         let Err(fault) = result else {
             panic!("scratch was admitted without openat2");
         };
@@ -487,7 +502,7 @@ mod tests {
     fn no_openat2_keeps_the_old_claim_for_retry_and_refuses_a_new_claim() {
         let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
-        let root = runtime_root(&runtime).expect("fixture scratch root");
+        let root = Places::only(&runtime).root().expect("fixture scratch root");
         let stale = claimed_run(&root, "old-claim");
         let raw = private(&stale.join("producer-old"))
             .expect("old producer")
@@ -496,7 +511,8 @@ mod tests {
         let new_run = "new-claim";
         let mut warnings = Vec::new();
         let unavailable = |_: &OwnedFd, _: &OsStr| Err(Errno::NOSYS);
-        let Err(fault) = Scratch::start_with_open(&runtime, new_run, &mut warnings, unavailable)
+        let Err(fault) =
+            Scratch::start_with_open(&Places::only(&runtime), new_run, &mut warnings, unavailable)
         else {
             panic!("scratch was admitted without openat2");
         };
@@ -515,8 +531,9 @@ mod tests {
             "admission made a new run folder"
         );
 
-        let retry = Scratch::start_with_open(&runtime, new_run, &mut warnings, open_run)
-            .expect("admit once openat2 is available");
+        let retry =
+            Scratch::start_with_open(&Places::only(&runtime), new_run, &mut warnings, open_run)
+                .expect("admit once openat2 is available");
         assert!(
             !stale.exists(),
             "the later sweep did not retire the old claim"

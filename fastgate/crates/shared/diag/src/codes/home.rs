@@ -120,7 +120,9 @@ pub const WRONG_KIND: Code = Code {
     explain: "Each entry in the home is a file or a folder, as `fastgate help home-folder` lists. This one \
 is the other kind, or a link that points nowhere, so its owner cannot use it, and fastgate does not \
 guess. Point `FASTGATE_HOME` at a fresh folder to keep working, and move the entry aside to repair \
-the home.",
+the home. A folder below the home may not be a link, because clearing it could then reach files that \
+are not fastgate's. To keep a large folder such as `cache` on another disk, move the whole home there \
+and set `FASTGATE_HOME`, or mount a folder of that disk in its place.",
     next: Some("fastgate help home-folder"),
 };
 

@@ -476,6 +476,60 @@ fn a_sweep_clears_raw_output_at_every_mode_without_following_links() {
     }
 }
 
+/// A container and an account that never logged in have no runtime folder. A runtime folder that is
+/// open to others stands for it here, because a test build makes a missing one.
+#[test]
+fn an_account_without_a_runtime_folder_keeps_its_scratch_on_the_memory_disk() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = Sample::new();
+    let folder = |mode| {
+        let folder = tempfile::tempdir_in("/dev/shm").expect("a folder in RAM");
+        std::fs::set_permissions(folder.path(), PermissionsExt::from_mode(mode)).expect("mode");
+        folder
+    };
+    let (runtime, memory) = (folder(0o755), folder(0o700));
+    crate::common::write_project(
+        sample.dir.path().join("fastgate.toml"),
+        r#"[target.t]
+runner = "command"
+junit = true
+command = ["sh", "-c", """
+echo "$FASTGATE_JUNIT" > junit-path
+echo '<testsuite><testcase classname="c" name="n" time="0.01"/></testsuite>' > "$FASTGATE_JUNIT"
+"""]
+"#,
+    )
+    .expect("config");
+    let out = sample.run_env(
+        &["run", "--json"],
+        &[
+            ("FASTGATE_GUARD", "off"),
+            ("FG_TEST_RUNTIME", runtime.path().to_str().expect("path")),
+            ("FASTGATE_TMPFS_DIR", memory.path().to_str().expect("path")),
+        ],
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("report");
+    assert_eq!(code(&out), 0, "{doc}");
+    let account = format!(".fastgate-{}", rustix::process::geteuid().as_raw());
+    let scratch = memory.path().join(account).join("fastgate/scratch");
+    let used = std::fs::read_to_string(sample.dir.path().join("junit-path")).expect("the path");
+    assert!(
+        Path::new(used.trim()).starts_with(&scratch),
+        "{used} is outside {}",
+        scratch.display()
+    );
+    let mode = scratch.metadata().expect("scratch").permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let left: Vec<_> = std::fs::read_dir(&scratch)
+        .expect("scratch")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert!(left.is_empty(), "the run left {left:?}");
+    assert!(!runtime.path().join("fastgate").exists());
+}
+
 #[test]
 fn a_disk_backed_private_runtime_refuses_the_run_before_producers() {
     let sample = Sample::new();

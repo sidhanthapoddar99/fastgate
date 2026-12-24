@@ -38,7 +38,7 @@ fn a_pytest_that_stops_early_is_a_fault() {
     assert_eq!(ran.running, ["test_a.py test_b"]);
     let ran = stop("pytest.exit('enough', returncode=0)");
     assert!(ran.success);
-    ran.faulty("stopped early");
+    ran.faulty("stopped early, in test_a.py test_b");
     // A test that closes the event file. The reporter cannot write, so nothing can pass.
     let ran = stop("os.closerange(3, 99)");
     assert_eq!(ran.end, Err(Fault::NoEnd));
@@ -89,7 +89,7 @@ fn pytest_runs_exactly_the_cases_that_were_asked_for() {
 
 #[test]
 #[ignore = "requires FG_EVENTS_PYTHON, a Python with pytest 7 or newer"]
-fn pytest_tells_retries_and_says_when_it_cannot() {
+fn pytest_tells_retries_whichever_plugin_makes_them() {
     // A plugin that reports each attempt, as pytest-rerunfailures does.
     let plugin = "import pytest\nfrom _pytest.runner import runtestprotocol\n\
         def pytest_runtest_protocol(item, nextitem):\n    item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)\n    \
@@ -103,16 +103,14 @@ fn pytest_tells_retries_and_says_when_it_cannot() {
         ("test_a.py", test),
     ];
     let project = Project::new(&files);
-    let ran = project.run_pytest(json!({}), &["-p", "pytest_rerunfailures"]);
-    ran.has(&[
-        ("test_a.py test_flaky", Passed, Some(1)),
-        ("test_a.py test_clean", Passed, Some(0)),
-    ]);
-    let ran = project.run_pytest(json!({}), &["-p", "silent"]);
-    ran.has(&[
-        ("test_a.py test_flaky", Passed, None),
-        ("test_a.py test_clean", Passed, None),
-    ]);
+    // The second name is one that the reporter does not know.
+    for plugin in ["pytest_rerunfailures", "silent"] {
+        let ran = project.run_pytest(json!({}), &["-p", plugin]);
+        ran.has(&[
+            ("test_a.py test_flaky", Passed, Some(1)),
+            ("test_a.py test_clean", Passed, Some(0)),
+        ]);
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! file or folder, read without following a link; an absolute path reached one folder at a time,
 //! through the system's own links only; a folder whose entries are looked at only beneath it; the clearing of a private folder tree; the removal of a whole tree on every
 //! platform; a folder this process made for itself; a link made the same way on every platform;
+//! the memory disk an account keeps its short-lived files on;
 //! and the rules the Windows layer follows.
 
 pub mod atomic;
@@ -15,6 +16,8 @@ pub mod file;
 pub mod flock;
 pub mod inspect;
 pub mod link;
+#[cfg(target_os = "linux")]
+pub mod memory;
 pub mod own_output;
 #[cfg(unix)]
 pub mod reach;

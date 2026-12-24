@@ -3,9 +3,17 @@
 use super::*;
 use crate::scratch::{RootLock, Scratch, lock::lock_file};
 
-/// The account's two real scratch roots: the runtime one and the temporary folder's fallback.
-fn account_roots() -> [PathBuf; 2] {
+/// The account's real scratch roots: in its runtime folder, in the temporary folder's fallback and
+/// on each memory disk.
+fn account_roots() -> [PathBuf; 4] {
+    let [tmp, shm] = memory::MOUNTS.map(|disk| {
+        Path::new(disk)
+            .join(memory::account_name())
+            .join("fastgate/scratch")
+    });
     [
+        tmp,
+        shm,
         crate::isolation::systemd::cgroup::manager::runtime_dir().join("fastgate/scratch"),
         std::env::temp_dir().join(tools_folder()).join("scratch"),
     ]
@@ -25,6 +33,95 @@ fn a_test_build_never_locks_the_accounts_scratch() {
         let opened = lock_file(&root.join("some-run/.lock")).map(drop);
         assert!(opened.is_err(), "{}", root.display());
     }
+}
+
+fn folder(mode: u32) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir_in("/dev/shm").expect("a folder in RAM");
+    // Set afterwards, because the umask takes bits away from a folder that is made with them.
+    std::fs::set_permissions(folder.path(), PermissionsExt::from_mode(mode)).expect("mode");
+    folder
+}
+
+#[test]
+fn an_account_without_a_private_runtime_folder_uses_the_memory_disk() {
+    let (disk, place, open) = (folder(0o700), folder(0o700), folder(0o755));
+    let own = disk.path().join(memory::account_name());
+    for runtime in [
+        &place.path().join("missing"),
+        open.path(),
+        Path::new("/proc"),
+    ] {
+        let places = Places {
+            runtime: runtime.to_owned(),
+            memory: Some(disk.path().to_owned()),
+        };
+        let root = places.root().expect("the memory disk");
+        assert_eq!(root, own.join("fastgate/scratch"));
+        for made in [&own, &own.join("fastgate"), &root] {
+            in_memory(made).expect("private and in RAM");
+        }
+        assert!(!runtime.join("fastgate").exists(), "{}", runtime.display());
+        assert_eq!(places.roots().last(), Some(root));
+    }
+}
+
+/// Another account may make a folder by this account's name on the memory disk.
+#[test]
+fn a_folder_on_the_memory_disk_that_is_not_private_is_neither_used_nor_swept() {
+    let (disk, place, open) = (folder(0o700), folder(0o700), folder(0o755));
+    let link = disk.path().join(memory::account_name());
+    std::os::unix::fs::symlink(open.path(), &link).expect("link");
+    let places = Places {
+        runtime: place.path().join("missing"),
+        memory: Some(disk.path().to_owned()),
+    };
+    places.root().expect_err("a link in place of the folder");
+    assert!(places.roots().all(|root| !root.starts_with(&link)));
+
+    std::fs::remove_file(&link).expect("unlink");
+    std::fs::create_dir(&link).expect("folder");
+    let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&link, open).expect("mode");
+    places.root().expect_err("a folder open to others");
+    assert!(places.roots().all(|root| !root.starts_with(&link)));
+}
+
+#[test]
+fn a_private_runtime_folder_comes_before_the_memory_disk() {
+    let (disk, runtime) = (folder(0o700), folder(0o700));
+    let places = Places {
+        runtime: runtime.path().to_owned(),
+        memory: Some(disk.path().to_owned()),
+    };
+    let root = places.root().expect("the runtime folder");
+    assert_eq!(root, runtime.path().join("fastgate/scratch"));
+    assert!(!disk.path().join(memory::account_name()).exists());
+    // A folder that others can enter below a good runtime folder is a fault to tell.
+    let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&root, open).expect("mode");
+    let refused = places.root().expect_err("scratch open to others");
+    assert!(
+        refused.to_string().contains("fastgate/scratch"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn with_no_folder_in_ram_the_refusal_names_both() {
+    let place = folder(0o700);
+    let runtime = place.path().join("missing");
+    let disk = PathBuf::from("/proc");
+    let places = Places {
+        runtime: runtime.clone(),
+        memory: Some(disk),
+    };
+    let why = places.root().expect_err("no memory disk").to_string();
+    assert!(why.contains(&runtime.display().to_string()), "{why}");
+    assert!(
+        why.contains("/proc must be a private or sticky tmpfs"),
+        "{why}"
+    );
 }
 
 #[test]

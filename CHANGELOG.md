@@ -6,6 +6,13 @@ Changed
 
 - **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
 - `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
+- **Choosing what to run is faster in projects with many targets.** The globs of a boundary are compiled once and no longer for each target that uses it.
+
+Fixed
+
+- **A run works in a plain container, and for an account that never logged in.** Such an account has no runtime folder (`/run/user/<uid>`), so every run exited 3 with "private scratch could not be prepared". Its private files now go to the machine's memory disk, `/dev/shm` or a `/tmp` in RAM, in a folder that only the account can enter. A folder there that is a link or open to others is refused.
+- FG5008 for a linked folder in fastgate's home, such as `cache`, names the two ways to keep it on another disk.
+- When a test ends pytest itself, for example with `pytest.exit()`, the report says that the tool stopped early and names the test. Before, it said that the results could not be read. The target could not pass before either.
 
 ## 0.7.1
 
