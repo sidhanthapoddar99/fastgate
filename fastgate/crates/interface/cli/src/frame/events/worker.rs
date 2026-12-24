@@ -191,7 +191,6 @@ impl<'a> Channel<'a> {
 
 /// The worker's end. It never blocks the run: what the foreground has not taken yet waits in a
 /// bounded buffer.
-#[derive(Clone)]
 pub(crate) struct Client {
     sink: Arc<Mutex<EventSink>>,
     run: String,
@@ -206,9 +205,19 @@ impl Client {
             run: run.into(),
             part: part.map(str::to_owned),
         };
-        // Whichever thread of the worker waits, nobody else can say it meanwhile.
-        let own = client.clone();
-        placing::on_long_wait(move || own.clone().send(Seen::Systemd));
+        // Whichever thread of the worker waits, nobody else can say it meanwhile. Only the client
+        // itself holds the sink, because its end sends the rest and closes the channel.
+        let (sink, run, part) = (
+            Arc::downgrade(&client.sink),
+            client.run.clone(),
+            client.part.clone(),
+        );
+        placing::on_long_wait(move || {
+            if let Some(sink) = sink.upgrade() {
+                let (run, part) = (run.clone(), part.clone());
+                Self { sink, run, part }.send(Seen::Systemd);
+            }
+        });
         Some(client)
     }
 
