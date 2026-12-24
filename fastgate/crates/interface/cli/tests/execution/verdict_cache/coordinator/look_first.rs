@@ -30,6 +30,16 @@ fn at_once(run: Child) -> Value {
 
 use crate::common::passes;
 
+/// What `ticket` asks for, without the most memory it may grow to. That is what the machine had free
+/// at that moment, and other work moves it between two tickets.
+fn asked(ticket: &Value) -> Value {
+    let mut ask = ticket["ask"].clone();
+    if let Some(grow) = ask["grow"].as_object_mut() {
+        grow.remove("most");
+    }
+    ask
+}
+
 fn source(root: &Path, name: &str) -> PathBuf {
     root.join(name).join("src/lib.rs")
 }
@@ -108,7 +118,7 @@ fn a_run_asks_only_for_the_targets_that_no_pass_answers() {
         let (asked, expected) = (&ticket["who"][part], &only_alpha["who"][part]);
         assert_eq!(asked, expected, "{ticket}\n{only_alpha}");
     }
-    assert_eq!(ticket["ask"], only_alpha["ask"], "{ticket}\n{only_alpha}");
+    assert_eq!(asked(&ticket), asked(&only_alpha), "{ticket}\n{only_alpha}");
     busy.free();
     let before = 3;
     let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
@@ -133,7 +143,7 @@ fn a_run_that_no_pass_answers_asks_for_what_a_fresh_one_asks() {
     fresh.push("--no-cache");
     let (other, expected) = busy.waiting(&fresh, &[]);
     assert_eq!(ticket["who"]["target"], "run:targets", "{ticket}");
-    assert_eq!(ticket["ask"], expected["ask"], "{ticket}\n{expected}");
+    assert_eq!(asked(&ticket), asked(&expected), "{ticket}\n{expected}");
     busy.free();
     for run in [run, other] {
         assert_json_exit(&run.wait_with_output().unwrap(), 0);
@@ -142,7 +152,7 @@ fn a_run_that_no_pass_answers_asks_for_what_a_fresh_one_asks() {
 }
 
 #[test]
-fn an_edit_during_the_wait_reaches_what_still_runs_and_takes_back_a_reused_pass() {
+fn an_edit_during_the_wait_reaches_what_still_runs_and_a_reused_target() {
     let project = workspace();
     run_all(&project, &[]);
     edit(&project, "alpha", "edited");
@@ -150,22 +160,22 @@ fn an_edit_during_the_wait_reaches_what_still_runs_and_takes_back_a_reused_pass(
     let busy = Busy::new(&project);
     let (run, _) = busy.waiting(&RUN, &[]);
     // Alpha and gamma run what is there. Beta was answered for the files as the first look read
-    // them, which are gone when the others end, so the run does not count that pass.
+    // them, which are gone when the others end, so the run does not count that pass and starts beta.
     edit(&project, "beta", "edited while the run waits");
     let newest = counted("alpha").replace("b\"alpha\\n\"", "b\"newest\\n\"");
     fs::write(source(project.dir.path(), "alpha"), newest).unwrap();
     busy.free();
-    let report = assert_json_exit(&run.wait_with_output().unwrap(), 3);
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
     let mut ran = executions(&project)[3..].to_vec();
+    assert_eq!(ran.pop().as_deref(), Some("beta"), "{report}");
     ran.sort_unstable();
     assert_eq!(ran, ["gamma", "newest"], "{report}");
-    assert_eq!(target(&report, "beta")["status"], "not_run", "{report}");
+    assert!(target(&report, "beta")["reused"].is_null(), "{report}");
     let said = report["diagnostics"].as_array().unwrap();
     assert!(said.iter().any(|said| said["code"] == "FG6036"), "{report}");
-    // Beta's new content was never checked, so nothing answers for it.
     let before = executions(&project).len();
-    let next = run_all(&project, &[]);
-    assert_only_ran(&next, &executions(&project)[before..], &["beta"]);
+    run_all(&project, &[]);
+    assert_eq!(executions(&project).len(), before, "each one was checked");
 }
 
 #[test]

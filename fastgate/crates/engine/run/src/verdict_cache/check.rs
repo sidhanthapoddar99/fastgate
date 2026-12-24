@@ -5,7 +5,7 @@ use super::{Pending, Run, VerdictPass};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::ordinary::{Distrust, SampleRate};
+use fastgate_cache::ordinary::{Distrust, SampleRate, Why};
 use fastgate_diag::{Diagnostic, codes::run as code};
 
 /// Which matching passes a run checks.
@@ -56,7 +56,7 @@ impl Run<'_> {
         let held = pass.is_some_and(|now| {
             now.counts.passed == stored.counts.passed
                 && now.counts.skipped == stored.counts.skipped
-                && now.cases == stored.cases
+                && now.cases.same(&stored.cases)
         });
         if let Some(ledger) = self.shadow.as_mut() {
             ledger.compared(&target.name, held);
@@ -65,12 +65,11 @@ impl Run<'_> {
             return None;
         }
         // Files that moved during the run leave it open whether the pass was wrong.
-        let done = if unchanged {
-            self.store.distrust_verdict(&pending.attempt, DISAGREED)
-        } else {
-            let forget = self.store.forget_verdicts(&target.name);
-            forget.map(|()| Distrust::Dropped)
+        let why = match unchanged {
+            true => Why::Disagreed(DISAGREED),
+            false => Why::Moved,
         };
+        let done = self.store.take_back(&target.name, why);
         let (said, why) = told(&done, unchanged);
         let found = match target.status {
             TargetStatus::Passed => "other cases ran",

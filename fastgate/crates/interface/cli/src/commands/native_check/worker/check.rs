@@ -6,6 +6,7 @@ use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
+use crate::runview::proof;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase, room::Waits};
@@ -118,6 +119,13 @@ pub(in crate::commands::native_check) fn check(
         for unit in &mut units {
             let note = settled.notes.get(unit.name());
             unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
+            let end = proof::End {
+                note,
+                reused: unit.reused_from().is_some(),
+                red: unit.status() == Status::Failed,
+                ..proof::End::default()
+            };
+            unit.proof = Some(end.document());
         }
         let judged = outcome(
             json,
@@ -200,6 +208,7 @@ pub(in crate::commands::native_check) fn check(
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
         .map(|left_out| left_out.building_in(build_folders.values().cloned()))
+        .map(|left_out| left_out.standing(&pick.tracked, threads))
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let began = SystemTime::now();

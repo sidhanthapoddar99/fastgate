@@ -157,16 +157,21 @@ impl Events {
             let (said, read) = (end.lines, self.lines - 1);
             return Err(Fault::Bad(format!("it has {read} lines and says {said}")));
         }
-        if let Some(case) = self.open.first() {
-            return Err(Fault::Bad(format!("{} never ended", case.id())));
-        }
         // A tool that stops at its first failure leaves cases behind. Without a failure, something
         // ended the run early, and the cases that ran prove nothing about the others.
+        let open = self.open.first().map(CaseKey::id);
         if end.left > 0 && !self.failed {
             let left = end.left;
-            return Err(Fault::Tool(vec![format!(
-                "the test tool stopped early: {left} planned cases or files did not run"
-            )]));
+            let early = "the test tool stopped early";
+            return Err(Fault::Tool(vec![match open {
+                Some(case) => format!(
+                    "{early}, in {case}: {left} planned cases or files did not run to their end"
+                ),
+                None => format!("{early}: {left} planned cases or files did not run"),
+            }]));
+        }
+        if let Some(case) = open {
+            return Err(Fault::Bad(format!("{case} never ended")));
         }
         Ok(end)
     }

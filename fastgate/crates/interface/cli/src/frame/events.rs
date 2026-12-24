@@ -309,7 +309,11 @@ impl Live {
     }
 
     pub(crate) fn keep_timings(&self, timings: crate::runview::record::History) {
-        self.lock().timings = Some(timings);
+        let mut state = self.lock();
+        state.timings = Some(match state.timings.take() {
+            Some(first) => first.then(timings),
+            None => timings,
+        });
     }
 
     /// Where the run's costs are kept once it settles.

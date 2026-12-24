@@ -519,6 +519,7 @@
           "$ref": "#/$defs/verdict_cache",
           "description": "Whether a pass was looked up and kept, and why. Absent when no pass of the unit was looked for."
         },
+        "proof": { "$ref": "#/$defs/proof" },
         "millis": { "$ref": "#/$defs/check-count" },
         "start_wait": { "$ref": "#/$defs/start-wait" },
         "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" },
@@ -526,6 +527,20 @@
           "type": "string",
           "description": "The Cargo build folder that another build, such as the tests' or an editor's, held first, so `millis` counts that wait. Absent when Clippy did not wait."
         }
+      }
+    },
+    "proof": {
+      "type": "object",
+      "description": "What this target, part or unit worked on and what its result rests on. Two runs with the same `work` ran the same thing on the same files. Null always means that nobody knows.",
+      "required": ["work", "build", "evidence", "checked", "checked_why", "first_red_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "work": { "type": ["string", "null"], "pattern": "^[0-9a-f]{16}$", "description": "One hash of its command, tools, settings, variables and input files, the same whatever filter the run had and however it was built." },
+        "build": { "enum": ["group", "whole", "alone", null], "description": "How a Rust target was built, as `rust_build` says it." },
+        "evidence": { "type": ["string", "null"], "pattern": "^[0-9a-f]{16}$", "description": "One hash of the files that the result rests on and that `work` does not hold, such as those the build made." },
+        "checked": { "enum": ["stored", "reused", "red", "not_stored", null], "description": "Whether its pass was stored, an earlier pass answered, it was red, or it was green and no pass was stored." },
+        "checked_why": { "type": ["string", "null"], "description": "Why no pass was stored of a green result." },
+        "first_red_ms": { "type": ["integer", "null"], "minimum": 0, "description": "When its first red result was sure, in milliseconds since the Unix epoch." }
       }
     },
     "native-finding": {

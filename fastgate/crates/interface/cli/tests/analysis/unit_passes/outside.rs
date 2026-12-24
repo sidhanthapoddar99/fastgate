@@ -332,3 +332,32 @@ fn an_answer_whose_files_another_tool_moved_is_taken_back() {
     project.write(".git/during", "true\n");
     project.settled("py", "its pass is deleted");
 }
+
+/// Another command starts to log at the same moment. A module that mypy reads there counts.
+#[test]
+fn an_ignored_folder_that_another_command_makes_stops_no_check() {
+    let project = Project::new();
+    project.write(".git/info/exclude", "logs/\n");
+    project.write(
+        ".git/during",
+        "mkdir -p ../logs && echo line >> ../logs/run.log\n",
+    );
+    for unit in ["ts", "py", "ty"] {
+        let _ = fs::remove_dir_all(project.root().join("logs"));
+        let (doc, exit) = project.check(unit);
+        assert_eq!(exit, 0, "{unit}: {doc}");
+        assert!(project.root().join("logs/run.log").exists(), "{unit}");
+    }
+    fs::remove_dir_all(project.root().join("logs")).unwrap();
+    let read = project.root().canonicalize().unwrap().join("logs/a.py");
+    project.write(".git/read", &read.display().to_string());
+    project.write(
+        ".git/during",
+        "mkdir -p ../logs && echo 'a = 1' > ../logs/a.py\n",
+    );
+    project.write("app/a.py", "a = 4\n");
+    let (doc, exit) = project.check("py");
+    assert_eq!(exit, 3, "{doc}");
+    // The unit refuses first a file that nobody looked at before the launch.
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
+}

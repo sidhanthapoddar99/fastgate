@@ -347,7 +347,6 @@ struct Stream<'a> {
 
 fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
-        live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
         if ctx.run_worker.is_none() {
             live.packages(super::vulnerabilities::Project::of(
@@ -357,6 +356,14 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             ));
             live.daily(super::update::daily::start(live.draws(), s.home.root()));
         }
+        show_run(ctx, s);
+    }
+}
+
+/// Shows a run that starts, and opens its log. A command that starts a second one shows that then.
+fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
+    if let Some(live) = ctx.live {
+        live.run_id(s.run_id);
         live.remember(runview::explain::Retention::new(
             &s.loaded.root,
             s.project.clone(),
@@ -382,7 +389,11 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
         let filter = s.filter.map(|f| session::kept_filter(&s.loaded.config, f));
         let filter = filter.map(|f| f.shown(str::to_owned));
         live.plan(crate::frame::events::Plan {
-            targets: runview::expected(s.home, s.project, &s.picked.targets, filter.as_deref()),
+            targets: runview::expected(
+                (s.home, s.project),
+                (&s.loaded.config.graph, &s.picked.targets),
+                filter.as_deref(),
+            ),
             header: s.picked.header.clone(),
             log,
             theme: theme.flatten(),
@@ -526,11 +537,8 @@ fn leaf_evidence(
         deferred,
         filter_missed: target.filter_missed,
         unmatched: target.unmatched.clone(),
-        cases: if part.is_some() {
-            record::case_rows(report)
-        } else {
-            Vec::new()
-        },
+        cases: part.map_or_else(Vec::new, |_| record::case_rows(report)),
+        listed: part.map_or_else(Vec::new, |_| crate::runview::listed::of(report)),
         stale_shared_build,
     })))
 }
@@ -647,7 +655,7 @@ fn run_targets(
     languages: &fastgate_run::language::Languages<'_>,
 ) -> Result<TargetResults, Failure> {
     if let Some(Task::Steps(steps)) = run.task {
-        return shared_steps(run, guard, languages, steps);
+        return shared_steps(run, guard, progress, (languages, steps));
     }
     let work = &run.work;
     let (picked, filter) = (work.picked, work.filter);
@@ -845,14 +853,18 @@ impl Started<'_> {
 fn shared_steps(
     run: &Started<'_>,
     guard: Guard,
-    languages: &fastgate_run::language::Languages<'_>,
-    steps: &crate::frame::worker::SharedSteps,
+    progress: &mut Progress,
+    (languages, steps): (
+        &fastgate_run::language::Languages<'_>,
+        &crate::frame::worker::SharedSteps,
+    ),
 ) -> Result<TargetResults, Failure> {
     let keyed = run.keyed(languages);
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
     let builds = run.machine.build_cache();
     let req = run.request(guard, languages, &builds, &mark);
-    let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
+    let kept = (steps.staging.clone(), steps.fresh);
+    let report = session::prepare(&req, &steps.recipe, kept, &mut |e| progress.event(e))?;
     Ok((report, None, Default::default()))
 }
 

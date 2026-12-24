@@ -195,9 +195,8 @@ fn refusal(def: &TargetDef, setting: TargetSetting, key: &str, target: &str) -> 
 
 fn threads_refusal(def: &TargetDef, key: &str, target: &str) -> Option<String> {
     let runner = def.runner;
-    if matches!(runner, Runner::Mypy | Runner::Rustfmt) {
-        let runner = runner.name();
-        return Some(format!("target {target}: {runner} has no thread setting"));
+    if runner == Runner::Mypy {
+        return Some(format!("target {target}: mypy has no thread setting"));
     }
     if runner == Runner::Clippy
         && let Some(why) = other_rung(def, key, target)

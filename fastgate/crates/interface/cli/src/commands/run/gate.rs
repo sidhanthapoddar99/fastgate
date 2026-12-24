@@ -1,6 +1,7 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
 use super::machine;
+use super::machine::last_round;
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -133,7 +134,9 @@ impl Tests<'_> {
                 answers_always,
                 ..*work
             };
-            work.look(self.home, queue, |_| {})
+            let mut answered = work.look(self.home, queue, |_| {});
+            work.carries(&mut answered);
+            answered
         })
     }
 
@@ -156,25 +159,40 @@ impl Tests<'_> {
         (queue, lease): (&Queue, &Lease),
         (answered, ran): (&Answered, bool),
     ) -> Result<Outcome, Failure> {
-        let left = self.left(answered);
-        if left.targets.is_empty() {
-            // `answered` speaks for the checkout as it was looked at, so it is looked at again only
-            // after a process ran that may have written a file.
-            let moved = if ran {
-                self.with(self.picked, Some(answered), |work| {
-                    work.answers_moved(self.home)
-                })
-            } else {
-                Default::default()
-            };
-            if !moved.is_empty() {
-                let told = moved.iter();
-                let told = told.map(|(name, moved)| machine::again::refusal(name, moved));
-                return Err(Failure(told.collect()));
-            }
+        if !self.left(answered).targets.is_empty() {
+            let outcome = self.round(ctx, (queue, lease), answered)?;
+            let look = || self.look(queue, &BTreeSet::new());
+            let again = |answered: Answered| self.round(ctx, (queue, lease), &answered);
+            let ctx = coordinator(ctx);
+            return last_round::after(&ctx, outcome, &self.picked.targets, look, again);
+        }
+        // `answered` speaks for the checkout as it was looked at, so it is looked at again only
+        // after a process ran that may have written a file.
+        let moved = if ran {
+            self.with(self.picked, Some(answered), |work| {
+                work.answers_moved(self.home)
+            })
+        } else {
+            Default::default()
+        };
+        if moved.is_empty() {
             return self.reused(ctx, answered);
         }
-        self.with(&left, Some(answered), |work| {
+        let mut answered = answered.clone();
+        answered.passes.retain(|name, _| !moved.contains_key(name));
+        let outcome = self.round(ctx, (queue, lease), &answered)?;
+        let left = answered.left(&self.picked.targets);
+        last_round::ended(&coordinator(ctx), outcome, &left, |_| ())
+    }
+
+    /// Runs once what `answered` leaves of the rung.
+    fn round(
+        &self,
+        ctx: &Ctx<'_>,
+        (queue, lease): (&Queue, &Lease),
+        answered: &Answered,
+    ) -> Result<Outcome, Failure> {
+        self.with(&self.left(answered), Some(answered), |work| {
             let databases = ctx
                 .run_worker
                 .as_ref()

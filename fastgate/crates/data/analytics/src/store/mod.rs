@@ -22,8 +22,8 @@ pub use import::{COMMAND_TABLES, Import};
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     HOLDERS_SCHEMA, KEYED_CASE_ROWS, MEANS_SCHEMA, NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA,
-    SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, SUMMARIES_SCHEMA, TIMINGS_SCHEMA,
-    TRACKED_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    RECORDS_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, SUMMARIES_SCHEMA,
+    TIMINGS_SCHEMA, TRACKED_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 pub use snapshot::Snapshot;
@@ -186,6 +186,11 @@ impl Store {
         }
         let _ = (self.conn.pragma_update(None, "temp_store", "MEMORY"))
             .and_then(|()| self.conn.execute_batch("VACUUM"));
+    }
+
+    /// The connection, for a look before a write.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
     }
 
     /// The write connection, so a test can watch what SQLite compiles on it.

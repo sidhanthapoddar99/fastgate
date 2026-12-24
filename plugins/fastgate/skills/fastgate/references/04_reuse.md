@@ -331,6 +331,7 @@ test_suite_x509 = ["tests/data_files/**"]
 - A test keeps a pass only from a first attempt that passed within its budget while its key held from before the run to after it, so a test that writes into another's working folder while that one runs keeps it from storing a pass. A run in which any test ran a second time stores none, because the files the first call left are removed before that attempt. When a test that passed keeps no pass because its key changed while it ran, the target's log says which parts changed and names the files of each working folder that came, went or changed, so the test that writes there can be found. A run that checks the target's own kept pass runs every test.
 - Every other test runs as before, because fastgate cannot be sure of its key: one with no entry; one whose name another test shares; one whose library the loader finds by a path that is not whole, such as a relative `RPATH`; a named path that is not there and climbs with `..`; a named file that cannot be read, or a folder of more than 200,000 files; a fixture's setup, cleanup or user; one with `DEPENDS`, or that another test runs after; one whose program the loader does not start, such as a script, or that a link outside the build and the checkout holds, or that runs in a folder outside them; one with `ENVIRONMENT_MODIFICATION`; and every test on macOS and Windows.
 - In about one run in a hundred a kept pass runs again; one that no longer holds is dropped (FG6037). `--no-cache` runs every test.
+- A test that fails, runs over its budget or passes only at a second try loses every pass it has, whichever way it ran: also under `--no-cache`, `--filter` or `--case`. A run that started it before that and ends green stores none for it.
 
 The committed boundary remains the project’s promise. Use `02_config.md` § Which packages a changed data file runs to find readers. Check declarations and reuse with these commands.
 
@@ -494,6 +495,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a file outside the checkout, such as `../sibling/data.json` or one in the home;
 - for a target with a boundary, a file that Git lists and that the key leaves out, such as a file of another lane or a doc of its own lane, when a test reads it without a `paths`, `include` or `reads` line that names it;
 - another branch, a deleted one too, and the settings in the repository's `.git/config`;
+- the checkout's own path, such as its length or a space in it, because the worktrees share passes. For this one, `path-independent = false` on the target is enough: its passes then stay in their worktree;
 - a file's time, and its mode, apart from whether it can be run;
 - a `*.log` file that Git ignores, and what a link to a `.cache` folder leads to;
 - a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`;
@@ -507,15 +509,16 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 | Code | What happened | What to do |
 |---|---|---|
-| FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `.fastignore` |
+| FG6036, warning | a file of a reused target changed while the other targets ran, such as a program that one of them builds. The run started the target once at the end, and that result counts | Nothing. If each run writes the file and no test reads it, name it in `.fastignore` |
+| FG6036, exit 3 | the same, and the run could not start the target at the end: another target was red, could not run or keeps no pass | Fix the other target and run again. The pass is deleted, so the next run starts the target |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
 | FG6038, warning | an ignored file that was there when the target started changed while it ran, or a program read it and it changed during the run. What Cargo keeps for itself in a build folder, such as `.rustc_info.json`, never counts here | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
 | FG2048, warning | a test opened an ignored file that no input names. Its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it |
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
-- In about one run in a hundred, fastgate runs one reused target again, or the chosen cases of one, and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
+- In about one run in a hundred, fastgate runs one reused target again, or the chosen cases of one, and compares the two results. An address in a case's name, or the order of a set in it, is no difference. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that starts and does not end green loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`: a failed case, a crash, a time cap, a process left running, a shared service that died, a fastgate process that was killed under it, or a failed step it needs. A lint or type check does too.
-- When one of its files changed during such a run, a target loses its passes for the files at the start and for those at the end. Under `--no-cache` it loses every pass, because nobody knows the files it began with.
+- When one of its files changed during such a run, a target loses its passes for the files at the start and for those at the end. Under `--no-cache` it loses every pass, because nobody knows the files it began with. Some files are checked beside the key: an ignored file that a test opened, a header outside the checkout, a file outside the boundary that a compiler read. An edit to one of them saves no pass, because the file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
 - A run with `--no-cache`, `--filter` or `--case` that ends green, or that you stop before a case of its target failed, leaves the pass of the whole target as it was. A lint or type check that you stop can lose its pass. A `--cache-shadow` run that you stop leaves none for the target it had started.
 - `fastgate run --cache-shadow` runs every selected target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
 
@@ -589,7 +592,7 @@ Go has one too. After an edit to a C header outside the package's folder, run wi
 
 Every worktree of one repository is the same project, because fastgate names a project by its Git common directory. `fastgate status` prints the project's ID after the checkout path, so you can compare two worktrees.
 
-Two separate clones are two projects and share nothing. Give both the same `[general] id` when they should share passes and limits.
+Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the limits of `[share]`, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
 
 | Shared | How |
 |---|---|

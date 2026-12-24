@@ -20,6 +20,7 @@ use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
 use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Starts};
 use fastgate_base::RunId;
+use fastgate_base::wait_for::WaitFor;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
 use fastgate_lang_rust::builds::turn::{Lack, Suite};
@@ -99,7 +100,7 @@ struct JobSpan {
     probe: Option<locks::Probe>,
     start: Instant,
     end: Option<Instant>,
-    reason: &'static str,
+    reason: WaitFor,
 }
 
 struct Batch {
@@ -127,7 +128,7 @@ struct Batch {
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
     /// What each leaf that could start waited for when leaves last started.
-    waits: BTreeMap<JobId, &'static str>,
+    waits: BTreeMap<JobId, WaitFor>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
@@ -176,24 +177,24 @@ enum WorkerEvent {
 
 /// Why a leaf starts only now. One that could have started before says what it `waited` for then,
 /// also when it is the first to start after the run's `setup`.
-fn reason(setup: bool, waited: Option<&'static str>, parallel: bool) -> &'static str {
+fn reason(setup: bool, waited: Option<WaitFor>, parallel: bool) -> WaitFor {
     match waited {
-        _ if !parallel && !setup => "serial",
+        _ if !parallel && !setup => WaitFor::Serial,
         Some(why) if parallel => why,
-        _ if setup => "setup",
-        _ => "threads",
+        _ if setup => WaitFor::Setup,
+        _ => WaitFor::Threads,
     }
 }
 
 #[test]
 fn a_leaf_says_what_it_waited_for_last() {
     for (setup, waited, parallel, why) in [
-        (true, None, true, "setup"),
-        (true, Some("memory"), true, "memory"),
-        (false, Some("copies"), true, "copies"),
-        (false, None, true, "threads"),
-        (true, None, false, "setup"),
-        (false, Some("threads"), false, "serial"),
+        (true, None, true, WaitFor::Setup),
+        (true, Some(WaitFor::Memory), true, WaitFor::Memory),
+        (false, Some(WaitFor::Copies), true, WaitFor::Copies),
+        (false, None, true, WaitFor::Threads),
+        (true, None, false, WaitFor::Setup),
+        (false, Some(WaitFor::Threads), false, WaitFor::Serial),
     ] {
         assert_eq!(reason(setup, waited, parallel), why, "{setup} {waited:?}");
     }
@@ -769,15 +770,11 @@ impl Driver<'_, '_> {
 
     /// What each leaf that could start and is not in `started` waits for: the run's memory, what its
     /// service lacks, or threads.
-    fn waits(
-        &self,
-        batch: &Batch,
-        started: &BTreeMap<JobId, u32>,
-    ) -> BTreeMap<JobId, &'static str> {
+    fn waits(&self, batch: &Batch, started: &BTreeMap<JobId, u32>) -> BTreeMap<JobId, WaitFor> {
         let allowed = batch.services.ready();
         let stop = match batch.services.stop() {
-            Some(Stop::Copies) => "copies",
-            _ => "memory",
+            Some(Stop::Copies) => WaitFor::Copies,
+            _ => WaitFor::Memory,
         };
         let graph = &batch.graph;
         let left = graph.nodes().filter(|id| {
@@ -787,8 +784,8 @@ impl Driver<'_, '_> {
         });
         left.map(|id| {
             let why = match batch.suites.lacks(id) {
-                Some(Lack::Memory) => "memory",
-                _ if batch.services.allows(id, &allowed) => "threads",
+                Some(Lack::Memory) => WaitFor::Memory,
+                _ if batch.services.allows(id, &allowed) => WaitFor::Threads,
                 _ => stop,
             };
             (id.clone(), why)
@@ -1055,7 +1052,7 @@ impl Driver<'_, '_> {
                         && packet.worker.document["targets"][0]["in_run_queue_ms"].is_u64()
                     {
                         packet.worker.document["targets"][0]["in_run_queue_reason"] =
-                            span.reason.into();
+                            span.reason.word().into();
                     }
                 }
                 batch.results.insert(id, result);

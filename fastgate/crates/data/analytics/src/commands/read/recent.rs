@@ -4,11 +4,7 @@ use super::Listing;
 use super::window::list;
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost, Waits};
-use crate::commands::{short_id, units, why_ran};
-use crate::store::{
-    ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
-};
+use crate::commands::{columns, units};
 use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
@@ -36,31 +32,18 @@ pub(super) fn recent(
     whole(conn, written, out)
 }
 
+/// How many columns of its own [`columns`] reads before the newer ones.
+const OF_RUN: usize = 17;
+/// The same for the columns of a target.
+const OF_TARGET: usize = 24;
+
 /// The columns [`command`] reads, of `command_run c` in a store at schema `written`.
 pub(in crate::commands) fn columns(written: u32) -> String {
-    // A store that no command of this build has written yet lacks the newest columns.
-    let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
-        true => columns,
-        false => absent,
-    };
+    let newer = columns::select(columns::OF_RUN, "c.", written);
     format!(
         "c.id, c.project, c.started_ms, c.command, c.worktree, c.commit_id, c.filter, c.fastgate,
          c.exit, c.whole_ns, c.waited_ns, c.ready_ns, c.built_ns, c.tested_ns, c.finished_ns,
-         c.parts_reason, c.wait_reason, {}, {}, {}, {}, {}, {}",
-        newest(
-            ASKED_SCHEMA,
-            "c.args, c.wait_kind, c.edited, c.grant_bytes",
-            "NULL, NULL, NULL, NULL"
-        ),
-        newest(SAVED_SCHEMA, "c.saved_ms", "NULL"),
-        newest(
-            STARTER_SCHEMA,
-            "c.started_by, c.agent, c.agent_session",
-            "NULL, NULL, NULL"
-        ),
-        newest(MEANS_SCHEMA, "c.grant_threads", "NULL"),
-        newest(SHORT_ID_SCHEMA, "c.short_id, c.report", "NULL, NULL"),
-        newest(UNITS_SCHEMA, "c.uncommitted", "NULL"),
+         c.parts_reason, c.wait_reason{newer}"
     )
 }
 
@@ -70,24 +53,13 @@ pub(in crate::commands) fn whole(
     written: u32,
     mut commands: Vec<Command>,
 ) -> rusqlite::Result<Vec<Command>> {
-    let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
-        true => columns,
-        false => absent,
-    };
+    let newer = columns::select(columns::OF_TARGET, "", written);
     let mut targets = conn.prepare_cached(&format!(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,
            write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns, lock_wait_ns,
            phases_reason, placement, placement_reason, peak_bytes, log, passed, failed, skipped,
-           not_run, {}, {}, {}, {}
-         FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target",
-        newest(MEANS_SCHEMA, "average_bytes", "NULL"),
-        newest(OVERLAP_SCHEMA, "overlap", "NULL"),
-        newest(WAITS_SCHEMA, "others_wait_ns, broker_wait_ns", "NULL, NULL"),
-        newest(
-            WHY_RAN_SCHEMA,
-            "why_ran, ran_changed, ran_name",
-            "NULL, NULL, NULL"
-        ),
+           not_run{newer}
+         FROM command_target WHERE command_id = ?1 ORDER BY start_ns, target"
     ))?;
     let mut reused = conn.prepare_cached(
         "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
@@ -121,53 +93,36 @@ pub(in crate::commands) fn whole(
 }
 
 pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
-    let (id, project, name): (String, String, String) = (row.get(0)?, row.get(1)?, row.get(3)?);
-    let started_ms = row.get(2)?;
-    let args: Option<String> = row.get(17)?;
-    let short_id = match row.get::<_, Option<String>>(26)? {
-        // An export from before short IDs is read with empty ones, because its hidden words would
-        // make another ID than its machine shows.
-        Some(kept) => Some(kept).filter(|kept| !kept.is_empty()),
-        None => Some(short_id::made(
-            &project,
-            started_ms,
-            &name,
-            args.as_deref(),
-            &id,
-        )),
-    };
-    Ok(Command {
-        id,
-        short_id,
-        project,
-        started_ms,
-        saved_ms: row.get(21)?,
-        uncommitted: row.get(28)?,
-        command: name,
+    let mut command = Command {
+        id: row.get(0)?,
+        short_id: None,
+        project: row.get(1)?,
+        started_ms: row.get(2)?,
+        saved_ms: None,
+        uncommitted: None,
+        command: row.get(3)?,
         worktree: row.get(4)?,
         commit: row.get(5)?,
         filter: row.get(6)?,
         fastgate: row.get(7)?,
-        report: row.get(27)?,
+        report: None,
         exit: row.get(8)?,
         whole: duration(row, 9)?.unwrap_or_default(),
         parts: measured(parts(row, 10)?, row.get(15)?),
         wait_reason: row.get(16)?,
-        args: args.and_then(|args| serde_json::from_str(&args).ok()),
-        started_by: Starter::from_parts(
-            row.get::<_, Option<String>>(22)?.as_deref(),
-            row.get(23)?,
-            row.get(24)?,
-        ),
-        wait_kind: row.get(18)?,
-        edited: row.get(19)?,
-        grant_bytes: row.get::<_, Option<i64>>(20)?.map(unsigned),
-        grant_threads: row.get(25)?,
+        args: None,
+        started_by: Starter::default(),
+        wait_kind: None,
+        edited: None,
+        grant_bytes: None,
+        grant_threads: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
-    })
+    };
+    columns::read(columns::OF_RUN, (row, OF_RUN), &mut command)?;
+    Ok(command)
 }
 
 fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
@@ -189,7 +144,7 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
     };
     let placement: Option<String> = row.get(16)?;
     let counts: [Option<u32>; 4] = [row.get(20)?, row.get(21)?, row.get(22)?, row.get(23)?];
-    Ok(TargetCost {
+    let mut cost = TargetCost {
         kind: row.get(0)?,
         target: row.get(1)?,
         status: row.get(2)?,
@@ -201,25 +156,24 @@ fn target(row: &Row<'_>) -> rusqlite::Result<TargetCost> {
                 failed,
                 skipped,
                 not_run,
-                overlap: row.get(25)?,
+                overlap: None,
             }),
             _ => None,
         },
         writes: measured(writes, row.get(8)?),
         cpu: measured(busy, row.get(11)?),
         phases: phases_reason.map_or(Ok(phases), Err),
-        waits: Waits {
-            others: duration(row, 26)?,
-            broker: duration(row, 27)?,
-        },
-        why_ran: why_ran::read(row, 28)?,
+        waits: Waits::default(),
+        why_ran: None,
         placement: placement
             .map(|name| Ok::<_, rusqlite::Error>((name, row.get(17)?)))
             .transpose()?,
         peak_bytes: row.get::<_, Option<i64>>(18)?.map(unsigned),
-        average_bytes: row.get::<_, Option<i64>>(24)?.map(unsigned),
+        average_bytes: None,
         log: row.get(19)?,
-    })
+    };
+    columns::read(columns::OF_TARGET, (row, OF_TARGET), &mut cost)?;
+    Ok(cost)
 }
 
 fn failure(row: &Row<'_>) -> rusqlite::Result<Failed> {

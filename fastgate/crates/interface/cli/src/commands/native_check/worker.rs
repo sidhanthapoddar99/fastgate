@@ -216,10 +216,7 @@ fn look(
 }
 
 fn standalone_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>) -> u32 {
-    if units
-        .into_iter()
-        .all(|unit| matches!(unit.tool, Tool::Rustfmt | Tool::Mypy))
-    {
+    if units.into_iter().all(|unit| unit.tool == Tool::Mypy) {
         1
     } else {
         u32::MAX
@@ -235,8 +232,9 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
             Tool::Tsc | Tool::BunCheck | Tool::Ty => share.clamp(1, 4),
             Tool::Mypy => 1,
             // These tools can use additional threads for file work.
-            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff | Tool::Clippy => return u32::MAX,
-            Tool::Rustfmt => 1,
+            Tool::Oxlint | Tool::Oxfmt | Tool::Ruff | Tool::Clippy | Tool::Rustfmt => {
+                return u32::MAX;
+            }
         };
         lanes = lanes.max(width);
     }
@@ -515,17 +513,16 @@ mod width_tests {
 
     #[test]
     fn parallel_native_tools_can_use_the_available_parent_share() {
-        for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff] {
+        for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff, Tool::Rustfmt] {
             assert_eq!(nested_threads_max([&unit(tool, "")], 1), u32::MAX);
         }
     }
 
     #[test]
     fn standalone_serial_checks_ask_for_one_thread() {
-        let fmt = unit(Tool::Rustfmt, "");
         let mypy = unit(Tool::Mypy, "");
-        let clippy = unit(Tool::Clippy, "");
-        assert_eq!(standalone_threads_max([&fmt, &mypy]), 1);
-        assert_eq!(standalone_threads_max([&fmt, &clippy]), u32::MAX);
+        let fmt = unit(Tool::Rustfmt, "");
+        assert_eq!(standalone_threads_max([&mypy, &mypy]), 1);
+        assert_eq!(standalone_threads_max([&mypy, &fmt]), u32::MAX);
     }
 }

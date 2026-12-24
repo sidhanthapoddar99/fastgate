@@ -1,7 +1,6 @@
 //! Why a target ran though an earlier pass could have answered for it.
 
 use super::read::lines;
-use rusqlite::Row;
 use std::fmt;
 
 /// The run's own reason, as one word and the first names it had for it.
@@ -69,16 +68,17 @@ pub(super) fn cells(why: Option<&WhyRan>) -> Cells<'_> {
     )
 }
 
-/// The reason in the three cells of a row from `at` on.
-pub(super) fn read(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<WhyRan>> {
-    let Some(why) = row.get(at)? else {
-        return Ok(None);
-    };
-    Ok(Some(WhyRan {
-        why,
-        changed: lines(row.get::<_, Option<String>>(at + 1)?.as_deref()),
-        name: row.get(at + 2)?,
-    }))
+/// The reason in what [`cells`] wrote.
+pub(super) fn read(
+    why: Option<String>,
+    changed: Option<String>,
+    name: Option<String>,
+) -> Option<WhyRan> {
+    Some(WhyRan {
+        why: why?,
+        changed: lines(changed.as_deref()),
+        name,
+    })
 }
 
 impl fmt::Display for WhyRan {

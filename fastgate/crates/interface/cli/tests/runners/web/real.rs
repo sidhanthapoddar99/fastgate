@@ -54,8 +54,11 @@ pub(super) fn run(
             (text("case"), text("why"))
         })
         .collect();
-    let count = |key: &str| doc["cases"][key].as_u64().expect("a count");
-    (code(&out), count("passed"), count("skipped"), failures, doc)
+    let count = |key: &str| doc["cases"][key].as_u64();
+    let (Some(passed), Some(skipped)) = (count("passed"), count("skipped")) else {
+        panic!("a report without counts: {doc:#}");
+    };
+    (code(&out), passed, skipped, failures, doc)
 }
 
 /// The tool's own pass, then a missing snapshot, which is red and stays unwritten.

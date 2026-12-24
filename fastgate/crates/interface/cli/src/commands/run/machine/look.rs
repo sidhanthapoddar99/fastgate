@@ -69,15 +69,18 @@ impl Work<'_> {
             if asked.is_empty() {
                 return Answered::default();
             }
-            let mut answered = verdicts.answer(&self.picked.targets, &asked, inspected);
-            if !answered.left(&self.picked.targets).is_empty() {
-                // Only all the targets together tell whether a text of a filter took no case, so one
-                // process judges them.
-                let most = if self.filter.is_some() { 0 } else { CARRIED };
-                answered.keep_within(most);
-            }
-            answered
+            verdicts.answer(&self.picked.targets, &asked, inspected)
         })
+    }
+
+    /// Leaves in `answered` what the worker of the other targets is told. It decides the rest again.
+    pub(in crate::commands::run) fn carries(&self, answered: &mut Answered) {
+        if !answered.left(&self.picked.targets).is_empty() {
+            // Only all the targets together tell whether a text of a filter took no case, so one
+            // process judges them.
+            let most = if self.filter.is_some() { 0 } else { CARRIED };
+            answered.keep_within(most);
+        }
     }
 
     /// The folder that a look names as the run's own, which its worker claims later. No decision

@@ -111,6 +111,10 @@ fn an_error_that_the_tool_reports_is_a_fault() {
 fn work_left_over_is_a_fault_unless_a_case_failed() {
     let (_, end) = read_text(&whole(&[START, PASSED], 3));
     assert!(matches!(end, Err(Fault::Tool(why)) if why[0].contains("3 planned")));
+    // A test that ends the tool is the one that never ended.
+    let begin = r#"{"t":"begin","file":"a","name":"two"}"#;
+    let (_, end) = read_text(&whole(&[START, PASSED, begin], 1));
+    assert!(matches!(end, Err(Fault::Tool(why)) if why[0].contains("early, in a two: 1")));
     let failed = PASSED.replace("passed", "failed");
     assert_eq!(read_text(&whole(&[START, &failed], 3)).1.unwrap().left, 3);
 }

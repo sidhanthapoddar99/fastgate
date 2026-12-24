@@ -4,7 +4,7 @@ use super::super::{Driver, Failure, Outcome, Work, fault, reports};
 use super::{Batch, Settled};
 use crate::frame::worker::{JobEvidence, LeafEvidence};
 use crate::frame::{emit::JobPacket, usage_error::quote};
-use crate::runview::record;
+use crate::runview::{facts::Facts, listed::Cases, record};
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -132,8 +132,12 @@ pub(super) fn render_selection(
 fn timings(
     work: &Work<'_>,
     width: u32,
-    mut rows: impl Iterator<Item = record::Pending>,
+    rows: impl Iterator<Item = record::Pending>,
 ) -> Option<record::Pending> {
+    let mut rows: Vec<_> = rows.collect();
+    // One with a target of its own says what the machine did.
+    rows.sort_by_key(|row| row.targets.is_empty());
+    let mut rows = rows.into_iter();
     let mut combined = rows.next()?;
     combined.id = work.run_id.to_owned();
     combined.timing.width = width;
@@ -141,6 +145,7 @@ fn timings(
     for row in rows {
         combined.targets.extend(row.targets);
         combined.cases.extend(row.cases);
+        combined.listed.extend(row.listed);
     }
     Some(combined)
 }
@@ -299,7 +304,9 @@ fn render(
     if let Some(cached) = crate::runview::cached::joined(cached) {
         document["targets"][0]["cached_by_go"] = cached;
     }
-    measured(&mut document["targets"][0], &merged, wall);
+    let facts = merged.facts();
+    facts.write_waits(&mut document["targets"][0]);
+    facts.write_used(&mut document["targets"][0], wall.as_secs_f64() * 1000.0);
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
     let target_row = TargetRow {
@@ -344,18 +351,23 @@ fn render(
     };
     // A time that leaves out a part which reused its pass says little about the next fresh run.
     let reused = merged.rows.iter().any(|row| !row["reused"].is_null());
+    let timed = !wall.is_zero() && !reused;
     let mut untimed = std::mem::take(&mut merged.cases);
-    let timing = (!batch.checkpoint() && !wall.is_zero() && !reused).then(|| {
-        (
-            record::Pending {
-                id: driver.work.run_id.to_owned(),
-                timing,
-                targets: vec![target_row],
-                cases: std::mem::take(&mut untimed),
-                memory: None,
-            },
-            0,
-        )
+    let listed = std::mem::take(&mut merged.listed);
+    let timing = (!batch.checkpoint() && (timed || !listed.is_empty())).then(|| {
+        let (targets, cases) = match timed {
+            true => (vec![target_row], std::mem::take(&mut untimed)),
+            false => Default::default(),
+        };
+        let row = record::Pending {
+            id: driver.work.run_id.to_owned(),
+            timing,
+            targets,
+            cases,
+            listed,
+            memory: None,
+        };
+        (row, 0)
     });
     let mut diagnostics = merged
         .packets
@@ -397,56 +409,6 @@ fn reused_whole(merged: &Merge) -> Option<Value> {
     Some(crate::runview::reused::document(origin, passed))
 }
 
-/// A split target's CPU time and effective width. Its parts run in separate cgroups at once, so
-/// no counter says when none of them ran: its waiting time and share stay unknown, while their
-/// CPU times add up, and so do their phases. Its phases are `null`, unknown, when a part that
-/// started gave no report, because the sum would leave that part's time out.
-fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
-    crate::runview::output::busy_fields(target, merged.cpu(), None, wall.as_secs_f64() * 1000.0);
-    if let Some(lock) = merged
-        .packets
-        .iter()
-        .find_map(|p| p.worker.document["targets"][0].get("file_lock"))
-    {
-        target["file_lock"] = lock.clone();
-    }
-    let broker = merged
-        .packets
-        .iter()
-        .filter_map(|p| p.worker.document["targets"][0]["broker_wait_ms"].as_u64())
-        .reduce(|a, b| a + b);
-    if let Some(ms) = broker {
-        target["broker_wait_ms"] = json!(ms);
-    }
-    for wait in ["left_running", "start_wait"] {
-        let waits = merged.packets.iter();
-        let longest = waits
-            .map(|p| &p.worker.document["targets"][0][wait])
-            .filter(|wait| wait.is_object())
-            .max_by_key(|wait| wait["waited_ms"].as_u64());
-        if let Some(longest) = longest {
-            target[wait] = longest.clone();
-        }
-    }
-    // A split target starts when its first fresh part starts.
-    if !merged.incomplete
-        && let Some((delay, part)) = merged
-            .packets
-            .iter()
-            .map(|p| &p.worker.document["targets"][0])
-            .filter_map(|t| Some((t["in_run_queue_ms"].as_u64()?, t)))
-            .min_by_key(|(ms, _)| *ms)
-    {
-        target["in_run_queue_ms"] = json!(delay);
-        target["in_run_queue_reason"] = part["in_run_queue_reason"].clone();
-    }
-    target["phases"] = if merged.incomplete {
-        Value::Null
-    } else {
-        crate::runview::phases::summed(&merged.phases)
-    };
-}
-
 /// A split target's own wall time: from its first part's grant to its last part's end, or to now
 /// for a part with no end yet, not the whole batch's, because the batch may run other targets
 /// before or after it. Zero when no part started.
@@ -474,18 +436,15 @@ struct Merge {
     rows: Vec<Value>,
     packets: Vec<reports::Packet>,
     cases: Vec<CaseRow>,
+    listed: Vec<Cases>,
     untouched: Vec<String>,
     lines: String,
     exit: u8,
     incomplete: bool,
     /// Whether one of the incomplete parts could not be judged.
     unjudged: bool,
-    /// The CPU time of the parts that ran, and whether one of them had no measurement.
-    cpu_ms: u64,
-    measured: bool,
-    unmeasured: bool,
-    /// The `phases` of each part that ran, `null` for one that reported none.
-    phases: Vec<Value>,
+    /// What each part that ran waited for and used.
+    worked: Vec<Facts>,
     /// The texts of a filter of several that each judged part left over.
     unmatched: Vec<Vec<String>>,
     /// Whether a part ran and has none of the chosen cases.
@@ -599,29 +558,24 @@ impl Merge {
         }
         self.exit = self.exit.max(packet.exit);
         self.cases.extend(evidence.cases);
+        self.listed.extend(evidence.listed);
         self.packets.push(packet);
         Ok(row)
     }
 
     fn measure(&mut self, packet: &reports::Packet) {
         let target = &packet.worker.document["targets"][0];
-        if packet.exit == 0 && crate::runview::reused::idle_split(target) {
-            return;
-        }
-        self.phases.push(target["phases"].clone());
-        match target["cpu_ms"].as_u64() {
-            Some(ms) => {
-                self.cpu_ms = self.cpu_ms.saturating_add(ms);
-                self.measured = true;
-            }
-            None => self.unmeasured = true,
+        if packet.exit != 0 || !crate::runview::reused::idle_split(target) {
+            self.worked.push(Facts::read(target));
         }
     }
 
-    /// The parts' CPU time summed; `None` when a part that ran was not measured or did not
-    /// report, because the sum would leave its CPU out.
-    fn cpu(&self) -> Option<u64> {
-        (self.measured && !self.unmeasured && !self.incomplete).then_some(self.cpu_ms)
+    /// The whole target's waits and use. What the parts that ran used is unknown when a part that
+    /// started gave no report.
+    fn facts(&self) -> Facts {
+        let told = |packet: &reports::Packet| Facts::read(&packet.worker.document["targets"][0]);
+        let told: Vec<Facts> = self.packets.iter().map(told).collect();
+        Facts::joined(&told, &self.worked, !self.incomplete)
     }
 
     fn placement(&self) -> (Value, Value) {
@@ -1028,19 +982,19 @@ mod tests {
         target["parts"][0]["reused"] = target["reused"].clone();
         let mut merged = Merge::default();
         merged.judged(reused).unwrap();
-        assert_eq!(merged.cpu(), None, "no work was measured");
+        assert_eq!(merged.facts().cpu_ms, None, "no work was measured");
         let mut fresh = part(0, false, 1);
         fresh.worker.document["targets"][0]["cpu_ms"] = json!(1_500);
         merged.judged(fresh).unwrap();
         let mut row = json!({});
-        measured(&mut row, &merged, Duration::from_secs(2));
+        merged.facts().write_used(&mut row, 2_000.0);
         assert_eq!(row["cpu_ms"], 1_500);
         assert_eq!(row["effective_width"], 0.8);
         // Zero wall time by itself does not prove reuse.
         let mut unknown = part(0, false, 1);
         unknown.worker.document["targets"][0]["parts"][0]["wall_ms"] = json!(0.0);
         merged.judged(unknown).unwrap();
-        assert_eq!(merged.cpu(), None);
+        assert_eq!(merged.facts().cpu_ms, None);
     }
 
     #[test]
@@ -1059,7 +1013,7 @@ mod tests {
             merged.judged(measured_part()).unwrap();
         }
         let mut target = json!({});
-        measured(&mut target, &merged, Duration::from_secs(10));
+        merged.facts().write_used(&mut target, 10_000.0);
         assert_eq!(target["cpu_ms"], 30_000);
         assert_eq!(target["effective_width"], 3.0);
         assert!(target["waiting_ms"].is_null(), "{target}");
@@ -1072,15 +1026,15 @@ mod tests {
 
         // A fifth part stopped after it started: its CPU and its phases are missing from the sums.
         merged.incomplete = true;
-        measured(&mut target, &merged, Duration::from_secs(10));
+        merged.facts().write_used(&mut target, 10_000.0);
         assert!(target["cpu_ms"].is_null() && target["effective_width"].is_null());
         assert!(target["phases"].is_null(), "unknown, never low: {target}");
         // One part that ran unmeasured, with no phases, leaves both sums unknown too.
         let mut merged = Merge::default();
         merged.judged(measured_part()).unwrap();
         merged.judged(part(0, false, 1)).unwrap();
-        assert_eq!(merged.cpu(), None);
-        measured(&mut target, &merged, Duration::from_secs(10));
+        assert_eq!(merged.facts().cpu_ms, None);
+        merged.facts().write_used(&mut target, 10_000.0);
         assert!(target["phases"].is_null(), "unknown, never low: {target}");
     }
 
@@ -1100,7 +1054,7 @@ mod tests {
             )
             .unwrap();
         let mut target = json!({});
-        measured(&mut target, &merged, Duration::from_secs(10));
+        merged.facts().write_used(&mut target, 10_000.0);
         assert_eq!(target["phases"]["build_ms"], 1_000, "{target}");
         merged
             .add(
@@ -1111,7 +1065,7 @@ mod tests {
                 &mut warnings,
             )
             .unwrap();
-        measured(&mut target, &merged, Duration::from_secs(10));
+        merged.facts().write_used(&mut target, 10_000.0);
         assert!(target["phases"].is_null(), "unknown, never low: {target}");
     }
 
@@ -1151,6 +1105,7 @@ mod tests {
             },
             targets: Vec::new(),
             cases: Vec::new(),
+            listed: Vec::new(),
             memory: None,
         }
     }

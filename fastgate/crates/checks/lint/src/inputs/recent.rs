@@ -9,12 +9,13 @@ mod portable;
 #[cfg(not(target_os = "linux"))]
 pub(crate) use portable::Window;
 mod roots;
+mod stood;
 
 #[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
-use left_out::Builds;
 pub use left_out::LeftOut;
+use left_out::{Entry, PassedBy};
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
 use rustix::fd::{AsFd, OwnedFd};
@@ -87,7 +88,7 @@ impl Window {
             fifo: AtomicBool::new(false),
             excused: OnceLock::new(),
             moved: Mutex::default(),
-            builds: Builds::default(),
+            passed: PassedBy::default(),
         };
         let mut tasks = Vec::new();
         for tree in &roots.trees {
@@ -134,7 +135,7 @@ struct Scanner<'a> {
     excused: OnceLock<PathBuf>,
     /// The folders a path went through that changed during the check.
     moved: Mutex<BTreeSet<PathBuf>>,
-    builds: Builds,
+    passed: PassedBy,
 }
 
 #[cfg(target_os = "linux")]
@@ -168,9 +169,9 @@ impl Scanner<'_> {
         }
     }
 
-    /// Checks `inputs` in the build folders that the scan passed by.
+    /// Checks `inputs` in the folders that the scan passed by.
     fn named(&self, inputs: &[&Path]) -> io::Result<()> {
-        let named = self.window.left_out.named(inputs, &self.builds)?;
+        let named = self.window.left_out.named(inputs, &self.passed)?;
         for step in &named.steps {
             let meta = at(step, statat(CWD, step, AtFlags::SYMLINK_NOFOLLOW))?;
             at(step, self.check_target(step, &meta))?;
@@ -198,20 +199,22 @@ impl Scanner<'_> {
         let fd = match open_directory(CWD, path) {
             // No tool of this user reads what lies in it.
             Err(why) if fastgate_base::fs::file::shut(path, &why.into()) => {
-                return Ok(());
+                let meta = at(path, statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW))?;
+                return at(path, self.window.check(&meta));
             }
             fd => at(path, fd)?,
         };
-        let meta = at(path, fstat(&fd))?;
-        at(path, self.window.check(&meta))?;
+        let first = at(path, fstat(&fd))?;
+        let moved = self.window.check(&first).err();
         if !self
             .visited
             .lock()
             .map_err(|_| invalid())?
-            .insert((meta.st_dev, meta.st_ino))
+            .insert((first.st_dev, first.st_ino))
         {
             return Ok(());
         }
+        let mut names = HashSet::new();
         for entry in at(path, Dir::read_from(&fd))? {
             let entry = at(path, entry)?;
             let name = entry.file_name();
@@ -224,17 +227,27 @@ impl Scanner<'_> {
             let child = path.join(OsStr::from_bytes(name.to_bytes()));
             let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
             let kind = FileType::from_raw_mode(meta.st_mode);
-            if self
-                .window
-                .left_out
-                .leaves_out(&child, kind == FileType::Directory, &self.builds)
-            {
+            if moved.is_some() {
+                names.insert(child.clone());
+            }
+            let entry = Entry {
+                path: &child,
+                is_dir: kind == FileType::Directory,
+                moved: unchanged(&meta, self.window.not_before).is_err(),
+            };
+            if self.window.left_out.leaves_out(entry, &self.passed) {
                 continue;
             }
-            at(&child, self.check_file(&child, &meta))?;
+            let private = private(OsStr::from_bytes(name.to_bytes()));
+            // A folder that is listed next is judged there, with what is in it. In a folder that
+            // changed, another file can have taken a name, so no link excuses one.
+            match entry.is_dir && !private {
+                true => (),
+                false if moved.is_some() => at(&child, self.window.check(&meta))?,
+                false => at(&child, self.check_file(&child, &meta))?,
+            }
             match kind {
-                FileType::Directory | FileType::Symlink
-                    if private(OsStr::from_bytes(name.to_bytes())) => {}
+                FileType::Directory | FileType::Symlink if private => {}
                 FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
@@ -242,7 +255,21 @@ impl Scanner<'_> {
                 _ => return Err(invalid()),
             }
         }
-        at(path, self.window.check(&at(path, fstat(&fd))?))
+        let last = at(path, fstat(&fd))?;
+        match moved {
+            None => at(path, self.window.check(&last)),
+            Some(_) if times(&first) == times(&last) && self.only_grew(path, &names) => {
+                let mut moved = self.moved.lock().map_err(|_| invalid())?;
+                moved.insert(path.to_owned());
+                Ok(())
+            }
+            Some(why) => at(path, Err(why)),
+        }
+    }
+
+    fn only_grew(&self, folder: &Path, names: &HashSet<PathBuf>) -> bool {
+        let left_out = &self.window.left_out;
+        left_out.only_grew(folder, names, &self.passed)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -354,11 +381,18 @@ impl Window {
     }
 }
 
+/// The change time and the write time.
+#[cfg(target_os = "linux")]
+fn times(meta: &Stat) -> [(i64, i64); 2] {
+    [
+        (meta.st_ctime, meta.st_ctime_nsec as i64),
+        (meta.st_mtime, meta.st_mtime_nsec as i64),
+    ]
+}
+
 #[cfg(target_os = "linux")]
 fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
-    if (meta.st_ctime, meta.st_ctime_nsec as i64) >= not_before
-        || (meta.st_mtime, meta.st_mtime_nsec as i64) >= not_before
-    {
+    if times(meta).iter().any(|time| *time >= not_before) {
         return Err(changed("a native input changed during the check"));
     }
     Ok(())

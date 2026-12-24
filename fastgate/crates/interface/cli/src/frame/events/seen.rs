@@ -44,6 +44,11 @@ pub(crate) enum Seen {
         target: String,
         status: Ended,
     },
+    /// A step that targets of the run need started, or ended, and then whether it passed.
+    Step {
+        name: String,
+        passed: Option<bool>,
+    },
 }
 
 /// One case that ended, as shown: its ID is masked as in the logs.
@@ -140,6 +145,10 @@ impl Seen {
                     TargetStatus::NotRun => Ended::NotRun,
                     TargetStatus::NoTests => Ended::NoTests,
                 },
+            },
+            Event::Step(name, passed) => Self::Step {
+                name: name.into(),
+                passed,
             },
             Event::Case(case) => Self::Case(Box::new(case_seen(&case, rerun, failures))),
         }

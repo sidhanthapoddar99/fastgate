@@ -1,7 +1,7 @@
 //! Shared outputs belong to one scratch run until its producer tree is known to be gone.
 
 use super::place::{Replace, place, unnamed};
-use super::{RootLock, Scratch, cannot, claim, lock_file, runtime_root, scratch_runtime};
+use super::{RootLock, Scratch, cannot, claim, lock_file, runtime::Places};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -23,12 +23,12 @@ enum Owner {
 impl Scratch {
     /// Take the account lock and give its outputs to this run after retiring the previous owner.
     pub fn lock_shared_outputs(&self) -> fastgate_diag::Result<SharedOutputLock> {
-        let root = scratch_runtime()
-            .and_then(|runtime| runtime_root(&runtime))
+        let root = Places::here()
+            .and_then(|places| places.root())
             .map_err(cannot)?;
         if self.path.parent() != Some(root.as_path()) {
             return Err(cannot(io::Error::other(
-                "shared step outputs need scratch in the account runtime",
+                "shared step outputs need scratch in the account's own root",
             )));
         }
         let run = self.path.file_name().and_then(|name| name.to_str());

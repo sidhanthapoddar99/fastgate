@@ -334,6 +334,7 @@ mod tests {
             parent_project: None,
             claim: false,
             targets: None,
+            steps: Vec::new(),
             group_uncertainty: None,
             launch_uncertainty: None,
             disk_start_block: None,
@@ -376,6 +377,7 @@ mod tests {
             usual_ms: None,
             tests: None,
             waits: waits.map(str::to_owned),
+            needs: Vec::new(),
         };
         r.targets = Some(vec![target("a", None), target("b", Some("memory is low"))]);
         let said = "b waits for room to start a command: memory is low";

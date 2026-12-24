@@ -84,7 +84,7 @@ fn a_tool_reads_the_narrowest_threads_ceiling_of_its_category_and_language() {
         ("ts-check", 3),
         ("rs-clippy", 6),
         ("py-mypy", 0),
-        ("rs-fmt", 0),
+        ("rs-fmt", 5),
     ] {
         let expected = NonZeroU32::new(threads);
         assert_eq!(loaded.config.checks[unit].threads, expected, "{unit}");
@@ -97,13 +97,14 @@ fn a_tool_reads_the_narrowest_threads_ceiling_of_its_category_and_language() {
     let told = |unit, key| explain_target(&loaded, unit, key).expect("explain");
     let tsc = told("ts-check", "typescript.typecheck.threads");
     assert!(tsc.applies && !tsc.in_pass_key, "{tsc:?}");
+    let rustfmt = told("rs-fmt", "format.threads");
+    assert!(rustfmt.applies && !rustfmt.in_pass_key, "{rustfmt:?}");
     for (unit, key, why) in [
         (
             "py-mypy",
             "python.typecheck.threads",
             "mypy has no thread setting",
         ),
-        ("rs-fmt", "format.threads", "rustfmt has no thread setting"),
         // Clippy runs on two rungs, so the rung is the reason and not the runner.
         ("rs-clippy", "typecheck.threads", "whose rung is Lint"),
         // A unit takes no `threads` of its own, but a ceiling can be in force.

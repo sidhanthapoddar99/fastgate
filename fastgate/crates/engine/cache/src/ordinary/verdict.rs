@@ -1,11 +1,9 @@
 //! A portable verdict uses one immutable selector per input state.
 
-use super::{
-    Attempt, BoundLookup, Lookup, PassCounts, Receipt, Results, SampleRate, VerdictEvidence,
-    checkout_id, feed, ignored, lookup, publish, recipe, unavailable,
-};
+use super::steady_names::steady_name;
+use super::{PassCounts, Results, checkout_id, feed, ignored, recipe};
 use crate::Unkeyable;
-use crate::declared::{Stamps, Whole};
+use crate::declared::Whole;
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::hex;
@@ -13,11 +11,11 @@ use fastgate_store::{CaseKeys, Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    borrow::Cow,
+    collections::BTreeMap,
     ffi::OsString,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
@@ -51,11 +49,36 @@ pub struct VerdictKey {
     pub environment: BTreeMap<String, String>,
 }
 
+/// Which cases a pass proved, as digests that a later run compares with its own.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Cases {
+    pub exact: String,
+    /// The same without what moves in a name by itself. `None` when no name can move, and in a pass
+    /// that an older version stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) steady: Option<String>,
+}
+
+impl Cases {
+    /// The cases of a pass that names them another way, such as a check that covers files.
+    pub fn named(exact: String) -> Self {
+        Self {
+            exact,
+            steady: None,
+        }
+    }
+
+    /// Whether both are the same cases, but for what moves in a name by itself.
+    pub fn same(&self, other: &Self) -> bool {
+        self.exact == other.exact || (self.steady.is_some() && self.steady == other.steady)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictPass {
     pub origin: String,
     pub counts: PassCounts,
-    pub cases: String,
+    pub cases: Cases,
     /// What finds the names of the cases, for a pass of all of them. `None` when they cannot tell
     /// which cases a filter takes.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -66,7 +89,7 @@ pub struct VerdictPass {
 }
 
 impl VerdictPass {
-    pub fn new(origin: impl Into<String>, counts: PassCounts, cases: String) -> Self {
+    pub fn new(origin: impl Into<String>, counts: PassCounts, cases: Cases) -> Self {
         Self {
             origin: origin.into(),
             counts,
@@ -128,95 +151,6 @@ impl Results {
         Self::open_writable(home, project)
     }
 
-    pub fn lookup_verdict(
-        &self,
-        root: &Path,
-        target: &str,
-        key: &VerdictKey,
-        stamps: &Stamps,
-        sample: SampleRate,
-    ) -> BoundLookup<VerdictPass> {
-        let saved = self
-            .receipt(&key.selector)
-            .filter(|row| row.verdict.target == target);
-        // The selector was made from the inputs, so a record under it is a pass over the same ones.
-        let candidate = lookup::verified_receipt(saved, root, stamps);
-        self.bind_lookup(target, candidate, |row| {
-            let evidence = VerdictPass {
-                origin: row.run_id,
-                counts: row.counts,
-                cases: row.verdict.cases,
-                names: row.verdict.names,
-                left_over: row.verdict.left_over,
-            };
-            if sample.choose() {
-                Lookup::Sample(evidence)
-            } else {
-                Lookup::Hit(evidence)
-            }
-        })
-    }
-
-    /// Stores the pass `pass` proves for `key`, with the `artifacts` beside its inputs that must
-    /// still match before it is reused.
-    pub fn remember_verdict(
-        &self,
-        root: &Path,
-        attempt: &Attempt,
-        key: &VerdictKey,
-        pass: VerdictPass,
-        artifacts: Vec<InputStamp>,
-    ) -> Result<(), Unkeyable> {
-        attempt.check_store(self)?;
-        let physical = fastgate_base::path::canonical(root).map_err(unavailable)?;
-        let artifacts: Vec<_> = artifacts
-            .into_iter()
-            .map(|input| input.relative_to(root).relative_to(&physical))
-            .collect();
-        let artifact_checkout = artifacts
-            .iter()
-            .any(|stamp| {
-                let (path, kind) = stamp.key();
-                kind.is_compiled() && path.is_absolute() && !of_the_system(path, &physical)
-            })
-            .then(|| checkout_id(&physical));
-        with_ordinary(&self.entry(&key.selector), LockMode::Shared, |path| {
-            let marker =
-                path.with_file_name(attempt.marker.file_name().expect("target marker name"));
-            if lookup::disabled(&marker) {
-                return Err(Unkeyable::new(
-                    "the target's results cache is disabled".into(),
-                ));
-            }
-            publish(
-                path,
-                Receipt {
-                    selector: key.selector.clone(),
-                    run_id: pass.origin,
-                    saved: SystemTime::now().max(UNIX_EPOCH),
-                    artifacts,
-                    counts: pass.counts,
-                    checkout: checkout_id(&physical),
-                    artifact_checkout,
-                    verdict: VerdictEvidence {
-                        target: attempt.target.clone(),
-                        cases: pass.cases,
-                        names: pass.names,
-                        left_over: pass.left_over,
-                    },
-                },
-            )
-        })
-        .map_err(unavailable)?
-    }
-
-    /// Whether the checkout at `root` made the pass that `key` finds.
-    pub fn made_in(&self, root: &Path, key: &VerdictKey) -> bool {
-        let made = self.receipt(&key.selector).map(|row| row.checkout);
-        made.zip(fastgate_base::path::canonical(root).ok())
-            .is_some_and(|(made, root)| made == checkout_id(&root))
-    }
-
     /// Only the first writer for this physical checkout reports the advisory.
     /// The empty marker holds no input text and never participates in a pass.
     pub fn claim_input_warning(&self, root: &Path) -> bool {
@@ -232,57 +166,25 @@ impl Results {
         .unwrap_or(false)
     }
 
-    /// When the pass that `key` finds was stored.
-    pub fn saved(&self, key: &VerdictKey) -> Option<SystemTime> {
-        self.receipt(&key.selector).map(|row| row.saved)
+    /// What a pass keeps of `cases`, each with how it ended.
+    pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> Cases {
+        let cases: Vec<_> = cases.into_iter().collect();
+        let steady: Vec<_> = cases.iter().map(|case| steady_name(case)).collect();
+        let moves = steady.iter().any(|name| matches!(name, Cow::Owned(_)));
+        Cases {
+            steady: moves.then(|| self.digest_of(steady.iter().map(|name| &**name))),
+            exact: self.digest_of(cases.into_iter()),
+        }
     }
 
-    pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
-        let mut cases: Vec<_> = cases.into_iter().collect();
+    fn digest_of<'a>(&self, cases: impl Iterator<Item = &'a str>) -> String {
+        let mut cases: Vec<_> = cases.collect();
         cases.sort_unstable();
         let mut hash = Sha256::new();
         for case in cases {
             feed(&mut hash, b"case", case.as_bytes());
         }
         hex::encode(self.keys.for_result(&hash.finalize().into()))
-    }
-
-    pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
-        attempt.check_store(self).is_ok()
-            && with_ordinary(&attempt.marker, LockMode::Shared, |marker| {
-                !lookup::disabled(marker)
-            })
-            .unwrap_or(false)
-    }
-
-    /// Confirms that the target is still enabled and that each compiled input the pass recorded
-    /// is the same on the second look, whose stamps `stamps` holds. Returns those inputs.
-    pub fn confirm_verdict_at(
-        &self,
-        root: &Path,
-        key: &VerdictKey,
-        attempt: &Attempt,
-        stamps: &Stamps,
-        require_local: bool,
-    ) -> Result<Vec<InputStamp>, String> {
-        let receipt = self
-            .confirm_verdict(attempt)
-            .then(|| self.receipt(&key.selector))
-            .flatten()
-            .ok_or(
-                "the pass was deleted during the lookup, or the target's reuse was turned off",
-            )?;
-        if require_local
-            && fastgate_base::path::canonical(root)
-                .ok()
-                .is_none_or(|root| checkout_id(&root) != receipt.checkout)
-        {
-            return Err("the pass belongs to a different checkout".into());
-        }
-        let mut artifacts = receipt.artifacts;
-        artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(root, stamps, artifacts.clone()).map_err(|refusal| refusal.why)?;
-        Ok(artifacts)
     }
 
     /// The key of a run whose language also named facts no file holds, such as the compiler's
@@ -499,45 +401,6 @@ fn fact_parts(
     if any {
         parts.insert("toolchain".into(), part_hex(keys, tools));
     }
-}
-
-/// For the name of each stored pass that was read, whether it is one of a given target. No two
-/// targets have a pass of one name.
-pub(super) type Owned = HashMap<OsString, bool>;
-
-/// Reads each pass in `folder` that `known` does not name, to tell whether it is one of `target`.
-pub(super) fn owned(folder: &Path, target: &str, known: &Owned) -> io::Result<Owned> {
-    let mut found = Owned::new();
-    for entry in fs::read_dir(folder)? {
-        let name = entry?.file_name();
-        let pass = name
-            .to_str()
-            .is_some_and(crate::maintenance::automatic::pass);
-        if pass
-            && !known.contains_key(&name)
-            && let Some(row) = super::read::<Receipt>(&folder.join(&name)).hint()
-        {
-            found.insert(name, row.verdict.target == target);
-        }
-    }
-    Ok(found)
-}
-
-/// Deletes every stored pass of `target`. The caller holds the folder's lock, and read what
-/// `known` holds before it took it, because thousands of passes take long to read.
-pub(super) fn purge(folder: &Path, target: &str, known: &Owned) -> io::Result<()> {
-    let since = owned(folder, target, known)?;
-    for (name, _) in known.iter().chain(&since).filter(|(_, own)| **own) {
-        let path = folder.join(name);
-        let len = match fs::symlink_metadata(&path) {
-            Ok(entry) => entry.len(),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        fs::remove_file(path)?;
-        crate::maintenance::automatic::removed(folder, len);
-    }
-    Ok(())
 }
 
 /// The part an input of `kind` at `path` joins, where `configs` are the config files' paths as an

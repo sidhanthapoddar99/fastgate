@@ -212,6 +212,18 @@ pub(super) fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The fewest files worth a call of their own beside another one, so a call's start stays small
+/// beside its work.
+const BATCH_FILES: usize = 50;
+
+/// The files split into even batches for calls of a tool that uses one thread, at most one for each
+/// of `lanes` unless a command line cannot hold that many.
+pub fn batches(files: &[String], lanes: usize) -> Vec<&[String]> {
+    let calls = (files.len() / BATCH_FILES).clamp(1, lanes.max(1));
+    let size = files.len().div_ceil(calls).max(1);
+    files.chunks(size).flat_map(chunks).collect()
+}
+
 /// The files split into batches that fit one command line.
 pub fn chunks(files: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();
@@ -264,5 +276,30 @@ mod tests {
         assert!(parts.len() > 1);
         assert_eq!(parts.iter().map(|p| p.len()).sum::<usize>(), long.len());
         assert!(chunks(&[]).is_empty());
+    }
+
+    #[test]
+    fn batches_share_the_files_out_over_the_lanes_in_order() {
+        let files = |count| -> Vec<String> { (0..count).map(|i| format!("f{i}.rs")).collect() };
+        for (count, lanes, sizes) in [
+            (0, 8, &[][..]),
+            (99, 8, &[99]),
+            (100, 8, &[50, 50]),
+            (1_000, 1, &[1_000]),
+            (1_000, 0, &[1_000]),
+            (1_001, 3, &[334, 334, 333]),
+        ] {
+            let files = files(count);
+            let parts = batches(&files, lanes);
+            let found: Vec<_> = parts.iter().map(|part| part.len()).collect();
+            assert_eq!(found, sizes, "{count} files on {lanes} lanes");
+            assert_eq!(parts.concat(), files);
+        }
+        let long: Vec<String> = (0..3).map(|i| format!("{i}").repeat(ARGV_BYTES)).collect();
+        assert_eq!(
+            batches(&long, 1).len(),
+            3,
+            "each call fits one command line"
+        );
     }
 }

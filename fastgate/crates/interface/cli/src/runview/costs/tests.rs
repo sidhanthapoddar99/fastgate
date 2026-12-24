@@ -5,7 +5,7 @@ use fastgate_run::verdict_cache::{NO_MATCH, NONE_HERE};
 use serde_json::json;
 use std::path::Path;
 
-fn origin(home: &Path) -> Origin {
+pub(super) fn origin(home: &Path) -> Origin {
     let located = fastgate_store::Located {
         path: home.join("home"),
         source: fastgate_store::Source::Variable,
@@ -20,6 +20,8 @@ fn origin(home: &Path) -> Origin {
         grant_bytes: Some(1 << 30),
         grant_threads: Some(8),
         picked: vec!["api".into()],
+        leaves: Vec::new(),
+        ended: Default::default(),
         saved: LastSave::default(),
     }
 }
@@ -339,6 +341,63 @@ fn a_run_that_was_stopped_says_what_it_does_not_know() {
     let told = run(&told, &stages(200, &spans), 130).expect("kept");
     assert!(told.parts.is_ok());
     assert_eq!(told.targets.len(), 1);
+}
+
+#[test]
+fn a_stopped_run_keeps_what_was_asked_its_cases_and_the_files_that_changed() {
+    use crate::runview::record::{History, Pending, settle};
+    use fastgate_run::session::{Report, TargetReport};
+    use fastgate_run::verdict::{CaseStatus, Judged, TargetStatus};
+    use fastgate_run::{CaseId, CaseResult, Reported};
+    let dir = tempfile::tempdir().expect("temp");
+    let origin = origin(dir.path());
+    let (home, project) = (origin.home.clone(), origin.project.clone());
+    let mut target = TargetReport::unmeasured("api", TargetStatus::NotRun, "/l".into(), "a test");
+    target.cases.push(Judged {
+        case_key: Some("k".into()),
+        result: CaseResult::new(CaseId("a".into()), Reported::Failed, None),
+        status: CaseStatus::Failed,
+        why: None,
+    });
+    let report = Report {
+        targets: vec![target],
+        ..Report::default()
+    };
+    let history = History {
+        home: home.clone(),
+        project,
+        root: dir.path().to_owned(),
+        rows: vec![Pending::from_report(
+            "r-1",
+            None,
+            std::time::SystemTime::now(),
+            &report,
+        )],
+    };
+    let mut row = self::target("api", "not_run");
+    row["proof"] = json!({"build": "alone"});
+    let doc = json!({"run_id": "r-1", "targets": [row]});
+    let stages = stages(200, &[(LANE_WAIT, None, 10.0, 60.0)]);
+    let whole = Duration::from_millis(200);
+    let mut costs = of("run", origin, &doc, &[], (&stages, whole, 130)).expect("costs");
+    costs.tracked = Some(Default::default());
+    settle(Some(history), Some(costs), 130);
+    let reader = fastgate_analytics::timings::open_reader(&home).expect("reader");
+    let reader = reader.expect("a store");
+    let kept = commands::records(&reader, "r-1")
+        .expect("read")
+        .expect("kept");
+    assert_eq!(kept.cases.len(), 1);
+    assert_eq!((kept.cases[0].cases.len(), kept.cases[0].whole), (1, false));
+    assert_eq!(kept.records.proofs[0].build.as_deref(), Some("alone"));
+    assert_eq!(
+        kept.records.shared_folder_wait,
+        Some(Duration::from_millis(50))
+    );
+    let changed = kept.records.changed.expect("git answered");
+    assert_eq!(changed.count, 0);
+    let runs = fastgate_analytics::timings::recent_runs_known(&reader, 10, &mut Default::default());
+    assert!(runs.expect("runs").is_empty(), "no time of a stopped run");
 }
 
 #[test]

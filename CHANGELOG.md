@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.3
+
+Added
+
+- **Each run records what its results rest on,** for the comparisons of runs that later versions make: which targets, parts, linters and type checks did the same work on the same files, how each was built, what the filter asked for, and when the first red result was sure. The JSON report shows it as `proof`. What fastgate does not know is `null` there, and never left out.
+- **A run that you stopped keeps which tests it had and which of them did not pass.** Before, only its times and its reason were kept. Its tests still count for no average.
+- Each run records the scripts that ran for it with their start and time, which target needed which, how long it waited for a free build folder, and which files that Git tracks were saved since the last run in the checkout.
+- The JSON report says when each step started (`steps[].started_ms`).
+
+An older fastgate can still open the store, and the runs that it writes have none of this.
+
+Fixed
+
+- **A CTest test that failed no longer keeps the pass of its program.** After a failure under `--no-cache`, `--filter` or `--case`, or in the check of the target's own pass, the next run could answer the test from its older pass. Now every failure ends every pass of the test, whichever way the run was asked for, and so does a pass at a second try or over the budget.
+- A failure now ends the target's pass also when a file that is checked beside the pass was edited since, such as an ignored file that a test opened or a header outside the checkout. The file can have been the old one while the test ran. So after a failure and an undo of such an edit, the target runs once more.
+- A pass can no longer be stored or reused at the very moment in which another run of the target ends red.
+
 ## 0.7.2
 
 Changed
@@ -13,6 +30,20 @@ Changed
 - The busy threads of a run are one number everywhere, counted over the time in which it built and tested. The table on the page of a run counted its waiting too, so it showed fewer.
 - **The time left of a run is its usual time less the time so far, and "unknown" once that is over.** Before, `fastgate run` took the pace of the tests that had ended, so one hanging test at the end showed `229ms left`, then `857ms left`, for as long as it hung. The live view goes by the same rule and says how far the run is over its usual time.
 - When a target's writes were not counted, the mouse over its row says why, and what turns the counting on.
+- **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
+- `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
+- **Choosing what to run is faster in projects with many targets.** The globs of a boundary are compiled once and no longer for each target that uses it.
+- **A run starts a target again itself when its pass no longer holds at the end.** A target can be answered by its last pass while another one builds the program that this pass rests on. The run then ended with `FG6036` and exit 3, and you had to run again. Now it starts that target once at the end, and that result counts. A run with a red target still ends as before, and starts nothing again.
+
+Fixed
+
+- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
+- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. A case that is missing, new or red still ends the pass.
+- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. A file in it that a tool names still counts, and so does every folder that was there before.
+- **A run works in a plain container, and for an account that never logged in.** Such an account has no runtime folder (`/run/user/<uid>`), so every run exited 3 with "private scratch could not be prepared". Its private files now go to the machine's memory disk, `/dev/shm` or a `/tmp` in RAM, in a folder that only the account can enter. A folder there that is a link or open to others is refused.
+- FG5008 for a linked folder in fastgate's home, such as `cache`, names the two ways to keep it on another disk.
+- When a test ends pytest itself, for example with `pytest.exit()`, the report says that the tool stopped early and names the test. Before, it said that the results could not be read. The target could not pass before either.
+- The skill no longer says that two clones with the same `[general] id` share passes: they share only the limits of `[share]`. It now names the checkout's own path among the things a reused pass does not see.
 
 ## 0.7.1
 

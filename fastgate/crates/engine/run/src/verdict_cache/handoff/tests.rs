@@ -3,7 +3,7 @@ use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Language, Languages, PassInputs};
 use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::{PassCounts, VerdictPass};
+use fastgate_cache::ordinary::{Cases, PassCounts, VerdictPass};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
 use fastgate_workspace::config::{Loaded, Run as TargetConfig};
@@ -387,11 +387,9 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     pending.choice = Choice {
         missed: false,
         matched: true,
-        moved: vec![key("moved")],
         key: key("own"),
         grouped: Some(key("grouped")),
         failed: key("failed"),
-        looked: std::time::UNIX_EPOCH,
         sampled: Some(VerdictPass {
             names: Some("names".into()),
             left_over: vec![1],
@@ -401,7 +399,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
                     passed: std::num::NonZeroUsize::MIN,
                     skipped: 3,
                 },
-                "cases".into(),
+                Cases::named("cases".into()),
             )
         }),
     };
@@ -442,7 +440,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 8), ("/before", 8)] {
+    for (part, count) in [("", 7), ("/choice", 6), ("/before", 8)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {
