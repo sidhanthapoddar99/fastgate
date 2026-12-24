@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use std::os::unix::fs::PermissionsExt;
 
 #[test]
@@ -160,8 +161,8 @@ chmod 500 "$1/closed" "$1"
 fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32, sweep: i32) -> bool {
     use rustix::event::{PollFd, PollFlags, poll};
     use rustix::fs::inotify;
-    use std::time::{Duration, Instant};
-    let deadline = Instant::now() + Duration::from_secs(15);
+    use std::time::Instant;
+    let deadline = Instant::now() + HUNG;
     let mut buf = [std::mem::MaybeUninit::uninit(); 256];
     let mut reader = inotify::Reader::new(&fd, &mut buf);
     // The first close verifies the key folder on open. The

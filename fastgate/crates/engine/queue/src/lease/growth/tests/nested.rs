@@ -8,10 +8,10 @@ use crate::launch::tests::{fixture_queue, fixture_request};
 use crate::launch::{Ended, Launch};
 use crate::store::LaunchRecord;
 use crate::{Lease, Store};
+use fastgate_base::test_wait::HUNG;
 use fastgate_exec::capabilities::Limit;
 use fastgate_schedule::{Wait, model};
 use std::path::Path;
-use std::time::Duration;
 
 /// Set for the worker inside the run: the folder both sides use.
 const WORKER: &str = "FG_TEST_GROWN_ROOT";
@@ -49,7 +49,7 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
         (record.expanded_threads, record.promised_memory) = (Some(2), Some(8 * GIB));
     });
     assert_eq!(
-        record.raise(8 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        record.raise(8 * GIB, &mut Default::default(), HUNG),
         Ok(true)
     );
     std::fs::write(root.path().join("promised"), "").unwrap();
@@ -59,7 +59,7 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     });
     // The run borrowed 4 GiB and gave them back, so the limit is above what it is charged for.
     assert_eq!(
-        record.raise(12 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        record.raise(12 * GIB, &mut Default::default(), HUNG),
         Ok(true)
     );
     std::fs::write(root.path().join("confirmed"), "").unwrap();
@@ -73,10 +73,11 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     peer.release().unwrap();
 }
 
-/// A folder for a queue of this process alone. Without one the test `case` runs again in a process
-/// that has it, and there is nothing left to do here.
+/// A folder in RAM for a queue of this process alone, because builds go into RAM only beside a queue
+/// there. Without one the test `case` runs again in a process that has it, and there is nothing left
+/// to do here.
 pub(super) fn private_queue(case: &str) -> Option<tempfile::TempDir> {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::machine::builds::fixture_tmpfs();
     if Store::uses_private_fixture() {
         return Some(root);
     }

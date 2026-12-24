@@ -6,8 +6,8 @@ use crate::analysis::gate::command_units::unit_at;
 use crate::analysis::gate::worker::{edit_at, git_calls, recording_git};
 use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{LIGHT_JOBS, assert_json_exit, commit, conforms, interrupt::output_within};
+use fastgate_base::test_wait::HUNG;
 use std::process::Command;
-use std::time::Duration;
 
 const GATE: [&str; 3] = ["gate", "--all", "--json"];
 /// A command unit of each rung beside the tests, with the index of its rung.
@@ -74,7 +74,7 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     let before = tickets(&sample);
     let run = piped(&mut kept(&sample, &GATE));
     let why = "the gate did not end while the machine was held";
-    let doc = assert_json_exit(&output_within(run, Duration::from_secs(20), why), 0);
+    let doc = assert_json_exit(&output_within(run, HUNG, why), 0);
     assert_eq!(tickets(&sample), before, "{doc:#}");
     assert!(doc["lease"].is_null(), "{doc:#}");
     conforms(&sample, &["gate"], &doc);

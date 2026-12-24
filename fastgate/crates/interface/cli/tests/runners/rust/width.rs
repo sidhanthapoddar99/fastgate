@@ -1,6 +1,7 @@
 //! A Rust target's report counts its cases' CPU and says where its time went.
 
 use super::{burning, project, run};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
@@ -56,7 +57,7 @@ fn a_held_cargo_lock_is_reported_as_lock_wait() {
     lock.lock().expect("hold the lock");
     let inode = lock.metadata().expect("lock metadata").ino();
     let releaser = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + HUNG;
         while !waited_on(inode) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -1,12 +1,12 @@
 //! A long-lived producer can orphan many descendants while its owner still needs exit statuses.
 
 use fastgate_base::reaper;
+use fastgate_base::test_wait::until;
 use fastgate_exec::isolation::group::reaper::Reaper;
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 const ORPHANS: usize = 1000;
 const OBSERVE: WaitIdOptions = WaitIdOptions::EXITED
@@ -81,19 +81,8 @@ sys.exit(23)
 }
 
 fn wait_until_reaped(children: &[Pid]) {
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
-        let left = children
-            .iter()
-            .filter(|&&pid| !matches!(waitid(WaitId::Pid(pid), OBSERVE), Err(Errno::CHILD)))
-            .count();
-        if left == 0 {
-            return;
-        }
-        assert!(
-            Instant::now() < end,
-            "{left} adopted children still waitable"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("the adopted children to be reaped", || {
+        let gone = |pid: &Pid| matches!(waitid(WaitId::Pid(*pid), OBSERVE), Err(Errno::CHILD));
+        children.iter().all(gone)
+    });
 }

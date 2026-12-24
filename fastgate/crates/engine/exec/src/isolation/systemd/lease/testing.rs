@@ -5,6 +5,7 @@ use super::{Slice, SliceMemory, SliceOwnership};
 use crate::isolation::systemd::cgroup::manager::{manager_cgroup_path, user_command};
 use crate::isolation::systemd::client::{Capture, run};
 use crate::isolation::systemd::scope::RetirementError;
+use fastgate_base::test_wait::{HUNG, until};
 use rustix::fd::OwnedFd;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -85,7 +86,7 @@ pub fn fixture_command(slice: &Slice, action: &str) {
     let (status, _) = run(
         user_command("systemctl").args(["--user", action, "--", &slice.name]),
         Capture::None,
-        Duration::from_secs(5),
+        HUNG,
     )
     .expect("stop fixture's first unit");
     assert!(status.success());
@@ -114,13 +115,9 @@ pub fn start_in_scope(
 
 /// A sleeping payload in the slice's scope, started once the scope holds it.
 pub fn start_payload(slice: &Slice) -> std::process::Child {
-    let payload = start_in_scope(slice, &["/bin/sleep".into(), "30".into()], None);
-    let end = Instant::now() + Duration::from_secs(5);
+    let payload = start_in_scope(slice, &["/bin/sleep".into(), "600".into()], None);
     let scope = slice.dir().join(&slice.scope);
-    while populated(&scope) != Some(true) {
-        assert!(Instant::now() < end, "replacement never started");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until("the payload to run", || populated(&scope) == Some(true));
     payload
 }
 
@@ -148,7 +145,7 @@ impl CgroupKeeper {
         let subtree = dir.join("keep-during-restart");
         std::fs::create_dir(&subtree).expect("fixture subtree");
         let child = std::process::Command::new("/bin/sleep")
-            .arg("30")
+            .arg("600")
             .spawn()
             .expect("fixture keeper");
         let keeper = Self { child, subtree };

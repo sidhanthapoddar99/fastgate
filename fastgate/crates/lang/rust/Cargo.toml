@@ -29,7 +29,7 @@ toml.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-fastgate-base = { workspace = true, features = ["test-git"] }
+fastgate-base = { workspace = true, features = ["test-git", "test-wait"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }

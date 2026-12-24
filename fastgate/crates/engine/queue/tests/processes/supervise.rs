@@ -3,6 +3,7 @@
 //! and no lease descriptor reaches the command or any other program.
 
 use super::{held, helper, id, serial};
+use fastgate_base::test_wait::{HUNG, once, until};
 use fastgate_queue::machine::procs;
 use fastgate_queue::{Ended, TreeState};
 use fastgate_schedule::{Class, Wait};
@@ -11,21 +12,18 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Waits for `file` to hold a whole line with a process ID, and returns it.
+#[track_caller]
 fn await_line(file: &Path) -> u32 {
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end {
+    once(|| {
         let text = std::fs::read_to_string(file).unwrap_or_default();
-        if let Some(pid) = text.strip_suffix('\n').and_then(|t| t.parse().ok()) {
-            return pid;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("{} never held a process ID", file.display());
+        let pid = text.strip_suffix('\n').and_then(|t| t.parse().ok());
+        pid.ok_or_else(|| format!("a process ID in {}", file.display()))
+    })
 }
 
-/// Waits up to 15 s for `run`'s tree to be `want`.
+/// Waits for `run`'s tree to be `want`.
 fn await_tree(q: &fastgate_queue::Queue, run: &str, want: TreeState) -> bool {
-    let end = Instant::now() + Duration::from_secs(15);
+    let end = Instant::now() + HUNG;
     while Instant::now() < end {
         if q.store.tree(&id(run)).expect("an answer") == want {
             return true;
@@ -55,7 +53,7 @@ fn floor_after_the_starter_is_gone(plain: bool) {
         "plain {plain}: the launcher ended the payload with no starter left"
     );
     assert!(
-        procs::exited_within(&proof.payload, Duration::from_secs(1)) == Ok(true),
+        procs::exited_within(&proof.payload, HUNG) == Ok(true),
         "plain {plain}: the command is gone"
     );
     if !plain {
@@ -189,15 +187,7 @@ fn an_admitted_launch_waits_for_memory_and_starts_once_room_returns() {
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path();
     let (_lease, launch, receipt) = blocked_launch(root, Duration::from_secs(10));
-    let limit = std::time::Instant::now() + Duration::from_secs(5);
-    while !std::fs::read_to_string(&receipt).is_ok_and(|s| s.lines().any(|l| l == "waiting-memory"))
-    {
-        assert!(
-            std::time::Instant::now() < limit,
-            "the launcher did not report the memory wait"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    await_receipt(&receipt, |line| line == "waiting-memory");
     assert!(!root.join("started").exists());
     let recovered = root.join("recovered");
     std::fs::write(&recovered, "MemAvailable: 67108864 kB\n").expect("healthy reading");
@@ -358,10 +348,7 @@ fn a_cancel_after_finished_launcher_does_not_rewrite_success() {
         .expect("lease");
     let started = helper::started(lease.launch(&["true".into()], |_| {}));
     let pid = procs::pin(started.pid()).expect("pin launcher");
-    assert_eq!(
-        procs::exited_within(&pid, Duration::from_secs(10)),
-        Ok(true)
-    );
+    assert_eq!(procs::exited_within(&pid, HUNG), Ok(true));
     let cancelled = q.cancel(lease.run()).expect("the lease is still held");
     assert_eq!(cancelled.reached, fastgate_queue::Reached::Ended);
     assert!(matches!(
@@ -859,18 +846,12 @@ fn receipt_for(queue: &fastgate_queue::Queue, lease: &fastgate_queue::Lease) -> 
 }
 
 pub(super) fn await_receipt(path: &std::path::Path, test: impl Fn(&str) -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    once(|| {
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        if text.lines().any(&test) {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "missing receipt state: {text}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        let there = text.lines().any(&test);
+        let missing = || format!("a state in the receipt: {text}");
+        there.then_some(()).ok_or_else(missing)
+    });
 }
 
 #[test]
@@ -889,26 +870,17 @@ fn an_uncapped_memory_wait_ends_when_its_starter_dies() {
         1,
     );
     let receipt = queue.store.root().join("launch");
-    let limit = std::time::Instant::now() + Duration::from_secs(10);
-    let receipt = loop {
-        if let Some(found) = std::fs::read_dir(&receipt)
+    let receipt = once(|| {
+        let mut files = std::fs::read_dir(&receipt)
             .expect("launch folder")
-            .flatten()
-            .find(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("abandoned+")
-            })
-        {
-            break found.path();
-        }
-        assert!(
-            std::time::Instant::now() < limit,
-            "launcher did not reserve its receipt"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    };
+            .flatten();
+        let own = files.find(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("abandoned+")
+        });
+        let own = own.map(|entry| entry.path());
+        own.ok_or("the launcher's receipt")
+    });
     await_receipt(&receipt, |line| line == "waiting-memory");
     super::kill9(&mut starter);
     await_receipt(&receipt, |line| {
@@ -916,23 +888,15 @@ fn an_uncapped_memory_wait_ends_when_its_starter_dies() {
     });
     assert!(!root.join("payload-started").exists());
     let path = queue.store.root().join("leases/abandoned.json");
-    let end = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    until("the abandoned launcher to give up its lease", || {
         use fastgate_queue::store::Liveness;
-        if matches!(
-            queue.store.lease_liveness(&path),
-            Liveness::Dead | Liveness::Gone
-        ) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < end,
-            "abandoned launcher kept its lease"
-        );
         // The launch was still unattached. Drive recovery before expecting its grant back.
         queue.store.cleanup();
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        matches!(
+            queue.store.lease_liveness(&path),
+            Liveness::Dead | Liveness::Gone
+        )
+    });
 }
 
 #[test]

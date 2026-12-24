@@ -1,5 +1,6 @@
 //! Ownership for a test payload that runs in a queue launcher, including in another cgroup.
 
+use fastgate_base::test_wait::HUNG;
 use fastgate_queue::machine::procs::{exited_within, pin, same_process};
 use fastgate_queue::store::LaunchRecord;
 use rustix::process::{Signal, pidfd_send_signal};
@@ -95,7 +96,7 @@ printf '\n' >&0
 
 /// Publish readiness from the actual payload, then wait for the test's shutdown signal.
 pub(crate) fn hold_script() -> String {
-    format!("{ANNOUNCE}IFS= read -r -t 45 line || :")
+    format!("{ANNOUNCE}IFS= read -r line || :")
 }
 
 pub(super) struct Gate {
@@ -179,7 +180,7 @@ impl Gate {
 // The fixture record is four integers and a newline. A partial socket read
 // can time out or split the row. Keep the bytes and use one deadline.
 fn wait_for_readiness(stream: &UnixStream, mut starter: Option<&mut Child>) -> io::Result<String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + HUNG;
     let mut reader = BufReader::new(stream).take(128);
     let mut line = Vec::new();
     loop {
@@ -256,10 +257,7 @@ impl Processes {
     #[allow(dead_code)] // The CLI crash fixture kills the supervisor before emptying its slice.
     pub(super) fn kill_launcher(&self) {
         kill(&self.launcher, "launcher");
-        assert_eq!(
-            exited_within(&self.launcher, Duration::from_secs(4)),
-            Ok(true)
-        );
+        assert_eq!(exited_within(&self.launcher, HUNG), Ok(true));
     }
 
     pub(super) fn exited(&self) -> bool {
@@ -281,6 +279,6 @@ fn kill(pid: &OwnedFd, name: &str) {
 fn stop(pid: &OwnedFd) {
     if exited_within(pid, Duration::from_secs(4)) != Ok(true) {
         let _ = pidfd_send_signal(pid, Signal::KILL);
-        let _ = exited_within(pid, Duration::from_secs(4));
+        let _ = exited_within(pid, HUNG);
     }
 }

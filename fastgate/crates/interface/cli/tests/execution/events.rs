@@ -2,6 +2,7 @@ mod review;
 mod stopped_output;
 
 use crate::common::{self, LIGHT_JOBS, PORTABLE_LINK, Sample, code, fixture, stdout};
+use fastgate_base::test_wait::HUNG;
 use serde_json::Value;
 use std::{
     fs,
@@ -9,7 +10,6 @@ use std::{
     path::Path,
     process::{Child, Stdio},
     sync::mpsc,
-    time::Duration,
 };
 
 #[test]
@@ -166,7 +166,7 @@ fn pipe(child: &mut Child) -> mpsc::Receiver<Value> {
 }
 
 fn until_failure(pipe: &mpsc::Receiver<Value>) -> Vec<Value> {
-    let cutoff = std::time::Instant::now() + Duration::from_secs(45);
+    let cutoff = std::time::Instant::now() + HUNG;
     let mut records = Vec::new();
     while let Ok(event) =
         pipe.recv_timeout(cutoff.saturating_duration_since(std::time::Instant::now()))
@@ -356,11 +356,11 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
         .spawn()
         .expect("run while the queue is full");
     let reader = pipe(&mut child);
-    let start = reader.recv_timeout(Duration::from_secs(15));
-    let waiting = reader.recv_timeout(Duration::from_secs(15));
+    let start = reader.recv_timeout(HUNG);
+    let waiting = reader.recv_timeout(HUNG);
     let cancelled = sample.run(&["queue", "cancel", "full"]);
     assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
-    assert_eq!(full.ends(Duration::from_secs(10)), Some(3));
+    assert_eq!(full.ends(), Some(3));
     let out = child.wait_with_output().expect("the job settled");
     assert_eq!(code(&out), 0);
     let waiting = waiting.expect("observed the wait over stdout");

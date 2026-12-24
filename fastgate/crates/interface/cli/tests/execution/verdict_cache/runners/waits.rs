@@ -1,8 +1,9 @@
 //! A `wrap` that never answers fastgate's question.
 
 use super::*;
-use crate::common::interrupt::{interrupt_when, output_within};
+use crate::common::interrupt::{STOPS, interrupt_when, output_within};
 use crate::common::{alive, fixture::shim, tidy};
+use fastgate_base::test_wait::HUNG;
 use rustix::process::{Pid, Signal, kill_process};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
@@ -60,7 +61,7 @@ fn a_coordinator_ends_its_question_when_the_starter_says_so() {
     let mut run = command.stdout(Stdio::piped()).spawn().unwrap();
     let pid = manager.dir().join("pid");
     let waits_for = |run: &mut Child, holds: &dyn Fn() -> bool| {
-        let end = Instant::now() + Duration::from_mins(2);
+        let end = Instant::now() + HUNG;
         while !holds() {
             if run.try_wait().unwrap().is_some() || Instant::now() >= end {
                 return false;
@@ -79,7 +80,7 @@ fn a_coordinator_ends_its_question_when_the_starter_says_so() {
     let ended = waits_for(&mut run, &|| !alive(sleeps));
     let held = alive(launcher.as_raw_nonzero().get());
     let _ = kill_process(launcher, Signal::CONT);
-    let out = output_within(run, Duration::from_mins(1), "the run did not end");
+    let out = output_within(run, STOPS, "the run did not end");
     assert!(
         ended && held,
         "ended: {ended}, and the launcher lived: {held}"

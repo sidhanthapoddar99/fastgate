@@ -2,6 +2,7 @@
 
 use crate::common;
 use crate::common::{Sample, code, stdout, write_script};
+use fastgate_base::test_wait::{HUNG, LOOK};
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule};
 
 #[test]
@@ -149,7 +150,7 @@ exec /bin/bash "$@"
 
 fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     let mut child = s
         .command()
@@ -161,14 +162,14 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
         .spawn()
         .expect("start the guard fixture");
     let ready = s.dir.path().join("guard-preflight");
-    let end = Instant::now() + Duration::from_secs(60);
+    let begun = Instant::now();
     while !ready.is_file() && child.try_wait().expect("status").is_none() {
-        if Instant::now() >= end {
+        if begun.elapsed() >= HUNG {
             let _ = child.kill();
             let _ = child.wait();
             panic!("the fixture never reached guard preflight");
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(LOOK);
     }
     let out = child.wait_with_output().expect("guard fixture finishes");
     assert!(

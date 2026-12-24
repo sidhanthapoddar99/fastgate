@@ -32,7 +32,7 @@ pub fn meet(own: &str, other: &str) {
     let Ok(asked) = env::var("FIXTURE_MEET") else { return };
     let other = if asked == "never" { "never" } else { other };
     fs::write(marks().join(own), std::process::id().to_string()).unwrap();
-    let late = Instant::now() + Duration::from_secs(40);
+    let late = Instant::now() + Duration::from_secs(300);
     while !marks().join(other).exists() {
         assert!(Instant::now() < late, "`{other}` never ran beside `{own}`");
         thread::sleep(Duration::from_millis(10));

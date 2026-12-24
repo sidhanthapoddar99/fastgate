@@ -1,6 +1,8 @@
 //! Fixtures that interrupt only a child this integration test spawned.
 
 use super::Sample;
+use super::busy::until_beside;
+use fastgate_base::test_wait::HUNG;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::os::fd::OwnedFd;
@@ -8,10 +10,10 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// How long a case may take, the `budget` of the target `cli-tests`. What comes before the interrupt
-/// is the fixture's own way there, a server's start or a build, and says nothing about fastgate. So a
-/// loaded machine may take all of it, and only a producer that never starts is a fault.
-const CASE_BUDGET: Duration = Duration::from_mins(3);
+/// How long a run may take to end once it is asked to. That is plenty on a busy machine, and less
+/// than fastgate itself waits for anything, so a run that only its own waits end is a fault. What it
+/// stops must go on for longer by itself.
+pub(crate) const STOPS: Duration = Duration::from_mins(1);
 
 /// A script for `sh` that kills the fastgate process that `nth`, a word of the shell, counts from it
 /// upwards, 1 being the nearest. The caller must have that many of its own above the script.
@@ -90,28 +92,11 @@ fn interrupt_with(
         .spawn()
         .expect("start fastgate");
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
-    let deadline = Instant::now() + CASE_BUDGET;
-    while !ready() {
-        if let Some(status) = child.try_wait().expect("status") {
-            let out = child.wait_with_output().expect("the early exit report");
-            let report = String::from_utf8_lossy(&out.stdout);
-            panic!("fastgate exited with {status} before the producer started\n{report}");
-        }
-        if Instant::now() >= deadline {
-            let _ = pidfd_send_signal(&pin, Signal::KILL);
-            let _ = child.wait();
-            panic!("producer did not start");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut child, "the producer started", &mut ready);
     inspect();
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
     release(pin);
-    output_within(
-        child,
-        Duration::from_secs(15),
-        "fastgate did not finish after interrupt",
-    )
+    output_within(child, STOPS, "fastgate did not finish after interrupt")
 }
 
 /// Drain both pipes while waiting for the exit. Even a small JSON report can
@@ -128,7 +113,13 @@ pub(crate) fn output_within(child: Child, limit: Duration, timeout: &str) -> Out
         Ok(result) => result.expect("fixture output"),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             let _ = pidfd_send_signal(&pin, Signal::KILL);
-            panic!("{timeout}");
+            // A program that the child started can hold the pipes open.
+            let said = receive.recv_timeout(Duration::from_secs(5));
+            let said = said.ok().and_then(Result::ok).map(|output| {
+                let said = [output.stdout, output.stderr].concat();
+                String::from_utf8_lossy(&said).into_owned()
+            });
+            panic!("{timeout}\n{}", said.unwrap_or_default());
         }
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("fixture reader stopped"),
     }
@@ -235,7 +226,7 @@ fn await_empty_linked_slice(dir: &Path) {
     )
     .expect("refused slice remains linked");
     // The startup acknowledgement can arrive while the supervisor is still exiting.
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + HUNG;
     let cutoff = MonotonicDeadline::from_instant(deadline).expect("counter cutoff");
     loop {
         let events = retirement_file(&pin, "cgroup.events", cutoff)

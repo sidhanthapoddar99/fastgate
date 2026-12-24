@@ -132,7 +132,7 @@ fn two_cases() -> Project {
                   per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
     let project = project(MACHINE, target);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\
-                ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 60\n";
+                ! mkdir 'GIT/red/first' || exit 1\ntouch 'GIT/red/ready'\nsleep 600\n";
     project.write("case", case);
     project.write("cases/1.txt", "one");
     project.write("cases/2.txt", "two");
@@ -243,7 +243,7 @@ fn a_run_that_was_killed_before_its_lease_was_stopped_ends_its_pass() {
     let killed = format!(
         "'{PROGRAM}' {FRESH} & run=$!\n\
          while [ ! -e '{git}/red/ready' ]; do sleep 0.05; done\nkill -9 $run; wait $run\n\
-         touch '{git}/red/gone'\nsleep 60\n"
+         touch '{git}/red/gone'\nsleep 600\n"
     );
     let alive = format!("'{PROGRAM}' {FRESH}");
     for (script, until, ends) in [(&killed, "red/gone", true), (&alive, "red/ready", false)] {

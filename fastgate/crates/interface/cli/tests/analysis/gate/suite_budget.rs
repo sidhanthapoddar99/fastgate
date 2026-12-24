@@ -21,7 +21,7 @@ std::thread::spawn(move || {
     send.send(peers).unwrap();
 });
 // Neither reader can give up its grant before both have started beside Rust.
-let peers = ready.recv_timeout(std::time::Duration::from_secs(15))
+let peers = ready.recv_timeout(std::time::Duration::from_secs(300))
     .expect("both sibling jobs must start while Rust holds its grant");
 for mut peer in peers {
     writeln!(peer, "ready").unwrap();

@@ -3,10 +3,10 @@
 
 use super::*;
 use crate::common::{Sample, stderr};
+use fastgate_base::test_wait::HUNG;
 use fastgate_fake_systemd::{Call, FakeSystemd, Gate, Rule};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 /// A transient user scope with a memory limit, stopped on drop.
 struct Capped(String);
@@ -194,7 +194,7 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     cap.set("1G");
     let output = crate::common::interrupt::output_within(
         child,
-        Duration::from_secs(10),
+        HUNG,
         "the run still waits for room it can never have",
     );
     let err = stderr(&output);
@@ -234,10 +234,7 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
             .and(|call| call.args.contains("fast-gate launch late-limit+") && scope(call))
             .before(move |_| {
                 asked.open();
-                assert!(
-                    limited.wait_for(Duration::from_secs(60)),
-                    "the limit never came"
-                );
+                assert!(limited.wait_for(HUNG), "the limit never came");
             })
     };
     let bus = FakeSystemd::start(vec![held]).expect("fake bus");
@@ -262,10 +259,7 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
             .spawn()
             .expect("runs"),
     ));
-    assert!(
-        asked.wait_for(Duration::from_secs(60)),
-        "no scope was asked for"
-    );
+    assert!(asked.wait_for(HUNG), "no scope was asked for");
     cap.set("2G");
     limited.open();
     let child = pending.0.take().expect("starter");

@@ -198,7 +198,7 @@ mod tests {
         let early = rx.recv_timeout(std::time::Duration::from_millis(300));
         assert!(early.is_err(), "the second admission waits for the first");
         first.release().expect("release the first admission");
-        rx.recv_timeout(std::time::Duration::from_secs(5))
+        rx.recv_timeout(fastgate_base::test_wait::HUNG)
             .expect("then it is let in");
         waiter.join().expect("the waiter");
     }

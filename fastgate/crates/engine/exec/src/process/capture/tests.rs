@@ -4,6 +4,7 @@ use crate::isolation::systemd::scope;
 use crate::process::guard;
 use crate::rerun;
 use crate::scratch::Scratch;
+use fastgate_base::test_wait::HUNG;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -200,7 +201,7 @@ exit 0"#;
     let oomd = {
         let (named, go) = (named.clone(), go.clone());
         std::thread::spawn(move || {
-            let end = std::time::Instant::now() + Duration::from_secs(20);
+            let end = std::time::Instant::now() + HUNG;
             while std::time::Instant::now() < end {
                 if let Ok(scope) = std::fs::read_to_string(&named) {
                     rustix::fs::setxattr(

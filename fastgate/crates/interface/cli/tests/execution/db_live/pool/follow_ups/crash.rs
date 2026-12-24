@@ -1,6 +1,6 @@
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use fastgate_queue::machine::procs;
-use std::time::Duration;
 
 #[test]
 fn gc_retires_owned_pool_leases_after_a_killed_session() {
@@ -44,7 +44,7 @@ wait_for finish
     // dies, so the worker ends without any cleanup, as in a crash. Signalling it from here would
     // race that kill.
     assert!(
-        procs::exited_within(&payload, Duration::from_secs(30)).unwrap(),
+        procs::exited_within(&payload, HUNG).unwrap(),
         "the launcher ends the worker when its starter dies"
     );
     wait_for_retirement(&store(&sample), &run.queue_run);

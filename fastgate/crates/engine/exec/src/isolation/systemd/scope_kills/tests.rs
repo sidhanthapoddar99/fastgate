@@ -1,6 +1,7 @@
 use super::tree::{hierarchical, marked_below, marked_below_after};
 use super::*;
 use crate::isolation::systemd::cgroup::manager;
+use fastgate_base::test_wait::HUNG;
 use rustix::fs::{XattrFlags, setxattr};
 use std::fs;
 
@@ -369,7 +370,7 @@ fn started_scope(
         .spawn()
         .expect("start the fixture scope");
     assert!(
-        wait_for(Duration::from_secs(10), || fs::read_to_string(&sleeper)
+        wait_for(HUNG, || fs::read_to_string(&sleeper)
             .is_ok_and(|pid| pid.ends_with('\n'))),
         "the fixture never started its sleeper"
     );
@@ -407,7 +408,7 @@ fn a_scope_whose_group_bit_was_reset_still_ends_whole_on_an_oom_kill() {
     assert!(manager::available(), "the test needs the user manager");
     let root = tempfile::tempdir().expect("fixture");
     let go = root.path().join("go");
-    let script = r#"sleep 120 & echo $! > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done
+    let script = r#"sleep 600 & echo $! > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done
 ( echo 1000 > /proc/self/oom_score_adj; x=$(head -c 536870912 /dev/zero | tr '\0' a) )
 wait"#;
     let limits = ["-p", "MemoryMax=128M", "-p", "MemorySwapMax=0"];
@@ -420,7 +421,7 @@ wait"#;
         "0\n"
     );
     fs::write(&go, "").expect("release the allocator");
-    let whole = wait_for(Duration::from_secs(10), || !populated(&dir));
+    let whole = wait_for(HUNG, || !populated(&dir));
     let rose = counted.killed();
     drop(stopped);
     let _ = child.wait();
@@ -437,7 +438,7 @@ wait"#;
 fn a_watched_scope_ends_whole_when_systemd_oomd_marks_it() {
     assert!(manager::available(), "the test needs the user manager");
     let root = tempfile::tempdir().expect("fixture");
-    let script = r#"sleep 120 & echo $! > "$1"; wait"#;
+    let script = r#"sleep 600 & echo $! > "$1"; wait"#;
     let (stopped, mut child, dir) = started_scope("fgmark", &[], script, root.path());
     end_whole(&dir, Instant::now() + Duration::from_secs(30)).expect("watch the scope");
     rustix::fs::setxattr(
@@ -447,7 +448,7 @@ fn a_watched_scope_ends_whole_when_systemd_oomd_marks_it() {
         rustix::fs::XattrFlags::empty(),
     )
     .expect("stand in for systemd-oomd");
-    let whole = wait_for(Duration::from_secs(5), || !populated(&dir));
+    let whole = wait_for(HUNG, || !populated(&dir));
     let seen = marked_below(dir.parent().expect("the fixture slice"));
     drop(stopped);
     let _ = child.wait();

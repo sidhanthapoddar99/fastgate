@@ -69,7 +69,7 @@ impl Build {
             stamp(&statat(CWD, &probe, AtFlags::SYMLINK_NOFOLLOW).unwrap())
         };
         let last = at("last");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + HUNG;
         loop {
             let now = at("now");
             if now > last {

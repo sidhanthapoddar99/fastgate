@@ -32,11 +32,7 @@ fn start(project: &Project, words: &str) -> Child {
 #[track_caller]
 fn is_held(project: &Project, child: &mut Child) {
     let held = steps(project).join("held");
-    until(|| {
-        let ended = child.try_wait().expect("a state");
-        assert!(ended.is_none(), "it came to no such step: {ended:?}");
-        held.exists()
-    });
+    until_beside(child, "it came to its step", || held.exists());
 }
 
 /// Kills every process of the run `child`, which is held.
@@ -56,7 +52,9 @@ fn red_and_killed(project: &Project, words: &str, step: &str, marked: Option<&Pa
     let other = project.git.join("other");
     fs::create_dir(&other).expect("a folder");
     let mut run = start(project, words);
-    until(|| other.join("first").is_dir());
+    until_beside(&mut run, "the other run began", || {
+        other.join("first").is_dir()
+    });
     project.fresh_once("the other run is under way");
     let shut = marked.map(|mark| {
         fs::create_dir(mark).expect("a folder in the place of the mark");

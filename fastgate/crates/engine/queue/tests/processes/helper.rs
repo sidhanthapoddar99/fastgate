@@ -3,6 +3,7 @@
 
 use super::held;
 use fastgate_base::RunId;
+use fastgate_base::test_wait::{HUNG, once};
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
 use fastgate_schedule::{Class, Limits, Request, Wait};
@@ -119,19 +120,14 @@ pub(super) fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
     held_command(root, Mode::HoldChild, "h", threads, plain)
 }
 
-/// Waits up to 20 s for the process ID written to `file`.
+/// Waits for the process ID written to `file`.
+#[track_caller]
 pub(super) fn await_pid(file: &Path) -> u32 {
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(pid) = std::fs::read_to_string(file)
-            .ok()
-            .and_then(|text| text.trim().parse().ok())
-        {
-            return pid;
-        }
-        assert!(Instant::now() < end, "{} was never written", file.display());
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    once(|| {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let missing = |_| format!("a process ID in {}", file.display());
+        text.trim().parse().map_err(missing)
+    })
 }
 
 /// As [`descendant`] with no systemd, its command having started a leaf in a process group of
@@ -284,16 +280,9 @@ pub(super) fn started(
 }
 
 /// Waits until `root/<name>` exists, and returns what it holds.
+#[track_caller]
 pub(super) fn await_file(root: &Path, name: &str) -> String {
-    let path = root.join(name);
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            return text;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("{} never appeared", path.display());
+    once(|| std::fs::read_to_string(root.join(name)).map_err(|_| name))
 }
 
 /// Whether `root/<name>` appears within `wait`.
@@ -433,7 +422,7 @@ pub(super) fn run_helper() {
             // The launcher's subreaper owns this child after the helper exits.
             #[allow(clippy::zombie_processes)]
             let _detached = Command::new("setsid")
-                .args(["sh", "-c", "echo $$ > detached-pid; exec sleep 60"])
+                .args(["sh", "-c", "echo $$ > detached-pid; exec sleep 600"])
                 .current_dir(&root)
                 .spawn()
                 .expect("detached process");
@@ -470,7 +459,7 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
                 let leaf = root.join("leaf-pid");
                 let leaf = leaf.to_str().expect("a UTF-8 fixture path");
                 format!(
-                    "setsid sleep 60 & echo $! > '{leaf}.tmp'; mv '{leaf}.tmp' '{leaf}'; {}",
+                    "setsid sleep 600 & echo $! > '{leaf}.tmp'; mv '{leaf}.tmp' '{leaf}'; {}",
                     held::hold_script()
                 )
             } else {
@@ -517,7 +506,7 @@ fn await_descendant(started: fastgate_queue::Started) -> u32 {
     use fastgate_queue::machine::procs::{exited_within, pin};
 
     let launcher = pin(started.pid()).expect("pin launcher");
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + HUNG;
     loop {
         if let Some(pid) = started.command_pid() {
             return pid;
@@ -538,14 +527,7 @@ pub(super) fn command_pid(started: &fastgate_queue::Started) -> u32 {
 }
 
 pub(super) fn command_identity(started: &fastgate_queue::Started) -> (u32, u64) {
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end {
-        if let Some(identity) = started.command_identity() {
-            return identity;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("the launcher never said the command started");
+    once(|| started.command_identity().ok_or("the start of the command"))
 }
 
 fn claim(q: &Queue, req: Request, root: &Path, run: &str) {

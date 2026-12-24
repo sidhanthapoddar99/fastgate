@@ -71,7 +71,7 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
         (&nested, "fail"),
     ];
     let during = "[ \"${PWD##*/}\" != web ] || [ ! -e ../.git/dies ] || kill -9 $PPID\n\
-                  grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 60\n";
+                  grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 600\n";
     for (words, how) in ways {
         project.write(&format!(".git/{how}"), "");
         project.write(".git/during", during);
@@ -102,7 +102,7 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
 fn a_check_that_was_killed_beside_another_one_ends_its_pass() {
     let project = Project::new();
     project.settled("ts", "the first check");
-    let during = ": > \"../.git/${PWD##*/}.up\"\n[ ! -e ../.git/waits ] || sleep 60\n";
+    let during = ": > \"../.git/${PWD##*/}.up\"\n[ ! -e ../.git/waits ] || sleep 600\n";
     let program = env!("CARGO_BIN_EXE_fastgate");
     let start = |unit: &str| format!("'{program}' typecheck {unit} --no-cache & {unit}=$!");
     let up = |folder: &str| format!("while [ ! -e .git/{folder}.up ]; do sleep 0.05; done");

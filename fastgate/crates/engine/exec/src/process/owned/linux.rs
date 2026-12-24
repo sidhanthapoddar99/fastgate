@@ -382,20 +382,15 @@ mod stop_reap_tests {
     use super::reap_exited;
     use std::collections::BTreeSet;
     use std::process::Command;
-    use std::time::{Duration, Instant};
 
     /// Waits until the kernel shows `pid` ended and unreaped, without reaping it.
     fn ended(pid: i32) {
         use rustix::process::{Pid, WaitId, waitid};
         let id = Pid::from_raw(pid).expect("a process ID");
-        let end = Instant::now() + Duration::from_secs(10);
-        while !matches!(
-            waitid(WaitId::Pid(id), fastgate_base::reaper::OBSERVE_EXIT),
-            Ok(Some(_))
-        ) {
-            assert!(Instant::now() < end, "the child never ended");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        fastgate_base::test_wait::until("the child to end", || {
+            let ended = waitid(WaitId::Pid(id), fastgate_base::reaper::OBSERVE_EXIT);
+            matches!(ended, Ok(Some(_)))
+        });
     }
 
     #[test]

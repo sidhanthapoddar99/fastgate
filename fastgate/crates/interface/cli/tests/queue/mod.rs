@@ -16,6 +16,7 @@ mod sizing;
 mod steer;
 
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr, write};
+use fastgate_base::test_wait::{HUNG, once};
 use serde_json::Value;
 use std::io::{Read, Seek};
 use std::process::{Child, Command, Stdio};
@@ -150,7 +151,7 @@ impl Bg {
         proof.kill_launcher();
         proof.kill_payload();
         assert_eq!(
-            fastgate_queue::machine::procs::exited_within(&proof.payload, Duration::from_secs(4)),
+            fastgate_queue::machine::procs::exited_within(&proof.payload, HUNG),
             Ok(true)
         );
     }
@@ -168,32 +169,29 @@ impl Bg {
         }
     }
 
-    /// Its exit code once it ends within `limit`; `None` for a signal.
+    /// Its exit code once it ends; `None` for a signal.
     #[track_caller]
-    pub(crate) fn ends(&mut self, limit: Duration) -> Option<i32> {
-        self.wait_for_exit(limit)
-            .unwrap_or_else(|| panic!("the run did not end within {limit:?}"))
-            .code()
+    pub(crate) fn ends(&mut self) -> Option<i32> {
+        let ended = self.wait_for_exit(HUNG);
+        ended.expect("the run did not end").code()
     }
 }
 
 /// Waits until `run`'s command has started.
+#[track_caller]
 pub(crate) fn launched(s: &Sample, run: &str) {
     let record = s
         .runtime()
         .join(format!("fastgate/queue/v5/leases/{run}.run"));
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
+    once(|| {
         let doc: Value = std::fs::read(&record)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if doc["stage"] == "running" {
-            return;
-        }
-        assert!(Instant::now() < end, "run {run} never started: {doc}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        let runs = doc["stage"] == "running";
+        runs.then_some(())
+            .ok_or_else(|| format!("run {run} to start: {doc}"))
+    });
 }
 
 pub(crate) fn queue(s: &Sample) -> Value {
@@ -203,20 +201,16 @@ pub(crate) fn queue(s: &Sample) -> Value {
 }
 
 /// Waits until the queue shows `running` runs and `waiting` waiters.
+#[track_caller]
 pub(crate) fn settles(s: &Sample, running: usize, waiting: usize) -> Value {
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
+    once(|| {
         let q = queue(s);
         let n = |k: &str| q[k].as_array().map_or(0, Vec::len);
         if n("running") == running && n("waiting") == waiting {
-            return q;
+            return Ok(q);
         }
-        assert!(
-            Instant::now() < end,
-            "the queue never showed {running} running and {waiting} waiting: {q:#}"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        Err(format!("{running} running and {waiting} waiting: {q:#}"))
+    })
 }
 
 /// The steering fixtures need two threads only when the caller can ask for them.

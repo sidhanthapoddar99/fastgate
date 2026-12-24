@@ -2,6 +2,7 @@
 //! lock, a launch record, a process group or a folder that cannot be read keeps it.
 
 use fastgate_base::RunId;
+use fastgate_base::test_wait::once;
 use fastgate_queue::TreeState;
 use fastgate_queue::machine::procs;
 use fastgate_queue::store::{LaunchRecord, Stage};
@@ -81,7 +82,7 @@ fn a_process_group_without_systemd_keeps_its_lease_until_it_ends() {
 fn abandoned_group(dir: &Path) -> (LaunchRecord, u32) {
     let file = dir.join("member");
     let mut leader = std::process::Command::new("/bin/sh")
-        .args(["-c", "sleep 30 & echo $! > \"$1\"", "orphan"])
+        .args(["-c", "sleep 600 & echo $! > \"$1\"", "orphan"])
         .arg(&file)
         .process_group(0)
         .spawn()
@@ -89,17 +90,10 @@ fn abandoned_group(dir: &Path) -> (LaunchRecord, u32) {
     let pid = leader.id();
     let start = procs::start_of(pid).expect("its start");
     assert!(leader.wait().expect("it exits").success());
-    let end = std::time::Instant::now() + Duration::from_secs(30);
-    let member = loop {
-        if let Some(pid) = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-        {
-            break pid;
-        }
-        assert!(std::time::Instant::now() < end, "the member wrote its ID");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let member = once(|| {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        text.trim().parse().map_err(|_| "the member's ID")
+    });
     let mut record = LaunchRecord::admitted();
     record.stage = Stage::Running;
     record.registered = None;

@@ -3,6 +3,7 @@
 
 use super::{RUFF, fixture, fs};
 use crate::common::{Sample, code, git};
+use fastgate_base::test_wait::{HUNG, LOOK};
 use serde_json::Value;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -190,7 +191,7 @@ fn while_the_database_writes(sample: &Sample, mode: u32) -> Option<(Value, Outpu
     ruff_that(
         sample,
         &format!(
-            "touch '{}'\ni=0\nwhile [ ! -e '{}' ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i + 1)); done",
+            "touch '{}'\ni=0\nwhile [ ! -e '{}' ] && [ $i -lt 30000 ]; do sleep 0.01; i=$((i + 1)); done",
             started.display(),
             written.display()
         ),
@@ -218,11 +219,11 @@ fn while_the_database_writes(sample: &Sample, mode: u32) -> Option<(Value, Outpu
     Some((doc, out))
 }
 
-/// Does `act` once the tool has marked `started`, or after a minute; says whether it had.
+/// Does `act` once the tool has marked `started`, or hangs; says whether it had.
 fn once_started(started: &Path, act: impl FnOnce()) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !started.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+    let begun = std::time::Instant::now();
+    while !started.exists() && begun.elapsed() < HUNG {
+        std::thread::sleep(LOOK);
     }
     act();
     started.exists()

@@ -52,6 +52,8 @@ pub mod sync;
 pub mod terminal;
 #[cfg(any(test, feature = "test-git"))]
 pub mod test_git;
+#[cfg(any(test, feature = "test-wait"))]
+pub mod test_wait;
 pub mod threads;
 pub mod time;
 pub mod trace;

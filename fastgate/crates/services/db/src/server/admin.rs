@@ -112,6 +112,7 @@ fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::test_wait::until;
 
     #[test]
     fn management_places_are_bounded_and_leave_one_for_the_build() {
@@ -138,17 +139,12 @@ mod tests {
     /// Waits until a thread is blocked on one of the management places of `port`.
     fn until_one_waits(port: u16) {
         let directory = lock::admission_dir().unwrap();
-        let blocked = || {
+        until("a taker to wait", || {
             (0..2).any(|index| {
                 let place = directory.join(format!("postgres-{port}-{index}.lock"));
                 lock::blocked_waiters(&place).unwrap() > 0
             })
-        };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !blocked() {
-            assert!(std::time::Instant::now() < deadline, "no taker waited");
-            std::thread::yield_now();
-        }
+        });
     }
 
     /// A taker that finds every place taken waits for one, and gets whichever is let go first,
@@ -238,14 +234,9 @@ mod tests {
             })
             .collect();
         until_one_waits(port);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while board::watchers(&places).0 < 2 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "no watcher on each place"
-            );
-            std::thread::yield_now();
-        }
+        until("a watcher on each place", || {
+            board::watchers(&places).0 >= 2
+        });
         assert_eq!(
             board::watchers(&places),
             (2, 2),

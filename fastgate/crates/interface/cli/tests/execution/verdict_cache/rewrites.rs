@@ -4,6 +4,7 @@
 
 use super::whole::{COMMAND, NOTE, Project, why};
 use crate::common::{assert_moved, commit, document};
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 
@@ -241,14 +242,7 @@ fn an_omitted_ignored_file_changed_and_put_back_between_two_reads_stores_no_pass
         let report = project.run_held(|project| {
             project.write("data/notes.md", "B");
             project.write(".git/release", "");
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while !project.git.join("read").is_file() {
-                assert!(
-                    std::time::Instant::now() < until,
-                    "the second read never came"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            until("the second read", || project.git.join("read").is_file());
             project.write("data/notes.md", "A");
             project.write(".git/restored", "");
         });

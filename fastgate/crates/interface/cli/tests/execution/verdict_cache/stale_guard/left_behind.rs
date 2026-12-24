@@ -5,9 +5,9 @@ use super::{FAILING_LIB, PASSING_LIB, commit_workspace, workspace, write_with_re
 use crate::common::cargo::{write_crate, write_workspace};
 use crate::common::{Sample, document, fixture, target, write};
 use crate::execution::verdict_cache::rust::run_targets;
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
-use std::time::Duration;
 
 /// Another run builds a stale library again and records it, after Cargo judged it here and before
 /// the guard reads what Cargo said. That record vouches for the new library only: the tests of this
@@ -56,7 +56,7 @@ if [ "$1" = test ]; then
         (cd "$cd_to" && "$real" "$@") > out 2> err; code=$?
         touch judged
         tries=0
-        while [ ! -e go ] && [ $tries -lt 1200 ]; do sleep 0.05; tries=$((tries + 1)); done
+        while [ ! -e go ] && [ $tries -lt 6000 ]; do sleep 0.05; tries=$((tries + 1)); done
         cat out; cat err >&2
         exit $code
     fi
@@ -74,11 +74,7 @@ fi
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("the held run starts");
-        let begun = std::time::Instant::now();
-        while !at("judged").exists() {
-            assert!(begun.elapsed() < Duration::from_secs(60), "Cargo never ran");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until("Cargo runs", || at("judged").exists());
         let (exit, report) = run_targets(&project, &["--no-cache"], &["peer"], &[]);
         assert_eq!(exit, 0, "{report}");
         fs::write(at("go"), "").expect("go");

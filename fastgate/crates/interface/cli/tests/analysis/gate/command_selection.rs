@@ -3,12 +3,12 @@
 
 use super::command_units::{commands, unit, unit_at};
 use super::{CONFIG, fifo, fixture, gate, guard_off, statuses, with_test_command};
+use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, Sample, commit};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 /// The gate fixture's test target with a command unit as the only unit of the lint and the
 /// typecheck rung.
@@ -157,18 +157,7 @@ pub(super) fn paused(sample: &Sample, args: &[&str], between: impl FnOnce(&Path)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !ready.is_file() {
-        if child.try_wait().unwrap().is_some() {
-            let out = child.wait_with_output().unwrap();
-            panic!(
-                "the gate ended before its tests: {}",
-                String::from_utf8_lossy(&out.stdout)
-            );
-        }
-        assert!(Instant::now() < deadline, "the test rung never started");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut child, "the test rung started", || ready.is_file());
     between(root);
     fs::remove_file(&release).unwrap();
     drop(barrier);

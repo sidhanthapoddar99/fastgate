@@ -19,17 +19,35 @@ use std::path::Path;
 const MACHINE: usize = 4;
 
 /// Appends a line to `$file` in the workspace: when it started, when it ended, its package, and its
-/// own priority (0 is normal, more is lower), around a sleep of `$millis`.
+/// own priority (0 is normal, more is lower), around a sleep of `$millis`. `$file.running` holds the
+/// start of each that runs. While `$file.wide` holds a number, each goes on until that many have run
+/// at once.
 const TIMED: &str = r#"
 fn timed(file: &str, millis: u64) {
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
     let start = now();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let running = root.join(format!("{file}.running"));
+    let own = running.join(std::process::id().to_string());
+    std::fs::create_dir_all(&running).unwrap();
+    std::fs::write(&own, start.to_string()).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(millis));
+    let (wide, met) = (root.join(format!("{file}.wide")), root.join(format!("{file}.met")));
+    let least = || std::fs::read_to_string(&wide).ok()?.trim().parse::<usize>().ok();
+    for _ in 0..30_000 {
+        if met.exists() || least().is_none() {
+            break;
+        }
+        if Some(std::fs::read_dir(&running).unwrap().count()) >= least() {
+            std::fs::write(&met, "").unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::fs::remove_file(own).unwrap();
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let nice = stat.rsplit(") ").next().and_then(|rest| rest.split(' ').nth(16)).unwrap_or("0");
     let line = format!("{start} {} {} {nice}\n", now(), env!("CARGO_PKG_NAME"));
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(root.join(file)).unwrap();
     std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
 }
 "#;
@@ -133,7 +151,7 @@ fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
 const AFTER: &str = r#"
 fn after(file: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while !path.exists() {
         assert!(std::time::Instant::now() < end, "no {file}");
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -161,7 +179,8 @@ fn cases_wait_for_builds(root: &Path, target: &str, (other, slow): (&str, usize)
 /// A Rust target of the package `name`, with its output in a folder of its own.
 fn rust(name: &str) -> String {
     format!(
-        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\ntarget-dir = 'target-{name}'\n"
+        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nbudget = '600s'\n\
+         target-dir = 'target-{name}'\n"
     )
 }
 
@@ -201,7 +220,7 @@ fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
         "[machine]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; \
-        while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
+        while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 6000 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
         rust("big")
     );

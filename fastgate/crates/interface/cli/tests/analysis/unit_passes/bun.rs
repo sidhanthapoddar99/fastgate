@@ -4,9 +4,10 @@
 
 use super::Project;
 use crate::common::{commit, document, guard_off, stdout};
+use fastgate_base::test_wait::once;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Logs `warm` or `cold` for each check in `.git/bun.calls`, writes its state file when warm, and fails while `.git/fail` is there,
 /// which no key holds: so a check with state and one without can disagree on the same inputs.
@@ -166,15 +167,11 @@ fn a_failure_while_another_run_holds_the_state_clears_the_gates_pass() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("it starts");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while calls(&project).len() < 3 {
-        assert!(
-            Instant::now() < deadline,
-            "Bun was never called: {:?}",
-            calls(&project)
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    once(|| {
+        let calls = calls(&project);
+        let missing = format!("the calls of Bun: {calls:?}");
+        (calls.len() >= 3).then_some(()).ok_or(missing)
+    });
     assert_eq!(
         calls(&project),
         ["warm", "cold", "cold"],

@@ -174,7 +174,7 @@ fn concurrent_rust_borrowers_recheck_private_state_while_both_are_live() {
         let barrier = r#"
             use std::{io::Read,net::TcpStream,time::Duration};
             let mut stream=TcpStream::connect(("127.0.0.1",PORT)).unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
             stream.write_all(b"x").unwrap();
             let mut mark=[0];
             stream.read_exact(&mut mark).unwrap();

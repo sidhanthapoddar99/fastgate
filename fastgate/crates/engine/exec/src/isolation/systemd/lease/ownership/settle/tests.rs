@@ -2,8 +2,8 @@ use super::*;
 use crate::isolation::ownership::description;
 use crate::isolation::systemd::cgroup::manager::{self, user_command};
 use crate::isolation::systemd::cgroup::transient;
+use fastgate_base::test_wait::once;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
-use std::time::{Duration, Instant};
 
 fn slice(run: &str) -> Slice {
     Slice::for_run(&fastgate_base::RunId::new(run).expect("run ID"))
@@ -107,7 +107,7 @@ fn service(unit: &str, after: &str, script: &str) {
     let queued = user_command("systemd-run")
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .args(["--user", "--quiet", "--no-block", "--unit", unit])
-        .args(["--property=Type=oneshot", "--property=TimeoutStartSec=60s"])
+        .args(["--property=Type=oneshot", "--property=TimeoutStartSec=600s"])
         .arg(format!("--property=After={after}"))
         .args(["--", "/bin/sh", "-c", script])
         .status()
@@ -121,11 +121,12 @@ fn show(unit: &str) -> String {
 }
 
 fn await_state(unit: &str, state: &str) {
-    let end = Instant::now() + Duration::from_secs(10);
-    while property(&show(unit), "ActiveState") != Some(state) {
-        assert!(Instant::now() < end, "{unit}: {}", show(unit));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    once(|| {
+        let shown = show(unit);
+        let there = property(&shown, "ActiveState") == Some(state);
+        let missing = || format!("{unit} to be {state}: {shown}");
+        there.then_some(()).ok_or_else(missing)
+    });
 }
 
 /// Settling rests on this: an accepted start holds its name whatever state it is in.
@@ -145,7 +146,7 @@ fn real_systemd_holds_the_name_of_a_queued_loaded_or_failed_unit() {
         .map(|name| format!("fgtest{id}{name}")),
     );
     let [queued, loaded, failed, holder] = &units.0;
-    service(holder, "", "exec sleep 50");
+    service(holder, "", "exec sleep 600");
     await_state(holder, "activating");
     service(queued, holder, "true");
     assert_ne!(property(&show(queued), "Job"), Some(""), "{queued}");

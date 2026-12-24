@@ -7,6 +7,7 @@ use crate::launch::{Launch, Started};
 use crate::machine::{cgroup, procs};
 use crate::store::LaunchRecord;
 use fastgate_base::sync::lock;
+use fastgate_base::test_wait::until;
 use fastgate_schedule::model::Class;
 
 type Lent = fastgate_diag::Result<()>;
@@ -302,11 +303,9 @@ fn a_run_that_uses_nearly_all_of_its_own_gives_all_of_a_loan_back() {
     const OWN: u64 = 256 << 20;
     let run = Runs::on(root, OWN, "head -c 243000000 /dev/zero");
     let slice = run.record().slice_dir.unwrap();
-    let limit = Instant::now() + Duration::from_secs(30);
-    while cgroup::taken(&slice).unwrap() < OWN / 10 * 9 && Instant::now() < limit {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(cgroup::taken(&slice).unwrap() > OWN / 10 * 9);
+    until("the run to use nearly all", || {
+        cgroup::taken(&slice).unwrap() > OWN / 10 * 9
+    });
     let events = run.events();
     assert_eq!(run.lend(&events, 2, 2), 2);
     assert_eq!(run.lend(&events, 0, 0), 0);
@@ -326,10 +325,9 @@ fn the_queue_knows_what_a_run_holds_while_it_reads_the_machine() {
     const OWN: u64 = 256 << 20;
     let run = Runs::on(root, OWN, "head -c 243000000 /dev/zero");
     let slice = run.record().slice_dir.unwrap();
-    let limit = Instant::now() + Duration::from_secs(30);
-    while cgroup::taken(&slice).unwrap() < OWN / 10 * 9 && Instant::now() < limit {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the run to use nearly all", || {
+        cgroup::taken(&slice).unwrap() > OWN / 10 * 9
+    });
     let queue = scoped(&run.lease.store);
     let own = run.lease.registration();
     let admission = run.lease.store.admission().unwrap();
@@ -367,11 +365,7 @@ fn a_loan_goes_back_for_a_run_that_waits() {
     let admission = run.lease.store.admission().unwrap();
     let waits = run.lease.store.write_ticket(&admission, &ticket).unwrap();
     admission.release().unwrap();
-    let limit = Instant::now() + Duration::from_secs(30);
-    while !events.changed() && Instant::now() < limit {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(events.changed(), "it hears of the run");
+    until("it hears of the run", || events.changed());
     for (uses, left) in [(3, 3), (1, 1), (0, 0)] {
         assert_eq!(run.lend(&events, 4, uses), left);
         assert_eq!(run.stands(), (8, 4 + left, 4));

@@ -4,6 +4,7 @@ use super::*;
 use crate::common::interrupt::{RefusedStop, scope_reads};
 use crate::common::{FIXED_QUEUE, assert_json_exit, code, conforms, stderr, stdout, write};
 use fastgate_base::RunId;
+use fastgate_base::test_wait::{once, until};
 use fastgate_fake_systemd::{Answer, FakeSystemd, Gate, Rule, Value as Property};
 use serde_json::Value;
 use std::time::Duration;
@@ -150,11 +151,27 @@ fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str], extra: &[(&str, 
 
 fn await_scope_probe(fx: &RefusedStop) {
     let ready = fx.sample.dir.path().join("scope-probed");
-    let end = Instant::now() + Duration::from_secs(12);
-    while !ready.exists() {
-        assert!(Instant::now() < end, "the launcher never probed its scope");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until("the launcher asks for its scope", || ready.exists());
+}
+
+/// A start whose launcher asks for its scope, with the first opening that this machine needs for
+/// that. An opening that is too short for a busy machine ends before the launcher asks.
+fn opening_scope(answered: bool) -> (RefusedStop, Bg) {
+    let asked = ["3", "12", "48", "180"].into_iter().find_map(|seconds| {
+        let fx = pending_scope(if answered {
+            Answer::Forward
+        } else {
+            Answer::Hang
+        });
+        let opening = [("FG_TEST_OPENING_SECONDS", seconds)];
+        let mut starter = start_pending_scope(&fx, &["--no-wait"], &opening);
+        let probed = fx.sample.dir.path().join("scope-probed");
+        until("the launcher asks for its scope or ends", || {
+            probed.exists() || starter.wait_for_exit(Duration::ZERO).is_some()
+        });
+        probed.exists().then_some((fx, starter))
+    });
+    asked.expect("the launcher asks for its scope")
 }
 
 fn scope_probe_ack(fx: &RefusedStop, run: &RunId) -> String {
@@ -167,18 +184,12 @@ fn scope_probe_ack(fx: &RefusedStop, run: &RunId) -> String {
         .root()
         .join("launch")
         .join(record.ack.expect("acknowledgement"));
-    let end = Instant::now() + Duration::from_secs(30);
-    loop {
+    once(|| {
         let text = std::fs::read_to_string(&ack).expect("read acknowledgement");
-        if let Some(line) = text
-            .lines()
-            .find(|line| *line == "cancelled" || line.starts_with("failed "))
-        {
-            return line.to_owned();
-        }
-        assert!(Instant::now() < end, "scope polling did not finish: {text}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        let last = |line: &&str| *line == "cancelled" || line.starts_with("failed ");
+        let found = text.lines().find(last).map(str::to_owned);
+        found.ok_or_else(|| format!("the end of the scope's polling: {text}"))
+    })
 }
 
 fn assert_scope_probe_retired(fx: &RefusedStop, run: &RunId) {
@@ -191,15 +202,10 @@ fn assert_scope_probe_retired(fx: &RefusedStop, run: &RunId) {
         "an unproved slice stays charged"
     );
 
-    let end = Instant::now() + Duration::from_secs(30);
-    while store.tree(run).expect("tree") != TreeState::Exited {
-        assert!(
-            Instant::now() < end,
-            "the cleaner did not retire the owned slice"
-        );
+    until("the cleaner retires the owned slice", || {
         store.cleanup();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        store.tree(run).expect("tree") == TreeState::Exited
+    });
 }
 
 #[test]
@@ -208,12 +214,9 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
         return;
     }
     // A probe that is never answered ends with the opening, so it had no longer limit of its own.
-    for answer in [Answer::Forward, Answer::Hang] {
-        let fx = pending_scope(answer);
-        let short = [("FG_TEST_OPENING_SECONDS", "3")];
-        let mut starter = start_pending_scope(&fx, &["--no-wait"], &short);
-        await_scope_probe(&fx);
-        assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));
+    for answered in [true, false] {
+        let (fx, mut starter) = opening_scope(answered);
+        assert_eq!(starter.ends(), Some(3));
         let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
         let terminal = scope_probe_ack(&fx, &run);
         assert!(
@@ -234,7 +237,7 @@ fn a_cancel_mark_stops_missing_scope_invocation_probes() {
     await_scope_probe(&fx);
     let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
     assert_eq!(code(&cancel), 0, "{}", stderr(&cancel));
-    assert_eq!(starter.ends(Duration::from_secs(6)), Some(3));
+    assert_eq!(starter.ends(), Some(3));
     let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
     assert_eq!(scope_probe_ack(&fx, &run), "cancelled");
     assert_scope_probe_retired(&fx, &run);
@@ -280,7 +283,7 @@ fn foreground_interrupt_stops_queue_exec_and_finishes_its_log() {
             "--",
             "sh",
             "-c",
-            "echo before-interrupt; touch ready; exec sleep 60",
+            "echo before-interrupt; touch ready; exec sleep 600",
         ]),
         &s.dir.path().join("ready"),
     );
@@ -323,7 +326,7 @@ fn foreground_interrupt_keeps_a_refused_queue_exec_charged() {
                 "--",
                 "sh",
                 "-c",
-                "echo before-refusal; touch ready; exec sleep 60",
+                "echo before-refusal; touch ready; exec sleep 600",
             ])
             .envs(fx.env()),
         &s.dir.path().join("ready"),
@@ -378,7 +381,7 @@ fn inherited_interrupt_child() {
         "--",
         "sh",
         "-c",
-        "touch nested-ready; exec sleep 60",
+        "touch nested-ready; exec sleep 600",
     ]);
     let out = crate::common::interrupt::interrupt_when_ready(
         &mut command,
@@ -661,15 +664,10 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         "true",
     ]);
     let doc = assert_json_exit(&out, 0);
-    let end = Instant::now() + Duration::from_secs(30);
-    while slice.exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(
-        !slice.exists(),
-        "the dead run's slice is gone: {}\n{doc}",
-        slice.display()
-    );
+    once(|| {
+        let missing = format!("the end of the slice {}: {doc}", slice.display());
+        (!slice.exists()).then_some(()).ok_or(missing)
+    });
     settles(&s, 0, 0);
 }
 

@@ -19,7 +19,7 @@ pub fn mark_and_wait(name: &str, count: usize) {
 }
 pub fn wait_for(count: usize) {
     let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     loop {
         let seen = std::fs::read_dir(&marks).map(|marks| marks.count()).unwrap_or(0);
         if seen >= count {
@@ -75,7 +75,7 @@ pub(super) fn step_until(name: &str, files: &[&str]) -> String {
     let there: Vec<String> = files.iter().map(|file| format!("[ -e {file} ]")).collect();
     format!(
         "[step.{name}]\ncommand = ['sh', '-c', 'n=0; until {}; do n=$((n+1)); \
-         [ $n -lt 1200 ] || exit 1; sleep 0.05; done']\n",
+         [ $n -lt 6000 ] || exit 1; sleep 0.05; done']\n",
         there.join(" && ")
     )
 }

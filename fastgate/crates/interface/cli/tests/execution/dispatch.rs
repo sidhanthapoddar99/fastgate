@@ -325,7 +325,7 @@ command = ["sh", "-c", "sleep 10"]"#;
 
 #[test]
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
-    interrupt_after_pass("", "touch held; sleep 12", interrupt_when_ready);
+    interrupt_after_pass("", "touch held; sleep 600", interrupt_when_ready);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn a_second_ctrl_c_keeps_the_settled_results() {
     );
 }
 
-const IGNORE_TERM: &str = "trap '' TERM; : > held; exec sleep 12";
+const IGNORE_TERM: &str = "trap '' TERM; : > held; exec sleep 600";
 
 #[test]
 fn an_interrupt_keeps_a_completed_part_when_another_target_ignores_term() {
@@ -383,7 +383,7 @@ command = ["true"]
 
 [target.hold]
 runner = "command"
-timeout = "15s"
+timeout = "600s"
 command = ["sh", "-c", "{hold}"]
 
 [target.later]

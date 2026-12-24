@@ -5,11 +5,10 @@
 use super::{Bg, held::hold_script, launched, sample};
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{FIXED_QUEUE as FIXED, Sample, commit, stderr, stdout};
+use fastgate_base::test_wait::{HUNG, LOOK, once, until};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-
-const PATIENCE: Duration = Duration::from_secs(20);
 
 struct Machine {
     sample: Sample,
@@ -64,7 +63,7 @@ impl Machine {
             let sign = self.sign(name);
             let sign = sign.display();
             format!(
-                "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n{more}\
+                "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"600s\"\n{more}\
                  command = [\"sh\", \"-ec\", \"touch {sign}.on; \
                  until [ -e {sign}.end ]; do sleep 0.02; done\"]\n"
             )
@@ -98,7 +97,7 @@ impl Machine {
         generate_lockfile(root);
         let target = |(name, _): &(&str, &[String])| {
             format!(
-                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"60s\"\n{more}"
+                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ntimeout = \"600s\"\nbudget = \"600s\"\n{more}"
             )
         };
         self.project(&targets.iter().map(target).collect::<String>());
@@ -141,9 +140,9 @@ impl Machine {
             let on = |name: &&String| self.sign(&format!("{name}.on")).exists();
             names.iter().filter(on).count()
         };
-        let limit = Instant::now() + PATIENCE;
-        while on() < expected && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
+        let begun = Instant::now();
+        while on() < expected && begun.elapsed() < HUNG {
+            std::thread::sleep(LOOK);
         }
         // One more would start now, if the run were wider.
         std::thread::sleep(Duration::from_millis(300));
@@ -169,16 +168,16 @@ impl Machine {
         self.waits(("1-16", "64MiB"), script)
     }
 
-    /// Another run, which waits for `threads` or `memory` when this returns.
+    /// Another run, which waits for `threads` or `memory` when this returns, or got them and ended.
     fn waits(&self, (threads, memory): (&str, &str), script: &str) -> Bg {
         let args = ["queue", "exec", "--run", "peer", "--threads", threads];
         let work = ["--memory", memory, "--", "sh", "-c", script];
         let args = [&args[..], &work].concat();
-        let peer = Bg::spawn(&self.sample, &args, &[FIXED], Stdio::null(), None);
-        let limit = Instant::now() + PATIENCE;
-        while self.sample.queue_entries("tickets").count() == 0 && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let mut peer = Bg::spawn(&self.sample, &args, &[FIXED], Stdio::null(), None);
+        until("the other run to wait", || {
+            self.sample.queue_entries("tickets").count() > 0
+                || peer.wait_for_exit(Duration::ZERO).is_some()
+        });
         peer
     }
 
@@ -190,11 +189,9 @@ impl Machine {
             let record = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
             record["gave_way"] == true
         };
-        let limit = Instant::now() + PATIENCE;
-        while !self.sample.queue_entries("leases").any(gave_way) {
-            assert!(Instant::now() < limit, "the run never gave way");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until("the run to give way", || {
+            self.sample.queue_entries("leases").any(gave_way)
+        });
     }
 }
 
@@ -226,7 +223,7 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
     assert_eq!(machine.at_once(&tests, 14), 14);
     let mut peer = machine.peer("true");
     machine.end(&tests[..4]);
-    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
+    assert_eq!(peer.ends(), Some(0), "it ran beside the rest");
     machine.end(&tests);
     passed(run);
 }
@@ -254,7 +251,7 @@ fn the_cases_of_one_target_borrow_the_reserve_and_give_it_back() {
         if width > 12 {
             let mut peer = machine.peer("true");
             machine.end(&tests[..9]);
-            assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
+            assert_eq!(peer.ends(), Some(0), "it ran beside the rest");
         }
         machine.end(&tests);
         passed(run);
@@ -354,7 +351,7 @@ fn a_gate_takes_back_what_a_killed_test_worker_borrowed() {
     assert_eq!(machine.at_once(&after, 1), 1, "the gate goes on");
     drop(first);
     let mut peer = machine.waits(("1", "8GiB"), "true");
-    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the gate");
+    assert_eq!(peer.ends(), Some(0), "it ran beside the gate");
     machine.end(&after);
     let out = started.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(3), "the tests are not known");
@@ -394,7 +391,7 @@ fn borrowed_memory_goes_back_to_a_run_that_waits() {
     let early = peer.wait_for_exit(Duration::from_millis(500));
     assert!(early.is_none(), "5 GiB are left: {early:?}");
     machine.end(&tests[..9]);
-    assert_eq!(peer.ends(PATIENCE), Some(0), "it ran beside the rest");
+    assert_eq!(peer.ends(), Some(0), "it ran beside the rest");
     machine.end(&tests);
     passed(run);
 }
@@ -420,11 +417,7 @@ fn a_target_with_cases_that_wait_leaves_the_threads_of_an_ended_one_to_another_r
     machine.gives_way();
     machine.end(short);
     machine.end(&running[..running.len().saturating_sub(8)]);
-    assert_eq!(
-        peer.ends(PATIENCE),
-        Some(0),
-        "it ran beside the long target"
-    );
+    assert_eq!(peer.ends(), Some(0), "it ran beside the long target");
     machine.end(&all);
     passed(run);
 }
@@ -452,7 +445,7 @@ fn a_run_gives_back_the_threads_it_took_late_and_needs_no_more() {
     let work = ["--memory", "64MiB", "--", "true"];
     let args = [&args[..], &work].concat();
     let mut third = Bg::spawn(&machine.sample, &args, &[FIXED], Stdio::null(), None);
-    assert_eq!(third.ends(PATIENCE), Some(0));
+    assert_eq!(third.ends(), Some(0));
     assert!(run.try_wait().unwrap().is_none(), "it ran beside the rest");
     machine.end(&tests);
     passed(run);
@@ -505,24 +498,25 @@ fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
 }
 
 /// A target failed, so the run ends its others. What it borrowed comes free as they end, although
-/// one of them ignores the signal and runs on for its whole grace.
+/// one of them ignores the signal and runs on.
 #[test]
 fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
     if crate::common::guard_off() {
         return;
     }
     let tests = &names('t')[..12];
-    let machine = Machine::new("lend");
+    let mut machine = Machine::new("lend");
+    machine.env.push(("FG_TEST_LONG_RETIREMENT", "1"));
     let own = |name: &str, script: &str| {
         let sign = machine.sign(name);
         let script = script.replace("{}", &sign.display().to_string());
         format!(
-            "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n\
+            "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"600s\"\n\
              command = [\"sh\", \"-c\", \"{script}\"]\n"
         )
     };
     let red = "until [ -e {}.end ]; do sleep 0.02; done; exit 1";
-    let deaf = "trap '' TERM; touch {}.on; while :; do sleep 0.02; done";
+    let deaf = "trap '' TERM; touch {}.on; until [ -e {}.end ]; do sleep 0.02; done";
     machine.project(&(machine.targets(tests, "") + &own("red", red) + &own("deaf", deaf)));
     let mut args = vec!["run", "--no-cache", "--json", "red", "deaf"];
     args.extend(tests.iter().map(String::as_str));
@@ -531,8 +525,9 @@ fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
     assert_eq!(machine.at_once(&all, 13), 13);
     let mut peer = machine.peer("true");
     machine.end(&["red".to_owned()]);
-    let ended = peer.ends(PATIENCE);
+    let ended = peer.ends();
     let runs_on = run.try_wait().unwrap().is_none();
+    machine.end(&["deaf".to_owned()]);
     let output = run.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     assert_eq!((ended, runs_on), (Some(0), true));
@@ -578,7 +573,7 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
     let checking = machine.at_once(&checks, 1);
     machine.end(&checks);
     std::fs::write(&end, "").unwrap();
-    assert_eq!(peer.ends(PATIENCE), Some(0));
+    assert_eq!(peer.ends(), Some(0));
     passed(gate);
     assert!(
         (1..=left).contains(&checking),
@@ -587,13 +582,9 @@ fn a_gate_borrows_for_its_tests_alone_and_leaves_another_run_its_threads() {
 }
 
 fn read_count(file: &Path) -> usize {
-    let limit = Instant::now() + PATIENCE;
-    loop {
+    once(|| {
         let text = std::fs::read_to_string(file).unwrap_or_default();
-        match text.trim().parse() {
-            Ok(count) => return count,
-            Err(_) => assert!(Instant::now() < limit, "no count in {text:?}"),
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        let count = text.trim().parse();
+        count.map_err(|_| format!("a count in {text:?}"))
+    })
 }

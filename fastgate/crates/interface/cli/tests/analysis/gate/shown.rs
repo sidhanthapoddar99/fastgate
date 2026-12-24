@@ -5,6 +5,7 @@
 use super::command_units::unit;
 use super::{CONFIG, Sample, code, fifo, fixture, guard_off};
 use crate::common::{LIGHT_JOBS, commit, conforms, interrupt, stderr, stdout};
+use fastgate_base::test_wait::until;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -42,7 +43,7 @@ fn rows(sample: &Sample) -> Value {
 /// Waits until the queue shows `row`, because the news of a unit's start goes through two processes.
 fn shows(sample: &Sample, row: &Value) -> Value {
     let mut seen = Value::Null;
-    crate::common::busy::until("the queue shows the unit", || {
+    until("the queue shows the unit", || {
         seen = rows(sample);
         seen.as_array().is_some_and(|rows| rows.contains(row))
     });

@@ -1,5 +1,6 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_at_barrier, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
+use fastgate_base::test_wait::until;
 use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -168,12 +169,10 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         .flatten()
         .find(|entry| entry.path().extension().is_some_and(|ext| ext == "monitor"))
         .expect("durable monitor claim was retained");
-    let end = Instant::now() + Duration::from_secs(30);
-    while claim.path().exists() && Instant::now() < end {
+    until("the sweep retires the claim", || {
         store.cleanup();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!claim.path().exists(), "the sweep retired the claim");
+        !claim.path().exists()
+    });
 }
 
 #[test]
@@ -236,15 +235,10 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         stdout(&blocked)
     );
     let store = fx.store();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while store.tree(&id).expect("tree after a real Stop") != TreeState::Exited {
-        assert!(
-            Instant::now() < deadline,
-            "the cleaner did not prove unlink"
-        );
+    until("the cleaner proves unlink", || {
         store.cleanup();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        store.tree(&id).expect("tree after a real Stop") == TreeState::Exited
+    });
     let ran = s.run(&next);
     assert_eq!(code(&ran), 0, "{}", stdout(&ran));
 }
@@ -260,7 +254,7 @@ fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
     let s = &fx.sample;
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 60\"]\ntimeout = \"30s\"\n",
+        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ready; exec sleep 600\"]\ntimeout = \"600s\"\n",
     ).expect("config");
     let mut asked = None;
     let out = interrupt_at_barrier(

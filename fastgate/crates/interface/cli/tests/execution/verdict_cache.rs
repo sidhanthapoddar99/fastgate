@@ -68,6 +68,7 @@ mod whole;
 mod whose;
 mod writer;
 
+use crate::common::busy::until_beside;
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;
 use std::{
@@ -76,7 +77,6 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Output, Stdio},
-    time::{Duration, Instant},
 };
 
 const FIXTURE_PATH: &str = "/usr/bin:/bin";
@@ -183,11 +183,9 @@ impl Fixture {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !self.root().join(".git/ready").is_file() {
-            assert!(child.try_wait().unwrap().is_none() && Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        until_beside(&mut child, "the command ran", || {
+            self.root().join(".git/ready").is_file()
+        });
         change(self);
         self.write(".git/release", "");
         let report = passed(child.wait_with_output().unwrap());

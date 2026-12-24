@@ -1,31 +1,24 @@
 use super::{descendants, listed, members, task_of};
 use fastgate_base::bounded_io::{READ_TIMEOUT, within_cutoff};
 use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_base::test_wait::until;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Waits until the child `pid` has exited and is not yet reaped.
 fn until_exited(pid: u32) {
-    let end = Instant::now() + Duration::from_secs(60);
-    while !task_of(pid)
-        .expect("the child's state reads")
-        .is_some_and(|task| task.zombie)
-    {
-        assert!(Instant::now() < end, "the child {pid} never exited");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the child to exit", || {
+        let task = task_of(pid).expect("the child's state reads");
+        task.is_some_and(|task| task.zombie)
+    });
 }
 
 /// Waits until the child `pid` has exited, reaped or not.
 fn until_exited_or_reaped(pid: u32) {
-    let end = Instant::now() + Duration::from_secs(10);
-    while task_of(pid)
-        .expect("the child's state reads")
-        .is_some_and(|task| !task.zombie)
-    {
-        assert!(Instant::now() < end, "the child {pid} never exited");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the child to exit", || {
+        let task = task_of(pid).expect("the child's state reads");
+        task.is_none_or(|task| task.zombie)
+    });
 }
 
 /// A busy machine can hold a listing of all processes for seconds, so only its caller says when it is late.
@@ -77,16 +70,11 @@ fn a_listing_reaps_an_exited_child_the_register_does_not_hold() {
     // Another test's listing in this process may reap the child before it is seen as a zombie,
     // which is the behaviour under test, so a child that is already gone also ends the wait.
     until_exited_or_reaped(pid);
-    let end = Instant::now() + Duration::from_secs(10);
     // A concurrent spawn may hold the register, which skips one listing's reaping.
-    while task_of(pid).expect("the state reads").is_some() {
-        assert!(
-            Instant::now() < end,
-            "the unregistered child {pid} was never reaped"
-        );
+    until("the unregistered child to be reaped", || {
         members(0).expect("the listing reads");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+        task_of(pid).expect("the state reads").is_none()
+    });
     drop(child);
 }
 

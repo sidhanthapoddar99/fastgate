@@ -137,7 +137,7 @@ fn state(cause: impl Into<String>) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use fastgate_base::test_wait::until;
 
     /// A container of the broker's, with the fixture's label, made from the pinned image; started
     /// when `run`.
@@ -168,11 +168,9 @@ mod tests {
         let cut_off = container(&label, false);
         // Docker runs one prune at a time for the whole machine and refuses any other, so another
         // process's prune only delays this one.
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !prune_unstarted(&[&label], EVERY) {
-            assert!(Instant::now() < deadline, "Docker refused every prune");
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        until("Docker to take a prune", || {
+            prune_unstarted(&[&label], EVERY)
+        });
         let left = inspect_all([&*cut_off, &*running]).unwrap();
         assert_eq!(left.keys().collect::<Vec<_>>(), [&running]);
         assert_eq!(charge(&left[&running]).unwrap(), 64 << 20);

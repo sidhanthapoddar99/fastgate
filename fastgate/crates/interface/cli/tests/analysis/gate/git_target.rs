@@ -5,13 +5,13 @@ use super::worker::{git_calls, recording_git};
 use super::{
     Sample, code, fifo, fixture_for_linked_worktree, guard_off, statuses, with_test_command,
 };
+use crate::common::busy::until_beside;
 use crate::common::{LIGHT_JOBS, git};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    time::{Duration, Instant},
 };
 
 mod refused;
@@ -186,15 +186,7 @@ fn parked(s: &Slotted, dir: &Path, args: &[&str], ready: &Path) -> std::process:
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready.exists() {
-        if let Some(status) = child.try_wait().unwrap() {
-            let out = child.wait_with_output().unwrap();
-            panic!("the gate exited with {status} before its test ran: {out:?}");
-        }
-        assert!(Instant::now() < deadline, "the gate's test never started");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until_beside(&mut child, "the gate's test started", || ready.exists());
     child
 }
 

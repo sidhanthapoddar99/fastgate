@@ -2,6 +2,7 @@
 //! while it waits and at its end, and the wait is no part of the command's time or time limit.
 
 use crate::common::{self, FIXED_QUEUE, Sample, busy, code, fixture};
+use fastgate_base::test_wait::until;
 use fastgate_base::{amount::Amount, format::bytes};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -37,7 +38,7 @@ timeout = "4s"
 pub(super) fn held(s: &Sample, args: &[&str]) -> (std::process::Child, String) {
     let run = busy::piped(s.command().args(args).envs([FIXED_QUEUE]));
     let mark = s.dir.path().join("held");
-    busy::until("the step runs", || mark.exists());
+    until("the step runs", || mark.exists());
     (run, s.running_lease())
 }
 
@@ -59,7 +60,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     project(&s, &["slow"], &["sleep", "2"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     let mut waits = Value::Null;
-    busy::until("the queue tells the wait", || {
+    until("the queue tells the wait", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         waits = doc["queue"]["running"][0]["targets"][0]["waits"].clone();
         waits.is_string()
@@ -129,7 +130,7 @@ fn a_worker_that_waits_for_room_is_told_at_its_target() {
     let s = Sample::new();
     project(&s, &["one", "two"], &["true"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
-    busy::until("the queue tells both waits", || {
+    until("the queue tells both waits", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
         let targets = &doc["queue"]["running"][0]["targets"];
         targets[0]["waits"].is_string() && targets[1]["waits"].is_string()
@@ -173,7 +174,7 @@ fn a_run_starts_no_command_on_a_full_disk() {
         .env("FG_TEST_DISK_LEFT", &left);
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
-    busy::until("the step runs", || mark.exists());
+    until("the step runs", || mark.exists());
     s.write("left", "1048576");
     // What was read before counts for a second.
     std::thread::sleep(Duration::from_millis(1_100));
@@ -245,7 +246,7 @@ fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
         .env("FG_TEST_DISK_LEFT", &left);
     let run = busy::piped(&mut run);
     let mark = s.dir.path().join("held");
-    busy::until("the step runs", || mark.exists());
+    until("the step runs", || mark.exists());
     // Below the floor of 3 GiB, and above what a command needs.
     s.write("left", "2147483648");
     go(&s);

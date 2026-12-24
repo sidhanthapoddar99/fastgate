@@ -1,22 +1,48 @@
 //! A machine that another run holds whole, and the runs that wait for it.
 
 use super::Sample;
+use fastgate_base::test_wait::{HUNG, LOOK, until};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsFd;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-const PATIENCE: Duration = Duration::from_secs(60);
-
-/// Waits until `what` holds.
+/// Waits until `what` holds while `child` runs. When the child ends first or hangs, the test fails
+/// with what the child said.
 #[track_caller]
-pub(crate) fn until(what: &str, mut holds: impl FnMut() -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    while !holds() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(10));
+pub(crate) fn until_beside(child: &mut Child, what: &str, mut holds: impl FnMut() -> bool) {
+    let began = Instant::now();
+    loop {
+        // The look comes after, so what the child did just before its end counts.
+        let over = child.try_wait().unwrap();
+        if holds() {
+            return;
+        }
+        if over.is_none() && began.elapsed() < HUNG {
+            std::thread::sleep(LOOK);
+            continue;
+        }
+        let _ = child.kill();
+        let how = over.map_or("it hung".into(), |status| format!("it ended with {status}"));
+        panic!("{how} before {what}\n{}", said(child));
     }
+}
+
+/// What `child` wrote to the pipes that the test holds.
+fn said(child: &mut Child) -> String {
+    /// Adds what is in `pipe` now, because a program that `child` started can hold it open.
+    fn add(pipe: Option<&mut (impl Read + AsFd)>, bytes: &mut Vec<u8>) {
+        if let Some(pipe) = pipe {
+            let _ = rustix::io::ioctl_fionbio(&*pipe, true);
+            let _ = pipe.read_to_end(bytes);
+        }
+    }
+    let mut bytes = Vec::new();
+    add(child.stdout.as_mut(), &mut bytes);
+    add(child.stderr.as_mut(), &mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// How many requests the queue of `project` has numbered, or nothing when it numbered none.
@@ -88,16 +114,7 @@ pub(crate) fn asking(project: &Sample, command: &mut Command) -> (Child, Value) 
     // A run's ID ends in its process ID, and a gate's holds it in base 16.
     let names = [format!("-{}.json", run.id()), format!("-{:x}-", run.id())];
     let mut ticket = Value::Null;
-    until("the run asks the queue", || {
-        if run.try_wait().unwrap().is_some() {
-            let mut said = String::new();
-            run.stdout
-                .take()
-                .unwrap()
-                .read_to_string(&mut said)
-                .unwrap();
-            panic!("the run did not wait: {said}");
-        }
+    until_beside(&mut run, "the run asks the queue", || {
         let mut entries = project.queue_entries("tickets");
         let own = entries.find(|entry| {
             let file = entry.file_name().to_string_lossy().into_owned();

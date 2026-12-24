@@ -181,7 +181,7 @@ fn interrupted_writer(targets: &str, setup: &str) -> Value {
     );
     let project = project(
         &config,
-        &format!("{setup}\necho x > out/made\nexec sleep 12\n"),
+        &format!("{setup}\necho x > out/made\nexec sleep 600\n"),
     );
     project.fresh_once("warm the reader");
     let before = project.ran();

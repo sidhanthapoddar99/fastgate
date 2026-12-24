@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_base::test_wait::HUNG;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 
@@ -231,7 +232,7 @@ pub(in crate::commands::config::resources) fn interrupt_collector(
     let mut starter = cmd.spawn().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let waiter = std::thread::spawn(move || tx.send(listener.accept().unwrap().0));
-    let connection = rx.recv_timeout(std::time::Duration::from_secs(15));
+    let connection = rx.recv_timeout(HUNG);
     let _ = starter.kill();
     let _ = starter.wait();
     if connection.is_err() {

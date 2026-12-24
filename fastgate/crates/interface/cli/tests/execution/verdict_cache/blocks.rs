@@ -5,15 +5,16 @@
 mod steps;
 
 use super::whole::Project;
+use crate::common::busy::until_beside;
 use crate::common::interrupt::{kill_every_fastgate, kills_fastgate};
 use crate::common::{commit, document, target};
+use fastgate_base::test_wait::until;
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Output, Stdio};
-use std::time::{Duration, Instant};
 
 /// A target of three files with one thread. While the folder `GIT/other` is there, the first case that
 /// starts waits for the file `go` in it and ends with the exit code that this file says. The case
@@ -70,31 +71,19 @@ fn run_beside_a_pass(
     command.envs(project.capacity).args(words.split(' '));
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().expect("the binary starts");
-    until(|| other.join("first").is_dir());
+    until_beside(&mut child, "the other run began", || {
+        other.join("first").is_dir()
+    });
     project.fresh_once("the other run is under way");
     fs::write(other.join("go"), exit.to_string()).expect("written");
-    let mut gone = false;
-    until(|| {
-        gone = child.try_wait().expect("a state").is_some();
-        gone || other.join("going").is_file()
+    until_beside(&mut child, &format!("{words} went on"), || {
+        other.join("going").is_file()
     });
-    if gone {
-        panic!("{words} ended too soon: {:?}", child.wait_with_output());
-    }
     meanwhile(&child);
     fs::write(other.join("enough"), "").expect("written");
     let out = child.wait_with_output().expect("it ends");
     fs::remove_dir_all(&other).expect("removed");
     out
-}
-
-#[track_caller]
-fn until(mut ready: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_mins(2);
-    while !ready() {
-        assert!(Instant::now() < end, "the other run did not come that far");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// The folder of the project's passes.
@@ -235,7 +224,7 @@ fn a_run_that_the_user_stopped_ends_the_pass_over_its_files_only_after_a_failure
         let out = beside_a_pass(&project, exit, |run| {
             kill_process(Pid::from_child(run), Signal::INT).expect("it is told to stop");
             let stat = format!("/proc/{}/stat", run.id());
-            until(|| {
+            until("the stopped run to end", || {
                 fs::read_to_string(&stat)
                     .expect("not reaped")
                     .contains(") Z ")

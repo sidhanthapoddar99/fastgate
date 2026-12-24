@@ -4,9 +4,9 @@ mod widths;
 
 use super::{Bg, launched, sample};
 use crate::common::FIXED_QUEUE as FIXED;
-use std::time::{Duration, Instant};
-
-const PATIENCE: Duration = Duration::from_secs(20);
+use crate::common::busy::until_beside;
+use fastgate_base::test_wait::{HUNG, until};
+use std::time::Duration;
 
 #[test]
 fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
@@ -26,7 +26,7 @@ fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
     };
     let end = |run: &str, mut bg: Bg| {
         std::fs::write(file(&format!("{run}.end")), "").expect("lets it end");
-        assert_eq!(bg.ends(PATIENCE), Some(0), "{run}");
+        assert_eq!(bg.ends(), Some(0), "{run}");
     };
     let width = |run: &str| {
         let text = std::fs::read_to_string(file(&format!("{run}.width"))).expect("its width");
@@ -42,11 +42,9 @@ fn two_measured_suites_that_wait_together_get_half_of_the_threads_each() {
     let holder = start("holder", "16");
     launched(&sample, "holder");
     let pair = [start("left", "1-16"), start("right", "1-16")];
-    let deadline = Instant::now() + PATIENCE;
-    while sample.queue_entries("tickets").count() < 2 {
-        assert!(Instant::now() < deadline, "both runs wait");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    until("both runs wait", || {
+        sample.queue_entries("tickets").count() >= 2
+    });
     end("holder", holder);
     for run in ["left", "right"] {
         launched(&sample, run);
@@ -191,7 +189,7 @@ fn start_signal(s: &crate::common::Sample) -> std::fs::File {
 
 fn wait_for_first(ready: std::fs::File) -> bool {
     use rustix::event::{PollFd, PollFlags, poll};
-    let limit = PATIENCE.try_into().unwrap();
+    let limit = HUNG.try_into().unwrap();
     poll(&mut [PollFd::new(&ready, PollFlags::IN)], Some(&limit)).unwrap() == 1
 }
 
@@ -241,7 +239,7 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
     let hold = super::held::hold_script();
     let held = ["--memory", "128MiB", "--", "/bin/bash", "-c", &hold];
     let peer = Bg::held(&s, &[&peer[..], &held].concat(), &[FIXED]);
-    let run = s
+    let mut run = s
         .command()
         .env(FIXED.0, FIXED.1)
         .env(crate::common::LIGHT_JOBS.0, first)
@@ -253,16 +251,12 @@ fn gains_threads_while_it_runs(first: &str, each: &str) {
         .spawn()
         .unwrap();
     let marks = s.dir.path().join("case-marks");
-    let deadline = Instant::now() + 3 * PATIENCE;
-    while !marks.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let began = marks.exists();
+    until_beside(&mut run, "a case ran", || marks.exists());
     drop(peer);
     let output = run.wait_with_output().unwrap();
     let doc = crate::common::stdout(&output);
     let errors = crate::common::stderr(&output);
-    assert!(began && output.status.success(), "{doc}\n{errors}");
+    assert!(output.status.success(), "{doc}\n{errors}");
     for mark in ["c0", "c1", "c2", "d0", "d1"] {
         assert!(marks.join(mark).exists(), "{mark} did not run: {doc}");
     }

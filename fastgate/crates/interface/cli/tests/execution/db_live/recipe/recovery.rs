@@ -1,6 +1,7 @@
 //! What is left after a drop, a kill, a server that ended and a Docker that does not answer.
 
 use super::*;
+use fastgate_base::test_wait::{once, until};
 
 /// Each part takes a copy of its own and puts back what it changed, so they share one server.
 #[test]
@@ -68,7 +69,6 @@ fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
     std::thread::sleep(Duration::from_secs(5));
     assert_ne!(server.containers(), "", "a copy keeps its server");
     run(&mut server.copy_command(1, &["drop"]));
-    let deadline = Instant::now() + Duration::from_secs(30);
     let running = || {
         let id = server.container();
         let format = "{{.State.Running}}";
@@ -76,10 +76,7 @@ fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
             Command::new("docker").args(["inspect", "--format", format, &id])
         ))
     };
-    while running() == "true" {
-        assert!(Instant::now() < deadline, "the idle server still runs");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    until("the idle server stops", || running() != "true");
     run(&mut server.shared(&["release"]));
     assert_eq!(server.containers(), "");
 }
@@ -158,10 +155,9 @@ fn a_copy_killed_half_way_makes_nothing_after_its_drop() {
         .unwrap();
     let waiting = |what: &str, wanted: &str| {
         let sql = format!("SELECT count(*) > 0 FROM pg_stat_activity WHERE {what}");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while server.admin(&sql) != wanted {
-            assert!(Instant::now() < deadline, "{what} never became {wanted}");
-        }
+        until(&format!("{what} is {wanted}"), || {
+            server.admin(&sql) == wanted
+        });
     };
     waiting(
         "query LIKE '%LOCK pg_authid%' AND wait_event = 'PgSleep'",
@@ -271,14 +267,11 @@ fn a_drop_fails_while_the_copy_it_ends_still_runs() {
         "SELECT max(pid) FROM pg_stat_activity WHERE application_name = 'copy_{}-c1' AND wait_event = 'PgSleep'",
         server.id
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let pid = loop {
+    let pid = once(|| {
         let pid = server.admin(&sql);
-        if !pid.is_empty() {
-            break pid;
-        }
-        assert!(Instant::now() < deadline, "the session never came");
-    };
+        let came = !pid.is_empty();
+        came.then_some(pid).ok_or("the session")
+    });
     let signal = |name: &str| {
         run(Command::new("docker").args([
             "exec",

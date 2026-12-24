@@ -5,11 +5,12 @@ use super::*;
 use crate::launch::tests::startup_ack::wait_for;
 use crate::launch::{Ended, Launch};
 use fastgate_base::sync::lock;
+use fastgate_base::test_wait::HUNG;
 
-/// Looks once, and then until `memory` is the run's own, for `seconds` at most. Each look asks systemd
+/// Looks once, and then until `memory` is the run's own, for `limit` at most. Each look asks systemd
 /// again for a moment only, and a busy one can take longer.
-fn look(events: &CapacityEvents, lease: &Lease, memory: u64, seconds: u64) {
-    let until = Instant::now() + Duration::from_secs(seconds);
+fn look(events: &CapacityEvents, lease: &Lease, memory: u64, limit: Duration) {
+    let until = Instant::now() + limit;
     loop {
         assert_eq!(events.grow(lease, 1, 2), 1, "the peer holds the other");
         if lease.runner_memory() == memory || Instant::now() >= until {
@@ -40,15 +41,14 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     };
     wait_for(&root.path().join("runs"));
     let events = lease.subscribe(scoped(&lease.store), 2, || {}).unwrap();
-    for (gib, arrives, seconds) in [(8, true, 0), (12, false, 10)] {
+    for (gib, arrives, limit) in [(8, true, Duration::ZERO), (12, false, HUNG)] {
         let promised = written(&lease, |record| record.promised_memory = Some(gib * GIB));
         lock(&lease.raises).awaited = Some(gib * GIB);
         if arrives {
-            let raised =
-                promised.raise(gib * GIB, &mut Default::default(), Duration::from_secs(10));
+            let raised = promised.raise(gib * GIB, &mut Default::default(), HUNG);
             assert_eq!(raised, Ok(true));
         }
-        look(&events, &lease, gib * GIB, seconds);
+        look(&events, &lease, gib * GIB, limit);
         let record = lease
             .store
             .registered_launch(&lease.registration())
@@ -64,7 +64,7 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     let events = lease.subscribe(lending, 2, || {}).unwrap();
     let promised = written(&lease, |record| record.promised_memory = Some(16 * GIB));
     assert_eq!(
-        promised.raise(16 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        promised.raise(16 * GIB, &mut Default::default(), HUNG),
         Ok(true)
     );
     lock(&lease.raises).awaited = Some(16 * GIB);

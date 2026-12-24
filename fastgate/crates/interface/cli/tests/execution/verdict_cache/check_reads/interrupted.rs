@@ -11,7 +11,7 @@ fn an_interrupted_audit_leaves_its_target_without_a_result_in_status() {
     sample.write(
         "fastgate.toml",
         &format!(
-            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', 'cat src/input; touch {}; sleep 30']\n",
+            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', 'cat src/input; touch {}; sleep 600']\n",
             ready.display()
         ),
     );

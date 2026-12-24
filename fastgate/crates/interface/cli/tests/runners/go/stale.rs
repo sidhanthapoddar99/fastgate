@@ -3,6 +3,7 @@
 
 use super::{project, run};
 use crate::common::{Sample, fixture, git, write};
+use fastgate_base::test_wait::until;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -107,14 +108,9 @@ fn nothing_when_go_cannot_say_what_the_tests_are_built_from() {
     }
 }
 
+#[track_caller]
 fn wait_for(path: &Path) {
-    for _ in 0..1200 {
-        if path.exists() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("{} never appeared", path.display());
+    until(&path.display().to_string(), || path.exists());
 }
 
 #[test]

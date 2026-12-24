@@ -305,7 +305,7 @@ pub(crate) fn built(lane: &Lane, took: Duration, passed: bool) {
 mod tests {
     use super::*;
     use crate::builds::lane::reasons::Crates;
-    use fastgate_base::fs::link::symlink;
+    use fastgate_base::{fs::link::symlink, test_wait::once};
     use std::cell::Cell;
     use std::collections::BTreeSet;
     use std::time::UNIX_EPOCH;
@@ -394,7 +394,8 @@ mod tests {
             let held = (1..=numbers).map(|number| {
                 fill(&lanes, number, Some(DAY));
                 keep(&lanes.dir(number), waited(100, 0)).expect("kept");
-                locked(&lanes.dir(number)).expect("a run has the lane")
+                // A program that another test starts can hold the lock of the lane a moment longer.
+                once(|| locked(&lanes.dir(number)).ok_or("a run to have the lane"))
             });
             let held: Vec<_> = held.collect();
             let asked = Cell::new(0);
