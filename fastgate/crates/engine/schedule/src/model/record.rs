@@ -368,6 +368,10 @@ pub struct Ticket {
     /// How fast its busiest recent run went, to choose a width beside other suites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<super::Pace>,
+    /// How long after it registered it may still wait for a run that ends soon, when it could start
+    /// on fewer threads. Unset by an older program, whose runs wait until they count as starved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wider_ms: Option<u64>,
     /// Where its first Cargo build goes, when it can do nothing else before that build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builds: Option<Builds>,

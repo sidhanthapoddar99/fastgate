@@ -80,9 +80,9 @@ Most test tools keep the number of threads they start with. So a whole test run 
 - a run with `--filter` or `--case`;
 - a run with a fixed number of threads;
 - a run that fastgate expects to end within 10 s on the threads that are free;
-- a run whose own deadline is less than 10 s away.
+- a run whose own deadline is less than 10 s away, or a measured one whose targets all have a `timeout` of 20 s or less.
 
-A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s.
+A run may wait longer than 10 s in all. When fastgate expects another run to end soon, and this one gets done sooner on that run's threads than on the few that are free now, it waits for that run first. That wait uses up none of the 10 s. It ends once the run has been in the queue for ten minutes (`[reserve] starve-after`), or for half of the longest `timeout` of its targets when that is less, and the run does not wait for one that it expects to end later than that (from 0.8.0).
 
 Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
 

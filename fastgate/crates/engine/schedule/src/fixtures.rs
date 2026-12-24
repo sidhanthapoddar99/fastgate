@@ -83,6 +83,7 @@ impl Ticket {
             registered_tick: 0,
             expected_ms: None,
             pace: None,
+            wider_ms: None,
             builds: None,
             policy: WaitingPolicy {
                 shared: None,

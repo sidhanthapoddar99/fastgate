@@ -95,7 +95,7 @@ impl Walk<'_> {
         let check = self.check(w).and_then(|offered| {
             let width = self.shared(w, offered, &pass.behind);
             let short = self
-                .too_few(t, width.threads, pass.leases)
+                .too_few(t, width.threads, pass)
                 .or_else(|| self.below_floor(w, offered, pass.leases));
             match short {
                 Some(reason) if !starved => Err(reason),

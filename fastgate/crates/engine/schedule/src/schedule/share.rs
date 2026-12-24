@@ -9,7 +9,8 @@
 //! running one ends soon enough for it to finish earlier on more. A suite nothing has measured, a
 //! run that is no suite, and a run of fixed width start as they would alone.
 
-use super::{Live, Reason, Waiter, walk::Walk};
+use super::walk::{Pass, Walk};
+use super::{Reason, Waiter};
 use crate::model::{Budget, Class, Pace, Ticket};
 
 /// A suite that ends within this on the threads it is offered starts at once: waiting costs it more
@@ -79,8 +80,9 @@ impl Walk<'_> {
         }
     }
 
-    /// Why `t` starts later rather than on `threads` now, when that gets it done sooner.
-    pub(super) fn too_few(&self, t: &Ticket, threads: u32, leases: &[Live]) -> Option<Reason> {
+    /// Why `t` starts later rather than on `threads` now, when that gets it done sooner. It waits
+    /// only for a run that ends while `t` may still wait, because after that `t` starts anyway.
+    pub(super) fn too_few(&self, t: &Ticket, threads: u32, pass: &Pass<'_>) -> Option<Reason> {
         let pace = flexible(t).filter(|pace| pace.wall_at(threads) >= LONG_MS)?;
         // What it would start on with the machine to itself and its like.
         let budget = self.room.budget_threads().min(t.ask.threads_max);
@@ -93,6 +95,9 @@ impl Walk<'_> {
             return None;
         }
         let now = pace.wall_at(threads);
+        let may_wait = t.wider_ms.unwrap_or(t.policy.starve_after_ms);
+        let may_wait = may_wait.saturating_sub(pass.waited_ms);
+        let leases = pass.leases;
         let active = leases.iter().filter_map(|live| {
             let lease = &live.lease;
             if !super::machine_charge(&lease.ticket, leases) {
@@ -108,7 +113,8 @@ impl Walk<'_> {
             .chain(self.planned.iter().copied())
             .any(|(released, left)| {
                 let more = threads.saturating_add(released).min(part);
-                more > threads && left.saturating_add(pace.wall_at(more)) < now
+                let sooner = left.saturating_add(pace.wall_at(more)) < now;
+                more > threads && left < may_wait && sooner
             });
         sooner.then_some(Reason::Threads {
             need: part,
