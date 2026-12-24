@@ -74,8 +74,8 @@ pub(super) fn run(
 /// How a gate ended that selected its work once.
 enum Round {
     Ended(Vec<Diagnostic>),
-    /// A file moved while it waited in the queue. No part of it stands on anything yet, so it can
-    /// begin again, with the grant that it waited for.
+    /// A file moved while it waited in the queue, or a stored pass that answered a test ended. No
+    /// part of it stands on anything yet, so it can begin again, with the grant that it waited for.
     Again(Box<Lease>),
 }
 
@@ -314,7 +314,7 @@ struct Coordinator<'a, 'b> {
 }
 
 impl Coordinator<'_, '_> {
-    /// Runs the gate, or gives its grant back when a file moved while it waited for it.
+    /// Runs the gate, or gives its grant back when what it chose is out of date after the wait.
     fn run(
         &self,
         // The tests, and whether their selection could be made. Without one there are none here.
@@ -382,7 +382,7 @@ impl Coordinator<'_, '_> {
             report.interrupt_worker();
             return Ok(None);
         };
-        if waited && ground.moved(self.args, self.inputs)? {
+        if waited && (ground.moved(self.args, self.inputs)? || !tests.still_answered(&answered)) {
             return Ok(Some(lease));
         }
         let databases = crate::commands::db::workers::reserve(

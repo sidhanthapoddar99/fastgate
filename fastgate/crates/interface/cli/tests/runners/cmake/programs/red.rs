@@ -58,3 +58,47 @@ fn a_red_in_a_run_of_some_cases_ends_the_programs_pass() {
 fn a_red_in_a_check_of_the_targets_own_pass_ends_the_programs_pass() {
     after_a_red_run(&[], true);
 }
+
+/// CTest came to no end of its own, so it left no report and no word on `b`, which was running.
+#[test]
+fn a_program_without_a_result_in_a_run_that_was_cut_off_loses_its_pass() {
+    let Some(programs) = Programs::new(Some(EVERY)) else {
+        return;
+    };
+    let bad = programs.project.tools.path().join("bad");
+    let source = super::test("b").replace(
+        "  return part_b()",
+        "  if (fopen(getenv(\"BAD\"), \"r\")) kill(getppid(), SIGKILL);\n  return part_b()",
+    );
+    let source = format!("#include <signal.h>\n#include <unistd.h>\n{source}");
+    programs.edit("test_b.c", &source);
+    programs.config(CONFIG, &format!(", BAD = '{}'", bad.display()));
+    assert_eq!(programs.ran(&[]), ["a", "b"]);
+
+    fs::write(&bad, "").expect("write");
+    programs.edit("part_a.c", super::CHANGED_A);
+    for args in [&["--no-cache"][..], &[]] {
+        let (doc, exit) = programs.run(args);
+        assert!(programs.said().contains(&"b".into()), "{args:?}: {doc:#}");
+        assert_ne!(exit, 0, "{args:?}: {doc:#}");
+    }
+}
+
+/// Fastgate before 0.7.3 takes a pass by its key alone, from a folder of its own on the same home. It
+/// hears of no red end in a newer one.
+#[test]
+fn a_red_leaves_no_pass_for_an_older_fastgate() {
+    let Some(programs) = Programs::new(Some(EVERY)) else {
+        return;
+    };
+    assert_eq!(programs.ran(&["--no-cache"]), ["a", "b"]);
+    let builds = programs.project.folders().pop().expect("a build folder");
+    let older = builds.with_file_name("passes");
+    fs::create_dir_all(&older).expect("a folder");
+    fs::write(older.join("0f"), "").expect("write");
+    assert_eq!(programs.ran(&["--no-cache"]), ["a", "b"]);
+    assert!(older.join("0f").exists(), "every test passed");
+    programs.edit("part_b.c", "int part_b(void) { return 2; }\n");
+    assert_eq!(programs.run(&["--no-cache"]).1, 1);
+    assert!(!older.join("0f").exists());
+}

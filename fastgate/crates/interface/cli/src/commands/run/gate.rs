@@ -1,7 +1,7 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
-use super::machine;
 use super::machine::last_round;
+use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -151,6 +151,19 @@ impl Tests<'_> {
         })
     }
 
+    /// Whether each pass in `answered` still holds, for a gate that waited since it read them. A run
+    /// in another worktree ends one when its own test turns red over the same files.
+    pub(in crate::commands) fn still_answered(&self, answered: &Answered) -> bool {
+        let picked = Picked {
+            targets: answered.passes.keys().cloned().collect(),
+            ..self.picked.clone()
+        };
+        let moved = self.with(&picked, Some(answered), |work| {
+            work.answers_moved(self.home, Stands::Outside)
+        });
+        moved.is_empty()
+    }
+
     /// Runs what `answered` leaves of the rung inside the gate's `lease`. `looked` was taken before
     /// `answered` was settled.
     pub(in crate::commands) fn run(
@@ -172,7 +185,7 @@ impl Tests<'_> {
             Default::default()
         } else {
             self.with(self.picked, Some(answered), |work| {
-                work.answers_moved(self.home)
+                work.answers_moved(self.home, Stands::Inside)
             })
         };
         if moved.is_empty() {

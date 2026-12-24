@@ -1488,7 +1488,7 @@
         },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
           "default": "auto"
         },
         "path-independent": {
@@ -2240,7 +2240,7 @@
         },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
           "default": "auto"
         },
         "path-independent": {

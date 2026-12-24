@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 fn look(live: &[u32], ended: &[u32]) -> Look {
     Look {
-        live: live.iter().copied().collect(),
+        live: live.to_vec(),
         ended: ended.iter().copied().collect(),
         whole: true,
     }
@@ -64,6 +64,7 @@ enum Seen {
 struct Scripted {
     before: Option<Seen>,
     after: std::vec::IntoIter<Seen>,
+    asked: bool,
 }
 
 impl Tree for Scripted {
@@ -75,8 +76,9 @@ impl Tree for Scripted {
         }
     }
 
-    fn ask(&mut self) {
+    fn ask(&mut self) -> bool {
         assert!(self.before.is_none(), "asked before the first look");
+        !std::mem::replace(&mut self.asked, true)
     }
 
     fn wait(&mut self, _: Duration) -> bool {
@@ -89,6 +91,7 @@ fn unused(before: Seen, after: Vec<Seen>) -> usize {
     let mut tree = Scripted {
         before: Some(before),
         after: after.into_iter(),
+        asked: false,
     };
     assert!(stop_until(
         &mut tree,
@@ -126,41 +129,46 @@ fn nothing_is_asked_or_looked_for_after_the_deadline() {
     let looked = RefCell::new(0);
     let asked = RefCell::new(Vec::new());
     let deadline = Instant::now() + Duration::from_millis(100);
-    let missed = ask_all(
+    let mut known = BTreeSet::new();
+    ask_all(
         deadline,
+        &mut known,
         || {
             *looked.borrow_mut() += 1;
-            BTreeSet::from([1, 2, 3])
+            vec![1, 2, 3]
         },
-        |pid| {
+        |pid, _| {
             asked.borrow_mut().push(pid);
             std::thread::sleep(Duration::from_millis(150));
-            false
-        },
-    );
-    assert_eq!((looked.into_inner(), asked.into_inner()), (1, vec![1]));
-    assert_eq!(missed, BTreeSet::from([1]));
-}
-
-#[test]
-fn a_process_forked_before_its_parent_was_asked_is_asked_too() {
-    let mut lists = [vec![1], vec![1, 2], vec![2]].into_iter();
-    let mut asked = Vec::new();
-    ask_all(
-        Instant::now() + Duration::from_secs(30),
-        || {
-            lists
-                .next()
-                .expect("no look after nobody new")
-                .into_iter()
-                .collect()
-        },
-        |pid| {
-            asked.push(pid);
             true
         },
     );
-    assert_eq!(asked, [1, 2]);
+    assert_eq!((looked.into_inner(), asked.into_inner()), (1, vec![1]));
+    assert_eq!(known, BTreeSet::from([1]));
+}
+
+/// Process 1 ends at the signal and leaves 2, which it forked just before. Process 3 cleans up, and
+/// its helper 4 is left alone for as long as 3 runs.
+#[test]
+fn a_process_is_asked_once_and_one_that_an_asked_process_holds_is_left_to_it() {
+    let end = Instant::now() + Duration::from_secs(30);
+    let (mut known, mut order) = (BTreeSet::new(), Vec::new());
+    let mut search = |lists: &[&[u32]], held: &[u32]| {
+        let mut lists = lists.iter();
+        ask_all(
+            end,
+            &mut known,
+            || lists.next().expect("a search after nobody new").to_vec(),
+            |pid, before| {
+                let ask = before.is_empty() || !held.contains(&pid);
+                order.extend(ask.then_some(pid));
+                ask
+            },
+        )
+    };
+    assert!(search(&[&[1, 3], &[1, 2, 3, 4], &[2, 3, 4]], &[4]));
+    assert!(!search(&[&[2, 3, 4], &[4]], &[]));
+    assert_eq!(order, [1, 3, 2, 4]);
 }
 
 const ALONE: &str = "FASTGATE_STOP_TEST";
@@ -217,6 +225,36 @@ fn a_stop_asks_a_child_that_runs_beside_the_slice() {
         assert!(dir.join("asked").exists(), "it was killed and never asked");
         assert!(took < Duration::from_secs(5), "took {took:?}");
     });
+}
+
+#[test]
+fn a_stop_leaves_the_programs_of_a_clean_up_alone() {
+    alone("a_stop_leaves_the_programs_of_a_clean_up_alone", |dir| {
+        let script = "trap 'sleep 0.5 && echo > cleaned; exit' TERM; \
+                      sleep 30 & echo > ready; wait";
+        stops(dir, script, Duration::ZERO);
+        assert!(dir.join("cleaned").exists(), "its `sleep` was asked to end");
+    });
+}
+
+/// The shell ends and leaves a child that it started after it was asked, so nobody asked that one.
+#[test]
+fn a_stop_asks_a_child_that_an_asked_process_left_behind() {
+    alone(
+        "a_stop_asks_a_child_that_an_asked_process_left_behind",
+        |dir| {
+            std::fs::write(
+                dir.join("late.sh"),
+                "trap 'echo > asked; exit' TERM; sleep 30 & echo > up; wait",
+            )
+            .expect("a script");
+            let script = "trap 'sh late.sh & until [ -e up ]; do sleep 0.01; done; exit' TERM; \
+                          sleep 30 & echo > ready; wait";
+            let took = stops(dir, script, Duration::ZERO);
+            assert!(dir.join("asked").exists(), "it was killed and never asked");
+            assert!(took < Duration::from_secs(5), "took {took:?}");
+        },
+    );
 }
 
 #[test]

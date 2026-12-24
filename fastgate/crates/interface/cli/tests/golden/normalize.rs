@@ -140,6 +140,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // The gate's run and lease IDs: a hex clock, a hex process ID of one to eight digits,
             // and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{1,8}-[0-9]+\b", "<gate-run>"),
+            // The numbers of a result's work and evidence, when one holds no letter.
+            (
+                r"(\x22(work|evidence)\x22: ?)\x22[0-9]{16}\x22",
+                "$1\"<hex>\"",
+            ),
             // The short ID of a run, also one that holds no letter.
             (r"\bID [0-9a-f]{12}\b", "ID <hex>"),
             // Seconds a rung took, as the gate prints them.
@@ -365,6 +370,17 @@ fn a_gate_run_id_is_masked_whatever_its_process_id() {
             "\"lease\": \"<gate-run>\"",
             "{id}"
         );
+    }
+}
+
+/// One of some two thousand of them holds no letter, and looks like a number on its own.
+#[test]
+fn the_numbers_of_a_result_are_masked_without_a_letter_too() {
+    for field in ["work", "evidence"] {
+        let line = |number: &str| format!("\"{field}\": \"{number}\"");
+        for number in ["4906136297850318", "1906136297850318"] {
+            assert_eq!(masked(&line(number)), line("<hex>"));
+        }
     }
 }
 

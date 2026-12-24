@@ -2,7 +2,7 @@
 //! whether it sets variables.
 
 use super::missing::Said;
-use super::{Answers, manager_choice};
+use super::{Answers, manager_choice, toolset};
 use crate::language::ToolQuery;
 use fastgate_cache::declared::lists_folders;
 use std::collections::BTreeMap;
@@ -43,6 +43,17 @@ impl Answers {
         }
     }
 
+    /// The folder of each tool that `mise` uses in `cwd`, one on each line. A look that asked mise for
+    /// a program has them already.
+    pub(in crate::verdict_cache) fn mise_folders(
+        &self,
+        mise: &str,
+        cwd: &Path,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<String, String> {
+        self.ask(&toolset::folders(mise, cwd), effective, env)
+    }
+
     /// Which file the version manager `manager` starts for `name` in `cwd`. While mise answers the first
     /// of these questions, it lists its config files too, so that no look waits for them later.
     pub(in crate::verdict_cache) fn choice(
@@ -64,12 +75,8 @@ impl Answers {
         }
     }
 
-    /// Each mise that this look asked for a program in `cwd` with the variables `effective`.
-    pub(in crate::verdict_cache) fn mises(
-        &self,
-        cwd: &Path,
-        effective: &[(OsString, OsString)],
-    ) -> Vec<String> {
+    /// Each mise that this look asked for its config files in `cwd` with the variables `effective`.
+    fn mises(&self, cwd: &Path, effective: &[(OsString, OsString)]) -> Vec<String> {
         let local = self.local.lock();
         let local = local.unwrap_or_else(std::sync::PoisonError::into_inner);
         let asked = local.keys().filter(|(query, _)| lists_configs(query));

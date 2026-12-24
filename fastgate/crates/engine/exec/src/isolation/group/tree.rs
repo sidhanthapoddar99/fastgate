@@ -178,7 +178,8 @@ pub(crate) fn leftovers() -> (Vec<Live>, Option<String>) {
 /// What one look at this process's children and their trees found.
 #[derive(Debug, Default)]
 pub(crate) struct Look {
-    pub live: BTreeSet<u32>,
+    /// Each after its parent, whose ID can be the higher one once the IDs began again from the start.
+    pub live: Vec<u32>,
     /// The direct children that ended and were not collected yet.
     pub ended: BTreeSet<u32>,
     /// Every process could be read.
@@ -195,7 +196,7 @@ impl Look {
                 .get(pid)
                 .is_some_and(|task| task.parent == scan.own)
         };
-        let (live, ended): (BTreeSet<u32>, BTreeSet<u32>) = found.into_iter().partition(runs);
+        let (live, ended): (Vec<u32>, Vec<u32>) = found.into_iter().partition(runs);
         Self {
             live,
             ended: ended.into_iter().filter(own).collect(),
@@ -410,12 +411,13 @@ fn read_stat(pid: i32) -> Result<Option<Task>, String> {
 }
 
 fn descendants(root: u32, procs: &BTreeMap<u32, Task>) -> BTreeSet<u32> {
-    walk(root, procs, || false).0
+    walk(root, procs, || false).0.into_iter().collect()
 }
 
-/// Every process below `root`, and whether the walk ended before it was `late`.
-fn walk(root: u32, procs: &BTreeMap<u32, Task>, late: impl Fn() -> bool) -> (BTreeSet<u32>, bool) {
-    let mut found = BTreeSet::new();
+/// Every process below `root`, each after its parent, and whether the walk ended before it was
+/// `late`.
+fn walk(root: u32, procs: &BTreeMap<u32, Task>, late: impl Fn() -> bool) -> (Vec<u32>, bool) {
+    let (mut found, mut seen) = (Vec::new(), BTreeSet::new());
     let mut children = BTreeMap::<u32, Vec<u32>>::new();
     for (&pid, task) in procs {
         if late() {
@@ -430,7 +432,8 @@ fn walk(root: u32, procs: &BTreeMap<u32, Task>, late: impl Fn() -> bool) -> (BTr
             if late() {
                 return (found, false);
             }
-            if born.is_none_or(|born| born <= procs[&pid].started) && found.insert(pid) {
+            if born.is_none_or(|born| born <= procs[&pid].started) && seen.insert(pid) {
+                found.push(pid);
                 frontier.push(pid);
             }
         }

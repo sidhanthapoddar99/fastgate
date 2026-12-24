@@ -9,60 +9,119 @@ use super::Unkeyable;
 use super::apart::{Apart, Before};
 use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
+use super::tools::Answers;
 use super::wrappers::Wrappers;
-use fastgate_cache::declared::{MiseConfig, RunInputs};
+use fastgate_cache::declared::{MiseConfig, RunInputs, Which, lists_folders};
+use fastgate_cache::ordinary::text_digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The name of the fact that a key holds of what mise sets.
 pub(super) const FACT: &str = "the variables that mise sets";
+/// The name of the fact that holds the version of each tool that mise uses.
+pub(super) const TOOLS: &str = "the tools that mise uses";
+/// Every version of these has its programs in one folder, and a variable says which one starts.
+const IN_ONE_FOLDER: [&str; 2] = ["rust", "core:rust"];
 
-/// Where programs of a target start: the folder, and the environment that counts and the whole one.
-pub(super) type Place<'a> = (
-    &'a Path,
-    &'a [(OsString, OsString)],
-    &'a BTreeMap<String, String>,
-);
+/// The environment that counts for a question and the whole one.
+type Launched<'a> = (&'a [(OsString, OsString)], &'a BTreeMap<String, String>);
 
-/// Where the programs of a target start, as `own`, those of its steps that start `apart` in the
-/// project's folder, and those before a `wrap`.
-pub(super) fn places<'a>(
-    own: Place<'a>,
-    (root, apart): (&'a Path, &'a [Apart]),
-    before: &'a [Before<'_>],
-) -> Vec<Place<'a>> {
-    let apart = (apart.iter()).map(|it| (root, &it.effective[..], &*it.env));
-    let before = (before.iter()).map(|it| (it.asked, &it.launch.effective[..], &it.launch.env));
-    std::iter::once(own).chain(apart).chain(before).collect()
+/// Where programs of a target start, and each mise that the search for one of them led to. The
+/// targets of a look share the answers of mise, but what it does counts only for a target that it
+/// starts something for, so no key depends on what else a run asks for.
+pub(super) struct Place<'a> {
+    cwd: &'a Path,
+    launch: Launched<'a>,
+    mises: Mutex<BTreeSet<PathBuf>>,
+}
+
+impl<'a> Place<'a> {
+    fn new(cwd: &'a Path, launch: Launched<'a>) -> Self {
+        let mises = Mutex::default();
+        Self { cwd, launch, mises }
+    }
+
+    /// Asks a version manager which file it starts here. `answers` asks each question once for all
+    /// targets of a run.
+    pub(super) fn which(&'a self, answers: &'a Answers) -> Box<Which<'a>> {
+        Box::new(move |manager, name| {
+            if lists_folders(manager) {
+                self.mises().insert(manager.to_owned());
+            }
+            answers.choice((manager, name), self.cwd, self.launch)
+        })
+    }
+
+    fn mises(&self) -> std::sync::MutexGuard<'_, BTreeSet<PathBuf>> {
+        self.mises.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// [`Place::which`] of each of `places`, in their order.
+pub(super) fn whiches<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<Box<Which<'a>>> {
+    places.iter().map(|place| place.which(answers)).collect()
+}
+
+/// Where the programs of a target start.
+pub(super) struct Places<'a> {
+    pub(super) own: Place<'a>,
+    /// The project's folder, for each step that starts apart.
+    pub(super) apart: Vec<Place<'a>>,
+    /// Where each program before a `wrap` starts.
+    pub(super) before: Vec<Place<'a>>,
+}
+
+impl<'a> Places<'a> {
+    pub(super) fn new(
+        (cwd, launch): (&'a Path, Launched<'a>),
+        (root, apart): (&'a Path, &'a [Apart]),
+        before: &'a [Before<'_>],
+    ) -> Self {
+        let apart = (apart.iter()).map(|it| Place::new(root, (&it.effective, &it.env)));
+        let before = (before.iter()).map(|it| (it.asked, &it.launch));
+        let before = before.map(|(cwd, it)| Place::new(cwd, (&it.effective, &it.env)));
+        Self {
+            own: Place::new(cwd, launch),
+            apart: apart.collect(),
+            before: before.collect(),
+        }
+    }
 }
 
 /// What mise does around the tools of a target.
 pub(super) struct ByMise {
-    /// One digest of the variables that it sets in each place, when it sets some.
-    pub(super) sets: Option<String>,
+    /// One digest of the variables that it sets in each place, when it sets some, and one of the
+    /// tools that it uses there.
+    pub(super) facts: Vec<(String, String)>,
     /// What a run tells of its wrappers.
     pub(super) wrapped: Option<String>,
 }
 
 impl Reader<'_> {
-    /// What mise does in each of `places` where it was asked for a program. Adds its config files to
-    /// `inputs` when one of them wraps a command that `inputs` found.
+    /// What mise does in each of `places` where it was asked for a program, once all of them were
+    /// looked up. Adds its config files to `inputs` when one of them wraps a command that `inputs`
+    /// found.
     pub(super) fn by_mise(
         &self,
         inputs: &mut RunInputs,
-        places: &[Place<'_>],
+        places: &Places<'_>,
     ) -> Result<ByMise, Unkeyable> {
         let mut wrappers = Wrappers::of(inputs);
-        let mut sets = Vec::new();
-        for &place @ (cwd, effective, env) in places {
-            for mise in self.answers.mises(cwd, effective) {
-                let listed = self.answers.mise_configs(&mise, cwd, (effective, env));
-                let listed = match listed.map_err(Unkeyable::new)? {
-                    Some(answer) => Listed::read(&answer, env)?,
+        let (mut sets, mut tools) = (Vec::new(), Vec::new());
+        let of_steps = places.apart.iter().chain(&places.before);
+        for place in std::iter::once(&places.own).chain(of_steps) {
+            for mise in place.mises().iter() {
+                let mise = mise.to_string_lossy();
+                let listed = self.answers.mise_configs(&mise, place.cwd, place.launch);
+                let mut listed = match listed.map_err(Unkeyable::new)? {
+                    Some(answer) => Listed::read(&answer, place.launch.1)?,
                     None => Listed::unknown(),
                 };
+                let folders = self.answers.mise_folders(&mise, place.cwd, place.launch);
+                // One that does not tell its folders still says what it sets for each tool.
+                listed.unknown |= folders.is_err();
                 if wrappers.stand_in(&mise, &listed.configs) {
                     self.count_files(inputs, listed.configs.keys())?;
                 }
@@ -70,13 +129,17 @@ impl Reader<'_> {
                     let inside = self.mise_sets(&mise, place, &listed)?;
                     sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
                 }
+                let versions = versions(&folders.unwrap_or_default());
+                tools.push(text_digest(&versions, &self.loaded.root));
             }
         }
         // Each place stands at its own position, also one where mise sets what is set already.
         let any = sets.iter().any(Option::is_some);
-        let sets = sets.into_iter().map(Option::unwrap_or_default);
+        let sets: Vec<_> = sets.into_iter().map(Option::unwrap_or_default).collect();
+        let sets = any.then(|| (FACT.to_owned(), sets.join(" ")));
+        let tools = (!tools.is_empty()).then(|| (TOOLS.to_owned(), tools.join(" ")));
         Ok(ByMise {
-            sets: any.then(|| sets.collect::<Vec<_>>().join(" ")),
+            facts: sets.into_iter().chain(tools).collect(),
             wrapped: wrappers.told(),
         })
     }
@@ -85,7 +148,7 @@ impl Reader<'_> {
     fn mise_sets(
         &self,
         mise: &str,
-        (cwd, effective, env): Place<'_>,
+        place: &Place<'_>,
         listed: &Listed,
     ) -> Result<Arc<Inside>, Unkeyable> {
         let words = [mise, "env", "--json"].map(str::to_owned);
@@ -94,10 +157,11 @@ impl Reader<'_> {
             .cloned()
             .collect();
         let moves = listed.unknown || configs().any(|config| config.moves);
+        let (effective, env) = place.launch;
         let under = Under {
             wrap: &words,
             says: Says::Mise(&removes),
-            cwd,
+            cwd: place.cwd,
             launch: &Launch {
                 effective: effective.to_vec(),
                 env: env.clone(),
@@ -108,12 +172,25 @@ impl Reader<'_> {
     }
 }
 
+/// The version of each tool in `folders`, as its folder names it. Mise sets variables by it that no
+/// config file names, such as `JAVA_HOME`, and puts each folder on the search path. The folder of
+/// `java = '21'` is a link to the newest one, so where it leads counts too.
+fn versions(folders: &str) -> String {
+    let leads = |folder: &str| fastgate_base::path::resolve_guarded(Path::new(folder));
+    let named = |folder: &str| {
+        let real = leads(folder).unwrap_or_default();
+        format!("{folder}\n{}\n", real.display())
+    };
+    folders.lines().map(named).collect()
+}
+
 /// What decides around the tools in one place.
 struct Listed {
     configs: BTreeMap<PathBuf, MiseConfig>,
-    /// Whether mise takes variables from a file that is no config file.
+    /// Whether mise takes variables from a file that is no config file, or sets one for a tool that
+    /// the folder of the tool does not tell.
     variables: bool,
-    /// Whether nobody knows the config files, so mise may set any variable.
+    /// Whether nobody knows the config files or the tools, so mise may set any variable.
     unknown: bool,
 }
 
@@ -145,6 +222,7 @@ impl Listed {
             unknown: false,
         };
         for Entry { path, tools } in entries {
+            all.variables |= tools.iter().any(|it| IN_ONE_FOLDER.contains(&it.as_str()));
             if tools.is_empty() && !is_config(&path, env) {
                 all.variables = true;
                 continue;

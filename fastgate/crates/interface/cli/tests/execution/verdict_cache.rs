@@ -52,6 +52,7 @@ mod stale_guard;
 mod step_context;
 mod step_reads;
 mod unseen;
+mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
