@@ -58,9 +58,9 @@
  │ Processor      72% │ │                                                  │ │ queue::admission::a_full_machine_waits │
  │ Memory         65% │ │                                                  │ │   usual 14s  newest 14s                │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ ── See all ─────────────────────── ⧉ c │
+ │                    │ │                                                  │ │ ── See all ─────────────────────────── │
  │ fastgate slot-3    │ │                                                  │ │ fastgate times --slowest 20 --         │
- │ ○ this project     │ │                                                  │ │ fastgate                               │
+ │ ○ this project     │ │                                                  │ │ fastgate  ⧉ c                          │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
@@ -108,8 +108,8 @@
  │                    │ │                                                                        │ │ store::migrates_from_every_version                       │
  │ Writes    212 MB/s │ │                                                                        │ │   usual 5.1s  newest 5.1s                                │
  │                    │ │                                                                        │ │                                                          │
- │ fastgate slot-3    │ │                                                                        │ │ ── See all ───────────────────────────────────────── ⧉ c │
- │ ○ this project     │ │                                                                        │ │ fastgate times --slowest 20 -- fastgate                  │
+ │ fastgate slot-3    │ │                                                                        │ │ ── See all ───────────────────────────────────────────── │
+ │ ○ this project     │ │                                                                        │ │ fastgate times --slowest 20 -- fastgate  ⧉ c             │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
@@ -154,8 +154,8 @@
  │                    │ │                                                                                              │ │ cache::sampling::finds_a_wrong_pass                3.1s     3.1s           │
  │                    │ │                                                                                              │ │ lint::changed_files_only                           1.9s     1.9s           │
  │                    │ │                                                                                              │ │                                                                            │
- │                    │ │                                                                                              │ │ ── See all ─────────────────────────────────────────────────────────── ⧉ c │
- │                    │ │                                                                                              │ │ fastgate times --slowest 20 -- fastgate                                    │
+ │                    │ │                                                                                              │ │ ── See all ─────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                              │ │ fastgate times --slowest 20 -- fastgate  ⧉ c                               │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │ Machine            │ │                                                                                              │ │                                                                            │
@@ -208,9 +208,9 @@
  │ Machine            │ │                                                  │ │ ladder::the_whole_ladder_is_green      │
  │ Processor      72% │ │                                                  │ │   usual 11s  newest 11s                │
  │ Memory         65% │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │ ── See all ─────────────────────── ⧉ c │
+ │ Writes    212 MB/s │ │                                                  │ │ ── See all ─────────────────────────── │
  │                    │ │                                                  │ │ fastgate times --slowest 20 --         │
- │ fastgate slot-3    │ │                                                  │ │ fastgate                               │
+ │ fastgate slot-3    │ │                                                  │ │ fastgate  ⧉ c                          │
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 

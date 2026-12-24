@@ -120,7 +120,7 @@ fn a_run_that_broke_says_why_and_where_at_every_size() {
         let screen = screens(story(), size, "down ".repeat(11).as_str());
         says(
             &screen,
-            &["✗ 3 of 1,395 tests failed", "rename returns 200"],
+            &["Result ✗ failed", "3 tests", "rename returns 200"],
         );
         says(&screen, &["tests/projects.rs:161"]);
     }
@@ -151,7 +151,7 @@ fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     // The row says it where it has the columns, else the detail does.
     match screen.contains("REUSED") {
         true => assert!(row.contains("—    6 of 6"), "{row}"),
-        false => says(&screen, &["Reused 6 of 6", "all reused"]),
+        false => says(&screen, &["Reused 6 of 6"]),
     }
 }
 

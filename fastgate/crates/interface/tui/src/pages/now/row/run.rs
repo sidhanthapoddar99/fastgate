@@ -44,9 +44,9 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
             said.add(targets_first(cx, targets, (facts, now), room));
         }
         _ => {
-            said.add(which::first(facts, now, room.rows));
+            said.add(facts.others(now).rows(room.rows.into()));
             if let Some(targets) = lined(r, room) {
-                said.join(ran::doing(cx, targets, cx.now_ms, room.width));
+                said.join(ran::doing(cx, targets, cx.now_ms, (room.width, NAME)));
             }
         }
     }
@@ -89,23 +89,23 @@ fn names_of(targets: &[Target]) -> Vec<&str> {
     names
 }
 
-/// A box with few rows: what the run uses, then as many targets as fit, what needs a look first.
+/// A box with few rows: what the run uses and as many targets as fit, what needs a look first,
+/// and before them as many of the other facts as are left.
 fn targets_first(
     cx: &Cx<'_>,
     targets: &[Target],
     (facts, now): (which::Facts, Vec<Line<'static>>),
     room: Room,
 ) -> Vec<Line<'static>> {
-    let listed = ran::doing(cx, targets, cx.now_ms, room.width).lines;
-    // Its first line is empty, to stand apart from lines above it.
-    let mut lines: Vec<_> = listed.into_iter().skip(1).collect();
-    let used = now.len().min(usize::from(room.rows / 3));
-    lines.truncate(usize::from(room.rows).saturating_sub(used));
-    now.into_iter()
-        .take(used)
-        .chain(lines)
-        .chain(facts.all())
-        .collect()
+    let listed = ran::doing(cx, targets, cx.now_ms, (room.width, NAME)).lines;
+    // Without the empty line and the heading that set them apart in a box that scrolls.
+    let mut lines: Vec<_> = listed.into_iter().skip(2).collect();
+    let rows = usize::from(room.rows);
+    let used = now.len().min(rows / 3);
+    lines.truncate(rows.saturating_sub(used));
+    let now = now.into_iter().take(used).collect();
+    let facts = facts.others(now).rows(rows - lines.len());
+    facts.into_iter().chain(lines).collect()
 }
 
 /// What it does now: what holds the queue, what is wrong, what it uses, and whom it holds up.

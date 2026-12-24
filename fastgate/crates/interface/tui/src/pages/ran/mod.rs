@@ -11,14 +11,16 @@ mod went;
 
 use crate::cx::Cx;
 use crate::fmt;
-use crate::model::runs::silent;
+use crate::model::runs::{FRESH, asked_fresh, run_reused, silent};
 use crate::pages::opened;
 use crate::pages::said::Said;
 use crate::theme::Role;
-pub(crate) use ended::{Rows, ended};
+use crate::widgets::label;
+pub(crate) use broke::is_told;
+pub(crate) use ended::ended;
 use fastgate_status::CommandRun;
 pub(crate) use live::doing;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 pub(crate) use targets::{never_started, reused, target};
 pub(crate) use used::average;
 pub(crate) use went::{part, whole};
@@ -37,31 +39,37 @@ fn used(cx: &Cx<'_>, run: &CommandRun, place: (u16, u16)) -> Said {
 /// Where its time went: the run and each of its targets, as bars and as a table.
 fn time_line(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
     let mut said = Said::default();
-    said.add(head(cx, "Time line".into(), reuse(run), width));
+    said.add(head(cx, "Time line", width));
     said.join(opened::scrolled(cx, run, width));
     said
 }
 
-/// How many targets an earlier pass answered for.
-fn reuse(run: &CommandRun) -> String {
-    match (run.reused.len(), run.targets.len()) {
-        (0, _) => String::new(),
-        (_, 0) => "all reused".to_owned(),
-        (n, _) => format!("{n} reused"),
-    }
+/// An empty line and the heading of a part.
+fn head(cx: &Cx<'_>, title: &str, width: u16) -> [Line<'static>; 2] {
+    let heading = crate::widgets::details::heading(cx.theme, title, width);
+    [Line::default(), heading]
 }
 
-/// An empty line and the heading of a part, with a short note at the end of its rule.
-fn head(cx: &Cx<'_>, title: String, note: String, width: u16) -> [Line<'static>; 2] {
+/// How many of its targets an earlier pass answered for, and why none where it asked for that.
+/// No line when the run recorded no target with tests.
+pub(crate) fn reuse(
+    cx: &Cx<'_>,
+    run: &CommandRun,
+    (width, names): (u16, u16),
+) -> Option<Line<'static>> {
     let t = cx.theme;
-    let note = match note.is_empty() {
-        true => Vec::new(),
-        false => vec![t.span(Role::Dim, note)],
-    };
-    [
-        Line::default(),
-        crate::widgets::details::ruled(t, &title, note, width),
-    ]
+    let (reused, all) = run_reused(run)?;
+    let mut said = vec![Span::raw(format!("{reused} of {all}"))];
+    if asked_fresh(run) {
+        let room = usize::from(width.saturating_sub(names)).saturating_sub(said[0].width());
+        let why = [
+            format!(", a run with {FRESH} reuses no pass"),
+            format!(", {FRESH} reuses none"),
+        ];
+        let fits = why.into_iter().find(|why| fmt::cells(why) <= room);
+        said.extend(fits.map(|why| t.span(Role::Dim, why)));
+    }
+    Some(label(t, "Reused", names, said))
 }
 
 /// The cells of a column of names: the longest one, with room for a bar beside it.
@@ -78,4 +86,4 @@ fn padded(name: &str, cells: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

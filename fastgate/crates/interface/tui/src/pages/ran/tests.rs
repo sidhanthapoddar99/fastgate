@@ -8,7 +8,7 @@ use ratatui::crossterm::event::MouseEventKind;
 const SECOND: u64 = 1000;
 
 /// The story with only one running run, of five targets in each state that goes on or is over.
-fn several() -> Status {
+pub(crate) fn several() -> Status {
     let mut doc = story();
     let now = doc.at_ms;
     let target = |name: &str, state, from: Option<u64>, to: Option<u64>, usual: Option<u64>| {
@@ -98,7 +98,8 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
     has(
         &screen,
         &[
-            "1 running, 1 building, 1 queued, 2 passed",
+            "── What runs now ─",
+            "Targets      5: 1 running, 1 building, 1 queued, 2 passed",
             "▌⠦  ● harbor     5 targets",
         ],
     );
@@ -134,8 +135,8 @@ fn a_running_run_of_one_target_has_its_line_too() {
     in_order(
         &screen,
         &[
-            "── 1 target ─",
-            "1 running",
+            "── What runs now ─",
+            "Targets      1: 1 running",
             "▶ api ",
             "running 1m 10s of ~2m 20s",
         ],
@@ -208,7 +209,6 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
             "6.9 GiB on average, 11.6 GiB at most",
             "8.4 GB to disk",
             "── Time line ──",
-            " 4 reused",
             "2 targets",
             "whole run",
             "2m 41s  ✓ passed",
@@ -232,6 +232,38 @@ fn the_last_runs_come_before_the_time_line_on_now() {
         all.push_str(&now.screen(SIZE.0, SIZE.1));
     }
     in_order(&all, &["── What it used", "Last runs", "── Time line ─"]);
+}
+
+/// How many threads a run kept busy is one number, wherever it stands: over the time in which it
+/// built and tested, also when a target of it never started.
+#[test]
+fn a_run_has_one_number_of_busy_threads_on_every_page() {
+    let late = |run: &mut fastgate_status::CommandRun| {
+        let mut never = run.targets[1].clone();
+        (never.target, never.status) = ("late".into(), "not_run".into());
+        (never.wall_ms, never.start_ms, never.end_ms) = (0, None, None);
+        never.cpu = Part::Unknown {
+            why: "it never started".into(),
+        };
+        run.targets.push(never);
+    };
+    let changes: [Change; 3] = [|_| (), one, late];
+    for (change, busy) in changes.into_iter().zip(["12.2", "9.4", "12.2"]) {
+        let mut stage = friday(change, TALL);
+        let details = stage.screens(TALL.0, TALL.1);
+        has(&details, &[&format!(" {busy} of 24 busy on average")]);
+        let row = |screen: &str| {
+            let row = screen.lines().rfind(|line| line.contains(" whole run "));
+            let row = row.expect("the last row of the table").to_owned();
+            assert!(row.contains(&format!(" {busy} ")), "{busy}: {row}");
+        };
+        row(&details);
+        stage.press("enter");
+        let page = stage.screen(TALL.0, TALL.1);
+        row(&page);
+        has(&page, &[&format!(" {busy} of 32 ")]);
+        assert!(!page.contains("not measured"), "{page}");
+    }
 }
 
 /// What was kept before the average memory and the threads were, as by an older fastgate.
@@ -264,11 +296,11 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
     let mut runs = stage(story(), low);
     runs.press("2");
     let top = runs.screen(low.0, low.1);
-    has(&top, &["│ Project      harbor", "below, J or the wheel"]);
-    let at = place(&top, "── What it used");
+    has(&top, &["│ Project ID   harbor", "below, J or the wheel"]);
+    let at = place(&top, "│ Ran on ");
     runs.mouse(MouseEventKind::ScrollDown, at);
     let on = runs.screen(low.0, low.1);
-    assert!(!on.contains("│ Project      harbor"), "{on}");
+    assert!(!on.contains("│ Project ID   harbor"), "{on}");
     runs.mouse(MouseEventKind::ScrollUp, at);
     assert_eq!(runs.screen(low.0, low.1), top);
     runs.press("J J J J J J");
@@ -436,7 +468,7 @@ fn a_run_without_a_table_says_what_each_part_of_its_bar_is() {
         assert!(lines[3].contains("saved 1m 44s"), "{lines:#?}");
     }
     let screen = friday(reused, TALL).screen(TALL.0, TALL.1);
-    has(&screen, &["── all reused", "reused, saved 49s"]);
+    has(&screen, &["── Time line ─", "reused, saved 49s"]);
 }
 
 #[test]

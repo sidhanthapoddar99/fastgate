@@ -10,6 +10,9 @@ use crate::widgets::details::{Button, TITLE, button, copied};
 use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+use ratatui::text::Line;
+
+const ALL: u16 = crate::pages::Room::ALL;
 
 /// Every page with a list beside or under its detail, and each tab of Activity, as the keys that
 /// open it.
@@ -53,6 +56,69 @@ fn every_row_of_every_page_is_told_under_the_title_details() {
     }
 }
 
+/// A divider has its name and its line and nothing else, so no word of a run stands where a
+/// person looks for the start of a part.
+#[test]
+fn a_divider_of_the_details_holds_its_name_and_a_line_to_the_edge() {
+    use crate::pages::opened::tests::{refused::missing_program, stopped};
+    use fastgate_status::{CommandRun, Part};
+    let changes: [fn(&mut CommandRun); 4] =
+        [|_| (), missing_program, stopped::older, stopped::newer];
+    let mut seen = std::collections::BTreeSet::new();
+    for change in changes {
+        let mut doc = story();
+        if let Some(Part::Read(commands)) = &mut doc.commands {
+            let failed = commands.runs.iter_mut().find(|r| r.result == "failed");
+            change(failed.expect("a failed run"));
+        }
+        if let Part::Read(queue) = &mut doc.queue {
+            let several = crate::pages::ran::tests::several();
+            let Part::Read(theirs) = several.queue else {
+                panic!("the story has its queue");
+            };
+            queue.running[0].targets = theirs.running[0].targets.clone();
+        }
+        for keys in every_page() {
+            let mut s = Stage::new(doc.clone());
+            s.press(&keys);
+            let app = s.app();
+            let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+            let shown = shown.expect("a page");
+            for at in 0..shown.fixed.items.len() {
+                for (width, rows) in [(40, 8), (60, 20), (41, ALL), (100, ALL)] {
+                    let room = crate::pages::Room { width, rows };
+                    let lines = shown.model.detail(&cx, at, room).lines;
+                    for line in lines.iter().map(|l| plain(&l.spans)) {
+                        let Some(rest) = line.strip_prefix("── ") else {
+                            continue;
+                        };
+                        let name = rest.trim_end_matches('─');
+                        assert!(name.ends_with(' ') && !name.contains('─'), "{keys}: {line}");
+                        assert_eq!(crate::fmt::cells(&line), usize::from(width), "{line}");
+                        seen.insert(name.trim_end().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    for name in [
+        "Run it again",
+        "What it used",
+        "Why it failed",
+        "Why it could not run",
+        "How far it got",
+        "Time line",
+        "What runs now",
+        "Open the run",
+    ] {
+        assert!(seen.contains(name), "{name} is not in {seen:?}");
+    }
+    let odd = seen
+        .iter()
+        .find(|name| name.contains(['⧉', '✗', '[']) || name.contains("reused"));
+    assert_eq!(odd, None);
+}
+
 /// The setup pages, whose rows open a pop-up with the row's own title, as the keys that open them.
 const SHEETS: [&str; 6] = [
     "8",
@@ -88,7 +154,7 @@ fn every_row_of_a_setup_page_names_itself_in_its_pop_up() {
 }
 
 #[test]
-fn a_command_under_its_button_is_what_c_copies() {
+fn a_command_before_its_button_is_what_c_copies() {
     for keys in every_page() {
         let mut s = Stage::new(story());
         s.press(&keys);
@@ -101,17 +167,24 @@ fn a_command_under_its_button_is_what_c_copies() {
                 rows: crate::pages::Room::ALL,
             };
             let lines = shown.model.detail(&cx, at, room).lines;
-            let Some(head) = lines.iter().position(|l| button(l, Button::Copy).is_some()) else {
+            let Some(end) = lines.iter().position(|l| button(l, Button::Copy).is_some()) else {
                 continue;
             };
             let Copied::Text { text, .. } = shown.model.copy(&cx, at) else {
                 panic!("{keys}: row {at} has a copy button and nothing to copy");
             };
-            let block: Vec<String> = lines[head + 1..]
-                .iter()
-                .take_while(|l| copied(l, Button::Copy).is_some())
-                .map(|l| plain(&l.spans))
-                .collect();
+            // The button can have a line of its own, after the last one of the command.
+            let has = |l: &&Line<'_>| copied(l, Button::Copy).is_some();
+            let to = end + usize::from(has(&&lines[end]));
+            let from = lines[..to].iter().rev().take_while(has).count();
+            let part = |l: &Line<'_>| -> String {
+                let cells = copied(l, Button::Copy).expect("a part of the command");
+                let signs = plain(&l.spans).chars().collect::<Vec<_>>();
+                signs[usize::from(cells.start)..usize::from(cells.end)]
+                    .iter()
+                    .collect()
+            };
+            let block: Vec<String> = lines[to - from..to].iter().map(part).collect();
             assert_eq!(block.join(" "), text, "{keys}: row {at}");
         }
     }

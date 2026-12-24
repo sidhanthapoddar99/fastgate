@@ -107,7 +107,7 @@ fn of_run(drawn: &Drawn<'_>, average: bool) -> [Told; NUMBERS] {
         false => Told::Is(written.show(fmt::disk)),
     };
     let memory = Told::bytes(memory, fmt::gib);
-    row(spent::busy_whole(run), &spent, memory, written)
+    row(spent::busy_run(run), &spent, memory, written)
 }
 
 fn row(busy: Ratio, spent: &Spent, memory: Told, written: Told) -> [Told; NUMBERS] {

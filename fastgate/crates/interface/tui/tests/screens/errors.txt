@@ -17,9 +17,9 @@
  │ 9 !1  │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
  │ ·     │ │ Test      sidebar: keeps its width                               │
  │ ·     │ │ │ timed out after 30s waiting for .sidebar                       │
- │ ·     │ │ ── Run it again ──────────────────────────────────────────── ⧉ c │
+ │ ·     │ │ ── Run it again ──────────────────────────────────────────────── │
  │ ?     │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its       │
- │ ·     │ │ width'                                                           │
+ │ ·     │ │ width'  ⧉ c                                                      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open log  / find  c copy  t range           ? explain  q quit
@@ -90,12 +90,12 @@
  │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
  │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
  │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │                                                          │
- │                    │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c │
+ │                    │ │                                                                        │ │ ── Run it again ──────────────────────────────────────── │
  │ Help             ? │ │                                                                        │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps   │
- │ Integrations     · │ │                                                                        │ │ its width'                                               │
+ │ Integrations     · │ │                                                                        │ │ its width'  ⧉ c                                          │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
- │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3                            │
+ │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3  [open] o opens            │
  │                    │ │                                                                        │ │                                                          │
  │ Machine            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
@@ -351,10 +351,10 @@
  │                    │ │                                                                        │ │                                                          ▐
  │ Memory         65% │ │                                                                        │ │ Log       …-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log ▐
  │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          ▐
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ── Run it again ──────────────────────────────────────── ▐
  │                    │ │                                                                        │ │ fastgate run --no-fail-fast cli-tests --case             ▐
  │ Writes    212 MB/s │ │                                                                        │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves ▐
- │                    │ │                                                                        │ │ _no_result'                                              ▐
+ │                    │ │                                                                        │ │ _no_result'  ⧉ c                                         ▐
  │ fastgate slot-3    │ │                                                                        │ │                                                          ▐
  │ ○ this project     │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────── ↓ 1 below, J or the wheel ─╯
@@ -398,9 +398,9 @@
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
  │ 18.8/23.1/32       │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log    │
  │                    │ │                                                                                                         │ │                                                                                     │
- │ Memory         65% │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │ Memory         65% │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
  │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │ fastgate run --no-fail-fast cli-tests --case                                        │
- │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'                 │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'  ⧉ c            │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Writes    212 MB/s │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
@@ -439,9 +439,9 @@
  │ Help             ? │ │                                                                                                         │ │                                                                                     │
  │ Integrations     · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast fastgate --case                                         │
- │                    │ │                                                                                                         │ │ 'unseen::spelled::a_prefix_matches_its_word'                                        │
+ │                    │ │                                                                                                         │ │ 'unseen::spelled::a_prefix_matches_its_word'  ⧉ c                                   │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
@@ -537,6 +537,6 @@
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ Where     src/config/own_boundaries.rs:77:41 · rust                                         │
  │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
  find: FG2060▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear

@@ -254,7 +254,7 @@ const RUN: &[(&str, &str)] = &[
         "whole run",
         "The run on its own clock, which counts each moment once: as built while anything \
          builds, as tested while only tests run. Targets run side by side, so their rows do not \
-         add up to it.",
+         add up to it. Its busy threads are over the time it built and tested, without its wait.",
     ),
     (
         "The log",

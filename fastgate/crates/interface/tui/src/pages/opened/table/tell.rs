@@ -6,7 +6,7 @@ use crate::fmt;
 use crate::model::spent;
 use crate::model::sum::Ratio;
 use crate::pages::opened::timebox::Drawn;
-use crate::pages::opened::{facts, words};
+use crate::pages::opened::words;
 use crate::pages::ran::{self, NOT_KEPT};
 use crate::pages::said::Tip;
 use fastgate_status::CommandRun;
@@ -47,18 +47,14 @@ fn whole(run: &CommandRun) -> Tip {
         )
 }
 
-/// The key number over the page leaves out the wait and fastgate's own time, so both are said.
+/// The same number as in the row and in the key number over the page, and what it is over.
 fn threads(run: &CommandRun) -> String {
-    let all = spent::busy_whole(run);
-    if all == Ratio::Unknown {
-        return NOT_KEPT.to_owned();
-    }
-    let all = format!("{} busy on average", all.show(fmt::threads));
-    match facts::threads(run) {
-        Ratio::Unknown => all,
-        worked => format!(
-            "{all}, {} while it built or tested",
-            worked.show(fmt::threads)
+    match (spent::busy_run(run), spent::worked(run)) {
+        (Ratio::Unknown, _) | (_, None) => NOT_KEPT.to_owned(),
+        (busy, Some(worked)) => format!(
+            "{} busy on average, over the {} that it built and tested",
+            busy.show(fmt::threads),
+            fmt::took(worked)
         ),
     }
 }

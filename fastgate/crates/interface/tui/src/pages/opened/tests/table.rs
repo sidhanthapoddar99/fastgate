@@ -98,7 +98,7 @@ fn the_heading_is_the_legend_and_every_row_adds_up() {
     assert_eq!(rows[1][..7], ["web", "9.0", "—", "21s", "31s", "—", "52s"]);
     // A check counts as a test.
     assert_eq!(rows[2][2..7], ["—", "—", "9s", "—", "9s"], "{screen}");
-    let whole = ["whole run", "10.4", "18s", "1m 52s", "1m 04s", "12s"];
+    let whole = ["whole run", "12.2", "18s", "1m 52s", "1m 04s", "12s"];
     assert_eq!(rows[4][..6], whole, "{screen}");
     // The run counts each moment once, and what its other time was stands beside it.
     let used = ["3m 26s", "8.9 GiB", "11.4 GB"];
@@ -135,8 +135,8 @@ fn what_was_not_recorded_is_said_and_is_never_a_zero() {
     assert_eq!(row("late")[1..9], ["—"; 8], "{screen}");
     assert_eq!(row("late")[9], "it never started", "{screen}");
     let whole = row("whole run");
-    assert!(whole[1].ends_with('+'), "a floor: {whole:?}\n{screen}");
-    assert_eq!(whole[2..6], ["unknown"; 4], "{screen}");
+    // Nobody recorded how long it built and tested, so its busy threads are not known either.
+    assert_eq!(whole[1..6], ["unknown"; 5], "{screen}");
 }
 
 /// The rows of the table, its heading and its last row included.
@@ -313,7 +313,8 @@ fn the_mouse_over_a_row_says_all_that_the_table_leaves_out() {
     let whole = moved(&mut stage, HIGH, at(&screen, "whole run"));
     for told in [
         "on its own clock",
-        "10.4 busy on average, 12.2",
+        "12.2 busy on average, over the 2m 56s that it",
+        "built and tested",
         "side by side",
         "It waited for memory.",
         "Got ready",
