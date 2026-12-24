@@ -10,6 +10,8 @@ use crate::runview::rows;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::logs::{Activity, TextLog, destination};
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::io::Write;
 
 use std::path::{Path, PathBuf};
@@ -151,9 +153,12 @@ impl LogFile {
         let saved = report_for_disk(doc);
         let mut size = 0;
         fastgate_base::fs::atomic::write_unflushed_with(&self.place.report, |file| {
-            serde_json::to_writer_pretty(&mut *file, saved.as_ref())
+            // JSON comes in pieces of a few bytes, and each would be a call of its own.
+            let mut pieces = std::io::BufWriter::new(file);
+            serde_json::to_writer_pretty(&mut pieces, saved.as_ref())
                 .map_err(std::io::Error::other)?;
-            size = file.metadata()?.len();
+            pieces.flush()?;
+            size = pieces.get_ref().metadata()?.len();
             Ok(())
         })
         .map_err(|d| d.cause)?;
@@ -228,12 +233,18 @@ pub(crate) fn report_text(doc: &Value) -> String {
     }
     let failures = crate::runview::failures::from_document(doc);
     out.push_str(&crate::runview::failures::text(&failures, usize::MAX).0);
+    let causes = crate::runview::faults::Causes::of(doc);
+    let mut steps = BTreeSet::new();
     for d in rows(doc, "diagnostics") {
+        let cause = causes.say(d["cause"].as_str().unwrap_or_default());
+        // A step that failed says once for all its targets that they did not run.
+        if matches!(cause, Cow::Owned(_)) && !steps.insert(cause.clone()) {
+            continue;
+        }
         out.push_str(&format!(
-            "{} {}: {}\n",
+            "{} {}: {cause}\n",
             d["severity"].as_str().unwrap_or_default(),
             d["code"].as_str().unwrap_or_default(),
-            d["cause"].as_str().unwrap_or_default()
         ));
         for note in crate::runview::faults::notes(d) {
             out.push_str(&note);
@@ -408,6 +419,40 @@ mod tests {
                 "error FG7007: `sh m.sh` failed for schema app\n  = note: its log is /h/fgt_a.log\n  = note: ERROR:  permission denied\n"
             ),
             "{text}"
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod calls {
+    use super::{LogFile, Place};
+    use serde_json::json;
+
+    #[test]
+    fn a_report_goes_to_its_file_in_few_calls() {
+        let calls = || {
+            let own = std::fs::read_to_string("/proc/thread-self/io").ok()?;
+            let writes = own.lines().find_map(|line| line.strip_prefix("syscw: "))?;
+            writes.parse::<u64>().ok()
+        };
+        let Some(before) = calls() else {
+            return; // This kernel does not count them.
+        };
+        let dir = tempfile::tempdir().expect("temp");
+        let place = Place::named(&dir.path().join("run.log"));
+        let report = place.report().to_owned();
+        let targets: Vec<_> = (0..200)
+            .map(|at| json!({ "name": format!("t{at}") }))
+            .collect();
+        let doc = json!({ "run_id": "one", "targets": targets });
+        let log = LogFile::open(place).expect("a log");
+        log.publish(String::new(), &doc).expect("published");
+        let made = calls().expect("counted") - before;
+        assert!(made < 20, "{made} calls");
+        let written = std::fs::read(report).expect("a report");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&written).expect("JSON"),
+            doc
         );
     }
 }

@@ -3,23 +3,29 @@
 use super::{Failure, Queue, Request, RunKind, Work, selected_leaves};
 use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
 use fastgate_base::format::bytes;
+use fastgate_diag::Diagnostic;
 use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+
+mod stopped;
+
+pub(in crate::commands) use stopped::{Raise, Stopped};
 
 pub(super) fn load(
     queue: &Queue,
     work: &Work<'_>,
     request: &mut Request,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(Option<WorkloadHistory>, Option<String>), Failure> {
     let Some(key) = key(work, request) else {
         return Ok((None, None));
     };
-    let first = request.ask.memory;
+    let first = (request.ask.memory, stopped::width(queue, request)?);
     let history = queue.size_from_history(request, &key)?;
-    let why = asks_because(&history, first, request);
+    warnings.extend(stopped::narrower(&history, first.1, request));
+    let why = asks_because(&history, first.0, request);
     Ok((Some(history), why))
 }
 
@@ -41,20 +47,21 @@ fn asks_because(history: &WorkloadHistory, first: u64, request: &Request) -> Opt
     (!shown.is_empty()).then(|| shown.join(", and "))
 }
 
-/// The history of a gate's tests, for a gate that may borrow threads. It sizes no memory: a gate
-/// gets what it got before anything was measured.
+/// The history of a gate, kept under the tests it runs, and the warning when it gets fewer threads
+/// for what that history says. It can use `width` of them.
 pub(in crate::commands::run) fn gate(
     queue: &Queue,
     work: &Work<'_>,
+    width: u32,
     request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
-    if !queue.limits.lends || work.picked.targets.is_empty() {
-        return Ok(None);
-    }
+) -> Result<Option<(WorkloadHistory, Option<Diagnostic>)>, Failure> {
     let Some(key) = key(work, request) else {
         return Ok(None);
     };
-    Ok(Some(queue.borrow_from_history(request, &key)?))
+    let width = stopped::width(queue, request)?.min(width);
+    let history = queue.size_gate_from_history(request, &key)?;
+    let narrower = stopped::narrower(&history, width, request);
+    Ok(Some((history, narrower)))
 }
 
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
@@ -155,63 +162,17 @@ pub(super) fn record(
     }
 }
 
-/// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
-/// `None` when the run was not stopped there, or nothing would make the next run ask for more.
-/// `limit` is how long a run of these targets may wait in all.
-pub(super) fn after_stop(
-    queue: &Queue,
-    (asked, limit): (&Request, Duration),
-    history: Option<&WorkloadHistory>,
-    finished: &Finished,
-    lease: &fastgate_queue::Lease,
-) -> Option<String> {
-    if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
-        return None;
-    }
-    let most = queue.most_memory(asked).ok()?;
-    let cap = lease.most_memory();
-    let lends = queue.limits.lends;
-    let recorded = history.and_then(|history| history.record_runner_stop(lease, lends).ok());
-    // The next run goes by all that earlier ones showed, not by this stop alone.
-    let least = cap.max(history.map_or(0, |history| history.least(u64::MAX)));
-    let wants = history.and_then(WorkloadHistory::wants).unwrap_or(0);
-    // Services beside the runner take their part of what the run may get.
-    let services = lease.external_memory();
-    if !fastgate_queue::worth_waiting(least.saturating_add(services), most) {
-        let who = if least > cap {
-            "an earlier run"
-        } else {
-            "the run"
-        };
-        return Some(format!(
-            "{who} already had {}, about the most its limits allow. Run it on fewer threads \
-             (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
-             `[share] memory`",
-            bytes(least)
-        ));
-    }
-    recorded.map(|()| {
-        let most = most.saturating_sub(services);
-        let waits = fastgate_queue::known_for(queue.limits.starve_after, limit);
-        let waits = u64::try_from(waits.as_millis()).unwrap_or(u64::MAX);
-        format!(
-            "the next run waits up to {} for {}, and gets {} when that much is free",
-            fastgate_base::format::duration(waits),
-            bytes(least),
-            bytes(cap.saturating_mul(2).max(wants).min(most))
-        )
-    })
-}
-
-/// What the history of this run is kept under: its work, and the thread limits the user set. What a
-/// run on more threads took says little about the next one, so a new limit starts a new history.
+/// What the history of this run is kept under: its work, which of its targets keep to one thread or
+/// leave it, and the thread limits the user set. What a run on more threads took says little about
+/// the next one, so a new limit starts a new history.
 fn key(work: &Work<'_>, request: &Request) -> Option<String> {
     let targets = work.picked.targets.as_slice();
     let own: Vec<_> = selected_leaves(&work.loaded.config, targets)
         .filter_map(|(name, kind)| match kind {
             // The work of one command names its width already. That of a split target does not.
             RunKind::Command { .. } if targets == [name] => None,
-            kind => Some((name, kind.thread_cap().or(kind.most_threads())?)),
+            RunKind::Command { .. } => kind.parallel().then_some((name, true)),
+            kind => (!kind.parallel()).then_some((name, false)),
         })
         .collect();
     let shares = [request.cap, request.checkout_cap].map(|cap| (cap.threads, cap.threads_percent));
@@ -228,16 +189,13 @@ fn workload(work: &Work<'_>) -> Option<String> {
         return None;
     }
     if let [name] = work.picked.targets.as_slice() {
-        return match &work.loaded.config.runs[name].kind {
+        let kind = &work.loaded.config.runs[name].kind;
+        return match kind {
             RunKind::Command { .. } if work.filter.is_some() => None,
-            RunKind::Command {
-                threads: Some(width),
-                junit,
-                ..
-            } => {
+            RunKind::Command { junit, .. } if kind.parallel() => {
                 let run = &work.loaded.config.runs[name];
                 let overrides = TOOL_WIDTH_ENV_NAMES.map(|key| run.env.get(key));
-                digest(work, &("command-width-v1", name, width, junit, overrides))
+                digest(work, &("command-width-v2", name, junit, overrides))
             }
             RunKind::Command { junit: false, .. } => digest(work, &[name]),
             RunKind::Rust(_) | RunKind::Go(_) | RunKind::Suite(_) => match work.filter {

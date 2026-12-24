@@ -6,6 +6,7 @@ use super::reach::Reach;
 use super::self_selecting::base;
 use crate::language::ToolQuery;
 use fastgate_base::hex;
+use fastgate_base::path::AskedPaths;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{self, Which};
 use fastgate_cache::files::Files;
@@ -35,6 +36,8 @@ pub(super) struct Place<'a> {
     pub(super) env: &'a BTreeMap<String, String>,
     /// Asks a version manager which file it starts.
     pub(super) which: &'a Which<'a>,
+    /// What the look at hand knows of the paths to a program.
+    pub(super) paths: &'a AskedPaths,
 }
 
 /// What the programs of a command are, as far as Python runs them.
@@ -145,13 +148,13 @@ impl Place<'_> {
     /// the one that the first line of its script names.
     fn trace(&self, program: &str, found: &mut Found, depth: u8) -> Result<(), Unkeyable> {
         let which = declared::noting(self.which, &found.managers);
-        let path = declared::program(self.cwd, self.search, program, &which)?;
+        let path = declared::program_in((self.cwd, self.search, self.paths), program, &which)?;
         drop(which);
         let Some(path) = path else {
             return Ok(());
         };
-        let real = fastgate_base::path::canonical(&path)
-            .map_err(|_| Unkeyable::new(format!("cannot resolve `{program}`")))?;
+        let real = (self.paths.canonical(&path))
+            .ok_or_else(|| Unkeyable::new(format!("cannot resolve `{program}`")))?;
         if fastgate_base::forbidden(&real) {
             return Err(Unkeyable::new(
                 "an executable resolves through a private path".into(),

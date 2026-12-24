@@ -4,6 +4,7 @@
 //! [`codes`], with the exit class, a one-line title and the long form that `fastgate explain` prints,
 //! so a code means the same thing everywhere and can be looked up.
 
+pub mod blocked;
 pub mod cause;
 pub mod codes;
 pub mod findings;
@@ -114,6 +115,9 @@ pub struct Diagnostic {
     /// The words of the tool that failed, such as a compiler's first error, where `cause` puts
     /// them in a sentence of fastgate's own. One fault has the same words in every run.
     pub tool_error: Option<String>,
+    /// How many milliseconds the run waited in all for what the warning names. Two processes of a
+    /// run can tell of the same wait, and the later one knows the longer time.
+    pub waited_ms: Option<u64>,
 }
 
 impl Diagnostic {
@@ -127,6 +131,7 @@ impl Diagnostic {
             next: None,
             notes: Vec::new(),
             tool_error: None,
+            waited_ms: None,
         }
     }
 

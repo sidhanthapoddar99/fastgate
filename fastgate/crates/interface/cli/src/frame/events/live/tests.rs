@@ -1,4 +1,5 @@
 use super::view::{board, selected, summary, waited};
+use crate::frame::events::seen::LongTest;
 use crate::runview::failures::Failure;
 use crate::runview::model::{Model, Planned};
 use fastgate_base::progress::State;
@@ -110,6 +111,35 @@ fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
     assert!(
         !text(&lines).contains(" api "),
         "an ended target's bar goes"
+    );
+}
+
+#[test]
+fn a_unit_of_a_gate_has_a_line_with_its_time_and_leaves_the_tests_their_numbers() {
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    let drawn = |tests: Vec<Planned>| {
+        let mut model = Model::new(t0, tests);
+        model.unit("lint", "clippy");
+        model.unit("lint", "ruff");
+        model.start("clippy", at(8));
+        text(&run::board(
+            &board(&model.snapshot(at(20)), None),
+            0,
+            120,
+            24,
+            &theme(),
+        ))
+    };
+    assert_eq!(
+        drawn(vec![planned("api", Some(60), Some(10))]),
+        "⠋ Running 0/1 target · 0/10 cases · 20s · time left unknown\n\
+         \x20 lint clippy ────────────────────────────── 12s\n"
+    );
+    assert_eq!(
+        drawn(Vec::new()),
+        "⠋ Running the checks · 20s · time left unknown\n\
+         \x20 lint clippy ────────────────────────────── 12s\n"
     );
 }
 
@@ -252,4 +282,49 @@ fn a_run_that_could_not_run_says_why_and_never_claims_a_width() {
         text(&run::summary(&s, 120, &theme())),
         "Could not run the config could not be read · in 40ms\nnext: fastgate check\n"
     );
+}
+
+/// Under the bars, each test that hangs has a line of its own: the ones that have longest, then
+/// how many more there are.
+#[test]
+fn the_board_names_the_tests_that_run_far_over_their_usual_time() {
+    let origin = Instant::now();
+    let mut model = Model::new(origin, vec![planned("web", Some(50), Some(13))]);
+    model.start("web", origin);
+    let tests = [("hangs", 100), ("next", 90), ("third", 80), ("fourth", 70)];
+    let tests = tests.map(|(test, ran)| LongTest {
+        test: test.into(),
+        ran_ms: ran * 1_000,
+        usual_ms: Some(400),
+        cap_ms: 900_000,
+    });
+    let now = origin + Duration::from_secs(101);
+    model.tests(("web", None), tests.into(), now);
+    let board = board(&model.snapshot(now), None);
+    let said = |test, ran| format!("web: {test} has run {ran}, usually within 400ms");
+    let more = "1 more far over their usual time".to_owned();
+    let lines = [
+        said("hangs", "1m40s"),
+        said("next", "1m30s"),
+        said("third", "1m20s"),
+        more,
+    ];
+    assert_eq!(board.notes, lines);
+}
+
+/// A run that could not go on says why, with the facts of its error, such as the tests that ran
+/// until the stop.
+#[test]
+fn the_summary_of_a_stopped_run_names_the_tests_that_ran() {
+    let ran = "ran until the stop: web: hangs, for 14m02s, usually within 400ms";
+    let doc = json!({
+        "verdict": {"state": "could_not_run", "reason": "the run was interrupted"},
+        "diagnostics": [
+            {"severity": "warning", "cause": "the run was interrupted", "notes": ["not this"]},
+            {"severity": "error", "cause": "the run was interrupted", "notes": [ran, "a: b"]},
+        ],
+    });
+    let shown = text(&run::summary(&summary(&doc, Some("/l")), 200, &theme()));
+    let tail = format!("the run was interrupted · in unknown\nnote: {ran}\nnote: a: b\nlog: /l\n");
+    assert!(shown.ends_with(&tail), "{shown}");
 }

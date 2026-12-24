@@ -3,6 +3,7 @@
 //! coordinator's starting snapshot and the builder's compiler matches. Otherwise it stores no
 //! pass and the run emits one warning naming the affected targets.
 
+mod behind_step;
 mod cold_build;
 mod edges;
 mod guards;
@@ -23,7 +24,7 @@ pub(super) const LEAF2_ASSERT_3: &str =
     "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
 pub(super) const WARNING_CODE: &str = "FG6034";
 
-pub(super) const ONE_THREAD: &str = "[share]\ncpu = '1'\n";
+pub(super) const ONE_THREAD: &str = "[machine]\ncpu = '1'\n";
 pub(super) const DECLARED: &str = "cache-inputs = 'declared'\n";
 /// The end of the manifest of a crate that uses `mathlib`.
 pub(super) const USES_MATHLIB: &str = "[dependencies]\nmathlib = { path = '../mathlib' }\n";

@@ -109,9 +109,10 @@ fn update(
         gate,
         native_units,
         memory,
+        databases,
     } = observation;
     observations.insert(gate, native_units, memory, now);
-    let data = source::history(
+    let mut data = source::history(
         home.root(),
         project,
         &observations,
@@ -120,6 +121,7 @@ fn update(
         false,
     )
     .ok()?;
+    source::add_databases(&mut data.targets, databases);
     let suggestions = suggestions(&data);
     let new_or_worse = notices(&suggestions, &previous.suggestions);
     Some(Saved {

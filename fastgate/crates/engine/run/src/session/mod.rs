@@ -99,6 +99,8 @@ pub struct Request<'a> {
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
+    /// Hears which tests have run for a while. Nothing the run does depends on it.
+    pub hears: &'a crate::running::Hears<'a>,
 }
 
 /// One target's result.
@@ -630,14 +632,12 @@ fn guarded(
     fastgate_exec::isolation::Backend::run_unit(&run_ask(req, share), diagnostics)
 }
 
-/// The first selected target bounds admission and the runner's own guard startup.
+/// How long a run may wait before it starts, in the queue and for its own guard: the longest limit of
+/// its targets. One with a shorter limit cannot end the wait of the others, whose results still count.
 pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
-    targets
-        .first()
-        .and_then(|name| config.runs.get(name))
-        .map_or(fastgate_workspace::config::DEFAULT_TIMEOUT, |run| {
-            run.timeout
-        })
+    let runs = targets.iter().filter_map(|name| config.runs.get(name));
+    let longest = runs.map(|run| run.timeout).max();
+    longest.unwrap_or(fastgate_workspace::config::DEFAULT_TIMEOUT)
 }
 
 /// The run's own unit, stopped when the run ends on any path.
@@ -766,6 +766,9 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.audit_steps_of(t.name);
+    }
     let ran = steps::run_needed(
         req,
         t.run,
@@ -809,7 +812,8 @@ fn reused_by(
 }
 
 /// Runs `t` between the marks that end its older passes: one before its first process, whatever
-/// becomes of the run then, and one as soon as it ended red.
+/// becomes of the run then, and one as soon as it ended red. Its block ends them too, from the first
+/// red case on or once this process is gone. A run without a block marks its first red case.
 fn launch(
     req: &Request<'_>,
     t: &target::In<'_>,
@@ -817,7 +821,10 @@ fn launch(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     let since = Some(SystemTime::now());
+    let block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
+    let held = block.map(verdict_cache::Held::new);
     let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
+    let noted = !looked || held.is_none();
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
@@ -826,8 +833,13 @@ fn launch(
     let mut watched = |event: Event<'_>| {
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
-            if !looked {
-                (req.mark)(&[t.name], Mark::Failing);
+            // Whoever reads of the red after this can look for a pass at once.
+            if let Some(held) = &held {
+                held.let_go();
+            }
+            if noted {
+                let since = since.filter(|_| held.is_none());
+                (req.mark)(&[t.name], Mark::Failing { since });
             }
         }
         progress(event);
@@ -843,13 +855,23 @@ fn launch(
     if looked {
         stage.serial.settled(t.name);
     }
-    let red = Mark::Red { since };
     let ended_red = ended_red(&leaf.report);
     let failed = leaf.report.status == TargetStatus::Failed;
     leaf.report.first_red_ms = first_red.or_else(|| failed.then(fastgate_base::time::now_ms));
-    if ended_red && !cache.is_some_and(|cache| cache.mark(t.name, red)) {
-        (req.mark)(&[t.name], red);
-    } else if !looked {
+    let marked = match (ended_red, held.and_then(verdict_cache::Held::take)) {
+        (true, block) => cache.is_some_and(|cache| cache.mark_red(t.name, block)),
+        (false, Some(block)) => {
+            match leaf.report.status == TargetStatus::Passed {
+                true => block.lift(),
+                false => block.stopped(),
+            }
+            true
+        }
+        (false, None) => true,
+    };
+    if !marked {
+        (req.mark)(&[t.name], Mark::Red { since });
+    } else if noted {
         // A red end is in the store by now, so what the run noted at the start is over.
         (req.mark)(&[t.name], Mark::Kept);
     }
@@ -886,12 +908,20 @@ fn start(
         Ok(workers) => workers,
         Err(why) => return resources::blocked(req, t, why),
     };
+    if let (Some(cache), Some(_)) = (cache.as_deref_mut(), &workers) {
+        cache.resources_ready(t.name);
+    }
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,
         t.part.map(|part| part.parent),
         cache.as_deref(),
     );
+    // Before the watch begins, which then no longer says what it watches.
+    let programs = cache
+        .as_deref()
+        .filter(|_| replay != ToolReplay::Off)
+        .and_then(|cache| cache.programs(t.name));
     if let Some(cache) = cache.as_deref_mut() {
         cache.target_starts(t.name);
     }
@@ -899,10 +929,6 @@ fn start(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
-    let programs = cache
-        .as_deref()
-        .filter(|_| replay != ToolReplay::Off)
-        .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
     // Parts may follow their parent's steps or another part. Even the target's own steps
     // run between lookup and launch, and can change a tool's answer.
@@ -940,6 +966,9 @@ fn start(
     }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
+        if let Some(programs) = programs {
+            cache.keep_programs(&leaf.report, programs);
+        }
     }
     leaf
 }
@@ -1027,3 +1056,5 @@ mod fake_tests;
 mod peak_scope_tests;
 #[cfg(test)]
 mod spare_tests;
+#[cfg(test)]
+mod start_budget_tests;

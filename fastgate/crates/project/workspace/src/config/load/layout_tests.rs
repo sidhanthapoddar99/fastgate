@@ -192,7 +192,7 @@ fn every_part_of_the_old_layout_names_the_command_that_converts_it() {
         ("fastgate.toml", old),
         (
             "more.toml",
-            &format!("[test]\nthreads = 2\n{TARGET}boundary = 'api'\n"),
+            &format!("[test]\nparallel = true\n{TARGET}boundary = 'api'\n"),
         ),
         (".fastgate/targets/more.toml", TARGET),
         (".fastgate/boundaries/api/settings", "[paths]\napi/\n"),
@@ -225,7 +225,7 @@ fn a_boundary_in_both_places_names_both() {
     let files = [
         (
             "fastgate.toml",
-            "[test]\nthreads = 2\n[boundary.api]\npaths = ['x/**']\n",
+            "[test]\nparallel = true\n[boundary.api]\npaths = ['x/**']\n",
         ),
         (API, &api("paths = ['api/**']\n")),
     ];

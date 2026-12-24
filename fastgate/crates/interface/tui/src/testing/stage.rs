@@ -31,6 +31,11 @@ pub(crate) struct Stage {
     /// says otherwise.
     pub(crate) exports: Vec<crate::export::ExportMove>,
     kept: Vec<(u64, PathBuf)>,
+    /// What `fastgate analyze` and `fastgate improve` say.
+    pub(crate) analyses: super::analyses::Runs,
+    /// Keeps their answers back until [`Stage::answer_analysis`], as a large store does.
+    pub(crate) slow_analysis: bool,
+    asked: Vec<crate::analysis::Ask>,
     /// Setup's choices as the program would read them, with every pick saved so far.
     setup: Vec<crate::setup::Choice>,
     /// Every setting as the program would read it, with every change saved so far.
@@ -73,6 +78,9 @@ impl Stage {
             slow_runs: false,
             exports: super::story::export_answers(),
             kept: Vec::new(),
+            analyses: super::analyses::Runs::default(),
+            slow_analysis: false,
+            asked: Vec::new(),
             setup: super::choices::all(),
             settings: super::catalogue::story(),
             updates: super::Answers::default(),
@@ -233,6 +241,11 @@ impl Stage {
                     }
                 }
                 Effect::Projects(errand) => self.project_errand(errand.clone()),
+                Effect::Analyse(ask) if self.slow_analysis => self.asked.push(ask.clone()),
+                Effect::Analyse(ask) => {
+                    let (ask, read) = (ask.clone(), self.analyses.answer(ask));
+                    self.send(Msg::Analysed { ask, read });
+                }
                 Effect::Export => {
                     for answer in self.exports.clone() {
                         self.send(Msg::Export(answer));
@@ -296,6 +309,11 @@ impl Stage {
         let found = all.find_map(|p| p.tracked.iter_mut().find(|t| t.key == key));
         let saved = found.map(|tracked| {
             tracked.status = status.to_owned();
+            tracked.set = Some(fastgate_status::StatusSet {
+                by: "person".into(),
+                at_ms: doc.at_ms,
+                fastgate: Some(doc.fastgate.clone()),
+            });
             tracked.id.clone()
         });
         let saved = saved.ok_or_else(|| "fastgate no longer tracks this suggestion".to_owned());
@@ -320,6 +338,14 @@ impl Stage {
     pub(crate) fn answer(&mut self) {
         for (ticket, path) in std::mem::take(&mut self.kept) {
             self.read(ticket, &path);
+        }
+    }
+
+    /// The answers about many runs that were kept back come.
+    pub(crate) fn answer_analysis(&mut self) {
+        for ask in std::mem::take(&mut self.asked) {
+            let read = self.analyses.answer(&ask);
+            self.send(Msg::Analysed { ask, read });
         }
     }
 

@@ -61,12 +61,37 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
         () if counted.is_empty() => return told(UNKNOWN, "they were not counted"),
         () => {}
     }
-    let missing = (ran.len() - counted.len()) as u64;
+    let mute = |status: &str| {
+        ran.iter()
+            .filter(|t| t.status == status && says_no_case(t))
+            .count()
+    };
+    let (broke, idle) = (mute(outcome::FAILED), mute(outcome::NOT_RUN));
+    let silent = [outcome::FAILED, outcome::NOT_RUN];
+    let missing = ran
+        .iter()
+        .filter(|t| t.cases.is_none() && !silent.contains(&t.status.as_str()));
     let others = [
         (sum(|c| c.failed), "✗ ", "failed", Role::Bad),
+        (
+            broke as u64,
+            "✗ ",
+            targets(broke, ["failed", "target failed", "targets failed"], cells),
+            Role::Bad,
+        ),
         (sum(|c| c.not_run), "! ", "not run", Role::Warn),
+        (
+            idle as u64,
+            "! ",
+            targets(
+                idle,
+                ["not run", "target not run", "targets not run"],
+                cells,
+            ),
+            Role::Warn,
+        ),
         (sum(|c| c.skipped), "", "skipped", Role::Dim),
-        (missing, "", "not counted", Role::Dim),
+        (missing.count() as u64, "", "not counted", Role::Dim),
     ];
     let passed = format!("{} passed", fmt::number(sum(|c| c.passed)));
     let mut context = others_in_words(cx, &others);
@@ -86,6 +111,23 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
         context.push(Span::raw(format!(", {} overlap", fmt::number(overlap))));
     }
     (Line::raw(passed), Line::from(context))
+}
+
+/// Whether the cases of a target do not tell that it was not green, so the target itself must.
+fn says_no_case(target: &TargetCost) -> bool {
+    let told = target.cases.as_ref().map_or(0, |c| c.failed + c.not_run);
+    told == 0
+}
+
+/// The words after a number of targets: short ones, for one and for more, whichever fits.
+fn targets(n: usize, [short, one, more]: [&'static str; 3], cells: usize) -> &'static str {
+    let long = if n == 1 { one } else { more };
+    let whole = format!("✗ {} {long}", fmt::number(n as u64));
+    if fmt::cells(&whole) <= cells {
+        long
+    } else {
+        short
+    }
 }
 
 /// The tests that did not pass, each kind that there is with its count.

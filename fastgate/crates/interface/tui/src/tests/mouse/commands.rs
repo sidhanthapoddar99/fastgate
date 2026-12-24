@@ -102,7 +102,7 @@ fn every_line_of_a_command_lights_all_of_it_and_a_click_there_copies_it() {
         assert_eq!(keyed.len(), 1, "{keys}");
         let head = screen
             .lines()
-            .position(|line| line.contains("─ Run it again ") || line.contains("╭ Run it again "));
+            .position(|line| line.contains("│ Run it again ") || line.contains("╭ Run it again "));
         let below = screen
             .lines()
             .zip(0u16..)

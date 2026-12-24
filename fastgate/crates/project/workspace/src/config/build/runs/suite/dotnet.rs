@@ -27,7 +27,7 @@ pub(super) const RULES: Rules = Rules {
                 "-m",
                 "--max-parallel-test-modules",
             ],
-            why: "set `threads` on the target",
+            why: "fastgate gives it the number of threads",
         },
         Owned {
             flags: &["--configuration", "-c"],

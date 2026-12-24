@@ -2,9 +2,9 @@
 
 mod output;
 
-use super::MemorySample;
 use super::cache::Observations;
 use super::detect::{Case, Gate, Input, Own, Target, UnitKind};
+use super::{Database, MemorySample};
 use crate::timings::insights as records;
 use fastgate_store::{Area, ProjectId};
 use std::{path::Path, time::Instant};
@@ -95,6 +95,7 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
         cases,
         log_bytes,
         memory: None,
+        database: None,
     }
 }
 
@@ -113,6 +114,17 @@ fn empty(name: String, kind: UnitKind) -> Target {
         cases: Vec::new(),
         log_bytes: Vec::new(),
         memory: None,
+        database: None,
+    }
+}
+
+/// Gives each measured test target its database.
+pub(super) fn add_databases(targets: &mut [Target], databases: Vec<Database>) {
+    for database in databases {
+        let name = |t: &&mut Target| t.name == database.target && t.kind == UnitKind::Test;
+        if let Some(target) = targets.iter_mut().find(name) {
+            target.database = Some(database);
+        }
     }
 }
 

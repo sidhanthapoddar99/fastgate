@@ -1,6 +1,7 @@
 //! A user-manager client has one process and output deadline.
 
 pub use crate::isolation::outcome::RunError;
+use crate::process::placing::{self, PLACEMENT, nap};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
@@ -16,8 +17,9 @@ pub(crate) mod fixture;
 
 const MAX_OUTPUT: usize = 16 * 1024;
 
-/// A finite budget for manager operations that have no enclosing run deadline.
-pub const DEFAULT_BUDGET: Duration = Duration::from_secs(90);
+/// What a manager operation that has no enclosing run deadline gets once this process was asked to
+/// end. Before, it gets [`PLACEMENT`].
+const AT_STOP: Duration = Duration::from_secs(90);
 
 /// The bounded output stream a user-manager call needs.
 #[derive(Clone, Copy)]
@@ -42,7 +44,8 @@ pub fn deadline_after(budget: Duration) -> io::Result<Instant> {
 }
 
 pub fn default_deadline() -> Instant {
-    Instant::now() + DEFAULT_BUDGET
+    let asked = fastgate_base::stop::asked();
+    Instant::now() + if asked { AT_STOP } else { PLACEMENT }
 }
 
 /// busctl has its own method timeout. Give it the same budget as the process supervisor.
@@ -190,6 +193,7 @@ fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(Exi
             |fd| PollFd::new(fd, PollFlags::IN),
         );
         let remaining = end.saturating_duration_since(Instant::now());
+        let remaining = nap(remaining).ok_or_else(given_up)?;
         let timeout = Timespec {
             tv_sec: remaining.as_secs() as i64,
             tv_nsec: i64::from(remaining.subsec_nanos()),
@@ -202,7 +206,12 @@ fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(Exi
 }
 
 pub(crate) fn elapsed() -> io::Error {
-    io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
+    let why = format!("systemd did not answer{}", placing::waited());
+    io::Error::new(io::ErrorKind::TimedOut, why)
+}
+
+pub(crate) fn given_up() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "the run was asked to end")
 }
 
 pub fn spawn(cmd: Command, deadline: Instant) -> io::Result<Child> {

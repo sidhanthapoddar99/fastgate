@@ -3,9 +3,12 @@
 
 use super::page::{Column, Page};
 use super::zip::{LIMITS, Limits, read};
+use super::{answered, live};
 use crate::commands::export::{Place, Source, export};
 use fastgate_analytics::commands::{Command, Ended, record_ended, started_in};
 use fastgate_analytics::store::Store;
+use fastgate_tui::analysis::Says;
+use serde_json::{Value, to_value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -136,10 +139,12 @@ fn run(project: &str) -> Command {
         edited: None,
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 
@@ -163,4 +168,77 @@ fn a_project_named_like_a_column_takes_no_column_out_of_its_export() {
         .expect("an export")
         .path;
     assert_eq!(runs(&zip, LIMITS), Ok((1, Vec::new())));
+}
+
+/// An export of a machine that kept a run of each of these projects under each of these versions,
+/// the older version first.
+fn exported(dir: &Path, projects: &[&str], versions: &[&str]) -> PathBuf {
+    let home = dir.join("home");
+    let mut store =
+        Store::open_brief(&fastgate_store::Home::fixture(&home), Duration::ZERO).expect("a store");
+    let mut nth = 0_u32;
+    for version in versions {
+        for project in projects {
+            nth += 1;
+            let mut one = run(project);
+            one.id = format!("1-{nth}");
+            one.started_ms += i64::from(nth) * 60_000;
+            one.fastgate = (*version).to_owned();
+            one.whole = Duration::from_secs(9 * u64::from(nth));
+            one.exit = u8::from(nth == 2);
+            let ended = Ended {
+                command: Some(&one),
+                ..Ended::default()
+            };
+            record_ended(&mut store, ended).expect("kept");
+        }
+    }
+    let place = Place::given(dir.to_path_buf());
+    let source = Source { home, cwd: None };
+    export(&source, &place, &mut |_| {})
+        .expect("an export")
+        .path
+}
+
+#[test]
+fn the_live_view_is_told_what_the_command_says_with_the_same_words() {
+    let dir = tempfile::tempdir().expect("temp");
+    let shop = "shop-1a2b3c4d5e6f";
+    let zip = exported(dir.path(), &[shop], &["0.7.1", "0.7.2"]);
+    let from = ["--from".to_owned(), zip.display().to_string()];
+    let json = |found: serde_json::Result<Value>| found.expect("a document");
+    for word in ["", "compare", "machine", "reuse", "failures"] {
+        let word = Some(word).filter(|word| !word.is_empty());
+        let words: Vec<String> = word
+            .map(str::to_owned)
+            .into_iter()
+            .chain(from.clone())
+            .collect();
+        let told = live::answer(&words).unwrap_or_else(|_| panic!("{words:?}"));
+        let m = live::parsed(&words).unwrap_or_else(|_| panic!("{words:?}"));
+        let printed = answered(&m).unwrap_or_else(|_| panic!("{words:?}"));
+        let (_, printed, _) = printed.parts();
+        let (name, found) = match &told.says {
+            Says::Summary { summary, worth, .. } => {
+                let first = &printed["findings"]["first"];
+                assert_eq!(first.as_array().map(Vec::len), Some(worth.first.len()));
+                ("summary", json(to_value(summary)))
+            }
+            Says::Compare { found, .. } => ("comparison", json(to_value(found))),
+            Says::Machine { machine, .. } => ("machine", json(to_value(machine))),
+            Says::Reuse { reuse, .. } => ("reuse", json(to_value(reuse))),
+            Says::Failures { failures, .. } => ("failures", json(to_value(failures))),
+        };
+        assert_eq!(printed.get(name), Some(&found), "{words:?}");
+        assert_eq!(told.others.export.as_deref(), Some(zip.as_path()));
+        assert_eq!(told.others.projects, ["project-1"], "an export names none");
+        assert_eq!(told.others.versions, ["0.7.2", "0.7.1"], "the newest first");
+    }
+    let words = ["story".to_owned(), from[0].clone(), from[1].clone()];
+    assert!(live::answer(&words).is_err(), "no page shows it");
+    let missing = [
+        "--from".to_owned(),
+        dir.path().join("gone.zip").display().to_string(),
+    ];
+    assert!(live::answer(&missing).is_err());
 }

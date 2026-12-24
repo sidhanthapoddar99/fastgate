@@ -12,7 +12,7 @@ use rustix::{
     io::write,
 };
 
-use super::{Gap, Observed, Watched, drain::drain, table::Table, walk};
+use super::{Gap, Observed, Together, Watched, drain::drain, table::Table, walk};
 use walk::wide::Directory;
 
 pub(super) struct Armed {
@@ -23,14 +23,20 @@ pub(super) struct Armed {
 }
 
 impl Armed {
-    pub(super) fn arm(watched: Watched<'_>, bound: usize, wide: bool) -> Self {
+    pub(super) fn arm(
+        watched: Watched<'_>,
+        bound: usize,
+        together: Option<Together<'_>>,
+        wide: bool,
+    ) -> Self {
         let mut observed = Observed {
             before: before_now(),
             ..Observed::default()
         };
         let mut directories = Vec::new();
+        let limits = (bound, together);
         let running =
-            start(watched, bound, wide, &mut observed, &mut directories).unwrap_or_else(|why| {
+            start(watched, limits, wide, &mut observed, &mut directories).unwrap_or_else(|why| {
                 observed.gaps.push(Gap::Unavailable(why));
                 None
             });
@@ -72,7 +78,7 @@ pub(super) fn before_now() -> (i64, i64) {
 /// instance, and no folder watched starts no thread.
 fn start(
     watched: Watched<'_>,
-    bound: usize,
+    (bound, together): (usize, Option<Together<'_>>),
     wide: bool,
     observed: &mut Observed,
     directories: &mut Vec<Directory>,
@@ -87,7 +93,8 @@ fn start(
         table.wide = true;
         *directories = walk::wide::arm(&inotify, &watched, bound, &mut table, observed);
     } else {
-        walk::walk(&inotify, &watched, bound, &mut table, &mut observed.gaps);
+        let limits = (bound, together);
+        walk::walk(&inotify, &watched, limits, &mut table, &mut observed.gaps);
     }
     walk::files(
         &inotify,

@@ -1,10 +1,21 @@
-//! Sizing with no config in sight: the plain resource ask, a share's cap from its amounts, and the
-//! ceilings a budget sets. The caller turns its config into these inputs.
+//! Sizing with no config in sight: the plain resource ask, and what a run may add to it.
 
-use super::{Ask, Budget, Cap};
-use fastgate_base::amount::Amount;
+use super::Ask;
+
+/// The most a run that asked for `asked` may get of `free` bytes: above its ask at most half of them. A
+/// run keeps its grant until it ends, also when it has lent its threads, so a run that took all
+/// would leave the ones that borrow them nothing to start with.
+pub(crate) fn most_of(asked: u64, free: u64) -> u64 {
+    asked.saturating_add(free / 2).min(free)
+}
 
 impl Ask {
+    /// Asks for no more than `threads`, and waits for no more either.
+    pub fn at_most(&mut self, threads: u32) {
+        self.threads_max = self.threads_max.min(threads);
+        self.threads_min = self.threads_min.min(self.threads_max);
+    }
+
     /// A resource-only ask, before a caller adds tool-specific claims.
     pub fn resources(threads_max: u32, memory: u64) -> Self {
         Self {
@@ -50,6 +61,18 @@ impl Ask {
         }
     }
 
+    /// Lets the granted run grow to the threads that it would have started on, `threads` at most: a
+    /// thread may have as little memory as it has at a start on all of them. As in
+    /// [`Self::borrow_by_measure`] the plan's own number changes, and `each` keeps the plan.
+    pub fn grow_as_started(&mut self, threads: u32) {
+        let widest = u64::from(threads.min(self.threads_max).max(1));
+        if let Some(growth) = &mut self.grow {
+            let least = most_of(self.memory, growth.most) / widest;
+            growth.each = growth.per_thread;
+            growth.per_thread = growth.per_thread.min(least.max(1));
+        }
+    }
+
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
     /// asked now, plus 256 MiB, and never more than `room`. An ask that may grow still waits only
     /// for what one leaf needs, because the whole of `room` is rarely free at once.
@@ -66,57 +89,6 @@ impl Ask {
         } else {
             self.memory = funded.min(room);
         }
-    }
-}
-
-impl Cap {
-    /// A share's cap from its CPU and memory amounts: a count is absolute, a percentage stays
-    /// relative to the budget admission picks.
-    pub fn from_amounts(threads: Option<Amount>, memory: Option<Amount>) -> Self {
-        let mut cap = Self::default();
-        match threads {
-            Some(Amount::Count(n)) => cap.threads = Some(u32::try_from(n).unwrap_or(u32::MAX)),
-            Some(Amount::Percent(n)) => cap.threads_percent = Some(n),
-            None => {}
-        }
-        match memory {
-            Some(Amount::Count(n)) => cap.memory = Some(n),
-            Some(Amount::Percent(n)) => cap.memory_percent = Some(n),
-            None => {}
-        }
-        cap
-    }
-
-    fn exceeds(self, ceiling: Self) -> bool {
-        self.threads
-            .zip(ceiling.threads)
-            .is_some_and(|(need, max)| need > max)
-            || self
-                .memory
-                .zip(ceiling.memory)
-                .is_some_and(|(need, max)| need > max)
-    }
-}
-
-impl Budget {
-    /// Whether the project's share is larger than this budget, or the checkout's share larger than
-    /// the project's, so admission reduces it.
-    pub fn clamps(&self, project: Cap, checkout: Cap) -> bool {
-        let machine = Cap {
-            threads: Some(self.threads),
-            memory: Some(self.memory),
-            ..Cap::default()
-        };
-        let project = project.resolved(self);
-        let checkout = checkout.resolved(self);
-        project.exceeds(machine) || checkout.exceeds(machine.strictest(project))
-    }
-
-    /// The most memory a run under both caps may ask for. No limit, or a limit of zero, is no
-    /// ceiling.
-    pub fn memory_ceiling(&self, cap: Cap, checkout: Cap) -> u64 {
-        let limit = cap.strictest(checkout).resolved(self);
-        limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX)
     }
 }
 

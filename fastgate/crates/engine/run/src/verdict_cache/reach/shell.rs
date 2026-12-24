@@ -1,6 +1,6 @@
 //! Shell commands in pipelines, branches and substitutions. A quoted argument
 //! stays one argument. Only the shell's own command positions start programs.
-use super::Commands;
+use super::{Call, Commands};
 use brush_parser::{
     Parser, ParserOptions,
     ast::*,
@@ -24,6 +24,7 @@ pub(super) fn parse_with_settings(text: &str) -> Commands {
         assigned: Default::default(),
         output: Default::default(),
         piped: false,
+        cds: Vec::new(),
     };
     shell.parse(text);
     shell.output.scan(&mut commands, text);
@@ -36,6 +37,7 @@ struct Shell<'a> {
     output: super::proof::output::Output,
     piped: bool,
     assigned: std::collections::BTreeMap<String, String>,
+    cds: Vec<String>,
 }
 
 impl Shell<'_> {
@@ -55,10 +57,19 @@ impl Shell<'_> {
             return;
         };
         self.nested += 1;
-        for list in program.complete_commands {
-            self.list(&list);
-        }
+        self.apart(|shell| {
+            for list in &program.complete_commands {
+                shell.list(list);
+            }
+        });
         self.nested -= 1;
+    }
+
+    /// Reads the commands of a shell of its own, whose `cd` moves no command after it.
+    fn apart(&mut self, read: impl FnOnce(&mut Self)) {
+        let outer = self.cds.len();
+        read(self);
+        self.cds.truncate(outer);
     }
 
     fn list(&mut self, list: &CompoundList) {
@@ -93,7 +104,7 @@ impl Shell<'_> {
         use CompoundCommand::*;
         match body {
             BraceGroup(group) => self.list(&group.list),
-            Subshell(shell) => self.list(&shell.list),
+            Subshell(body) => self.apart(|shell| shell.list(&body.list)),
             ForClause(clause) => {
                 for value in clause.values.iter().flatten() {
                     self.word(value);
@@ -178,7 +189,16 @@ impl Shell<'_> {
                 self.commands.calls.len(),
                 self.nested == 1 && !self.piped,
             );
-            self.commands.calls.push(argv.into());
+            let cd = argv[0] == "cd";
+            let to = match &argv[1..] {
+                [folder] => folder.clone(),
+                _ => String::new(),
+            };
+            self.commands.calls.push(Call {
+                cds: self.cds.clone(),
+                ..argv.into()
+            });
+            self.cds.extend(cd.then_some(to));
         }
     }
 

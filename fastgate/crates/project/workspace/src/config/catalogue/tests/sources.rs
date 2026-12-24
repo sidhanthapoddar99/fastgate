@@ -30,7 +30,7 @@ fn every_kind() -> Place {
         ".fastgate/skip.toml",
         "[[skip]]\ntarget = 'py'\ncase = 'tests/test_pay.py test_refund'\nreason = 'down'\nuntil = 2099-01-01\n",
     );
-    put(".fastgate/local/mine.toml", "[test]\nthreads = 4\n");
+    put(".fastgate/local/mine.toml", "[test]\nparallel = false\n");
     put(".fastignore", "*.snap\n");
     place
 }

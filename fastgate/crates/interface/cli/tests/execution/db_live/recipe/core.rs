@@ -1,5 +1,5 @@
 //! The skill's resource files as they ship, run by `fastgate run`. Only the project's own migration
-//! takes the place of the example's.
+//! and the image of the live tests take the place of the example's.
 
 use super::super::{database_sample, docker_host};
 use super::*;
@@ -35,6 +35,8 @@ fn project(recipe: &str, step: &str, targets: &[&str], keys: &str) -> (Sample, i
     for (old, new) in [
         (step, step.replace(&MIGRATION[1..], "sh, migrate.sh]")),
         ("\"migrations/*.sql\"", "migrate.sh, ask.sh".to_owned()),
+        // The live tests all run on one image, which a machine has to pull.
+        ("\"postgres:19.0\"", format!("\"{IMAGE}\"")),
     ] {
         assert_eq!(resource.matches(old).count(), 1, "{recipe}: {old}");
         resource = resource.replace(old, &new);
@@ -109,7 +111,7 @@ fn the_shipped_recipe_keeps_one_server_for_the_copies_of_two_runs() {
 #[test]
 fn the_shipped_pool_gives_the_runner_and_each_worker_a_server() {
     let each = format!("{HELPER}each, {}", &MIGRATION[1..]);
-    let (sample, _fixture) = project("postgres-workers.yaml", &each, &["a"], "threads = 3\n");
+    let (sample, _fixture) = project("postgres-workers.yaml", &each, &["a"], "parallel = true\n");
     fastgate(&sample, &["run", "a"]);
     let seen = seen(&sample);
     let ports: BTreeSet<_> = seen.iter().map(|(port, _)| port).collect();

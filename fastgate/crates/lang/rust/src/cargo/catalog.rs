@@ -1,16 +1,16 @@
 //! One bounded Cargo inventory per consulted workspace.
 
-use super::{ChangedPath, graph::Graph, known::Question};
+use super::known::{self, Question};
+use super::{ChangedPath, graph::Graph};
 use crate::metadata::{Query, graph::Metadata};
-use fastgate_exec::process::capture::Session;
-use std::cell::OnceCell;
+use fastgate_exec::process::owned;
+use fastgate_run::verdict_cache::ask_limit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::process::{Command, Stdio};
+use std::time::Instant;
 
-const TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(super) struct Catalog<'a> {
     root: &'a Path,
@@ -19,10 +19,6 @@ pub(super) struct Catalog<'a> {
     /// Manifests whose read completed without a usable graph: the same query on the same
     /// snapshot answers the same, so every caller shares the answer.
     unavailable: BTreeSet<PathBuf>,
-    /// Manifests the current caller ran out of time for, or could not ask Cargo about. The next
-    /// caller tries them again within its own deadline.
-    starved: BTreeSet<PathBuf>,
-    session: OnceCell<Option<Session>>,
     deadline: Option<Instant>,
     resolve: bool,
 }
@@ -34,19 +30,15 @@ impl<'a> Catalog<'a> {
             changes,
             graphs: Vec::new(),
             unavailable: BTreeSet::new(),
-            starved: BTreeSet::new(),
-            session: OnceCell::new(),
             deadline: None,
             resolve,
         }
     }
 
-    /// Starts a new caller's turn: it gets its own deadline and tries again every manifest an
-    /// earlier caller ran out of time for, as it would with a catalog of its own. Completed
-    /// reads are kept, because they answer the same query on the same snapshot.
+    /// Starts a new caller's turn: it gets its own deadline. Completed reads are kept, because they
+    /// answer the same query on the same snapshot.
     pub(super) fn next_caller(&mut self) {
         self.deadline = None;
-        self.starved.clear();
     }
 
     /// The changed Cargo inputs the graphs are read for.
@@ -71,7 +63,7 @@ impl<'a> Catalog<'a> {
         {
             return (Some(&self.graphs[index]), manifest);
         }
-        if self.unavailable.contains(&manifest) || self.starved.contains(&manifest) {
+        if self.unavailable.contains(&manifest) || known::in_vain(&manifest) {
             return (None, manifest);
         }
         let graph = if self.resolve {
@@ -85,7 +77,7 @@ impl<'a> Catalog<'a> {
         let graph = match graph {
             Ok(graph) => graph,
             Err(Starved) => {
-                self.starved.insert(manifest.clone());
+                known::note_in_vain(&manifest);
                 return (None, manifest);
             }
         };
@@ -108,7 +100,7 @@ impl<'a> Catalog<'a> {
         // same budget again for every manifest in its workspace.
         let deadline = *self
             .deadline
-            .get_or_insert_with(|| Instant::now() + TIMEOUT);
+            .get_or_insert_with(|| Instant::now() + ask_limit());
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
@@ -128,27 +120,18 @@ impl<'a> Catalog<'a> {
         if let Some(inventory) = question.as_ref().and_then(Question::known) {
             return Ok(Graph::new(inventory, manifest, &self.changes));
         }
-        let session = self
-            .session
-            .get_or_init(|| Session::new().ok())
-            .as_ref()
-            .ok_or(Starved)?;
         let mut command = Command::new("cargo");
         command
             .current_dir(self.root)
             .args(&words)
-            .envs(fastgate_base::env::ASK_ONLY);
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(Starved)?;
-        // A run that fails, including one stopped at the deadline, gives no answer to share.
-        let output = session
-            .run(&command, remaining, MAX_BYTES)
-            .map_err(|_| Starved)?;
-        if output.code != Some(0) {
-            return Ok(None);
-        }
-        let Ok(inventory) = serde_json::from_str::<Metadata>(&output.stdout) else {
+            .envs(fastgate_base::env::ASK_ONLY)
+            .stderr(Stdio::null());
+        // It ends with a stop of the run. One that was stopped, at the deadline too, gives no answer to
+        // share.
+        let answer = owned::answered_aside(&mut command, b"", MAX_BYTES, deadline);
+        let answer = answer.map_err(|_| Starved)?;
+        let inventory = answer.and_then(|answer| serde_json::from_slice::<Metadata>(&answer).ok());
+        let Some(inventory) = inventory else {
             return Ok(None);
         };
         if resolve && inventory.resolve.is_none() {
@@ -166,12 +149,12 @@ struct Starved;
 
 #[cfg(test)]
 mod tests {
-    use super::Catalog;
+    use super::{Catalog, known};
     use std::path::{Path, PathBuf};
     use std::time::Instant;
 
     #[test]
-    fn each_caller_gets_its_own_deadline_and_retries_what_the_last_could_not_read() {
+    fn each_caller_gets_its_own_deadline_and_none_asks_again_for_what_got_no_answer() {
         let mut catalog = Catalog::new(Path::new("/"), Vec::new(), false);
         let manifest = PathBuf::from("/nowhere/Cargo.toml");
         let answered = PathBuf::from("/nowhere/answered/Cargo.toml");
@@ -179,11 +162,13 @@ mod tests {
         // usable graph.
         catalog.deadline = Some(Instant::now());
         assert!(catalog.for_manifest(&manifest, false).0.is_none());
-        assert!(catalog.starved.contains(&manifest));
+        assert!(known::in_vain(&manifest));
         catalog.unavailable.insert(answered.clone());
         catalog.next_caller();
         assert!(catalog.deadline.is_none());
-        assert!(!catalog.starved.contains(&manifest));
         assert!(catalog.unavailable.contains(&answered));
+        // It would have the time to ask now.
+        assert!(catalog.for_manifest(&manifest, false).0.is_none());
+        assert!(catalog.deadline.is_none());
     }
 }

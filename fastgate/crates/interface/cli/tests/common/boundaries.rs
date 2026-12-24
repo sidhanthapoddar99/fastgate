@@ -10,6 +10,54 @@ use std::sync::{LazyLock, Mutex};
 /// The one-file text each project's config was last written from, by the config's path.
 static WRITTEN: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
 
+/// The table a test's config names its machine in: `cpu` threads and `memory` that the runs of the
+/// project may use, all of it. Only [`machine_of`] reads it. It is no setting of fastgate, so it is
+/// taken out before the config is written, and a config that reaches fastgate with it fails as an
+/// unknown table.
+const MACHINE: &str = "[machine]";
+
+/// `text` without its machine, and the machine as the test queue reads it.
+fn without_machine(text: &str) -> (String, Option<String>) {
+    let mut named: Option<Vec<String>> = None;
+    let (mut left, mut inside) = (String::new(), false);
+    for line in text.split_inclusive('\n') {
+        if line.trim() == MACHINE {
+            (named, inside) = (Some(Vec::new()), true);
+            continue;
+        }
+        let part = line
+            .split_once('=')
+            .map(|(key, value)| (key.trim(), value.trim()));
+        match part.filter(|(key, _)| inside && matches!(*key, "cpu" | "memory")) {
+            Some((key, value)) => {
+                let value = value.trim_matches(['\'', '"']);
+                named
+                    .iter_mut()
+                    .for_each(|n| n.push(format!("{key}={value}")));
+            }
+            None => {
+                inside &= line.trim().is_empty();
+                left.push_str(line);
+            }
+        }
+    }
+    (left, named.map(|parts| parts.join(" ")))
+}
+
+/// The environment that gives a run the machine that the config of its project names. A run in a
+/// folder of the project has the project's.
+pub(crate) fn machine_of(dir: &Path) -> Option<(&'static str, String)> {
+    let written = WRITTEN.lock().unwrap();
+    let named = |dir: &Path| {
+        let here = written
+            .iter()
+            .filter(|(file, _)| file.parent() == Some(dir));
+        here.filter_map(|(_, text)| without_machine(text).1).next()
+    };
+    let machine = dir.ancestors().find_map(named)?;
+    Some((fastgate_queue::TEST_MACHINE_ENV, machine))
+}
+
 /// Writes a project's config from one text with its boundaries, targets and ignore list, each into
 /// the file it belongs to.
 pub(crate) fn write_test_project(
@@ -17,8 +65,9 @@ pub(crate) fn write_test_project(
     text: impl AsRef<[u8]>,
 ) -> std::io::Result<()> {
     let (path, text) = (path.as_ref(), text.as_ref());
-    migrate::write_test_project(path, text)?;
-    written_from(path, &String::from_utf8_lossy(text));
+    let text = String::from_utf8_lossy(text);
+    migrate::write_test_project(path, without_machine(&text).0.as_bytes())?;
+    written_from(path, &text);
     Ok(())
 }
 

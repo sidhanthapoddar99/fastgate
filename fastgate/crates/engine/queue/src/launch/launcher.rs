@@ -23,6 +23,7 @@ use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, res
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::placing::placing_until;
 use fastgate_schedule::model::{Registration, TempLimits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -222,7 +223,9 @@ impl Call {
         // The last quarter is for saying why, because the acknowledgement has the same cutoff.
         let now = Instant::now();
         let end = now + end.saturating_duration_since(now) * 3 / 4;
-        slice.enter_scope(ack_name(&self.ack), self.options.scope_memory, end)
+        let (ack, registration) = (self.ack.clone(), self.registration.clone());
+        let enter = || slice.enter_scope(ack_name(&self.ack), self.options.scope_memory, end);
+        placing_until(move || cancelled(&ack, &registration), enter)
     }
 }
 
@@ -300,6 +303,16 @@ fn read_stamp(encoded: &str) -> Option<MonotonicDeadline> {
     )))
 }
 
+/// Whether the queue of the acknowledgement `ack` holds a request to end this run.
+fn cancelled(ack: &Path, registration: &Registration) -> bool {
+    let store = ack.parent().and_then(Path::parent).map(Store::for_launcher);
+    store.is_some_and(|store| {
+        store
+            .and_then(|store| store.cancelled(registration))
+            .unwrap_or(false)
+    })
+}
+
 /// `fastgate __launch …`: runs the command under watch and returns the launcher's exit: the
 /// command's code, or 128 plus the signal that ended it; 3 after a cancel, or when it cannot write
 /// its acknowledgement or watch; 2 for a malformed call; 127 when the command cannot be started.
@@ -317,8 +330,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
     // Caught, so a SIGTERM sent to the run's tree reaches the launcher as a request to end it. The
     // command starts with every signal at its default, because a caught signal is reset by exec.
     let asked = Arc::new(AtomicBool::new(false));
+    let at_once = Arc::new(AtomicBool::new(false));
     // Caught for the whole life of the launcher, so never released.
-    if crate::machine::interrupt::on_stop(&asked, &mut Vec::new()).is_err() {
+    let caught = crate::machine::interrupt::on_stop(&asked, &mut Vec::new())
+        .and_then(|()| crate::machine::interrupt::on_user_signal(&at_once, &mut Vec::new()));
+    if caught.is_err() {
         return 3;
     }
     let Ok(mut ack) = fastgate_base::bounded_io::within_cutoff(Some(call.startup.opening), || {
@@ -327,7 +343,11 @@ pub fn launcher(args: &[OsString]) -> i32 {
         return 3;
     };
     if let Err(why) = placed {
-        let _ = ack.line(&format!("failed {why}"));
+        let line = match cancelled(&call.ack, &call.registration) {
+            true => "cancelled".to_owned(),
+            false => format!("failed {why}"),
+        };
+        let _ = ack.line(&line);
         return 3;
     }
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
@@ -422,7 +442,14 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call, &store, &mut child, &mut ack, &asked, resources, owner, trouble,
+        &call,
+        &store,
+        &mut child,
+        &mut ack,
+        [&asked, &at_once],
+        resources,
+        owner,
+        trouble,
     )
 }
 
@@ -987,7 +1014,12 @@ mod tests {
     #[test]
     fn a_drop_in_available_memory_during_attachment_keeps_the_gate_closed() {
         let available = std::cell::Cell::new(20 << 30);
-        let sample = || match super::super::start_block(available.get(), 10 << 30, None) {
+        let look = || crate::launch::Reading {
+            available: available.get(),
+            total: 64 << 30,
+            full10: None,
+        };
+        let sample = || match super::super::start_block(&look(), 10 << 30) {
             Some(why) => Err(Box::new(Diagnostic::error(&code::WOULD_WAIT, why))),
             None => Ok(()),
         };

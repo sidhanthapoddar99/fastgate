@@ -69,6 +69,18 @@ mod stat_tests {
         assert_eq!(Look::at(&scan, || false).live, [4, 9, 2, 3]);
     }
 
+    /// Process 5 started after the look, and 8 ended before the list of who is there was made.
+    #[test]
+    fn a_signal_goes_to_a_parent_first_and_then_to_whom_the_look_missed() {
+        let look = Look {
+            live: vec![4, 9, 2, 8, 3],
+            ended: BTreeSet::new(),
+            whole: true,
+        };
+        let found = BTreeSet::from([2, 3, 4, 5, 9]);
+        assert_eq!(look.parents_first(found), [4, 9, 2, 3, 5]);
+    }
+
     /// A chain of 2,000 below process 1. The table is read and indexed, and then time runs out
     /// ten steps into the walk.
     #[test]

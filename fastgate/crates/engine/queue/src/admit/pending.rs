@@ -1,5 +1,6 @@
 //! Ticket publication and one planning attempt.
 
+mod counted;
 mod recovery;
 mod settling;
 mod window;
@@ -8,7 +9,7 @@ use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::store::{Admission, TicketFile};
-use fastgate_base::time::now_ms;
+use fastgate_base::time::{millis, now_ms};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{self, Grant, Registration, Ticket};
 use fastgate_schedule::schedule::{self, Patience, Reason, Verdict, share};
@@ -32,6 +33,7 @@ pub(super) struct Pending {
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
     settling: settling::Settling,
+    counted: counted::Counted,
 }
 
 pub(super) enum Step {
@@ -136,17 +138,26 @@ impl Queue {
             fastgate_base::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))
                 .map_err(|fault| late(fault, waiting_for, &run, None))?;
         own.parent = parent;
-        // The planner may keep a suite of known pace waiting for a better width until it counts as
-        // starved. A run that has to start before that, or leave, takes the width it is offered.
+        // The planner may keep a suite of known pace waiting for a better width, but for half its
+        // time at most, so it still starts when the wait brings nothing. One whose half is shorter
+        // than the longest wait for a floor takes the width it is offered.
         let patience = deadline.map(|end| end.saturating_duration_since(started));
+        let patience = patience.unwrap_or_default();
         let starves = Duration::from_millis(own.policy.starve_after_ms);
+        let known = millis(crate::sizing::known_for(starves, patience));
+        let half = millis(patience / 2);
         let pace = own.pace;
-        own.pace = own
-            .pace
-            .filter(|_| patience.is_some_and(|patience| patience > starves));
+        own.pace = own.pace.filter(|_| half > schedule::SETTLE_MOST_MS);
+        own.wider_ms = own.pace.map(|_| known);
         if let Some(growth) = &mut own.ask.grow {
-            let known = crate::sizing::known_for(starves, patience.unwrap_or_default());
-            growth.known_ms = u64::try_from(known.as_millis()).unwrap_or(u64::MAX);
+            growth.known_ms = known;
+        }
+        // It waits for half its time at most, and one that cannot wait starts at once. Others wait for
+        // its build either way. One in the grant of another run holds threads of that grant.
+        let roots = own.parent.is_none() && self.parent.is_none();
+        own.builds = own.builds.take().filter(|_| roots);
+        if let Some(builds) = &mut own.builds {
+            builds.patience_ms = half;
         }
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
@@ -201,6 +212,7 @@ impl Queue {
             inventory: None,
             tried: None,
             settling: settling::Settling::default(),
+            counted: counted::Counted::default(),
         })
     }
 
@@ -306,7 +318,11 @@ impl Queue {
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
-            let mut lease = self.grant(&a, record, offer.reserve.floor, pending.started)?;
+            let counted = std::mem::take(&mut pending.counted);
+            let held = (offer.threads, offer.memory);
+            let widths = counted.started(pending.ticket.registered_tick, held);
+            let since = (pending.started, widths);
+            let mut lease = self.grant(&a, record, offer.reserve.floor, since)?;
             pending.file.remove();
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
@@ -390,6 +406,8 @@ impl Queue {
         if self.window_could_widen(pending, mode, seen, disk)? {
             return Ok(Planned::Measure);
         }
+        let saw = schedule::saw(&machine, &scan.leases, None);
+        pending.counted.look(crate::clock::boot_ms(), saw);
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted {
                 threads,
@@ -400,7 +418,9 @@ impl Queue {
                 if self.limits.lends {
                     ticket.ask.borrow_by_measure();
                 }
-                let kept = self.limits.budget(&machine)?.kept();
+                let budget = self.limits.budget(&machine)?;
+                ticket.ask.grow_as_started(budget.threads);
+                let kept = budget.kept();
                 Ok(Planned::Grant(Box::new(Offer {
                     kept: ticket.policy.shared.unwrap_or(kept),
                     ticket,
@@ -411,6 +431,7 @@ impl Queue {
             }
             Some(v @ Verdict::Waits { .. }) => {
                 pending.settling.note(&v, Instant::now());
+                pending.counted.waits();
                 Ok(Planned::Wait(v))
             }
             None => Err(internal("the plan left out the run that asked")),

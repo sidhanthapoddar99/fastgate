@@ -148,6 +148,11 @@
             "type": "string",
             "description": "The words of the tool that failed, such as the compiler's first error, without fastgate's sentence around them. Cut at 2,000 characters."
           },
+          "waited_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many milliseconds the run waited in all for the tool or the `wrap` that the warning names. Only on a warning about something that gave no answer in time."
+          },
           "rendered": {
             "type": "string"
           }
@@ -167,6 +172,44 @@
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",
       "description": "The run's short ID, which the live view shows and `fastgate why --run` takes, whole or its first 6 characters or more. Absent when nothing of the run was kept."
+    },
+    "widths": {
+      "type": ["object", "null"],
+      "description": "What the command's own grant held of the machine, from its first wait in the queue to its end. Null when it had no grant of its own, as in a run inside another run, or when its record could not be read. Absent when nothing of the command was kept.",
+      "additionalProperties": false,
+      "required": ["entries", "left_out"],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "In the order in which they came. Each holds until the next one.",
+          "items": { "$ref": "#/$defs/width" }
+        },
+        "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
+      }
+    },
+    "width": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at_ms", "threads", "memory_bytes", "queue_saw"],
+      "properties": {
+        "kind": { "enum": ["waited", "started", "changed"], "description": "`waited`: it waits in the queue from here. `started`: it has its grant. `changed`: its threads became more or fewer while it ran." },
+        "at_ms": { "type": "integer", "minimum": 0, "description": "Milliseconds since the command began." },
+        "threads": { "type": "integer", "minimum": 0, "description": "The threads the queue charges it for from here on." },
+        "memory_bytes": { "type": "integer", "minimum": 0, "description": "Its memory from here on, without what it borrows." },
+        "queue_saw": {
+          "type": ["object", "null"],
+          "description": "What the queue counted beside the run when it decided this, in cores. For `waited` it is the average over the wait. Null when the queue was not looked at, as when a run gives threads back.",
+          "additionalProperties": false,
+          "required": ["granted", "busy", "starting", "others"],
+          "properties": {
+            "granted": { "type": "number", "minimum": 0, "description": "The threads that the other runs hold." },
+            "busy": { "type": ["number", "null"], "minimum": 0, "description": "The cores that those runs keep busy. Null when no time was measured, or when one of them cannot be measured alone." },
+            "starting": { "type": ["number", "null"], "minimum": 0, "description": "The threads of runs that have just begun, which count in full although nothing uses them yet." },
+            "others": { "type": ["number", "null"], "minimum": 0, "description": "The cores that programs outside fastgate keep busy." }
+          }
+        }
+      }
     },
     "starter": {
       "type": "object",
@@ -233,10 +276,39 @@
         }
       }
     },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "target", "kind", "cause", "time_ms", "no_time", "sure", "left_out", "message", "next", "suggestions", "others"],
+      "description": "One thing to change: one target and one cause, with the finding of fastgate analyze that says what they cost, and the suggestions that say what can be done about them.",
+      "properties": {
+        "title": {"type": "string", "description": "What was found, or what to do, in a few words with the target first."},
+        "target": {"type": ["string", "null"], "description": "Null for a finding that is not about one target."},
+        "kind": {"type": ["string", "null"], "description": "test, lint or typecheck, or gate for a suggestion about a unit of a gate whose kind is not known. Null without a target, and for a red cause."},
+        "cause": {
+          "enum": ["sets_the_end", "waited_for_threads", "waited_for_memory", "never_reused", "same_cause", "red_and_green", "got_slower", "repeated", null],
+          "description": "What costs the time, as the rule of a finding of fastgate analyze. Null for a suggestion whose cause no rule has, such as one about output or memory."
+        },
+        "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "The most that one change of the entry wins, over the runs of the period. Null when no_time says why there is none."},
+        "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null, as in tracked_row."},
+        "sure": {"enum": ["measured", "at_most", "likely", null], "description": "How sure the time is. Null without one."},
+        "left_out": {
+          "enum": ["not_found", "no_gain", null],
+          "description": "Why the list for a person leaves it out at first. not_found: the last gate did not find it any more. no_gain: no time was measured that it can win. Null when it is in the list."
+        },
+        "message": {"type": ["string", "null"], "description": "What the finding says. Null without a finding."},
+        "next": {
+          "oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+          "description": "The command that shows more of the finding, as an argument vector. Null without a finding."
+        },
+        "suggestions": {"type": "array", "items": {"type": "string"}, "description": "The ids of the suggestions that say what can be done, the one that wins the most first. Their rows are in tracked."},
+        "others": {"type": "array", "items": {"type": "string"}, "description": "The ids of its suggestions that the last gate did not find any more, or that have no measured gain."}
+      }
+    },
     "tracked_row": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "message", "time_ms", "no_time"],
+      "required": ["key", "id", "status", "seen", "missing", "first_ms", "first", "last_seen_ms", "last", "set", "to_do", "message", "next", "time_ms", "no_time"],
       "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
       "properties": {
         "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
@@ -249,7 +321,12 @@
         "first": {"$ref": "#/$defs/tracked_suggestion/properties/first"},
         "last": {"$ref": "#/$defs/tracked_suggestion/properties/last"},
         "set": {"$ref": "#/$defs/tracked_suggestion/properties/set"},
+        "to_do": {"type": "string", "description": "What it asks for in a few words, which stand behind the name of its target. Also one that stopped has them."},
         "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."},
+        "next": {
+          "oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+          "description": "The command that shows more, as an argument vector; null once the suggestion stopped."
+        },
         "time_ms": {"type": ["integer", "null"], "minimum": 0, "description": "How much time the runs of the period can win by it at most, by the rules of the findings of fastgate analyze. Suggestions about one target share one time. Null when no_time says why there is none."},
         "no_time": {"enum": ["closed", "older", "unknown", null], "description": "Why time_ms is null. closed: it stands under closed. older: its target got slower before the period, whose runs do not know the old time. unknown: the kept runs do not say. Null when there is a time."}
       }
@@ -277,7 +354,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},
@@ -415,7 +492,7 @@
       "properties": {
         "state": { "enum": ["fresh", "reused", "sampled"] },
         "why": { "type": "string" },
-        "origin": { "type": "string" },
+        "origin": { "type": "string", "description": "The run that made the pass. In a `fresh` row a pass matched and could not answer, and `why` says why not." },
         "changed": { "type": "array", "items": { "type": "string" }, "description": "The parts of the key that differ from the last decision in this checkout, or in `compared_with` when it is present." },
         "compared_with": { "type": "string", "description": "The other worktree whose last run `changed` compares with. Present when no earlier run is recorded in this checkout and another worktree has one." },
         "preparation": {
@@ -1181,6 +1258,7 @@
           "required": [
             "stages",
             "core",
+            "core_targets",
             "threads"
           ],
           "additionalProperties": false,
@@ -1194,6 +1272,11 @@
               "type": "integer",
               "minimum": 0,
               "description": "The processor time of a target."
+            },
+            "core_targets": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many targets of those runs lack it. The sum of the processor time leaves out so many."
             },
             "threads": {
               "type": "integer",

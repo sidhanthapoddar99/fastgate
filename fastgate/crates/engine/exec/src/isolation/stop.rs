@@ -1,6 +1,6 @@
 //! How a stop escalates: the first step, a hard stop once the grace has passed, and giving up once
-//! twice the grace has passed with the tree still there. The launcher, the coordinator and the
-//! case supervisor follow this one rule, so they escalate on the same clock.
+//! twice the grace has passed after that with the tree still there. The launcher, the coordinator and
+//! the case supervisor follow this one rule.
 
 use super::phase::Illegal;
 use std::time::{Duration, Instant};
@@ -49,7 +49,7 @@ impl StopReason {
     }
 }
 
-/// Where a stop stands. `at` is when the stop was asked for, and both escalations count from it.
+/// Where a stop stands. `at` is when it got there, and the next escalation counts from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopPlan {
     /// Asked for; its first step has not gone out.
@@ -65,7 +65,7 @@ pub enum StopPlan {
         reason: StopReason,
         at: Instant,
     },
-    /// The tree was still there twice the grace after the stop was asked for.
+    /// The tree was still there twice the grace after the hard step.
     Unkillable {
         reason: StopReason,
     },
@@ -76,7 +76,7 @@ pub enum StopPlan {
 pub enum StopEvent {
     /// The first step went out, or the backend had none.
     Sent(StopSent),
-    /// Time passed; `grace` is the grace this stop allows.
+    /// Time passed; `grace` is the grace this step allows.
     Tick { now: Instant, grace: Duration },
 }
 
@@ -111,7 +111,7 @@ impl StopPlan {
             },
             (Self::PoliteSent { reason, at }, StopEvent::Tick { now, grace }) => {
                 Ok(if now.saturating_duration_since(at) > grace {
-                    Self::HardSent { reason, at }
+                    Self::HardSent { reason, at: now }
                 } else {
                     self
                 })

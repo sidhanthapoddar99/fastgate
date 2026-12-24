@@ -232,3 +232,28 @@ fn a_panic_is_the_case_that_go_names() {
     assert_eq!(results.rows[0].id.0, "p TestB");
     assert_eq!(results.cut, [CaseId("p TestA".into())]);
 }
+
+#[test]
+fn a_case_runs_from_its_start_to_its_end_and_not_while_it_waits_for_the_others() {
+    let running = Arc::<Running>::default();
+    let (mut results, mut shown) = (Results::telling(&running), Shown::default());
+    let mut after = |action: &str, test: &str| {
+        let test = match test {
+            "" => String::new(),
+            test => format!(r#","Test":"{test}""#),
+        };
+        let line = format!(r#"{{"Action":"{action}","Package":"p"{test}}}"#);
+        results.line(&line, &mut shown, &str::to_owned);
+        running.names()
+    };
+    after("start", "");
+    assert_eq!(after("run", "TestA"), ["p TestA"]);
+    assert!(after("pause", "TestA").is_empty());
+    assert_eq!(after("run", "TestB"), ["p TestB"]);
+    assert_eq!(after("run", "TestB/sub"), ["p TestB"]);
+    assert_eq!(after("pause", "TestB/sub"), ["p TestB"]);
+    assert_eq!(after("cont", "TestA"), ["p TestA", "p TestB"]);
+    assert_eq!(after("pass", "TestB/sub"), ["p TestA", "p TestB"]);
+    assert_eq!(after("pass", "TestB"), ["p TestA"]);
+    assert!(after("fail", "").is_empty(), "its program ended");
+}

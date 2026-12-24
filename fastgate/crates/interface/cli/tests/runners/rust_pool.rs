@@ -104,9 +104,9 @@ pub(super) fn log(row: &Value) -> String {
 #[test]
 fn a_targets_cases_run_on_every_slot_that_another_target_leaves() {
     let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
+        "[rust]\nbuild-once = false\n[machine]\ncpu = '4'\n\
          [target.wide]\nrunner = 'rust'\npackages = ['wide']\n\
-         [target.narrow]\nrunner = 'rust'\npackages = ['narrow']\nthreads = 1\n",
+         [target.narrow]\nrunner = 'rust'\npackages = ['narrow']\nparallel = false\n",
         &[
             (
                 "wide",
@@ -150,8 +150,8 @@ fn alone() {
          #[test] fn three() {{ alone(); }}\n#[test] fn four() {{ alone(); }}\n"
     );
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n\
+        "[machine]\ncpu = '4'\n\
+         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nparallel = false\n\
          [target.spare]\nrunner = 'rust'\npackages = ['spare']\n",
         &[
             ("capped", capped.as_str()),
@@ -170,9 +170,9 @@ fn alone() {
 #[test]
 fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     let sample = workspace(
-        "[share]\ncpu = '2'\n\
+        "[machine]\ncpu = '2'\n\
          [target.quick]\nrunner = 'rust'\npackages = ['quick']\nbudget = '30s'\n\
-         [target.slow]\nrunner = 'rust'\npackages = ['slow']\nthreads = 1\nbudget = '1s'\n",
+         [target.slow]\nrunner = 'rust'\npackages = ['slow']\nparallel = false\nbudget = '1s'\n",
         &[
             (
                 "quick",
@@ -217,7 +217,7 @@ fn a_case_is_told_its_targets_part_of_the_runs_threads() {
 }
 "#;
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
+        "[machine]\ncpu = '4'\n\
          [target.one]\nrunner = 'rust'\npackages = ['one']\n\
          [target.two]\nrunner = 'rust'\npackages = ['two']\n",
         &[("one", case), ("two", case)],
@@ -240,7 +240,7 @@ fn a_case_is_told_its_targets_part_of_the_runs_threads() {
 #[test]
 fn a_targets_cases_start_once_its_build_has_ended() {
     let sample = workspace(
-        "[share]\ncpu = '4'\n[target.all]\nrunner = 'rust'\npackages = ['quick', 'slow']\n",
+        "[machine]\ncpu = '4'\n[target.all]\nrunner = 'rust'\npackages = ['quick', 'slow']\n",
         &[
             (
                 "quick",
@@ -294,15 +294,16 @@ fn sleepers(count: usize) -> String {
 /// still has cases waiting when this one is done.
 const AFTER_ONE: &str = "#[test] fn quick() { marks::wait_for(1); }\n";
 
-/// The cases of `busy` wait for every slot. `docs` comes first in the run's order, so its doctest gets
-/// the next free slot, not one of those cases, and `docs` is over once its own cases are. Its report
-/// holds only its own time, and nothing of it stays for the others.
+/// The cases of `busy` wait for every slot. Room is kept for the doctest of `docs`, so it runs before
+/// all of them are through, and `docs` is over once its own cases are. Its report holds only its own
+/// time, and nothing of it stays for the others. The tests of the run's table hold which of two asks
+/// gets the next free slot.
 #[test]
 fn a_target_gets_a_slot_for_its_doctests_and_ends_while_another_still_has_cases() {
     let busy = sleepers(16);
     let docs = "/// ```\n/// marks::mark_and_wait(\"doc\", 1);\n/// ```\npub fn f() {}\n";
     let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
+        "[rust]\nbuild-once = false\n[machine]\ncpu = '4'\n\
          [target.docs]\nrunner = 'rust'\npackages = ['docs']\n\
          [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
         &[
@@ -346,7 +347,7 @@ fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
     let quick = "#[test] fn quick() {}\n";
     let long = "#[test] fn long() { std::thread::sleep(std::time::Duration::from_secs(1)); }\n";
     let sample = workspace(
-        "[share]\ncpu = '2'\n\
+        "[machine]\ncpu = '2'\n\
          [target.a]\nrunner = 'rust'\npackages = ['a']\n\
          [target.b]\nrunner = 'rust'\npackages = ['b']\n\
          [target.z]\nrunner = 'rust'\npackages = ['z']\n",
@@ -374,7 +375,7 @@ fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
 #[test]
 fn doctests_run_while_a_slow_case_of_another_target_holds_a_slot() {
     let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
+        "[rust]\nbuild-once = false\n[machine]\ncpu = '4'\n\
          [target.docs]\nrunner = 'rust'\npackages = ['docs']\n\
          [target.slow]\nrunner = 'rust'\npackages = ['slow']\n",
         &[

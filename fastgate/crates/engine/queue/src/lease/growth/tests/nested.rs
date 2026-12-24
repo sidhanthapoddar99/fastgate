@@ -48,14 +48,20 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     let record = written(&lease, |record| {
         (record.expanded_threads, record.promised_memory) = (Some(2), Some(8 * GIB));
     });
-    assert_eq!(record.raise(8 * GIB, Duration::from_secs(10)), Ok(true));
+    assert_eq!(
+        record.raise(8 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        Ok(true)
+    );
     std::fs::write(root.path().join("promised"), "").unwrap();
     wait_for(&root.path().join("refused"));
     let record = written(&lease, |record| {
         (record.expanded_memory, record.promised_memory) = (Some(8 * GIB), None);
     });
     // The run borrowed 4 GiB and gave them back, so the limit is above what it is charged for.
-    assert_eq!(record.raise(12 * GIB, Duration::from_secs(10)), Ok(true));
+    assert_eq!(
+        record.raise(12 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        Ok(true)
+    );
     std::fs::write(root.path().join("confirmed"), "").unwrap();
     let finished = started.wait().unwrap();
     assert!(

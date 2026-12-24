@@ -1,6 +1,6 @@
 //! Reject a cold template if any of its inputs changes while the build can read them.
 
-use super::{input_files, literal_start, named_files};
+use super::{input_files, literal_start, named_files, stamps::Stamps};
 use crate::spec::Database;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use rustix::fd::OwnedFd;
@@ -10,6 +10,11 @@ use std::ffi::OsString;
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+
+/// Whether every build finds that its account can watch no more, for the test of that.
+#[cfg(feature = "test-fixtures")]
+pub(crate) static UNWATCHED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 const CHANGES: WatchFlags = WatchFlags::from_bits_retain(
     WatchFlags::DONT_FOLLOW.bits()
@@ -30,14 +35,43 @@ struct Entries {
     names: BTreeSet<OsString>,
 }
 
-pub(crate) struct Watch {
-    fd: OwnedFd,
-    entries: BTreeMap<i32, Entries>,
+/// How a build learns that an input changed while it ran.
+pub(crate) enum Watch {
+    Events(Events),
+    /// No watch could begin, as when other programs have all that the account may have.
+    Stamps(Stamps),
 }
 
 impl Watch {
     pub(crate) fn start(db: &Database) -> fastgate_diag::Result<Self> {
+        Events::start(db).map_or_else(
+            |_| Stamps::before(db).map(Self::Stamps),
+            |events| Ok(Self::Events(events)),
+        )
+    }
+
+    /// Fails when an input of `db` changed since the start.
+    pub(crate) fn unchanged(&self, db: &Database) -> fastgate_diag::Result<()> {
+        match self {
+            Self::Events(events) => events.unchanged(),
+            Self::Stamps(before) if before.hold(db)? => Ok(()),
+            Self::Stamps(_) => Err(changed()),
+        }
+    }
+}
+
+pub(crate) struct Events {
+    fd: OwnedFd,
+    entries: BTreeMap<i32, Entries>,
+}
+
+impl Events {
+    fn start(db: &Database) -> fastgate_diag::Result<Self> {
         let root = &db.project_root;
+        #[cfg(feature = "test-fixtures")]
+        if UNWATCHED.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(observe(root, rustix::io::Errno::MFILE));
+        }
         let mut watch = Self {
             fd: inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)
                 .map_err(|e| observe(root, e))?,
@@ -92,7 +126,7 @@ impl Watch {
         Ok(())
     }
 
-    pub(crate) fn unchanged(&self) -> fastgate_diag::Result<()> {
+    fn unchanged(&self) -> fastgate_diag::Result<()> {
         let mut buffer = [MaybeUninit::uninit(); 8192];
         let mut reader = inotify::Reader::new(&self.fd, &mut buffer);
         loop {

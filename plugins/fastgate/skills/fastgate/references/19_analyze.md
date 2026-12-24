@@ -44,9 +44,9 @@ The output of `fastgate analyze --project shop --top 3`:
 ```text
 60 runs from 2026-12-16 15:24 to 2026-12-23 15:24, from this machine's store
 projects: shop-4f2a9c01d7be (60)
-of these runs, 2 do not say where their time went, 3 lack the core time of a target
+of these runs, 2 do not say where their time went, 4 targets lack their core time
 
-core time 2h57m (4 unknown), from command to verdict 53m02s, granted threads used 30%
+core time 2h57m (4 targets unknown), from command to verdict 53m02s, granted threads used 30%
 
 Where the time went
   stage        time  share
@@ -124,7 +124,22 @@ Start with the first one and run its last line. The hours are time from a comman
 
 - A finding below a hundredth of the time of the runs is left out. With several projects, those in folders for temporary files are left out too, and the last line gives their time.
 - A finding says only what the records show. A run in which a target does not say when it ran counts for no target, and a time that some runs do not know names how many.
-- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
+- `fastgate improve` gives each open suggestion a time by the same rules, so its suggestions about one target all show the time of that target. From 0.8.0 they stand under the finding that they answer, as one entry with one time, and a suggestion about one long test counts at most what splitting that test wins, not the whole target. `unknown` stands where the kept runs do not say, as for a single case, and `older` where the target got slower before the last 7 days.
+
+## The same in the live view
+
+From 0.8.0 the live view (`fastgate tui`) shows a person these answers, made by the same code as the commands, so its numbers are the ones you read:
+
+| Page and tab | Command |
+|---|---|
+| Analytics, Summary | `fastgate analyze` |
+| Analytics, Compare | `fastgate analyze compare`. `w` holds the runs against the days before or against another version of fastgate |
+| Analytics, Waits | `fastgate analyze machine` |
+| Analytics, Reuse | `fastgate analyze reuse` |
+| Analytics, Failures | `fastgate analyze failures` |
+| Improve | `fastgate improve`, always for the last 7 days, and the build folders that no run used for a week |
+
+`t` changes the days, `p` the project, `e` reads a zip that `fastgate export` wrote, and `c` copies the command with the same choices. When a person tells you a number from there, run that command.
 
 ## The time by one thing
 

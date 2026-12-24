@@ -117,6 +117,11 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // A project's hex name that holds no letter, which looks like a number on its own.
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
+            // What a run gains or gives back while it goes, which depends on the target that ends first.
+            (
+                r"(?s),\n *\{\n *\x22kind\x22: \x22changed\x22,(?:[^{}]|\{[^{}]*\})*\}",
+                "",
+            ),
             // A target's average memory, which one that ends within a sample does not have.
             (r"\n *\x22average_bytes\x22: (null|[0-9]+),", ""),
             // What a target waited for others, which only the run knows.
@@ -354,6 +359,29 @@ fn advice_and_a_hex_name_without_a_letter_are_masked() {
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"
     );
+}
+
+/// Two targets that end at the same moment give nothing back in between.
+#[test]
+fn what_a_run_held_is_masked_from_its_start_on() {
+    let entry = |kind: &str, saw: &str| {
+        format!(
+            "\n    {{\n      \"kind\": \"{kind}\",\n      \"threads\": 2,\n      \"queue_saw\": {saw}\n    }}"
+        )
+    };
+    let started = entry("started", "{\n        \"granted\": 0.0\n      }");
+    let changed = [
+        entry("changed", "null"),
+        entry("changed", "{\n        \"busy\": 1.0\n      }"),
+    ];
+    let widths = |entries: &[&str]| {
+        format!(
+            "\"widths\": {{\n  \"entries\": [{}\n  ]\n}}",
+            entries.join(",")
+        )
+    };
+    let all = widths(&[&started, &changed[0], &changed[1]]);
+    assert_eq!(masked(&all), widths(&[&started]));
 }
 
 /// A gate's run ID carries its process ID in hex, which has fewer than four digits once process

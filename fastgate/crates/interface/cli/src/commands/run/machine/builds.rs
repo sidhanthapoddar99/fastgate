@@ -2,6 +2,7 @@
 //! Targets that share a build must all write to the same folder, so the run settles it once, for
 //! every target. A lane the run's starter took for it comes first, then RAM.
 
+use super::starter::BuildLane;
 use super::{Lease, Work};
 use crate::commands::cache::old_builds::cargo_runs;
 use crate::commands::queue::project::Checkout;
@@ -9,12 +10,17 @@ use crate::frame::{WorkerPlan, worker::BuildFolder};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
 use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
+use fastgate_lang_rust::builds::{locked_folder, native};
 use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
+use fastgate_run::contract::BUILT;
+use fastgate_schedule::model::Builds;
+use fastgate_schedule::request::Request;
 use fastgate_schedule::schedule::Reason;
-use fastgate_store::{CacheShare, Home};
-use fastgate_workspace::config::{Config, Loaded, ShareBuilds};
+use fastgate_store::{Area, CacheShare, Home};
+use fastgate_workspace::config::{Config, Loaded, RunKind, ShareBuilds};
+use std::cell::OnceCell;
 use std::path::Path;
 use std::time::Instant;
 
@@ -36,11 +42,13 @@ pub(super) fn shares(config: &Config, targets: &[String], checkout: &Checkout) -
 /// Takes a build lane for the run of `work`, which has not joined `queue` yet and holds the lane to
 /// its end, or says why the run has none. It waits only when every lane is busy and the run would
 /// build in one, until `limit` at most. `waits` hears why, and its no ends the wait. Nobody asked
-/// for a lane under `auto`, so that wait leaves the run half its time to start without one.
+/// for a lane under `auto`, so that wait leaves the run half its time to start without one. One more
+/// lane needs a place beside the running builds for the run, which `asks` for its share of the
+/// machine, and space for a whole build folder on the disk.
 pub(super) fn take_lane(
     (home, queue): (&Home, &Queue),
     work: &Work<'_>,
-    (threads, limit): (u32, Instant),
+    (asks, limit): (&Request, Instant),
     waits: &mut dyn FnMut(Reason) -> bool,
 ) -> Result<Held, String> {
     let (root, config) = (&work.loaded.root, &work.loaded.config);
@@ -56,17 +64,15 @@ pub(super) fn take_lane(
     let checkout = lane::Checkout::of(root, &runs, &cargo_runs(config, &every), work.run_id)?;
     let shared = home.cache_dir(CacheShare::Lanes, work.project);
     let dir = shared.map_err(|why| why.cause)?.0;
-    let lanes = Lanes::at(dir);
+    let lanes = Lanes::at(dir.clone());
     if let Some(held) = lanes.free(&checkout)? {
         return Ok(held);
     }
+    // Sizing a lane looks at each of its files, so only a run that could start does it, and once.
+    let size = OnceCell::new();
     let room = || {
-        let now = queue.snapshot();
-        now.is_ok_and(|now| {
-            let charged = now.running.iter().filter(|run| run.machine_charge);
-            let held: u32 = charged.map(|run| run.threads).sum();
-            now.waiting.is_empty() && held.saturating_add(threads) <= now.budget.threads
-        })
+        queue.starts_now(asks.clone()).unwrap_or(false)
+            && queue.disk_takes(&dir, *size.get_or_init(|| lanes.largest())) == Some(true)
     };
     let mut go_on = |lane, run, held_ms, longest_ms| {
         waits(Reason::Lane {
@@ -77,6 +83,33 @@ pub(super) fn take_lane(
         })
     };
     lanes.take(&checkout, limit, &room, &mut go_on)
+}
+
+/// Where the first Cargo build of a run without a `lane` goes, when the run can do nothing else before
+/// that build: its queue then lets it wait for a build of the same folder without threads.
+pub(super) fn first_build(home: &Home, work: &Work<'_>, lane: &BuildLane) -> Option<Builds> {
+    let config = &work.loaded.config;
+    let names = work.picked.targets.iter();
+    let mut runs = names.flat_map(|name| config.execution_names(name));
+    let only_builds = runs.all(|name| {
+        let run = config.runs.get(name);
+        run.is_some_and(|run| {
+            let builds = native(run) || matches!(run.kind, RunKind::Parts(_));
+            builds && run.needs.is_empty()
+        })
+    });
+    // A run that may build in RAM claims a folder there, or learns why it gets none.
+    if !only_builds || matches!(lane, Some(Ok(_))) || ram_budget(home.root()).is_ok() {
+        return None;
+    }
+    let builds = cargo_runs(config, &work.picked.targets);
+    let folder = locked_folder(&work.loaded.root, &builds)?;
+    let (logs, _) = home.project_dir(Area::Logs, work.project).ok()?;
+    Some(Builds {
+        folder,
+        ended: logs.join(work.run_id).join(BUILT),
+        patience_ms: 0,
+    })
 }
 
 /// What a run that asked to share its builds says when it did not. Under `auto` it did not ask, and

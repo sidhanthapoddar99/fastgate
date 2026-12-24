@@ -32,7 +32,7 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Lint => "lint",
             Self::Typecheck => "typecheck",
@@ -205,6 +205,7 @@ fn load_pick(
 ) -> Result<(Loaded, Repo, pick::Pick, Option<Seen>), Failure> {
     let mut loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
+    crate::runview::keep_indexes(&loaded, &repo);
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());

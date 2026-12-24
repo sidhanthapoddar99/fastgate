@@ -15,6 +15,8 @@ mod ground;
 pub(crate) mod merge;
 pub(crate) mod packages;
 mod review;
+mod shown;
+mod silent;
 mod spelled_reads;
 mod suite_budget;
 mod test_start;
@@ -29,7 +31,7 @@ const CONFIG: &str = r#"
 [typescript.typecheck]
 checker = "tsc"
 
-[share]
+[machine]
 memory = "1GiB"
 cpu = "2"
 

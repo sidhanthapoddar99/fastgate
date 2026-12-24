@@ -18,7 +18,7 @@ pub(super) fn kill_leader(child: &mut Child) -> Result<(), String> {
 /// each was shown gone.
 #[cfg(target_os = "macos")]
 pub(super) fn stop_everything() -> Result<(), String> {
-    crate::isolation::darwin::producer::end_all(crate::process::retirement_grace())
+    crate::isolation::darwin::producer::end_all([0, 1].map(crate::process::stop_grace))
 }
 
 /// How long the Jobs that were ended are given to show empty.

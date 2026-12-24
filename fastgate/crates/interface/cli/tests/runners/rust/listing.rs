@@ -26,7 +26,7 @@ fn four_binaries(wrapper: &str) -> Sample {
     crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.rust]\nrunner = 'rust'\nlib = true\ntests = true\nbudget = '30s'\n\
-         threads = 4\nwrap = ['./list-wrapper']\n",
+         parallel = true\nwrap = ['./list-wrapper']\n",
     )
     .unwrap();
     commit(root, "four test binaries");

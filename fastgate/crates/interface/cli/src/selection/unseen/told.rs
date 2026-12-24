@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Seen {
     pub(super) found: Vec<Found>,
-    /// The targets whose records show no change.
+    /// The targets whose records show no change, and hold all that the config names for them of what
+    /// Git ignores, also through another unit.
     pub(crate) settled: BTreeSet<String>,
     /// The targets and parts that passed with their resources as they are, when somebody asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]

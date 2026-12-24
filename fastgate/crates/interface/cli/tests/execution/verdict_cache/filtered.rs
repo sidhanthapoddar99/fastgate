@@ -263,7 +263,7 @@ fn a_filter_runs_again_when_what_it_reads_is_no_longer_the_same() {
     cases.reused(&BETA, 1);
 
     cases.run(&WHOLE, &CASES);
-    cases.0.configure(&format!("{RUST}threads = 1\n"));
+    cases.0.configure(&format!("{RUST}parallel = false\n"));
     let configured = cases.run(&BETA, &["beta"]);
     assert_moved(&configured, "t", "settings");
     // A tool that is another one is another key too.

@@ -353,6 +353,9 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     let mut inside = own.clone();
     assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
     inside.slice = Some("/sys/fs/cgroup/user.slice/capped.slice/run.slice".into());
+    // What it gave back while the limit was read may be free there already.
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
+    inside.in_limits = 4 * GIB;
     assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (4, 8));
     // It started with three quarters of its ask, and is not lifted to the ask where none is free.
     let mut less = own.clone();
@@ -383,6 +386,55 @@ fn a_run_that_started_with_much_memory_gets_more_with_its_threads() {
     let leases = [own.clone()];
     let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96);
     assert_eq!((threads, memory / GIB), (88, 176));
+}
+
+/// A run that starts on every thread has less memory for each than its plan, because it leaves half of
+/// what is free. One that started on a single thread ends up with the same threads and memory.
+#[test]
+fn a_run_grows_to_what_it_would_have_started_on() {
+    let of = |threads, memory| {
+        let m = Machine::fixed(threads, memory * GIB, memory * GIB);
+        let budget = budget(&m);
+        (m, budget)
+    };
+    for (m, budget) in [eight(0.0, 2), of(32, 128), of(96, 384)] {
+        let mut ticket = growing("run", (1, u32::MAX), 1);
+        ticket.policy.kept = budget.kept();
+        ticket.ask.grow = Some(Growth {
+            per_thread: 4 * GIB + (32 << 20),
+            most: budget.memory,
+            ..Default::default()
+        });
+        let waiters = keeping(&budget, vec![ticket.clone()]);
+        let started = match &plan(&budget, &m, &[], &waiters, 0).entries[0].1 {
+            Verdict::Granted {
+                threads, memory, ..
+            } => (*threads, *memory),
+            waits => panic!("{waits:?}"),
+        };
+        assert_eq!(started.0, budget.threads);
+        ticket.ask.grow_as_started(budget.threads);
+        ticket.ask = ticket.ask.granted(4 * GIB);
+        let own = live(ticket, 1);
+        let grown = |peers: &[Live]| {
+            let mut leases = peers.to_vec();
+            leases.push(own.clone());
+            live_growth(&m, &leases, (&own, 0), &[], u32::MAX)
+        };
+        assert_eq!(grown(&[]), started);
+        // Where another run holds memory it takes fewer threads, and none has less than at a start.
+        let peer = |memory| {
+            live(
+                super::ticket("peer", "q", Class::Suite, (1, 1), memory, 2),
+                1,
+            )
+        };
+        if budget.threads == 6 {
+            let (threads, memory) = grown(&[peer(12)]);
+            assert_eq!((threads, memory / GIB), (3, 10));
+            assert!(memory / 3 >= started.1 / 6);
+        }
+    }
 }
 
 /// A run that waits for a lock starts once the lock is free, so growth leaves it the threads and the

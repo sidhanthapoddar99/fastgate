@@ -15,7 +15,7 @@ fn fixture(share: &str, copies: u32, limit: u32) -> (tempfile::TempDir, Loaded, 
     fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
     fs::create_dir_all(root.join(".fastgate/resources")).unwrap();
     fs::write(root.join(".fastgate/boundaries/api.toml"),
-        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.b]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.c]\nrunner='command'\nthreads=2\ncommand=['true']").unwrap();
+        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.b]\nrunner='command'\nparallel=true\ncommand=['true']\n[target.c]\nrunner='command'\nparallel=true\ncommand=['true']").unwrap();
     fs::write(root.join(".fastgate/resources/store.yaml"),
         format!("inputs: []\nshare: {share}\ncopies: {copies}\nmax-copies: {limit}\nprepare: [{{run: ['true']}}]\nrelease: [{{run: ['true']}}]\nstart: [{{run: ['true']}}]\nready: [{{run: ['true']}}]\nstop: []")).unwrap();
     let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
@@ -43,6 +43,7 @@ fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request 
         cap: Default::default(),
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: Default::default(),
     };
     let selected = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
@@ -80,7 +81,7 @@ fn warm_copy_capacity_is_whole_batches_within_one_run() {
     let (_dir, loaded, queue) = fixture("per-worker", 2, 5);
     let jobs = ["a", "b", "c"].map(job);
     let mut session =
-        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None).unwrap();
+        RunServices::new(&loaded, jobs.clone().into_iter(), 6 << 30, false, None, 1).unwrap();
     assert_eq!(session.ready().len(), 2);
     session.claim(&loaded, &jobs[0]).unwrap();
     session.claim(&loaded, &jobs[1]).unwrap();
@@ -117,6 +118,7 @@ fn warm_copy_places_require_confirmed_worker_retirement() {
             4 << 30,
             false,
             None,
+            1,
         )
         .unwrap();
         session.claim(&loaded, &a).unwrap();
@@ -147,6 +149,7 @@ fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
             1 << 30,
             false,
             None,
+            1,
         )
         .unwrap();
         session.claim(&loaded, &job("a")).unwrap();

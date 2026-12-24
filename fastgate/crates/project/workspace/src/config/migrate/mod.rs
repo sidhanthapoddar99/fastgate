@@ -9,19 +9,20 @@ mod databases;
 mod diff;
 mod emit;
 mod ignore;
+mod keys;
 mod layout;
-mod old_builds;
 mod project;
 mod rewrite;
 mod rules;
 mod scan;
+mod texts;
 mod verify;
 
 use crate::config::de::{Sink, read};
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::folder::{self, Part};
 use crate::config::load::include::Patterns;
-use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
+use crate::config::load::migrate::{RENAMES, normalize_standalone, parts, share};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
 #[cfg(any(test, feature = "test-project"))]
 use crate::config::load::{FASTIGNORE, boundary_file};
@@ -63,7 +64,8 @@ pub struct FileChange {
 pub struct ExtraOldKey {
     pub file: PathBuf,
     pub old_key: String,
-    pub new_key: String,
+    /// `None` for a key that nothing took the place of.
+    pub new_key: Option<String>,
 }
 
 /// Result of a migration run.
@@ -72,6 +74,9 @@ pub struct MigrateReport {
     pub files: Vec<FileChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_json_old_keys: Vec<ExtraOldKey>,
+    /// The test targets that lose a limit above one thread. A service that one of them starts needs
+    /// room for all of its workers.
+    pub unbounded_targets: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_note: Option<&'static str>,
     /// One for each file that was written, but may not survive a power cut.
@@ -105,12 +110,14 @@ pub fn migrate_project(
     if opts.databases {
         return preview_databases(&root, (&targets, renamed), home, folder);
     }
-    let planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
+    let mut planned = project::with_layout(&root, (&targets, renamed), folder, opts.version)?;
+    let unbounded_targets = keys::numbers::plan(&root, &targets, &mut planned, folder)?;
     let planned = ignore::plan(&root, &targets, planned, folder, opts.version)?;
     let (files, warnings) = apply(planned, opts, |_| {})?;
     Ok(MigrateReport {
         files,
         extra_json_old_keys,
+        unbounded_targets,
         global_note: None,
         warnings,
     })
@@ -139,6 +146,7 @@ fn preview_databases(
     Ok(MigrateReport {
         files,
         extra_json_old_keys: Vec::new(),
+        unbounded_targets: Vec::new(),
         global_note: None,
         warnings,
     })
@@ -161,6 +169,7 @@ pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport,
     Ok(MigrateReport {
         files,
         extra_json_old_keys: Vec::new(),
+        unbounded_targets: Vec::new(),
         global_note: Some(GLOBAL_COEXISTENCE_NOTE),
         warnings,
     })
@@ -372,16 +381,24 @@ fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>
     let shown = shown_path(root, &target);
     let label = shown.display().to_string();
     let switched = if is_global {
-        old_builds::without_switch(&old_text, &label)?
+        keys::old_builds::without_switch(&old_text, &label)?
     } else {
         None
     };
     let from = switched.as_deref().unwrap_or(&old_text);
-    let new_text = rewrite::rewrite_toml(from, is_global, &label)?;
+    let shared = keys::share::without_share(from, &label)?;
+    let from = shared.as_deref().unwrap_or(from);
+    let mut new_text = rewrite::rewrite_toml(from, is_global, &label)?;
+    if new_text != from {
+        verify::verify_migration(from, &new_text, is_global, &shown)?;
+    }
+    // A project's numbers go once its files are the ones of today's layout.
+    if is_global {
+        new_text = keys::numbers::of_the_machine(&new_text, &shown)?.unwrap_or(new_text);
+    }
     if new_text == old_text {
         return Ok(None);
     }
-    verify::verify_migration(from, &new_text, is_global, &shown)?;
     Ok(Some(Planned::new(
         target,
         &label,
@@ -486,6 +503,13 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
     let text = read_regular_file(&target)?;
     let tree = json_doc::parse(&text, &shown_path(root, &target)).map_err(|d| vec![*d])?;
     let mut found = Vec::new();
+    for (old_key, new_key) in crate::config::load::migrate::numbers::held(&tree) {
+        found.push(ExtraOldKey {
+            file: target.clone(),
+            old_key,
+            new_key: Some(new_key),
+        });
+    }
     for (key, _) in crate::config::load::old_layout::removed(&tree) {
         let to = if key.starts_with("cache.") {
             folder::FASTIGNORE
@@ -495,14 +519,21 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
         found.push(ExtraOldKey {
             file: target.clone(),
             old_key: key,
-            new_key: to.into(),
+            new_key: Some(to.into()),
+        });
+    }
+    if tree.at(&[share::OLD]).is_some() {
+        found.push(ExtraOldKey {
+            file: target.clone(),
+            old_key: share::OLD.into(),
+            new_key: None,
         });
     }
     if tree.at(&["testing"]).is_some() {
         found.push(ExtraOldKey {
             file: target.clone(),
             old_key: "testing".into(),
-            new_key: "test".into(),
+            new_key: Some("test".into()),
         });
     }
     for r in RENAMES.iter().filter(|r| r.in_project) {
@@ -510,7 +541,7 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
             found.push(ExtraOldKey {
                 file: target.clone(),
                 old_key: r.old.into(),
-                new_key: r.new.into(),
+                new_key: Some(r.new.into()),
             });
         }
     }

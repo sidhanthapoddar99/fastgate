@@ -35,10 +35,9 @@ pub fn widen(
 
 /// Widens plans for one snapshot of changes through the Cargo graphs it reads once per manifest,
 /// so selectors that widen the same changes at the same moment, such as a gate's lint and
-/// typecheck rungs, share one `cargo metadata` call. Each `plan` call keeps its own deadline and
-/// retries what an earlier call could not read, so a slow read for one rung cannot leave the
-/// next with no time. Make a new one for another snapshot or a later moment, because Cargo's
-/// answer follows the tree.
+/// typecheck rungs, share one `cargo metadata` call. Each `plan` call has its own deadline, so a
+/// slow read for one rung cannot leave the next with no time. Make a new one for another snapshot
+/// or a later moment, because Cargo's answer follows the tree.
 pub struct Widen<'a> {
     loaded: &'a Loaded,
     catalog: Catalog<'a>,

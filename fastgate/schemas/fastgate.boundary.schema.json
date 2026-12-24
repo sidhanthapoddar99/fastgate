@@ -78,7 +78,7 @@
     },
     "git-ignore": {
       "type": "boolean",
-      "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+      "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
     },
     "rung": {
       "$ref": "#/$defs/Rung",
@@ -247,11 +247,9 @@
       "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
       "minLength": 1
     },
-    "threads": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 1,
-      "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+    "parallel": {
+      "type": "boolean",
+      "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
     },
     "split": {
       "type": "boolean",
@@ -476,7 +474,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -645,11 +643,9 @@
           "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
           "minLength": 1
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
         },
         "split": {
           "type": "boolean",

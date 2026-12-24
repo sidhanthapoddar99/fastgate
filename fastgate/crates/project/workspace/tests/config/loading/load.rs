@@ -134,7 +134,7 @@ fn the_sample_with_every_key_loads_its_options() {
         RunKind::Command {
             argv: vec!["./ctl".into(), "test".into(), "platform-api".into()],
             junit: true,
-            threads: None,
+            parallel: None,
         }
     );
     assert_eq!(api.budget, Some(Duration::from_secs(120)));
@@ -165,20 +165,20 @@ fn the_sample_with_every_key_loads_its_options() {
 }
 
 #[test]
-fn command_threads_are_positive_when_set() {
+fn a_command_uses_one_thread_unless_it_says_that_it_reads_its_number() {
     let dir = project(&[("fastgate.toml", TARGET_ONLY)]);
     let loaded = load(Find::Upward(dir.path().into())).expect("default command");
-    assert_eq!(loaded.config.runs["t"].kind.command_width(), None);
+    assert!(!loaded.config.runs["t"].kind.parallel());
 
-    let wide = format!("{TARGET_ONLY}threads = 3\n");
+    let wide = format!("{TARGET_ONLY}parallel = true\n");
     let dir = project(&[("fastgate.toml", &wide)]);
     let loaded = load(Find::Upward(dir.path().into())).expect("wide command");
-    assert_eq!(loaded.config.runs["t"].kind.command_width(), Some(3));
+    assert!(loaded.config.runs["t"].kind.parallel());
 
-    for value in ["0", "-1", "4294967296", "\"3\""] {
-        let invalid = format!("{TARGET_ONLY}threads = {value}\n");
+    for value in ["0", "-1", "3", "\"yes\""] {
+        let invalid = format!("{TARGET_ONLY}parallel = {value}\n");
         let diags = errors(&[("fastgate.toml", &invalid)]);
-        assert_eq!(places(&diags)[0].3, "target.t.threads");
+        assert_eq!(places(&diags)[0].3, "target.t.parallel");
     }
 }
 
@@ -268,7 +268,7 @@ fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
         panic!("expected a built-in Rust target");
     };
     assert_eq!(rust.build.manifest, "Cargo.toml");
-    assert_eq!(rust.threads.map(|n| n.get()), Some(4));
+    assert!(rust.parallel);
     assert_eq!(rust.build.profile.as_deref(), Some("verification-native"));
     assert_eq!(
         rust.build.targets,
@@ -283,7 +283,7 @@ fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     for (runner, keys, key) in [
         ("rust", "doc = true\nlib = true", "doc"),
         ("rust", "doc = true\ncase-wrap = ['true']", "case-wrap"),
-        ("rust", "threads = 0", "threads"),
+        ("rust", "parallel = 0", "parallel"),
         ("command", "command = ['true']\nbins = false", "bins"),
     ] {
         let config = format!(
@@ -656,8 +656,8 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
 /// Every key only some runners read, set on one target of each runner.
 #[test]
 fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
-    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nworker-urls-env = 'APP_URLS'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
-    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env budget needs parts threads lib bins tests test doc profile";
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\ncase-prefixes = ['api::']\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nworker-urls-env = 'APP_URLS'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nparallel = true\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env budget needs parts parallel lib bins tests test doc profile";
     let tools = [
         "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
     ];
@@ -676,7 +676,7 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
         ),
         (
             "parts",
-            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
+            "command junit manifest packages features filter case-prefixes run-ignored data-readers target-dir wrap cwd env budget timeout parallel root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database worker-urls-env profile",
         ),
     ];
     for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
@@ -850,7 +850,7 @@ paths = ["**"]
 boundary = "lane"
 runner = "pytest"
 split = false
-threads = 4
+parallel = true
 database = "local"
 worker-urls-env = "TEST_WORKER_URLS"
 cache-inputs = "never"
@@ -879,9 +879,12 @@ build-template = ["true"]
         ("TEST_WORKER_URLS", "DATABASE_URL"),
         ("TEST_WORKER_URLS", "FASTGATE_DB_URL"),
         ("TEST_WORKER_URLS", "2BAD"),
-        ("threads = 4", "args = ['-n8']"),
-        ("threads = 4", "args = ['--numprocesses=4']"),
-        ("threads = 4", "threads = 4\nenv.TEST_WORKER_URLS='bad'"),
+        ("parallel = true", "args = ['-n8']"),
+        ("parallel = true", "args = ['--numprocesses=4']"),
+        (
+            "parallel = true",
+            "parallel = true\nenv.TEST_WORKER_URLS='bad'",
+        ),
         ("[database.local]", "[database.wrong]"),
         ("[database.local]", "[database.local]\nshards = 2"),
     ] {
@@ -896,9 +899,9 @@ build-template = ["true"]
 fn reject_worker_overrides(template: &str) {
     let load = |text: &str| Setup::new(&[("fastgate.toml", text)], &[]).load(&[], &[]);
     for (from, to) in [
-        ("threads = 4", "args = ['-n', '4']"),
-        ("threads = 4", "args = ['--tx', 'popen']"),
-        ("threads = 4", "wrap = ['fastgate','wrap-db']"),
+        ("parallel = true", "args = ['-n', '4']"),
+        ("parallel = true", "args = ['--tx', 'popen']"),
+        ("parallel = true", "wrap = ['fastgate','wrap-db']"),
         (
             "[database.local]",
             "[database.local]\nbefore-rename = {command=['true']}",

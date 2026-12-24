@@ -198,7 +198,7 @@ fn step<'a>(
     Step {
         selection,
         others: planned.asked.get().map_or(&NONE, |asked| &asked.others),
-        width: fastgate_run::width::test_width(settings.threads, turns.tests),
+        width: fastgate_run::width::test_width(settings.parallel, turns.tests),
         turn: turns.take,
         deadline: planned.deadline,
         profile_config: planned.profile_config,
@@ -345,6 +345,7 @@ fn run_call(
     }
     guard.record();
     drop(retry_lock);
+    ctx.build_ended();
     let stale_guard = guard.report(ctx.root);
     let compiled_inputs = Some(guard.observed_inputs().into_compiled_inputs(step.others));
     let end = captured.end;

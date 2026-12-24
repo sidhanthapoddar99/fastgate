@@ -36,9 +36,11 @@ pub(crate) fn passes(home: &Path) -> Vec<PathBuf> {
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
+            let name = entry.file_name();
             if entry.file_type().unwrap().is_dir() {
-                folders.push(entry.path());
-            } else if entry.file_name().to_string_lossy().starts_with("pass-") {
+                // The marks have the names of passes.
+                folders.extend((name != "marks").then(|| entry.path()));
+            } else if name.to_string_lossy().starts_with("pass-") {
                 found.push(entry.path());
             }
         }
@@ -278,7 +280,8 @@ impl Sample {
         let mut cmd = command(program, self.home.path(), self.runtime.path());
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
-            .env("FG_TEST_VIEW_RUNTIME", self.views.path());
+            .env("FG_TEST_VIEW_RUNTIME", self.views.path())
+            .envs(boundaries::machine_of(self.dir.path()));
         cmd
     }
 
@@ -465,6 +468,7 @@ pub(crate) fn fastgate_at(
     command(program, home, runtime.path())
         .args(args)
         .current_dir(dir)
+        .envs(boundaries::machine_of(dir))
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")

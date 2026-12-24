@@ -180,8 +180,7 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
         "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\n# One URL per worker.\n\
          resources = [\"orders-workers-2\"]\nthreads = 2\n"
     );
-    // The broker starts fewer workers where the machine has less room, and so does a range. `threads`
-    // still caps them.
+    // The broker starts fewer workers where the machine has less room, and so does a range.
     let main = text(&new, "fastgate.toml");
     assert!(main.contains("min-version = \"0.5.1\""), "{main}");
     let file = text(&new, ".fastgate/resources/orders-workers-2.yaml");
@@ -242,11 +241,25 @@ fn a_worker_pool_that_the_config_check_refuses_is_refused() {
         assert!(refused.contains("no per-case hooks"), "{refused}");
     }
     let refused = project(DATABASE, &POOL.replace("threads = 2", "threads = 0")).unwrap_err();
-    assert!(refused.contains("set `threads`"), "{refused}");
+    assert!(refused.contains("is no number of threads"), "{refused}");
+}
 
-    let unsized_pool = POOL.replace("threads = 2\n", "");
-    let refused = project(DATABASE, &unsized_pool).unwrap_err();
-    assert!(refused.contains("set `threads`"), "{refused}");
+/// Without a number the target gets as many servers as the broker would give it.
+#[test]
+fn a_worker_pool_without_a_number_gets_the_most_servers_of_the_broker() {
+    for (word, most) in [
+        ("", 15),
+        ("parallel = true\n", 15),
+        ("parallel = false\n", 1),
+    ] {
+        let new = project(DATABASE, &POOL.replace("threads = 2\n", word)).unwrap();
+        let file = text(
+            &new,
+            &format!(".fastgate/resources/orders-workers-{most}.yaml"),
+        );
+        let copies = format!("copies: {{ min: 2, max: {} }}\n", most + 1);
+        assert!(file.contains(&copies), "{file}");
+    }
 }
 
 #[test]

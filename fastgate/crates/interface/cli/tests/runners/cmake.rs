@@ -13,6 +13,7 @@ mod programs;
 mod project;
 mod sharing;
 mod skips;
+mod turns;
 
 const C_LISTS: &str = "
 cmake_minimum_required(VERSION 3.15)
@@ -107,6 +108,32 @@ fn a_time_out_is_the_budgets_cap_for_a_test_without_its_own() {
     let (doc, exit) = project.run(&["c", "--case", "modes slow"]);
     assert_timeout(&doc, exit, "modes slow");
     assert!(doc.to_string().contains("Timeout"), "{doc:#}");
+}
+
+/// The test has a later limit of its own. With none, it gets the target's, and on a slow machine
+/// CTest ends it before fastgate ends the target.
+#[test]
+fn a_target_at_its_time_limit_names_the_test_that_ran() {
+    let lists = "
+cmake_minimum_required(VERSION 3.15)
+project(fixture NONE)
+enable_testing()
+add_test(NAME quick COMMAND ${CMAKE_COMMAND} -E true)
+add_test(NAME hangs COMMAND ${CMAKE_COMMAND} -E sleep 300)
+set_tests_properties(hangs PROPERTIES TIMEOUT 300)
+";
+    let Some(project) = Project::new(&[("CMakeLists.txt", lists)]) else {
+        return;
+    };
+    let config = CONFIG.replace("budget = '20s'", "timeout = '5s'");
+    project.write("fastgate.toml", &crate::common::bounded(config));
+    let (doc, exit) = project.run(&["c"]);
+    assert_eq!(exit, 3, "{doc:#}");
+    let errors = doc["diagnostics"].as_array().expect("diagnostics");
+    let notes = errors.iter().filter(|d| d["code"] == "FG6027");
+    let notes: Vec<_> = notes.map(|d| d["notes"].to_string()).collect();
+    let ran = "[\"ran until the stop: ctest hangs, for ";
+    assert!(notes.len() == 1 && notes[0].starts_with(ran), "{doc:#}");
 }
 
 #[test]

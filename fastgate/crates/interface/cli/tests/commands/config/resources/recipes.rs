@@ -28,7 +28,7 @@ fn files(dir: &Path, suffix: &str) -> Vec<(String, String)> {
 fn project(names: &[&str], target: impl Fn(&str) -> String) -> Project {
     let dir = recipes();
     // Small, because the live cases may run beside others in a narrow grant.
-    let p = Project::new(&[("fastgate.toml", "[share]\nmemory = '2GiB'\n")]);
+    let p = Project::new(&[("fastgate.toml", "[machine]\nmemory = '2GiB'\n")]);
     let root = p.dir.path();
     let mut boundary = "paths = ['client.py']\n".to_owned();
     for name in names {
@@ -60,7 +60,7 @@ fn every_recipe_loads_and_checks_without_a_warning_about_its_files() {
         .collect();
     assert!(names.contains(&"docker") && names.contains(&"compose-modifier"));
     let p = project(&names, |name| {
-        format!("command = ['cat', '{name}']\nthreads = 3")
+        format!("command = ['cat', '{name}']\nparallel = true")
     });
     common::commit(p.dir.path(), "the recipes");
     let (doc, out) = p.json(&["check", "--json"], &[]);
@@ -99,7 +99,7 @@ fn every_example_on_the_page_loads_and_checks_clean() {
             let name = path.rsplit('/').next().unwrap();
             boundary += &format!(
                 "[target.with-{name}]\nrunner = 'command'\ncommand = ['cat', '{name}']\n\
-                 threads = 3\nresources = ['{name}']\n"
+                 parallel = true\nresources = ['{name}']\n"
             );
         }
     }

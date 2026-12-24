@@ -99,10 +99,13 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
 
 const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors. Resources: 4 Speed, 5 Disk, 6 Activity, \
 Remote CI. Analytics: Analytics, 7 Improve, Vulnerabilities, AI slop guard, Code quality. \
-Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integrations. Remote CI, \
-Analytics, AI slop guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
+Settings: 8 In force, 9 Global, Project, Project local, Export. Then Integrations. Analytics shows \
+what `fastgate analyze` says of many runs, and Improve what to change first. Remote CI, AI slop \
+guard and Code quality say what they will show and are coming soon. Keys: 1 to 9 or Tab to change \
 page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to find, s to \
-sort, p to show one project, t to change the time range, n to show or hide narrowed runs, \
+sort, p to show one project, t to change the time range, v to change the tab of Activity or \
+Analytics, w on Analytics to compare with another version, e to read an export from another \
+machine there, n to show or hide narrowed runs, \
 those given --filter or --case, P to show or hide the projects in temporary folders, on \
 Global Space to choose the project of the row, a to choose every temporary one and X to show what \
 removing the chosen ones takes and ask, u on Vulnerabilities to read its lists again, c to copy the \

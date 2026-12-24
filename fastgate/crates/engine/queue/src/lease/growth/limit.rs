@@ -9,15 +9,16 @@
 use super::CapacityEvents;
 use crate::Lease;
 use crate::machine::units::Pin;
-use crate::scope::Slice;
+use crate::scope::{Raising, Slice};
 use crate::store::{Admission, LaunchRecord};
+use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// systemd raises a limit in milliseconds. A run that does not get it in this time goes on without.
 pub(super) const RAISED_WITHIN: Duration = Duration::from_secs(2);
-/// A later look asks again for this long at most, because a coordinator starts nothing meanwhile.
+/// A later look waits for this long at most, because a coordinator starts nothing meanwhile.
 const ASKED_AGAIN: Duration = Duration::from_millis(100);
 
 /// What a run asked for on top of the memory that is its own. The queue is always told what follows
@@ -43,13 +44,13 @@ impl Raises {
 }
 
 impl CapacityEvents {
-    /// Asks once more for a limit that did not go up in time, because systemd need not act on a request
-    /// whose sender gave up before it was read. [`Self::settle`] reads what came of it.
+    /// Hears what came of a limit that did not go up in time, and asks for it once more where systemd
+    /// refused it. [`Self::settle`] reads the limit itself.
     pub(super) fn ask_again(&self, lease: &Lease, raises: Raises) {
         if let Some(memory) = raises.awaited
             && let Ok(record) = lease.store.registered_launch(&lease.registration())
         {
-            let _ = record.raise(memory, ASKED_AGAIN);
+            let _ = lease.raise(&record, memory, ASKED_AGAIN);
         }
     }
 
@@ -67,7 +68,8 @@ impl CapacityEvents {
         let own = arrived.unwrap_or(held);
         let mut next = *raises;
         let mut now = record.clone();
-        now.set_width(lease.expansion(width), now.remaining_threads);
+        let charge = (lease.expansion(width), now.remaining_threads);
+        now.set_width(charge, (lease.threads(), own), None);
         if arrived.is_some() {
             next.awaited = None;
             // What the run gets of its own it owes no more.
@@ -96,7 +98,7 @@ impl CapacityEvents {
         (width, next): (u32, u32),
         raises: &mut Raises,
     ) -> bool {
-        let up = match record.raise(raises.awaited.unwrap_or(0), RAISED_WITHIN) {
+        let up = match lease.raise(record, raises.awaited.unwrap_or(0), RAISED_WITHIN) {
             Ok(up) => up,
             Err(_) => {
                 // Nobody asked systemd, so the limit cannot go up any more.
@@ -110,6 +112,18 @@ impl CapacityEvents {
             self.settle(lease, &admission, &mut record, (width, raises))
         });
         up && told.is_ok() && raises.awaited.is_none()
+    }
+}
+
+impl Lease {
+    /// As [`LaunchRecord::raise`], with the one question that the run has open.
+    pub(super) fn raise(
+        &self,
+        record: &LaunchRecord,
+        memory: u64,
+        within: Duration,
+    ) -> std::result::Result<bool, String> {
+        record.raise(memory, &mut lock(&self.raising), within)
     }
 }
 
@@ -129,12 +143,19 @@ impl LaunchRecord {
 
     /// Lets the kernel give the run's units `memory`, and says whether it does after `within` at most.
     /// A limit that is that high already stays as it is. An error says that systemd was never asked.
-    pub(super) fn raise(&self, memory: u64, within: Duration) -> std::result::Result<bool, String> {
+    /// A question that systemd did not answer yet stays `open` for the next look.
+    pub(super) fn raise(
+        &self,
+        memory: u64,
+        open: &mut Raising,
+        within: Duration,
+    ) -> std::result::Result<bool, String> {
         let (slice, _pinned) = self.own_slice()?;
         if slice.allows(memory) {
+            *open = Default::default();
             return Ok(true);
         }
-        slice.raise_memory(memory, Instant::now() + within)
+        slice.raise_memory(memory, open, Instant::now() + within)
     }
 
     /// Whether the kernel gives the run's units `memory`.

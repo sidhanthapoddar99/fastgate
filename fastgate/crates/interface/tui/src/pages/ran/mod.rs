@@ -1,10 +1,11 @@
 //! What a run did, told in full where a detail scrolls: what it used of the machine, why it did
-//! not pass, and last its time line with each of its targets. A run that goes on tells what each
+//! not pass, and last its time line or its graph with each of its targets. A run that goes on tells what each
 //! target does now. Every bar and every target says all that is known of it under the mouse.
 
 mod broke;
 mod ended;
 mod live;
+pub(crate) mod shape;
 mod targets;
 mod used;
 mod went;
@@ -12,14 +13,13 @@ mod went;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::{FRESH, asked_fresh, run_reused, silent};
-use crate::pages::opened;
 use crate::pages::said::Said;
 use crate::theme::Role;
 use crate::widgets::label;
 pub(crate) use broke::is_told;
 pub(crate) use ended::ended;
 use fastgate_status::CommandRun;
-pub(crate) use live::doing;
+pub(crate) use live::tip as doing_tip;
 use ratatui::text::{Line, Span};
 pub(crate) use targets::{never_started, reused, target};
 pub(crate) use used::average;
@@ -36,15 +36,7 @@ fn used(cx: &Cx<'_>, run: &CommandRun, place: (u16, u16)) -> Said {
     }
 }
 
-/// Where its time went: the run and each of its targets, as bars and as a table.
-fn time_line(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Said {
-    let mut said = Said::default();
-    said.add(head(cx, "Time line", width));
-    said.join(opened::scrolled(cx, run, width));
-    said
-}
-
-/// An empty line and the heading of a part.
+/// An empty line, which becomes a rule, and the name of a part.
 fn head(cx: &Cx<'_>, title: &str, width: u16) -> [Line<'static>; 2] {
     let heading = crate::widgets::details::heading(cx.theme, title, width);
     [Line::default(), heading]

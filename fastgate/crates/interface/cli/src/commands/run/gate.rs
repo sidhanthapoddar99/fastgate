@@ -4,20 +4,23 @@ use super::machine::last_round;
 use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
+use crate::frame::events::worker::Tells;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Lease, Queue};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
+/// The queue request of a gate, and the history of the gates before it, for what this one teaches.
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
     loaded: &Loaded,
@@ -26,14 +29,26 @@ pub(in crate::commands) fn gate_request(
     run: &RunId,
     admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<WorkloadHistory>), Failure> {
     let opened = Checkout::new(&loaded.root);
     let work = work(loaded, project, picked, run, &opened);
-    let mut request = machine::request(queue, &work, warnings)?;
-    let Admission { cap, test_only } = admission;
+    let mut request = machine::request(queue, &work)?;
+    let Admission {
+        cap,
+        test_only,
+        raise,
+    } = admission;
     request.target = TARGET.into();
-    request.checkout_cap = request.checkout_cap.strictest(cap);
+    request.checkout_cap = cap;
     size_suite(queue, &work, &mut request, test_only)?;
+    let width = width(loaded, picked, test_only);
+    let taught = machine::forecast::gate(queue, &work, width, &mut request)?;
+    let (history, narrower) = taught.unzip();
+    // A gate in the place of a stopped one says so itself.
+    match raise {
+        Some(raise) => raise.apply(queue, &mut request)?,
+        None => warnings.extend(narrower.flatten()),
+    }
     crate::commands::db::workers::require_room(
         loaded,
         &picked.targets,
@@ -47,21 +62,15 @@ pub(in crate::commands) fn gate_request(
         request.ask.memory = request.ask.memory.min(memory);
     }
     warnings.extend(queue.fit_shared_default_memory(&mut request)?);
-    Ok(request)
+    Ok((request, history))
 }
 
-/// What gates of the same tests used before, told to `request` when this one may borrow threads.
-pub(in crate::commands) fn gate_history(
-    queue: &Queue,
-    loaded: &Loaded,
-    project: &ProjectId,
-    picked: &Picked,
-    request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
-    let opened = Checkout::new(&loaded.root);
-    let run = request.run.clone();
-    let work = work(loaded, project, picked, &run, &opened);
-    machine::forecast::gate(queue, &work, request)
+/// The most threads that a gate of the tests `picked` can use. Its native checks use any number.
+pub(in crate::commands) fn width(loaded: &Loaded, picked: &Picked, test_only: bool) -> u32 {
+    if !test_only && !loaded.config.checks.is_empty() {
+        return u32::MAX;
+    }
+    machine::width(loaded, &picked.targets)
 }
 
 fn size_suite(
@@ -104,6 +113,10 @@ pub(in crate::commands) struct Tests<'a> {
     pub commit: Option<&'a str>,
     /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
     pub borrows: bool,
+    /// The way to the gate's view for this rung, when somebody reads it.
+    pub tells: Option<Tells<'a>>,
+    /// What the gate waited for in vain, for each of its looks and the runs that follow.
+    pub waited: &'a RefCell<Waited>,
 }
 
 impl Tests<'_> {
@@ -127,9 +140,10 @@ impl Tests<'_> {
         let own = self.picked.targets.iter();
         let earlier = Answered {
             sampled: own.filter(|name| drawn.contains(*name)).cloned().collect(),
+            waited: self.waited.borrow().clone(),
             ..Answered::default()
         };
-        self.with(self.picked, Some(&earlier), |work| {
+        let answered = self.with(self.picked, Some(&earlier), |work| {
             let work = machine::Work {
                 answers_always,
                 ..*work
@@ -137,7 +151,9 @@ impl Tests<'_> {
             let mut answered = work.look(self.home, queue, |_| {});
             work.carries(&mut answered);
             answered
-        })
+        });
+        self.waited.borrow_mut().learn(&answered.waited);
+        answered
     }
 
     /// Reports the rung from `answered` alone, which holds every one of its targets.
@@ -205,15 +221,27 @@ impl Tests<'_> {
         (queue, lease): (&Queue, &Lease),
         answered: &Answered,
     ) -> Result<Outcome, Failure> {
-        self.with(&self.left(answered), Some(answered), |work| {
+        let mut answered = answered.clone();
+        let mut waited = self.waited.borrow().clone();
+        waited.learn(&answered.waited);
+        answered.waited = waited;
+        let answered = &answered;
+        let outcome = self.with(&self.left(answered), Some(answered), |work| {
             let databases = ctx
                 .run_worker
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
-            let work = (work, self.borrows);
+            if let Some(tells) = self.tells {
+                tells.answered(answered.passes.keys());
+                tells.left(work.picked.targets.iter().map(String::as_str));
+            }
+            let work = (work, self.borrows, self.tells);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
-        })
+        });
+        // A target may have made what a tool waited for.
+        self.waited.borrow_mut().reopen();
+        outcome
     }
 
     /// What `answered` leaves of the rung.
@@ -343,7 +371,7 @@ mod tests {
     ) -> (Request, Vec<fastgate_diag::Diagnostic>) {
         let picked = crate::runview::named(loaded, &[]).unwrap();
         let mut warnings = Vec::new();
-        let request = gate_request(
+        let (request, _) = gate_request(
             queue,
             loaded,
             &ProjectId::explicit("fixture").unwrap(),
@@ -352,6 +380,7 @@ mod tests {
             Admission {
                 cap,
                 test_only: false,
+                raise: None,
             },
             &mut warnings,
         )

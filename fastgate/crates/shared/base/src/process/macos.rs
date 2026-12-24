@@ -1,12 +1,13 @@
 //! macOS bodies: a birth is `pbi_start_tvsec` and `pbi_start_tvusec` from libproc, and a kqueue
 //! `NOTE_EXIT` filter wakes a wait.
 
-use super::{Alive, Ancestor, Birth, BootToken, Identity};
+use super::{Alive, Ancestor, Birth, BootToken, Identity, Woke};
 use libproc::libproc::bsd_info::BSDInfo;
 use libproc::libproc::proc_pid::{name, pidinfo, pidpath};
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use rustix::process::Pid;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::time::Instant;
 
 pub(super) fn birth_of(pid: u32) -> io::Result<Option<Birth>> {
@@ -136,10 +137,26 @@ impl Waiter {
         }
     }
 
-    pub(super) fn wait(&self, deadline: Instant) -> io::Result<bool> {
+    /// Waits for the exit, and with `stops` also for the request to end this process.
+    pub(super) fn wait(&self, deadline: Instant, stops: bool) -> io::Result<Woke> {
         let Some(queue) = &self.0 else {
-            return Ok(true);
+            return Ok(Woke::Exited);
         };
+        let stop = stops.then(crate::stop::event).flatten();
+        // Once, so a later wait that does not ask for the request does not wake on it for ever.
+        let mut asked: Vec<_> = stop
+            .map(|stop| {
+                KEvent::new(
+                    stop.as_raw_fd() as usize,
+                    EventFilter::EVFILT_READ,
+                    EvFlags::EV_ADD | EvFlags::EV_ONESHOT,
+                    FilterFlag::empty(),
+                    0,
+                    0,
+                )
+            })
+            .into_iter()
+            .collect();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let timeout = nix::libc::timespec {
@@ -153,12 +170,20 @@ impl Waiter {
                 FilterFlag::empty(),
                 0,
                 0,
-            )];
-            match queue.kevent(&[], &mut events, Some(timeout)) {
-                Ok(0) if Instant::now() >= deadline => return Ok(false),
+            ); 2];
+            let came = match queue.kevent(&asked, &mut events, Some(timeout)) {
+                Ok(0) if Instant::now() >= deadline => return Ok(Woke::Late),
                 Ok(0) | Err(nix::errno::Errno::EINTR) => continue,
-                Ok(_) => return Ok(true),
+                Ok(came) => &events[..came],
                 Err(e) => return Err(e.into()),
+            };
+            asked.clear();
+            let of = |event: &KEvent| event.filter() == Ok(EventFilter::EVFILT_PROC);
+            if came.iter().any(of) {
+                return Ok(Woke::Exited);
+            }
+            if stops {
+                return Ok(Woke::Stop);
             }
         }
     }

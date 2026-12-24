@@ -35,7 +35,11 @@ pub(super) fn start(
         (identity, image_id, &generation),
         spec,
         funding,
-        |shard, password| set_up(shard, password, idle),
+        |shard, password| {
+            let version = set_up(shard, password, idle)?;
+            super::keep_version(db_dir, &spec.image, &version);
+            Ok(())
+        },
     )
 }
 
@@ -187,8 +191,8 @@ fn remove_old(
 }
 
 /// The broker's records, the owners' row with the server's first `idle` time, and the roles cases
-/// and holders sign in as, on a new shard.
-fn set_up(shard: &Shard, password: &str, idle: Duration) -> fastgate_diag::Result<()> {
+/// and holders sign in as, on a new shard. Returns what the server says of itself.
+fn set_up(shard: &Shard, password: &str, idle: Duration) -> fastgate_diag::Result<String> {
     let mut conn = management(shard.port, password)
         .map_err(|e| sql_error("set up the broker's records", &e))?;
     crate::template::mark_bootstrap(&mut conn, password)?;
@@ -204,7 +208,11 @@ fn set_up(shard: &Shard, password: &str, idle: Duration) -> fastgate_diag::Resul
                 "set up the roles cases sign in as (PostgreSQL 15 or later)",
                 &e,
             )
-        })
+        })?;
+    let said = conn
+        .query("SELECT version()")
+        .map_err(|e| sql_error("ask the server for its version", &e))?;
+    Ok(said.concat().into_iter().flatten().collect())
 }
 
 fn start_shard(

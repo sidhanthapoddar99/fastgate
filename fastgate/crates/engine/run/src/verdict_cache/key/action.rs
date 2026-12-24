@@ -69,6 +69,9 @@ struct AroundAction<'a> {
     /// The test database each launch gets a fresh copy of. Its state is a fact of the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<&'a str>,
+    /// [`WATCHED`] for a target with resources.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watched: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -84,7 +87,16 @@ struct StepAction<'a> {
     inherits: Option<&'a BTreeMap<String, Option<String>>>,
     inputs: Vec<&'a str>,
     outputs: Vec<&'a str>,
+    /// [`WATCHED`] for a step that names its `inputs`. For any other one the key holds all that Git
+    /// ignores, as it was after the step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watched: Option<u8>,
 }
+
+/// What the watch on a target sees behind a step or a command of a resource. Since 2 it sees a test
+/// read what they made in a new folder. A pass from before may lack such a file, so it answers
+/// nothing.
+const WATCHED: u8 = 2;
 
 impl<'a> AroundAction<'a> {
     fn of(
@@ -102,8 +114,10 @@ impl<'a> AroundAction<'a> {
             fastgate_base::hex::encode(Sha256::digest(root))
         };
         let left_out: BTreeSet<_> = run.left_out().map(|entry| entry.case.as_str()).collect();
+        let watched = (!run.resources.is_empty()).then_some(WATCHED);
         let empty = wrap.is_empty() && steps.is_empty() && !own && left_out.is_empty();
-        (!empty || database.is_some()).then(|| Self {
+        let more = database.is_some() || watched.is_some();
+        (!empty || more).then(|| Self {
             wrap,
             steps: steps
                 .iter()
@@ -112,6 +126,7 @@ impl<'a> AroundAction<'a> {
             checkout: own.then(checkout),
             left_out,
             database,
+            watched,
         })
     }
 }
@@ -139,6 +154,7 @@ impl<'a> StepAction<'a> {
             inherits,
             inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
             outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
+            watched: (!inputs.is_empty()).then_some(WATCHED),
         }
     }
 }
@@ -160,7 +176,7 @@ impl<'a> PerFileAction<'a> {
             argv,
             junit,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = per_file;
         Self {
             files,
@@ -182,7 +198,7 @@ impl<'a> GoAction<'a> {
             packages,
             trimpath,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = go;
         Self {
             packages,
@@ -209,7 +225,7 @@ impl<'a> SuiteAction<'a> {
             executable,
             launcher,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = suite;
         Self {
             tool,
@@ -233,7 +249,7 @@ mod tests {
             args: Vec::new(),
             executable: None,
             launcher: Vec::new(),
-            threads: None,
+            parallel: true,
         };
         let word = || vec!["x".to_owned()];
         let suites = [
@@ -273,11 +289,11 @@ mod tests {
             .map(|suite| typed(&SuiteAction::of(suite)))
             .collect();
         assert_eq!(keys.len(), suites.len(), "{keys:#?}");
-        // The grant may be as wide as it likes: the key's settings hold the target's own.
-        let wide = Suite {
-            threads: std::num::NonZeroU32::new(8),
+        // Whether its tests may run side by side stands in the key's settings.
+        let alone = Suite {
+            parallel: false,
             ..plain(SuiteTool::Jest)
         };
-        assert!(keys.contains(&typed(&SuiteAction::of(&wide))));
+        assert!(keys.contains(&typed(&SuiteAction::of(&alone))));
     }
 }

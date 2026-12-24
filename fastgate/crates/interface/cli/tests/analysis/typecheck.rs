@@ -162,7 +162,7 @@ if any(statuses) or not held[0]:
     // the deadline for all four verified completions under suite load.
     text.push_str(&format!(
         r#"
-[share]
+[machine]
 memory = "4GiB"
 cpu = "4"
 
@@ -419,7 +419,8 @@ fn typecheck_uses_its_whole_unit_memory_estimate_up_to_the_project_cap() {
     let sample = fixture();
     let file = sample.dir.path().join("fastgate.toml");
     let config = crate::common::project_text(&file).unwrap();
-    crate::common::write_project(file, format!("{config}\n[share]\nmemory = \"2GiB\"\n")).unwrap();
+    crate::common::write_project(file, format!("{config}\n[machine]\nmemory = \"2GiB\"\n"))
+        .unwrap();
     let out = sample
         .command()
         .args(["typecheck", "web-types", "--json"])

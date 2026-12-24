@@ -1,5 +1,5 @@
 # One Redis for the whole run, on a free port, in REDIS_URL. Its tests share it, so each one uses
-# keys of its own. Without `share` each test gets a Redis of its own, and they run one at a time.
+# keys of its own. Without `share` each test gets a Redis of its own while it runs.
 share: run
 inputs: []
 # The container runs this exact image. Pull it once: docker pull redis:8.6.10-alpine

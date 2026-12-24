@@ -2,11 +2,12 @@
 //! boundary inherits that boundary's inputs exactly as the other boundary sees them.
 
 use super::ignored::{builtin_ignored, ignored_tree};
-use super::{Tracking, dependencies};
+use super::{Tracking, beside, dependencies};
 use crate::config::de::Sourced;
 use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
 use crate::select::matcher::project_glob;
+use crate::select::{Compiled, Pattern};
 use globset::{GlobSet, GlobSetBuilder};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -92,11 +93,24 @@ impl Patterns {
             .any(|glob| matches!(reach(glob, folder), Reach::Any | Reach::Deeper))
     }
 
+    /// Whether an entry after every plain one takes back all that `folder`, which ends in `/`, can
+    /// hold. Only a `/**` at its end covers every depth: `gen/*` leaves `gen/deep/x`.
+    fn taken_back(&self, folder: &str) -> bool {
+        self.ordered.as_ref().is_some_and(|(all, back)| {
+            let last = back.iter().rposition(|back| !back);
+            let whole = |at: usize| Some(at) > last && self.source[at].ends_with("/**");
+            all.matches(folder).into_iter().any(whole)
+        })
+    }
+
     /// Whether a plain glob could match a descendant of `folder`, which ends in `/` and has the
     /// names `names`: its literal prefix allows it, and none of its literal names differs from the
     /// folder's name at the same depth. A glob that ends above the folder keeps the prefix answer,
     /// because a folder it matches may select what lies below.
     fn below(&self, folder: &str, names: &[&str]) -> bool {
+        if self.taken_back(folder) {
+            return false;
+        }
         self.prefixes.iter().zip(&self.globs).any(|(prefix, glob)| {
             (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
                 && reach(glob, names) != Reach::Never
@@ -278,6 +292,31 @@ impl Scope {
         Self::including(project, target, Some("**"))
     }
 
+    /// [`Self::new`], and each boundary [`beside`] it as its own units count it: what they have
+    /// `made` is no file of it, so no `include` brings it back.
+    pub fn counted(
+        (project, compiled): (&ProjectFile, &Compiled),
+        target: &str,
+        made: &[Pattern],
+    ) -> Result<Self, String> {
+        let mut scope = Self::new(project, target)?;
+        // An output outside the project lies in no boundary.
+        let made = made
+            .iter()
+            .map(|p| &p.glob)
+            .filter(|p| project_glob(p).is_ok());
+        let made: Vec<_> = made
+            .flat_map(|p| [format!("!{p}"), format!("!{p}/**")])
+            .collect();
+        for boundary in beside(project, compiled, target).into_values() {
+            let paths = boundary.paths.iter().map(|p| &p.value).chain(&made);
+            scope
+                .0
+                .push((Patterns::compile(paths)?, Filter::of(project, boundary)?));
+        }
+        Ok(scope)
+    }
+
     fn including(project: &ProjectFile, target: &str, more: Option<&str>) -> Result<Self, String> {
         let mut groups = Vec::new();
         for boundary in dependencies(project, target)? {
@@ -308,13 +347,6 @@ impl Scope {
         self.0
             .iter()
             .any(|(paths, filter)| paths.matches(path) && filter.includes(path))
-    }
-
-    /// Each plain `include` entry of the boundaries in scope, as the config wrote it.
-    pub fn include_globs(&self) -> impl Iterator<Item = &str> {
-        self.0
-            .iter()
-            .flat_map(|(_, filter)| filter.include.globs.iter().map(String::as_str))
     }
 
     /// Whether a forced include could reach a descendant of this directory.
@@ -379,6 +411,25 @@ mod tests {
         assert!(!first.matches("src/gen/a.rs"));
         assert!(list(&["src/**"]).matches("src/gen/a.rs"));
         assert!(list(&["!src/gen/**", "src/**"]).matches("src/gen/a.rs"));
+    }
+
+    /// The includes of the project stand before those of a boundary, so a plain entry can follow.
+    #[test]
+    fn a_folder_taken_back_whole_is_open_again_for_a_later_entry() {
+        let below = |globs: &[&str]| list(globs).below("src/gen/", &["src", "gen"]);
+        for whole in ["!src/gen/**", "!src/**", "!**/g?n/**"] {
+            assert!(!below(&["src/**", whole]), "{whole}");
+            assert!(below(&["src/**", whole, "src/gen/keep.rs"]), "{whole}");
+        }
+        for part in [
+            "!src/gen",
+            "!src/gen/*",
+            "!src/gen/*/**",
+            "!src/*",
+            "!src/gen/**/x.rs",
+        ] {
+            assert!(below(&["src/**", part]), "{part}");
+        }
     }
 
     #[test]

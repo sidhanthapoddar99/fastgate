@@ -1,12 +1,12 @@
 //! Which reports prove that a run did its whole work, which runs share a history, and what a run
 //! says of it.
 
-use super::{Judged, after_stop, asks_because, key};
+use super::{Judged, asks_because, key};
 use crate::commands::queue::project::Checkout;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun};
 use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
-use fastgate_schedule::{Ask, Limits, Machine, Request, Wait};
+use fastgate_schedule::{Ask, Cap, Limits, Machine, Request};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ fn a_run_is_fresh_when_it_did_all_the_work_it_asked_the_queue_for() {
 
 const GIB: u64 = 1 << 30;
 
-fn queue(dir: &std::path::Path) -> Queue {
+pub(super) fn queue(dir: &std::path::Path) -> Queue {
     let store = Store::at(&dir.join("queue")).unwrap();
     let mut queue = Queue::new(store, Limits::test_defaults());
     queue.scopes = false;
@@ -91,12 +91,12 @@ fn queue(dir: &std::path::Path) -> Queue {
     queue
 }
 
-/// The key of a run of `targets` in a project with these settings.
-fn key_of(targets: &[&str], share: &str, one: &str) -> String {
+/// The key of a run of `targets` under `cap`, the limits its gate was given.
+fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fastgate.toml");
     let text = format!(
-        "{share}\n[boundary.b]\npaths = ['**']\n[target.one]\nboundary = 'b'\n{one}\n\
+        "[boundary.b]\npaths = ['**']\n[target.one]\nboundary = 'b'\n{one}\n\
          [target.two]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n"
     );
     fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
@@ -106,12 +106,12 @@ fn key_of(targets: &[&str], share: &str, one: &str) -> String {
     let project = ProjectId::explicit("fixture").unwrap();
     let (run, checkout) = (RunId::generate(), Checkout::new(&loaded.root));
     let work = crate::commands::run::gate::work(&loaded, &project, &picked, &run, &checkout);
-    let request = super::super::request(&queue(dir.path()), &work, &mut Vec::new()).unwrap();
+    let mut request = super::super::request(&queue(dir.path()), &work).unwrap();
+    request.checkout_cap = cap;
     key(&work, &request).unwrap()
 }
 
-/// A run stopped with all it may get is told to use fewer threads. That helps only when the next
-/// run no longer asks for what the stopped one had.
+/// What a run on another limit of threads needed says nothing of what this one does.
 #[test]
 fn a_new_thread_limit_starts_a_history_of_its_own() {
     const RUST: &str = "runner = 'rust'\nlib = true";
@@ -122,20 +122,30 @@ fn a_new_thread_limit_starts_a_history_of_its_own() {
         selection = 'opt-in'\nrunner = 'command'\ncommand = ['true']";
     for runner in [RUST, PYTEST, GO, COMMAND, PARTS] {
         for targets in [&["one"][..], &["one", "two"]] {
-            let four = format!("{runner}\nthreads = 4");
-            let two = format!("{runner}\nthreads = 2");
-            let share = "[share]\ncpu = '4'";
+            // Each says the opposite of what its runner does without the word.
+            let commands = [COMMAND, PARTS].contains(&runner);
+            let other = format!("{runner}\nparallel = {commands}");
+            let threads = |threads| Cap {
+                threads: Some(threads),
+                ..Cap::default()
+            };
             let keys = [
-                key_of(targets, "", runner),
-                key_of(targets, "", &four),
-                key_of(targets, "", &two),
-                key_of(targets, share, runner),
-                key_of(targets, "[share]\ncpu = '25%'", runner),
+                key_of(targets, Cap::default(), runner),
+                key_of(targets, Cap::default(), &other),
+                key_of(targets, threads(4), runner),
+                key_of(targets, threads(8), runner),
             ];
             let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
             assert_eq!(distinct.len(), keys.len(), "{runner} {targets:?}");
-            assert_eq!(key_of(targets, share, runner), keys[3], "the same limit");
-            let memory = "[share]\nmemory = '8GiB'";
+            assert_eq!(
+                key_of(targets, threads(4), runner),
+                keys[2],
+                "the same limit"
+            );
+            let memory = Cap {
+                memory: Some(8 * GIB),
+                ..Cap::default()
+            };
             assert_eq!(key_of(targets, memory, runner), keys[0], "not of threads");
         }
     }
@@ -193,7 +203,7 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
         let sized = || {
             let mut request = Request::fixture("next", 1, GIB);
             request.ask = Ask::resources(1, 1);
-            queue.size_first(&mut request, u64::MAX).unwrap();
+            queue.size_first(&mut request).unwrap();
             let first = request.ask.memory;
             let history = queue.size_from_history(&mut request, "work").unwrap();
             (asks_because(&history, first, &request), history)
@@ -208,71 +218,6 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
         }
         assert_eq!(sized().0, says, "{stopped:?} {uses:?}");
     }
-}
-
-/// Stops a run that starts on 9.5 GiB of a machine with 16, after a stop at `kept` bytes. Returns
-/// what it is told, and what the next run then waits for a while.
-fn stopped_again(kept: Option<u64>) -> (String, u64) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut queue = queue(dir.path());
-    let floor = 3 * GIB / 2;
-    queue.limits.memory_floor = fastgate_base::amount::Amount::Count(floor);
-    queue.probe = Probe::Fixed(Machine::fixed(16, 16 * GIB, 19 * GIB / 2 + floor));
-    let sized = || {
-        let mut request = Request::fixture("next", 1, GIB);
-        request.ask = Ask::resources(1, 1);
-        queue.size_first(&mut request, u64::MAX).unwrap();
-        let history = queue.size_from_history(&mut request, "work").unwrap();
-        (request, history)
-    };
-    if let Some(cap) = kept {
-        sized().1.record_stop(cap).unwrap();
-    }
-    let (mut asked, history) = sized();
-    // Without a stop the run asks for what it is to start on.
-    asked.ask.memory = asked.ask.memory.max(19 * GIB / 2);
-    let lease = queue.admit(asked.clone(), Wait::No, &mut |_| {}).unwrap();
-    assert_eq!(lease.runner_memory(), 19 * GIB / 2);
-    let finished = Finished {
-        ended: Ended::Retired("its limit".into()),
-        wall_ms: 1,
-        left: 0,
-        measured: None,
-        cap_at_peak: None,
-        hard_memory_limit: true,
-        memory_max_events: 1,
-        kernel_memory_peak: None,
-        write_cap: None,
-        handoff_wait: None,
-        temp: None,
-        unmeasured: None,
-        disk_low: None,
-    };
-    let limit = std::time::Duration::from_secs(3600);
-    let told = after_stop(&queue, (&asked, limit), Some(&history), &finished, &lease);
-    lease.release().unwrap();
-    (told.unwrap(), sized().0.ask.grow.unwrap().known)
-}
-
-/// The next run goes by the largest stop, not by the last one.
-#[test]
-fn a_run_stopped_again_hears_what_the_next_one_really_does() {
-    let quarters = |n: u64| n * GIB / 4;
-    for (kept, waits) in [(None, 38), (Some(20), 38), (Some(41), 41)] {
-        let (told, known) = stopped_again(kept.map(quarters));
-        assert_eq!(known, quarters(waits), "{kept:?}");
-        let says = format!(
-            "waits up to 10m00s for {},",
-            fastgate_base::format::bytes(known)
-        );
-        assert!(told.contains(&says), "{kept:?}: {told}");
-    }
-    // Nearly all of the 12.8 GiB a run may get here, so the next one does not wait for that.
-    let (told, known) = stopped_again(Some(12 * GIB));
-    assert_eq!(known, 0);
-    let says = "an earlier run already had 12.0 GiB, about the most its limits allow";
-    assert!(told.contains(says), "{told}");
-    assert!(told.contains("fewer threads"), "{told}");
 }
 
 /// A split target's own row names a pass only when every part reused one.

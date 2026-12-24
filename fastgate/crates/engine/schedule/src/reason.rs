@@ -74,11 +74,13 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
         Reason::ShareThreads { need, free } => {
             let threads = threads(*need);
-            format!("it needs {threads} and its project's share leaves {free}")
+            format!("it needs {threads} and the limit it was given leaves {free}")
         }
-        Reason::Pressure { full10 } => format!(
-            "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
-            crate::schedule::PRESSURE_STOP
+        Reason::Pressure { full10, available } => format!(
+            "memory pressure is {full10:.1}% and {} is free, and nothing starts at {:.0}% or more \
+             while less than a quarter of the memory is free",
+            bytes(*available),
+            crate::model::PRESSURE_STOP
         ),
         Reason::Threads {
             need,
@@ -111,10 +113,13 @@ pub fn reason_text(r: &Reason) -> String {
             held_ms,
             longest_ms,
         } => format!(
-            "every build lane is busy, lane {lane} with run {run} for {}. This run waits {} at most",
+            "run {run} has build lane {lane}, for {} now. This run waits {} for a lane at most",
             duration(*held_ms),
             duration(*longest_ms)
         ),
+        Reason::Builds { run } => {
+            format!("run {run} builds in the same folder, and this run starts after that build")
+        }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
             behind_text(r)
@@ -167,7 +172,7 @@ fn memory_text(r: &Reason) -> String {
             bytes(*room)
         ),
         Reason::ShareMemory { need, free, .. } => format!(
-            "it needs {} and its project's share leaves {}",
+            "it needs {} and the limit it was given leaves {}",
             bytes(*need),
             bytes(*free)
         ),
@@ -199,6 +204,7 @@ mod tests {
             Reason::Slot { .. } => WaitFor::Slot,
             Reason::Lock { .. } => WaitFor::Lock,
             Reason::Lane { .. } => WaitFor::Lane,
+            Reason::Builds { .. } => WaitFor::Build,
             Reason::RunsAlone => WaitFor::Alone,
             Reason::BehindLock { .. }
             | Reason::BehindStarved { .. }
@@ -217,7 +223,10 @@ mod tests {
         let (name, why) = (|| "db".to_owned(), || "x".to_owned());
         let (path, need, free) = (|| "/d".into(), 2, 1);
         let all = [
-            Reason::Pressure { full10: 9.0 },
+            Reason::Pressure {
+                full10: 9.0,
+                available: 1,
+            },
             Reason::Threads {
                 need,
                 free,
@@ -280,6 +289,7 @@ mod tests {
                 held_ms: 1,
                 longest_ms: 2,
             },
+            Reason::Builds { run: run() },
             Reason::BehindLock {
                 name: name(),
                 run: run(),

@@ -188,11 +188,10 @@ mod tests {
         if crate::test_process::reran() {
             return;
         }
-        use std::time::Duration;
         let capture = Arc::new(Session::new().unwrap());
         let mut child = Command::new("python3");
         child.args(["-c", "import signal; signal.pause()"]);
-        let until = Instant::now() + Duration::from_secs(1);
+        let until = Instant::now() + std::time::Duration::from_secs(60);
         let mut server = Server::start(
             capture,
             child,
@@ -203,10 +202,9 @@ mod tests {
             ("web", "web.yaml:1:1".into()),
         )
         .unwrap();
-        let (_send, wait) = mpsc::channel::<()>();
-        let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
-        let live = server.request_stop();
-        assert!(server.join(Instant::now(), live).is_err());
+        // The stop still finds the server alive, but its borrower retired only at the deadline.
+        assert!(server.request_stop());
+        assert!(server.join(until, true).is_err());
     }
 
     #[test]

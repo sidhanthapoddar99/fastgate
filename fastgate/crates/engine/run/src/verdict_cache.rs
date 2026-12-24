@@ -17,8 +17,10 @@ mod created;
 mod decide;
 mod filtered;
 mod handoff;
+mod held;
 mod inside;
 mod key;
+mod known;
 mod left;
 mod mark;
 mod mise;
@@ -33,6 +35,7 @@ mod proof;
 mod python;
 mod reach;
 mod resources;
+pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{portable_settings, preparation_inputs, resource_names};
 mod rewrites;
@@ -45,18 +48,21 @@ mod tools;
 pub mod unsettled;
 mod waiting;
 mod wrappers;
+mod writer;
 
 pub use after_steps::Content;
 use after_steps::{IgnoredLook, Start};
 pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
-pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
+pub use boundary::{Audit, Unclaimed, compiled_warning, ctest_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
+pub(crate) use held::Held;
 pub use inside::{LeadsBack, answer as answer_inside};
+pub use known::Known;
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;
@@ -67,7 +73,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
-pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
+pub use tools::{SharedMetadata, Told, Waited, ask_managers, limit as ask_limit, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};
@@ -101,6 +107,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
+use writer::Writer;
 
 /// The load options the process gives now, so a decision can confirm the config did not change
 /// under the run.
@@ -185,13 +192,17 @@ pub struct Run<'a> {
     drawn: BTreeSet<String>,
     /// Shared setup evidence is separate from the bounded diagnostic notes.
     revisions: Option<preparation::Revisions>,
-    /// The targets whose last look found no key by nature, such as a missing container image.
-    keyless: BTreeSet<String>,
+    /// Why the last look at a target gave no key, though no input may have changed: it has none by
+    /// nature, such as with a missing container image, or a tool did not say what the key holds.
+    keyless: unsettled::Unsettled,
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
-    /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
-    /// target whose folders alone moved names them.
+    /// The same right after the last step that ran for another target and that this one needs too.
+    /// A build that they share starts there.
+    past_steps: BTreeMap<String, String>,
+    /// The stamp of each folder of a declared read at the later of the two, by target, so a target
+    /// whose folders alone moved names them.
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// What the run found of the ignored files right after the steps of each target.
     after_steps: BTreeMap<String, IgnoredLook>,
@@ -221,6 +232,8 @@ pub struct Run<'a> {
     /// A read audit watches every leaf, including those refused before a snapshot.
     /// These watches have no key, no pass and no place in normal settlement.
     unkeyed: BTreeMap<String, boundary::Watch>,
+    /// What a read audit sees of the steps of its target.
+    stepped: boundary::Steps,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -342,8 +355,10 @@ struct Pending {
     unread: bool,
     attempt: Attempt,
     before: Snapshot,
-    /// Where the target itself starts, when its steps wrote files after `before`.
+    /// Where the target itself starts, when its steps ran after `before`.
     start: Start,
+    /// When the target's own command started.
+    started: writer::Started,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
@@ -426,9 +441,10 @@ impl<'a> Run<'a> {
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
             revisions: None,
-            keyless: BTreeSet::new(),
+            keyless: unsettled::Unsettled::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
+            past_steps: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             after_steps: BTreeMap::new(),
             seen: BTreeMap::new(),
@@ -441,6 +457,7 @@ impl<'a> Run<'a> {
             audit: false,
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
+            stepped: boundary::Steps::default(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             handoff: None,
             tells_tools: None,
@@ -741,6 +758,11 @@ impl<'a> Run<'a> {
             }
             self.tell_kept(target, said);
         }
+        let reused = ended_targets
+            .iter()
+            .filter(|target| target.reused.is_some());
+        let kept = reused.map(|target| &target.name).chain(&self.stored);
+        self.wrong.extend(ctest_warning(self.loaded, kept));
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
             report
@@ -845,7 +867,8 @@ impl<'a> Run<'a> {
                 .inputs()
                 .verify_outputs_kept(after.inputs(), &mut outputs, &visible)
         });
-        let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
+        let unchanged = unchanged
+            .map_err(|why| self.offer_rewrites(why, (&target.name, pending.started), &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -866,7 +889,8 @@ impl<'a> Run<'a> {
             && pass.is_some()
             && let Some(change) = outputs.warning.take()
         {
-            self.tell_what_it_writes(&target.name, change, &outputs.changed_in);
+            let run = (target.name.as_str(), pending.started);
+            self.tell_what_it_writes(run, change, &outputs.changed_in);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -878,13 +902,8 @@ impl<'a> Run<'a> {
             return Err(why);
         }
         if let Some(shared) = &target.shared_build
-            && let Some((why, change)) = proof::shared_build_check(
-                shared,
-                &pending.before,
-                self.starting_snapshots
-                    .get(&target.name)
-                    .map(String::as_str),
-            )
+            && let Some((why, change)) =
+                proof::shared_build_check(shared, &pending.before, self.build_start(&target.name))
         {
             if let Some(change) = change {
                 let (files, unnamed) = match change {
@@ -1032,11 +1051,18 @@ impl<'a> Run<'a> {
     fn offer_rewrites(
         &self,
         why: Unkeyable,
-        target: &str,
+        (target, started): (&str, writer::Started),
         outputs: &fastgate_cache::declared::Outputs,
     ) -> Unkeyable {
         let back = &outputs.put_back;
         let files = back.files.iter().map(PathBuf::as_path);
+        let writer = self.writer((target, started), files.clone());
+        let why_ends = why.0.trim_end_matches('.');
+        if let Writer::Steps(advice) = &writer
+            && !back.files.is_empty()
+        {
+            return Unkeyable::new(format!("{why_ends}. {advice}"));
+        }
         let Some(offer) = self.rewrites_line(files, back.more) else {
             return why;
         };
@@ -1046,21 +1072,23 @@ impl<'a> Run<'a> {
             "them"
         };
         let mut text = format!(
-            "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
+            "{why_ends}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0.trim_end_matches('.'),
             self.config_of(target),
             offer.line
         );
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));
         }
+        if let Writer::Unknown(advice) = writer {
+            text.push_str(&format!(". {advice}"));
+        }
         Unkeyable::new(text)
     }
 
     fn tell_what_it_writes(
         &mut self,
-        target: &str,
+        (target, started): (&str, writer::Started),
         change: fastgate_cache::declared::IgnoredChange,
         changed_in: &BTreeSet<PathBuf>,
     ) {
@@ -1078,6 +1106,10 @@ impl<'a> Run<'a> {
                 let others = left::other_folders(&path, changed_in, self.redactor());
                 if !others.is_empty() {
                     text.push_str(&format!(" The same holds for what changed in {others}."));
+                }
+                let writer = self.writer((target, started), [Path::new(&path)]);
+                if let Writer::Steps(advice) = writer {
+                    text.push_str(&format!(" {advice}."));
                 }
                 text
             }
@@ -1291,12 +1323,15 @@ impl Run<'_> {
         if same && self.confirms(target, seal) {
             return Ok(true);
         }
-        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
-        {
+        // It stores no pass, so nothing rests on what this look could not say.
+        if now.is_none() && !seal.blocked() && !self.requires_preparation(target) {
             return Ok(true);
         }
-        if self.moved_by_builds_alone(target, seal) {
-            return Ok(self.rests_beside_builds(target, seal));
+        if self.keyless_before(target, seal) {
+            return Ok(false);
+        }
+        if let Some(beside) = self.moved_unread_alone(target, seal) {
+            return Ok(self.rests_beside(target, beside, seal));
         }
         self.forget(target);
         self.settled.remove(target);

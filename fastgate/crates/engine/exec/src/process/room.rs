@@ -36,13 +36,17 @@ pub fn said(room: &Room) -> String {
 /// What a start tells whoever shows the run.
 #[derive(Debug, Clone, Copy)]
 pub enum Told<'a> {
+    /// A look found no room, so the wait began then. It is too short to show.
+    Began(Instant),
     /// It waits, because the machine lacks this.
     Waits(&'a str),
-    /// The wait is over, whether or not the command starts now.
+    /// It waits no longer since then, whether or not the command starts now.
+    Ended(Instant),
+    /// The wait that ended was long enough to show.
     Over(&'a Room),
 }
 
-/// The wait of one start, which `tell` hears of once it is long enough.
+/// The wait of one start, which `tell` hears of. A start that finds room at once has none.
 pub struct Wait<'a> {
     tell: &'a dyn Fn(Told<'_>),
     began: Option<Instant>,
@@ -62,7 +66,11 @@ impl<'a> Wait<'a> {
 
     /// One look found that the machine lacks `why`.
     pub fn lacks(&mut self, why: &str) {
-        let began = *self.began.get_or_insert_with(Instant::now);
+        let began = *self.began.get_or_insert_with(|| {
+            let now = Instant::now();
+            (self.tell)(Told::Began(now));
+            now
+        });
         why.clone_into(&mut self.why);
         if !self.told && began.elapsed() >= WORTH_SAYING {
             self.told = true;
@@ -74,7 +82,10 @@ impl<'a> Wait<'a> {
 /// The start waits no longer, whether or not the command starts now.
 impl Drop for Wait<'_> {
     fn drop(&mut self) {
-        let waited = self.began.map_or(Duration::ZERO, |began| began.elapsed());
+        let Some(began) = self.began else { return };
+        let now = Instant::now();
+        (self.tell)(Told::Ended(now));
+        let waited = now.duration_since(began);
         if waited >= WORTH_SAYING {
             (self.tell)(Told::Over(&Room {
                 waited_ms: millis(waited),
@@ -105,37 +116,35 @@ impl Waited {
 }
 
 impl Waits {
-    /// Runs `wait`, which may last until `until` when it is the first of them, and counts its time.
-    /// All of them share that limit, so `wait` gets what the others left of it.
-    pub fn within<T>(&self, until: Option<Instant>, wait: impl FnOnce(Option<Instant>) -> T) -> T {
-        let left = until.map(|until| until.checked_sub(self.total()).unwrap_or(until));
-        self.during(|| wait(left))
-    }
-
-    /// Counts the time that `wait` takes.
-    fn during<T>(&self, wait: impl FnOnce() -> T) -> T {
-        let mut waited = lock(&self.0);
-        waited.waiting += 1;
-        waited.since.get_or_insert_with(Instant::now);
-        drop(waited);
-        let out = wait();
-        let mut waited = lock(&self.0);
-        waited.waiting -= 1;
-        if waited.waiting == 0 {
-            waited.before = waited.total();
-            waited.since = None;
-        }
-        out
+    /// Until when a start may wait that could wait until `until` if it was the first. All of them
+    /// share that limit, so it gets what the others left of it.
+    pub fn left(&self, until: Option<Instant>) -> Option<Instant> {
+        until.map(|until| until.checked_sub(self.total()).unwrap_or(until))
     }
 
     /// Hears what a start tells of its wait.
     pub fn hear(&self, told: Told<'_>) {
         let mut waited = lock(&self.0);
-        let longest = waited.longest.as_ref().map_or(0, |room| room.waited_ms);
-        if let Told::Over(room) = told
-            && room.waited_ms > longest
-        {
-            waited.longest = Some(room.clone());
+        match told {
+            Told::Began(at) => {
+                waited.waiting += 1;
+                waited.since.get_or_insert(at);
+            }
+            Told::Ended(at) => {
+                waited.waiting -= 1;
+                if waited.waiting == 0
+                    && let Some(since) = waited.since.take()
+                {
+                    waited.before += at.saturating_duration_since(since);
+                }
+            }
+            Told::Over(room) => {
+                let longest = waited.longest.as_ref().map_or(0, |room| room.waited_ms);
+                if room.waited_ms > longest {
+                    waited.longest = Some(room.clone());
+                }
+            }
+            Told::Waits(_) => {}
         }
     }
 
@@ -162,48 +171,71 @@ mod tests {
     #[test]
     fn overlapping_waits_are_one_wait_with_the_reason_of_the_longest() {
         let waits = Waits::default();
-        let ms = Duration::from_millis;
+        let began = Instant::now();
+        let at = |ms| began + Duration::from_millis(ms);
         let over = |waited_ms, why: &str| {
             let why = why.to_owned();
             waits.hear(Told::Over(&Room { waited_ms, why }));
         };
-        waits.during(|| {
-            std::thread::sleep(ms(60));
-            waits.during(|| std::thread::sleep(ms(30)));
-            assert!(waits.total() >= ms(90), "the first goes on");
-        });
+        waits.hear(Told::Began(at(0)));
+        waits.hear(Told::Began(at(60)));
+        waits.hear(Told::Ended(at(90)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            waits.total() >= Duration::from_millis(100),
+            "the first goes on"
+        );
+        waits.hear(Told::Ended(at(120)));
         assert_eq!(waits.whole(), None, "nothing was long enough to tell");
-        let one = waits.total();
-        std::thread::sleep(ms(200));
-        assert_eq!(waits.total(), one, "nothing waits");
-        assert!(one < ms(200), "{one:?}");
+        assert_eq!(waits.total(), Duration::from_millis(120), "nothing waits");
         waits.hear(Told::Waits("a look"));
         over(5_000, "memory");
         over(2_000, "short");
         let whole = waits.whole().expect("a wait");
-        assert_eq!(
-            (whole.waited_ms, whole.why.as_str()),
-            (millis(one), "memory")
-        );
+        assert_eq!((whole.waited_ms, whole.why.as_str()), (120, "memory"));
     }
 
     /// A target or a unit with many commands could else wait as long as its limit before each.
     #[test]
     fn all_waits_together_last_no_longer_than_one_may() {
         let waits = Waits::default();
-        let (limit, each) = (Duration::from_secs(60), Duration::from_millis(40));
-        let mut left = Vec::new();
-        for _ in 0..3 {
-            let now = Instant::now();
-            waits.within(Some(now + limit), |until| {
-                left.push(until.expect("a limit").duration_since(now));
-                std::thread::sleep(each);
-            });
+        let now = Instant::now();
+        let limit = Some(now + Duration::from_secs(60));
+        for waited in 0..3 {
+            let left = Some(now + Duration::from_secs(60 - waited));
+            assert_eq!(waits.left(limit), left);
+            waits.hear(Told::Began(now));
+            waits.hear(Told::Ended(now + Duration::from_secs(1)));
         }
-        assert_eq!(left[0], limit);
-        assert!(left[1] <= limit - each, "{left:?}");
-        assert!(left[2] <= limit - 2 * each, "{left:?}");
-        waits.within(None, |until| assert_eq!(until, None));
+        assert_eq!(waits.left(None), None);
+    }
+
+    /// The looks at the machine take time too. With a start for each of many files they would add up
+    /// to a wait that never was.
+    #[test]
+    fn a_wait_counts_from_the_look_that_found_no_room_and_as_long_as_it_is_told() {
+        let waits = Waits::default();
+        let told = RefCell::new(None);
+        let tell = |what: Told<'_>| {
+            waits.hear(what);
+            if let Told::Over(room) = what {
+                *told.borrow_mut() = Some(room.clone());
+            }
+        };
+        let look = || std::thread::sleep(Duration::from_millis(20));
+        let finds_room = || {
+            let _wait = Wait::new(&tell);
+            look();
+        };
+        finds_room();
+        assert_eq!(waits.total(), Duration::ZERO);
+        let mut wait = Wait::new(&tell);
+        look();
+        wait.lacks("memory");
+        std::thread::sleep(WORTH_SAYING);
+        drop(wait);
+        finds_room();
+        assert_eq!(waits.whole(), told.take(), "one wait has one number");
     }
 
     /// Whoever shows the run hears of a long wait once while it lasts, with what is lacking, and
@@ -215,6 +247,7 @@ mod tests {
             told.borrow_mut().push(match what {
                 Told::Waits(why) => why.to_owned(),
                 Told::Over(room) => said(room),
+                Told::Began(_) | Told::Ended(_) => return,
             });
         };
         let mut short = Wait::new(&tell);

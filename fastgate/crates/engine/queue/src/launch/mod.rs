@@ -33,13 +33,16 @@ mod watch;
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
 pub use result::{Ended, Finished, retirement_code};
-pub(crate) use watch::start_block;
+pub(crate) use watch::{Reading, start_block};
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_start_until, check_time};
 
 /// How a retirement for the memory budget begins: the policer killed work over it.
 const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";
+
+/// How a retirement for pressure begins when the run's own limit made it, and not the machine.
+pub(crate) const STALLED_AT_LIMIT: &str = "the run stalled at its own memory limit: its";
 
 /// The retirement for a policer's kill: the footprint it sampled and the budget it held.
 pub(crate) fn budget_kill((sampled, budget): (u64, u64)) -> String {
@@ -58,6 +61,7 @@ use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{LaunchMove, Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::placing::placing;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -85,6 +89,8 @@ pub(crate) fn cpu_class(
 /// A caller that needs to wait for its command to retire after interruption.
 pub struct Interrupt {
     asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether Ctrl-C was pressed since this was last read.
+    pressed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     signals: Vec<crate::machine::interrupt::Caught>,
 }
 
@@ -92,6 +98,7 @@ impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self::manual();
         crate::machine::interrupt::on_stop(&flag.asked, &mut flag.signals)?;
+        crate::machine::interrupt::on_press(&flag.pressed, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -99,7 +106,7 @@ impl Interrupt {
     /// remain connected to the process tree's emergency retirement watcher.
     pub fn catch_coordinator() -> std::io::Result<Self> {
         let mut flag = Self::catch()?;
-        crate::machine::interrupt::on_settle(&flag.asked, &mut flag.signals)?;
+        crate::machine::interrupt::on_user_signal(&flag.asked, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -107,6 +114,7 @@ impl Interrupt {
     pub fn manual() -> Self {
         Self {
             asked: Default::default(),
+            pressed: Default::default(),
             signals: Vec::new(),
         }
     }
@@ -114,7 +122,24 @@ impl Interrupt {
     pub fn requested(&self) -> bool {
         self.asked.load(std::sync::atomic::Ordering::Relaxed)
     }
+
+    /// Set once the stop is asked for, for a view that outlives the wait.
+    pub fn flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.asked.clone()
+    }
+
+    /// Whether Ctrl-C was pressed again. `since` is when the caller first saw the request to stop.
+    /// No other signal counts, because a terminal that closes sends more than one.
+    fn pressed_again(&self, since: Instant) -> bool {
+        self.pressed
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+            && since.elapsed() >= ONE_PRESS
+    }
 }
+
+/// How long one Ctrl-C may go on arriving. A script runner passes it on to a command that got it from
+/// the terminal too.
+const ONE_PRESS: Duration = Duration::from_millis(500);
 
 impl Drop for Interrupt {
     fn drop(&mut self) {
@@ -131,7 +156,8 @@ pub const LAUNCHER: &str = "__launch";
 const POLL: Duration = Duration::from_millis(100);
 
 /// How long the run's slice may keep processes after its command exits, for a program that
-/// finishes writing in the background, before they are stopped.
+/// finishes writing in the background, before they are asked to end; and half of how long they may
+/// still show after a kill.
 pub const GRACE: Duration = Duration::from_secs(3);
 
 /// What a command that runs to its end is to its run.
@@ -142,7 +168,8 @@ pub enum Role {
     /// limit, so the lease needs a scope of its own.
     Gate,
     /// A verified coordinator, which an interrupt lets stop its workers and write a partial
-    /// receipt. The queue still stops the entire tree if that does not complete within its grace.
+    /// receipt. The queue still stops the entire tree if that does not complete within the time that
+    /// a coordinator has for it.
     Coordinator,
     /// A command that is stopped once it wrote more than this many bytes. It needs a new lease.
     WriteCapped(u64),
@@ -241,9 +268,7 @@ impl Lease {
             Launch::Started(mut started) => {
                 let observe = begun(&mut started);
                 let coordinated = matches!(role, Role::Coordinator);
-                started
-                    .wait_with(|| interrupt.requested(), observe, coordinated)
-                    .map(Some)
+                started.wait_with(interrupt, observe, coordinated).map(Some)
             }
         }
     }
@@ -324,8 +349,11 @@ impl Lease {
                     self.submit_slice(slice, &registration, ack_name, deadline, || {
                         // The command's limit can be an hour, which no silent systemd may hold.
                         let end = Instant::now() + watch::opening_timeout();
-                        fastgate_base::bounded_io::within(Some(end), || {
-                            create(slice, ack_name, cap, scope::weight(self.cpu_class()))
+                        let weight = scope::weight(self.cpu_class());
+                        placing(|most| {
+                            fastgate_base::bounded_io::within(Some(most.min(end)), || {
+                                create(slice, ack_name, cap, weight)
+                            })
                         })
                     })?
                 else {

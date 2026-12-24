@@ -280,6 +280,18 @@ pub trait Language: Sync {
     /// a target it does not run.
     fn runner<'a>(&'a self, run: &'a Run, schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>>;
 
+    /// The folder that the target's runner builds in and keeps to itself until its last test has
+    /// ended, so two targets with one folder cannot run at once. `None` when it keeps none, or
+    /// when nobody can tell. `env` gives the environment the target's programs get.
+    fn build_folder(
+        &self,
+        _root: &Path,
+        _run: &Run,
+        _env: &dyn Fn() -> Option<BTreeMap<String, String>>,
+    ) -> Option<PathBuf> {
+        None
+    }
+
     /// The memory one test process needs, when the target's width is sized by memory rather
     /// than by the share's threads alone.
     fn case_memory(&self) -> Option<CaseMemory> {

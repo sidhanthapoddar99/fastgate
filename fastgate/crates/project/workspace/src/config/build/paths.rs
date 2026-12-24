@@ -110,7 +110,8 @@ impl<'a> Paths<'a> {
                 };
                 (
                     self.checked_path(&expand(&self.root, self.home, base)?)?,
-                    parts[index..].join("/"),
+                    // `*/dist/` names the same folder as `*/dist`, and as a glob it matches nothing.
+                    parts[index..].join("/").trim_end_matches('/').to_owned(),
                 )
             }
             None => (

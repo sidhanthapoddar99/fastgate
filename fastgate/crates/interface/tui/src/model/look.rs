@@ -52,11 +52,14 @@ impl Tab {
             Self::Calendar => "When does testing happen?",
         }
     }
+}
 
-    pub(crate) fn turned(self, by: i8) -> Self {
-        let at = Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as i8 + by;
-        Self::ALL[at.rem_euclid(Self::ALL.len() as i8) as usize]
-    }
+/// The one so many places on from `now`, round the end.
+pub(crate) fn turned<T: Copy + PartialEq>(all: &[T], now: T, by: i8) -> T {
+    let count = isize::try_from(all.len()).unwrap_or(1).max(1);
+    let at = all.iter().position(|one| *one == now).unwrap_or(0);
+    let on = isize::try_from(at).unwrap_or(0) + isize::from(by);
+    usize::try_from(on.rem_euclid(count)).map_or(now, |on| all[on])
 }
 
 /// The days the page adds up, today included. The store keeps 92 days that have commands.

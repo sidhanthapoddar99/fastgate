@@ -1,5 +1,6 @@
 //! The rules of every answer, over commands made by hand.
 
+mod advice;
 mod compare;
 mod failures;
 mod filters;
@@ -58,10 +59,12 @@ fn run(id: &str, minute: i64) -> Command {
         edited: None,
         grant_bytes: None,
         grant_threads: Some(4),
+        widths: None,
         targets: vec![target("api", 15, 95)],
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

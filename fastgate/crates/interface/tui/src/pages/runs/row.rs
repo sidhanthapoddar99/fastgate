@@ -428,7 +428,10 @@ fn failed(cx: &Cx<'_>, run: &CommandRun, first: &CommandFailure, room: u16) -> L
 fn much(run: &CommandRun, first: &CommandFailure) -> Option<String> {
     Some(match fault::tests_failed(run) {
         (0, _) if first.target == run_name(run) => return None,
-        (0, _) => first.target.clone(),
+        (0, _) => match fault::script(run, first) {
+            Some(script) => script.name,
+            None => first.target.clone(),
+        },
         (failed, Some(all)) => format!("{} of {}", fmt::number(failed), fmt::number(all)),
         (failed, None) => fmt::count(failed, "test", "tests"),
     })

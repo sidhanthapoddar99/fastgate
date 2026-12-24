@@ -122,7 +122,9 @@ pub(super) fn build(
         keeps: |built| !built.end.killed,
         guard: Some((metadata, target_dir, build_dir, compiler_cell)),
     };
-    shared(ctx, &call, deadline)
+    let built = shared(ctx, &call, deadline);
+    ctx.build_ended();
+    built
 }
 
 /// Cargo's metadata answer for `argv`: the one an earlier run kept while a new call would say the

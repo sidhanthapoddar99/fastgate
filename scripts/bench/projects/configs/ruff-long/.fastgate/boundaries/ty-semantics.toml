@@ -7,7 +7,7 @@ uses = ["pkg-mdtest", "pkg-ruff_python_edits", "pkg-ruff_python_importer", "pkg-
 [target.ty_python_semantic]
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ty_python_semantic", "--lib", "--tests"]
-threads = 4
+parallel = true
 
 [target.ty_test]
 runner = "rust"

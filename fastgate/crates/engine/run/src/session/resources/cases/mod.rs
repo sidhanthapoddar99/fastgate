@@ -82,7 +82,7 @@ impl<'a> Cases<'a> {
             batch: Batch::new(req, t, (loaded, grant), None),
             target: t.name,
             run: t.run,
-            width: loaded.case_limit(t.run),
+            width: loaded.case_limit(t.run, grant.case_copies()),
         }
     }
     pub(crate) fn width(&self) -> u32 {

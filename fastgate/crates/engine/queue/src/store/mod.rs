@@ -9,7 +9,7 @@
 //! v5/leases/<run>.json   a running run, locked by its starter and its command
 //! v5/leases/<run>.run    how far the run's command has got, and where it runs
 //! v5/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
-//! v5/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
+//! v5/retired/<run>.json  a lease whose run has ended, for `tree`: a week, and the newest 10,000
 //! v5/cleanup/<slice>.json  a slice a dead run left, to stop
 //! v5/cleanup/<run>.orphan  a run whose launcher died while its tree ran, whose tree is to end
 //! v5/cancel/<run>.json   a run `fastgate queue cancel` named

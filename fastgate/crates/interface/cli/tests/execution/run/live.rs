@@ -95,3 +95,28 @@ fn a_red_run_on_a_terminal_marks_the_failed_target_and_names_the_next_step() {
         assert!(shown.contains(want), "no `{want}` in:\n{shown}");
     }
 }
+
+/// A gate shows its tests as a run does, and then prints the report of every rung.
+#[test]
+fn a_gate_on_a_terminal_shows_its_targets_before_its_report() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    s.write(
+        "fastgate.toml",
+        &crate::common::bounded(
+            "[gate]\nwithout = ['lint', 'typecheck']\n\
+             [target.t]\nrunner = 'command'\ncommand = ['sleep', '2']\n",
+        ),
+    );
+    crate::common::commit(s.dir.path(), "one target");
+    let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+    let (code, shown) = on_a_terminal(&s, &["gate", "--all"], &colour, Some(100));
+    assert_eq!(code, Some(0), "{shown}");
+    let selected = shown.find("every default and affected target");
+    let running = shown.find("0/1 target").expect("the board");
+    assert!(selected.is_some_and(|at| at < running), "{shown:?}");
+    let report = shown.rfind("test: passed").expect("the report");
+    assert!(running < report, "{shown:?}");
+}

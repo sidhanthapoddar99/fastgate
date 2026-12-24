@@ -352,6 +352,23 @@ impl<'a> Walk<'a> {
         self.proof(path, true).is_some()
     }
 
+    /// Whether `proof` says that `path` is an output. What a step makes stays out of the key, and
+    /// the watch sees whether a test reads it. A folder of which a step makes everything stands for
+    /// all that lies in it, because there may be very many. A host that has no watch asks of each
+    /// name whether a glob matches it, so it gets them all.
+    pub(super) fn left_to_watch(&mut self, path: &str, proof: Option<Proof>) -> bool {
+        if proof == Some(Proof::Made) && self.globs.scoped() {
+            let folder = path.rsplit_once('/').map(|(folder, _)| Path::new(folder));
+            let last = self.uncovered.last();
+            if folder.is_none_or(|folder| last.is_none_or(|last| last != folder)) {
+                let whole = folder
+                    .filter(|folder| cfg!(target_os = "linux") && self.outputs.makes_all(folder));
+                self.uncovered.push(whole.unwrap_or(path.as_ref()).into());
+            }
+        }
+        proof.is_some()
+    }
+
     pub(super) fn proof(&self, path: &str, dir: bool) -> Option<Proof> {
         #[cfg(test)]
         crate::files::tests::proved(path);
@@ -451,7 +468,7 @@ impl<'a> Walk<'a> {
         if child.folder_link && (named || self.take(&at, take, child.folder).is_some()) {
             self.folder_links.insert(at.clone());
         }
-        if proof.is_some() {
+        if self.left_to_watch(&at, proof) {
             return Ok(());
         }
         let Some(take) = self.take(&at, take, child.folder) else {

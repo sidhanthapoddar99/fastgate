@@ -190,6 +190,7 @@ kill -TERM "$SERVICE_PID" || :
     });
 }
 
+/// The service is not ready before the run says that the short waiter ended.
 #[test]
 fn a_short_waiter_expires_without_stopping_a_long_waiter() {
     service(|p, root, env| {
@@ -200,12 +201,19 @@ fn a_short_waiter_expires_without_stopping_a_long_waiter() {
         fs::write(boundary, targets).unwrap();
         let script = p.dir.path().join("boot.sh");
         let mut body = fs::read_to_string(&script).unwrap();
-        body.push_str("python3 -c 'import threading; threading.Event().wait(2)'\n");
+        let ended = format!(
+            "grep -qrs --include=run.log ' end a: ' '{}'",
+            p.home.path().display()
+        );
+        // A waiter whose worker did not even begin in time ends without that line.
+        let wait = format!("for look in $(seq 400); do {ended} && break; sleep 0.05; done\n");
+        body.push_str(&wait);
         fs::write(script, body).unwrap();
         common::commit(p.dir.path(), "one short waiter");
         let (doc, out) = p.json(&["run", "a", "b", "--no-fail-fast", "--json"], env);
         assert!(!out.status.success(), "{doc}");
-        let starts = fs::read_to_string(root.join("starts")).unwrap();
+        let starts = fs::read_to_string(root.join("starts"))
+            .unwrap_or_else(|why| panic!("no service began, {why}: {doc}"));
         assert_eq!(starts.lines().count(), 1);
         assert_eq!(
             fs::read_to_string(root.join("uses")).unwrap_or_default(),

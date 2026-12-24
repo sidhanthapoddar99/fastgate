@@ -7,6 +7,7 @@ pub use growth::{CapacityEvents, LOOKS_AGAIN, Use};
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
+use fastgate_base::widths::Widths;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
@@ -27,6 +28,8 @@ pub struct Lease {
     /// The verified slice ceiling. The durable grant includes any external services too.
     runner_memory: std::sync::atomic::AtomicU64,
     raises: std::sync::Mutex<growth::Raises>,
+    /// The question for a higher limit that systemd still owes an answer to.
+    raising: std::sync::Mutex<crate::scope::Raising>,
     /// `None` for the lease of an enclosing run, taken over rather than granted.
     pub(crate) file: Option<LeaseFile>,
     /// Slots and locks this process claimed under an enclosing run that did not hold them. Each is
@@ -65,7 +68,8 @@ impl Lease {
         if record.registered == Some(registration.seq)
             && remaining < record.charged_width(self.threads())
         {
-            record.set_width(record.expanded_threads, Some(remaining));
+            let held = (self.threads(), self.runner_memory());
+            record.set_width((record.expanded_threads, Some(remaining)), held, None);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())
@@ -87,6 +91,20 @@ impl Lease {
     pub fn held_threads(&self) -> Option<u32> {
         let record = self.store.registered_launch(&self.registration()).ok()?;
         (!record.gave_way).then_some(self.threads())
+    }
+
+    /// The most threads that the run had at once: its grant, and what it got beside that.
+    pub fn most_threads(&self) -> u32 {
+        let widths = self.widths().into_iter().flat_map(|widths| widths.entries);
+        let had = widths.map(|width| width.threads).max();
+        had.unwrap_or(0).max(self.threads())
+    }
+
+    /// What the run that owns this lease held since it began to wait, on the boot clock. `None` when
+    /// its record cannot tell.
+    pub fn widths(&self) -> Option<Widths> {
+        let record = self.store.registered_launch(&self.registration()).ok()?;
+        (!record.widths.is_empty()).then_some(record.widths)
     }
 
     /// Whether the run had more threads than its grant at some time, or its record cannot tell.
@@ -112,6 +130,7 @@ impl Lease {
             slice: None,
             runner_memory: record.grant.memory.into(),
             raises: Default::default(),
+            raising: Default::default(),
             record,
             file: Some(file),
             claim_files: Vec::new(),
@@ -517,6 +536,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         slice: None,
         runner_memory: runner_memory.into(),
         raises: Default::default(),
+        raising: Default::default(),
         record,
         file: None,
         claim_files: Vec::new(),

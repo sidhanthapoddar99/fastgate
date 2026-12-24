@@ -5,7 +5,7 @@ use super::place::{OpenUnnamed, Replace, place, unnamed};
 use super::{RootLock, check_private};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -69,7 +69,7 @@ impl Claim {
             Phase::Bound { .. } => Replace::Whole,
         };
         place(held, parent(path)?, &marker(path)?, replace, open, |file| {
-            serde_json::to_writer(file, self).map_err(io::Error::from)
+            file.write_all(&serde_json::to_vec(self)?)
         })
     }
 

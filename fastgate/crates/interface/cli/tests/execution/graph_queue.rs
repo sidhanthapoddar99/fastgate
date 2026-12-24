@@ -31,7 +31,7 @@ wait "$second"
         root.join("fastgate.toml"),
         format!(
             r#"
-[share]
+[machine]
 cpu = "2"
 memory = "2GiB"
 
@@ -111,7 +111,7 @@ env -u FASTGATE_LEASE "$1" queue exec --run second --memory 128MiB -- sh -ec '
         root.join("fastgate.toml"),
         format!(
             r#"
-[share]
+[machine]
 cpu = "1"
 memory = "1GiB"
 

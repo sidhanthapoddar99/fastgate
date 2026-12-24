@@ -1,7 +1,7 @@
 //! Arming: one listing per folder, no `stat` per file.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -14,7 +14,7 @@ use rustix::{
 };
 
 use super::{
-    Gap, Marker, Watched,
+    Gap, Marker, Together, Watched,
     table::{Folder, Seen, Table},
 };
 
@@ -31,23 +31,33 @@ const EVENTS: WatchFlags = WatchFlags::OPEN
     .union(WatchFlags::ONLYDIR)
     .union(WatchFlags::DONT_FOLLOW);
 
+/// What tells that a name came or went. A walk of a whole checkout has no use for it.
+const NAMES: WatchFlags = WatchFlags::CREATE
+    .union(WatchFlags::DELETE)
+    .union(WatchFlags::MOVE);
+
 /// Breadth first, so the bound leaves out the deepest folders. Each folder is listed once even
 /// when roots overlap. A folder reached by a second path that the kernel already watches keeps
-/// its first path. A folder marked as a cache is neither watched nor entered.
+/// its first path. A folder marked as a cache is neither watched nor entered. The folders of
+/// `together` come last, all of them or none.
 pub(super) fn walk(
     inotify: impl AsFd,
     watched: &Watched<'_>,
-    bound: usize,
+    (bound, together): (usize, Option<Together<'_>>),
     table: &mut Table,
     gaps: &mut Vec<Gap>,
 ) {
     let mut queued: HashSet<PathBuf> = HashSet::new();
-    let mut queue: VecDeque<PathBuf> = watched
-        .roots
-        .iter()
-        .filter(|root| queued.insert((*root).clone()))
-        .cloned()
-        .collect();
+    let (mut queue, mut last) = (VecDeque::new(), VecDeque::new());
+    let mut found = |folders: Vec<PathBuf>, queue: &mut VecDeque<PathBuf>| {
+        for folder in folders {
+            if queued.insert(folder.clone()) {
+                let apart = together.is_some_and(|together| (together.holds)(&folder));
+                (if apart { &mut last } else { &mut *queue }).push_back(folder);
+            }
+        }
+    };
+    found(watched.roots.to_vec(), &mut queue);
     while let Some(path) = queue.pop_front() {
         if table.folders.len() == bound {
             gaps.push(Gap::TooMany {
@@ -59,7 +69,26 @@ pub(super) fn walk(
         let Some((folder, folders)) = visit(path, watched, gaps, None) else {
             continue;
         };
-        queue.extend(folders.into_iter().filter(|sub| queued.insert(sub.clone())));
+        found(folders, &mut queue);
+        register(&inotify, folder, table, gaps);
+    }
+    let Some(Together { prune, bound, .. }) = together else {
+        return;
+    };
+    let watched = &Watched { prune, ..*watched };
+    let mut folders = Vec::new();
+    while let Some(path) = last.pop_front() {
+        if folders.len() == bound {
+            let more = folders.len() + last.len() + 1;
+            gaps.push(Gap::TooMany { bound, more });
+            return;
+        }
+        if let Some((folder, below)) = visit(path, watched, gaps, None) {
+            last.extend(below);
+            folders.push(folder);
+        }
+    }
+    for folder in folders {
         register(&inotify, folder, table, gaps);
     }
 }
@@ -76,14 +105,15 @@ fn visit(
         return None;
     }
     children.retain(|sub| !(watched.prune)(sub));
-    Some((Folder { path, files }, children))
+    let came = Some(BTreeSet::new());
+    Some((Folder { path, files, came }, children))
 }
 
 fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
     let events = if table.wide {
         EVENTS | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
     } else {
-        EVENTS
+        EVENTS | NAMES
     };
     match inotify::add_watch(inotify.as_fd(), &folder.path, events) {
         Ok(wd) => {
@@ -138,6 +168,7 @@ pub(super) fn files(
                 let seen = table.folders.entry(wd).or_insert_with(|| Folder {
                     path: folder.to_path_buf(),
                     files: HashMap::new(),
+                    came: None,
                 });
                 seen.files.entry(name.to_owned()).or_default();
             }

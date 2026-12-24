@@ -20,6 +20,13 @@ pub(crate) fn document(doc: &mut Status) {
     }
 }
 
+/// A text that a page shows as it is, such as a name from another machine's export.
+pub(crate) fn text(text: &str) -> String {
+    let mut text = text.to_owned();
+    clean(&mut text);
+    text
+}
+
 fn clean(text: &mut String) {
     // Nearly every text is clean, and a document comes each second.
     if plain::needs_cleaning(text) {

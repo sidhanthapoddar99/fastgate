@@ -41,6 +41,7 @@ impl Run<'_> {
                 note.changed = diff.parts;
                 note.changed_environment = diff.environment;
                 note.ignored_pass = diff.ignored_pass;
+                note.last_why = diff.why;
                 words
             }
             None if missed => Some(self.note_other(note, target, keys)),

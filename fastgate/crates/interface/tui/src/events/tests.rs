@@ -1,5 +1,6 @@
 //! The loop itself, with a source, a screen and a clock of the test's own.
 
+mod analyses;
 mod world;
 
 use super::*;

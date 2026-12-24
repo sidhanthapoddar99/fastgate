@@ -66,9 +66,11 @@ pub const NEVER_FITS: Code = Code {
     exit: ExitClass::Usage,
     title: "the run asks for more than fastgate may ever use",
     explain: "The run asks for more threads, memory or slots than fastgate's whole budget: the \
-machine minus the reserve that `[reserve]` in the global config keeps free, and for a project \
-with `[share]` its own cap. It would wait forever, so it does not wait at all. Ask for less, with \
-fewer threads or a smaller `--memory`, or lower the reserve or raise the project's share.",
+machine minus the reserve that `[reserve]` in the global config keeps free. It would wait forever, \
+so it does not wait at all. For `fastgate queue exec`, ask for less with a smaller `--threads` or \
+`--memory`. For a test target, give its services less memory with `[db] memory` or `[resources] \
+container-memory` in the global config, or its resource file a lower `min` of `copies`. A smaller \
+`[reserve]` lets every run have more.",
     next: Some("fastgate queue"),
 };
 
@@ -214,7 +216,7 @@ pub const ESTIMATE_ABOVE: Code = Code {
     id: "FG8021",
     exit: ExitClass::Failed,
     title: "the default memory cap exceeds what the run can be granted",
-    explain: "The run's default hard cap is above fastgate's budget, the project's share, or a \
+    explain: "The run's default hard cap is above fastgate's budget, the gate's own limit, or a \
 cgroup limit. The cap is lowered to what those limits allow. Ordinary suites wait to run alone at \
 the lower cap. Gates and edit runs keep their requested sharing policy. Free memory under those \
 limits can change how long the run waits. This is a warning.",
@@ -256,14 +258,6 @@ zero. The message names the reason. \
     next: Some("fastgate queue"),
 };
 
-pub const SHARE_CLAMPED: Code = Code {
-    id: "FG8026",
-    exit: ExitClass::Usage,
-    title: "the configured share was clamped",
-    explain: "The project share can only reduce the machine's budget. A checkout's local share can only reduce its project ceiling. Values above either limit use the enclosing limit.",
-    next: Some("fastgate help config-files"),
-};
-
 pub const CAP_HIT_WITH_FAILURE: Code = Code {
     id: "FG8027",
     exit: ExitClass::Failed,
@@ -290,8 +284,10 @@ pub const MEMORY_BUDGET_KILLED: Code = Code {
     title: "fastgate killed the run at its memory budget",
     explain: "Where no kernel caps the run's memory, fastgate samples the memory its processes use \
 and kills the largest target once the total passes the run's budget. The message names the \
-footprint it sampled and the budget it held. The run has no verdict. Ask for more memory with \
-`[share] memory` or `fastgate queue exec --memory`, or run fewer targets at once.",
+footprint it sampled and the budget it held. The run has no verdict. Run it again: the next run of \
+the same targets asks for more, or gets fewer threads when there is no more to have. A smaller \
+`[reserve] memory` in the global config lets a run have more. A command of `fastgate queue exec` \
+gets what `--memory` says.",
     next: Some("fastgate queue"),
 };
 
@@ -332,6 +328,33 @@ and what is free. Nothing is known about what did not start: free some space and
     next: Some("fastgate doctor"),
 };
 
+pub const ASKED_ONCE_MORE: Code = Code {
+    id: "FG8038",
+    exit: ExitClass::CouldNotRun,
+    title: "the gate was stopped for memory and ran once more",
+    explain: "A gate that is stopped at its own memory limit asks the queue once more, for at least \
+twice what it had and at most what its limits allow, and runs again. When it had about all that \
+its limits allow, it runs again on half of its threads instead, so it does less at once. The \
+message says which. Targets and checks that had passed by then are answered from their stored \
+passes, and all others run again, so the result is that of a whole gate. The next gate of the same \
+tests does the same from the start. A gate that is stopped a second time ends with exit 3. A gate in \
+which a test had failed before the stop does not ask again: it ends red and names the test, because \
+a second try could hide the failure.",
+    next: Some("fastgate queue"),
+};
+
+pub const FEWER_THREADS: Code = Code {
+    id: "FG8039",
+    exit: ExitClass::CouldNotRun,
+    title: "the run gets fewer threads, because an earlier one was stopped for memory",
+    explain: "An earlier run of the same targets was stopped at its memory limit, and it had about \
+all the memory that its limits allow. More was not to be had, so the next run gets half the threads. \
+What each thread of that run used then says how many threads the memory holds, with a quarter to \
+spare, so the number grows again by itself as far as the memory goes. More memory brings all threads \
+back: a smaller `[reserve] memory` in the global config, or tests that use less.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -356,11 +379,12 @@ pub const ALL: &[&Code] = &[
     &NETWORK_FS,
     &QUEUE_LOCATION,
     &FLOOR_BROKEN,
-    &SHARE_CLAMPED,
     &CAP_HIT_WITH_FAILURE,
     &NESTED_PROJECT_MISMATCH,
     &MEMORY_BUDGET_KILLED,
     &MEMORY_LIMIT_REACHED,
     &DISK_LOW,
     &DISK_FULL,
+    &ASKED_ONCE_MORE,
+    &FEWER_THREADS,
 ];

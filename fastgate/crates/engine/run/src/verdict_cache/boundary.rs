@@ -11,22 +11,24 @@ mod notice;
 mod observed;
 mod watch;
 
+pub(super) use audit::Steps;
 pub use audit::{Audit, Unclaimed};
 pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
+pub(super) use notice::gap_text;
 pub(super) use watch::Watch;
 
-use super::{Pending, Run};
+use super::{Pending, Run, always_runs, around, reach::starts};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Whole;
-use fastgate_diag::Diagnostic;
-use fastgate_reuse::observe::Observed;
-use fastgate_workspace::{config::Loaded, git::Repo};
+use fastgate_diag::{Diagnostic, codes::config::CTEST_READS};
+use fastgate_workspace::config::{Loaded, Reuse, RunKind};
+use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A loaded layer can supply several targets. Verify the exact bytes
 /// parsed by the loader once, sharing the answer across snapshot workers.
@@ -160,6 +162,7 @@ impl Claims<'_> {
         self.compiled.contains(path)
             || self.stamped.contains(path)
             || self.whole.answers_for(path)
+            || self.whole.target_writes(path)
             || self.learned.holds(self.top, path)
     }
 }
@@ -185,6 +188,33 @@ pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
     })
 }
 
+/// The warning of all `command` targets that call CTest and may keep a pass, when `asked` holds one.
+/// Its words are the same for each, so a run says it once.
+pub fn ctest_warning<'t>(
+    loaded: &Loaded,
+    mut asked: impl Iterator<Item = &'t String>,
+) -> Option<Diagnostic> {
+    let blind = |name: &&String| {
+        let run = &loaded.config.runs[*name];
+        let RunKind::Command { argv, .. } = &run.kind else {
+            return false;
+        };
+        let steps = run.needs.iter().filter_map(|s| loaded.config.steps.get(s));
+        let mut calls = steps.map(|step| &step.argv).chain([argv]);
+        let keeps = loaded.config.reuse != Reuse::Nothing && !always_runs(loaded, name);
+        keeps && calls.any(|words| starts(words, "ctest"))
+    };
+    asked.find(blind)?;
+    let names = loaded.config.runs.keys().filter(blind);
+    let names: Vec<_> = names.map(String::as_str).collect();
+    let cause = format!(
+        "a `command` runs CTest in `{}`, so a pass there counts no header that the boundary and \
+         `reads` leave out. `runner = \"cmake\"` counts every header that the compiler read",
+        names.join("`, `")
+    );
+    Some(Diagnostic::warning(&CTEST_READS, cause))
+}
+
 /// Why a run stores no pass of a target that passed.
 pub(super) struct Withheld {
     pub(super) why: String,
@@ -203,21 +233,32 @@ impl Withheld {
 
 impl Run<'_> {
     /// Plans the watch of a target that runs fresh: the ignored entries its key leaves out, in
-    /// its reach.
+    /// its reach, as they were at the last look before it starts.
     pub(super) fn plan_watch(&self, target: &str, pending: &mut Pending) {
         if self.audit {
             return self.plan_audit(pending);
         }
-        let before = &pending.before;
-        let whole = before.inputs().whole();
+        let start = pending.start.of(&pending.before);
+        let whole = start.inputs().whole();
         let reach = self.watch_reach(target, pending);
-        let root = before.files.root();
-        pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
+        let root = start.files.root();
+        let makes = Arc::new(self.step_makes(target));
+        pending.watch = Watch::plan(root, whole.uncovered(), (&start.outputs, makes), &reach);
+    }
+
+    /// Whether a step before `target` says that it makes the file at an absolute path.
+    pub(super) fn step_makes(&self, target: &str) -> impl Fn(&Path) -> bool + use<> {
+        let config = &self.loaded.config;
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let steps = (config.runs.get(target)).map(|run| around::steps(config, above, run));
+        let made = around::made(&steps.unwrap_or_default());
+        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made).ok();
+        move |path| makes.as_ref().is_some_and(|makes| makes(path))
     }
 
     fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
         if pending.before.computed.is_empty() {
-            watch::Reach::of(&self.loaded.project, &self.place.repo.prefix, target)
+            watch::Reach::of(self.loaded, &self.place.repo.prefix, target)
         } else {
             watch::Reach::checkout()
         }
@@ -236,6 +277,9 @@ impl Run<'_> {
 
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
+        if let Some(pending) = self.pending.get_mut(target) {
+            pending.started = Some(super::writer::Began::now());
+        }
         if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
             watch.advance(watch::Moment::Start);
@@ -302,17 +346,28 @@ impl Run<'_> {
         }
     }
 
-    /// Whether `target` opened a file that neither its key nor what its build read holds.
-    fn opened_beside(&self, target: &TargetReport, pending: &Pending, observed: &Observed) -> bool {
-        let whole = pending.before.inputs().whole();
+    /// The first of `paths`, which the watch on `target` saw, that neither its key nor what its
+    /// build read holds.
+    pub(super) fn beside<'o>(
+        &self,
+        target: &TargetReport,
+        pending: &Pending,
+        mut paths: impl Iterator<Item = &'o PathBuf>,
+    ) -> Option<&'o Path> {
+        let inputs = pending.before.inputs();
         let built = target.compiled_inputs.as_ref();
-        let mut opened = observed.stable.iter().chain(&observed.changed);
-        opened.any(|path| {
-            !(whole.answers_for(path)
+        let stamped = |path: &Path| {
+            let mut stamps = inputs.stamps().iter();
+            stamps.any(|stamp| stamp.path_from(&self.loaded.root) == path)
+        };
+        let beside = paths.find(|path| {
+            !(inputs.whole().answers_for(path)
                 || self.excluded_read(path)
                 || fastgate_base::ignored::build_state(path)
-                || built.is_some_and(|built| built.files.contains_key(path)))
-        })
+                || built.is_some_and(|built| built.files.contains_key(*path))
+                || stamped(path))
+        });
+        beside.map(PathBuf::as_path)
     }
 
     /// What the watch on `target` adds to its pass, and why the run stores none, if so. Only a
@@ -320,7 +375,8 @@ impl Run<'_> {
     fn conclude_watch(&mut self, target: &TargetReport, pending: &mut Pending) -> Option<Withheld> {
         let observed = std::mem::take(&mut pending.watch).observed()?;
         if target.status != TargetStatus::Passed {
-            pending.unread |= self.opened_beside(target, pending, &observed);
+            let opened = observed.stable.iter().chain(&observed.changed);
+            pending.unread |= self.beside(target, pending, opened).is_some();
             return None;
         }
         self.warn_gaps(&observed.gaps);
@@ -336,14 +392,23 @@ impl Run<'_> {
             redactor: self.redactor(),
             root,
             claims: &|path| {
+                let listed = |own| pending.before.files.lists(own);
                 claims.holds(path)
                     || self.excluded_read(path)
                     || fastgate_base::ignored::build_state(path)
+                    || path.strip_prefix(root).is_ok_and(listed)
             },
         };
-        let done = observed::conclude(observed, &view, observed::BOUND);
-        if let Some(stamped) = &done.stamped {
-            self.warn_stamped(&target.name, stamped);
+        let mut done = observed::conclude(observed, &view, observed::BOUND);
+        if let Some(stamped) = &mut done.stamped {
+            // The `outputs` of a step name a file already, so nobody has to hear of it.
+            let makes = self.step_makes(&target.name);
+            let mut unnamed = done.learned.iter().filter(|path| !makes(&root.join(path)));
+            stamped.count = unnamed.clone().count();
+            stamped.first = unnamed.next().unwrap_or(&stamped.first).clone();
+            if stamped.count + stamped.private.len() + stamped.left_out > 0 {
+                self.warn_stamped(&target.name, stamped);
+            }
         }
         pending.observed.extend(done.stamps);
         pending.learned.learn(&done.learned);

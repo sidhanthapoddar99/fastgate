@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+fastgate-analyze.workspace = true
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
 fastgate-status.workspace = true
@@ -14,6 +15,7 @@ ratatui.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+fastgate-analyze = { workspace = true, features = ["test-example"] }
 # A test build never uses the account's own home.
 fastgate-status = { workspace = true, features = ["test-home"] }
 serde_json.workspace = true

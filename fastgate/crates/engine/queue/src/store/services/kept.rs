@@ -99,6 +99,7 @@ impl Lease {
         ticket.disk = None;
         ticket.expected_ms = None;
         ticket.pace = None;
+        ticket.builds = None;
         ticket.needs.clear();
         let owner = ticket.registration();
         let grant = model::Grant {

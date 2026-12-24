@@ -27,16 +27,16 @@ tier = "fast"
 [test]
 budget = "30s"
 fail-fast = false
-threads = 4
+parallel = true
 
 [lint]
-threads = 4
+parallel = true
 
 [format]
-threads = 4
+parallel = true
 
 [typecheck]
-threads = 4
+parallel = true
 
 # The sample has a typecheck unit and no lint unit, so its gate leaves lint out on purpose.
 [gate]
@@ -51,24 +51,24 @@ version = ["bash", "scripts/version.sh", "{base}"]
 after = ["bash", "scripts/tag.sh", "{commit}"]
 
 [rust]
-threads = 4
+parallel = true
 all-targets = true
 no-deps = true
 
 [rust.lint]
 all-targets = true
 no-deps = true
-threads = 4
+parallel = true
 
 [rust.typecheck]
 all-targets = true
 no-deps = true
-threads = 4
+parallel = true
 
 [rust.format]
 
 [rust.test]
-threads = 4
+parallel = true
 budget = "30s"
 build-once = true
 one-target = "alone"
@@ -94,43 +94,43 @@ codegen-units = 4
 split-debuginfo = "packed"
 
 [typescript]
-threads = 4
+parallel = true
 
 [typescript.lint]
-threads = 4
+parallel = true
 
 [typescript.format]
-threads = 4
+parallel = true
 
 [typescript.typecheck]
-threads = 4
+parallel = true
 checker = "tsc"
 
 [typescript.test]
-threads = 4
+parallel = true
 budget = "30s"
 
 [python]
-threads = 4
+parallel = true
 
 [python.lint]
-threads = 4
+parallel = true
 
 [python.typecheck]
-threads = 4
+parallel = true
 
 [python.typecheck.mypy]
 incremental = true
 
 [python.test]
-threads = 4
+parallel = true
 budget = "30s"
 
 [go]
-threads = 4
+parallel = true
 
 [go.test]
-threads = 4
+parallel = true
 budget = "30s"
 
 [selection]
@@ -171,10 +171,6 @@ timeout = "5m"
 wrap = ["scripts/common/memory-scope.sh", "--"]
 env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
-
-[share]
-cpu = "50%"
-memory = "32GiB"
 
 [log]
 enabled = true

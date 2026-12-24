@@ -99,13 +99,13 @@ fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
 
 fn write_held_runners(root: &Path) {
     crate::common::write_project(root.join("fastgate.toml"), r#"
-[share]
+[machine]
 cpu = "3"
 
 [target.rust]
 runner = "rust"
 manifest = "Cargo.toml"
-threads = 2
+parallel = true
 timeout = "90s"
 
 [target.peer]
@@ -497,7 +497,7 @@ fn a_mixed_failure_and_unrunnable_target_keeps_both_facts() {
     crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "2"
 
 [step.initialize]

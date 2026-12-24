@@ -7,14 +7,13 @@ pub(crate) mod runtime;
 mod surroundings;
 
 pub(crate) use cargo::Sources as CargoSources;
-pub(crate) use format::{format_configs, has_edition, manifest};
+pub(crate) use format::{Folder as FormatFolder, Walk as FormatWalk, has_edition};
 pub(crate) use surroundings::Surroundings;
 
 use fastgate_workspace::check::{Tool, Unit};
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 /// The config files the unit's tool reads for `files`, as project-root paths.
 pub fn watch(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<String>, String> {
@@ -171,9 +170,44 @@ pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     let Some(text) = text(path)? else {
         return Ok(None);
     };
+    #[cfg(test)]
+    PARSED.with(|parsed| parsed.borrow_mut().push(path.to_owned()));
     toml::from_str(&text)
         .map(Some)
         .map_err(|_| format!("could not parse Rust config {}", path.display()))
+}
+
+/// The configs of one look, each parsed once: every member of a workspace asks for its root manifest.
+#[derive(Default)]
+struct Documents(BTreeMap<PathBuf, Option<Rc<toml::Value>>>);
+
+impl Documents {
+    fn get(&mut self, path: &Path) -> Result<Option<Rc<toml::Value>>, String> {
+        if let Some(known) = self.0.get(path) {
+            return Ok(known.clone());
+        }
+        let read = document(path)?.map(Rc::new);
+        self.0.insert(path.to_owned(), read.clone());
+        Ok(read)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How often this thread parsed a config below `folder`, so a test can prove that one answer serves
+/// many files.
+#[cfg(test)]
+pub(crate) fn parsed_below(folder: &Path) -> usize {
+    PARSED.with(|parsed| {
+        let parsed = parsed.borrow();
+        parsed
+            .iter()
+            .filter(|path| path.starts_with(folder))
+            .count()
+    })
 }
 
 /// The text of the Rust config at `path`, `None` when there is none.
@@ -376,6 +410,19 @@ mod tests {
         assert!(watched.contains("shared/clippy.toml"));
         assert!(!watched.contains("b/Cargo.toml"));
         assert!(!watched.contains("b/clippy.toml"));
+    }
+
+    /// Each member asks for its own manifest and for the workspace's.
+    #[test]
+    fn a_look_parses_each_manifest_once() {
+        let workspace = Workspace::new();
+        let root = workspace.0.path();
+        let before = parsed_below(root);
+        let watched = workspace.watch(Tool::Clippy, &[], &[]);
+        let manifests = watched.iter().filter(|path| path.ends_with("Cargo.toml"));
+        let manifests = manifests.filter(|path| root.join(path).is_file()).count();
+        assert!(manifests > 2, "{watched:?}");
+        assert_eq!(parsed_below(root) - before, manifests, "{watched:?}");
     }
 
     #[test]

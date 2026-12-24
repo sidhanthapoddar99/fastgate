@@ -2,7 +2,10 @@
 //! that stopped. A reader who saw only "0 cases" would have to open a log to learn the first error.
 
 use super::{rows, verdict::single_line};
+use fastgate_diag::blocked::{Blocked, Step};
+use fastgate_diag::codes::run as code;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// The faults a plain-text view prints. The log holds the others.
@@ -11,10 +14,10 @@ const MOST: usize = 3;
 /// One line per fault that neither the verdict line nor a failed case shows, each followed by its
 /// notes when `noted`, and one line that counts the faults left out.
 pub(crate) fn lines(doc: &Value, noted: bool) -> Vec<String> {
-    let faults: Vec<&Value> = untold(doc).collect();
+    let faults: Vec<(&Value, Cow<'_, str>)> = untold(doc).collect();
     let mut lines = Vec::new();
-    for fault in faults.iter().take(MOST) {
-        lines.push(format!("✗ {}", text(fault)));
+    for (fault, cause) in faults.iter().take(MOST) {
+        lines.push(format!("✗ {}", text(fault, cause)));
         lines.extend(notes(fault).filter(|_| noted));
     }
     let more = faults.len().saturating_sub(MOST);
@@ -30,8 +33,12 @@ pub(crate) fn verdict_notes(doc: &Value) -> Vec<String> {
     let Some(said) = said(doc) else {
         return Vec::new();
     };
+    let causes = Causes::of(doc);
     rows(doc, "diagnostics")
-        .find(|d| d["severity"] == "error" && d["cause"].as_str() == Some(said))
+        .find(|d| {
+            let own = d["cause"].as_str().filter(|_| d["severity"] == "error");
+            own.is_some_and(|own| causes.say(own) == said)
+        })
         .map(|d| notes(d).collect())
         .unwrap_or_default()
 }
@@ -55,31 +62,67 @@ fn said(doc: &Value) -> Option<&str> {
 pub(crate) fn of_target(doc: &Value, name: &str) -> Option<String> {
     let named = format!("target `{name}`");
     untold(doc)
-        .find(|fault| {
+        .find(|(fault, _)| {
             fault["cause"]
                 .as_str()
                 .is_some_and(|cause| cause.starts_with(&named))
         })
-        .map(text)
+        .map(|(fault, cause)| text(fault, &cause))
 }
 
-/// The errors no other line shows. One compile error can stop several builds of a target, so it
-/// is named once. A fault without a tool's own error only sums up failed cases when there are any.
-fn untold(doc: &Value) -> impl Iterator<Item = &Value> {
+/// The causes of a run's errors in the words of a reader. A target that needed a step that failed
+/// has no fault of its own, so its cause is that step, with all the targets it kept from running.
+pub(crate) struct Causes<'a>(Vec<Step<'a>>);
+
+impl<'a> Causes<'a> {
+    pub(crate) fn of(doc: &'a Value) -> Self {
+        let errors = rows(doc, "diagnostics").filter(|d| d["severity"] == "error");
+        Self(Step::all(errors.filter_map(|d| d["cause"].as_str())))
+    }
+
+    pub(crate) fn say<'b>(&self, cause: &'b str) -> Cow<'b, str> {
+        let step = Blocked::read(cause)
+            .and_then(|blocked| self.0.iter().find(|step| step.by.step == blocked.by.step));
+        step.map_or(Cow::Borrowed(cause), |step| step.to_string().into())
+    }
+}
+
+/// The errors no other line shows, each with its cause. One compile error can stop several builds
+/// of a target, and one step that failed all the targets that need it, so each is named once. A
+/// fault without a tool's own error only sums up failed cases when there are any, except a stop:
+/// it is why cases have no result, and its notes name the tests that ran. A target that the stop
+/// kept from starting has no such case.
+fn untold(doc: &Value) -> impl Iterator<Item = (&Value, Cow<'_, str>)> {
     let said = said(doc);
     let no_case_failed = rows(doc, "failures").next().is_none();
+    let causes = Causes::of(doc);
+    // A whole target's own fault names it in its cause alone, and a part's fault has its target.
+    let waited = |fault: &Value, own: &str| {
+        let mut left = rows(doc, "targets").filter(|row| row["state"] == "not_started");
+        left.any(|row| {
+            let name = row["name"].as_str().unwrap_or_default();
+            fault["target"] == name || own.starts_with(&format!("`{name}`: "))
+        })
+    };
     let mut seen = BTreeSet::new();
-    rows(doc, "diagnostics").filter(move |fault| {
-        let (cause, tool) = (fault["cause"].as_str(), fault["tool_error"].as_str());
-        fault["severity"] == "error"
-            && (no_case_failed || tool.is_some())
-            && (said.is_none() || said != cause)
-            && seen.insert(tool.or(cause))
+    rows(doc, "diagnostics").filter_map(move |fault| {
+        let tool = fault["tool_error"].as_str();
+        let own = fault["cause"].as_str().unwrap_or_default();
+        let cause = causes.say(own);
+        // A step that failed is why its targets have no result, whatever failed beside it.
+        let is_step = matches!(cause, Cow::Owned(_));
+        let shown = fault["severity"] == "error"
+            && (no_case_failed
+                || tool.is_some()
+                || is_step
+                || (fault["code"] == code::INTERRUPTED.id && !waited(fault, own)))
+            && said != Some(&*cause)
+            && seen.insert(tool.map_or_else(|| cause.clone().into_owned(), str::to_owned));
+        shown.then_some((fault, cause))
     })
 }
 
-fn text(fault: &Value) -> String {
-    let cause = fault["cause"].as_str().unwrap_or_default();
+fn text(fault: &Value, cause: &str) -> String {
     let place = place(&fault["location"]).map(|place| format!(" at {place}"));
     single_line(&format!("{cause}{}", place.unwrap_or_default()))
 }
@@ -96,7 +139,7 @@ pub(super) fn place(at: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{lines, of_target, verdict_notes};
+    use super::{Causes, code, lines, of_target, verdict_notes};
     use serde_json::{Value, json};
 
     fn fault(target: &str, tool: &str) -> Value {
@@ -113,6 +156,47 @@ mod tests {
             "verdict": {"state": state, "reason": reason},
             "diagnostics": faults, "failures": failures,
         })
+    }
+
+    #[test]
+    fn a_stop_at_the_time_limit_is_told_beside_the_cases_with_no_result() {
+        let cause = "target `x`: its process tree was killed at its time cap";
+        let ran = "ran until the stop: a::hangs, for 14m02s, usually within 400ms";
+        let killed = json!({
+            "severity": "error", "code": fastgate_diag::codes::run::INTERRUPTED.id,
+            "cause": cause, "tool_error": null, "notes": [ran],
+        });
+        let summed = json!({
+            "severity": "error", "code": "FG6020", "tool_error": null, "notes": [],
+            "cause": "target `x`: 2 case(s) were selected but have no result",
+        });
+        let faults = [summed.clone(), summed, killed];
+        let doc = doc("could_not_run", "x", &faults, &[json!({}), json!({})]);
+        let shown = lines(&doc, true);
+        assert_eq!(shown, [format!("✗ {cause}"), format!("  = note: {ran}")]);
+    }
+
+    /// After Ctrl-C the failed cases come first, and no line for each target that still waited.
+    #[test]
+    fn a_target_that_a_stop_kept_from_starting_adds_no_line_to_the_failures() {
+        let waited = |cause: &str, target: Value| {
+            json!({
+                "severity": "error", "code": fastgate_diag::codes::run::INTERRUPTED.id,
+                "cause": cause, "tool_error": null, "notes": [], "target": target,
+            })
+        };
+        let faults = [
+            waited("`late`: not started", Value::Null),
+            waited("`part`: not started", json!("split")),
+        ];
+        let targets = ["late", "split"].map(|name| json!({"name": name, "state": "not_started"}));
+        let told = |failures: &[Value]| {
+            let mut doc = doc("could_not_run", "x", &faults, failures);
+            doc["targets"] = json!(targets);
+            lines(&doc, true).len()
+        };
+        assert_eq!(told(&[json!({})]), 0);
+        assert_eq!(told(&[]), 2);
     }
 
     #[test]
@@ -150,6 +234,31 @@ mod tests {
         assert_eq!(
             lines(&doc("red", "", &[plain], &[]), true),
             ["✗ target `x` failed"]
+        );
+    }
+
+    fn blocked(target: &str, step: &str) -> Value {
+        json!({
+            "severity": "error", "code": code::STEP_FAILED.id, "target": target,
+            "cause": format!("target `{target}` did not run: step `{step}` failed; see /l/{target}.log"),
+            "tool_error": null, "notes": [], "location": null,
+        })
+    }
+
+    #[test]
+    fn a_step_that_failed_is_told_once_and_not_as_a_fault_of_each_target() {
+        let faults = ["api", "web", "e2e"].map(|target| blocked(target, "gen"));
+        let red = doc("red", "", &faults, &[json!({})]);
+        let told = "`gen` failed, so 3 targets did not run; see /l/api.log";
+        assert_eq!(lines(&red, true), [format!("✗ {told}")]);
+
+        let two = [&faults[..], &[blocked("docs", "seed")]].concat();
+        let said = doc("could_not_run", told, &two, &[]);
+        let other = "✗ `seed` failed, so 1 target did not run; see /l/docs.log";
+        assert_eq!(lines(&said, true), [other]);
+        assert_eq!(
+            Causes::of(&said).say("target `x` failed"),
+            "target `x` failed"
         );
     }
 

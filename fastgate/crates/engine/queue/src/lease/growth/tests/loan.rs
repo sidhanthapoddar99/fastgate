@@ -3,9 +3,8 @@
 use super::nested::{granted_on, private_queue, scoped, written};
 use super::*;
 use crate::history::MeasuredRun;
-use crate::launch::tests::startup_ack::wait_for;
 use crate::launch::{Launch, Started};
-use crate::machine::cgroup;
+use crate::machine::{cgroup, procs};
 use crate::store::LaunchRecord;
 use fastgate_base::sync::lock;
 use fastgate_schedule::model::Class;
@@ -43,7 +42,13 @@ impl Runs {
         else {
             panic!("unexpected cancellation")
         };
-        wait_for(&root.path().join("runs"));
+        // On a busy machine a run's slice can get very little CPU, and to fill memory takes some. So
+        // the command has as long as it lives, and no fixed time.
+        let launcher = procs::pin(started.pid()).unwrap();
+        while !root.path().join("runs").is_file() {
+            let ended = procs::exited_within(&launcher, Duration::from_millis(5)).unwrap();
+            assert!(!ended, "the command ended before it held its memory");
+        }
         Self {
             root,
             lease,
@@ -204,6 +209,23 @@ fn a_loan_never_becomes_the_runs_own() {
     run.end();
 }
 
+/// A run that waits for a higher limit of its own asks for that one when it borrows less, so the two
+/// never take turns to give up each other's question.
+#[test]
+fn a_loan_asks_for_no_less_than_the_run_awaits() {
+    let case = "lease::growth::tests::loan::a_loan_asks_for_no_less_than_the_run_awaits";
+    let Some(root) = private_queue(case) else {
+        return;
+    };
+    let run = Runs::new(root);
+    let events = run.events();
+    written(&run.lease, |record| record.promised_memory = Some(8 * GIB));
+    lock(&run.lease.raises).awaited = Some(8 * GIB);
+    assert_eq!(run.lend(&events, 2, 2), 2);
+    assert_eq!(run.stands(), (8, 8, 4));
+    run.end();
+}
+
 /// systemd cannot be asked for more memory of the run's own. That promise ends, and the run borrows
 /// and gives back as before.
 #[test]
@@ -318,6 +340,14 @@ fn the_queue_knows_what_a_run_holds_while_it_reads_the_machine() {
     assert!(held(scan.registered(&own).unwrap()) > OWN / 10 * 9);
     let peer = run.peer.as_ref().unwrap().registration();
     assert_eq!(held(scan.registered(&peer).unwrap()), 0, "it has no slice");
+    // The slice stands for a container around it.
+    let mut inside = run.lease.record().ticket.clone();
+    inside.bounds = vec![slice];
+    let limits = crate::admit::bounds_above(&inside, &mut scan.leases);
+    assert_eq!(limits[0].read.as_ref().unwrap().max, OWN);
+    let below = |run| scan.registered(run).unwrap().in_limits;
+    assert!(below(&own) > OWN / 10 * 9);
+    assert_eq!(below(&peer), 0);
     run.end();
 }
 
@@ -396,10 +426,11 @@ fn a_run_takes_back_what_its_worker_borrowed() {
     assert_eq!(run.stands(), (4, 4, 4));
     let after = run.record();
     assert!(after.width_since_ms.is_some(), "it has its own width again");
-    let width_since_ms = None;
+    let (width_since_ms, widths) = (None, before.widths.clone());
     assert_eq!(
         LaunchRecord {
             width_since_ms,
+            widths,
             ..after
         },
         before

@@ -350,13 +350,29 @@ pub const MAY_NOT_FIT: Code = Code {
     id: "FG6046",
     exit: ExitClass::Failed,
     title: "a file changed between a run's steps and its targets",
-    explain: "A step read a file, or may have read it, and then somebody changed the file before the \
+    explain: "A step read or made a file, or may have, and then somebody changed the file before the \
 targets that need the step started. The targets ran with what the step made from the old file, so \
 their results may not fit the files as they are now. No pass was stored for them. Run again to test \
-the current files. If a step itself writes the file, name it in the step's `outputs`. If the build \
-of another target writes it, such as a program in Cargo's target folder, name what each step reads in \
-its `inputs`: a step without them may have read every file. The warning never changes the exit code.",
+the current files. If a step itself writes the file, name it in the step's `outputs`. If another \
+target writes it, such as a program in Cargo's target folder, name what each step reads in its \
+`inputs`: a step without them may have read every file, or looked for one that is new. If no test \
+reads the file, add it to `.fastignore`. The warning never changes the exit code.",
     next: Some("fastgate run"),
+};
+
+pub const PASS_NOT_WITHDRAWN: Code = Code {
+    id: "FG6047",
+    exit: ExitClass::CouldNotRun,
+    title: "a failure could not end an older pass",
+    explain: "After a failure no older pass of the target over the same files may answer. fastgate \
+writes the failure down before it tells it. Where nothing can be written, such as on a full disk, it \
+deletes the target's stored passes instead. While the store takes no new file, no stored pass answers \
+at all, so each target runs. The message says which of these did not work. When an older pass could \
+not be withdrawn, it can answer again once the store can be written. When the disk did not confirm \
+the failure, only a power cut can lose it. Make room on the disk that holds fastgate's home, and run \
+the target once with `--no-cache` if you do not trust its next pass. The results of this run count, \
+and the warning never changes the exit code.",
+    next: Some("fastgate run --no-cache"),
 };
 
 pub const ALL: &[&Code] = &[
@@ -393,4 +409,5 @@ pub const ALL: &[&Code] = &[
     &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
     &MAY_NOT_FIT,
+    &PASS_NOT_WITHDRAWN,
 ];

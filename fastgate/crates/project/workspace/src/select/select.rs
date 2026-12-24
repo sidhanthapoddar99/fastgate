@@ -10,8 +10,9 @@
 
 use crate::boundary::Tracking;
 use crate::select::compiled::Compiled;
+use crate::select::hand::{Reasons, takes};
 use crate::select::matcher::RuleHit;
-use crate::select::model::{Model, RuleAction, RuleOrigin, Rung, SelectionKind};
+use crate::select::model::{Model, RuleAction, RuleOrigin, Rung};
 use crate::select::plan::{
     Changes, Covered, Fate, Outcome, PathTrace, Place, Plan, Planned, Reason, RuleRef, Why,
 };
@@ -26,12 +27,21 @@ pub fn select(compiled: &Compiled, changes: &Changes) -> Result<Plan, Vec<Diagno
     let Picked { reasons, reached } = pick(model, &traces);
     let outcome = if traces.is_empty() {
         Outcome::NothingChanged
-    } else if reasons.is_empty() {
+    } else if !reasons
+        .keys()
+        .any(|name| takes(model, (Rung::Test, None))(name))
+    {
         Outcome::AllIgnored
     } else {
         Outcome::Selected
     };
-    Ok(built(model, outcome, reasons, traces, reached))
+    Ok(built(
+        model,
+        (outcome, Rung::Test),
+        reasons,
+        traces,
+        reached,
+    ))
 }
 
 /// The plan when Git's list of changes cannot narrow the run, for `reason`, such as a tracked
@@ -51,12 +61,12 @@ pub fn every_automatic(
     let picked = model
         .targets
         .iter()
-        .filter(|(_, target)| target.rung == rung && target.selection != SelectionKind::OptIn)
+        .filter(|(_, target)| target.rung == rung)
         .map(|(name, _)| (name.clone(), vec![reason.clone()]))
         .collect();
     Ok(built(
         model,
-        Outcome::Selected,
+        (Outcome::Selected, rung),
         picked,
         paths,
         BTreeMap::new(),
@@ -107,7 +117,13 @@ pub fn full(compiled: &Compiled) -> fastgate_diag::Result<Plan> {
     }
     Ok(Plan {
         full_run: why,
-        ..built(model, Outcome::FullRun, picked, Vec::new(), BTreeMap::new())
+        ..built(
+            model,
+            (Outcome::FullRun, Rung::Test),
+            picked,
+            Vec::new(),
+            BTreeMap::new(),
+        )
     })
 }
 
@@ -233,34 +249,38 @@ fn fate(model: &Model, first: Option<&RuleHit<'_>>) -> Fate {
     }
 }
 
-/// The plan that runs what is `picked`, but for what another picked target covers.
+/// The plan that runs `all` that a run of `rung` takes, but for what another of them covers.
 fn built(
     model: &Model,
-    outcome: Outcome,
-    picked: BTreeMap<String, Vec<Reason>>,
+    (outcome, rung): (Outcome, Rung),
+    all: Reasons,
     paths: Vec<PathTrace>,
     reached: BTreeMap<String, BTreeSet<String>>,
 ) -> Plan {
+    let takes = takes(model, (rung, None));
+    let (picked, by_name) = all.into_iter().partition(|(name, _)| takes(name));
     let (run, covered) = split_covered(model, picked);
     Plan {
         outcome,
         run,
         covered,
+        by_name,
         full_run: Vec::new(),
         paths,
         reached,
+        led: BTreeSet::new(),
         cargo_checks: BTreeMap::new(),
     }
 }
 
-/// What the paths select: each selectable test target with its reasons, for each path whether it
-/// selected one, and every name each path reached.
+/// What the paths select: each test target with its reasons, also one that runs by name alone, and
+/// every name each path reached.
 struct Picked {
-    reasons: BTreeMap<String, Vec<Reason>>,
+    reasons: Reasons,
     reached: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Steps 1, 3, 4 and 5: the selectable test targets the paths read or reach, each with its reasons.
+/// Steps 1, 3, 4 and 5: the test targets the paths read or reach, each with its reasons.
 fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
     let mut picked = Picked {
         reasons: BTreeMap::new(),
@@ -294,10 +314,7 @@ fn pick(model: &Model, traces: &[PathTrace]) -> Picked {
                 .or_default()
                 .insert(t.path.clone());
         }
-        found.retain(|(name, _)| {
-            let target = &model.targets[name];
-            target.selection != SelectionKind::OptIn && target.rung == Rung::Test
-        });
+        found.retain(|(name, _)| model.targets[name].rung == Rung::Test);
         for (name, reason) in found {
             picked.reasons.entry(name).or_default().push(reason);
         }

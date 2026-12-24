@@ -18,6 +18,10 @@ pub fn wait_until(deadline: Instant, step: Duration, mut done: impl FnMut() -> b
         if remaining.is_zero() {
             return false;
         }
+        #[cfg(target_os = "linux")]
+        if crate::process::placing::nap(remaining).is_none() {
+            return false;
+        }
         fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(step.min(remaining));
     }

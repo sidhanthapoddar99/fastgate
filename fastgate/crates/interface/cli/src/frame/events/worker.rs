@@ -4,12 +4,15 @@
 //! affect the verdict.
 
 use super::{Live, seen::Seen};
+use fastgate_base::sync::lock;
+use fastgate_exec::process::placing;
 use fastgate_link::{
     Link,
     events::{Endpoint, EventSink, EventTail},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, sync::Mutex};
+use std::io;
+use std::sync::{Arc, Mutex};
 
 const VERSION: u32 = 2;
 
@@ -32,6 +35,8 @@ pub(crate) struct Channel<'a> {
     run: String,
     targets: Vec<String>,
     part: Option<String>,
+    /// Whether the worker names more of what it runs as it goes.
+    names_units: bool,
 }
 
 impl<'a> Channel<'a> {
@@ -80,7 +85,15 @@ impl<'a> Channel<'a> {
             run: run.into(),
             targets,
             part,
+            names_units: false,
         })
+    }
+
+    /// The channel of a gate's worker, which finds the units of its own rungs as it goes. It names
+    /// each one before it says anything of it.
+    pub(crate) fn with_units(mut self) -> Self {
+        self.names_units = true;
+        self
     }
 
     pub(crate) fn address(&self) -> &Endpoint {
@@ -136,9 +149,11 @@ impl<'a> Channel<'a> {
                     })
             }
             // The steps are the whole run's, and the model knows only those it planned.
-            Seen::Tool { .. } | Seen::Step { .. } => true,
+            Seen::Tool { .. } | Seen::Systemd | Seen::Step { .. } => true,
+            Seen::Unit { .. } => self.names_units,
             Seen::Start { target, part }
             | Seen::Around { target, part }
+            | Seen::Tests { target, part, .. }
             | Seen::Waits { target, part, .. }
             | Seen::Waited { target, part, .. } => owned(target) && in_part(part.as_ref()),
             Seen::End { target, .. } => owned(target),
@@ -154,6 +169,11 @@ impl<'a> Channel<'a> {
         }
         match (event.seen, event.case_failed) {
             (Some(seen), false) if self.owns(&seen) => {
+                if let Seen::Unit { name, .. } = &seen
+                    && !self.targets.contains(name)
+                {
+                    self.targets.push(name.clone());
+                }
                 (self
                     .deliver_seen
                     .get_mut()
@@ -172,7 +192,7 @@ impl<'a> Channel<'a> {
 /// The worker's end. It never blocks the run: what the foreground has not taken yet waits in a
 /// bounded buffer.
 pub(crate) struct Client {
-    sink: EventSink,
+    sink: Arc<Mutex<EventSink>>,
     run: String,
     part: Option<String>,
 }
@@ -180,11 +200,25 @@ pub(crate) struct Client {
 impl Client {
     /// The worker connects after it verifies its lease.
     pub(crate) fn open(address: &Endpoint, run: &str, part: Option<&str>) -> Option<Self> {
-        Some(Self {
-            sink: EventSink::open(address)?,
+        let client = Self {
+            sink: Arc::new(Mutex::new(EventSink::open(address)?)),
             run: run.into(),
             part: part.map(str::to_owned),
-        })
+        };
+        // Whichever thread of the worker waits, nobody else can say it meanwhile. Only the client
+        // itself holds the sink, because its end sends the rest and closes the channel.
+        let (sink, run, part) = (
+            Arc::downgrade(&client.sink),
+            client.run.clone(),
+            client.part.clone(),
+        );
+        placing::on_long_wait(move || {
+            if let Some(sink) = sink.upgrade() {
+                let (run, part) = (run.clone(), part.clone());
+                Self { sink, run, part }.send(Seen::Systemd);
+            }
+        });
+        Some(client)
     }
 
     pub(crate) fn send(&mut self, seen: Seen) {
@@ -196,7 +230,7 @@ impl Client {
             case_failed: false,
         };
         if let Ok(bytes) = serde_json::to_vec(&event) {
-            self.sink.send(&bytes);
+            lock(&self.sink).send(&bytes);
         }
     }
 
@@ -209,7 +243,53 @@ impl Client {
             seen: None,
             case_failed: true,
         };
-        self.sink.deliver(&serde_json::to_vec(&event)?)
+        lock(&self.sink).deliver(&serde_json::to_vec(&event)?)
+    }
+}
+
+/// The way on to the foreground for all that a gate's worker does: its own checks, each on its
+/// thread, and the runs that it starts, which send what they see to this process.
+pub(crate) struct Relay(Mutex<Client>);
+
+impl Relay {
+    pub(crate) fn open(address: &Endpoint, run: &str) -> Option<Self> {
+        Client::open(address, run, None).map(|client| Self(Mutex::new(client)))
+    }
+
+    /// For the units of `rung`, or without one for the targets of the tests.
+    pub(crate) fn on(&self, rung: Option<&'static str>) -> Tells<'_> {
+        Tells { relay: self, rung }
+    }
+}
+
+/// The relay, for what one rung of the gate runs.
+#[derive(Clone, Copy)]
+pub(crate) struct Tells<'a> {
+    relay: &'a Relay,
+    rung: Option<&'static str>,
+}
+
+impl Tells<'_> {
+    pub(crate) fn send(self, seen: Seen) {
+        lock(&self.relay.0).send(seen);
+    }
+
+    /// These are left to run. The foreground planned the targets of the tests itself.
+    pub(crate) fn left<'n>(self, names: impl Iterator<Item = &'n str>) {
+        let Some(rung) = self.rung else { return };
+        for name in names {
+            self.send(Seen::Unit {
+                rung: rung.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+    }
+
+    /// Stored passes answer these `targets`. Of a unit that they answer nobody was told.
+    pub(crate) fn answered<'n>(self, targets: impl Iterator<Item = &'n String>) {
+        if self.rung.is_none() {
+            targets.for_each(|name| self.send(Seen::reused(name)));
+        }
     }
 }
 

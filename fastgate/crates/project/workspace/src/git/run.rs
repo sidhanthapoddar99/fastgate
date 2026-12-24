@@ -158,6 +158,31 @@ pub(super) fn git_with(
     settle(args, allowed, asking(|| launch::output(c.args(args))))
 }
 
+/// As [`git_with`], started now and answered when the caller asks, so another question runs beside
+/// it.
+pub(super) fn git_started(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    index: Option<&Path>,
+) -> fastgate_diag::Result<impl FnOnce() -> fastgate_diag::Result<Ran>> {
+    let mut c = command(dir)?;
+    if let Some(index) = index {
+        c.env("GIT_INDEX_FILE", index);
+    }
+    c.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let timer = fastgate_base::trace::span("git");
+    let asked = launch::ask(&mut c);
+    Ok(move || {
+        let out = asked.and_then(launch::Asked::answer);
+        drop(timer);
+        settle(args, allowed, out)
+    })
+}
+
 /// As [`git`], with `input` written to git's standard input, for a batch command that reads its
 /// questions there. git may stop reading early and exit with an error, which its status reports.
 pub(super) fn git_input(
@@ -172,9 +197,9 @@ pub(super) fn git_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let _timer = fastgate_base::trace::span("git");
-    let out = asking(|| launch::spawn(&mut c)).and_then(|mut child| {
-        let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
-        let out = child.wait_with_output()?;
+    let out = launch::ask(&mut c).and_then(|mut asked| {
+        let written = asked.stdin().map(|mut stdin| stdin.write_all(input));
+        let out = asked.answer()?;
         match written {
             Some(Err(e)) if e.kind() != ErrorKind::BrokenPipe => Err(e),
             _ => Ok(out),
@@ -191,10 +216,11 @@ fn settle(
 ) -> fastgate_diag::Result<Ran> {
     let shown = format!("git {}", args.join(" "));
     let out = out.map_err(|e| {
-        fail(
-            &codes::git::GIT_FAILED,
-            format!("`{shown}` could not start: {e}"),
-        )
+        let how = match e.kind() {
+            ErrorKind::Interrupted => "was ended with fastgate".to_owned(),
+            _ => format!("could not start: {e}"),
+        };
+        fail(&codes::git::GIT_FAILED, format!("`{shown}` {how}"))
     })?;
     let code = out.status.code();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

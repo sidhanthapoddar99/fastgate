@@ -1,7 +1,7 @@
 //! The ID of a run: the same in every document that tells of it, and enough to ask about the run.
 
 use crate::common::{Sample, code, conforms, stderr, stdout};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::Path;
 
 /// The ID in this document, which must have the shape every ID has.
@@ -91,6 +91,14 @@ fn a_report_takes_the_same_ids_and_too_short_a_one_is_said_to_be() {
     }
 }
 
+/// The report and the row of a gate have the same list, which begins with its grant.
+fn says_what_it_held(gate: &Value, kept: &fastgate_analytics::commands::Command) {
+    let held = &gate["widths"]["entries"][0];
+    assert_eq!(held["kind"], "started", "{gate}");
+    assert_eq!(json!(kept.grant_threads), held["threads"]);
+    assert_eq!(json!(kept.widths), gate["widths"]);
+}
+
 #[test]
 fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
     if crate::common::guard_off() {
@@ -115,6 +123,7 @@ fn a_gate_has_an_id_and_its_log_folder_names_it_too() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].short_id.as_deref(), gate["short_id"].as_str());
     assert_eq!(found[0].report.as_deref(), Some(report));
+    says_what_it_held(&gate, &found[0]);
     let short = id_in(&gate);
     for named in [short.as_str(), folder] {
         let out = draft(&sample, named);

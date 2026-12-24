@@ -126,6 +126,8 @@ pub struct Ignored {
     pub(super) read_parents: Digests,
     /// Only the final look classifies new entries. Handed-off starts never publish outputs.
     reads: Option<(PathBuf, crate::globs::GlobScope)>,
+    /// The files that a command names. A handed-off start does not know them.
+    scripts: Option<BTreeSet<PathBuf>>,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -189,6 +191,7 @@ impl Ignored {
             revisions: handoff.revisions,
             read_parents: handoff.read_parents,
             reads: None,
+            scripts: None,
             folders: handoff.folders,
             packages: handoff.packages,
             homes: handoff.homes,
@@ -345,7 +348,7 @@ impl Ignored {
     /// across processes, when these file rows already hold every file a read reaches, while a
     /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
     /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
-    /// a command compares the folders' stamps with [`Self::same_read_parents`], and the steps' own
+    /// a command compares the folders' stamps with [`Self::moved_read_parents`], and the steps' own
     /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
@@ -359,6 +362,13 @@ impl Ignored {
             let left = |path: &str| leaves_out(Path::new(path.trim_end_matches('/')));
             hash.update(digest(rows.iter().filter(|(path, _)| !left(path))));
         }
+    }
+
+    /// The digest of what the ignored files hold, whoever wrote them again, but not of the paths that
+    /// `leaves_out` accepts.
+    pub(crate) fn content_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        let rows = self.installed.iter().chain(&self.files);
+        digest(rows.filter(|(path, _)| !leaves_out(Path::new(path.trim_end_matches('/')))))
     }
 
     /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
@@ -389,7 +399,8 @@ fn digest<'d>(digests: impl IntoIterator<Item = (&'d String, &'d [u8; 32])>) -> 
 fn named(walk: &mut Walk<'_>, entries: &Entries) -> Result<Vec<String>, Stop> {
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder).is_some()) {
+        let proof = walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder));
+        if walk.left_to_watch(path, proof) {
             continue;
         }
         if *folder {
@@ -470,6 +481,7 @@ fn collect(
     } = walk;
     unwatched.sort_unstable();
     uncovered.sort_unstable();
+    uncovered.dedup();
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
@@ -499,6 +511,7 @@ fn collect(
     Ok(Ignored {
         read_parents,
         reads: Some(globs.into_reads()),
+        scripts: Some(wanted.scripts.iter().cloned().collect()),
         installed: packages.content,
         visited: cover.listed,
         files: read.files,
@@ -540,7 +553,7 @@ fn name(path: &str) -> &str {
 
 /// Whether the file at `path` is one that tools and editors leave. A link never is, because it can
 /// lead to a folder whose files count, whatever its name.
-fn noise(path: &str, link: bool) -> bool {
+pub fn noise(path: &str, link: bool) -> bool {
     let name = name(path);
     let left = name == ".DS_Store"
         || name.starts_with(".coverage")

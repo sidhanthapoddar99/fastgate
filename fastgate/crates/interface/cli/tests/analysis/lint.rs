@@ -1,6 +1,8 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
 mod fifo;
+#[cfg(target_os = "linux")]
+mod leftover;
 mod passes;
 mod room;
 mod scan_window;
@@ -645,7 +647,7 @@ fn a_later_unit_cannot_invalidate_an_earlier_native_only_input() {
         &config,
         format!(
             r#"
-[share]
+[machine]
 cpu = "1"
 {units}
 [target.second]

@@ -4,7 +4,9 @@ mod cause;
 mod chosen;
 pub(crate) mod facts;
 pub(crate) mod fault;
+mod graphbox;
 mod log;
+mod runbox;
 mod table;
 mod timebox;
 pub(crate) mod timeline;
@@ -18,7 +20,8 @@ use crate::pages::{Detail, Room, Tile};
 use crate::theme::Role;
 use crate::widgets::{APART, details};
 use ratatui::text::{Line, Span};
-pub(crate) use timebox::{TimeBox, scrolled};
+pub(crate) use runbox::{Click, RunBox, head};
+pub(crate) use timebox::scrolled;
 
 /// The scale, the whole run and one target: the time line says nothing with fewer.
 pub(crate) const TIMELINE: usize = 3;

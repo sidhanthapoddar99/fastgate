@@ -72,6 +72,8 @@ fastgate-fake-systemd.workspace = true
 
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-git"] }
+# A test can hold a run between two steps of the store of passes, to kill it there.
+fastgate-cache = { workspace = true, features = ["test-steps"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's, and has the fake

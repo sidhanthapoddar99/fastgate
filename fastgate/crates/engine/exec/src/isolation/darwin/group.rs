@@ -6,7 +6,6 @@
 use super::census::Leader;
 use super::source::{Native, Proc, ProcSource, Read, own_session};
 use super::stop::Kernel;
-#[cfg(any(target_os = "macos", test))]
 use super::stop::Signals;
 use super::tracker::Tracker;
 use super::watch::Watch;
@@ -30,6 +29,10 @@ pub struct Group {
     leader: Identity,
     watch: Watch,
     ended: Option<ExitStatus>,
+    /// Whether another fastgate leads the group, which asks what it started itself to end.
+    pub(super) passes_a_stop_on: bool,
+    /// Whether the leader alone was asked to end.
+    rest_unasked: bool,
 }
 
 /// A start whose group began but whose leader could not be read: its group was killed, but nothing
@@ -90,6 +93,8 @@ impl Group {
             leader: identity,
             watch,
             ended: None,
+            passes_a_stop_on: fastgate_base::own_program::runs_as(command.get_program()),
+            rest_unasked: false,
         })
     }
 
@@ -144,8 +149,26 @@ impl Group {
         }
     }
 
+    /// Asks each member to end once: the leader alone when it asks the others itself.
+    pub fn ask(&mut self) -> Result<(), String> {
+        if !self.passes_a_stop_on {
+            return self.stop(StopStep::Polite);
+        }
+        self.rest_unasked = true;
+        self.signal_leader_polite()
+    }
+
+    /// Asks what such a leader left behind, once it has ended.
+    pub fn ask_rest(&mut self) -> Result<(), String> {
+        match self.rest_unasked && self.ended.is_some() {
+            true => self.stop(StopStep::Polite),
+            false => Ok(()),
+        }
+    }
+
     /// Sends one step of a stop to every member.
     pub fn stop(&mut self, step: StopStep) -> Result<(), String> {
+        self.rest_unasked = false;
         if self.child.is_none() {
             return Ok(());
         }
@@ -155,7 +178,6 @@ impl Group {
     /// Sends `SIGTERM` once to the held leader process alone, leaving descendant process groups
     /// for the leader to stop. Because the leader stays unreaped while `self.child` is held, its
     /// PID cannot name another process.
-    #[cfg(any(target_os = "macos", test))]
     pub fn signal_leader_polite(&mut self) -> Result<(), String> {
         if self.child.is_none() || self.ended.is_some() {
             return Ok(());

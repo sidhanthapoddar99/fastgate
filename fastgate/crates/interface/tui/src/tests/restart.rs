@@ -377,6 +377,26 @@ fn every_page_and_every_tab_is_opened_again_as_itself() {
         s.press("R");
         assert_eq!(next(&handed(&s)[0]).app().scope.look.tab, tab);
     }
+    // Analytics, on each of its tabs, against another version and on an export.
+    for (turns, chosen) in [
+        "",
+        "w down enter",
+        "",
+        "e down enter",
+        "e down enter p harbor enter",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut s = at("7 esc up enter");
+        s.press(&"v ".repeat(turns));
+        s.press(chosen);
+        let study = s.app().scope.study.clone();
+        assert_eq!(study.export.is_some(), chosen.starts_with('e'));
+        assert_eq!(study.versions.is_some(), chosen.starts_with('w'));
+        s.press("R");
+        assert_eq!(next(&handed(&s)[0]).app().scope.study, study);
+    }
 }
 
 #[test]

@@ -3,12 +3,14 @@
 
 use super::table::{self, Task};
 use fastgate_base::bounded_io;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::proc::{self, Seen, stat_path};
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
 use std::io;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 mod ancestry;
 mod tree;
@@ -120,10 +122,6 @@ fn reap_adopted(exited: Vec<u32>) {
     });
 }
 
-pub fn signal(direct: u32, sig: Signal) -> Result<(), String> {
-    signal_descendants(members(direct)?.into_keys(), sig)
-}
-
 /// A process list supplies candidates only. Read ancestry after opening the pidfd, so even
 /// a list from a replacement cgroup cannot authorize a signal to someone else's process.
 pub fn signal_descendants(
@@ -136,8 +134,32 @@ pub fn signal_descendants(
 
 /// Whether process `pid` is one of `these` descendants of this process, or runs below one of them. A
 /// process whose parent ended runs below whoever the kernel gave it to.
-pub fn held_by(pid: u32, these: &std::collections::BTreeSet<u32>) -> Result<bool, String> {
+pub(super) fn held_by(pid: u32, these: impl Fn(u32) -> bool) -> Result<bool, String> {
     climb(pid, look, among(these, std::process::id()))
+}
+
+/// Whether process `pid` is there and still runs something.
+pub(super) fn runs(pid: u32) -> Result<bool, String> {
+    task_of(pid).map(|task| task.is_some_and(|task| task.runs()))
+}
+
+/// Whether process `pid` is another fastgate that catches `SIGTERM`. It catches it only to end what
+/// it started, so a stop leaves that to it. One that is not told apart gets the signal like any other
+/// process, and all below it do too.
+pub(super) fn passes_a_stop_on(pid: u32) -> bool {
+    let status = format!("/proc/{pid}/status");
+    let ours = move || Ok(fastgate_base::own_program::runs_in(pid));
+    bounded_io::text(status.as_ref()).is_ok_and(|status| catches(&status, Signal::TERM))
+        && bounded_io::with_deadline(ours).unwrap_or(false)
+}
+
+/// Whether the process with this `status` file has a handler for `signal`.
+fn catches(status: &str, signal: Signal) -> bool {
+    let caught = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigCgt:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+    caught.is_some_and(|mask| mask >> (signal.as_raw() - 1) & 1 == 1)
 }
 
 /// Signals every eligible descendant in `candidates`, continuing past per-process failures so later
@@ -189,10 +211,18 @@ fn processes() -> Result<BTreeMap<u32, Task>, String> {
 }
 
 fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
-    let end = Instant::now() + bounded_io::READ_TIMEOUT;
-    table::entries(|path| bounded_io::text_now(path).map(String::into_bytes))?
+    listed(|path| bounded_io::text_now(path).map(String::into_bytes))
+}
+
+/// Stops at the limit of the read around it, because nobody waits for the answer after that. It has no
+/// shorter one of its own: on a busy machine a run would lose its result by that.
+fn listed(read: impl Fn(&Path) -> io::Result<Vec<u8>>) -> Result<BTreeMap<u32, Task>, String> {
+    let end = bounded_io::call_cutoff();
+    table::entries(read)?
         .map(|entry| match entry {
-            _ if Instant::now() >= end => Err("process group listing deadline elapsed".into()),
+            _ if end.is_some_and(MonotonicDeadline::expired) => {
+                Err("process group listing deadline elapsed".into())
+            }
             entry => entry,
         })
         .collect()
@@ -216,8 +246,20 @@ mod sweep_tests;
 
 #[cfg(test)]
 mod signal_tests {
-    use super::signal_candidates;
+    use super::{Signal, catches, signal_candidates};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn only_a_handler_of_its_own_counts_as_caught() {
+        let term = |status| catches(status, Signal::TERM);
+        assert!(term(
+            "SigIgn:\t0000000000000000\nSigCgt:\t0000000000004002\n"
+        ));
+        assert!(!term(
+            "SigIgn:\t0000000000004000\nSigCgt:\t0000000000000002\n"
+        ));
+        assert!(!term("State:\tZ (zombie)\n"));
+    }
 
     #[test]
     fn a_permission_error_does_not_skip_later_candidates_or_hide_earlier_deliveries() {

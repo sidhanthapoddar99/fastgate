@@ -3,8 +3,8 @@
 use super::*;
 
 /// A live run on one thread with 4 GiB that may grow to 16, whose slice is not there, so systemd
-/// never raises its limit.
-fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
+/// never raises its limit. The store's folder stands for a cgroup above it, without a limit.
+pub(super) fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
     sliceless(store, false, 0)
 }
 
@@ -22,6 +22,7 @@ fn sliceless(store: &Store, lends: bool, wanted: u64) -> (Lease, CapacityEvents)
         ..Default::default()
     });
     ticket.ask = ticket.ask.granted(4 * GIB);
+    ticket.bounds = vec![store.root().to_path_buf()];
     let record = model::Lease::fixture(ticket, 1);
     let mut launch = LaunchRecord::for_ticket(&record.ticket);
     launch.stage = Stage::Running;
@@ -75,7 +76,29 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     let admission = store.admission().unwrap();
     let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
     // Eight of sixteen free threads get half of the 22 GiB that are free and the 2 it holds.
-    assert_eq!(offer.unwrap().1, 12 * GIB);
+    assert_eq!(offer.unwrap().memory, 12 * GIB);
+}
+
+/// A limit above the run counts all that the run holds, its file cache too, so all of that is the
+/// run's own to spend again.
+#[test]
+fn a_run_that_grows_below_a_limit_is_not_kept_from_its_own_memory() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (_lease, events) = without_a_slice(&store);
+    let slice = store.root().join("no.slice");
+    std::fs::create_dir(&slice).unwrap();
+    for dir in [store.root(), &slice] {
+        std::fs::write(dir.join("memory.current"), (4 * GIB).to_string()).unwrap();
+        let stat = format!("anon {GIB}\nshmem 0\ninactive_file {}\n", 3 * GIB);
+        std::fs::write(dir.join("memory.stat"), stat).unwrap();
+    }
+    let limit = store.root().join("memory.max");
+    std::fs::write(limit, (24 * GIB).to_string()).unwrap();
+    let admission = store.admission().unwrap();
+    let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
+    // Eight of sixteen free threads get half of the 24 GiB.
+    assert_eq!(offer.unwrap().memory, 12 * GIB);
 }
 
 /// The queue's lock fails once the limit was asked for, so nobody hears how that ended. The run

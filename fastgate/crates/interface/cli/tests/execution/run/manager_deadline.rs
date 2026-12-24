@@ -4,7 +4,7 @@ use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// systemd has 20 s to make a slice, and that wait is none of the target's time: a target whose limit
+/// systemd has its own time to make a slice, and that wait is none of the target's time: a target whose limit
 /// is over by then still runs, and has work to do for a moment.
 #[test]
 fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
@@ -33,7 +33,7 @@ fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
 }
 
 /// A systemd that does not answer holds no run for as long as its target may take: the lease's slice is
-/// asked for with 20 s, which a stand-in for `busctl` writes down.
+/// asked for with the time that any start gives systemd, which a stand-in for `busctl` writes down.
 #[test]
 fn a_leases_slice_is_not_asked_for_with_the_limit_of_the_target() {
     if guard_off() {
@@ -59,7 +59,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
         let mut words = call.split(' ');
         let time = words.find_map(|word| word.strip_prefix("--timeout=")?.strip_suffix("us"));
         let time = Duration::from_micros(time.expect("a time").parse().expect("a number"));
-        let most = Duration::from_secs(20);
+        let most = fastgate_exec::process::placing::PLACEMENT;
         assert!(time > most / 2 && time <= most, "{call}");
     }
 }

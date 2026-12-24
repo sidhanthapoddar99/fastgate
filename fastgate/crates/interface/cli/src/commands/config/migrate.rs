@@ -142,6 +142,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("dry_run", opts.dry_run || opts.check)
         .field("files", &report.files)
         .field("extra_json_old_keys", &report.extra_json_old_keys)
+        .field("unbounded_targets", &report.unbounded_targets)
         .diagnostics(diagnostics)
         .exit(exit);
     if let Some(note) = report.global_note {
@@ -188,18 +189,35 @@ fn render_text(
     if !report.extra_json_old_keys.is_empty() {
         text.push_str("fastgate.extra.json is not rewritten automatically; old keys found:\n");
         for item in &report.extra_json_old_keys {
-            text.push_str(&format!(
-                "  {} -> {} ({})\n",
-                item.old_key,
-                item.new_key,
-                item.file.display()
-            ));
+            let to = match &item.new_key {
+                Some(new) => format!("-> {new}"),
+                None => "goes, and nothing took its place".to_owned(),
+            };
+            let file = item.file.display();
+            text.push_str(&format!("  {} {to} ({file})\n", item.old_key));
         }
+    }
+    if let Some(who) = some_of(&report.unbounded_targets) {
+        text.push_str(&format!(
+            "note: a limit above one thread goes from {who}. If a service that such a suite starts \
+             has a fixed size, give it room for all workers\n"
+        ));
     }
     if let Some(note) = report.global_note {
         text.push_str(&format!("note: {note}\n"));
     }
     text
+}
+
+/// The first of `targets`, and how many more there are.
+fn some_of(targets: &[String]) -> Option<String> {
+    const SHOWN: usize = 3;
+    let first = targets.iter().take(SHOWN).map(|name| format!("`{name}`"));
+    let shown = first.reduce(|all, name| format!("{all}, {name}"))?;
+    Some(match targets.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    })
 }
 
 #[cfg(test)]

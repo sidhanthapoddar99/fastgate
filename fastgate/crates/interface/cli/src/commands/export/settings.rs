@@ -53,7 +53,7 @@ mod tests {
     fn a_settings_file_shows_its_keys_and_only_plain_values() {
         let text = rendered(
             "fastgate.toml",
-            b"[target.t]\nrunner = 'command'\ncommand = ['curl', '-H', 'x']\nthreads = 2\n\
+            b"[target.t]\nrunner = 'command'\ncommand = ['curl', '-H', 'x']\nparallel = true\n\
               [boundary.b.env]\nAPI_TOKEN = 'abc'\n",
         )
         .expect("read");
@@ -61,8 +61,8 @@ mod tests {
             text,
             "boundary.b.env.API_TOKEN = (text, left out)\n\
              target.t.command = (3 values, left out)\n\
-             target.t.runner = \"command\"\n\
-             target.t.threads = 2\n"
+             target.t.parallel = true\n\
+             target.t.runner = \"command\"\n"
         );
         assert!(rendered("tui.toml", b"theme = = 1").is_none());
         assert!(rendered("x.json", b"{\"a\": // no\n 1}").is_none());

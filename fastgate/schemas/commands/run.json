@@ -38,6 +38,7 @@
           "enum": ["every_change_ignored", null],
           "description": "Verified reason an empty run passed, when there was one."
         },
+        "widths": { "$ref": "envelope.json#/$defs/widths" },
         "stopped": {
           "oneOf": [
             { "type": "null" },
@@ -811,8 +812,8 @@
           "description": "From the run's grant to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and when the run has no grant time of its own."
         },
         "in_run_queue_reason": {
-          "enum": ["setup", "threads", "memory", "copies", "serial"],
-          "description": "The first group starts after setup. Later groups waited for threads, for the run's memory, for a free copy of a kept service, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
+          "enum": ["setup", "threads", "memory", "copies", "builds", "serial"],
+          "description": "The first group starts after setup. Later groups waited for threads, for the run's memory, for a free copy of a kept service, for a command that builds in the same folder, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
         },
         "idle_ms": {
           "type": ["integer", "null"],
@@ -1099,7 +1100,7 @@
           "additionalProperties": false,
           "properties": {
             "budget_ms": { "type": "integer", "minimum": 0 },
-            "threads": { "type": "integer", "minimum": 1 },
+            "parallel": { "type": "boolean", "description": "Whether the target may use more than one thread at once. Only there when that is not what its runner does without the setting." },
             "timeout_ms": { "type": "integer", "minimum": 0 }
           }
         },

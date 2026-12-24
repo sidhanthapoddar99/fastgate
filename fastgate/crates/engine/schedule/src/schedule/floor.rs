@@ -11,7 +11,7 @@
 use super::share::{self, LONG_MS};
 use super::walk::{Pass, Walk};
 use super::{Live, Patience, Reason, Room, Waiter};
-use crate::model::{Class, Grant, Lease, Machine, Ticket};
+use crate::model::{Class, Grant, Lease, Machine, Pace, Ticket};
 
 /// The floor is this part of the most threads the suite could hold with nothing else running...
 const FLOOR_PART: u32 = 4;
@@ -27,9 +27,10 @@ pub const SETTLE_MOST_MS: u64 = 10_000;
 
 /// How long a suite the floor holds waits for it beside `leases`, or `None` when the floor leaves
 /// `t` alone: a run that is no suite of its own, has a fixed width, is known to end within
-/// [`LONG_MS`], or was measured but has no pace, because it must start before it could wait for a
-/// better width. A suite nothing has measured may be long, so the floor holds it.
-fn settle_ms(t: &Ticket, leases: &[Live]) -> Option<u64> {
+/// [`LONG_MS`] on the `offered` threads, or was measured but has no pace, because it must start
+/// before it could wait for a better width. A suite nothing has measured may be long, so the floor
+/// holds it.
+fn settle_ms(t: &Ticket, offered: u32, leases: &[Live]) -> Option<u64> {
     let suite = t.who.class == Class::Suite
         && t.ask.threads_max > t.ask.threads_min
         && !t.ask.alone
@@ -43,7 +44,12 @@ fn settle_ms(t: &Ticket, leases: &[Live]) -> Option<u64> {
         (None, Some(_)) => None,
         (Some(pace), expected) => {
             let best = expected.map_or(pace.wall_ms, |ms| ms.min(pace.wall_ms));
-            (best >= LONG_MS).then(|| (best / SETTLE_PART).clamp(SETTLE_LEAST_MS, SETTLE_MOST_MS))
+            let now = Pace {
+                wall_ms: best,
+                ..pace
+            }
+            .wall_at(offered);
+            (now >= LONG_MS).then(|| (best / SETTLE_PART).clamp(SETTLE_LEAST_MS, SETTLE_MOST_MS))
         }
     }
 }
@@ -88,11 +94,13 @@ pub fn expected(machine: &Machine, leases: &[Live], t: &Ticket) -> Live {
         },
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         remaining_threads: None,
         cpu_threads: None,
         age_ms: 0,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }
 }
@@ -114,7 +122,8 @@ impl Walk<'_> {
         let Reason::Narrow { free, .. } = *reason else {
             return None;
         };
-        let settled = settle_ms(&w.ticket, pass.leases).is_some_and(|ms| pass.waited_ms >= ms);
+        let settle = settle_ms(&w.ticket, free, pass.leases);
+        let settled = settle.is_some_and(|ms| pass.waited_ms >= ms);
         (w.patience == Patience::Its && settled).then_some(free)
     }
 
@@ -131,7 +140,7 @@ impl Walk<'_> {
             Patience::Since(ms) => ms,
             Patience::Its => 0,
         };
-        let within_ms = settle_ms(&w.ticket, leases)?.checked_sub(waited)?;
+        let within_ms = settle_ms(&w.ticket, offered, leases)?.checked_sub(waited)?;
         (within_ms > 0).then_some(Reason::Narrow {
             need,
             free: offered,

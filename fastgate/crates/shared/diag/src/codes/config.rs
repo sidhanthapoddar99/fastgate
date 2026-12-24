@@ -126,8 +126,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
-`general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+`general.include` belong only in `fastgate.toml`; `config-dir` belongs in `fastgate.toml` or \
+`fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
 all of `[retention]` except `max-pass-bytes`. Rules, steps and groups belong in project files, a \
 boundary and its targets in `.fastgate/boundaries/<name>.toml`, and the paths every boundary leaves out in \
 `.fastignore`.",
@@ -260,7 +260,7 @@ pub const ALL: &[&Code] = &[
     &MOVED_RESERVE,
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
-    &IGNORED_CACHE_EXCLUDES,
+    &KEY_WITHOUT_EFFECT,
     &DEPRECATED_KEY,
     &DUPLICATE_KEY,
     &MIN_VERSION,
@@ -291,21 +291,23 @@ pub const ALL: &[&Code] = &[
     &LOCAL_CHANGES_GATE,
     &OLD_CONFIG,
     &COMPILED_READ,
+    &CTEST_READS,
+    &PROGRAMS_RUN,
 ];
 
-pub const IGNORED_CACHE_EXCLUDES: Code = Code {
+pub const KEY_WITHOUT_EFFECT: Code = Code {
     id: "FG2032",
     exit: ExitClass::Usage,
-    title: "the built-in directory list has no effect when git-ignore is on",
-    explain: "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
-    next: Some("fastgate config explain cache.default-excludes"),
+    title: "this config key does nothing any more",
+    explain: "The keys `git-ignore` and `cache.default-excludes` once said which ignored files a pass counts. fastgate decides that itself now, for every target alike. To count a file that Git ignores, name it in the target's `reads`, in a boundary's `include` or with a `!` line in `.fastignore`. To leave one out, add it to `.fastignore`. Then take the key out.",
+    next: Some("fastgate config show"),
 };
 
 pub const DEPRECATED_KEY: Code = Code {
     id: "FG2033",
     exit: ExitClass::Failed,
-    title: "this config key has moved to a new table",
-    explain: "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
+    title: "this config key is an old one",
+    explain: "An old key name still loads during the transition window, with a warning that names what took its place. A table that nothing took the place of, `[share]`, is read no more. Migrating the config puts the new names in and takes the rest out.",
     next: Some("fastgate config migrate"),
 };
 
@@ -349,7 +351,7 @@ pub const BAD_SET: Code = Code {
     id: "FG2038",
     exit: ExitClass::Usage,
     title: "invalid --set override or disallowed key",
-    explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. Only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` can override machine settings for one command. A project file cannot set the reserve. Legacy names, scope keys and new targets, rules or groups are refused.",
+    explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `parallel` or `timeout` on an existing target. Only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` can override machine settings for one command. A project file cannot set the reserve. Legacy names, scope keys and new targets, rules or groups are refused.",
     next: Some("fastgate config show"),
 };
 
@@ -457,6 +459,22 @@ pub const COMPILED_READ: Code = Code {
     next: Some("fastgate check"),
 };
 
+pub const CTEST_READS: Code = Code {
+    id: "FG2064",
+    exit: ExitClass::Usage,
+    title: "a command target runs CTest, and its pass counts no header that the config leaves out",
+    explain: "A warning. A target with `runner = \"command\"`, or one of its steps, calls ctest. fastgate does not know what the compiler read for such a target, so its pass counts only the files that its boundary and its reads name. An edit to a header elsewhere leaves the pass as it is, and a test that this edit breaks still answers green. `runner = \"cmake\"` builds and runs the same tests and counts every header that the compiler read. A target that sets cache-inputs to never keeps no pass and gets no warning.",
+    next: Some("fastgate help config-files"),
+};
+
+pub const PROGRAMS_RUN: Code = Code {
+    id: "FG2065",
+    exit: ExitClass::Usage,
+    title: "ignored files keep the tests of a CMake target from keeping passes of their own",
+    explain: "A warning. A `[cmake]` entry in `.fastgate/reads.toml` lets a test keep its own pass, so an edit starts only the tests whose programs changed. While the tests run, fastgate watches the files in the target's reach that Git ignores and nothing names. One of them was opened or is new, or not all could be watched. Nobody can tell whether a test read it and which, so no test that ran keeps a pass of its own, and each runs again after the next edit. The target's own pass is not touched. If another program did it, such as an editor that indexes the checkout or a build of your own, the next run can keep them. Add a folder or a file that no test reads to `.fastignore`. Name one that a test reads in the test's `[cmake]` entry and in the target's reads.",
+    next: Some("fastgate config show"),
+};
+
 pub const TRACKED_IGNORED: Code = Code {
     id: "FG2049",
     exit: ExitClass::Usage,
@@ -477,7 +495,7 @@ pub const UNWATCHED_FOLDER: Code = Code {
     id: "FG2051",
     exit: ExitClass::Usage,
     title: "some ignored files could not be watched",
-    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. The pass is still stored. Name the files that tests read in include. Set warnings.unwatched-folder to false to silence this warning.",
+    explain: "On Linux, fastgate watches the ignored files that a boundary's key leaves out while its test runs. A folder could not be watched, more folders were found than one watch takes, or events were lost, so a read there can go unseen. The pass is still stored. If tests read such files, name them in reads. Set warnings.unwatched-folder to false to silence this warning.",
     next: Some("fastgate config show"),
 };
 

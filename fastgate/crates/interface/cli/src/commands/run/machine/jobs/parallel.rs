@@ -8,6 +8,7 @@ mod report;
 mod retry;
 mod reused;
 mod services;
+mod turns;
 
 use super::super::builds;
 use super::super::idle::{During, Looks};
@@ -30,8 +31,10 @@ use fastgate_run::session::{
     graph::{Completion, Graph, Observation, State},
     resource_order::Stop,
 };
+use fastgate_run::verdict_cache::Waited;
 use fastgate_run::verdict_cache::built_beside::Builds;
 use fastgate_run::verdict_cache::unsettled::{Unsettled, may_not_fit};
+use fastgate_run::width::{Ready, split};
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,6 +135,8 @@ struct Batch {
     waits: BTreeMap<JobId, WaitFor>,
     /// The slots and the memory of the run's suites, beside its Rust builds and cases.
     suites: super::suites::Suites,
+    /// The targets that take turns, because they build in one folder.
+    turns: turns::Turns,
     /// Each leaf's place in the run's order, from 1. The shared steps go before them all.
     places: BTreeMap<JobId, u32>,
     results: BTreeMap<JobId, Settled>,
@@ -148,6 +153,8 @@ struct Batch {
     sampled: BTreeSet<String>,
     /// What the coordinator's look left for the workers of the targets that run.
     handoff: Option<reused::Handoff>,
+    /// What the run waited for in vain before its first worker.
+    waited: Waited,
     /// What each leaf that needs steps depended on at the last look before its worker.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
     /// Where the build tools of the leaves that run write in the checkout.
@@ -267,6 +274,7 @@ impl Driver<'_, '_> {
             shares: BTreeMap::new(),
             waits: BTreeMap::new(),
             suites: Default::default(),
+            turns: Default::default(),
             places: BTreeMap::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
@@ -277,6 +285,7 @@ impl Driver<'_, '_> {
             stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
             handoff: None,
+            waited: (self.work.answered).map_or_else(Waited::default, |a| a.waited.clone()),
             baseline: Default::default(),
             writes: Builds::default(),
             starts: Starts::new(),
@@ -297,6 +306,7 @@ impl Driver<'_, '_> {
                 .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
         }
         batch.places = batch.graph.nodes().cloned().zip(1..).collect();
+        batch.turns = self.turns(&batch.graph);
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let (plan, selection) = (self.ctx.run_worker.as_ref(), self.work.selection);
@@ -327,7 +337,7 @@ impl Driver<'_, '_> {
             Ok(())
         };
         if driven.is_err() || retired.is_err() || fastgate_diag::exit_code(&batch.warnings) != 0 {
-            self.end_borrowed(&batch, &dir);
+            self.end_borrowed(&mut batch, &dir);
         }
         // No worker is left to read it.
         batch.handoff = None;
@@ -356,7 +366,7 @@ impl Driver<'_, '_> {
     /// Ends the older pass of each started leaf that used a shared service, in a run that could not
     /// vouch for its services to the end. A leaf's own worker sees only its own end. One that hands
     /// back a pass of its own was looked up, so its start ended the older one.
-    fn end_borrowed(&self, batch: &Batch, dir: &fastgate_base::fs::claimed::Claimed) {
+    fn end_borrowed(&self, batch: &mut Batch, dir: &fastgate_base::fs::claimed::Claimed) {
         if self.interrupt.requested() {
             return;
         }
@@ -374,7 +384,8 @@ impl Driver<'_, '_> {
             .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
         let leaves = borrowed.map(str::to_owned).collect();
         let lease = (self.lease, Stands::Inside);
-        self.work.end_passes(self.home, dir, &leaves, lease);
+        let (said, _) = self.work.end_passes(self.home, dir, &leaves, lease);
+        batch.warnings.extend(said);
     }
 
     /// Place the builds left after reuse.
@@ -646,8 +657,9 @@ impl Driver<'_, '_> {
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let run = runs[id].clone();
                 let job = self.job(id, (run.clone(), threads), (&batch.builds, allowance, logs))?;
-                let leaf = LeafWork {
+                let mut leaf = LeafWork {
                     shared,
+                    waited: batch.waited.clone(),
                     prepared: batch
                         .prepared
                         .as_ref()
@@ -656,6 +668,8 @@ impl Driver<'_, '_> {
                         .map(|mut prepared| {
                             let unsettled = batch.unsettled.get(id.run_name());
                             prepared.seal.unsettled = unsettled.map(|found| found.why.clone());
+                            prepared.seal.unanswered =
+                                unsettled.and_then(|found| found.unanswered.clone());
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
                                 prepared.seal.beside.clone_from(&row.beside);
@@ -688,7 +702,16 @@ impl Driver<'_, '_> {
                         .map(|file| file.seal.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
+                    of_gate: self
+                        .ctx
+                        .run_worker
+                        .as_ref()
+                        .is_some_and(crate::frame::WorkerPlan::of_gate),
                 };
+                // The shared steps may have made what a tool waited for.
+                if leaf.prepared.is_some() {
+                    leaf.waited.reopen();
+                }
                 if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;
@@ -773,14 +796,26 @@ impl Driver<'_, '_> {
         Ok(runs)
     }
 
-    /// What each leaf that could start and is not in `started` waits for: the run's memory, what its
-    /// service lacks, or threads.
+    /// The turns of the leaves that no stored pass has answered.
+    fn turns(&self, graph: &Graph<RunId>) -> turns::Turns {
+        let project = (self.work.loaded, self.home, self.work.project);
+        let left = graph
+            .nodes()
+            .filter(|id| graph.state(id) == Some(State::Ready));
+        crate::languages::of_project(project, None, |languages| {
+            turns::Turns::of(self.work.loaded, languages, &self.lease.env(), left)
+        })
+    }
+
+    /// What each leaf that could start and is not in `started` waits for: a build in its folder, the
+    /// run's memory, what its service lacks, or threads.
     fn waits(&self, batch: &Batch, started: &BTreeMap<JobId, u32>) -> BTreeMap<JobId, WaitFor> {
         let allowed = batch.services.ready();
         let stop = match batch.services.stop() {
             Some(Stop::Copies) => WaitFor::Copies,
             _ => WaitFor::Memory,
         };
+        let taken = batch.turns.taken(batch.active.keys().chain(started.keys()));
         let graph = &batch.graph;
         let left = graph.nodes().filter(|id| {
             graph.state(id) == Some(State::Ready)
@@ -789,6 +824,7 @@ impl Driver<'_, '_> {
         });
         left.map(|id| {
             let why = match batch.suites.lacks(id) {
+                _ if !batch.turns.free(id, &taken) => WaitFor::Build,
                 Some(Lack::Memory) => WaitFor::Memory,
                 _ if batch.services.allows(id, &allowed) => WaitFor::Threads,
                 _ => stop,
@@ -849,14 +885,14 @@ impl Driver<'_, '_> {
     /// How many processes the suite `name` starts on `threads` threads.
     fn processes(&self, name: &str, threads: u32) -> u32 {
         let loaded = self.work.loaded;
-        let planned = self.planned(name, threads);
         let run = &loaded.config.runs[name];
-        let fixed = loaded.copy_width(run) > 1;
-        let controller = run
-            .kind
-            .suite()
-            .is_some_and(|suite| suite.runs_controller());
-        super::suites::processes(threads, planned, fixed, controller)
+        let suite = run.kind.suite();
+        let fixed = Some(loaded.copy_width(run)).filter(|copies| *copies > 1);
+        super::suites::processes(
+            threads,
+            self.planned(name, threads).or(fixed),
+            suite.is_some_and(|suite| suite.runs_controller()),
+        )
     }
 
     fn parallel_for(&self, batch: &Batch) -> bool {
@@ -870,40 +906,43 @@ impl Driver<'_, '_> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
         let allowed = batch.services.ready();
+        let mut taken = batch.turns.taken(batch.active.keys());
         let mut ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
             .filter(|id| !prepare::waits_for_steps(config, batch, id))
             .filter(|id| batch.services.allows(id, &allowed))
+            .filter(|id| batch.turns.take(id, &mut taken))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let (active, parallel) = (batch.held(), self.parallel_for(batch));
+        let (held, parallel) = (order::held(batch), self.parallel_for(batch));
         let is_rust = |id: &&JobId| self.is_rust(id);
         if !parallel && ready.peek().is_some_and(is_rust) {
-            let first = ready.next().filter(|_| active.is_empty());
+            let first = ready.next().filter(|_| held.is_empty());
             return self.rust_widths(batch, first.into_iter());
         }
         let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
         let rust = rust.into_iter().filter(|_| parallel);
         let window = std::cell::OnceCell::new();
-        let backfill =
-            |id: &JobId, first: Option<&JobId>| order::backfill(batch, id, first, &window);
+        let ends_first = |id: &JobId, beside: Option<&JobId>, times| {
+            order::ends_first(batch, (id, beside), times, &window)
+        };
         let suites = suites.into_iter().map(|id| {
-            let name = id.run_name();
-            let kind = &self.work.loaded.config.runs[name].kind;
-            (
-                id.clone(),
-                kind,
-                order::service_share(self.work.loaded, &batch.times, id),
-                self.range_start(name)
-                    .unwrap_or_else(|| self.work.loaded.copy_width(&config.runs[name])),
-            )
+            let run = &config.runs[id.run_name()];
+            Ready {
+                id: id.clone(),
+                kind: &run.kind,
+                work: order::work(&batch.times, id),
+                at_least: order::takes_more(id, &run.kind),
+                cases: order::cases(&batch.times, id),
+                copies: self.work.loaded.copy_width(run),
+                least: self.range_start(id.run_name()).unwrap_or(1),
+            }
         });
-        let mut widths =
-            fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
+        let mut widths = split(batch.width, &held, parallel, suites, ends_first);
         let kept = self.kept(batch);
         for (id, threads) in &mut widths {
             *threads = told(*threads, self.slots(id, *threads), kept);

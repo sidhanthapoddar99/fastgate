@@ -99,18 +99,31 @@ pub(super) fn mostly(sum: &Time) -> String {
 
 /// A sum, with how many of its parts nobody measured.
 pub(super) fn time(sum: &Time) -> String {
-    told(sum, format::duration)
+    told(sum, format::duration, |parts| parts.to_string())
+}
+
+/// The same for a sum over targets beside sums over runs, so it says what it counts.
+pub(super) fn time_of_targets(sum: &Time) -> String {
+    told(sum, format::duration, of_targets)
 }
 
 pub(super) fn written(sum: &Bytes) -> String {
-    told(sum, format::bytes)
+    told(sum, format::bytes, |parts| parts.to_string())
 }
 
-fn told<T: Part>(sum: &Sum<T>, say: impl Fn(u64) -> String) -> String {
+pub(super) fn of_targets(n: u64) -> String {
+    count(usize::try_from(n).unwrap_or(usize::MAX), "target")
+}
+
+fn told<T: Part>(
+    sum: &Sum<T>,
+    say: impl Fn(u64) -> String,
+    parts: impl Fn(u64) -> String,
+) -> String {
     let (recorded, unknown) = (sum.recorded(), sum.unknown());
     match sum.mostly().map(|sum| say(sum.number())) {
         Some(known) if unknown == 0 => known,
-        Some(known) => format!("{known} ({unknown} unknown)"),
+        Some(known) => format!("{known} ({} unknown)", parts(unknown)),
         None if recorded == 0 => "unknown".to_owned(),
         None => format!("unknown ({recorded} of {} recorded)", recorded + unknown),
     }

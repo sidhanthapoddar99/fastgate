@@ -6,26 +6,33 @@
 //!   whether that pass answers.
 //! - [`Passes::store`] keeps the pass that a run proved, and [`Passes::may_store`] says before the
 //!   work for it whether it would.
+//! - [`Passes::block`] gives an attempt the block that ends the older passes if the attempt is killed.
 //! - [`Passes::start`] and [`Passes::fail`] mark the start and the red end of a target, which end the
-//!   passes from before them.
+//!   passes from before them. [`Results::end_all`] marks an end over files that nobody knows.
 //! - [`Results::take_back`] deletes every pass of a target.
+//! - [`withdraw`] is the way out where a failure cannot be written down.
 //!
 //! The marks of a target stand in the key of each of its passes, as [`Passes::since_failure`] put
 //! them there. Whether one came since then is asked in `accept` and in `store`, so no caller can
 //! forget it. Both ask it in one step with the lock of the store, which whoever ends a pass has
 //! alone. So an end comes before that step and counts, or after it and finds the pass.
 
+mod blocks;
 mod lookup;
 mod marks;
 mod record;
 mod take_back;
+mod upkeep;
+mod withdraw;
 
+pub use blocks::Block;
 pub use lookup::{BoundLookup, Lookup};
 pub(super) use record::Made;
 pub use take_back::{Distrust, Why};
 
 #[cfg(target_os = "linux")]
 pub(crate) use take_back::remembered;
+pub(crate) use upkeep::clean as clean_marks;
 
 use super::{
     Attempt, Cases, Results, SampleRate, VerdictKey, VerdictPass, checkout_id, of_the_system,
@@ -93,6 +100,28 @@ impl NotStored {
     }
 }
 
+/// Why an older pass of a target can come back after a failure that a run told. The run goes on, and
+/// says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outlives {
+    /// Nothing could be written and nothing deleted, such as on a disk that became read-only.
+    NothingWorked,
+    /// The failure is written down and counts for everyone, but the disk may not hold it yet.
+    PowerCut,
+}
+
+impl Outlives {
+    /// What the run says of it for `target`.
+    pub fn why(self, target: &str) -> String {
+        match self {
+            Self::NothingWorked => format!("an older pass of `{target}` could not be withdrawn"),
+            Self::PowerCut => format!(
+                "the failure of `{target}` is written down, but the disk did not confirm it"
+            ),
+        }
+    }
+}
+
 impl Results {
     /// The passes as the run `run` in the checkout at `root` decides about them.
     pub fn passes<'a>(&'a self, root: &'a Path, run: &'a str) -> Passes<'a> {
@@ -115,15 +144,6 @@ impl Results {
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().starts_with(PASS))
     }
-
-    /// Whether the target of `attempt` still reuses passes.
-    fn enabled(&self, attempt: &Attempt) -> bool {
-        attempt.check_store(self).is_ok()
-            && with_ordinary(&attempt.marker, LockMode::Shared, |marker| {
-                !lookup::disabled(marker)
-            })
-            .unwrap_or(false)
-    }
 }
 
 impl Passes<'_> {
@@ -143,6 +163,10 @@ impl Passes<'_> {
             .filter(|row| row.verdict.target == key.target && self.is_of(made, row));
         // The selector was made from the inputs, so a record under it is a pass over the same ones.
         let candidate = lookup::verified_receipt(saved, self.root, stamps);
+        let candidate = candidate.and_then(|found| match self.store.takes_blocks() {
+            true => Ok(found),
+            false => Err(NO_BLOCKS.to_owned()),
+        });
         self.store.bind_lookup(&key.target, candidate, |row| {
             let evidence = VerdictPass {
                 origin: row.run_id,
@@ -205,9 +229,7 @@ impl Passes<'_> {
     /// Whether [`Self::store`] would keep a pass under `keys` now. A run asks before the work that a
     /// pass costs, and `store` asks again.
     pub fn may_store(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), NotStored> {
-        self.not_ended(keys)?;
-        let enabled = self.store.enabled(attempt);
-        enabled.then_some(()).ok_or_else(reuse_off)
+        self.locked(attempt, keys, |_| self.not_ended(attempt, keys))?
     }
 
     /// Keeps the pass `pass`, which a run proved for `keys`, with the `artifacts` beside its inputs
@@ -224,7 +246,7 @@ impl Passes<'_> {
     ) -> Result<(), NotStored> {
         let receipt = self.receipt_of(attempt, keys.pass, pass, artifacts)?;
         self.locked(attempt, keys, |path| {
-            self.not_ended(keys)?;
+            self.not_ended(attempt, keys)?;
             Ok(record::publish(path, receipt)?)
         })?
     }
@@ -286,12 +308,16 @@ impl Passes<'_> {
     }
 
     /// The one question behind every pass that is kept: did the target fail, start or lose all its
-    /// passes since the look that made the key?
-    fn not_ended(&self, keys: PassKeys<'_>) -> Result<(), NotStored> {
+    /// passes since the look that made the key? A failure that found no room for its mark ended the
+    /// era of the store.
+    fn not_ended(&self, attempt: &Attempt, keys: PassKeys<'_>) -> Result<(), NotStored> {
         if self.failed_here(keys.failed) {
             return Err(NotStored::RedHere);
         }
-        let stands = self.stands(keys);
+        let Some(began) = &attempt.era else {
+            return Err(Unkeyable::new("the store of passes took no new file".into()).into());
+        };
+        let stands = self.store.era().as_ref() == Some(began) && self.stands(keys);
         stands.then_some(()).ok_or(NotStored::Ended)
     }
 
@@ -308,6 +334,10 @@ impl From<Unkeyable> for NotStored {
         Self::Unwritten(why)
     }
 }
+
+/// Why no pass answers from a store in which no block can be placed.
+const NO_BLOCKS: &str =
+    "the store of passes takes no new file, so a failure could not end a pass there";
 
 fn reuse_off() -> NotStored {
     Unkeyable::new("the target's results cache is disabled".into()).into()

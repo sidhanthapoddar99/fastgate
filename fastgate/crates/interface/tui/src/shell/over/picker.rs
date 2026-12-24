@@ -1,6 +1,6 @@
-//! The list of projects that `p` opens.
+//! The open list of projects, of exports or of versions.
 
-use crate::app::trail::{Picker, ProjectRow};
+use crate::app::trail::{Picker, Row};
 use crate::fmt;
 use crate::pages::Side;
 use crate::shell::layout::INDENT;
@@ -21,7 +21,7 @@ pub(in crate::shell) fn draw(
 ) {
     let width = area.width.saturating_sub(INDENT + 1);
     let title = Line::from(vec![
-        Span::styled("Which project?   ", t.bold()),
+        Span::styled(format!("{}   ", picker.of.title()), t.bold()),
         t.span(Role::Text, picker.typed.clone()),
         t.span(Role::Accent, "▏"),
     ]);
@@ -29,7 +29,8 @@ pub(in crate::shell) fn draw(
     let list = list_area(area);
     let rows = picker.shown();
     if rows.is_empty() {
-        let none = t.span(Role::Dim, "No project has this name.");
+        let typed = picker.typed_zip().map(|_| "Enter reads this export.");
+        let none = t.span(Role::Dim, typed.unwrap_or(picker.of.none()));
         put(buf, list.x + INDENT, list.y, width, Line::from(none));
         return;
     }
@@ -73,7 +74,7 @@ pub(crate) fn row_at(picker: &Picker, area: Rect, at: Position) -> Option<usize>
 /// The rows around the marked one.
 fn list_of(
     t: &Theme,
-    rows: &[&ProjectRow],
+    rows: &[&Row],
     (marked, under): (usize, Option<usize>),
     buf: &mut Buffer,
     list: Rect,
@@ -81,12 +82,19 @@ fn list_of(
     let width = list.width.saturating_sub(INDENT + 1);
     let names = rows.iter().map(|r| fmt::cells(&r.name)).max().unwrap_or(0);
     let names = u16::try_from(names).unwrap_or(0).clamp(12, width / 2);
+    let counted = rows.iter().any(|row| row.runs.is_some());
     let (top, fit) = window(rows.len(), marked, list.height);
     for (y, (at, row)) in (list.y..).zip(rows.iter().enumerate().skip(top).take(fit)) {
         if let Some(why) = Why::of(at, Some(marked), under) {
             highlight::row(t, buf, Rect::new(list.x, y, list.width, 1), why);
         }
-        put(buf, list.x + INDENT, y, width, line(t, row, names));
+        put(
+            buf,
+            list.x + INDENT,
+            y,
+            width,
+            line(t, row, (names, counted)),
+        );
     }
     if rows.len() > fit {
         let hidden = fmt::number((rows.len() - fit) as u64);
@@ -101,7 +109,13 @@ fn list_of(
     }
 }
 
-fn line(t: &Theme, row: &ProjectRow, names: u16) -> Line<'static> {
+/// `counted`: the list has rows that count runs, so each keeps the room for them.
+fn line(t: &Theme, row: &Row, (names, counted): (u16, bool)) -> Line<'static> {
+    if !counted {
+        let mut line = filled(Line::raw(row.name.clone()), names, Side::Left);
+        line.push_span(t.span(Role::Dim, format!("    {}", row.last)));
+        return line;
+    }
     let here = if row.here { "this folder" } else { "" };
     let mut line = filled(Line::raw(row.name.clone()), names, Side::Left);
     line.push_span(t.span(Role::Dim, format!("  {here:<11}  ")));

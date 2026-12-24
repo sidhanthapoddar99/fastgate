@@ -23,14 +23,14 @@ uses = ["ui", "shared"]
 runner = "command"
 command = ["echo", "ok"]
 budget = "15s"
-threads = 3
+parallel = true
 [target.admin]
 boundary = "front"
 [target.web]
 boundary = "front"
 command = ["echo", "web"]
 budget = "20s"
-threads = 2
+parallel = false
 "#;
 
 #[test]
@@ -49,8 +49,8 @@ fn a_boundary_supplies_target_settings_without_overwriting_explicit_keys() {
     let run = |name: &str| &loaded.config.runs[name];
     assert_eq!(run("admin").budget, Some(Duration::from_secs(15)));
     assert_eq!(run("web").budget, Some(Duration::from_secs(20)));
-    assert_eq!(target("admin").threads.as_ref().unwrap().value.get(), 3);
-    assert_eq!(target("web").threads.as_ref().unwrap().value.get(), 2);
+    assert!(target("admin").parallel.as_ref().unwrap().value);
+    assert!(!target("web").parallel.as_ref().unwrap().value);
 }
 
 #[test]
@@ -156,6 +156,24 @@ fn overlapping_paths_keep_every_boundary_and_each_uses_its_own_filters() {
     assert!(!other.matches("ui/docs/other.md", Tracked));
 }
 
+/// Only entries that leave nothing of a folder prove that it holds no file of the boundary.
+#[test]
+fn a_folder_that_paths_take_back_whole_holds_nothing() {
+    let text = "[boundary.one]\npaths=['a/**','!a/gen/**','!a/*','!a/names/*.js']\n\
+                [target.t]\nboundary='one'\nrunner='go'";
+    let one = super::Scope::new(&project(text).unwrap().project, "t").unwrap();
+    for (folder, file, holds) in [
+        ("a/gen", "a/gen/x", false),
+        ("a/gen/deep", "a/gen/deep/x", false),
+        ("a", "a/any/x", true),
+        ("a/any", "a/any/x", true),
+        ("a/names", "a/names/x.ts", true),
+    ] {
+        assert_eq!(one.may_contain(folder), holds, "{folder}");
+        assert_eq!(one.matches(file, Untracked), holds, "{file}");
+    }
+}
+
 #[test]
 fn overlapping_boundaries_visit_only_folders_that_can_supply_inputs() {
     let file = &overlapping().project;
@@ -256,15 +274,15 @@ fn ignored_folders_and_outputs_match_at_any_depth() {
 }
 
 #[test]
-fn a_suite_inherits_threads_and_reports_the_boundary_as_their_source() {
+fn a_suite_inherits_a_word_and_reports_the_boundary_as_their_source() {
     let loaded = project(
         r#"
 [go.test]
-threads = 5
+parallel = true
 [boundary.api]
 paths = ["apps/api/**"]
 runner = "go"
-threads = 3
+parallel = false
 packages = ["./pkg/..."]
 env = { LEFT = "shared", RIGHT = "shared" }
 [target.service]
@@ -278,14 +296,14 @@ env = { RIGHT = "local" }
     let crate::config::RunKind::Go(go) = &run.kind else {
         panic!("expected Go");
     };
-    assert_eq!(go.threads.unwrap().get(), 3);
+    assert!(!go.parallel);
     assert_eq!(go.packages, ["./..."]);
     assert_eq!(run.env["LEFT"], "shared");
     assert_eq!(run.env["RIGHT"], "local");
     let report = loaded.target_settings_report("service").unwrap();
     assert_eq!(
-        report.sources["threads"].table.as_deref(),
-        Some("[boundary.api] threads")
+        report.sources["parallel"].table.as_deref(),
+        Some("[boundary.api] parallel")
     );
 }
 

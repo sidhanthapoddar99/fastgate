@@ -73,6 +73,10 @@ pub trait ResourceGrant: Journal + Sync {
     fn pool_copies(&self, _: &str) -> Option<u32> {
         None
     }
+    /// How many cases of one target may each hold services of their own at once.
+    fn case_copies(&self) -> u32 {
+        1
+    }
     /// The bytes that the run's services and private copies may hold together, its pools aside.
     fn memory(&self) -> u64 {
         0

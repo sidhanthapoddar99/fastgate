@@ -60,7 +60,7 @@ impl Project {
         write_script(&bin.path().join("dotnet"), TOOL);
         let path = format!("{}:/usr/bin:/bin", bin.path().display());
         let config = format!(
-            "[cache]\nreuse = true\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
+            "[cache]\nreuse = true\n[machine]\ncpu = '2'\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
              '{path}' }}\n"
         );
         sample.write("fastgate.toml", &crate::common::bounded(config));
@@ -191,7 +191,7 @@ fn counts(doc: &Value) -> [u64; 3] {
 
 #[test]
 fn a_solution_runs_once_on_the_granted_width_with_servers_of_its_own() {
-    let project = Project::new("threads = 2\nprofile = 'Release'\nargs = ['--coverage']");
+    let project = Project::new("profile = 'Release'\nargs = ['--coverage']");
     project.reports(
         "one",
         A,

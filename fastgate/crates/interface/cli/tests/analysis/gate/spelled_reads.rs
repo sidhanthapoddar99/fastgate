@@ -14,8 +14,18 @@ const SETTINGS: &str = "notes/settings.json";
 /// The gate fixture whose lint command `first` wants `ok` in `file`, whose test runs `tests` with
 /// the lines `more` in its config, and whose check command `last` runs `check`. Each of them names
 /// `file`, which Git does not track, and which it ignores for `ignored`.
-fn sample(file: &str, (tests, more): (&str, &str), check: &str, ignored: bool) -> Sample {
-    let sample = fixture();
+fn sample(file: &str, tests: (&str, &str), check: &str, ignored: bool) -> Sample {
+    sample_in(fixture(), file, tests, check, ignored)
+}
+
+/// The same in a fixture that can have links already.
+fn sample_in(
+    sample: Sample,
+    file: &str,
+    (tests, more): (&str, &str),
+    check: &str,
+    ignored: bool,
+) -> Sample {
     let root = sample.dir.path();
     let head = "[target.app-tests]\n";
     let reads = match more.contains("reads") || more.contains("rewrites") {
@@ -32,7 +42,7 @@ fn sample(file: &str, (tests, more): (&str, &str), check: &str, ignored: bool) -
          inputs = [\"layout/rules.txt\"]\noutputs = [\"{file}\"]\n"
     );
     for folder in ["layout", "notes"] {
-        fs::create_dir(root.join(folder)).unwrap();
+        fs::create_dir_all(root.join(folder)).unwrap();
     }
     fs::write(root.join("layout/rules.txt"), "ok\n").unwrap();
     crate::common::write(root, "fastgate.toml", &(tests + &first + &last));
@@ -171,6 +181,65 @@ fn a_credential_file_counts_by_its_length() {
         let doc = gate(&sample, &["--all"], exit);
         if exit == 3 {
             refused(&doc, file, "tests");
+        }
+    }
+}
+
+/// The file is a link, and the edit goes to the file behind it. A pass answers the lint, for the text
+/// from before the edit, and the test wants the other text.
+#[test]
+fn an_edit_behind_a_link_during_the_tests_is_never_green() {
+    if guard_off() {
+        return;
+    }
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside.path().canonicalize().unwrap().join("settings.json");
+    let tests = format!("{WAITS} {}", holds("other"));
+    for (to, ignored) in [
+        ("../shared/settings.json", false),
+        ("../out/settings.json", true),
+        (outside.to_str().unwrap(), false),
+    ] {
+        for back in [false, true] {
+            let sample = fixture();
+            let root = sample.dir.path();
+            for folder in ["notes", "shared", "out"] {
+                fs::create_dir(root.join(folder)).unwrap();
+            }
+            crate::common::write(root, ".gitignore", "/out/\n");
+            fs::write(root.join("notes").join(to), "ok\n").unwrap();
+            std::os::unix::fs::symlink(to, root.join(SETTINGS)).unwrap();
+            let after = "; if [ -e .git/after ]; then sh .git/after; fi";
+            let tests = format!("{tests} || exit 1{after}");
+            let sample = sample_in(sample, SETTINGS, (&tests, ""), "true", ignored);
+            let root = sample.dir.path();
+            // No step may write outside the checkout, and no target here needs the one of the sample.
+            let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+            let (config, _) = config.split_once("[step.make]").unwrap();
+            fs::write(root.join("fastgate.toml"), config).unwrap();
+            commit(root, "no step");
+            let what = format!("{to}, put back: {back}");
+            // Nobody lets the test go on here, so it fails and leaves the pass of the lint alone.
+            gate(&sample, &["--all"], 1);
+            if back {
+                fs::write(root.join(".git/after"), format!("echo ok > {SETTINGS}")).unwrap();
+            }
+            let doc = paused(&sample, &["--all"], edit);
+            let lint = &doc["rungs"][0]["details"]["commands"]["targets"][0];
+            // A file outside the checkout that the config names itself leaves no pass.
+            let answered = to.starts_with("..");
+            assert_eq!(lint["reused"].is_object(), answered, "{what}: {doc:#}");
+            if !back {
+                let named = [SETTINGS, "out/settings.json"][usize::from(ignored)];
+                refused(&doc, named, "tests");
+            }
+            // The test is red on the text that the lint saw, and must start for it, also after the text
+            // came back before the end of the gate.
+            fs::write(root.join(SETTINGS), "ok\n").unwrap();
+            let _ = fs::remove_file(root.join(".git/after"));
+            crate::common::write(root, ".git/release", "");
+            let (doc, _) = sample.json(&["run", "app-tests"]);
+            assert_eq!(doc["ok"], false, "{what}: {doc:#}");
         }
     }
 }

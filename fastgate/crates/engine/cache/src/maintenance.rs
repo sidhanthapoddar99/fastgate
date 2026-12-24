@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod automatic;
 pub use automatic::trim_passes;
+mod step;
+pub(crate) use step::step;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -105,6 +107,67 @@ pub struct Disable {
     pub selector: String,
     pub disabled_at_unix_ms: i64,
     pub reason: String,
+}
+
+/// Why a target reuses nothing when its failure could not be written down in another way. An empty
+/// marker, which fits on a full disk, says the same.
+pub(crate) const NOT_WRITTEN: &str = "a failure could not be written down, such as on a full disk";
+
+/// Why the marker at `marker` keeps its target from reuse. `None` when there is none, or when it
+/// cannot be read.
+pub(crate) fn disabled_reason(marker: &Path) -> Option<String> {
+    let bytes = regular::read(marker, MAX_REASON).ok()??;
+    if bytes.is_empty() {
+        return Some(NOT_WRITTEN.to_owned());
+    }
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    saved.get("reason")?.as_str().map(str::to_owned)
+}
+
+/// The most bytes of a marker.
+const MAX_REASON: usize = 16 << 10;
+
+/// A disk on which nothing but a deletion works, or that has room for a few more files. No test can
+/// fill one.
+#[cfg(test)]
+pub(crate) mod full {
+    use std::cell::RefCell;
+    use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// How many files still fit, for each thread that shares the disk.
+    pub(crate) type Room = Arc<AtomicUsize>;
+
+    thread_local!(static ROOM: RefCell<Option<Room>> = const { RefCell::new(None) });
+
+    /// Fails while the disk is full. Asked before the store makes a file.
+    pub(crate) fn refuse() -> io::Result<()> {
+        let took = |room: &Room| {
+            let one_less = |left: usize| left.checked_sub(1);
+            room.try_update(Ordering::SeqCst, Ordering::SeqCst, one_less)
+        };
+        let full = ROOM.with_borrow(|room| room.as_ref().is_some_and(|room| took(room).is_err()));
+        match full {
+            true => Err(io::ErrorKind::StorageFull.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Does `step` with a full disk, for this thread alone.
+    #[cfg(unix)]
+    pub(crate) fn during<T>(step: impl FnOnce() -> T) -> T {
+        with(&Room::default(), step)
+    }
+
+    /// Does `step` on a disk with `room`.
+    #[cfg(unix)]
+    pub(crate) fn with<T>(room: &Room, step: impl FnOnce() -> T) -> T {
+        ROOM.set(Some(Arc::clone(room)));
+        let done = step();
+        ROOM.set(None);
+        done
+    }
 }
 
 #[derive(Clone, Copy)]

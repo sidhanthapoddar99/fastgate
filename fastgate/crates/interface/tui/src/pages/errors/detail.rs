@@ -62,7 +62,7 @@ pub(super) fn newest_run<'a>(cx: &Cx<'a>, row: &Row) -> Option<&'a CommandRun> {
     runs.into_iter().find(|run| run.id == *id)
 }
 
-/// `── Open the run ── [open] o opens` and the run: when, what ran and where.
+/// `Open the run`, and under it the run: when, what ran and where, with its button.
 fn open(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
     let names = &cx.facts.names;
     let said = newest_run(cx, row).map(|run| {

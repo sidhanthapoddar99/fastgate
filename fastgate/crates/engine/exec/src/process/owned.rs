@@ -13,6 +13,8 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod polite;
 mod report;
+#[cfg(unix)]
+mod uncaught;
 #[cfg(not(target_os = "linux"))]
 mod unsliced;
 
@@ -29,6 +31,8 @@ pub use linux::{Opened, launch, own, prepare_slice, release};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{kill_child, kill_children, launching, terminate_child};
 pub use report::{StopReport, on_stop};
+#[cfg(unix)]
+pub use uncaught::caught;
 #[cfg(not(target_os = "linux"))]
 use unsliced as os;
 
@@ -106,10 +110,15 @@ pub fn install_watcher_with(
         }
     }))
     .map_err(|e| format!("fastgate could not start the signal watcher: {e}"))?;
+    // The flag before the event, because a wait that the event wakes reads the flag.
+    let mark = |signal| {
+        signal_hook::flag::register(signal, std::sync::Arc::clone(&ARRIVED))?;
+        signal_hook::low_level::pipe::register(signal, fastgate_base::stop::on_signal()?)
+    };
     for signal in STOP_SIGNALS {
-        signal_hook::flag::register(signal, std::sync::Arc::clone(&ARRIVED))
-            .map_err(|e| format!("fastgate could not mark a signal: {e}"))?;
+        mark(signal).map_err(|e| format!("fastgate could not mark a signal: {e}"))?;
     }
+    uncaught::caught();
     Ok(())
 }
 
@@ -156,6 +165,7 @@ fn stop_run() {
     if STOPPING.swap(true, Ordering::SeqCst) {
         return;
     }
+    fastgate_base::stop::ask();
     // A start under way ends before anything is killed, so its child is seen.
     drop(LAUNCH.lock());
     aside::wait_for_end();

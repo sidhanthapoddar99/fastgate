@@ -287,6 +287,7 @@ pub(crate) fn changed(
 ) -> Result<Made, Failure> {
     let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
+        crate::runview::keep_indexes(loaded, repo);
         repo.changed_tracked(reference, |p| loaded.compiled.ignores_untracked(p))?
     };
     let mut made = changed_from(
@@ -384,7 +385,7 @@ pub(super) fn changed_from(
     // Resolve explicit names first. Unrelated targets must not trigger Cargo metadata or
     // affect the package scope of a test the user did request.
     if let Some(names) = limit {
-        runview::boundaries::restrict(loaded, &mut plan, names);
+        plan = fastgate_workspace::select::among(compiled, plan, names);
     }
     let narrow = can_narrow && !plan.run.is_empty();
     let only_go_source = narrow
@@ -451,6 +452,7 @@ fn with_unseen(
     let asked = (rung, limit);
     let plan =
         fastgate_workspace::select::with_unseen(compiled, plan, asked, unseen, &seen.settled);
+    rust_scopes.retain(|name, _| !plan.led.contains(name));
     (plan, seen, none)
 }
 
@@ -476,15 +478,9 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
     if let Ok(repo) = fastgate_workspace::git::Repo::open(&loaded.root) {
         let links = repo.tracked_links().unwrap_or_default();
         let candidates = selection::unseen::Candidates::new(&repo, &links);
-        let unowned = selection::unseen::unowned(loaded, &candidates, &changes);
-        let found = unowned.reasons();
-        plan = fastgate_workspace::select::with_unseen(
-            compiled,
-            plan,
-            (rung, None),
-            found,
-            &unowned.settled,
-        );
+        let listed = selection::unseen::listed(loaded, &candidates, &changes);
+        let (run, found) = ((rung, None), listed.reasons());
+        plan = fastgate_workspace::select::with_unseen(compiled, plan, run, found, &listed.settled);
     }
     let (times, mut warnings) = times_of(loaded, &plan);
     let names: Vec<_> = plan.run_names().map(str::to_owned).collect();

@@ -241,6 +241,18 @@ const RUN: &[(&str, &str)] = &[
          scale. A run's details show the same.",
     ),
     (
+        "The graph",
+        "What needed what, from left to right: scripts, checks, tests. v or a click on its name \
+         shows it, also in a run's details. ◂ marks what ended last, so the run could not end \
+         before it, and a thick line leads there from the script it started after. Many targets \
+         that need the same are one line with a count: a click on it shows each, and z shows all.",
+    ),
+    (
+        "Its signs",
+        "✓ passed, = reused, ✗ failed, ! not run, – stopped, ▶ running, ▷ building, · ready to \
+         start, … waits for a script, ? not recorded.",
+    ),
+    (
         "The table",
         "What the time of each target went into, in the colours of the bars, the threads it kept \
          busy, its memory and what it wrote. The mouse over a row says all that is known of it, a click chooses \

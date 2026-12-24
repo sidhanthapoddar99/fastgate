@@ -99,6 +99,33 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
     }
 }
 
+/// The step makes the file that the test reads anew after each edit, so the run looks at it when the
+/// step is done. A write that comes later, while the test runs, still costs the pass.
+#[test]
+fn a_file_that_the_step_makes_anew_and_the_test_reads_keeps_the_pass() {
+    let project = Project::command(&format!(
+        "{LANE}needs = ['make']\n[step.make]\ncommand = ['sh', '-c', \
+         'mkdir -p data/dist && cat data/input.txt > data/dist/made']\n\
+         inputs = ['data/input.txt']\noutputs = ['data/dist/**']\n"
+    ));
+    project.write(".gitignore", "/target\n/data/dist/\n");
+    project.write("data/dist/kept", "the folder is there before the first run");
+    let script = format!("{HOLD}cat data/dist/made\nhold ready release\n");
+    project.write("note", &script);
+    commit(project.root(), "a step before the test");
+    project.fresh_once("the first run");
+    for text in ["two", "three"] {
+        project.write("data/input.txt", text);
+        let report = project.fresh_once(text);
+        assert!(said(&report, "FG6038").is_empty(), "{text}: {report}");
+    }
+    project.write("data/input.txt", "four");
+    let report = project.run_held(|project| project.write("data/dist/made", "another program's"));
+    assert!(!why(&report).contains("was stored"), "{report}");
+    assert_eq!(said(&report, "FG6038").len(), 1, "{report}");
+    project.fresh_once("nothing was stored for the changed file");
+}
+
 /// The report names what a result rests on beside the files of the key by one number. A file that a
 /// test opened is read for a pass alone, so after a red run nobody knows that number.
 #[test]

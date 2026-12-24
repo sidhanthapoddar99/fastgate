@@ -2,6 +2,8 @@
 //! queue with a ticket until it does.
 
 mod beside;
+#[cfg(all(test, target_os = "linux"))]
+mod build_folder;
 pub(crate) mod child;
 mod estimate;
 mod pending;
@@ -22,8 +24,9 @@ use wait::WaitFor;
 
 use crate::lease::{self, Lease};
 use crate::machine;
-use crate::store::{Admission, Scan, Store};
+use crate::store::{Admission, LaunchRecord, Scan, Store};
 use fastgate_base::RunId;
+use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 #[cfg(test)]
 use fastgate_schedule::model::Ask;
@@ -33,7 +36,7 @@ use fastgate_schedule::schedule::{Bound, Plan, Verdict, Waiter};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
+use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Named, Probe};
 use fastgate_schedule::request::{Request, Wait};
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
@@ -60,13 +63,16 @@ impl Probe {
             .is_some_and(|value| value == "1" || std::path::Path::new(&value).is_absolute())
             && std::env::var_os("FG_TEST_LIVE_MACHINE").is_none()
         {
-            let threads = if Self::fixture_has_fixed_capacity() {
-                16
-            } else {
+            let named = Named::read();
+            let threads = named.threads.unwrap_or_else(|| {
+                if Self::fixture_has_fixed_capacity() {
+                    return 16;
+                }
                 std::thread::available_parallelism()
                     .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
-            };
-            return Self::Fixed(Machine::fixed(threads, 128 << 30, 128 << 30));
+            });
+            let memory = named.memory.unwrap_or(128 << 30);
+            return Self::Fixed(Machine::fixed(threads, memory, memory));
         }
         Self::Live
     }
@@ -146,7 +152,7 @@ impl Queue {
         };
         Self {
             store,
-            limits,
+            limits: Named::read().limits(limits),
             machine_limits: None,
             probe,
             launcher: None,
@@ -164,6 +170,7 @@ impl Queue {
     /// Apply a command's reserve privately. Other tickets still use their own policy.
     pub fn override_reserve(&mut self, limits: Limits) {
         self.machine_limits.get_or_insert(self.limits);
+        let limits = Named::read().limits(limits);
         self.limits.reserve_cpu = limits.reserve_cpu;
         self.limits.reserve_memory = limits.reserve_memory;
         self.limits.memory_floor = limits.memory_floor;
@@ -313,6 +320,11 @@ impl Queue {
         }
         let wait = wait::for_fixture(wait)?;
         let waiting_for = WaitFor(wait, interrupt);
+        // Other runs start their programs meanwhile, so what was read before the wait is old.
+        let waiting = &mut |verdict: &Verdict| {
+            fastgate_base::started::count();
+            waiting(verdict);
+        };
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
@@ -407,11 +419,23 @@ impl Queue {
         .into_iter()
         .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
+        crate::disk::policy(self.disk_floor(), paths)
+            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
+    }
+
+    /// The space that a disk keeps free.
+    fn disk_floor(&self) -> fastgate_base::amount::Amount {
         let floor = self.limits.disk_floor;
         #[cfg(feature = "test-queue")]
         let floor = crate::store::private_disk_floor(floor);
-        crate::disk::policy(floor, paths)
-            .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
+        floor
+    }
+
+    /// Whether the disk of `path` still keeps its free space once `bytes` more are written there, or
+    /// `None` when the disk cannot be read. A folder in RAM takes nothing of a disk.
+    pub fn disk_takes(&self, path: &std::path::Path, bytes: u64) -> Option<bool> {
+        let space = crate::disk::Space::read(path, self.disk_floor()).ok()?;
+        Some(space.is_none_or(|space| space.available >= space.floor.saturating_add(bytes)))
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
@@ -467,24 +491,26 @@ impl Queue {
         Ok((scan, plan, machine))
     }
 
-    /// Grant the queue entry and register it with its parent when it borrows an allocation.
+    /// Grant the queue entry and register it with its parent when it borrows an allocation. `widths`
+    /// is what the record of the run begins with.
     fn grant(
         &self,
         admission: &Admission,
         record: model::Lease,
         floor: u64,
-        started: Instant,
+        (started, widths): (Instant, Widths),
     ) -> fastgate_diag::Result<Lease> {
-        let held = if let Some(parent) = record.ticket.supplemental_parent() {
-            let launch = crate::store::LaunchRecord::for_supplemental_claim(
+        let mut launch = match record.ticket.supplemental_parent() {
+            Some(parent) => LaunchRecord::for_supplemental_claim(
                 self.store.registered_launch(parent)?,
                 record.ticket.seq,
-            );
-            self.store
-                .write_lease_with_launch(admission, &record, &launch)?
-        } else {
-            self.store.write_lease(admission, &record)?
+            ),
+            None => LaunchRecord::for_ticket(&record.ticket),
         };
+        launch.widths = widths;
+        let held = self
+            .store
+            .write_lease_with_launch(admission, &record, &launch)?;
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
 }

@@ -10,17 +10,16 @@
 
 use super::{Live, Outside, Reason, charges::Charges, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
+use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod grow;
 mod lend;
+mod shares;
 pub use grow::{live_growth, live_loan, live_width};
 pub use lend::{beside, even_part, lent_width, outside_threads};
-
-/// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
-/// every task on the machine stalled on memory.
-pub const PRESSURE_STOP: f64 = 10.0;
+pub use shares::{CpuShares, cpu_shares, saw};
 
 #[derive(Debug, Clone)]
 pub(super) struct Room {
@@ -44,12 +43,15 @@ pub(super) struct Room {
     alone: Option<Registration>,
     /// Whether any run holds a lease, granted in this plan or before.
     busy: bool,
-    pressure: Option<f64>,
+    /// The memory pressure that holds new work back.
+    stalls: Option<f64>,
     projects: BTreeMap<String, ProjectShare>,
     paid: Charges,
     children: Children,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
+    /// The build folders whose Cargo a run has now, or soon, with the run.
+    building: BTreeMap<String, RunId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -101,12 +103,13 @@ impl Room {
             floor: as_i64(budget.floor),
             alone: None,
             busy: false,
-            pressure: machine.memory_full10,
+            stalls: machine.stalls(),
             projects: BTreeMap::new(),
             paid: Charges::default(),
             children: Children::from_live(leases),
             slots: BTreeMap::new(),
             locks: BTreeMap::new(),
+            building: BTreeMap::new(),
         };
         for l in leases {
             room.freed = room.freed.saturating_add(room.returned_by(l));
@@ -187,7 +190,7 @@ impl Room {
     }
 
     pub(super) fn build_memory_room(&self) -> u64 {
-        if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
+        if self.stalls.is_some() {
             return 0;
         }
         // Retained build files can outlive the grant. Only spare RAM above the reserve may
@@ -249,8 +252,9 @@ impl Room {
         if t.ask.alone && self.busy {
             return Err(Reason::RunsAlone);
         }
-        if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
-            return Err(Reason::Pressure { full10: p });
+        if let Some(full10) = self.stalls {
+            let available = self.available;
+            return Err(Reason::Pressure { full10, available });
         }
         // Even a warm job can use its full grant. A forecast cannot fund another grant.
         let need = self.incremental(t, bound);
@@ -391,7 +395,17 @@ impl Room {
                 return Err(Reason::Lock { name: name.clone() });
             }
         }
-        Ok(())
+        let builds = t.builds.as_ref();
+        match builds.and_then(|it| self.building.get(&it.folder)) {
+            Some(run) => Err(Reason::Builds { run: run.clone() }),
+            None => Ok(()),
+        }
+    }
+
+    /// Plans as if each run had a build folder of its own. A run that waits for another one's build
+    /// starts soon after it, so the threads that both share are divided between them.
+    pub(super) fn builds_apart(&mut self) {
+        self.building.clear();
     }
 
     /// Takes a grant out of the room, and says how much of the machine's memory that is. Existing CPU
@@ -433,6 +447,10 @@ impl Room {
             s.0 += i64::from(slot.taken(threads as u32));
             s.1 = s.1.min(i64::from(slot.capacity));
         }
+        if let Some(builds) = &t.builds {
+            let builder = self.building.entry(builds.folder.clone());
+            builder.or_insert_with(|| t.run.clone());
+        }
         for (name, mode) in &t.ask.locks {
             let l = self.locks.entry(name.clone()).or_default();
             match mode {
@@ -449,6 +467,16 @@ impl Room {
         project.total.cap = project.total.cap.strictest(t.cap);
         let local = project.checkouts.entry(t.who.worktree.clone()).or_default();
         local.cap = local.cap.strictest(t.checkout_cap);
+    }
+
+    /// Keeps what a starved run asks for from the runs after it that count below the same limit of a
+    /// gate or a project. Without such a limit it keeps nobody back.
+    pub(super) fn hold_share(&mut self, t: &Ticket) {
+        let project = self.projects.entry(t.who.project.clone()).or_default();
+        let checkout = project.checkouts.entry(t.who.worktree.clone());
+        for share in [&mut project.total, checkout.or_default()] {
+            share.charge(t, i64::from(t.ask.threads_min), t.ask.memory);
+        }
     }
 
     /// Keeps the slots a starved run asks for, at its least threads, from the runs after it.
@@ -470,10 +498,9 @@ pub(super) fn covered(window_ms: Option<u64>, live: &Live) -> bool {
 /// total once, plus only the part of new grants that has not shown up yet.
 fn cpu_charges(machine: &Machine, leases: &[Live]) -> (i64, i64) {
     let window = machine.cpu_window_ms;
-    let shares = super::cpu_shares(leases, window);
+    let shares = cpu_shares(leases, window);
     let (busy, measured) = (machine.busy_threads, shares.measured);
-    // Only what is left after the runs without a counter may consume the reserve.
-    let outside = (busy - measured - shares.unattributed).max(0.0).round() as i64;
+    let outside = shares::outside_cores(machine, &shares).round() as i64;
     let held = if window.is_some() {
         // Round the total once. Several small fractions can add up to a whole thread.
         (busy.max(measured) + shares.starting).round() as i64 - outside

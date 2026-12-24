@@ -2,6 +2,7 @@
 //! changed path, and the reason behind every choice.
 
 use crate::boundary::Tracking;
+use crate::select::hand::Reasons;
 use crate::select::model::{Model, Pattern, Rung};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -261,6 +262,9 @@ pub struct Plan {
     pub run: Vec<Planned>,
     /// Selected targets that do not run, because a covering target runs.
     pub covered: Vec<Covered>,
+    /// What selects the targets that this plan does not take, each of which runs by name alone. A
+    /// command that names one takes it from here.
+    pub(in crate::select) by_name: Reasons,
     /// Why this is the full run, and empty for a plan that changes made. Every default unit of a
     /// check rung then runs, for these reasons.
     pub(in crate::select) full_run: Vec<Reason>,
@@ -270,6 +274,9 @@ pub struct Plan {
     /// every name its `reaches` lead to, opt-in ones included, each target a `selects` group picks,
     /// and each target whose `reads` matched. A check rung's units follow these names.
     pub reached: BTreeMap<String, BTreeSet<String>>,
+    /// The targets that a file which Git never lists reached through another one, so nothing may
+    /// narrow them.
+    pub led: BTreeSet<String>,
     /// Native checker packages reached through Cargo dependencies.
     pub cargo_checks: BTreeMap<String, Vec<Reason>>,
 }
@@ -281,9 +288,16 @@ impl Plan {
     }
 
     /// Takes the picked targets out again: those that run and those covered.
-    pub(in crate::select) fn take_picked(&mut self) -> BTreeMap<String, Vec<Reason>> {
+    pub(in crate::select) fn take_picked(&mut self) -> Reasons {
         let covered = self.covered.drain(..).map(|c| c.target);
         let picked = self.run.drain(..).chain(covered);
         picked.map(|target| (target.name, target.reasons)).collect()
+    }
+
+    /// Takes out what selects every target, also those that run by name alone.
+    pub(in crate::select) fn take_all(&mut self) -> Reasons {
+        let mut all = std::mem::take(&mut self.by_name);
+        all.extend(self.take_picked());
+        all
     }
 }

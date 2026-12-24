@@ -23,7 +23,7 @@ struct Starter<'a> {
     runner: u64,
 }
 
-type BuildLane = Option<Result<Held, String>>;
+pub(super) type BuildLane = Option<Result<Held, String>>;
 
 /// Keep all three guards through reporting. Release the lease before the lane and interrupt handler.
 struct Grant {
@@ -96,7 +96,7 @@ impl Starter<'_> {
     ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
         let (work, queue) = (self.work, self.queue);
         let _sizing = fastgate_base::trace::span("queue_sizing");
-        let mut request = request(queue, work, warnings)?;
+        let mut request = request(queue, work)?;
         serial_width(work, &mut request.ask);
         if let Some(graph) = &graph {
             request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);
@@ -104,7 +104,7 @@ impl Starter<'_> {
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
         }
         let role = launch_role(work, graph);
-        let (history, why) = forecast::load(queue, work, &mut request)?;
+        let (history, why) = forecast::load(queue, work, &mut request, warnings)?;
         if let Some(why) = why {
             self.ctx.admission.asks_memory_because(&request.run, why);
         }
@@ -126,14 +126,16 @@ impl Starter<'_> {
 
     fn admit(
         &self,
-        request: Request,
+        mut request: Request,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<ControlFlow<Outcome, Grant>, Failure> {
         let (ctx, queue, work) = (self.ctx, self.queue, self.work);
-        let _admit = fastgate_base::trace::span("queue_admission");
         let asked = request.clone();
         let target = self.target();
         let (interrupt, limit, lane) = self.take_lane(&request, target)?;
+        // The wait for a lane is a stage of its own, because the run is not in the queue yet.
+        let _admit = fastgate_base::trace::span("queue_admission");
+        request.builds = builds::first_build(self.home, work, &lane);
         // The wait for a lane ended, so the run must not join the queue either.
         if interrupt.requested() {
             return Ok(cancelled(ctx, warnings));
@@ -211,8 +213,11 @@ impl Starter<'_> {
             ctx.admission.observe_lane(&request.run, target, reason);
             !interrupt.requested()
         };
-        let asks = (request.ask.threads_min, limit);
-        let lane = shares.then(|| builds::take_lane((home, queue), work, asks, &mut waits));
+        let asks = (request, limit);
+        let lane = shares.then(|| {
+            let _wait = fastgate_base::trace::span("lane_wait");
+            builds::take_lane((home, queue), work, asks, &mut waits)
+        });
 
         Ok((interrupt, limit, lane))
     }
@@ -221,6 +226,7 @@ impl Starter<'_> {
         let (ctx, queue, work, lease) = (self.ctx, self.queue, self.work, &grant.lease);
         if let Some(live) = ctx.live {
             live.granted(lease.memory(), lease.threads());
+            live.stopped_by(grant.interrupt.flag());
             // Only a view reads it, so a run goes on without it.
             if let Ok(board) = queue.store.board(lease.run()) {
                 live.share(board);
@@ -279,9 +285,13 @@ impl Starter<'_> {
             &grant.interrupt,
             &mut peaks,
         );
+        if let Some(live) = ctx.live {
+            live.held(grant.lease.widths());
+        }
         if !ended.as_ref().is_ok_and(Supervised::green) {
             let lease = (&grant.lease, Stands::Outside);
-            work.settle_open_ends(self.home, lease, grant.interrupt.requested());
+            let stopped = grant.interrupt.requested();
+            warnings.extend(work.settle_open_ends(self.home, lease, stopped));
         }
         let finished = match ended? {
             Supervised::Ended(finished, interrupted, cleanup) => (finished, interrupted, cleanup),
@@ -313,13 +323,14 @@ impl Starter<'_> {
         super::sweep_after_worker(&finished.0, &mut warnings);
         let config = &self.work.loaded.config;
         let limit = fastgate_run::session::start_budget(config, &self.work.picked.targets);
-        let next_ask = forecast::after_stop(
-            self.queue,
-            (&grant.asked, limit),
-            history.as_ref(),
-            &finished.0,
-            &grant.lease,
-        );
+        let stopped = forecast::Stopped {
+            queue: self.queue,
+            asked: &grant.asked,
+            lease: &grant.lease,
+            history: history.as_ref(),
+            width: super::width(self.work.loaded, &self.work.picked.targets),
+        };
+        let next_ask = stopped.teach(&finished.0, limit);
         let settled = finish(
             self.ctx,
             output,
@@ -345,9 +356,7 @@ impl Starter<'_> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
         if !work.audit {
-            // Only a loan needs to know what each thread used.
-            let threads = self.queue.limits.lends.then(|| lease.held_threads());
-            let ran = (work.picked.targets.as_slice(), threads.flatten());
+            let ran = (work.picked.targets.as_slice(), lease.held_threads());
             forecast::record(history, &finished, judged, ran, lease);
         }
         if let Some(timing) = &mut timings

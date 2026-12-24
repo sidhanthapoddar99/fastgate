@@ -6,9 +6,11 @@ mod loan;
 mod nested;
 mod raise;
 mod waiters;
+mod widths;
 
 use super::*;
 use crate::{Probe, Queue, Store};
+use fastgate_base::widths::{Kind, Width, Widths};
 use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
 use std::sync::mpsc;
@@ -289,7 +291,8 @@ fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
 /// the record damaged, and starts nothing while that run lives.
 #[test]
 fn an_older_program_accepts_every_width_this_one_borrows() {
-    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24), (100, 24)] {
+    // A start on all 24 threads has 70 GiB of the 100 for the first run, and so 2.9 GiB for a thread.
+    for (memory, borrowed) in [(20, 6), (31, 9), (32, 24), (40, 24), (100, 24)] {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path()).unwrap();
         let mut q = Queue::of_a_run(store.clone(), model::Limits::test_defaults());
@@ -445,6 +448,18 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     assert_eq!(record.ack, None);
 }
 
+fn noted() -> Widths {
+    let mut widths = Widths::default();
+    widths.push(Width {
+        kind: Kind::Changed,
+        at_ms: 12,
+        threads: 4,
+        memory_bytes: GIB,
+        queue_saw: None,
+    });
+    widths
+}
+
 fn populated_parent() -> LaunchRecord {
     use crate::scope::SliceOwnership;
     use crate::store::reservation::Reservation;
@@ -479,6 +494,7 @@ fn populated_parent() -> LaunchRecord {
         remaining_threads: Some(4),
         gave_way: true,
         width_since_ms: Some(12),
+        widths: noted(),
         borrowed: true,
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
@@ -508,6 +524,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         remaining_threads: None,
         gave_way: false,
         width_since_ms: None,
+        widths: Widths::default(),
         borrowed: false,
         external_memory: None,
         external_services: Default::default(),

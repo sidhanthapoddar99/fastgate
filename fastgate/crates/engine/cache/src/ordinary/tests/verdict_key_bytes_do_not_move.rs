@@ -162,7 +162,7 @@ fn after_a_failure() {
     let passes = store.passes(root, "run-1");
     passes.since_failure([&mut key], &failed);
     assert_eq!(key.selector, SELECTOR, "no failure is remembered yet");
-    passes.fail(&failed);
+    passes.fail(&failed, None).unwrap();
     let mut other = failed.clone();
     passes.since_failure([&mut key, &mut other], &failed);
     let since = |key: &VerdictKey, plain: &str| {

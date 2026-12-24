@@ -2,9 +2,9 @@
 
 use crate::sync::lock;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::Builder;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread::{Builder, Scope};
 
 /// Runs `work` over `items` on the calling thread and up to `max_threads - 1` scoped helpers, in
 /// `items` order. A helper the OS refuses to start is done without, because the calling thread
@@ -18,24 +18,33 @@ pub fn ordered<T: Sync, R: Send>(
     with_helpers(items, work, (0..helpers).map(|_| Ok(Builder::new())))
 }
 
+/// As [`ordered`], for items that are quick unless one has to wait for another program. The calling
+/// thread works alone until `work` calls the function it is given, right before such a wait. Each
+/// call starts one more helper, but none while the last one is still on its way. So a list whose
+/// answers are at hand is done by the calling thread alone.
+pub fn ordered_beside_waits<T: Sync, R: Send>(
+    items: &[T],
+    max_threads: usize,
+    work: impl Fn(&T, &(dyn Fn() + Sync)) -> R + Sync,
+) -> Vec<Option<R>> {
+    let crew = Crew {
+        list: List::of(items),
+        work,
+        helpers: max_threads.min(items.len()).saturating_sub(1),
+        started: AtomicUsize::new(0),
+        coming: AtomicBool::new(false),
+    };
+    std::thread::scope(|scope| crew.drain(scope));
+    crew.list.answers()
+}
+
 fn with_helpers<T: Sync, R: Send>(
     items: &[T],
     work: impl Fn(&T) -> R + Sync,
     helpers: impl Iterator<Item = std::io::Result<Builder>>,
 ) -> Vec<Option<R>> {
-    let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
-    let drain = || {
-        while let Some((item, slot)) = {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            items.get(index).zip(slots.get(index))
-        } {
-            // An item whose work panicked keeps `None`.
-            if let Ok(outcome) = catch_unwind(AssertUnwindSafe(|| work(item))) {
-                *lock(slot) = Some(outcome);
-            }
-        }
-    };
+    let list = List::of(items);
+    let drain = || list.drain(&work);
     std::thread::scope(|scope| {
         for helper in helpers {
             if helper
@@ -47,13 +56,79 @@ fn with_helpers<T: Sync, R: Send>(
         }
         drain();
     });
-    slots
-        .into_iter()
-        .map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        })
-        .collect()
+    list.answers()
+}
+
+/// Items that several threads take one after the other, each with the place of its answer.
+struct List<'a, T, R> {
+    items: &'a [T],
+    next: AtomicUsize,
+    slots: Vec<Mutex<Option<R>>>,
+}
+
+impl<'a, T, R> List<'a, T, R> {
+    fn of(items: &'a [T]) -> Self {
+        Self {
+            items,
+            next: AtomicUsize::new(0),
+            slots: items.iter().map(|_| Mutex::new(None)).collect(),
+        }
+    }
+
+    fn drain(&self, work: impl Fn(&T) -> R) {
+        while let Some((item, slot)) = {
+            let index = self.next.fetch_add(1, Ordering::Relaxed);
+            self.items.get(index).zip(self.slots.get(index))
+        } {
+            // An item whose work panicked keeps `None`.
+            if let Ok(outcome) = catch_unwind(AssertUnwindSafe(|| work(item))) {
+                *lock(slot) = Some(outcome);
+            }
+        }
+    }
+
+    fn is_taken(&self) -> bool {
+        self.next.load(Ordering::Relaxed) >= self.items.len()
+    }
+
+    fn answers(self) -> Vec<Option<R>> {
+        let slots = self.slots.into_iter();
+        slots
+            .map(|slot| slot.into_inner().unwrap_or_else(PoisonError::into_inner))
+            .collect()
+    }
+}
+
+/// The threads of [`ordered_beside_waits`].
+struct Crew<'a, T, R, W> {
+    list: List<'a, T, R>,
+    work: W,
+    /// How many helpers may start.
+    helpers: usize,
+    started: AtomicUsize,
+    /// Whether a helper was started and does not work yet.
+    coming: AtomicBool,
+}
+
+impl<T: Sync, R: Send, W: Fn(&T, &(dyn Fn() + Sync)) -> R + Sync> Crew<'_, T, R, W> {
+    fn drain<'scope, 'env>(&'env self, scope: &'scope Scope<'scope, 'env>) {
+        let work = |item: &T| (self.work)(item, &|| self.help(scope));
+        self.list.drain(work);
+    }
+
+    /// Starts one more helper. After the last one, or one that the OS refused, `coming` stays set and
+    /// no other is tried.
+    fn help<'scope, 'env>(&'env self, scope: &'scope Scope<'scope, 'env>) {
+        if self.list.is_taken() || self.coming.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if self.started.fetch_add(1, Ordering::Relaxed) < self.helpers {
+            let _refused = Builder::new().spawn_scoped(scope, || {
+                self.coming.store(false, Ordering::Relaxed);
+                self.drain(scope);
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -80,11 +155,49 @@ mod tests {
     #[test]
     fn a_panic_fails_its_own_item_only() {
         for threads in [1, 4] {
-            let out = ordered(&[0, 1, 2, 3], threads, |item| {
+            let work = |item: &i32| {
                 assert_ne!(*item, 1, "simulated");
                 *item
-            });
-            assert_eq!(out, [Some(0), None, Some(2), Some(3)]);
+            };
+            let left = [Some(0), None, Some(2), Some(3)];
+            assert_eq!(ordered(&[0, 1, 2, 3], threads, work), left);
+            let waiting = |item: &i32, waits: &(dyn Fn() + Sync)| {
+                waits();
+                work(item)
+            };
+            let out = ordered_beside_waits(&[0, 1, 2, 3], threads, waiting);
+            assert_eq!(out, left);
         }
+    }
+
+    /// Items that wait for each other finish only when each has a thread, and items that never wait
+    /// stay on the calling thread.
+    #[test]
+    fn helpers_start_for_items_that_wait_and_only_for_them() {
+        let items: Vec<usize> = (0..12).collect();
+        let all = std::sync::Barrier::new(4);
+        let out = ordered_beside_waits(&items[..4], 4, |item, waits| {
+            waits();
+            all.wait();
+            *item
+        });
+        assert_eq!(out, [Some(0), Some(1), Some(2), Some(3)]);
+        let own = std::thread::current().id();
+        let out = ordered_beside_waits(&items, 4, |_, _| std::thread::current().id());
+        assert_eq!(out, vec![Some(own); 12]);
+    }
+
+    #[test]
+    fn no_more_threads_work_than_allowed() {
+        let items: Vec<usize> = (0..200).collect();
+        let seen = Mutex::new(std::collections::HashSet::new());
+        let out = ordered_beside_waits(&items, 3, |item, waits| {
+            waits();
+            std::thread::yield_now();
+            lock(&seen).insert(std::thread::current().id());
+            *item
+        });
+        assert_eq!(out, items.iter().copied().map(Some).collect::<Vec<_>>());
+        assert!(lock(&seen).len() <= 3);
     }
 }

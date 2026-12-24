@@ -2,7 +2,7 @@
 //! manager can make them.
 
 pub(crate) use crate::machine::units::systemd::lease::{
-    CapBaseline, FailedScope, HeldUnit, LauncherOom, MemoryHigh, Slice, SliceMemory,
+    CapBaseline, FailedScope, HeldUnit, LauncherOom, MemoryHigh, Raising, Slice, SliceMemory,
     SliceOwnership, verify_memory_cap, weight,
 };
 

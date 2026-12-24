@@ -6,6 +6,7 @@ use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::format::bytes;
+use fastgate_base::progress::runs_long;
 use fastgate_status::{Disk, Gatherer, Part, Runs, Setup, Status};
 use fastgate_workspace::config::Find;
 use std::fmt::Write;
@@ -220,6 +221,12 @@ fn text(s: &Status) -> String {
         let _ = writeln!(out, "{label:<10}{body}");
     }
     if let Some(queue) = s.queue.read() {
+        for running in &queue.running {
+            let targets = running.targets.as_deref().unwrap_or_default();
+            if let Some(late) = runs_long(targets, s.at_ms, fastgate_base::format::duration) {
+                let _ = writeln!(out, "runs long {} {late}", running.run);
+            }
+        }
         for waiting in &queue.waiting {
             let context = waiting.queue_context();
             let _ = write!(out, "waiting   {} {}", waiting.run, waiting.why);
@@ -327,12 +334,29 @@ fn known(v: Option<String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn fixture() -> serde_json::Value {
+        let text = include_str!("../../../../data/status/tests/fixtures/status.json");
+        serde_json::from_str(text).expect("the fixture is JSON")
+    }
+
+    #[test]
+    fn a_running_run_names_its_test_that_goes_on_far_over_its_usual_time() {
+        let mut doc = fixture();
+        let now = doc["at_ms"].as_u64().expect("a time");
+        let run = &mut doc["queue"]["running"][0];
+        let id = run["run"].as_str().expect("an ID").to_owned();
+        run["targets"] = serde_json::json!([{"name": "web", "state": "running", "late": [
+            {"test": "a::hangs", "started_ms": now - 123_000, "usual_ms": 400, "cap_ms": 900_000},
+        ]}]);
+        let status: super::Status = serde_json::from_value(doc).expect("a status document");
+        let text = super::text(&status);
+        let line = format!("\nruns long {id} web: a::hangs has run 2m03s, usually within 400ms\n");
+        assert!(text.contains(&line), "{text}");
+    }
+
     #[test]
     fn a_waiting_run_says_its_expected_work_in_the_one_duration_shape() {
-        let mut doc: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../data/status/tests/fixtures/status.json"
-        ))
-        .expect("the fixture is JSON");
+        let mut doc = fixture();
         doc["queue"]["waiting"][0]["expected_ms"] = 4_200.into();
         doc["queue"]["waiting"][1]["expected_ms"] = 400.into();
         let status: super::Status = serde_json::from_value(doc).expect("a status document");

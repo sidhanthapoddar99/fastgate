@@ -95,7 +95,7 @@ pub(super) fn abilities() -> Vec<Capability> {
         on(
             "pressure",
             "Memory pressure stop",
-            "the queue starts nothing while memory pressure is high",
+            "the queue starts nothing while memory is short and its pressure is high",
         ),
         on(
             "write-cap",

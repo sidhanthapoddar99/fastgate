@@ -29,7 +29,7 @@ const TOTAL: usize = 5;
 const MEMORY: usize = 6;
 const WRITTEN: usize = 7;
 
-/// The rule, the heading, the rows in view, a rule and the run itself.
+/// The edge above, the heading, the rows in view, the edge below and the run itself.
 pub(super) fn lines(
     cx: &Cx<'_>,
     drawn: &Drawn<'_>,
@@ -57,14 +57,14 @@ fn average(drawn: &Drawn<'_>) -> bool {
     targets.any(|t| t.average_bytes.is_some())
 }
 
-/// A line across the box, which says how many rows are out of view on its side.
+/// What stands between the table and its neighbours: a line across the box, or in its place how many
+/// rows are out of view on that side. No line has words in it.
 fn rule(t: &Theme, (hidden, side): (usize, &str), width: u16) -> Line<'static> {
-    let said = match hidden {
-        0 => String::new(),
-        n => format!(" {n} more {side} "),
+    let text = match hidden {
+        0 => "─".repeat(width.into()),
+        n => format!("  {n} more {side}"),
     };
-    let rest = usize::from(width).saturating_sub(2 + fmt::cells(&said));
-    Line::from(t.span(Role::Dim, format!("──{said}{}", "─".repeat(rest))))
+    Line::from(t.span(Role::Dim, text))
 }
 
 struct Table<'a> {

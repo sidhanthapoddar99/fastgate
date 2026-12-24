@@ -59,10 +59,14 @@ class Validation(unittest.TestCase):
         self.assertTrue(self.flags(warm_up_exit=1))
 
     def test_each_lane_needs_a_report(self):
-        self.sample = self.sample.parents[2] / "four-worktrees/fastgate/01"
-        self.sample.mkdir(parents=True)
-        (self.sample.parent / "01.lanes-1.log").write_text(json.dumps(self.report, indent=2))
-        self.assertIn("REPORT", self.flags())
+        results = self.sample.parents[2]
+        for cell, lanes in {"two-worktrees": 2, "four-worktrees": 4}.items():
+            self.sample = results / cell / "fastgate/01"
+            self.sample.mkdir(parents=True)
+            for lane in range(1, lanes + 1):
+                self.assertTrue({"REPORT", "NO-REPORT"} & set(self.flags()))
+                (self.sample.parent / f"01.lanes-{lane}.log").write_text(json.dumps(self.report, indent=2))
+            self.assertNotIn("REPORT", self.flags())
 
     def test_profile_arms_only_measure_shadow_reuse(self):
         for cell in ("cold", "unchanged", "leaf-edit"):

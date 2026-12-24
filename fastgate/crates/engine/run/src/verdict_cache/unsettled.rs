@@ -6,7 +6,7 @@
 use super::built_beside::Builds;
 use super::preparation::{Revision, Revisions, Seal, ready_after};
 use super::snapshot::Snapshot;
-use super::{Run, around};
+use super::{Run, Told, around};
 use fastgate_cache::declared::{Preparation, RunInputs, Unlike, makes};
 use fastgate_diag::{Diagnostic, codes::run::MAY_NOT_FIT};
 use std::collections::BTreeMap;
@@ -23,6 +23,10 @@ pub struct Look {
 impl Look {
     pub(super) fn inputs(&self) -> &RunInputs {
         &self.inputs
+    }
+
+    pub(super) fn shared_inputs(&self) -> Arc<RunInputs> {
+        Arc::clone(&self.inputs)
     }
 
     pub(super) fn facts(&self) -> &str {
@@ -47,12 +51,14 @@ impl Snapshot {
 }
 
 /// Why no pass of a target can rest on the steps before it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Unrested {
     pub why: String,
     /// The file, as shown, that held something else for a step than it does for the target. The
     /// target's result may then not fit the files either.
     pub changed: Option<String>,
+    /// The rest of the message when `why` names a question that a tool did not answer.
+    pub unanswered: Option<Told>,
 }
 
 impl<T: Into<String>> From<T> for Unrested {
@@ -60,6 +66,7 @@ impl<T: Into<String>> From<T> for Unrested {
         Self {
             why: why.into(),
             changed: None,
+            unanswered: None,
         }
     }
 }
@@ -108,6 +115,23 @@ impl Run<'_> {
         }
     }
 
+    /// Whether the steps before `target` ran between the two looks and nothing moved but what they
+    /// say they make, and no step reads what another one made.
+    pub(super) fn left_by_steps(
+        &self,
+        target: &str,
+        (was, now): (&Look, &Look),
+    ) -> Result<(), Unrested> {
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        self.rests((target, above), (was, now), true)?;
+        match was.inputs.moved_by_steps_alone(&now.inputs) {
+            true => Ok(()),
+            false => {
+                Err("more than the `outputs` of the steps it needs moved while they ran".into())
+            }
+        }
+    }
+
     fn unrested(&self, unlike: &Unlike, (when, between): (&str, bool)) -> Unrested {
         let shown = unlike.path.as_deref().map(|path| {
             let shown = self.visible_ignored(path);
@@ -131,8 +155,8 @@ impl Run<'_> {
             why.push_str(NAME_IT);
         }
         Unrested {
-            why,
             changed: (unlike.changed && !unlike.made).then_some(shown),
+            ..why.into()
         }
     }
 
@@ -146,7 +170,7 @@ impl Run<'_> {
         (before, after): (&Revisions, &Revisions),
         builds: &Builds,
     ) -> (Unsettled, bool) {
-        let mut found = Unsettled::new();
+        let mut found = self.keyless.clone();
         let mut still = ready_after(before, after);
         for (name, now) in after {
             let Ok(now) = now else { continue };

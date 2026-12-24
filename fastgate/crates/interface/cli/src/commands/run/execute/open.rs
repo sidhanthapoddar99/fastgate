@@ -92,7 +92,6 @@ impl<'a> Plan<'a> {
         }
         self.role.verify_recipe(&self.work, &queue.limits, lease)?;
         machine::verify_scope(
-            queue,
             lease,
             (self.work.loaded, self.work.checkout),
             self.work.project,
@@ -142,7 +141,7 @@ impl<'a> Plan<'a> {
             let [target] = targets.as_slice() else {
                 return None;
             };
-            work.loaded.config.runs[target].kind.command_width()
+            machine::lone_width(work.loaded, target)
         });
         let lease = queue.retain_outputs(lease, checkout)?;
         let mut reserved = machine::Reserved::new(

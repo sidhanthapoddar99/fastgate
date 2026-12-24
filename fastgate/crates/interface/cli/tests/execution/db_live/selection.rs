@@ -2,7 +2,7 @@
 use super::*;
 use crate::common::{assert_json_exit, bounded, commit};
 const CONFIG: &str = r#"
-[share]
+[machine]
 memory = "4GiB"
 
 [target.cached]
@@ -17,7 +17,7 @@ runner = "pytest"
 executable = "./venv/bin/python"
 database = "d"
 worker-urls-env = "WORKER_URLS"
-threads = 1
+parallel = false
 split = false
 cache-inputs = "never"
 budget = "1m"

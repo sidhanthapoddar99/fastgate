@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::common::interrupt::{RefusedStop, scope_reads};
-use crate::common::{assert_json_exit, code, conforms, stderr, stdout, write};
+use crate::common::{FIXED_QUEUE, assert_json_exit, code, conforms, stderr, stdout, write};
 use fastgate_base::RunId;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Gate, Rule, Value as Property};
 use serde_json::Value;
@@ -210,7 +210,7 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
     // A probe that is never answered ends with the opening, so it had no longer limit of its own.
     for answer in [Answer::Forward, Answer::Hang] {
         let fx = pending_scope(answer);
-        let short = [("FG_TEST_SHORT_OPENING", "1")];
+        let short = [("FG_TEST_OPENING_SECONDS", "3")];
         let mut starter = start_pending_scope(&fx, &["--no-wait"], &short);
         await_scope_probe(&fx);
         assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));
@@ -462,6 +462,7 @@ fn explicit_exec_cutoff_child() {
         cap: parent.record().ticket.cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: parent.record().ticket.checkout_cap,
     };
     let (Wait::Until(deadline), StartWait::Until(cutoff)) = queue
@@ -926,41 +927,42 @@ fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
     assert!(!text.contains("synthetic-pipe-"), "{text:?}");
 }
 
+/// The project and its checkout still name the old share, which holds a run back no more.
 #[test]
-fn queue_exec_uses_an_explicit_projects_identity_and_clamps_its_shares_once() {
+fn queue_exec_uses_an_explicit_projects_identity_and_no_old_share() {
     let sample = crate::common::Sample::new();
     let project = sample.dir.path().join("alt");
     std::fs::create_dir(&project).expect("project");
+    let share = "[share]\ncpu = \"1\"\nmemory = \"32MiB\"\n";
     crate::common::write_project(project.join("fastgate.toml"), "").expect("project marker");
     crate::common::write_project(
         project.join("named.toml"),
-        "[project]\nid = \"explicit-test\"\n[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
+        format!("[general]\nid = \"explicit-test\"\n{share}"),
     )
     .expect("named project");
-    std::fs::write(
-        project.join("fastgate.local.toml"),
-        "[share]\ncpu = \"99999\"\nmemory = \"999TiB\"\n",
-    )
-    .expect("local project");
-    let output = sample.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--config",
-        "alt/named.toml",
-        "--edit",
-        "--threads",
-        "1",
-        "--memory",
-        "64MiB",
-        "--",
-        "true",
-    ]);
+    std::fs::write(project.join("fastgate.local.toml"), share).expect("local project");
+    let output = sample
+        .command()
+        .env(FIXED_QUEUE.0, FIXED_QUEUE.1)
+        .args(["queue", "exec", "--json", "--config", "alt/named.toml"])
+        .args(["--edit", "--threads", "3", "--memory", "64MiB"])
+        .args(["--", "sh", "-c", "echo width=$FASTGATE_LEASE_THREADS"])
+        .output()
+        .expect("runs");
     let doc: Value = serde_json::from_slice(&output.stdout).expect("queue execution JSON");
     assert_eq!(code(&output), 0, "{doc:#}");
     assert_eq!(doc["exec"]["project"], "explicit-test");
+    assert_eq!(doc["exec"]["threads"], 3, "{doc:#}");
     let warnings = doc["diagnostics"].as_array().expect("diagnostics");
-    assert_eq!(warnings.iter().filter(|d| d["code"] == "FG8026").count(), 1);
+    let old: Vec<_> = warnings.iter().filter(|d| d["code"] == "FG2033").collect();
+    let [old] = old.as_slice() else {
+        panic!("one warning: {doc:#}");
+    };
+    let cause = old["cause"].as_str().expect("cause");
+    assert!(
+        cause.starts_with("`[share]` is no longer read in 2 files"),
+        "{cause}"
+    );
 }
 
 #[test]
@@ -1016,7 +1018,7 @@ fn assert_checkout_boundary(inner_project: &str) {
     );
     crate::common::write_project(
         root.join("other/fastgate.toml"),
-        format!("[project]\nid = '{inner_project}'\n[share]\ncpu = '1'\n"),
+        format!("[project]\nid = '{inner_project}'\n"),
     )
     .expect("inner config");
     let command = [
@@ -1037,7 +1039,7 @@ fn assert_checkout_boundary(inner_project: &str) {
     assert_eq!(doc["exec"]["exit_code"], 2, "{doc:#}\n{log}");
     let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
     assert_eq!(inner["diagnostics"][0]["code"], "FG8019", "{log}");
-    assert!(log.contains("checkout boundary"), "{log}");
+    assert!(log.contains("in another checkout"), "{log}");
     assert!(!root.join("ran").exists());
 }
 
@@ -1123,6 +1125,23 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
         !std::path::Path::new(root).join("private").exists(),
         "{root} survived retirement"
     );
+}
+
+#[test]
+fn a_tmpdir_that_cannot_be_cleaned_preserves_the_command_verdict() {
+    let s = super::sample();
+    // Another folder in the place of the claimed one is not this run's to remove.
+    let replace = r#"run=${TMPDIR%/data}; mv "$run" "$run.moved"; mkdir -m 700 "$run""#;
+    for exit in [0, 1] {
+        let script = format!("{replace}; exit {exit}");
+        let (doc, log) = exec(&s, "64MiB", &["sh", "-ec", &script], exit);
+        assert_eq!(doc["exec"]["exit_code"], exit, "{doc:#}\n{log}");
+        assert!(doc["exec"].get("tmpfs").is_none(), "{doc:#}");
+        assert!(
+            log.contains("fastgate: private RAM temporary space could not be cleaned"),
+            "{log}"
+        );
+    }
 }
 
 #[test]

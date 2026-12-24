@@ -92,7 +92,7 @@ impl Claim {
             .prefix(".placing-")
             .tempfile_in(root)?;
         let lock = FileLock::exclusive(tmp.as_file().try_clone()?)?;
-        serde_json::to_writer(tmp.as_file_mut(), self)?;
+        tmp.write_all(&serde_json::to_vec(self)?)?;
         let marker = root.join(sidecar(self.name()));
         match self.phase {
             Phase::Reserved => tmp.persist_noclobber(marker),

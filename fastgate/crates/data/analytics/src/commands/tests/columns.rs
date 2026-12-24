@@ -4,8 +4,33 @@
 use super::*;
 use crate::store::{
     ASKED_SCHEMA, MEANS_SCHEMA, OVERLAP_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA,
-    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
+use fastgate_base::widths::{Cores, Kind, Saw, Width, Widths};
+
+/// A run that waited, and one change that nobody looked at the queue for.
+fn widths() -> Widths {
+    let width = |kind, at_ms, threads, queue_saw| Width {
+        kind,
+        at_ms,
+        threads,
+        memory_bytes: u64::from(threads) << 30,
+        queue_saw,
+    };
+    let saw = Saw {
+        granted: Cores::of(8.0),
+        busy: Some(Cores::of(2.75)),
+        starting: Some(Cores::of(0.0)),
+        others: None,
+    };
+    Widths {
+        entries: vec![
+            width(Kind::Waited, 12, 0, Some(saw)),
+            width(Kind::Changed, 900, 3, None),
+        ],
+        left_out: 4,
+    }
+}
 
 /// A command that says all that a row can hold.
 fn told() -> Command {
@@ -19,6 +44,7 @@ fn told() -> Command {
     c.grant_threads = Some(3);
     c.report = Some("/r.json".into());
     c.uncommitted = Some(2);
+    c.widths = Some(widths());
     let mut t = cost("t", Ok(5));
     t.average_bytes = Some(7);
     t.cases = Some(Cases {
@@ -61,6 +87,9 @@ fn known_at(step: u32) -> Command {
     }
     if lacks(UNITS_SCHEMA) {
         c.uncommitted = None;
+    }
+    if lacks(WIDTHS_SCHEMA) {
+        c.widths = None;
     }
     let t = &mut c.targets[0];
     if lacks(OVERLAP_SCHEMA) {

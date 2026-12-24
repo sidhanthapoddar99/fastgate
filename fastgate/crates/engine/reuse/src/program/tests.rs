@@ -107,7 +107,7 @@ fn a_run_that_began_before_a_red_end_stores_no_pass() {
     let dir = tempfile::tempdir().expect("a folder");
     let passes = Passes::open(&dir.path().join("passes"));
     let facts = facts();
-    // The first look makes the folder, so the red end leaves its mark although no pass is there.
+    // The folder is there, so the red end leaves its mark although no pass is in it.
     let (_, first) = look(&passes, &facts, "a");
     passes.red("a");
     passes.store(&first).expect_err("red meanwhile");
@@ -127,18 +127,28 @@ fn a_run_that_began_before_a_red_end_stores_no_pass() {
 fn a_mark_that_cannot_be_kept_or_read_leaves_no_pass() {
     let dir = tempfile::tempdir().expect("a folder");
     let folder = dir.path().join("passes");
-    let passes = Passes::open(&folder);
-    passes.red("a");
+    Passes::new(&folder).red("a");
     assert!(!folder.exists());
     let facts = facts();
+    let passes = Passes::open(&folder);
     let (_, under) = look(&passes, &facts, "a");
     passes.store(&under).expect("stored");
     // A file in the place of the marks' folder refuses the mark, as a full disk does.
-    fs::write(folder.join("red"), "").expect("write");
-    passes.red("a");
-    fs::remove_file(folder.join("red")).ok();
+    let refused = |test: &str| {
+        fs::write(folder.join("red"), "").expect("write");
+        Passes::new(&folder).red(test);
+        fs::remove_file(folder.join("red")).ok();
+    };
+    refused("a");
     assert_eq!(look(&passes, &facts, "a").0, Look::Run);
+    // A run that began before that stores none later. Its name says nothing of the red end.
+    passes.store(&under).expect_err("red meanwhile");
+    assert_eq!(look(&Passes::open(&folder), &facts, "a").0, Look::Run);
+    let next = Passes::open(&folder);
+    next.store(&look(&next, &facts, "a").1).expect("stored");
+    assert_eq!(look(&next, &facts, "a").0, Look::Kept);
 
+    let passes = next;
     passes.red("a");
     let mark = fs::read_dir(folder.join("red")).expect("the marks");
     let mark = mark.map(|mark| mark.expect("a mark").path()).next();
@@ -255,6 +265,38 @@ fn a_promised_read_counts_by_content_and_every_other_file_by_name() {
     let other =
         "[cmake]\ntest_a = { reads = [\"data/**\"], looks = [\"config.h\"] }\nb = [\"src/**\"]\n";
     assert_eq!(reads(other, "test_a", root), reads(text, "test_a", root));
+}
+
+#[test]
+fn a_file_beside_counts_only_where_an_entry_names_it() {
+    let dir = checkout_folder();
+    let root = dir.path();
+    let of = |text: &str, beside: &[&str]| {
+        let table = Table::parse(text, Path::new("/p/r.toml")).expect("a table");
+        let section = table.section(Language::Cmake).expect("a section");
+        let files = files(root);
+        let reads = super::Reads::new(section, root, (&files, &[]), &hash);
+        let reads = reads.beside(beside.iter().map(|&path| path.to_owned()).collect());
+        reads.of("a").expect("a promise").expect("a digest")
+    };
+    let none = "[cmake]\n\"*\" = []\n";
+    let data = "[cmake]\n\"*\" = [\"data/**\"]\n";
+    let look = || {
+        let beside = &["data", "new.txt"][..];
+        (
+            of(none, beside),
+            of(data, beside),
+            of(none, &["dat", "new"]),
+        )
+    };
+    fs::remove_file(root.join("data/x.txt")).expect("removed");
+    let before = look();
+    fs::write(root.join("data/x.txt"), "1").expect("a new file");
+    fs::write(root.join("new.txt"), "1").expect("a new file");
+    let after = look();
+    assert_eq!(after.0, before.0, "below `data`, and `new.txt` itself");
+    assert_ne!(after.1, before.1, "the entry names it");
+    assert_ne!(after.2, before.2, "a name that only begins alike");
 }
 
 #[test]

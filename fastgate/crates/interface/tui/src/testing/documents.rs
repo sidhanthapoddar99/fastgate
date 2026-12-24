@@ -12,6 +12,25 @@ pub(crate) fn story() -> Status {
     made::status()
 }
 
+/// The story with this run as its newest one.
+pub(crate) fn with_run(run: fastgate_status::CommandRun) -> Status {
+    let mut doc = story();
+    if let Some(Part::Read(commands)) = &mut doc.commands {
+        commands.runs.insert(0, run);
+    }
+    doc
+}
+
+/// The story with this run as the only one that goes on, and none that waits.
+pub(crate) fn with_running(run: fastgate_status::Running) -> Status {
+    let mut doc = story();
+    if let Part::Read(queue) = &mut doc.queue {
+        queue.running = vec![run];
+        queue.waiting.clear();
+    }
+    doc
+}
+
 /// The sample document of the status crate.
 pub(crate) fn sample() -> Status {
     let text = include_str!("../../../../data/status/tests/fixtures/status.json");

@@ -20,11 +20,12 @@ import sweep
 MEASURE = SCRIPTS / "measure.py"
 ACCOUNTING = ["-p", "IOAccounting=yes", "-p", "MemoryAccounting=yes", "-p", "CPUAccounting=yes"]
 SAMPLES = {"cold": 3, "unchanged": 5, "leaf-edit": 5, "shared-edit": 5, "shared-edit-code": 5,
-           "docs-edit": 5,            "fresh-worktree": 3, "fresh-worktree-full": 3, "four-worktrees": 3, "broken-edit": 1}
+           "docs-edit": 5,            "fresh-worktree": 3, "fresh-worktree-full": 3, "two-worktrees": 3, "four-worktrees": 3,
+           "broken-edit": 1}
 # Well above the longest healthy run of any project so far, so that reaching one means "stuck".
 LIMITS = {"setup": 3600, "warm-up": 1800, "cold": 1200, "canary": 1200, "unchanged": 600, "leaf-edit": 900,
           "shared-edit": 1200, "shared-edit-code": 1200, "docs-edit": 900, "fresh-worktree": 1200, "fresh-worktree-full": 1200,
-          "four-worktrees": 2700, "broken-edit": 1200}
+          "two-worktrees": 1800, "four-worktrees": 2700, "broken-edit": 1200}
 BATCH_MEMORY = "28G"
 
 
@@ -37,6 +38,7 @@ class Block:
         self.counts = {**SAMPLES, **({} if dry else entry.get("samples", {}))}
         if dry:
             self.counts = dict.fromkeys(self.counts, 1)
+        self.first = entry.get("samples_from", 1)
         self.failures, self.dropped, self.warm = {}, {}, {}
 
     def limit(self, what):
@@ -120,8 +122,8 @@ def after_sample(repo, tool, checkout):
 
 
 def keep_fastgate_run(out):
-    """Copy each fastgate run's own folder (its report and target logs) beside the sample. The
-    four-worktree lanes print their reports into NN.lanes-<k>.log beside the sample folder."""
+    """Copy each fastgate run's own folder (its report and target logs) beside the sample.
+    Worktrees that run at once print their reports into NN.lanes-<k>.log beside the sample folder."""
     for report in samples.fastgate_reports(out):
         run_dir = report.get("run_dir")
         if run_dir and Path(run_dir).is_dir():
@@ -157,7 +159,7 @@ def measure(repo, scenario, tool, index, checkout, bash_body, disk_checkouts=Non
         log("config-reinstalled", repo=repo, scenario=scenario, tool=tool, sample=index)
     # A plain shell variable, not exported, because a pass key may hold the whole environment.
     command = ["bash", "-c", with_adapter(repo, f"BENCH_PHASES={shlex.quote(str(out / 'phases.txt'))}; {bash_body}")]
-    if scenario == "four-worktrees":
+    if scenario in samples.CHECK.LANES:
         command = ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={BATCH_MEMORY}",
                    "-p", "MemorySwapMax=0", *command]
     sampled = out.parent / f"{index:02}.sampler"
@@ -220,10 +222,7 @@ def add_facts(out, repo, scenario, tool, index, places, **facts):
 def warm_up(repo, tool, checkout, label):
     started = time.monotonic()
     config_state(repo, tool, checkout)
-    # An adapter may prepare a tool's tree first, untimed (abseil-cpp: fastgate's old config cannot finish
-    # the first build itself, so CMake builds the tree and fastgate's warm runs start from it).
     body = (f"tool_env {tool} {shlex.quote(str(tool_home(repo, tool)))}; "
-            f"if declare -F before_warm >/dev/null; then before_warm {tool} {shlex.quote(str(checkout))}; fi; "
             + run_line(repo, tool, checkout, label, full=True))
     code = limited_adapter(repo, body, "warm-up", f"warm-{tool}-{label}", checkout, sample_env(repo, tool))
     try:

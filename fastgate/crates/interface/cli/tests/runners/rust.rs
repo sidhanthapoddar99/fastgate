@@ -15,7 +15,6 @@ mod pooled;
 mod reporting;
 #[cfg(unix)]
 mod supervisor_reason;
-mod tested;
 mod timed;
 mod unbuilt;
 mod width;
@@ -396,7 +395,7 @@ fn check_detached_lock(pipe_holder: &str) {
         .replace("// PIPE_HOLDER", pipe_holder),
     );
     let config = sample.dir.path().join("fastgate.toml");
-    crate::common::write_project(&config, format!("{TARGET}threads = 1\n")).unwrap();
+    crate::common::write_project(&config, format!("{TARGET}parallel = false\n")).unwrap();
 
     let result = run_with(&sample, 1, &[common::SHORT_RETIREMENT]);
     assert_tool(&result);

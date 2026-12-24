@@ -6,7 +6,7 @@ mod source;
 pub mod track;
 
 pub use crate::timings::insights::CurrentRun;
-pub use detect::{Insight, UnitKind, Wins, wins};
+pub use detect::{Insight, UnitKind, Wins, most_wins, to_do, wins};
 
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,18 @@ pub struct Observation<'a> {
     pub gate: Option<GateSample>,
     pub native_units: Vec<NativeUnit>,
     pub memory: Vec<MemorySample>,
+    /// Every target with a database whose server is known, also one that did not run this time.
+    pub databases: Vec<Database>,
+}
+
+/// The server that gives a target's cases their databases.
+#[derive(Clone, Debug)]
+pub struct Database {
+    pub target: String,
+    /// The image, as the project's config names it.
+    pub image: String,
+    /// What a server of the image answers to `SELECT version()`.
+    pub version: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

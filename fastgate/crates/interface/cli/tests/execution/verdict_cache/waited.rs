@@ -3,13 +3,14 @@
 
 use super::whole::Project;
 use crate::common::busy::{Busy, asking, piped, until};
-use crate::common::{ADMISSION_TIMEOUT, commit, document, git, target};
+use crate::common::tools::Tools;
+use crate::common::{commit, document, git, target};
 use serde_json::Value;
 use std::fs;
 use std::process::Command;
 
 /// One thread for the project, so each run waits for the one before.
-const CONFIG: &str = "[share]\ncpu = '1'\nmemory = '2GiB'\n\
+const CONFIG: &str = "[machine]\ncpu = '1'\nmemory = '2GiB'\n\
     [target.t]\nrunner = 'command'\ncommand = ['sh', 'note', 't']\n\
     [target.style]\nrunner = 'command'\nrung = 'lint'\ncommand = ['true']\n\
     [target.types]\nrunner = 'command'\nrung = 'typecheck'\ncommand = ['true']\n\
@@ -23,8 +24,6 @@ const NOTE: &str = "echo $1 >> 'GIT/ran'\ncd 'GIT'\n[ $1 = t ] && [ -e red ] || 
 fn fastgate(project: &Project, words: &[&str]) -> Command {
     let mut command = project.sample.kept_command();
     command.envs(project.capacity).args(words).arg("--json");
-    // Each run here waits for the ones before it.
-    command.env(ADMISSION_TIMEOUT, "60000");
     command
 }
 
@@ -95,6 +94,28 @@ fn a_gate_starts_a_test_whose_ignored_file_changed_while_it_waited() {
     let (doc, exit) = document(&gate.wait_with_output().unwrap());
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(ran(&project), "t\nt\nlast\n", "{doc:#}");
+}
+
+/// Nothing that the gate looks at again tells of the change, only mise does.
+#[test]
+fn a_gate_starts_a_test_whose_variables_of_mise_changed_while_it_waited() {
+    let (project, tools) = (project(), Tools::new());
+    tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    let asks = |words: &[&str]| {
+        let mut command = fastgate(&project, words);
+        command.env("PATH", &tools.path);
+        command
+    };
+    let (doc, exit) = document(&asks(&["run", "t", "style", "types"]).output().unwrap());
+    assert_eq!(exit, 0, "{doc:#}");
+    let busy = Busy::holding(&project.sample, "1", &[crate::common::FIXED_QUEUE]);
+    let (gate, _) = busy.waiting_for(&mut asks(&["gate", "--all"]));
+    tools.sets("{\"FLAVOUR\": \"two\"}");
+    busy.free();
+    let (doc, exit) = document(&gate.wait_with_output().unwrap());
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(ran(&project), "t\nt\nt\nlast\n", "{doc:#}");
 }
 
 /// The runs before it store the passes that this one waits for, so this one starts nothing. With

@@ -150,12 +150,15 @@ fn check_reports_warnings_and_still_passes() {
 }
 
 #[test]
-fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
+fn check_lists_skipped_input_boundaries_and_names_the_keys_that_do_nothing() {
     let target = TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']");
     let p = Project::new(&[
         (
             "fastgate.toml",
-            &format!("[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n"),
+            &format!(
+                "[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n\
+                 git-ignore = false\n"
+            ),
         ),
         (
             ".gitignore",
@@ -185,14 +188,12 @@ fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
     );
     assert!(hint.contains("`/app/generated` to `.fastignore`"), "{hint}");
     assert!(hint.contains("`!/app/generated`"), "{hint}");
-    assert!(
-        doc["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|note| note["code"] == "FG2032"),
-        "{doc}"
-    );
+    let notes = doc["diagnostics"].as_array().unwrap().iter();
+    let without_effect = notes.filter(|note| note["code"] == "FG2032");
+    let causes: Vec<_> = without_effect.map(|note| &note["cause"]).collect();
+    let keys = ["cache.default-excludes", "target.t.git-ignore"];
+    let keys = keys.map(|key| format!("`{key}` does nothing any more"));
+    assert_eq!(causes, keys.each_ref(), "{doc}");
 }
 
 #[test]
@@ -556,20 +557,20 @@ fn config_explain_for_target_reports_winner_and_losers() {
     let project = Project::new(&[
         (
             "fastgate.toml",
-            "[rust.test]\nthreads = 8\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
+            "[rust.test]\nparallel = true\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
         ),
-        ("fastgate.local.toml", "[test]\nthreads = 4\n"),
+        ("fastgate.local.toml", "[test]\nparallel = false\n"),
     ]);
     let (doc, out) = project.json(
-        &["config", "explain", "api", "rust.test.threads", "--json"],
+        &["config", "explain", "api", "rust.test.parallel", "--json"],
         &[],
     );
     assert_eq!(out.status.code(), Some(0), "{doc}");
     assert_eq!(doc["applies"], true);
     assert_eq!(doc["target"], "api");
-    assert_eq!(doc["value"], 4);
-    assert_eq!(doc["winner"]["table"], "[test] threads");
-    assert_eq!(doc["losers"][0]["table"], "[rust.test] threads");
+    assert_eq!(doc["value"], false);
+    assert_eq!(doc["winner"]["table"], "[test] parallel");
+    assert_eq!(doc["losers"][0]["table"], "[rust.test] parallel");
     assert_eq!(
         doc["losers"][0]["reason"],
         "a higher file wins, even through a wider table"
@@ -577,15 +578,15 @@ fn config_explain_for_target_reports_winner_and_losers() {
     assert_eq!(doc["in_pass_key"], true);
     assert_eq!(doc["in_group_key"], false);
 
-    let text = project.run(&["config", "explain", "api", "rust.test.threads"], &[]);
+    let text = project.run(&["config", "explain", "api", "rust.test.parallel"], &[]);
     assert_eq!(text.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(
-        stdout.contains("rust.test.threads = 4   for target api"),
+        stdout.contains("rust.test.parallel = false   for target api"),
         "{stdout}"
     );
-    assert!(stdout.contains("[test] threads"), "{stdout}");
-    assert!(stdout.contains("[rust.test] threads"), "{stdout}");
+    assert!(stdout.contains("[test] parallel"), "{stdout}");
+    assert!(stdout.contains("[rust.test] parallel"), "{stdout}");
 }
 
 #[cfg(feature = "schema")]
@@ -596,7 +597,7 @@ fn config_explain_for_target_reports_not_applicable_and_unknown_target() {
         "[boundary.fixture]\npaths = ['**']\n[target.web]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )]);
     let (na_doc, na_out) = project.json(
-        &["config", "explain", "web", "rust.test.threads", "--json"],
+        &["config", "explain", "web", "rust.test.parallel", "--json"],
         &[],
     );
     assert_eq!(na_out.status.code(), Some(0), "{na_doc}");
@@ -942,7 +943,10 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     assert!(!out2.contains("to use the project's own value"), "{out2}");
 }
 mod migrated;
+mod numbers;
 mod reserve;
+mod share;
+mod steps;
 mod versions;
 
 #[test]

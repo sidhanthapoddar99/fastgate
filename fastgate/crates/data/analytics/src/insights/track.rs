@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 /// The word for one that stopped after another version of fastgate looked. That version may not
 /// look for it any more, so nothing says that the project changed.
 pub const GONE: &str = "gone";
+/// The word of the unit that a whole gate suggests something about. Its name can be that of a test
+/// target, a lint unit or a type check, which the gate does not say.
+pub const GATE: &str = "gate";
 /// How many refreshes in a row must miss a suggestion before fastgate calls it fixed. A refresh
 /// reads the project's recent history, so one quiet run is not enough.
 pub const FIXED_AFTER: u32 = 10;
@@ -231,7 +234,7 @@ pub fn key(insight: &Insight) -> String {
         UnitKind::Test => "test",
         UnitKind::Lint => "lint",
         UnitKind::Typecheck => "typecheck",
-        UnitKind::Gate => "gate",
+        UnitKind::Gate => GATE,
     };
     key_of(
         &insight.code,
@@ -274,7 +277,7 @@ pub fn is_key(text: &str) -> bool {
     let number = code.strip_prefix("FG").unwrap_or_default();
     let numbered = number.len() == 4 && number.bytes().all(|b| b.is_ascii_digit());
     let word = rest.split(':').next().unwrap_or_default();
-    numbered && matches!(word, "test" | "lint" | "typecheck" | "gate")
+    numbered && matches!(word, "test" | "lint" | "typecheck" | GATE)
 }
 
 /// Eight hex digits of the key's hash: short to type, and the same in every refresh.

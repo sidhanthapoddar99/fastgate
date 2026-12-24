@@ -13,6 +13,8 @@ mod managed;
 mod near;
 mod real;
 mod said;
+mod stepped;
+mod width;
 
 /// Says its version, or writes what it was called with, and the report and the exit that the test prepared.
 const TOOL: &str = r#"#!/bin/sh
@@ -82,6 +84,13 @@ impl Project {
         write(self.bin.path(), "report", &text);
     }
 
+    /// The tool ends after it wrote so many lines of its report.
+    fn cut_after(&self, lines: usize) {
+        let report = self.told("report");
+        let begun: String = report.split_inclusive('\n').take(lines).collect();
+        write(self.bin.path(), "report", &begun);
+    }
+
     fn run(&self, args: &[&str]) -> (Value, i32) {
         let args = [&["run", "web"], args].concat();
         let (doc, out) = self.sample.json_env(&args, &[LIGHT_JOBS]);
@@ -110,8 +119,9 @@ fn says(doc: &Value, code: &str, text: &str) {
 
 #[test]
 fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
-    let project =
-        Project::new("runner = 'vitest'\nthreads = 2\npaths = ['a']\nargs = ['--config=c.ts']");
+    let project = Project::new(
+        "runner = 'vitest'\npaths = ['a']\nargs = ['--config=c.ts']\n[machine]\ncpu = '2'",
+    );
     git_command(project.sample.dir.path(), &["add", "-A"])
         .status()
         .expect("git add");
@@ -164,7 +174,7 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
 
 #[test]
 fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
-    let project = Project::new("runner = 'jest'\nthreads = 1");
+    let project = Project::new("runner = 'jest'\nparallel = false");
     project.reports(&[&case("a", "passed", 1)]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
@@ -235,18 +245,29 @@ fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
     let project = Project::new("runner = 'vitest'\ntimeout = '5s'");
     let begun = r#"{"t":"begin","file":"a.test.ts","name":"slow"}"#;
     project.reports(&[&case("a", "failed", 1), begun]);
-    let cut = project.told("report");
-    let cut: String = cut
-        .lines()
-        .take(3)
-        .map(|line| format!("{line}\n"))
-        .collect();
-    write(project.bin.path(), "report", &cut);
+    project.cut_after(3);
     write(project.bin.path(), "hangs", "");
     let (doc, exit) = project.run(&[]);
     assert_ne!(exit, 0, "{doc:#}");
     assert_eq!(doc["failures"][0]["case"], "a.test.ts a", "{doc:#}");
-    assert!(doc.to_string().contains("a.test.ts slow"), "{doc:#}");
+    says(&doc, "FG6027", "ran until the stop: a.test.ts slow, for ");
+}
+
+/// Jest says what runs in its workers too, and their crash never ends Jest itself. So only what ran
+/// in Jest's own process fails when that ends.
+#[test]
+fn an_end_of_jest_itself_fails_only_what_ran_in_its_own_process() {
+    let project = Project::new("runner = 'jest'");
+    for (own, expected) in [(true, 1), (false, 3)] {
+        let now = format!(r#"{{"t":"now","file":"a.test.ts","name":"dies","own":{own}}}"#);
+        project.reports(&[&now]);
+        project.cut_after(2);
+        project.ends(1, "");
+        let (doc, exit) = project.run(&[]);
+        assert_eq!(exit, expected, "{doc:#}");
+        let failed = &doc["failures"][0]["case"];
+        assert_eq!(failed == "a.test.ts dies", own, "{doc:#}");
+    }
 }
 
 #[test]
@@ -345,7 +366,7 @@ fn a_targets_own_program_starts_behind_its_launcher() {
 /// starts it, although the ID in the pass of the whole target holds the text.
 #[test]
 fn a_text_that_only_the_projects_name_holds_is_not_answered_from_the_whole_pass() {
-    let project = Project::narrow("runner = 'jest'\nthreads = 1");
+    let project = Project::narrow("runner = 'jest'\nparallel = false");
     let root = project.sample.dir.path();
     for args in [&["add", "-A"][..], &["commit", "-qm", "web"]] {
         git_command(root, args).status().expect("git");

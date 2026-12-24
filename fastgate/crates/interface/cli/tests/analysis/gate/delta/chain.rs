@@ -35,7 +35,7 @@ impl Branch {
             branch.0.dir.path(),
             "fastgate.toml",
             &format!(
-                "[gate]\nwithout = [\"lint\", \"typecheck\"]\n[share]\ncpu = \"1\"\nmemory = \"512MiB\"\n\n{shared}{units}"
+                "[gate]\nwithout = [\"lint\", \"typecheck\"]\n[machine]\ncpu = \"1\"\nmemory = \"512MiB\"\n\n{shared}{units}"
             ),
         );
         for name in ["one", "two", "three", "shared"] {

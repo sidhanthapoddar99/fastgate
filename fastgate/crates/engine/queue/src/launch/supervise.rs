@@ -1,17 +1,19 @@
 //! After spawn, the launcher monitors the floor and the entire run tree until it has ended.
 //! A supervision failure takes precedence over any later direct-child status.
 
+mod ending;
 mod pressure;
 
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL, budget_kill};
 use crate::machine::handoff::{OwnerLife, Payload, WaitEvent, wait_child_or_owner};
-use crate::machine::procs::{self, Signal};
+use crate::machine::procs;
+use crate::machine::units::signal::{Polite, Tree as Held, group_tree};
 use crate::machine::witness::GroupWitness;
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
-use fastgate_exec::isolation::stop::{StopEvent, StopPlan, StopReason, StopSent, StopStep};
+use fastgate_exec::isolation::stop::{StopPlan, StopReason};
 use pressure::SlicePressure;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +25,7 @@ pub(super) fn run(
     store: &Store,
     child: &mut Payload,
     ack: &mut AckFile,
-    asked: &AtomicBool,
+    [asked, at_once]: [&AtomicBool; 2],
     mut resources: Resources,
     owner: Option<OwnerLife>,
     trouble: Option<String>,
@@ -35,6 +37,8 @@ pub(super) fn run(
         child,
         ack,
         asked,
+        at_once,
+        polite: Polite::default(),
         resources,
         owner,
         troubled: false,
@@ -60,6 +64,9 @@ struct Supervisor<'a> {
     child: &'a mut Payload,
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
+    /// Whether the user wants no clean-up any more.
+    at_once: &'a AtomicBool,
+    polite: Polite,
     resources: Resources,
     owner: Option<OwnerLife>,
     troubled: bool,
@@ -164,32 +171,6 @@ impl Supervisor<'_> {
         false
     }
 
-    /// Once the end was asked for: SIGKILL after the grace, and exit 3 when the run still could
-    /// not be verified gone after twice the grace.
-    fn escalate(&mut self, ending: &mut Option<StopPlan>) -> Option<i32> {
-        let plan = (*ending)?;
-        let tick = StopEvent::Tick {
-            now: Instant::now(),
-            grace: GRACE,
-        };
-        let Ok(next) = plan.advance(tick) else {
-            return None;
-        };
-        *ending = Some(next);
-        match (plan, next) {
-            (StopPlan::PoliteSent { .. }, StopPlan::HardSent { .. }) => self.signal(Signal::KILL),
-            (_, StopPlan::Unkillable { .. }) => {
-                self.trouble("the run could not be verified gone after SIGKILL");
-                return Some(3);
-            }
-            (_, StopPlan::HardSent { .. }) if self.call.tree != Tree::Child => {
-                self.signal(Signal::KILL)
-            }
-            _ => {}
-        }
-        None
-    }
-
     fn refresh_group_identity(&mut self, ending: &mut Option<StopPlan>) {
         if self.call.tree != Tree::Group || !crate::machine::handoff::GROUP_WITNESS {
             return;
@@ -248,21 +229,6 @@ impl Supervisor<'_> {
         true
     }
 
-    /// Sends the first step of a stop for `reason` and starts the stop's clock.
-    fn end_now(&mut self, ending: &mut Option<StopPlan>, reason: StopReason) {
-        let step = reason.first();
-        self.signal(match step {
-            StopStep::Polite => Signal::TERM,
-            StopStep::Hard => Signal::KILL,
-        });
-        let sent = StopEvent::Sent(StopSent::Sent(step));
-        *ending = Some(
-            StopPlan::ask(reason, Instant::now())
-                .advance(sent)
-                .expect("a stop's own first step is a legal move"),
-        );
-    }
-
     /// Memory retirement takes priority over a regular, graceful cancellation.
     fn why_end(&mut self) -> Result<Option<StopReason>, String> {
         if let Some(watch) = &self.call.watch
@@ -292,7 +258,7 @@ impl Supervisor<'_> {
         if self.check_write_cap(false)? {
             return Ok(Some(StopReason::OverLimit));
         }
-        if self.asked.load(Ordering::Relaxed)
+        if self.asked()
             || self
                 .store
                 .cancelled(&self.call.registration)
@@ -319,8 +285,7 @@ impl Supervisor<'_> {
     }
 
     /// The run's tree, when this launcher leads one; a command inside an enclosing run has none.
-    fn tree(&self) -> Option<crate::machine::units::signal::Tree<'_>> {
-        use crate::machine::units::signal::{Tree as Held, group_tree};
+    fn tree(&self) -> Option<Held<'_>> {
         match &self.call.tree {
             Tree::Slice(dir) => Some(Held::Slice(dir)),
             Tree::Group => group_tree(self.child),
@@ -336,20 +301,8 @@ impl Supervisor<'_> {
         crate::machine::units::signal::others(tree)
     }
 
-    /// Signals the verified tree. Signal failures take precedence over later exit status.
-    fn signal(&mut self, sig: Signal) {
-        let sent = match self.tree() {
-            Some(tree) => crate::machine::units::signal::send(tree, sig),
-            None => match self.child.try_wait() {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => crate::machine::handoff::signal_child(self.child, sig)
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            },
-        };
-        if let Err(why) = sent {
-            self.trouble(&format!("the run could not be signalled: {why}"));
-        }
+    fn asked(&self) -> bool {
+        self.asked.load(Ordering::Relaxed) || self.at_once.load(Ordering::Relaxed)
     }
 
     fn finish(mut self, ending: Option<StopPlan>) -> i32 {
@@ -371,9 +324,11 @@ impl Supervisor<'_> {
             match temp.finish() {
                 Ok(Some(usage)) => self.note(&usage.line()),
                 Ok(None) => {}
-                Err(e) => self.trouble(&format!(
-                    "private RAM temporary space could not be cleaned: {e}"
-                )),
+                // Every process of the run has ended, so its result stands. The claim stays too, and
+                // the next launch of this queue sweeps what is left.
+                Err(e) => {
+                    eprintln!("fastgate: private RAM temporary space could not be cleaned: {e}")
+                }
             }
         }
         self.resources.folder = None;
@@ -400,9 +355,7 @@ impl Supervisor<'_> {
             self.note(&format!("retired {why}"));
         }
         match self.store.cancelled(&self.call.registration) {
-            Ok(cancelled) if cancelled || self.asked.load(Ordering::Relaxed) => {
-                self.note("interrupted")
-            }
+            Ok(cancelled) if cancelled || self.asked() => self.note("interrupted"),
             Ok(_) => {}
             Err(d) => self.trouble(&d.cause),
         }

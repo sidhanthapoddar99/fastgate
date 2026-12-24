@@ -1,4 +1,5 @@
-//! Real queue and Docker, with a local scratch image and no network pull.
+//! Real queue and Docker, with a local scratch image and no network pull. Every limit here only ends a
+//! test that hangs, because a full machine makes each call to Docker slow.
 use super::*;
 use std::fs;
 
@@ -18,7 +19,7 @@ func main() {
 const CLIENT: &str = r#"import http.client,os
 assert os.environ["HOST"] == "127.0.0.1"
 assert os.environ["ENDPOINT"] == os.environ["HOST"] + ":" + os.environ["PORT"]
-conn=http.client.HTTPConnection(os.environ["ENDPOINT"],timeout=4)
+conn=http.client.HTTPConnection(os.environ["ENDPOINT"],timeout=60)
 conn.request("GET","/once")
 reply=conn.getresponse()
 assert reply.status == 200, reply.status
@@ -173,7 +174,7 @@ fn project(image: &str, log: &Path, events: &Path) -> Project {
     let recipe = RECIPE.replace("IMAGE", image);
     let script = SERVICE.replace("EVENTS", events.to_str().unwrap());
     let run = format!(
-        "runner='command'\ncommand=['/usr/bin/python3','client.py']\ncache-inputs='declared'\nreads=['client.py']\ntimeout='45s'\nenv={{LOG='{}'}}",
+        "runner='command'\ncommand=['/usr/bin/python3','client.py']\ncache-inputs='declared'\nreads=['client.py']\ntimeout='150s'\nenv={{LOG='{}'}}",
         log.display()
     );
     let targets =
@@ -257,7 +258,7 @@ fn cancellation_retires_the_test_before_the_exact_external_instance() {
         let notice = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = notice.local_addr().unwrap();
         let client = format!(
-            "{CLIENT}\nimport socket,fcntl,signal\nfrom pathlib import Path\nlock=(Path(os.environ['LOG']).parent/'borrower').open('w')\nfcntl.flock(lock,fcntl.LOCK_EX)\nif not os.fork():signal.pause()\nsocket.create_connection(('127.0.0.1',{}),30).recv(1)\n",
+            "{CLIENT}\nimport socket,fcntl,signal\nfrom pathlib import Path\nlock=(Path(os.environ['LOG']).parent/'borrower').open('w')\nfcntl.flock(lock,fcntl.LOCK_EX)\nif not os.fork():signal.pause()\nsocket.create_connection(('127.0.0.1',{}),150).recv(1)\n",
             addr.port()
         );
         fs::write(p.dir.path().join("client.py"), client).unwrap();

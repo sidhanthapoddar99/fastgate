@@ -175,7 +175,7 @@ pub(super) fn record_at(bucket: &tree::Bucket, key: &str, boot: &str) -> io::Res
 
 pub(super) fn save(bucket: &Path, entry: &Entry) -> io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(bucket)?;
-    serde_json::to_writer(&mut temp, entry)?;
+    temp.write_all(&serde_json::to_vec(entry)?)?;
     temp.flush()?;
     temp.persist(bucket.join(MARK))?;
     Ok(())

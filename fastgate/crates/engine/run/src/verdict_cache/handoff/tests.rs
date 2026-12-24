@@ -406,6 +406,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
             )
         }),
     };
+    pending.before.looked = (7, 3);
     pending.before.warning = Some("a warning".into());
     pending.before.computed = ["scripts/run.sh:4".to_owned()].into();
     pending.before.wrapped = Some("a wrapper".into());
@@ -423,6 +424,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
     let written = |choice: &Choice| serde_json::to_value(choice).unwrap();
     assert_eq!(written(&got.choice), written(&sent.choice));
     assert_eq!(got.before.key(), sent.before.key());
+    assert_eq!(got.before.looked, sent.before.looked);
     assert_eq!(got.before.warning, sent.before.warning);
     assert_eq!(got.before.computed, sent.before.computed);
     assert_eq!(got.before.wrapped, sent.before.wrapped);
@@ -445,7 +447,7 @@ fn half_a_decision_and_a_file_of_another_version_are_refused() {
 
     let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
     assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
-    for (part, count) in [("", 7), ("/choice", 6), ("/before", 9)] {
+    for (part, count) in [("", 7), ("/choice", 6), ("/before", 10)] {
         let fields = whole.pointer(part).unwrap().as_object().unwrap();
         assert_eq!(fields.len(), count, "{part}");
         for field in fields.keys() {

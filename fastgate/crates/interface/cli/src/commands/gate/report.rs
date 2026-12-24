@@ -1,12 +1,14 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
 use super::{plan::Mode, supervisor::fault};
+use crate::commands::open_ends::failed::Failed;
 use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
 };
 use crate::runview::rows;
+use fastgate_base::widths::Widths;
 use fastgate_diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,6 +71,11 @@ pub(super) struct Report {
     pub(super) kept: Option<Kept>,
     /// The short ID of the gate's record, once its costs are known.
     short_id: Option<String>,
+    /// What its grant held until it ended, once its costs are known.
+    widths: Option<Widths>,
+    /// What it shows until it prints this, once it asked the queue.
+    #[serde(skip)]
+    pub(super) shown: Option<super::shown::Shown>,
     /// What a check of the project's packages needs, once the gate knows its project.
     #[serde(skip)]
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
@@ -122,6 +129,8 @@ impl Report {
             origin: None,
             kept: None,
             short_id: None,
+            widths: None,
+            shown: None,
             packages: None,
             day_old: None,
             again: None,
@@ -130,6 +139,45 @@ impl Report {
             show_insights: false,
             measured_insight_work: false,
         }
+    }
+
+    /// Drops what a round of the gate told that ended without a verdict, before the next one, and
+    /// shows `why` there is one.
+    pub(super) fn begin_again(&mut self, why: &str) {
+        if let Some(shown) = &self.shown {
+            shown.again(why);
+        }
+        self.rungs = Rungs::none_ran();
+        self.lease = None;
+        self.lost_stages = None;
+    }
+
+    /// Tells what `failed` on its rung in a worker that was stopped before it told. How the rest of
+    /// that rung ended is not known.
+    pub(super) fn tell_failed(&mut self, failed: &[(Step, Failed)]) {
+        for step in self.asked() {
+            let own = failed.iter().filter(|(of, _)| of == step);
+            let own: Vec<_> = own.map(|(_, failed)| failed).collect();
+            // A rung that could not run to its end can hold a test that had failed before.
+            let open = self.rungs[*step].status == Status::CouldNotRun || self.may_tell(*step);
+            if own.is_empty() || !open {
+                continue;
+            }
+            let text = own.iter().map(|failed| {
+                let case = failed.case.as_ref().filter(|case| **case != failed.target);
+                let case = case.map(|case| format!(" {case}")).unwrap_or_default();
+                let named =
+                    crate::runview::verdict::single_line(&format!("{}{case}", failed.target));
+                format!("✗ {named} failed before the gate was stopped\n")
+            });
+            let text: String = text.collect();
+            self.rungs[*step].failed_before_stop(&text, json!(own));
+        }
+    }
+
+    /// Whether a rung is known to have failed. No later round of the gate may hide it.
+    pub(super) fn is_red(&self) -> bool {
+        self.rungs.iter().any(|row| row.status == Status::Failed)
     }
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
@@ -152,6 +200,18 @@ impl Report {
         self.ladder_exit() == 130
     }
 
+    /// Notes in a stopped gate what of it had not ended then, `ran`, at the first error, as a run
+    /// does.
+    pub(super) fn name_running(&mut self, ran: &[String]) {
+        if !self.was_interrupted() {
+            return;
+        }
+        let mut errors = (self.diagnostics.iter_mut()).filter(|said| said["severity"] == "error");
+        if let Some(stopped) = errors.next() {
+            render::note_first(stopped, ran);
+        }
+    }
+
     pub(super) fn interrupt_worker(&mut self) {
         self.interrupted();
         let next = self.asked().iter().find(|step| self.may_tell(**step));
@@ -170,11 +230,7 @@ impl Report {
     fn ladder_exit(&self) -> u8 {
         if let Some(exit) = self.failure {
             // A later refusal cannot erase a verified red rung and allow a replay.
-            return if exit == 3 && self.rungs.iter().any(|row| row.status == Status::Failed) {
-                1
-            } else {
-                exit
-            };
+            return if exit == 3 && self.is_red() { 1 } else { exit };
         }
         let mut exit = 0;
         for step in self.asked() {

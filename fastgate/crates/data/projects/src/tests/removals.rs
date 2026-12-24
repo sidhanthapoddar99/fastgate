@@ -82,10 +82,12 @@ impl Fixture {
             uncommitted: None,
             grant_bytes: None,
             grant_threads: None,
+            widths: None,
             targets: Vec::new(),
             reused: Vec::new(),
             units: Vec::new(),
             failures: Vec::new(),
+            graph: None,
         };
         let ended = Ended {
             command: Some(&command),

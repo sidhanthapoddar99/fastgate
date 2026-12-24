@@ -1,11 +1,13 @@
-//! Which ready targets start first and how much CPU to give service clients. The one that takes
-//! longest goes first, because a long test that starts last keeps the whole run waiting for it alone.
+//! Which ready targets start first, and how much work the ready and the running ones have. The one
+//! that takes longest goes first, because a long test that starts last keeps the whole run waiting
+//! for it alone.
 
 use super::{Batch, Driver};
 use fastgate_analytics::timings::{self, Dispatch};
 use fastgate_base::RunId;
 use fastgate_run::session::graph::{Graph, State};
-use fastgate_workspace::config::{JobId, Loaded};
+use fastgate_run::width::Held;
+use fastgate_workspace::config::{JobId, RunKind};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -17,8 +19,13 @@ impl Driver<'_, '_> {
         let waiting = graph
             .nodes()
             .filter(|id| graph.state(id) == Some(State::Ready));
-        let targets: std::collections::BTreeSet<_> = waiting.map(|id| id.names().0).collect();
-        if targets.len() < 2 {
+        // Each one, and whether it has parts, which then start apart.
+        let named = waiting.map(|id| (id.names().0, id.names().1.is_some()));
+        let targets: BTreeMap<_, _> = named.collect();
+        // A job alone has nobody to stand before. Its tests still say how much it can use.
+        let runs = &self.work.loaded.config.runs;
+        let counts = |(name, parts): (&&str, &bool)| *parts || runs[*name].kind.bounded_by_cases();
+        if targets.len() < 2 && !targets.iter().any(counts) {
             return BTreeMap::new();
         }
         let Ok(Some(reader)) = timings::open_reader(self.home) else {
@@ -28,41 +35,59 @@ impl Driver<'_, '_> {
     }
 }
 
-/// Parts have only their parent's aggregate measurements. Never attribute
-/// that CPU to one of several independent clients.
-pub(super) fn service_share(
-    loaded: &Loaded,
-    times: &BTreeMap<String, Dispatch>,
-    id: &JobId,
-) -> Option<NonZeroU32> {
-    let JobId::Target(name) = id else { return None };
-    let share = times.get(name)?.cpu_share?;
-    // Any runner's database, a pytest controller's included, is a service beside the target, and
-    // so are the servers of its resources.
-    let run = &loaded.config.runs[name];
-    let services = run.database.is_some() || !run.resources.is_empty();
-    let containers = || {
-        loaded
-            .project
-            .target
-            .get(name)
-            .is_some_and(|def| !def.value.container_images.is_empty())
-    };
-    (services || containers()).then_some(share)
+/// How long the job takes on one thread. The work of a parent is no part's own.
+pub(super) fn work(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
+    let (name, part) = id.names();
+    let hint = times.get(name)?;
+    part.map_or(Some(hint.work), |part| hint.parts.get(part).copied())
 }
 
-/// A job passing a blocked job must fit beside both an active job and
-/// the first job chosen in this wave, when present.
-pub(super) fn backfill(
+/// Whether the [`work`] of the job is only the least that it takes. The times of a part's tests leave
+/// out how long its tool starts and loads their files, which can be most of it. A command is its own
+/// test, so its time has everything.
+pub(super) fn takes_more(id: &JobId, kind: &RunKind) -> bool {
+    let command = matches!(kind, RunKind::Command { junit: false, .. });
+    matches!(id, JobId::Part { .. }) && !command
+}
+
+/// How long the job usually takes. A part takes no longer than its tests one after another, and no
+/// longer than its target.
+fn wall(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<Duration> {
+    let whole = times.get(id.names().0)?.wall;
+    match id {
+        JobId::Target(_) => Some(whole),
+        JobId::Part { .. } => work(times, id).map(|tests| tests.min(whole)),
+    }
+}
+
+/// The most tests that a full run of the job had. The count of a parent is no part's own.
+pub(super) fn cases(times: &BTreeMap<String, Dispatch>, id: &JobId) -> Option<NonZeroU32> {
+    let JobId::Target(name) = id else { return None };
+    times.get(name)?.cases
+}
+
+/// Whether the job ends before any thread in use comes free, when it takes `times` as long as it
+/// usually does: beside both the jobs that run and `beside`, one that was chosen in this wave.
+/// Where nothing runs, no thread will come free, so a wait would never end. Nobody knows how long
+/// the shared steps go on, so beside them no job starts on fewer threads than it waits for, which is
+/// when it takes more than its usual time.
+pub(super) fn ends_first(
     batch: &Batch,
-    id: &JobId,
-    first: Option<&JobId>,
+    (id, beside): (&JobId, Option<&JobId>),
+    times: u32,
     active: &std::cell::OnceCell<Duration>,
 ) -> bool {
-    let wall = |job: &JobId| batch.times.get(job.names().0).map(|hint| &hint.wall);
+    let active = *active.get_or_init(|| window(batch));
+    if times > 1 && batch.preparing.is_some() {
+        return false;
+    }
+    if beside.is_none() && active == Duration::MAX {
+        return true;
+    }
+    let wall = |job: &JobId| wall(&batch.times, job);
     wall(id).is_some_and(|time| {
-        let lead = first.map_or(Some(&Duration::MAX), wall);
-        fits(*time, lead, *active.get_or_init(|| window(batch)))
+        let lead = beside.map_or(Some(Duration::MAX), wall);
+        fits(time.saturating_mul(times), lead.as_ref(), active)
     })
 }
 
@@ -71,25 +96,58 @@ pub(super) fn backfill(
 /// them alone lets none pass.
 pub(super) fn passes(batch: &Batch, id: &JobId, active: &std::cell::OnceCell<Duration>) -> bool {
     batch.shares.iter().any(|(_, share)| share.held() > Some(0))
-        && backfill(batch, id, None, active)
+        && ends_first(batch, (id, None), 1, active)
+}
+
+/// The threads that the run's targets and its shared steps hold, and for how long they still do.
+/// A target that ended and whose processes did not has no work left.
+pub(super) fn held(batch: &Batch) -> Vec<Held> {
+    let shares = batch.shares.iter().filter_map(|(id, share)| {
+        let threads = share.held()?;
+        let works = threads > 0 && batch.active.contains_key(id);
+        let left = if works {
+            rest(&batch.times, id, (threads, batch.spans[id].start.elapsed()))
+        } else {
+            Some(Duration::ZERO)
+        };
+        Some(Held { threads, left })
+    });
+    let steps = batch.preparing.iter().map(|(threads, _)| Held {
+        threads: *threads,
+        left: None,
+    });
+    shares.chain(steps).collect()
+}
+
+/// How long a running job still takes when it takes its usual time, and `None` when nobody knows
+/// that.
+fn left(batch: &Batch, id: &JobId) -> Option<Duration> {
+    Some(wall(&batch.times, id)?.saturating_sub(batch.spans[id].start.elapsed()))
+}
+
+/// The work that a job still has which `ran` for so long on so many threads. One that takes longer
+/// than usual still counts with a tenth of that, because nobody saw its end.
+fn rest(
+    times: &BTreeMap<String, Dispatch>,
+    id: &JobId,
+    (threads, ran): (u32, Duration),
+) -> Option<Duration> {
+    let still = |usual: Duration| usual.saturating_sub(ran).max(usual / 10);
+    match id {
+        JobId::Target(_) => Some(still(wall(times, id)?).saturating_mul(threads)),
+        // The times of its tests added up are its work on all of its threads.
+        JobId::Part { .. } => work(times, id).map(still),
+    }
 }
 
 /// The earliest expected release among the suites already running. Jobs chosen
 /// in this wave are longest first, so a shorter one can finish alongside them.
 /// An unknown or overdue active job may release its threads immediately.
 fn window(batch: &Batch) -> Duration {
-    let now = std::time::Instant::now();
-    batch
-        .active
-        .keys()
-        .filter(|id| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0))
-        .map(|id| {
-            let Some(time) = batch.times.get(id.names().0) else {
-                return Duration::ZERO;
-            };
-            time.wall
-                .saturating_sub(now.saturating_duration_since(batch.spans[id].start))
-        })
+    let holds = |id: &&JobId| batch.shares.get(*id).and_then(super::TargetShare::held) > Some(0);
+    let running = batch.active.keys().filter(holds);
+    running
+        .map(|id| left(batch, id).unwrap_or_default())
         .min()
         .unwrap_or(Duration::MAX)
 }
@@ -98,6 +156,61 @@ fn window(batch: &Batch) -> Duration {
 /// it could finish immediately, just like a running job with no history.
 fn fits(duration: Duration, lead: Option<&Duration>, active: Duration) -> bool {
     !duration.is_zero() && lead.is_some_and(|time| duration <= active.min(*time))
+}
+
+/// The numbers are those of a real run: a part of 153 s in a target that usually takes 289 s, and one
+/// whose tests take 358 s, but many at once.
+#[test]
+fn a_running_part_counts_with_what_is_left_of_its_own_time() {
+    let seconds = Duration::from_secs;
+    let parts = [("helpers", 153), ("wide", 358)];
+    let hint = Dispatch {
+        wall: seconds(289),
+        work: seconds(500),
+        parts: parts
+            .map(|(name, time)| (name.into(), seconds(time)))
+            .into(),
+        cases: None,
+    };
+    let times = [("tools".to_owned(), hint)].into();
+    let part = |name: &str| JobId::Part {
+        parent: "tools".into(),
+        name: name.into(),
+    };
+    let (whole, helpers, wide) = (JobId::Target("tools".into()), part("helpers"), part("wide"));
+    let of = |id: &JobId| (work(&times, id), wall(&times, id));
+    assert_eq!(of(&whole), (Some(seconds(500)), Some(seconds(289))));
+    assert_eq!(of(&helpers), (Some(seconds(153)), Some(seconds(153))));
+    assert_eq!(of(&wide), (Some(seconds(358)), Some(seconds(289))));
+    assert_eq!(of(&part("new")), (None, None), "it never ran");
+
+    let rest = |id: &JobId, ran| rest(&times, id, (3, ran));
+    assert_eq!(rest(&whole, seconds(115)), Some(seconds(3 * 174)));
+    assert_eq!(rest(&helpers, seconds(115)), Some(seconds(38)));
+    assert_eq!(rest(&wide, seconds(8)), Some(seconds(350)));
+    let overdue = rest(&helpers, seconds(200));
+    assert_eq!(
+        overdue,
+        Some(Duration::from_millis(15_300)),
+        "and never nothing"
+    );
+    assert_eq!(rest(&part("new"), seconds(1)), None);
+}
+
+#[test]
+fn only_a_part_whose_tool_reports_tests_takes_more_than_they_do() {
+    let command = |junit| RunKind::Command {
+        argv: vec!["true".into()],
+        junit,
+        parallel: None,
+    };
+    let part = JobId::Part {
+        parent: "tools".into(),
+        name: "helpers".into(),
+    };
+    assert!(takes_more(&part, &command(true)));
+    assert!(!takes_more(&part, &command(false)));
+    assert!(!takes_more(&JobId::Target("tools".into()), &command(true)));
 }
 
 #[test]
@@ -109,77 +222,3 @@ fn backfill_respects_an_unknown_first_wave_and_the_active_deadline() {
     assert!(!fits(candidate, Some(&known), Duration::from_secs(49)));
     assert!(!fits(Duration::ZERO, Some(&known), Duration::ZERO));
 }
-
-#[test]
-fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
-    use fastgate_workspace::config::{
-        load,
-        load::{Find, LoadOptions},
-        migrate,
-    };
-    let root = tempfile::tempdir().unwrap();
-    let file = root.path().join("fastgate.toml");
-    migrate::write_test_project(&file, SERVICES).unwrap();
-    let resource = root.path().join(".fastgate/resources/server.yaml");
-    std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
-    std::fs::write(resource, "inputs: []\nstart:\n- run: ['true']\nstop: []\n").unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
-    let cpu_share = NonZeroU32::new(2);
-    let hint = || Dispatch {
-        wall: Duration::from_secs(5),
-        cpu_share,
-    };
-    let mut times = BTreeMap::new();
-    for name in ["db", "external", "py", "served", "plain"] {
-        let id = JobId::Target(name.into());
-        assert_eq!(service_share(&loaded, &times, &id), None);
-        times.insert(name.into(), hint());
-        assert_eq!(
-            service_share(&loaded, &times, &id),
-            if name == "plain" { None } else { cpu_share }
-        );
-    }
-    let part = JobId::Part {
-        parent: "external".into(),
-        name: "db".into(),
-    };
-    assert_eq!(service_share(&loaded, &times, &part), None);
-}
-
-#[cfg(test)]
-const SERVICES: &str = r#"
-[boundary.fixture]
-paths = ["**"]
-[target.db]
-boundary = "fixture"
-runner = "rust"
-database = "d"
-lib = true
-[target.py]
-boundary = "fixture"
-runner = "pytest"
-database = "d"
-worker-urls-env = "URLS"
-threads = 2
-split = false
-[target.external]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-container-images = ["cache:1"]
-[target.served]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-resources = ["server"]
-[target.plain]
-boundary = "fixture"
-runner = "command"
-command = ["true"]
-[database.d]
-image = "postgres:19.0-alpine"
-schemas = ["test_d"]
-inputs = ["m.sql"]
-build-template = ["sh", "build.sh"]
-env = { APP_URL = "{url}" }
-"#;

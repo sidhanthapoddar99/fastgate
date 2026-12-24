@@ -5,6 +5,10 @@ use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
+use crate::frame::events::{
+    seen::{Ended, Seen},
+    worker::Tells,
+};
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::proof;
 use fastgate_cache::ordinary::Results;
@@ -231,6 +235,9 @@ pub(in crate::commands::native_check) fn check(
         beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
     };
     let places: Vec<_> = jobs.iter().map(place).collect();
+    if let Some(tells) = scope.tells {
+        tells.left(jobs.iter().map(|job| job.unit.name.as_str()));
+    }
     let scheduled = schedule::run(
         &jobs,
         (home, project),
@@ -243,24 +250,20 @@ pub(in crate::commands::native_check) fn check(
                 job_ctx.control.front = &front;
                 threads = spare;
             }
-            let capped = loaded
-                .config
-                .checks
-                .get(&job.unit.name)
-                .and_then(|check| check.threads)
-                .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
-            job_ctx.threads = capped;
+            let check = loaded.config.checks.get(&job.unit.name);
+            let alone = check.is_some_and(|check| !check.parallel);
+            let threads = if alone { 1 } else { threads };
+            job_ctx.threads = threads;
             let waits = Waits::default();
             let starts = lease.capture_check(serial, |told| waits.hear(told));
             let check =
                 |phase, until, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| match phase {
-                    WorkPhase::Preflight => {
-                        waits.within(until, |until| starts(phase, until, allow))
-                    }
+                    WorkPhase::Preflight => starts(phase, waits.left(until), allow),
                     WorkPhase::Handoff | WorkPhase::Case => starts(phase, until, allow),
                 };
             job_ctx.control.before_child = Some(&check);
-            let mut ended = run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0);
+            let run = || run_jobs(std::slice::from_ref(job), job_ctx, threads).remove(0);
+            let mut ended = told(scope.tells, &job.unit.name, run);
             if let Some(unit) = &mut ended {
                 unit.start_wait = waits.whole();
                 let waited = unit.start_wait.as_ref().map_or(0, |room| room.waited_ms);
@@ -289,13 +292,16 @@ pub(in crate::commands::native_check) fn check(
     // This comes before the files are known to have held still, because a failure counts all the same.
     let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
     let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
-    let unknown = match &answers {
-        Some(answers) => answers.failed(&red),
+    let unknown = match &mut answers {
+        Some(answers) => answers.ended(&red),
         None => red.clone(),
     };
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
-    Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
-    open.close();
+    let failed = (&unknown, began);
+    let (kept_on, ended) = Ground::failed(loaded, &selected, observed, scope, repo, failed);
+    if ended {
+        open.close();
+    }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
@@ -311,6 +317,7 @@ pub(in crate::commands::native_check) fn check(
         (unit.name().to_owned(), proved)
     });
     let mut settled = settle(answers, proved.collect());
+    settled.warnings.extend(kept_on);
     let mut stored = std::mem::take(&mut settled.stored);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
@@ -333,6 +340,26 @@ pub(in crate::commands::native_check) fn check(
         answered: carried,
         stored,
     })))
+}
+
+/// Runs the unit `name`, and tells its start and its end where a gate shows them.
+fn told(
+    tells: Option<Tells<'_>>,
+    name: &str,
+    run: impl FnOnce() -> Option<UnitResult>,
+) -> Option<UnitResult> {
+    let Some(tells) = tells else { return run() };
+    let target = name.to_owned();
+    tells.send(Seen::Start { target, part: None });
+    let ended = run();
+    let status = match ended.as_ref().map(UnitResult::status) {
+        Some(Status::Passed) => Ended::Passed,
+        Some(Status::Failed) => Ended::Failed,
+        Some(Status::NotRun) | None => Ended::NotRun,
+    };
+    let target = name.to_owned();
+    tells.send(Seen::End { target, status });
+    ended
 }
 
 /// What the units of `jobs` read. `None` when nobody looked at the inputs of one.

@@ -114,7 +114,7 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
     // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
     crate::common::write_project(
         &path,
-        "[share]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
+        "[machine]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
          [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("write");
@@ -185,6 +185,17 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
         .filter(|d| d["code"] == "FG6025")
         .count();
     assert_eq!(blocked, 2, "one for each blocked target: {doc}");
+    // A person reads the script's failure once, with its log.
+    let said = "`prep` failed, so 2 targets did not run; see ";
+    let reason = doc["verdict"]["reason"].as_str().expect("reason");
+    let log = reason.strip_prefix(said).expect(reason);
+    assert!(std::path::Path::new(log).is_file(), "{log}");
+    let plain = s.run(&["run", "--config", &config]);
+    for out in [plain, s.run(&["last", "--config", &config])] {
+        let text = common::stdout(&out) + &common::stderr(&out);
+        assert!(text.contains(said), "{text}");
+        assert!(!text.contains("did not run: step"), "{text}");
+    }
 }
 
 #[test]
@@ -315,6 +326,7 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
 mod built_beside;
 mod cargo_hint;
+mod ignored_beside;
 mod ignored_parents;
 mod made_cwd;
 mod made_languages;
@@ -364,12 +376,12 @@ fn a_target_with_no_needs_runs_beside_the_shared_step() {
             ),
         );
     let independent = format!(
-        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
+        "\n[target.independent]\nrunner = \"command\"\nparallel = false\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
         writes_widths(&s, "independent-widths"),
         fifo.display()
     );
-    let share = "[share]\ncpu = \"3\"\n\n";
-    crate::common::write_project(&config, format!("{share}{text}{independent}")).expect("append");
+    let machine = "[machine]\ncpu = \"3\"\n\n";
+    crate::common::write_project(&config, format!("{machine}{text}{independent}")).expect("append");
     let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
@@ -398,7 +410,7 @@ fn a_shared_step_past_its_limit_leaves_the_target_beside_it_running() {
     let done = dir.join("peer.done");
     let config = dir.join("steps.toml");
     let text = format!(
-        "[share]\ncpu = \"3\"\n\n[step.prep]\ntimeout = \"5s\"\n\
+        "[machine]\ncpu = \"3\"\n\n[step.prep]\ntimeout = \"5s\"\n\
          command = [\"sh\", \"-c\", 'echo $$ > \"{pid}\"; until [ -e \"{started}\" ]; do sleep 0.05; done; \
          touch \"{saw}\"; read line < \"{fifo}\"']\n\n\
          [target.a]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\n\
@@ -441,8 +453,8 @@ fn the_shared_steps_hold_every_thread_when_no_target_can_run_beside_them() {
         "echo prepared;",
         &format!("{} echo prepared;", writes_widths(&s, "step-widths")),
     );
-    crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
-        .expect("share");
+    crate::common::write_project(&config, format!("[machine]\ncpu = \"3\"\n\n{text}"))
+        .expect("written");
     let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
@@ -466,8 +478,8 @@ fn a_panic_in_the_steps_supervisor_ends_the_run() {
                 fifo.display()
             );
         }
-        crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
-            .expect("share");
+        crate::common::write_project(&config, format!("[machine]\ncpu = \"3\"\n\n{text}"))
+            .expect("written");
         let child = s
             .command()
             .args(["run", "--config", &config, "--json"])
@@ -514,7 +526,7 @@ fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
             )
         };
         let text = format!(
-            "[share]\ncpu = \"3\"\n\n[step.one]\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", '{first}']\n\n\
+            "[machine]\ncpu = \"3\"\n\n[step.one]\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", '{first}']\n\n\
              [step.two]\ncommand = [\"touch\", \"{}\"]\n\n{}\n{}\n\
              [target.peer]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", '{peer}']\n",
             dir.join("second-ran").display(),

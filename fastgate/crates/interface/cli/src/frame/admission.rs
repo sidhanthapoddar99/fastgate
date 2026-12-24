@@ -8,7 +8,7 @@ use fastgate_schedule::schedule::{Reason, Verdict};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(3);
@@ -16,7 +16,7 @@ const SAMPLE_LIMIT: usize = 64;
 
 pub(crate) struct Waits {
     started: Instant,
-    live: Option<super::events::Live>,
+    live: OnceLock<super::events::Live>,
     tickets: Mutex<BTreeMap<String, TicketWait>>,
     /// Reads the queue for the run's own view while it waits, at most once a second.
     place: Mutex<Place>,
@@ -63,13 +63,28 @@ struct Sample {
 
 impl Waits {
     pub(crate) fn new(live: Option<super::events::Live>) -> Self {
-        Self {
+        let waits = Self {
             started: Instant::now(),
-            live,
+            live: OnceLock::new(),
             tickets: Mutex::new(BTreeMap::new()),
             place: Mutex::default(),
             memory: Mutex::default(),
-        }
+        };
+        live.iter().for_each(|live| waits.show_in(live));
+        waits
+    }
+
+    /// When the command began.
+    pub(crate) fn started(&self) -> Instant {
+        self.started
+    }
+
+    /// From now on the waits go to `live`, the view of a command that has one only once it asks the
+    /// queue.
+    pub(crate) fn show_in(&self, live: &super::events::Live) {
+        let _ = self.live.set(live.clone());
+        let live = live.clone();
+        fastgate_exec::process::placing::on_long_wait(move || live.systemd());
     }
 
     /// Every wait of `run` for memory also says `why` it asks for so much.
@@ -116,7 +131,7 @@ impl Waits {
         verdict: &Verdict,
     ) {
         self.observe(run, target, verdict);
-        let Some(live) = self.live.as_ref().filter(|live| live.reads_queue()) else {
+        let Some(live) = self.live.get().filter(|live| live.reads_queue()) else {
             return;
         };
         let Verdict::Waits { reason, .. } = verdict else {
@@ -160,7 +175,7 @@ impl Waits {
         let last = tickets.get(run.as_str()).map(|wait| &wait.last.reason);
         let told = last.is_some_and(|last| same_check(last, &reason));
         drop(tickets);
-        if let Some(live) = self.live.as_ref().filter(|_| !told) {
+        if let Some(live) = self.live.get().filter(|_| !told) {
             live.lane(&fastgate_schedule::reason::reason_text(&reason));
         }
         self.observe(run, target, &Verdict::Waits { reason, place: 0 });
@@ -180,10 +195,10 @@ impl Waits {
             reason: reason.clone(),
             detail: detail.clone(),
         };
-        let stream = self.live.as_ref().filter(|live| live.event_waits());
+        let stream = self.live.get().filter(|live| live.event_waits());
         let printed = self
             .live
-            .as_ref()
+            .get()
             .is_none_or(super::events::Live::prints_waits);
         let (print, changed) = {
             let mut tickets = lock(&self.tickets);

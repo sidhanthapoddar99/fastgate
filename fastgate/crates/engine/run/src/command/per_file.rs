@@ -125,7 +125,7 @@ mod tests {
             files: vec!["*.spec".into()],
             argv: vec!["runner".into(), "{file}".into()],
             junit: false,
-            threads: None,
+            parallel: true,
         };
         assert_eq!(
             inventory(

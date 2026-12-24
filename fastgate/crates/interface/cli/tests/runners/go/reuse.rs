@@ -123,7 +123,10 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
          if err != nil || string(text) != \"good\" { t.Fatal(err, string(text)) }\n}\n",
     );
     let dir = sample.dir.path();
-    let named = CONFIG.replace("threads = 2", "threads = 2\nreads = ['fixtures/data.txt']");
+    let named = CONFIG.replace(
+        "parallel = true",
+        "parallel = true\nreads = ['fixtures/data.txt']",
+    );
     write(dir, "fastgate.toml", &crate::common::bounded(named));
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
     write(dir, ".gitignore", "/fixtures/\n");

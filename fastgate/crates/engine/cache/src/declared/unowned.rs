@@ -11,7 +11,7 @@ use fastgate_workspace::select::Unseen;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-/// A link that Git tracks and that leads to a changed path.
+/// A listed link that leads to a changed path.
 struct Leading<'a> {
     link: PathBuf,
     folder: bool,
@@ -19,14 +19,16 @@ struct Leading<'a> {
 }
 
 /// Each target that counts one of the paths `changed` in such a way, with the first such path and
-/// how it counts. `links` are the links that Git tracks, and every path is relative to the
-/// checkout's top. A path in `untracked` is one that Git would add.
+/// how it counts. `links` are the listed links that are no change, and every path is relative to
+/// the checkout's top. A path in `untracked` is one that Git would add. `whole` says whether the
+/// pass of a target counts each listed file in its reach, whatever its boundary leaves out.
 pub fn unowned<'a>(
     loaded: &Loaded,
     repo: &Repo,
     links: &[String],
     changed: &'a [String],
     untracked: impl Fn(&str) -> bool,
+    whole: impl Fn(&str) -> bool,
 ) -> BTreeMap<String, (&'a str, Unseen)> {
     let prefix = Path::new(&repo.prefix);
     let exclude = loaded.project.fastignore.prefixed(prefix);
@@ -53,7 +55,8 @@ pub fn unowned<'a>(
         let everywhere = everywhere.filter(|_| !loaded.config.checks.contains_key(name));
         let counted = everywhere.map(|path| (path.as_str(), Unseen::Everywhere));
         let counted = counted.or_else(|| {
-            let scopes = (!leading.is_empty()).then(|| scopes(loaded, prefix, name))?;
+            let scopes =
+                (!leading.is_empty()).then(|| scopes(loaded, prefix, (name, whole(name))))?;
             let mut leading = leading.iter();
             // A target whose scope cannot be told may count any link.
             let first = leading.find(|by| {
@@ -70,11 +73,15 @@ pub fn unowned<'a>(
     found
 }
 
-fn scopes(loaded: &Loaded, prefix: &Path, target: &str) -> Result<Scopes, Unkeyable> {
+fn scopes(
+    loaded: &Loaded,
+    prefix: &Path,
+    (target, whole): (&str, bool),
+) -> Result<Scopes, Unkeyable> {
     let targets = BTreeSet::from([target]);
     let owned = Owned::new((&loaded.project, &loaded.compiled), prefix, &targets)?;
     let reads = config_named(&loaded.compiled, &targets);
-    Scopes::new((targets, false), &loaded.project, &reads, owned)
+    Scopes::new((targets, whole), &loaded.project, &reads, owned)
 }
 
 /// Each of `links` that leads to one of the paths `changed`, itself or through others, with the

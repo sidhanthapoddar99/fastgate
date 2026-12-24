@@ -3,14 +3,12 @@
 use super::PytestRunner;
 use crate::groups::groups;
 use crate::is_test_file;
-use crate::near::{self, Change};
 use crate::process::Job;
 use crate::records::{FileRecord, Records};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::width::test_width;
 use fastgate_workspace::git::Repo;
-use fastgate_workspace::near::Near;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -52,8 +50,9 @@ pub(super) fn of_cases(root: &Path, cases: &[CaseId]) -> Job {
 }
 
 /// One job per group. The first takes every file that no other has, so a file that nobody listed
-/// still runs. `near` is the file each reads its order from, when the run has a change.
-fn split(groups: Vec<Vec<String>>, near: Option<&Path>) -> Vec<Job> {
+/// still runs. Each keeps the project's own order, also in a run over a change: a failure is certain
+/// at once only when the files that ran before its file in the last pass did so again.
+fn split(groups: Vec<Vec<String>>) -> Vec<Job> {
     let count = groups.len();
     let others = groups.iter().skip(1).flatten().cloned().collect();
     let mut jobs: Vec<_> = groups.into_iter().map(Job::only).collect();
@@ -63,39 +62,16 @@ fn split(groups: Vec<Vec<String>>, near: Option<&Path>) -> Vec<Job> {
     };
     for (index, job) in jobs.iter_mut().enumerate() {
         job.worker = Some((index, count));
-        job.near = near.map(Path::to_owned);
     }
     jobs
 }
 
-/// Starts the scan that places the test files of `groups` against the run's change.
-fn scan(ctx: &RunCtx<'_>, records: &Records, groups: &[Vec<String>], file: &Path) -> Option<Near> {
-    if ctx.changed.is_empty() {
-        return None;
-    }
-    let needs = records.files.iter();
-    let needs = needs.filter_map(|(file, record)| Some((file.clone(), record.needs.clone()?)));
-    let change = Change {
-        root: ctx.root.to_owned(),
-        changed: ctx.changed.to_vec(),
-        tests: groups.iter().flatten().cloned().collect(),
-        needs: needs.collect(),
-    };
-    Some(near::start(change, file.to_owned()))
-}
-
 impl PytestRunner<'_> {
     /// The processes of a run of every case, side by side. One plain pytest when groups save
-    /// nothing or do not work for the project. Groups start the test files nearest the run's
-    /// change first, from the scan this starts, which writes its answer to `near`.
-    pub(super) fn plan(
-        &self,
-        ctx: &RunCtx<'_>,
-        records: &Records,
-        near: &Path,
-    ) -> (Vec<Job>, Option<Near>) {
-        let width = test_width(self.suite.threads, ctx.width);
-        let whole = (vec![Job::default()], None);
+    /// nothing or do not work for the project.
+    pub(super) fn plan(&self, ctx: &RunCtx<'_>, records: &Records) -> Vec<Job> {
+        let width = test_width(self.suite.parallel, ctx.width);
+        let whole = vec![Job::default()];
         if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
             return whole;
         }
@@ -106,9 +82,7 @@ impl PytestRunner<'_> {
         if groups.len() < 2 {
             return whole;
         }
-        let scan = scan(ctx, records, &groups, near);
-        let file = scan.as_ref().map(|_| near);
-        (split(groups, file), scan)
+        split(groups)
     }
 
     /// The files that look like tests, before any run has said which are. A wrong guess costs

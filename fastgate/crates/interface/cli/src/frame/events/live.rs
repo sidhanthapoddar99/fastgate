@@ -8,7 +8,7 @@
 mod tests;
 mod view;
 
-pub(super) use view::{selected, waited, waiting};
+pub(super) use view::{again, selected, waited, waiting};
 
 use super::{Printed, State};
 use fastgate_base::sync::lock;
@@ -91,7 +91,10 @@ impl Screen {
                     self.painter = None;
                 }
             }
-            None => self.print_news(&phases, &board, width, &theme),
+            None => {
+                let late = std::mem::take(&mut lock(state).progress.late_said);
+                self.print_news((&phases, &late), &board, width, &theme);
+            }
         }
     }
 
@@ -110,11 +113,11 @@ impl Screen {
         Some((p.scheme(), phases, board))
     }
 
-    /// The plain form: each new phase, the queue line when the run's place changes, and the first
-    /// failure, each printed once.
+    /// The plain form: each new phase, the queue line when the run's place changes, what has gone
+    /// on far over its usual time and the first failure, each printed once.
     fn print_news(
         &mut self,
-        phases: &[Line<'static>],
+        (phases, late): (&[Line<'static>], &[String]),
         board: &run::Board,
         width: u16,
         theme: &Theme,
@@ -127,6 +130,7 @@ impl Screen {
             lines.push(run::phase(&board.now, width, theme));
             self.queue = place;
         }
+        lines.extend(late.iter().map(|late| Line::from(late.clone())));
         if let Some(failure) = board.failure.as_ref().filter(|_| !self.failure) {
             lines.push(Line::from(failure.clone()));
             self.failure = true;

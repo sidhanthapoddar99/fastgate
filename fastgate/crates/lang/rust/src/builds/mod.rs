@@ -72,6 +72,38 @@ fn native_disk_paths(
     Ok(paths)
 }
 
+/// Names the folder that every Cargo build of `runs` locks in the checkout at `root`, or `None` when
+/// they use several or it is not known. Two runs with one name wait for each other's builds. What a
+/// wrap does with the folder is not known, so its words are part of the name.
+pub fn locked_folder(root: &Path, runs: &[&Run]) -> Option<String> {
+    // Most targets of a project say the same, and each answer reads Cargo's files.
+    let mut runs = runs.to_vec();
+    runs.dedup_by(|a, b| {
+        let profile = |run| rust_build(run).map(|build| &build.profile);
+        (&a.cwd, &a.env, &a.wrap) == (&b.cwd, &b.env, &b.wrap)
+            && (native_settings(a), profile(a)) == (native_settings(b), profile(b))
+    });
+    let names = runs.iter().map(|run| {
+        let (manifest, explicit) = native_settings(run)?;
+        let cwd = run.cwd.as_deref().unwrap_or(root);
+        let paths = Config::read(cwd, &run.env).ok().and_then(|config| {
+            let workspace = workspace(cwd, manifest).ok()?;
+            config.build_paths(cwd, &workspace, explicit).ok()
+        });
+        let profile = match rust_build(run)?.profile.as_deref() {
+            None | Some("dev" | "test") => "debug",
+            Some("bench") => "release",
+            Some(name) => name,
+        };
+        let folder = paths?.pop()?.join(profile);
+        let words = std::iter::once(folder.to_str()?).chain(run.wrap.iter().map(String::as_str));
+        serde_json::to_string(&words.collect::<Vec<_>>()).ok()
+    });
+    let mut names = names.collect::<Option<Vec<_>>>()?;
+    names.dedup();
+    names.pop().filter(|_| names.is_empty())
+}
+
 fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
     let build = rust_build(run)?;
     Some((&build.manifest, build.target_dir.as_deref()))
@@ -218,7 +250,7 @@ mod tests {
                 },
                 case_prefixes: Vec::new(),
                 run_ignored: Default::default(),
-                threads: None,
+                parallel: true,
                 data_readers: None,
                 doc_only: true,
                 filter: None,

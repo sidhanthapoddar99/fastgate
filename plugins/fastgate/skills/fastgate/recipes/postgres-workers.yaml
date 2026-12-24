@@ -2,8 +2,7 @@
 # for the runner and one for each worker, whose tests may create databases and hold every connection
 # of their server but one. The runner gets its own in DATABASE_URL and the workers' in
 # WORKER_DATABASE_URLS, in worker order, separated by spaces.
-# Tell the runner how many workers to start. Only a `command` target also needs `threads = 3`, one
-# for each copy.
+# Tell the runner how many workers to start.
 #
 # For a whole pytest suite that tests the same with fewer workers, write `copies: { min: 2, max: 9 }`
 # instead. fastgate then starts as many servers as the run has room for and tells pytest-xdist the
@@ -11,9 +10,11 @@
 #
 # Copy postgres.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
 inputs: ["migrations/*.sql"]
-# The servers run this exact image. Pull it once: docker pull postgres:19.0-alpine
+# The servers run this exact image. Pull it once: docker pull postgres:19.0
+# A Debian image, because PostgreSQL needs more processor time on an `-alpine` one. It sorts text in
+# another order. Where production runs Alpine, give the `server` step `env: { INITDB: "--locale=C.UTF-8" }`.
 identity:
-  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
+  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0"]
 
 # What each server may use, its data folder in memory included. fastgate reserves the same for it.
 memory: 512MiB

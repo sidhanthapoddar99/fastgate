@@ -7,10 +7,14 @@
 //! A number that nobody measured is unknown and never zero, and a sum says how many of its parts
 //! are unknown.
 
+mod advice;
 mod compare;
+#[cfg(any(test, feature = "test-example"))]
+pub mod example;
 mod failures;
 mod filter;
 mod findings;
+mod followed;
 mod hours;
 mod machine;
 mod numbers;
@@ -21,6 +25,7 @@ mod summary;
 mod tests;
 mod trend;
 
+pub use advice::{Advice, Aside, Suggested, advice, left_out, to_do};
 pub use compare::{
     Alone, Change, Changes, Comparison, Counts, Did, FEW, Group, Judged, Numbers, One, OnlyIn,
     Pair, RunKey, Side, Sides, StagePair, Table, Taken, TargetKey, TargetPair, TwoRuns, Unlike,
@@ -29,6 +34,7 @@ pub use compare::{
 pub use failures::{BothWays, Failures, Met, failures};
 pub use filter::Filter;
 pub use findings::{Finding, Findings, MOST, Next, Rule, Sure, TargetCosts, findings};
+pub use followed::NoTime;
 pub use hours::{By, Clock, Hours, Row, What, hours, rest};
 pub use machine::{AtOnce, Beside, MANY, Machine, Memory, MemoryOf, Waited, machine};
 pub use numbers::{Bytes, Cost, ENOUGH, Part, Stage, Sum, Time, middle, share, stages};

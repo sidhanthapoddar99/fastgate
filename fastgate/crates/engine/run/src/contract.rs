@@ -5,9 +5,11 @@
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
 use fastgate_reuse::compiled::CompiledInputs;
+use fastgate_reuse::program::{Mode, Passes, Under};
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What a runner's list step names, because tools list at different grains: one lists every
@@ -92,6 +94,10 @@ pub struct RunCtx<'a> {
     pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.
     pub replay: ToolReplay,
+    /// The target that this one is a part of.
+    pub(crate) part_of: Option<&'a str>,
+    /// Hears which of its tests have run for a while.
+    pub(crate) hears: &'a crate::running::Hears<'a>,
 }
 
 /// A runner's test results are independent of its build cache.
@@ -107,25 +113,45 @@ pub enum ToolReplay {
 
 /// What a run lets a runner do with a test program's own pass.
 pub struct Programs {
-    pub mode: fastgate_reuse::program::Mode,
+    pub mode: Mode,
     /// The digest of the part of the target's key that no file holds: its action, settings and
     /// environment, written as the target's key writes them. A program's key holds it, so a pass
-    /// is kept only under the same.
+    /// is kept only under the same. It holds the names of the ignored entries that the run watches
+    /// too, because a test never ran beside a new one.
     pub settled: String,
+    /// Those entries. The watch tells what a test opens there, so no key counts what lies in them.
+    pub watched: Vec<PathBuf>,
     sample: fastgate_cache::ordinary::SampleRate,
+    left: Mutex<Vec<(Passes, Vec<Under>)>>,
 }
 
 impl Programs {
     pub(crate) fn new(
-        mode: fastgate_reuse::program::Mode,
-        settled: String,
+        mode: Mode,
+        (settled, watched): (String, Vec<PathBuf>),
         sample: fastgate_cache::ordinary::SampleRate,
     ) -> Self {
         Self {
             mode,
             settled,
+            watched,
             sample,
+            left: Mutex::default(),
         }
+    }
+
+    /// Leaves with the run the passes of tests that passed while their keys held. The run keeps them
+    /// once it knows that the tests read no ignored file that nothing names.
+    pub fn leave(&self, passes: Passes, under: Vec<Under>) {
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.push((passes, under));
+    }
+
+    /// Every pass that a runner left.
+    pub(crate) fn left(self) -> Vec<(Passes, Vec<Under>)> {
+        self.left
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the run checks this kept pass by running its program, at the rate it checks a
@@ -135,7 +161,22 @@ impl Programs {
     }
 }
 
+/// The file in a run's folder that is there once a build of the run in the checkout's own folder has
+/// ended. A run that would build in the same folder waits for it in the queue.
+pub const BUILT: &str = "first-build-ended";
+
 impl RunCtx<'_> {
+    /// Says that a build ended, however it did, so the next run may use the folder. A run that is
+    /// not told starts when this one ends, or when it has waited long enough.
+    pub fn build_ended(&self) {
+        if matches!(
+            self.placement,
+            None | Some(crate::placement::Placement::Disk(_))
+        ) {
+            let _ = std::fs::File::create(self.invocation_folder.path().join(BUILT));
+        }
+    }
+
     /// Ask a tool before the first workload, taking its answer from the target's lookup
     /// only when the question and the whole environment are the same. Without a fallback
     /// timeout this only reads the lookup, leaving the caller to handle a miss.

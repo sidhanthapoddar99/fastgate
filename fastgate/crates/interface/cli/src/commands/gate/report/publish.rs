@@ -1,10 +1,11 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
-use super::{Again, Report, Row, Status, Step, timing};
+use super::{Again, Report, Row, Status, Step, rows, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
     folder, render,
+    repeated::Once,
     spec::Outcome,
 };
 use crate::runview::{self, retained::READ_LIMIT, verdict};
@@ -116,6 +117,7 @@ impl Report {
         if let Some(short_id) = &self.short_id {
             document["short_id"] = json!(short_id);
             document["fastgate"] = json!(crate::version::shown());
+            document["widths"] = json!(self.widths);
         }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
@@ -156,14 +158,16 @@ impl Report {
     /// With `whole`, the test step shows every failure, as the log of a run does.
     fn text(&self, exit: u8, whole: bool) -> String {
         let mut text = String::new();
-        for rung in self.rungs.iter() {
+        let own = |rung: &Row| match &rung.details {
+            Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
+            _ => rung.text.clone(),
+        };
+        let own: Vec<_> = self.rungs.iter().map(|rung| (rung, own(rung))).collect();
+        let shown = own.iter().flat_map(|(rung, text)| warnings(rung, text));
+        let mut once = Once::of(shown.map(|(warning, _)| warning));
+        for (rung, own) in own {
             timing::rung(&mut text, rung);
-            match &rung.details {
-                Some(tests) if whole && tests["verdict"].is_object() => {
-                    text.push_str(&events::report_text(tests));
-                }
-                _ => text.push_str(&rung.text),
-            }
+            text.push_str(&said_once(own, rung, &mut once));
         }
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
@@ -260,6 +264,28 @@ fn no_unit(row: &Row) -> bool {
     row.details
         .as_ref()
         .is_some_and(|said| said["no_unit"] == true)
+}
+
+/// The warnings of `rung` and of its command units that stand in `text`, each with its words there.
+fn warnings<'a>(rung: &'a Row, text: &str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+    let parts = rung.details.iter().flat_map(|own| [own, &own["commands"]]);
+    let all = parts.flat_map(|part| rows(part, "diagnostics"));
+    all.filter(|entry| entry["severity"] == "warning")
+        .filter_map(|warning| Some((warning, warning["rendered"].as_str()?)))
+        .filter(|(_, told)| text.contains(*told))
+}
+
+/// `text` of a rung without the warnings that another rung gives word for word, and without a wait
+/// that another one knows to be longer. Each rung reads the config by itself, so a warning about the
+/// config would stand under every one of them.
+fn said_once(mut text: String, rung: &Row, once: &mut Once) -> String {
+    let shown: Vec<_> = warnings(rung, &text).collect();
+    for (warning, told) in shown {
+        if !once.tells(warning) {
+            text = text.replacen(told, "", 1);
+        }
+    }
+    text
 }
 
 #[cfg(test)]

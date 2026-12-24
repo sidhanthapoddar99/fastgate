@@ -1,6 +1,6 @@
 //! Turning the platform's requests to stop into a flag the queue polls. On Unix they are SIGTERM,
-//! SIGINT and SIGHUP, and SIGUSR1 for a coordinator's own partial results. On Windows the console's
-//! Ctrl-C and Ctrl-Break are the only ones, and nothing asks a coordinator to settle.
+//! SIGINT and SIGHUP, and SIGUSR1, which a run's own processes send each other. On Windows the
+//! console's Ctrl-C and Ctrl-Break are the only ones.
 
 use std::io;
 use std::sync::Arc;
@@ -22,18 +22,42 @@ const STOP_SIGNALS: [std::ffi::c_int; 3] = [
 #[cfg(unix)]
 pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
     for signal in STOP_SIGNALS {
-        let id = signal_hook::flag::register(signal, flag.clone())?;
-        caught.push(id);
+        on_request(signal, flag, caught)?;
     }
+    fastgate_exec::process::owned::caught();
     Ok(())
 }
 
-/// Sets `flag` on a request to settle a coordinator's own partial results.
+/// Sets `flag` on `signal`, and wakes each wait that ends with a stop. The flag comes first, because
+/// whoever such a wait gives way to reads it.
 #[cfg(unix)]
-pub(crate) fn on_settle(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
-    let id = signal_hook::flag::register(signal_hook::consts::SIGUSR1, flag.clone())?;
+fn on_request(
+    signal: std::ffi::c_int,
+    flag: &Arc<AtomicBool>,
+    caught: &mut Vec<Caught>,
+) -> io::Result<()> {
+    caught.push(signal_hook::flag::register(signal, flag.clone())?);
+    let event = fastgate_base::stop::on_signal()?;
+    caught.push(signal_hook::low_level::pipe::register(signal, event)?);
+    // A request from before still holds, such as one that came while an earlier catcher let go.
+    let before = fastgate_base::stop::asked();
+    flag.fetch_or(before, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+/// Sets `flag` on each Ctrl-C alone.
+#[cfg(unix)]
+pub(crate) fn on_press(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+    let id = signal_hook::flag::register(signal_hook::consts::SIGINT, flag.clone())?;
     caught.push(id);
     Ok(())
+}
+
+/// Sets `flag` on SIGUSR1: a request to a coordinator to settle its own partial results, and to a
+/// launcher to end its run at once.
+#[cfg(unix)]
+pub(crate) fn on_user_signal(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+    on_request(signal_hook::consts::SIGUSR1, flag, caught)
 }
 
 #[cfg(unix)]
@@ -65,6 +89,7 @@ mod console {
                 for (_, flag) in flags().iter() {
                     flag.store(true, Ordering::Relaxed);
                 }
+                fastgate_base::stop::ask();
             })
             .map_err(|error| error.to_string())
         }) {
@@ -87,9 +112,16 @@ pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::R
     Ok(())
 }
 
-/// Windows has no signal that asks a coordinator to settle, so nothing more is caught.
+/// A stop here kills after its grace and asks nobody, so no second press needs to end it sooner.
 #[cfg(windows)]
-pub(crate) fn on_settle(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+pub(crate) fn on_press(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
+    let _ = (flag, caught);
+    Ok(())
+}
+
+/// Windows has no such signal, so nothing more is caught.
+#[cfg(windows)]
+pub(crate) fn on_user_signal(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
     let _ = (flag, caught);
     Ok(())
 }

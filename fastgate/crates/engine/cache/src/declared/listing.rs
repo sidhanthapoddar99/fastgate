@@ -15,6 +15,8 @@ use crate::files::Files;
 use crate::files::ignored::Observation;
 use crate::input::{InputKind, InputStamp};
 use crate::outputs::Outputs;
+use fastgate_base::fs::file::stamped_now;
+use fastgate_base::path::AskedPaths;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
 use std::collections::BTreeMap;
@@ -63,6 +65,8 @@ pub struct Listing<'a> {
     /// What Git ignored and what the ignored walks read from disk, shared by this moment's views:
     /// a look widened from this one keeps it, and a later look starts its own.
     pub(super) observed: Arc<Observation>,
+    /// What the paths beside the checkout lead to, shared as `observed` is.
+    paths: Arc<AskedPaths>,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
 }
@@ -72,9 +76,10 @@ impl<'a> Listing<'a> {
     /// this one, so this look may start from the listing that a reader before it made.
     pub fn look(place: Arc<Place<'a>>, until: Instant, confirmed: bool) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
+        let began = stamped_now();
         let (repo, folder, exclude) = (&place.repo, &place.folder, &place.exclude);
         let files = Files::look_with(repo, folder, exclude, until, None, confirmed)?;
-        let observed = Observation::of_look(repo, confirmed);
+        let observed = Observation::of_look(repo, confirmed, began);
         Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 
@@ -86,11 +91,12 @@ impl<'a> Listing<'a> {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
+        let began = stamped_now();
         let (now, moved) = match files.later(until)? {
             None => (Arc::clone(files), Vec::new()),
             Some((later, moved)) => (Arc::new(later), moved),
         };
-        let observed = Observation::of_look(&place.repo, false);
+        let observed = Observation::of_look(&place.repo, false, began);
         Ok(Self {
             earlier: Some(Arc::clone(files)),
             ..Self::of(place, now, moved, observed)
@@ -120,8 +126,15 @@ impl<'a> Listing<'a> {
             earlier: None,
             stamps: Stamps::default(),
             observed,
+            paths: Arc::default(),
             whole: Shared::default(),
         }
+    }
+
+    /// The time right before the look at what this moment holds, on the clock that a change time is
+    /// told by.
+    pub fn began(&self) -> (i64, i64) {
+        self.observed.began
     }
 
     /// The look at the checkout's files that this moment began with.
@@ -155,6 +168,11 @@ impl<'a> Listing<'a> {
     /// The stamps of inputs beside the checkout's files, which each snapshot of the moment shares.
     pub fn stamps(&self) -> &Stamps {
         &self.stamps
+    }
+
+    /// What this moment knows of the paths that lead to a program.
+    pub fn paths(&self) -> &AskedPaths {
+        &self.paths
     }
 
     pub(super) fn moved(&self) -> &Arc<Vec<PathBuf>> {

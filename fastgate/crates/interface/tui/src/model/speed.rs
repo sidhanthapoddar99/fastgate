@@ -171,20 +171,6 @@ fn middles<const N: usize>(days: [Spread; N]) -> [Option<u64>; N] {
     days.map(|day| day.rank(50))
 }
 
-/// One target's middle time of a whole pass on each of the last `N` days, the oldest first, as
-/// Speed's strip draws its week.
-pub(crate) fn daily<const N: usize>(
-    c: &Commands,
-    (project, kind, target): (&str, &str, &str),
-) -> [Option<u64>; N] {
-    let mut days: [Spread; N] = std::array::from_fn(|_| Spread::default());
-    let same = |d: &&TargetDay| d.project == project && d.kind == kind && d.target == target;
-    for d in c.targets.iter().filter(same) {
-        put_day(&mut days, d);
-    }
-    middles(days)
-}
-
 fn row(project: &str, kind: &str, target: &str, g: Gathered) -> SpeedRow {
     let (usual, before) = (spread_middle(&g.now), spread_middle(&g.before));
     SpeedRow {

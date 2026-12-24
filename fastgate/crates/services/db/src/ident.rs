@@ -115,6 +115,14 @@ pub fn template_name(key: &str) -> String {
     format!("{TEMPLATE_PREFIX}{key}")
 }
 
+/// The part of a `CREATE DATABASE` that copies `template`: its files as they are, which PostgreSQL 15
+/// and later can. Their default passes each page through the server's log. That takes up to three
+/// times the processor time, more the larger the template is, and the log fills the server's folder.
+pub(crate) fn copy_of(template: &str) -> String {
+    let template = crate::wire::ident(template);
+    format!("TEMPLATE {template} STRATEGY FILE_COPY")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,21 +1,28 @@
 //! Resolve the declared command's executable and the interpreter of a script.
 
-use super::programs::resolve;
+use super::programs::{Search, resolve};
 use super::{Request, refusal};
 use crate::Unkeyable;
 use crate::input::InputKind;
 use crate::probe;
 use fastgate_base::forbidden;
+use fastgate_base::path::AskedPaths;
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 /// Each of those programs whole, and each manager whose own program the choice of one rests on.
 pub(super) fn paths(
     request: &Request<'_>,
+    paths: &AskedPaths,
     until: Instant,
 ) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
+    let search = Search {
+        request,
+        paths,
+        waits: &|| {},
+    };
     let (mut exact, mut beside) = (BTreeSet::new(), BTreeSet::new());
     for name in request.tools {
-        let chain = interpreter_chain(name, until, |name| resolve(request, name, &mut beside))?;
+        let chain = interpreter_chain(name, until, |name| resolve(search, name, &mut beside))?;
         exact.extend(
             chain
                 .into_iter()

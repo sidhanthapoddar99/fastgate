@@ -249,6 +249,7 @@ impl Coordinator<'_, '_> {
         let answered = &*answered;
         let work = Work {
             ctx: self.ctx,
+            relay: None,
             args: self.args,
             mode: self.mode,
             inputs: self.inputs,
@@ -260,6 +261,7 @@ impl Coordinator<'_, '_> {
             answered,
             answers_hold: true,
             drawn: &none,
+            waited: tests.waited,
         };
         ground.runs(tests.picked);
         let found = match selected

@@ -175,6 +175,7 @@ impl Driver<'_, '_> {
         let settled: BTreeSet<_> = reports.iter().map(|(id, _)| id.run_name()).collect();
         batch.writes = verdicts.builds(|name| !settled.contains(name));
         batch.handoff = Handoff::export(self.lease, &verdicts, &recipients);
+        batch.waited = verdicts.waited();
         let notes = verdicts.keep_reused();
         for (id, report) in reports {
             self.settle(batch, dir, id, report, &notes)?;

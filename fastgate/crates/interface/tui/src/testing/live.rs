@@ -163,6 +163,12 @@ impl Actions for Nothing {
         fastgate_base::sync::lock(&self.projects).remove(shown)
     }
 
+    /// As long as a store of many runs takes.
+    fn analyze(&self, ask: &crate::analysis::Ask) -> Result<crate::analysis::Answer, String> {
+        std::thread::sleep(Duration::from_millis(400));
+        super::analyses::Runs::default().answer(ask)
+    }
+
     fn stop_asked(&self) -> bool {
         false
     }

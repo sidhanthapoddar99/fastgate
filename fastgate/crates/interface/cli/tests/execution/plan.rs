@@ -411,7 +411,7 @@ fn a_run_keeps_its_targets_while_each_proves_its_resource() {
     let p = Sample::new();
     let root = p.dir.path();
     let target = |name| format!("[target.{name}]\nrunner='command'\ncommand=['true']\n");
-    common::write(root, "fastgate.toml", "[share]\ncpu = '1'\n");
+    common::write(root, "fastgate.toml", "[machine]\ncpu = '1'\n");
     let targets = ["t", "u", "v"].map(target).concat();
     let boundary = format!("paths=['app/**']\nresources=['mail']\n{targets}");
     common::write(root, ".fastgate/boundaries/fixture.toml", &boundary);

@@ -37,8 +37,10 @@ pub(super) fn execute(
         return Ok((report, Default::default()));
     }
     // A drift voids a pass. A report that holds none keeps its own cause, which the drift may
-    // only follow from, such as an input the check itself saw change.
-    if let Err(drift) = observed.confirm(m, reference, &loaded, &pick, !no_work)
+    // only follow from, such as an input the check itself saw change. A worker that ran proved the
+    // same plan a moment ago, and the files that its checks read are looked at again below.
+    if !observed.confirmed.get()
+        && let Err(drift) = observed.confirm(m, reference, &loaded, &pick, !no_work)
         && report.exit_code(ctx.json) == 0
     {
         return Err(drift);

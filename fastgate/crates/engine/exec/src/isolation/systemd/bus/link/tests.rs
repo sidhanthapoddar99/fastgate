@@ -71,12 +71,33 @@ fn a_reply_that_waits_past_the_end_does_not_count() {
         answer(&mut client, &asked);
         let _ = client.read(&mut [0]);
     });
-    let request = request();
-    link.write(&mut request.data().to_vec().as_slice(), soon())
-        .expect("sent");
+    let mut sent = link.send(&[request()], soon()).expect("sent");
     link.wait(PollFlags::IN, soon()).expect("the reply is here");
-    let late = link.replies(&[request], Instant::now());
+    let late = link.hear(&mut sent, Instant::now());
     assert_eq!(late.expect_err("late").kind(), io::ErrorKind::TimedOut);
+}
+
+/// One reply comes in time and one does not. A later wait hears the second one and still has the
+/// first.
+#[test]
+fn a_later_wait_goes_on_where_the_first_one_ended() {
+    let (go, wait) = std::sync::mpsc::channel();
+    let mut link = linked(move |mut client| {
+        let asked: Vec<_> = (0..2).map(|_| message(&mut client)).collect();
+        answer(&mut client, &asked[1]);
+        wait.recv().expect("the first wait ended");
+        answer(&mut client, &asked[0]);
+        let _ = client.read(&mut [0]);
+    });
+    let mut sent = link.send(&[request(), request()], soon()).expect("sent");
+    while sent.replies.is_empty() {
+        let end = Instant::now() + Duration::from_millis(20);
+        let why = link.hear(&mut sent, end).expect_err("one reply is missing");
+        assert_eq!(why.kind(), io::ErrorKind::TimedOut);
+    }
+    go.send(()).expect("the bus waits");
+    link.hear(&mut sent, soon()).expect("both replies");
+    assert_eq!(sent.replies().len(), 2);
 }
 
 #[test]

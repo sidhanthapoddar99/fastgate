@@ -1,7 +1,7 @@
 //! What a detail tells of a run with several targets, read off the screen as a person does.
 
 use crate::testing::{Stage, story};
-use fastgate_base::progress::{State, Target};
+use fastgate_base::progress::{Late, State, Target};
 use fastgate_status::{Part, Status};
 use ratatui::crossterm::event::MouseEventKind;
 
@@ -23,6 +23,8 @@ pub(crate) fn several() -> Status {
             tests: Some(120),
             waits: None,
             needs: Vec::new(),
+            rung: None,
+            late: Vec::new(),
         }
     };
     let Some(Part::Read(queue)) = Some(&mut doc.queue) else {
@@ -99,7 +101,7 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
     has(
         &screen,
         &[
-            "── What runs now ─",
+            "│ [What runs now]  Graph  v ",
             "Targets      5: 1 running, 1 building, 1 queued, 2 passed",
             "▌⠦  ● harbor     5 targets",
         ],
@@ -121,6 +123,89 @@ fn a_running_run_lists_what_each_of_its_targets_does() {
     );
 }
 
+/// A gate has units of its own beside the targets of its tests, and one may have the name of a
+/// target.
+#[test]
+fn a_running_gate_lists_the_units_of_its_rungs_and_counts_them_apart() {
+    let mut doc = several();
+    if let Part::Read(queue) = &mut doc.queue {
+        let targets = queue.running[0].targets.as_mut().expect("its targets");
+        for (at, rung) in [(1, "lint"), (3, "typecheck")] {
+            targets[at].rung = Some(rung.into());
+        }
+        targets[3].name = "api".into();
+        targets[3].state = State::Running;
+    }
+    let mut stage = stage(doc, SIZE);
+    let screen = stage.screen(SIZE.0, SIZE.1);
+    has(
+        &screen,
+        &[
+            "Targets      3: 1 running, 1 queued, 1 passed",
+            "Checks       2: 1 running, 1 passed",
+        ],
+    );
+    let rows = ["▶ api ", "▶ typecheck api ", "running 20s", "✓ lint core "];
+    in_order(&screen, &rows);
+    let tip = over(&mut stage, "▶ typecheck api");
+    has(&tip, &["The gate runs it."]);
+}
+
+/// Two targets of [`several`] run long: one because of a test that hangs, one as a whole.
+fn hanging() -> Status {
+    let mut doc = several();
+    let now = doc.at_ms;
+    if let Part::Read(queue) = &mut doc.queue {
+        let late = |test: Option<&str>, ago: u64, not_back| Late {
+            test: test.map(str::to_owned),
+            started_ms: now - ago * SECOND,
+            usual_ms: Some(400),
+            cap_ms: Some(900 * SECOND),
+            not_back,
+        };
+        let targets = queue.running[0].targets.as_mut().expect("its targets");
+        targets[2].late = vec![late(Some("orders::waits_for_a_reply"), 63, None)];
+        targets[3].late = vec![late(None, 20, Some(14))];
+    }
+    doc
+}
+
+#[test]
+fn a_test_that_hangs_is_named_under_its_target() {
+    let screen = stage(hanging(), SIZE).screen(SIZE.0, SIZE.1);
+    in_order(
+        &screen,
+        &[
+            "▶ api ",
+            "! orders::waits_for_a_reply: 1m 03s, usually within 400ms",
+            "▷ web ",
+            "! far over its usual time, and 14 tests are not back",
+            "· docs ",
+        ],
+    );
+}
+
+/// A box with few rows has no line for a run's only target, so the test has a named line.
+#[test]
+fn a_small_box_names_the_test_that_hangs_too() {
+    let mut doc = hanging();
+    if let Part::Read(queue) = &mut doc.queue {
+        let run = &mut queue.running[0];
+        run.target = "api".into();
+        let targets = run.targets.as_mut().expect("its targets");
+        targets.retain(|t| t.name == "api");
+    }
+    let mut stage = stage(doc, SIZE);
+    let app = stage.app();
+    let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+    let (width, rows) = (100, 24);
+    let room = crate::pages::Room { width, rows };
+    let detail = shown.expect("a page").model.detail(&cx, 0, room);
+    let lines = detail.lines.iter().map(|l| crate::widgets::plain(&l.spans));
+    let said = "Runs long    api: orders::waits_for_a_reply has run 1m 03s, usually within 400ms";
+    has(&lines.collect::<Vec<_>>().join("\n"), &[said]);
+}
+
 /// Its line says what the lines of many say, where the box has room for more than the key facts.
 #[test]
 fn a_running_run_of_one_target_has_its_line_too() {
@@ -136,7 +221,7 @@ fn a_running_run_of_one_target_has_its_line_too() {
     in_order(
         &screen,
         &[
-            "── What runs now ─",
+            "│ [What runs now]  Graph  v ",
             "Targets      1: 1 running",
             "▶ api ",
             "running 1m 10s of ~2m 20s",
@@ -204,12 +289,12 @@ fn a_finished_run_tells_its_use_and_then_its_time_with_its_targets() {
     in_order(
         &screen,
         &[
-            "── What it used",
+            "│ What it used ",
             "9.6 of 24 busy on average",
             "60% of the thread time it held",
             "6.9 GiB on average, 11.6 GiB at most",
             "8.4 GB to disk",
-            "── Time line ──",
+            "│ [Time line]  Graph  v ",
             "2 targets",
             "whole run",
             "2m 41s  ✓ passed",
@@ -232,7 +317,7 @@ fn the_last_runs_come_before_the_time_line_on_now() {
         now.press("J");
         all.push_str(&now.screen(SIZE.0, SIZE.1));
     }
-    in_order(&all, &["── What it used", "Last runs", "── Time line ─"]);
+    in_order(&all, &["│ What it used ", "Last runs", "│ [Time line] "]);
 }
 
 /// How many threads a run kept busy is one number, wherever it stands: over the time in which it
@@ -347,7 +432,7 @@ fn friday(change: impl FnOnce(&mut fastgate_status::CommandRun), size: (u16, u16
     stage
 }
 
-/// The part "Time line" of the details of Friday's gate, changed like this, in so many cells.
+/// The time line in the details of Friday's gate, changed like this, in so many cells.
 fn time_line(change: impl FnOnce(&mut fastgate_status::CommandRun), width: u16) -> Vec<String> {
     let mut stage = friday(change, SIZE);
     let cx = stage.app().cx().expect("a document");
@@ -412,10 +497,10 @@ fn a_run_of_one_target_has_the_time_line_and_its_table_as_one_of_many() {
         in_order(
             &screen,
             &[
-                "── Run it again",
-                "── What it used",
-                "── Why it failed",
-                "── Time line ─",
+                "│ Run it again ",
+                "│ What it used ",
+                "│ Why it failed ",
+                "│ [Time line] ",
                 "1 target ",
             ],
         );
@@ -469,7 +554,7 @@ fn a_run_without_a_table_says_what_each_part_of_its_bar_is() {
         assert!(lines[3].contains("saved 1m 44s"), "{lines:#?}");
     }
     let screen = friday(reused, TALL).screen(TALL.0, TALL.1);
-    has(&screen, &["── Time line ─", "reused, saved 49s"]);
+    has(&screen, &["│ [Time line] ", "reused, saved 49s"]);
 }
 
 #[test]

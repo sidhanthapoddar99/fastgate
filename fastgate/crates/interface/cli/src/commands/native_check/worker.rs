@@ -19,7 +19,7 @@ use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Queue};
-use fastgate_schedule::{Class, Request, Wait};
+use fastgate_schedule::{Cap, Class, Request, Wait};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -45,7 +45,7 @@ pub(super) fn run(
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let mut queue = queue::open_for(&home, &loaded.reserve)?;
-    let mut warnings = home.warnings().to_vec();
+    let warnings = home.warnings().to_vec();
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
         AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
@@ -53,10 +53,9 @@ pub(super) fn run(
             &home, &project, loaded,
         ));
     }
-    let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
-            lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
+            lease.verify_scope(project.as_str(), &repo.top)?;
             let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
             let own = RunId::generate();
             let nested = ctx.run_worker.is_none();
@@ -67,6 +66,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &drawn.unwrap_or_default(),
+                tells: None,
             };
             if nested {
                 scope.open_ends().end_at_stop();
@@ -102,6 +102,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &BTreeSet::new(),
+                tells: None,
             };
             let mut drawn = BTreeSet::new();
             if queue.child_memory_budget().is_none() {
@@ -115,8 +116,6 @@ pub(super) fn run(
                     Err(sampled) => drawn = sampled,
                 }
             }
-            let budget = queue.limits.budget(&queue.machine()?)?;
-            let limit = cap.strictest(checkout_cap).resolved(&budget);
             let jobs = pick.jobs(loaded);
             let has_clippy = jobs.iter().any(|job| job.unit.tool == Tool::Clippy);
             let planned = if has_clippy {
@@ -130,8 +129,7 @@ pub(super) fn run(
             } else {
                 initial
             };
-            let memory =
-                queue.cold_memory_for_run(estimate.min(limit.memory.unwrap_or(u64::MAX)))?;
+            let memory = queue.cold_memory_for_run(estimate)?;
             let units = || jobs.iter().map(|job| job.unit);
             let threads_max = queue.child_thread_share().map_or_else(
                 || standalone_threads_max(units()),
@@ -143,10 +141,11 @@ pub(super) fn run(
                 worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
                 class: Class::Edit,
-                cap,
+                cap: Cap::default(),
                 expected_ms: None,
                 pace: None,
-                checkout_cap,
+                builds: None,
+                checkout_cap: Cap::default(),
                 ask: fastgate_schedule::Ask::resources(threads_max, memory),
             };
             let wait = jobs
@@ -174,8 +173,12 @@ pub(super) fn run(
             if !matches!(exit, Ok(0)) {
                 let left = scope.open_ends().left(matches!(exit, Ok(130)));
                 let lost = left.leaves.iter().map(String::as_str).collect();
-                Ground::failed(loaded, &jobs, observed, scope, repo, (&lost, began));
-                left.settled();
+                let lost = (&lost, began);
+                let (said, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, lost);
+                records.extend(said);
+                if ended {
+                    left.settled();
+                }
             }
             let Settled {
                 report,
@@ -187,6 +190,7 @@ pub(super) fn run(
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.fresh_work.set(receipt.fresh_work);
+            observed.confirmed.set(true);
             observed.history.replace(measured);
             // The worker names the others itself.
             Ok(report.diagnostics(records))
@@ -290,7 +294,7 @@ fn start(
         drawn,
         seen: seen.clone(),
     };
-    let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
+    let worker = crate::frame::worker_args(&lease, &plan, None).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease.run_to_end(
         &worker.words,
@@ -338,15 +342,15 @@ fn start(
         failure
     })?;
     warnings.extend(finished.warnings(report::PROVISIONAL_PASS));
-    let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
-    let printed = relay(
-        pick.kind,
-        ctx.json,
-        reference,
-        &pick.base,
-        printed,
-        warnings.as_slice(),
-    )?;
+    let said = stderr.read()?;
+    let (printed, receipt) = stdout
+        .read()
+        .and_then(|report| report::open_provisional(exit, report, said.clone()))
+        .and_then(|(printed, receipt)| {
+            let printed = relay(kind, ctx.json, reference, &pick.base, printed, &warnings)?;
+            Ok((printed, receipt))
+        })
+        .map_err(|failure| report::with_stderr(failure, &said))?;
     let measured = forecast.and_then(|forecast| {
         forecast.observe(&lease, &finished, &receipt, report::PROVISIONAL_PASS)
     });
@@ -397,16 +401,24 @@ fn relay(
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(report_fault)?;
-    if doc["command"] != kind.name()
-        || doc["base_ref"] != reference
-        || doc["base"] != base
-        || doc["exit_code"] != printed.exit
-        || doc["ok"] != (printed.exit == 0)
-        || !printed.stderr.is_empty()
-    {
+    let wrong: Vec<String> = [
+        ("command", kind.name().into()),
+        ("base_ref", reference.into()),
+        ("base", base.into()),
+        ("exit_code", printed.exit.into()),
+        ("ok", (printed.exit == 0).into()),
+    ]
+    .iter()
+    .filter(|(field, admitted): &&(&str, serde_json::Value)| doc[*field] != *admitted)
+    .map(|(field, admitted)| format!("`{field}` is {}, not {admitted}", doc[*field]))
+    .collect();
+    // What the worker wrote to stderr is no part of the report, so it goes on to this stderr: it can
+    // be about another run, such as a leftover that could not be swept.
+    if !wrong.is_empty() {
         return Err(fault(format!(
-            "the {} worker's report contradicts the admitted base or the exit",
-            kind.name()
+            "the {} worker's report does not fit the admitted check: {}",
+            kind.name(),
+            wrong.join("; ")
         )));
     }
     append_json_warnings(&mut doc, &mut printed, warnings)?;
@@ -469,6 +481,9 @@ fn report_fault(error: impl std::fmt::Display) -> Failure {
         "could not relay the native check worker's report: {error}"
     ))
 }
+
+#[cfg(test)]
+mod relay_tests;
 
 #[cfg(test)]
 mod width_tests {

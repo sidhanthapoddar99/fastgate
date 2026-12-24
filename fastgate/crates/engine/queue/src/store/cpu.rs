@@ -266,14 +266,26 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
 
 /// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
 /// nothing to measured lease use, so it cannot hide unrelated load.
+///
+/// A lease that gave threads back since `from` counts for those it kept at most, and what it used
+/// beyond them comes off the busy threads too, because they are free now. If it uses them still, or
+/// another program does, the count of running threads or the next window says so.
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>) {
-    let Some(busy) = host_threads(from, to) else {
+    let Some(mut busy) = host_threads(from, to) else {
         // Discontinuous counters cannot prove that any processor was idle.
         return (f64::from(to.ticks.cpus), None);
     };
     for l in leases {
         l.cpu_threads =
             lease_rate(from, to, &registration_key(l)).or_else(|| new_lease_rate(from, to, l));
+        // What a child used is a part of its parent's.
+        let gave_back = l.narrowed_at_ms.is_some_and(|at| at > from.boot_ms)
+            && l.lease.ticket.allocation_parent().is_none();
+        if gave_back && let Some(used) = l.cpu_threads {
+            let kept = used.min(f64::from(l.charged_threads()));
+            busy = (busy - used + kept).max(0.0);
+            l.cpu_threads = Some(kept);
+        }
     }
     let elapsed = to.boot_ms.saturating_sub(from.boot_ms);
     let window = (MIN_MS..=KEEP_MS).contains(&elapsed).then_some(elapsed);
@@ -466,13 +478,14 @@ fn holds_a_lease(leases: &[Live]) -> bool {
 
 fn measure_with(
     ring: &mut Ring,
-    now: Reading,
+    mut now: Reading,
     leases: &mut [Live],
     load1: f64,
     running: Option<u32>,
     unmeasured_cap: Option<(u32, u32)>,
     start: Option<&Reading>,
 ) -> (f64, Option<u64>) {
+    keep_last_counters(&ring.readings, &mut now, leases);
     let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
@@ -505,6 +518,19 @@ fn measure_with(
     };
     keep(ring, now);
     busy
+}
+
+/// A run whose programs have ended has no counter any more, but it stands in the queue until its end
+/// is recorded. What it had used at the last look with one is still no work outside fastgate. Only
+/// this measure has that number: once the window begins after its end, the run counts as one without
+/// a counter.
+fn keep_last_counters(readings: &[Reading], now: &mut Reading, leases: &[Live]) {
+    for key in leases.iter().map(registration_key) {
+        let last = readings.iter().filter_map(|r| r.after.get(&key)).max();
+        if let Some(used) = last.filter(|_| !now.before.contains_key(&key)) {
+            now.before.insert(key, *used);
+        }
+    }
 }
 
 /// Whether a reading of this age can be measured against. Without a count of running threads, a

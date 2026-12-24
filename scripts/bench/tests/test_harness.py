@@ -104,7 +104,8 @@ class Lab(unittest.TestCase):
 
 class Cells(Lab):
     def test_a_whole_plan_gives_one_table_per_language_and_every_number(self):
-        self.run_plan(["cold", "unchanged", "leaf-edit", "shared-edit", "fresh-worktree", "four-worktrees"])
+        self.run_plan(["cold", "unchanged", "leaf-edit", "shared-edit", "fresh-worktree", "four-worktrees",
+                       "two-worktrees"])
         code, text = self.summarise()
         self.assertEqual(code, 0, text)
         self.assertIn("## Toy", text)
@@ -116,6 +117,10 @@ class Cells(Lab):
             self.assertIsNotNone(row[key], key)
         self.assertEqual(self.metrics("cold", "own")["own_cases"]["passed"], 4)
         self.assertEqual(row["left_running"], {})
+        for cell, lanes in {"two-worktrees": 2, "four-worktrees": 4}.items():
+            folder = self.lab / "results/toy" / cell / "fastgate"
+            self.assertEqual(len(list(folder.glob("01.lanes-*.log"))), lanes)
+            self.assertEqual([line.split()[1] for line in (folder / "01.lanes").read_text().splitlines()], ["0"] * lanes)
 
     def test_the_cold_run_of_a_user_saves_its_passes_and_the_truth_run_reads_none(self):
         self.run_plan(["cold", "broken-edit"], tools=["fastgate"])
@@ -128,6 +133,12 @@ class Cells(Lab):
         self.run_plan(["leaf-edit"])
         self.assertEqual((self.lab / "tools/toy/fastgate/data/a").read_text(), "fine\n")
         self.assertEqual(list((self.lab / "bench/edits").iterdir()), [])
+
+    def test_a_plan_that_adds_samples_gives_them_the_next_numbers(self):
+        self.run_plan(["leaf-edit"], tools=["fastgate"])
+        self.run_plan(["leaf-edit"], tools=["fastgate"], samples={"leaf-edit": 2}, samples_from=2)
+        self.assertEqual([event["sample"] for event in self.events() if event["event"] == "sample"], [1, 2, 3])
+        self.assertEqual(self.metrics("leaf-edit", sample="03")["exit"], 0)
 
     def test_a_docs_edit_appends_to_the_page_and_puts_it_back(self):
         events = self.run_plan(["docs-edit"])

@@ -28,8 +28,18 @@ impl Ignored {
         paths.find(changed).map(PathBuf::from)
     }
 
-    pub(crate) fn same_read_parents(&self, now: &Self) -> bool {
-        self.read_parents == now.read_parents
+    /// The folders of declared reads whose stamp is another one in the later look `now`, or that
+    /// only one of the two looks has.
+    pub(crate) fn moved_read_parents<'a>(
+        &'a self,
+        now: &'a Self,
+    ) -> impl Iterator<Item = &'a Path> {
+        let (was, is) = (&self.read_parents, &now.read_parents);
+        let moved = was
+            .iter()
+            .filter(|(name, stamp)| is.get(*name) != Some(*stamp));
+        let new = is.iter().filter(|(name, _)| !was.contains_key(*name));
+        moved.chain(new).map(|(name, _)| Path::new(name))
     }
 
     pub(crate) fn declared_read(&self, path: &Path) -> bool {
@@ -48,6 +58,17 @@ impl Ignored {
                 && !self.installed.contains_key(name)
                 && !now.installed.contains_key(name)
         })
+    }
+
+    /// Whether `path` counts here as an ignored file or folder of its own, and not by what a package
+    /// manager installed or because a command names it.
+    pub(crate) fn loose(&self, path: &Path) -> bool {
+        let own = |name: &str| {
+            self.files.contains_key(name) || self.files.contains_key(&format!("{name}/"))
+        };
+        path.to_str().is_some_and(own)
+            && !(self.packages.iter()).any(|folder| path.starts_with(folder))
+            && (self.scripts.as_ref()).is_some_and(|named| !named.contains(path))
     }
 
     /// Whether this look found `path`: a file, an installation record or a revision.

@@ -17,5 +17,5 @@ mod write;
 
 pub(crate) use convert::pack_older_rows;
 pub(super) use read::{Scope, failures, histories};
-pub(super) use sample::{Known, passed_first_attempts};
+pub(super) use sample::{Known, added_up, passed_first_attempts};
 pub(crate) use write::CaseSets;

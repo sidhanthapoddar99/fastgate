@@ -41,7 +41,7 @@ fn the_usual_end_on_the_time_line_comes_after_the_wait() {
         let screen = screen.screen(size.0, size.1);
         // The scale stands on the first line inside the time line's box.
         let lines: Vec<&str> = screen.lines().collect();
-        let edge = lines.iter().position(|l| l.contains("╭ Time line"));
+        let edge = lines.iter().position(|l| l.contains("╭ [Time line] "));
         // Only the smallest window leaves the time line out, for what failed and the log.
         let Some(edge) = edge.filter(|_| size != (80, 20)) else {
             assert!(edge.is_none() && size == (80, 20), "{size:?}\n{screen}");

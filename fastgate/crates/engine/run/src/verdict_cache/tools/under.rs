@@ -1,10 +1,8 @@
 //! What each `wrap` changes, asked once per phase for all targets and steps that start under it with
-//! the same variables, in the same folder. One that did not answer in time is not asked again in any
-//! process of the run until a command ran, because each look would wait as long for it. No later run
-//! knows of that.
+//! the same variables, in the same folder.
 
 use super::super::inside::{Inside, Says, Under};
-use super::{Answers, LIMIT, MAX_BYTES, command, shared};
+use super::{Answers, MAX_BYTES, command, shared};
 use crate::language::ToolQuery;
 use fastgate_base::env::ASK_ONLY;
 use fastgate_exec::process::owned;
@@ -21,17 +19,6 @@ type Cell = Arc<OnceLock<Result<Arc<Inside>, String>>>;
 /// By the digest of the question, the variables that get another value at each start, for each
 /// question that was asked twice to tell.
 pub(super) type Moved = BTreeMap<String, BTreeSet<String>>;
-/// The digests of the questions that got no answer in time.
-pub(super) type Waited = BTreeSet<String>;
-
-/// How long a `wrap` may take to answer a look. In a test build, `FG_TEST_WRAP_LIMIT_MS` says so.
-pub(super) fn limit() -> Duration {
-    #[cfg(feature = "test-sample")]
-    if let Ok(ms) = std::env::var("FG_TEST_WRAP_LIMIT_MS") {
-        return Duration::from_millis(ms.parse().expect("a number of milliseconds"));
-    }
-    LIMIT
-}
 
 #[derive(Default)]
 pub(super) struct Wraps {
@@ -39,12 +26,10 @@ pub(super) struct Wraps {
     moved: Mutex<Moved>,
     /// Each `wrap` that a look asked in a folder and that gave no answer.
     refused: Mutex<BTreeSet<(Vec<String>, PathBuf)>>,
-    waited: Mutex<Waited>,
 }
 
 impl Wraps {
-    /// Opens every question again but those that this run waited for in vain. Which variables move is
-    /// known for good.
+    /// Opens every question again. Which variables move is known for good.
     pub(super) fn forget(&mut self) {
         let asked = self.asked.get_mut();
         asked.unwrap_or_else(PoisonError::into_inner).clear();
@@ -56,26 +41,6 @@ impl Wraps {
         let asked = self.asked.get_mut();
         let asked = asked.unwrap_or_else(PoisonError::into_inner);
         asked.retain(|(_, _, _, by_mise), _| *by_mise);
-    }
-
-    /// As [`Self::forget`], once a command ran, which may have made what a `wrap` waited for.
-    pub(super) fn reopen(&mut self) {
-        self.forget();
-        let waited = self.waited.get_mut();
-        waited.unwrap_or_else(PoisonError::into_inner).clear();
-    }
-
-    pub(super) fn waited(&self) -> Waited {
-        let waited = self.waited.lock();
-        waited.unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// Takes over what an earlier look of this run waited for in vain.
-    pub(super) fn waited_before(&mut self, before: Waited) {
-        let waited = self.waited.get_mut();
-        waited
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(before);
     }
 
     pub(super) fn moved(&self) -> Moved {
@@ -114,9 +79,9 @@ impl Answers {
                     .unwrap_or_else(PoisonError::into_inner)
             };
             let before = moved().get(&digest).cloned();
-            let looked = match self.wraps.waited().contains(&digest) {
-                true => Err(under.too_late(self)),
-                false => under.look(self, before),
+            let looked = match under.too_late(self, &digest) {
+                Some(why) => Err(why),
+                None => under.look(self, before),
             };
             let looked = looked.inspect_err(|_| {
                 let refused = self.wraps.refused.lock();
@@ -132,13 +97,17 @@ impl Answers {
         .clone()
     }
 
-    /// Notes that the time for the `wrap` of `under` ran out.
-    pub(in crate::verdict_cache) fn waited_for(&self, under: &Under<'_>) {
-        let digest = self.digest_under(under);
-        let waited = self.wraps.waited.lock();
-        waited
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(digest);
+    /// Notes that the time for the `wrap` of `under`, asked since `began`, ran out for the reason
+    /// `why`.
+    pub(in crate::verdict_cache) fn waited_for(
+        &self,
+        under: &Under<'_>,
+        why: &str,
+        began: Instant,
+    ) {
+        let question = self.digest_under(under);
+        let (time, unsaid) = ((began, Instant::now()), String::new());
+        self.waits().note((question, why), time, (unsaid, false));
     }
 
     /// The digest that names the `wrap` of `under` with its folder and its variables.

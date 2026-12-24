@@ -22,6 +22,9 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// What the name of a record starts with, and that of the lock of a checkout's records.
+const RECORD: &str = "counted-";
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
@@ -137,15 +140,20 @@ impl Results {
 
     /// Held while a record or the name of a pass changes.
     pub(super) fn turn(&self, root: &Path) -> io::Result<flock::FileLock> {
-        let name = format!("counted-{}.lock", checkout(root));
+        let name = format!("{RECORD}{}.lock", checkout(root));
         flock::FileLock::exclusive(flock::open_lock_file(&self.folder.join(name))?)
     }
 
     fn counted_path(&self, root: &Path, target: &str) -> PathBuf {
         let target = hex::encode(Sha256::digest(target.as_bytes()));
         self.folder
-            .join(format!("counted-{}-{target}.json", checkout(root)))
+            .join(format!("{RECORD}{}-{target}.json", checkout(root)))
     }
+}
+
+/// Whether the file `name` of the store is the record of a target.
+pub(in crate::ordinary) fn is_record(name: &str) -> bool {
+    name.starts_with(RECORD) && name.ends_with(".json")
 }
 
 fn checkout(root: &Path) -> String {

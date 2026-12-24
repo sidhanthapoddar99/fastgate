@@ -3,8 +3,9 @@
 //! or observation met. [`crate::verdict::decide`] reads only this, so no path can judge on part
 //! of it.
 
-use crate::case::CaseResult;
+use crate::case::{CaseId, CaseResult};
 use crate::contract::{Listing, RunEnd, ToolObservation};
+use crate::running::Long;
 use fastgate_diag::Diagnostic;
 use std::time::Duration;
 
@@ -29,6 +30,8 @@ pub struct Evidence {
     pub faults: Vec<Diagnostic>,
     /// What the output says that does not change the verdict.
     pub warnings: Vec<Diagnostic>,
+    /// The tests that had not ended when the process that ran them was stopped, the longest first.
+    pub cut: Vec<Long>,
     pub budget: Option<Duration>,
     /// The pressure sample for this target. Preparatory steps have no case budget.
     pub pressure: Pressure,
@@ -48,6 +51,13 @@ impl Pressure {
 }
 
 impl Evidence {
+    /// Whether the runner gave a result of this case.
+    pub(crate) fn has_result(&self, id: &CaseId) -> bool {
+        let report = self.end.as_ref().and_then(|end| end.report.rows());
+        let report = report.into_iter().flatten();
+        report.chain(&self.streamed).any(|row| row.id == *id)
+    }
+
     /// The evidence of a target that stopped with `fault` before anything of it ran.
     pub fn stopped(target: &str, fault: Diagnostic) -> Self {
         Self::new(target, Listing::Unknown(fault), None)
@@ -66,6 +76,7 @@ impl Evidence {
             streamed: Vec::new(),
             faults: Vec::new(),
             warnings: Vec::new(),
+            cut: Vec::new(),
             budget: None,
             pressure: Pressure::NotApplicable,
         }

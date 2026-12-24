@@ -14,11 +14,10 @@ use crate::config::keys::global::{
     GlobalRustSection, RamSection, Reserve, RetentionSection,
 };
 use crate::config::keys::project::{
-    BoundaryDef, CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection,
-    GroupDef, LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection,
-    PythonTypecheckSection, RuleDef, RustClippySection, RustFormatSection, RustSection,
-    RustTestSection, SelectionSection, ShareSection, StepDef, TargetDef, TestSection,
-    TypeScriptSection, TypeScriptTypecheckSection, Warnings,
+    BoundaryDef, CacheSection, CategorySection, ExternalDef, GeneralSection, GoSection, GroupDef,
+    LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
+    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
+    StepDef, TargetDef, TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
 };
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
@@ -58,11 +57,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
             "beta" => check_fields::<BetaSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
-            "share" => {
-                check_fields::<ShareSection>(node, name, &sink);
-                let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
-                amounts(node, name, &forms, &mut faults);
-            }
             "rust" => rust_section(node, false, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "skip" => each_element::<SkipDef>(node, name, &sink),
@@ -356,11 +350,11 @@ fn rust_profile_section(profile: &Node, sink: &Sink) {
     }
 }
 
-/// The `threads` tables of one category, such as `[lint]`, and the tables of one language, in the
-/// project's layers and the global file alike.
+/// The table of one category, such as `[lint]`, and the tables of one language, in the project's
+/// layers and the global file alike.
 fn tool_section(name: &str, node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     match name {
-        "lint" | "format" | "typecheck" => check_fields::<CategoryThreadsSection>(node, name, sink),
+        "lint" | "format" | "typecheck" => check_fields::<CategorySection>(node, name, sink),
         "typescript" => typescript_section(node, sink, faults),
         "python" => python_section(node, sink, faults),
         "go" => go_section(node, sink, faults),
@@ -372,8 +366,8 @@ fn typescript_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     let node = &forbidden::strip(node, "typescript", forbidden::typescript_reason, faults);
     let tables = &["lint", "format", "typecheck", "test"];
     check_fields_except::<TypeScriptSection>(node, "typescript", tables, sink);
-    check_table::<CategoryThreadsSection>(node, "typescript.lint", sink);
-    check_table::<CategoryThreadsSection>(node, "typescript.format", sink);
+    check_table::<CategorySection>(node, "typescript.lint", sink);
+    check_table::<CategorySection>(node, "typescript.format", sink);
     check_table::<TypeScriptTypecheckSection>(node, "typescript.typecheck", sink);
     language_test_section(node, "typescript.test", sink, faults);
 }
@@ -382,7 +376,7 @@ fn python_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     let node = &forbidden::strip(node, "python", forbidden::python_reason, faults);
     let tables = &["lint", "typecheck", "test"];
     check_fields_except::<PythonSection>(node, "python", tables, sink);
-    check_table::<CategoryThreadsSection>(node, "python.lint", sink);
+    check_table::<CategorySection>(node, "python.lint", sink);
     language_test_section(node, "python.test", sink, faults);
     if let Some(typecheck) = node.at(&["typecheck"]) {
         let key = "python.typecheck";

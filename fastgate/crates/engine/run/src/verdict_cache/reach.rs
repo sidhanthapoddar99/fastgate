@@ -3,6 +3,9 @@
 //! followed counts as a mention of Git, because then nobody knows what it asks.
 
 mod argv;
+mod built;
+pub use built::built_in;
+pub(super) use built::starts;
 mod follow;
 mod javascript;
 mod judge;
@@ -85,13 +88,20 @@ struct Commands {
     unknown: bool,
 }
 
+#[derive(Default)]
 struct Call {
     words: Vec<String>,
     cwd: Option<String>,
+    /// What the `cd` before it in the same shell name, in their order. One with other words than
+    /// a folder is empty.
+    cds: Vec<String>,
 }
 impl From<Vec<String>> for Call {
     fn from(words: Vec<String>) -> Self {
-        Self { words, cwd: None }
+        Self {
+            words,
+            ..Self::default()
+        }
     }
 }
 
@@ -437,7 +447,10 @@ impl Reader<'_> {
 
     fn launches(&mut self, parent: &Line, commands: &Commands, forwarded: &[String]) {
         let mut folders = parent.folders.clone();
-        for Call { words: argv, cwd } in &commands.calls {
+        for Call {
+            words: argv, cwd, ..
+        } in &commands.calls
+        {
             if let [cd, dir, ..] = argv.as_slice()
                 && cd == "cd"
             {

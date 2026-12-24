@@ -8,6 +8,7 @@ pub mod guard;
 pub mod left;
 pub mod native_case;
 pub mod owned;
+pub mod placing;
 pub mod room;
 pub mod writes;
 mod writes_usage;
@@ -16,9 +17,9 @@ mod writes_usage;
 /// asks them to end, before they are killed.
 pub const RETIREMENT_GRACE: Duration = Duration::from_secs(10);
 
-/// Extra margin a coordinator gives a stopped worker past [`RETIREMENT_GRACE`] so the worker can
-/// send its own hard kill and prove retirement before the coordinator escalates.
-pub(crate) const COORDINATOR_STOP_MARGIN: Duration = Duration::from_secs(2);
+/// What each level of a run gives the one below it past [`RETIREMENT_GRACE`], so that one can send its
+/// own hard kill and prove the retirement before the level above it does.
+const LEVEL_MARGIN: Duration = Duration::from_secs(2);
 
 #[cfg(feature = "test-retirement")]
 const FIXTURE_GRACE: Duration = Duration::from_millis(500);
@@ -33,6 +34,12 @@ pub fn retirement_grace() -> Duration {
         return FIXTURE_GRACE;
     }
     RETIREMENT_GRACE
+}
+
+/// How long a stop waits for what it asked to end, when at most `levels` of fastgate pass it on to a
+/// target: a launcher has a coordinator and a worker below it, and a worker has none.
+pub fn stop_grace(levels: u32) -> Duration {
+    retirement_grace() + LEVEL_MARGIN * levels
 }
 
 /// How a process tree ended.

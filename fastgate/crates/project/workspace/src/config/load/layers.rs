@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 pub(super) struct Found {
     pub faults: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
+    /// The old thread numbers that were read as the word they became.
+    pub numbers: Vec<migrate::numbers::Number>,
+    /// Where each old `[share]` stood, which nothing reads.
+    pub shares: Vec<(Source, LayerKind)>,
     pub files: BTreeMap<PathBuf, ConfigFile>,
     /// What each consulted file held: its text, or `None` when it was absent.
     pub contents: BTreeMap<PathBuf, Option<String>>,
@@ -100,6 +104,14 @@ impl Found {
     pub(super) fn deprecated(&mut self, at: &Source, old: &str, what: String) {
         let warning = Diagnostic::warning(&codes::config::DEPRECATED_KEY, what);
         self.warnings.push(at.place(warning, old));
+    }
+
+    /// One warning for all old thread numbers and one for all old shares, once every layer is read.
+    pub(super) fn warn_of_limits(&mut self) {
+        let numbers = std::mem::take(&mut self.numbers);
+        self.warnings.extend(migrate::numbers::warning(&numbers));
+        let shares = std::mem::take(&mut self.shares);
+        self.warnings.extend(migrate::share::warning(&shares));
     }
 
     /// The value, or `None` with its faults recorded.

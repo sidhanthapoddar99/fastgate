@@ -19,7 +19,7 @@
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
  │ ?     │ │ budget                  ·               ✓ recommended  …al  +1   │
- │ ·     │ │ threads                 ·               up to project  …roject   │
+ │ ·     │ │ parallel                ·               up to project  …roject   │
  ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
@@ -44,7 +44,7 @@
  │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
  │ Settings           │ │ budget                                         ·                 ✓ recommended  …ocal  +1   │
- │ In force         8 │ │ threads                                        ·                 up to project  … project   │
+ │ In force         8 │ │ parallel                                       ·                 up to project  … project   │
  │▌Global        !1 9 │ │ lint.fix                                       ·                 ✓ recommended  …ct local   │
  │ Project          · │ │ format.mode                                    ·                 ✓ recommended  … default   │
  │ Project local    · │ │ typecheck.budget                               ·                 ✓ recommended  … default   │
@@ -85,7 +85,7 @@
  │ Code quality     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │                    │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Settings           │ │ budget                                                   ·                 ✓ recommended  4m  project local  +1                     │▐
- │ In force         8 │ │ threads                                                  ·                 up to project  8  project                                │▐
+ │ In force         8 │ │ parallel                                                 ·                 up to project  no  project                               │▐
  │▌Global        !1 9 │ │ lint.fix                                                 ·                 ✓ recommended  yes  project local                        │▐
  │ Project          · │ │ format.mode                                              ·                 ✓ recommended  check  default                            │▐
  │ Project local    · │ │ typecheck.budget                                         ·                 ✓ recommended  5m  default                               │
@@ -175,7 +175,7 @@
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Test ────────────────────────────────────────────────────────────╮
  │ ?     │ │ budget                  ·               ✓ recommended  …al  +1   │
- │ ·     │ │ threads                 ·               up to project  …roject   │
+ │ ·     │ │ parallel                ·               up to project  …roject   │
  ╰───────╯ │ lint.fix                ·               ✓ recommended  … local   │
 
  ↑↓ select  Enter change  c copy  d recommended               ? explain  q quit
@@ -214,7 +214,7 @@
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Memory         65% │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
  │ Writes    212 MB/s │ │ budget                  4m                                     project local  +1            │
- │                    │ │ threads                 8                                      project                      │
+ │                    │ │ parallel                no                                     project                      │
  │ fastgate slot-3    │ │ lint.fix                yes                                    project local                │
  │ ○ this project     │ │ format.mode             check                                  default                      │
  ╰────────────────────╯ │ typecheck.budget        5m                                     default                      │
@@ -406,7 +406,7 @@
  │ Machine            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Processor      72% │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮
  │ Memory         65% │ │ budget                  6m                              ! 4m  project local  +1             │
- │ Writes    212 MB/s │ │ threads                 8                               8  project                          │
+ │ Writes    212 MB/s │ │ parallel                no                              no  project                         │
  │                    │ │ lint.fix                ·                               yes  project local                  │
  │ fastgate slot-3    │ │ format.mode             ·                               check  default                      │
  │ ○ this project     │ │ typecheck.budget        ·                               5m  default                         │
@@ -437,7 +437,7 @@
  │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Global        !1 9 │ ╭ Test ───────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Project          · │ │ budget                  4m      4m  project local  +1                                       │▐
- │▌Project local    · │ │ threads                 ·       8  project                                                  │▐
+ │▌Project local    · │ │ parallel                ·       no  project                                                 │▐
  │ Export           · │ │ lint.fix                yes     yes  project local                                          │▐
  │                    │ │ format.mode             ·       check  default                                              │▐
  │ Help             ? │ │ typecheck.budget        ·       5m  default                                                 │▐

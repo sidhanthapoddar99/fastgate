@@ -5,7 +5,7 @@
 //! The kernel names no reader, so a file another program opened while the target ran shows up
 //! too. Only what existed when the target started and was opened while it ran is seen.
 
-use super::watch::{Watch, ordinary_routes};
+use super::watch::{Moment, Plan, Watch, ordinary_routes};
 use super::{Claims, Pending, Run};
 use crate::process::redact::Redactor;
 use crate::session::{Report, TargetReport};
@@ -94,6 +94,24 @@ impl Audit {
             }
         }
         found
+    }
+}
+
+/// What the audit of a target sees of its steps. Each has a watch of its own, because fastgate reads
+/// files too between them.
+#[derive(Default)]
+pub(in crate::verdict_cache) struct Steps {
+    plan: Option<Plan>,
+    now: Watch,
+    opened: BTreeSet<PathBuf>,
+    gaps: Vec<Gap>,
+}
+
+impl Steps {
+    /// Adds what they opened to what their target did.
+    fn join(&mut self, observed: &mut Observed) {
+        observed.changed.append(&mut self.opened);
+        observed.gaps.append(&mut self.gaps);
     }
 }
 
@@ -210,6 +228,36 @@ impl Run<'_> {
         pending.watch = Watch::plan_wide(&before.files, &before.outputs);
     }
 
+    /// From here on, each step runs for `target` alone. A pass rests on what they read as well.
+    pub(crate) fn audit_steps_of(&mut self, target: &str) {
+        if self.audit
+            && let Some(Watch::Planned(plan)) = self.watch_for(target)
+        {
+            let plan = plan.clone();
+            self.stepped.plan = Some(plan);
+        }
+    }
+
+    pub(crate) fn step_starts(&mut self) {
+        if let Some(plan) = &self.stepped.plan {
+            self.stepped.now = Watch::Planned(plan.clone());
+            self.stepped.now.advance(Moment::Start);
+        }
+    }
+
+    pub(crate) fn step_ends(&mut self) {
+        let Some(seen) = std::mem::take(&mut self.stepped.now).observed() else {
+            return;
+        };
+        self.stepped.opened.extend(seen.stable);
+        self.stepped.opened.extend(seen.changed);
+        // A step makes files, so a folder that changed is no gap. One that cannot be watched is a
+        // gap of the target's own watch too.
+        let gaps = seen.gaps.into_iter();
+        let gaps = gaps.filter(|gap| !matches!(gap, Gap::Folder { .. }));
+        self.stepped.gaps.extend(gaps);
+    }
+
     /// Plan after lookup so refusals before and during snapshotting share one wide watch
     /// per leaf. A refused leaf never needs a key or a tool query for the audit.
     pub(crate) fn plan_unkeyed(&mut self, mut leaves: Vec<&str>) {
@@ -275,9 +323,10 @@ impl Run<'_> {
             let (_, note) = self.decisions.get(name)?;
             return Some(Audit::unwatched(name, self.redactor().apply(&note.why)));
         };
-        let Some(observed) = std::mem::take(&mut pending.watch).observed() else {
+        let Some(mut observed) = std::mem::take(&mut pending.watch).observed() else {
             return Some(Audit::unwatched(name, "the target did not start"));
         };
+        self.stepped.join(&mut observed);
         let claims = match self.claims(target, &pending) {
             Ok(claims) => claims,
             Err(why) => {
@@ -291,11 +340,12 @@ impl Run<'_> {
         Some(self.sorted(name, observed, &pending, &claims))
     }
 
-    fn without_key(&self, target: &TargetReport, watch: Watch) -> Audit {
+    fn without_key(&mut self, target: &TargetReport, watch: Watch) -> Audit {
         let name = &target.name;
-        let Some(observed) = watch.observed() else {
+        let Some(mut observed) = watch.observed() else {
             return Audit::unwatched(name, "the target did not start");
         };
+        self.stepped.join(&mut observed);
         // Compiler evidence stands on its own. For everything else, retain
         // the open without inventing a missing input or a config suggestion.
         let compiled = super::compiled(&self.loaded.root, target).ok();
@@ -337,13 +387,15 @@ impl Run<'_> {
             &pending.before.outputs,
             std::mem::take(&mut observed.marked),
         );
+        // The steps make their outputs anew before each run, so nobody has to count one.
+        let makes = self.step_makes(name);
         let mut sorting = Sorting {
             redactor: self.redactor(),
             root: files.root(),
             prefix,
             listed: &|relative| files.lists(relative),
             watched: &mut watched,
-            claims: &|path| claims.holds(path) || self.excluded_read(path),
+            claims: &|path| claims.holds(path) || self.excluded_read(path) || makes(path),
         };
         audit(name, observed, &mut sorting)
     }

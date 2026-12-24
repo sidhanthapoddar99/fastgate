@@ -199,10 +199,12 @@ pub enum CacheShare {
     Cargo,
     /// What fastgate notes of each Cargo build folder, under the build folder's own token.
     Builds,
+    /// A refreshed copy of the Git index of each checkout that a clone or a new worktree made.
+    Index,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 10] = [
+    pub const ALL: [CacheShare; 11] = [
         Self::Lint,
         Self::Results,
         Self::Go,
@@ -213,6 +215,7 @@ impl CacheShare {
         Self::Pytest,
         Self::Cargo,
         Self::Builds,
+        Self::Index,
     ];
 
     /// The subfolder's name inside the project's cache folder.
@@ -228,6 +231,7 @@ impl CacheShare {
             Self::Pytest => "pytest",
             Self::Cargo => "cargo",
             Self::Builds => "builds",
+            Self::Index => "index",
         }
     }
 
@@ -244,6 +248,7 @@ impl CacheShare {
             Self::Pytest => "fastgate-lang-python",
             Self::Cargo => "fastgate-lang-rust",
             Self::Builds => "fastgate-lang-rust",
+            Self::Index => "fastgate-workspace",
         }
     }
 }

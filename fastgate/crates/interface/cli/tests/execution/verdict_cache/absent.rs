@@ -90,3 +90,24 @@ fn an_absent_input_that_appears_during_the_run_stores_no_pass() {
         assert_eq!(next["targets"][0]["cache"]["state"], "fresh", "{next}");
     }
 }
+
+/// No key names a folder that nobody may search, so only the search after the run sees that it opened.
+#[test]
+fn a_search_folder_that_opens_during_the_run_stores_no_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("sh")).unwrap();
+    let mode = |mode| fs::set_permissions(&bin, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o000);
+    if fs::symlink_metadata(bin.join("sh")).is_ok() {
+        return; // The account may search every folder, so none is closed to it.
+    }
+    search_behind(&mut f, &bin);
+    let first = f.run_held(|_| mode(0o755));
+    assert!(!stored(&first), "{first}");
+    let next = f.run("one");
+    assert_eq!(f.count(), 2, "{next}");
+}

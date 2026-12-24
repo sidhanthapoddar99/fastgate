@@ -6,6 +6,7 @@ mod declared;
 mod reads;
 mod rungs;
 mod same;
+mod steps;
 mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -111,6 +112,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         Some(&tracked),
     )?);
     diagnostics.extend(fastgate_run::verdict_cache::platform_warning(&loaded));
+    let every = loaded.config.runs.keys();
+    diagnostics.extend(fastgate_run::verdict_cache::ctest_warning(&loaded, every));
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 
@@ -181,6 +184,7 @@ pub(super) fn findings(
     ));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
+    hints.extend(steps::hints(loaded, tracked));
     hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }

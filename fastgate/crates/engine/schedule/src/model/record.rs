@@ -229,6 +229,10 @@ pub struct Growth {
     #[serde(default)]
     pub base: u64,
     pub per_thread: u64,
+    /// In the record of a granted run: what each thread that it takes later adds. `per_thread` is then
+    /// the least that a thread may have. 0 in a record without it.
+    #[serde(default, skip_serializing_if = "unmeasured")]
+    pub each: u64,
     pub most: u64,
     /// The memory each thread used in earlier runs, with headroom; 0 while nothing measured it. It
     /// says how many threads a run may borrow on the memory it has, never what memory it gets.
@@ -364,6 +368,13 @@ pub struct Ticket {
     /// How fast its busiest recent run went, to choose a width beside other suites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<super::Pace>,
+    /// How long after it registered it may still wait for a run that ends soon, when it could start
+    /// on fewer threads. Unset by an older program, whose runs wait until they count as starved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wider_ms: Option<u64>,
+    /// Where its first Cargo build goes, when it can do nothing else before that build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<Builds>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` before it registers.
@@ -415,6 +426,26 @@ impl Ticket {
     }
 }
 
+/// The folder that a run's Cargo builds write to. One Cargo has it at a time, so a run that starts
+/// while another one builds there would hold its threads and only wait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Builds {
+    /// Names the folder: two runs with the same name build in the same one.
+    pub folder: String,
+    /// The file that is there once the run's first build has ended.
+    pub ended: PathBuf,
+    /// How long the run waits for another one's build at most. It then starts as if it named no
+    /// folder, so a build that hangs refuses nobody.
+    #[serde(default)]
+    pub patience_ms: u64,
+}
+
+impl Builds {
+    pub fn has_ended(&self) -> bool {
+        self.ended.exists()
+    }
+}
+
 /// The ledger root, run and sequence identify one registration.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Registration {
@@ -432,6 +463,7 @@ impl Ticket {
         if let Some(growth) = self.ask.grow.as_mut().filter(|g| waited >= g.known_ms) {
             growth.known = 0;
         }
+        self.builds = self.builds.take().filter(|it| waited < it.patience_ms);
     }
 
     pub fn registration(&self) -> Registration {

@@ -229,6 +229,7 @@ impl Store {
                 *total = total.saturating_add(lease.grant.threads);
             }
             let (mut remaining_threads, mut promised, mut grown_ms) = (None, None, None);
+            let mut narrowed_at_ms = None;
             let slice = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
                     if record.reservation == Some(super::reservation::Reservation::Returned) {
@@ -245,6 +246,7 @@ impl Store {
                                 promised = record.promised_memory;
                                 grown_ms = (record.expanded_threads.is_some() || record.gave_way)
                                     .then(|| self.width_age_ms(lease.run(), &record));
+                                narrowed_at_ms = record.widths.narrowed_at();
                             }
                             Err(d) => scan.damaged.push(damaged(
                                 &self.lease_path(lease.run()),
@@ -268,14 +270,19 @@ impl Store {
                     None
                 }
             };
+            // The folder of its builds is free for the next run.
+            let builds = lease.ticket.builds.take();
+            lease.ticket.builds = builds.filter(|builds| !builds.has_ended());
             // A claim follows the slice of the run it is part of, whose use that run counts.
             let own = slice.as_deref().filter(|_| !lease.ticket.ask.claims_only());
             let used = own.and_then(crate::machine::usage);
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 grown_ms,
+                narrowed_at_ms,
                 memory_now: used.map(|u| u.memory),
                 held: 0,
+                in_limits: 0,
                 promised,
                 cpu_threads: None,
                 remaining_threads,

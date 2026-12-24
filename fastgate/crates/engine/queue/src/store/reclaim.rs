@@ -33,10 +33,17 @@ pub fn is_handed(name: &str) -> bool {
     name.ends_with(HANDED)
 }
 
-/// How often old files are pruned.
+/// How often old files are pruned, once a sweep left none.
 const PRUNE_EVERY_MS: u64 = 3_600_000;
-/// How long a retired lease is kept, for `tree`.
+/// How long a retired lease is kept. It proves that a run ended, which the clean-up after a crash
+/// asks for, and that comes with the next run that uses the same test database.
 const RETIRED_KEEP_MS: u64 = 7 * 24 * 3_600_000;
+/// How many files of retired leases are kept at most. On a machine that ends more runs than this in
+/// a week, the next run that cleans up after a crash comes sooner too.
+const RETIRED_MOST: usize = 10_000;
+/// How long a retired lease is kept however many there are, because another process may just now ask
+/// for the end of its run.
+const JUST_ENDED_MS: u64 = 3_600_000;
 /// How long a hidden file a writer left behind is kept: far longer than any write takes.
 const LEFTOVER_KEEP_MS: u64 = 3_600_000;
 
@@ -132,10 +139,8 @@ impl Store {
             let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
             std::fs::rename(path, &to).map_err(|e| io(path, "retired", &e))?;
-            let launch = path.with_extension("run");
-            if launch.exists() {
-                let _ = std::fs::rename(&launch, to.with_extension("run"));
-            }
+            // Nobody reads how far the command of an ended run got.
+            let _ = std::fs::remove_file(path.with_extension("run"));
             // Nothing reads the presence of a lease set aside, so its launcher's witness goes too.
             if let Some(witness) = witness {
                 let _ = std::fs::remove_dir_all(witness);
@@ -366,8 +371,9 @@ impl Store {
         })
     }
 
-    /// Stops the slices dead runs left and prunes old files once an hour. The bounded sweep is
-    /// serialized by the `pruned` stamp outside admission.
+    /// Stops the slices dead runs left and prunes old files once an hour. A sweep that left old files
+    /// is not the last one of its hour: the next grant goes on with them, so however many runs end,
+    /// more go than come. The bounded sweep is serialized by the `pruned` stamp outside admission.
     pub fn cleanup(&self) {
         let Some(stamp) = self.cleaner() else {
             return;
@@ -393,8 +399,7 @@ impl Store {
                 state.cursor = name.to_owned();
             }
         }
-        if now_ms().saturating_sub(state.pruned) >= PRUNE_EVERY_MS {
-            self.prune();
+        if now_ms().saturating_sub(state.pruned) >= PRUNE_EVERY_MS && self.prune() {
             state.pruned = now_ms();
         }
         state.write(stamp.file());
@@ -670,14 +675,18 @@ impl Store {
         fastgate_base::fs::flock::FileLock::try_exclusive(file).ok()
     }
 
-    /// Removes retired leases older than a week, the acknowledgements, witnesses and logs of runs
-    /// whose lease is gone, and hidden files writers left behind. Every folder is opened through the folder
-    /// above it, never through a link, and must be the folder the queue pinned when it opened, so
-    /// nothing outside the queue is ever removed.
-    fn prune(&self) {
+    /// Removes old retired leases, the acknowledgements, witnesses and logs of runs whose lease is
+    /// gone, and hidden files writers left behind. Every folder is opened through the folder above
+    /// it, never through a link, and must be the folder the queue pinned when it opened, so nothing
+    /// outside the queue is ever removed. `false` when it stopped at [`REMOVALS_PER_FOLDER`]
+    /// somewhere, so there may be more to remove.
+    fn prune(&self) -> bool {
         let Ok(root) = open_pinned(None, &self.root, self.pinned("")) else {
-            return;
+            return true;
         };
+        let mut done = true;
+        // A folder that cannot be read is left for an hour, as one that has nothing to remove.
+        let mut pruned = |all: std::io::Result<bool>| done &= all.unwrap_or(true);
         let leases = open_pinned(Some(&root), Path::new("leases"), self.pinned("leases"));
         let run_gone = |name: &[u8]| {
             let Ok(leases) = &leases else { return false };
@@ -696,30 +705,21 @@ impl Store {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound
             )
         };
-        for (dir, keep_json) in [
-            ("retired", false),
-            ("leases", true),
-            ("tickets", true),
-            ("cancel", true),
-            ("cleanup", true),
-        ] {
-            if let Ok(fd) = open_pinned(Some(&root), Path::new(dir), self.pinned(dir)) {
-                let _ = prune_dir(&fd, keep_json, &|_| true);
-            }
+        let live = |dir: &str| open_pinned(Some(&root), Path::new(dir), self.pinned(dir));
+        pruned(live("retired").and_then(|fd| prune_retired(&fd)));
+        for dir in ["leases", "tickets", "cancel", "cleanup"] {
+            pruned(live(dir).and_then(|fd| prune_dir(&fd, true, &|_| true)));
         }
-        if let Ok(fd) = open_pinned(Some(&root), Path::new("launch"), self.pinned("launch")) {
-            let _ = prune_dir(&fd, false, &run_gone);
-            let _ = prune_witnesses(&fd, &run_gone);
+        if let Ok(fd) = live("launch") {
+            pruned(prune_dir(&fd, false, &run_gone));
+            pruned(prune_witnesses(&fd, &run_gone));
         }
-        let Ok(kept) = open_pinned(None, self.kept(), self.kept_pinned()) else {
-            return;
-        };
-        if let Ok(fd) = open_pinned(Some(&kept), Path::new("output"), None) {
-            let _ = prune_dir(&fd, false, &run_gone);
+        if let Ok(kept) = open_pinned(None, self.kept(), self.kept_pinned()) {
+            let kept = |dir: &str| open_pinned(Some(&kept), Path::new(dir), None);
+            pruned(kept("output").and_then(|fd| prune_dir(&fd, false, &run_gone)));
+            pruned(kept("peaks").and_then(|fd| prune_folders(&fd)));
         }
-        if let Ok(fd) = open_pinned(Some(&kept), Path::new("peaks"), None) {
-            let _ = prune_folders(&fd);
-        }
+        done
     }
 }
 
@@ -791,20 +791,61 @@ fn open_pinned(at: Option<&Dir>, name: &Path, pin: Option<FileId>) -> std::io::R
 }
 
 /// Prunes the hidden leftovers in each folder inside `dir`, such as one project's peaks, and
-/// keeps every record.
-fn prune_folders(dir: &Dir) -> std::io::Result<()> {
+/// keeps every record. Returns as [`prune_dir`] does.
+fn prune_folders(dir: &Dir) -> std::io::Result<bool> {
+    let mut done = true;
     for name in dir.names()? {
         if let Ok(fd) = open_pinned(Some(dir), Path::new(&name), None) {
-            let _ = prune_dir(&fd, true, &|_| true);
+            done &= prune_dir(&fd, true, &|_| true).unwrap_or(true);
         }
     }
-    Ok(())
+    Ok(done)
+}
+
+/// Removes from the folder `fd` of retired leases what is too old, and the oldest past
+/// [`RETIRED_MOST`]. The name of a run says when it was made, so only what may go is looked at, and
+/// not each of thousands of files. Returns as [`prune_dir`] does.
+fn prune_retired(fd: &Dir) -> std::io::Result<bool> {
+    let now = now_ms();
+    let made = |name: String| (RunId::made_ms(&name).unwrap_or(0), name);
+    let mut files: Vec<_> = fd.names()?.into_iter().map(made).collect();
+    files.sort_unstable();
+    let over = files.len().saturating_sub(RETIRED_MOST);
+    let mut removed = 0;
+    for (nth, (made, name)) in files.iter().enumerate() {
+        let keep_ms = if nth < over {
+            JUST_ENDED_MS
+        } else {
+            RETIRED_KEEP_MS
+        };
+        // A run ends after it was made, so no file from here on is old enough.
+        if now.saturating_sub(*made) <= keep_ms {
+            break;
+        }
+        if is_old(fd, name, now, keep_ms) && fd.remove(name).is_ok() {
+            removed += 1;
+        }
+        if removed == REMOVALS_PER_FOLDER {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether the entry `name` of `fd` is a plain file that was last written over `keep_ms` before
+/// `now`.
+fn is_old(fd: &Dir, name: &str, now: u64, keep_ms: u64) -> bool {
+    fd.entry(name).is_ok_and(|entry| {
+        let mtime_ms = (entry.modified_secs as u64).saturating_mul(1000);
+        entry.plain_file && now.saturating_sub(mtime_ms) > keep_ms
+    })
 }
 
 /// Removes the old witness folders in the launch folder `fd` whose run `may_go` says is gone. A
 /// starter that died before its run was known to have started leaves one that no lease names. Only
 /// a folder that holds plain files goes, and each is reached relative to the folder above it.
-fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<()> {
+/// Returns as [`prune_dir`] does.
+fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<bool> {
     let old = |name: &String| {
         fd.entry(name).is_ok_and(|entry| {
             let mtime_ms = (entry.modified_secs as u64).saturating_mul(1000);
@@ -814,6 +855,7 @@ fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<
     let names = fd.names()?.into_iter().filter(|name| {
         crate::machine::witness::is_witness(name) && may_go(name.as_bytes()) && old(name)
     });
+    let mut removed = 0;
     for name in names.take(REMOVALS_PER_FOLDER) {
         let Ok(folder) = open_pinned(Some(fd), Path::new(&name), None) else {
             continue;
@@ -823,15 +865,16 @@ fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<
             let _ = folder.remove(&file);
         }
         drop(folder);
-        let _ = fd.remove_folder(&name);
+        removed += usize::from(fd.remove_folder(&name).is_ok());
     }
-    Ok(())
+    Ok(removed < REMOVALS_PER_FOLDER)
 }
 
 /// Removes old files in the folder `fd`, each looked at and removed relative to it, so a link
 /// planted anywhere cannot point the prune outside the queue. With `keep_json`, only hidden
-/// leftovers go; otherwise a file goes when it is old and `may_go` allows it.
-fn prune_dir(fd: &Dir, keep_json: bool, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<()> {
+/// leftovers go; otherwise a file goes when it is old and `may_go` allows it. `false` when it
+/// stopped at [`REMOVALS_PER_FOLDER`], so there may be more.
+fn prune_dir(fd: &Dir, keep_json: bool, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<bool> {
     let now = now_ms();
     let mut names = Vec::new();
     for name in fd.names()? {
@@ -844,19 +887,15 @@ fn prune_dir(fd: &Dir, keep_json: bool, may_go: &dyn Fn(&[u8]) -> bool) -> std::
         } else {
             RETIRED_KEEP_MS
         };
-        let entry = fd.entry(&name)?;
-        let mtime_ms = (entry.modified_secs as u64).saturating_mul(1000);
-        if entry.plain_file && now.saturating_sub(mtime_ms) > keep_ms {
+        if is_old(fd, &name, now, keep_ms) {
             names.push(name);
         }
         if names.len() >= REMOVALS_PER_FOLDER {
             break;
         }
     }
-    for name in names {
-        let _ = fd.remove(&name);
-    }
-    Ok(())
+    let removed = names.iter().filter(|name| fd.remove(name).is_ok()).count();
+    Ok(removed < REMOVALS_PER_FOLDER)
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -964,6 +1003,67 @@ mod tests {
         assert!(precious.exists(), "a linked folder is refused");
     }
 
+    /// Fills `folder` with files called `names`, all last written `ago` ms ago.
+    fn fill(folder: &Path, ago: u64, names: impl IntoIterator<Item = String>) {
+        let one = folder.with_extension("one");
+        std::fs::write(&one, b"{}").expect("write");
+        age(&one, ago);
+        for name in names {
+            std::fs::hard_link(&one, folder.join(name)).expect("a file");
+        }
+    }
+
+    fn count(folder: &Path) -> usize {
+        std::fs::read_dir(folder).expect("read").count()
+    }
+
+    /// All of these runs ended within the week.
+    #[test]
+    fn retired_leases_past_the_most_go_oldest_first_with_the_next_grants() {
+        const HOUR_MS: u64 = 3_600_000;
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let folder = store.dir("retired");
+        let now = now_ms();
+        let run = |n: usize| format!("{}-{n}.json", now - 2 * HOUR_MS - n as u64);
+        let past = 2 * REMOVALS_PER_FOLDER;
+        fill(&folder, 2 * HOUR_MS, (0..RETIRED_MOST + past).map(run));
+        // It was made first and ended just now, so somebody may still ask for it.
+        let long = folder.join(format!("{:x}-1-0.json", now - 48 * HOUR_MS));
+        std::fs::write(&long, b"{}").expect("write");
+
+        store.cleanup();
+        assert_eq!(
+            count(&folder),
+            RETIRED_MOST + 1 + past - REMOVALS_PER_FOLDER
+        );
+        store.cleanup();
+        store.cleanup();
+        assert_eq!(count(&folder), RETIRED_MOST + 1);
+        assert!(long.exists() && folder.join(run(RETIRED_MOST - 1)).exists());
+
+        fill(&folder, 2 * HOUR_MS, ["chosen.json".to_owned()]);
+        store.cleanup();
+        assert_eq!(
+            count(&folder),
+            RETIRED_MOST + 2,
+            "the next sweep is in an hour"
+        );
+    }
+
+    #[test]
+    fn a_sweep_that_left_old_files_goes_on_with_the_next_grant() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let folder = store.dir("launch");
+        let acks = (0..=2 * REMOVALS_PER_FOLDER).map(|n| format!("gone+{n}.ack"));
+        fill(&folder, RETIRED_KEEP_MS + 1_000, acks);
+        for left in [REMOVALS_PER_FOLDER + 1, 1, 0] {
+            store.cleanup();
+            assert_eq!(count(&folder), left);
+        }
+    }
+
     #[test]
     fn a_prune_never_follows_a_changed_ancestor() {
         let dir = tempfile::tempdir().expect("temp");
@@ -1032,6 +1132,8 @@ mod tests {
             .expect("set aside");
 
         assert!(store.dir("retired").join("done.json").exists());
+        let record = |folder: &str| store.dir(folder).join("done.run");
+        assert!(!record("leases").exists() && !record("retired").exists());
         assert!(!witness.exists(), "the witness goes with its lease");
         assert!(!file("done+x.plan").exists(), "so does a handed file");
         assert!(file("done+fixture.ack").exists() && file("done2+x.plan").exists());

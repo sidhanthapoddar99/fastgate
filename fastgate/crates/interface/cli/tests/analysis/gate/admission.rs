@@ -60,7 +60,7 @@ fn configure(sample: &Sample, output: &Path, parent: Option<&str>) {
     );
     let config = format!(
         r#"
-[share]
+[machine]
 memory = "1GiB"
 cpu = "1"
 
@@ -68,14 +68,14 @@ cpu = "1"
 [target.first]
 {selection}
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/sh", "-ec", 'mv "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR.saved"; ln -s "$CARGO_TARGET_DIR" "$CARGO_TARGET_DIR"']
 env = {{ CARGO_TARGET_DIR = {output:?} }}
 
 [target.second]
 {selection}
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/true"]
 
 [target.app-lint]{native}
@@ -98,7 +98,7 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     let command = "echo ran >> .git/tests; cp app/report.xml \\\"$FASTGATE_JUNIT\\\"";
     let config = with_test_command(command).replacen(
         "cache-inputs = \"declared\"\nboundary",
-        "cache-inputs = \"declared\"\njunit = true\nthreads = 1\npath-independent = true\nboundary",
+        "cache-inputs = \"declared\"\njunit = true\nparallel = false\npath-independent = true\nboundary",
         1,
     );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();

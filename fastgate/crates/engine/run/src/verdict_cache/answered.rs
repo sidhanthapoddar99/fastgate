@@ -5,7 +5,7 @@
 //! target that is not settled, also one drawn for a
 //! verification sample, is decided again by the process that holds the run's grant.
 
-use super::{Run, Snapshot, check::Checks, unix_now};
+use super::{Run, Snapshot, Waited, check::Checks, unix_now};
 use crate::session::ReusedPass;
 use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
@@ -34,10 +34,9 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
-    /// The digest of each question under a `wrap` that the look waited for in vain, so that no later
-    /// look of the run waits for it again.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub waited: BTreeSet<String>,
+    /// What the look waited for in vain, so that no later look of the run waits for it again.
+    #[serde(default, skip_serializing_if = "Waited::is_empty")]
+    pub waited: Waited,
     /// When the look began, as Unix `(secs, nanos)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<(i64, i64)>,
@@ -129,7 +128,8 @@ impl Run<'_> {
         if let Some(files) = self.files.as_deref() {
             inspected(files);
         }
-        let warnings = std::mem::take(&mut self.wrong);
+        let mut warnings = std::mem::take(&mut self.wrong);
+        warnings.extend(super::ctest_warning(self.loaded, decided.reused.keys()));
         let compilers = self.pending.iter().filter_map(|(name, pending)| {
             Some((name.clone(), pending.before.compiler()?.to_owned()))
         });
@@ -198,15 +198,16 @@ impl Run<'_> {
     /// The run has no key from before the target began, so the files count as they are now. Where
     /// one of them was written after `since`, when the target or its first step began, or nothing
     /// keys the target any more, as `unkeyed` says of some, nobody knows which pass the failure
-    /// contradicts, so every pass of the target goes.
+    /// contradicts, so every pass of the target goes. Says whether no older pass can answer any more.
     pub fn failed(
         &mut self,
         mut asked: Vec<Asked>,
         unkeyed: &BTreeSet<String>,
         since: Option<SystemTime>,
-    ) {
+    ) -> bool {
+        let mut ended = true;
         for name in unkeyed {
-            self.mark_red_unknown(name);
+            ended &= self.mark_red_unknown(name);
         }
         let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
         while !asked.is_empty() {
@@ -219,14 +220,15 @@ impl Run<'_> {
             let known = self.remember_failed(&jobs, since);
             if since.is_some() {
                 for name in names.difference(&known) {
-                    self.mark_red_unknown(name);
+                    ended &= self.mark_red_unknown(name);
                 }
             }
         }
+        ended
     }
 
     /// Remembers a failure of each of `jobs` over the files as they are now, and gives those that
-    /// began with the same files.
+    /// began with the same files and whose older pass is ended.
     fn remember_failed(
         &mut self,
         jobs: &[(String, BTreeMap<String, String>)],
@@ -243,8 +245,9 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.passes().fail(&keys.failed);
-            if since.is_none_or(|since| !before.inputs().written_since(since)) {
+            let marked = self.passes().fail(&keys.failed, None);
+            let ended = self.tell_end(&job.target, marked);
+            if ended && since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }
         }
@@ -355,7 +358,17 @@ impl Run<'_> {
     /// Goes on from `answered`, the look that this run took before it asked the queue.
     pub fn goes_on_from(&mut self, answered: &Answered) {
         self.sample(&answered.sampled);
-        self.answers.wait_no_more(answered.waited.clone());
+        self.waited_before(&answered.waited);
+    }
+
+    /// Asks nothing that an earlier look of this run waited for in vain, unless a command ran since.
+    pub fn waited_before(&mut self, waited: &Waited) {
+        self.answers.waited_before(waited);
+    }
+
+    /// What the run waited for in vain so far, for the processes that come after this one.
+    pub fn waited(&self) -> Waited {
+        self.answers.waited()
     }
 }
 
@@ -381,6 +394,7 @@ mod tests {
                 changed_ignored: None,
                 preparation: None,
                 ignored_pass: None,
+                last_why: String::new(),
                 changed_environment: Default::default(),
                 compared_with: None,
                 origin: Some("run-1".into()),
@@ -399,7 +413,7 @@ mod tests {
             compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
-            waited: BTreeSet::new(),
+            waited: Waited::default(),
             at: None,
         }
     }
@@ -425,7 +439,8 @@ mod tests {
     #[test]
     fn a_wait_in_vain_alone_is_sent_to_the_worker() {
         let told = Answered {
-            waited: ["one".to_owned()].into(),
+            waited: serde_json::from_str(r#"{"one":{"ms":60000,"said":"","again":false}}"#)
+                .unwrap(),
             ..Answered::default()
         };
         assert!(Answered::default().is_empty() && !told.is_empty());

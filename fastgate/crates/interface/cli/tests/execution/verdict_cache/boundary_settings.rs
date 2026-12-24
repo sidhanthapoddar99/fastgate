@@ -1,7 +1,7 @@
 //! Boundary settings in complete runs: whether docs count, and a boundary's own file and the ignore
 //! list, which key a pass like `fastgate.toml` and must be committed before a scoped pass is reused.
 
-use crate::common::{Sample, commit, document};
+use crate::common::{Sample, commit, document, stdout};
 use serde_json::Value;
 
 const FRONT: &str = ".fastgate/boundaries/front.toml";
@@ -63,14 +63,45 @@ fn the_global_block_decides_for_a_boundary_that_sets_nothing() {
     run(&sample, "fresh");
 }
 
-/// Runs twice, and no pass answers, because `file` is not committed.
+/// Runs twice, and no pass answers, because `file` is not committed. The plain output says so once the
+/// first of them left a pass.
 #[track_caller]
 fn draft(sample: &Sample, file: &str) {
+    let mut said = String::new();
     for _ in 0..2 {
         let doc = run(sample, "fresh");
         let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
         assert!(why.contains(&format!("commit `{file}`")), "{doc}");
+        said = format!("`ui` ran although its pass matches: {why}");
     }
+    let shown = plain(sample);
+    assert_eq!(shown.matches(said.as_str()).count(), 1, "{said}: {shown}");
+}
+
+/// What a person reads of a green run of `ui`.
+#[track_caller]
+fn plain(sample: &Sample) -> String {
+    let mut command = sample.kept_command();
+    let out = command.args(["run", "--cache", "ui"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    stdout(&out)
+}
+
+/// The file is part of what a pass counts, so the first run after an edit has no pass to lose.
+#[test]
+fn an_uncommitted_config_is_told_only_where_a_pass_matches() {
+    let sample = project("");
+    let told = |sample: &Sample| plain(sample).contains("`ui` ran although its pass matches");
+    commit(sample.dir.path(), "the config");
+    assert!(!told(&sample), "there is no pass yet");
+    for (note, text) in ["# one\n", "# two\n"].iter().enumerate() {
+        sample.write("fastgate.toml", text);
+        assert!(!told(&sample), "{note}: no pass is over this text yet");
+        assert!(told(&sample), "{note}: now one is");
+    }
+    commit(sample.dir.path(), "the edit");
+    assert!(!told(&sample), "the pass answers");
+    run(&sample, "reused");
 }
 
 /// `file` holding `first` does not count the generated file `made`, and holding `second` does.

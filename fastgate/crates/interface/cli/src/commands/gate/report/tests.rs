@@ -66,6 +66,64 @@ fn rows(ended: &[(Step, Status)]) -> Report {
     report
 }
 
+/// The failure of a rung that never told its row makes the gate red, and only on the rung that can
+/// have run then.
+#[test]
+fn what_failed_before_a_stop_is_the_row_of_its_rung() {
+    let failed = |target: &str, case: Option<&str>| Failed {
+        target: target.into(),
+        case: case.map(Into::into),
+    };
+    let known = [
+        (Step::Test, failed("unit", Some("adds"))),
+        (Step::Test, failed("whole", Some("whole"))),
+        (Step::Check, failed("later", None)),
+    ];
+    let mut report = rows(&[
+        (Step::Lint, Status::Passed),
+        (Step::Typecheck, Status::NoWork),
+    ]);
+    report.tell_failed(&known);
+    assert!(report.is_red());
+    assert_eq!(
+        report.rungs[Step::Test].text,
+        "✗ unit adds failed before the gate was stopped\n\
+         ✗ whole failed before the gate was stopped\n"
+    );
+    assert_eq!(report.rungs[Step::Check].status, Status::NotRun);
+    let report = report.refused(fault("the gate was stopped at its memory limit"));
+    assert_eq!(report.exit(), 1);
+    // The rung may have told that it could not run to its end. It keeps what it told.
+    let mut report = rows(&[
+        (Step::Lint, Status::Passed),
+        (Step::Typecheck, Status::Passed),
+    ]);
+    let (lost, told) = (Status::CouldNotRun, json!({"cases": 2}));
+    report.rungs.tell(Row::new(
+        Step::Test,
+        lost,
+        Duration::from_secs(1),
+        Some(told),
+        "lost\n".into(),
+    ));
+    report.tell_failed(&known[..1]);
+    let row = &report.rungs[Step::Test];
+    assert_eq!((row.status, row.elapsed_ms), (Status::Failed, Some(1000)));
+    assert_eq!(
+        row.text,
+        "lost\n✗ unit adds failed before the gate was stopped\n"
+    );
+    let failed = json!([{"target": "unit", "case": "adds"}]);
+    assert_eq!(
+        row.details,
+        Some(json!({"cases": 2, "failed_before_stop": failed}))
+    );
+    // Nothing is known of a rung whose earlier ones have no end.
+    let mut report = rows(&[(Step::Lint, Status::Passed)]);
+    report.tell_failed(&known);
+    assert!(!report.is_red());
+}
+
 /// The one rule that a report being filled, a report read whole and an interrupt all go by.
 #[test]
 fn a_rung_stands_only_beside_rungs_that_let_it_start() {
@@ -111,4 +169,44 @@ fn a_report_holds_together_only_when_each_row_can_stand_beside_the_others() {
     let mut misplaced = rows(&passed);
     misplaced.rungs[Step::Lint].step = Step::Check;
     assert!(!misplaced.holds_together(), "two rows of one name");
+}
+
+/// A note often holds the cause itself, and the gate prints the errors of its tests nowhere else.
+#[test]
+fn the_text_of_a_test_step_that_could_not_run_holds_the_notes_of_its_errors() {
+    use fastgate_diag::codes::run as code;
+    let fault = |cause: &str, note: &str| Diagnostic::error(&code::CANNOT_START, cause).note(note);
+    let outcome = Outcome::new()
+        .field("targets", json!([{"name": "api", "status": "not_run"}]))
+        .exit(crate::frame::spec::Exit::CouldNotRun)
+        .diagnostic(fault("the server did not start", "port 5432 is taken"))
+        .diagnostic(fault("the image is gone", "docker pull postgres"));
+    let row = Row::outcome(Step::Test, Ok(outcome), Duration::ZERO);
+    let mut text = String::new();
+    timing::rung(&mut text, &row);
+    text.push_str(&row.text);
+    for (cause, note) in [
+        ("the server did not start", "  = note: port 5432 is taken\n"),
+        ("the image is gone", "  = note: docker pull postgres\n"),
+    ] {
+        assert!(text.contains(cause) && text.contains(note), "{text}");
+    }
+}
+
+/// What ran until a stop stands at the error that says it, and a gate that ended by itself says
+/// nothing of it.
+#[test]
+fn only_a_stopped_gate_names_what_had_not_ended() {
+    let ran = ["ran until the stop: web: a::hangs, for 14s".to_owned()];
+    let mut stopped = rows(&[(Step::Lint, Status::Passed)]);
+    stopped.interrupt_worker();
+    let mut failed = rows(&[(Step::Lint, Status::Failed)]);
+    failed.add([Diagnostic::error(
+        &fastgate_diag::codes::queue::CANCELLED,
+        "no",
+    )]);
+    for (report, notes) in [(&mut stopped, json!(ran)), (&mut failed, json!([]))] {
+        report.name_running(&ran);
+        assert_eq!(report.diagnostics[0]["notes"], notes);
+    }
 }

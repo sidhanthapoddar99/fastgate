@@ -1,5 +1,6 @@
 //! Process creation for callers that already own the command's lifecycle.
 
+use crate::stop::Until;
 use std::io;
 use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -53,7 +54,87 @@ pub fn output(command: &mut Command) -> io::Result<Output> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if crate::started::is_question() {
+        return ask(command)?.answer();
+    }
     spawn(command)?.wait_with_output()
+}
+
+/// A program that was asked a question and has not answered yet.
+#[derive(Debug)]
+pub struct Asked {
+    child: Child,
+    /// Whether a stop ends it.
+    stops: bool,
+}
+
+/// Starts `command`, which only answers a question, on the pipes that the caller sets. When somebody asks this
+/// process to end ([`crate::stop`]), the question ends too. One that starts after that gets its answer,
+/// because a clean-up asks as well.
+pub fn ask(command: &mut Command) -> io::Result<Asked> {
+    // Before the start, so a request that comes just after it counts.
+    let stops = !crate::stop::asked();
+    let child = crate::started::asking(|| spawn(command))?;
+    Ok(Asked { child, stops })
+}
+
+impl Asked {
+    pub fn stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    /// All that it prints and its status. An error of the kind `Interrupted` says that a stop ended it.
+    pub fn answer(mut self) -> io::Result<Output> {
+        if !self.stops {
+            return self.child.wait_with_output();
+        }
+        let (stdout, stderr) = self.read().map_err(|why| {
+            end(&mut self.child);
+            match why.kind() {
+                io::ErrorKind::ConnectionAborted => io::ErrorKind::Interrupted.into(),
+                _ => why,
+            }
+        })?;
+        let status = self.child.wait()?;
+        Ok(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+
+    fn read(&mut self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        fn all<R>(pipe: Option<R>) -> io::Result<Vec<u8>>
+        where
+            Until<R>: Read,
+        {
+            let mut bytes = Vec::new();
+            if let Some(pipe) = pipe {
+                Until(pipe).read_to_end(&mut bytes)?;
+            }
+            Ok(bytes)
+        }
+        let (stdout, stderr) = (self.child.stdout.take(), self.child.stderr.take());
+        std::thread::scope(|scope| {
+            let stderr = std::thread::Builder::new().spawn_scoped(scope, || all(stderr))?;
+            let stdout = all(stdout);
+            let stderr = stderr.join();
+            Ok((stdout?, stderr.map_err(|_| io::ErrorKind::Other)??))
+        })
+    }
+}
+
+/// Asks `child` to end, so that Git takes its lock files away, and kills it when it does not.
+fn end(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Pid, Signal, kill_process};
+        let _ = kill_process(Pid::from_child(child), Signal::TERM);
+        let soon = Instant::now() + Duration::from_secs(2);
+        let _ = crate::process::ExitWaiter::child(child).and_then(|waiter| waiter.wait(soon));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Why [`bounded`] has no answer.
@@ -63,6 +144,8 @@ pub enum Unanswered {
     NoOutput,
     /// It still ran at the deadline, so it was stopped.
     Late,
+    /// This process was asked to end ([`crate::stop`]), so the question was stopped, or never started.
+    Stopped,
     NotWaited,
     Unreadable,
     /// It succeeded but printed more than `max` bytes.
@@ -71,36 +154,34 @@ pub enum Unanswered {
 
 /// Runs a helper that answers on stdout, with at most `max` bytes of it read and at most `limit`
 /// of its time: its exit status and its output. The caller sets stdin and stderr. A helper still
-/// running at the deadline is stopped. Its output must also end by the deadline: a descendant that
-/// still holds the pipe then makes the answer late, and the reader is left to end with the pipe,
-/// so it cannot hold the caller.
+/// running at the deadline, or when this process is asked to end, is stopped. Its output must also
+/// end by the deadline: a descendant that still holds the pipe then makes the answer late, and the
+/// reader is left to end with the pipe, so it cannot hold the caller.
 pub fn bounded(
     command: &mut Command,
     max: u64,
     limit: Duration,
 ) -> Result<(ExitStatus, Vec<u8>), Unanswered> {
+    if crate::stop::asked() {
+        return Err(Unanswered::Stopped);
+    }
     command.stdout(Stdio::piped());
     let mut child = spawn(command).map_err(|_| Unanswered::NotStarted)?;
     let stdout = child.stdout.take().ok_or(Unanswered::NoOutput)?;
+    let stdout = Until(stdout);
     let (sent, read) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = sent.send(stdout.take(max + 1).read_to_end(&mut bytes).map(|_| bytes));
     });
     let deadline = Instant::now() + limit;
-    let status = match wait_until(&mut child, deadline) {
-        Ok(Some(status)) => status,
-        late => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(match late {
-                Ok(_) => Unanswered::Late,
-                Err(_) => Unanswered::NotWaited,
-            });
-        }
-    };
+    let status = answered(&mut child, deadline).inspect_err(|_| {
+        let _ = child.kill();
+        let _ = child.wait();
+    })?;
     let left = deadline.saturating_duration_since(Instant::now());
     let bytes = match read.recv_timeout(left) {
+        Ok(Err(_)) if crate::stop::asked() => return Err(Unanswered::Stopped),
         Ok(read) => read.map_err(|_| Unanswered::Unreadable)?,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Unanswered::Late),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Unanswered::Unreadable),
@@ -110,6 +191,21 @@ pub fn bounded(
         return Err(Unanswered::TooLong);
     }
     Ok((status, bytes))
+}
+
+/// The status of the helper `child` once it ended, or why it has none.
+fn answered(child: &mut Child, deadline: Instant) -> Result<ExitStatus, Unanswered> {
+    use crate::process::{ExitWaiter, Woke};
+    let woke = ExitWaiter::child(child).and_then(|waiter| waiter.wait_or_stop(deadline));
+    let status = match woke {
+        Ok(Woke::Exited) => child.wait().map(Some),
+        Ok(Woke::Stop) => return Err(Unanswered::Stopped),
+        Ok(Woke::Late) => child.try_wait(),
+        Err(e) => Err(e),
+    };
+    status
+        .map_err(|_| Unanswered::NotWaited)?
+        .ok_or(Unanswered::Late)
 }
 
 /// Runs `start`, which makes a child's pipes and spawns it, under the process-wide spawn lock on
@@ -311,5 +407,87 @@ mod bounded_tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let answer = answer.expect("the capture returned by its deadline");
         assert_eq!(answer.unwrap_err(), Unanswered::Late);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stop_tests {
+    use super::{Unanswered, ask, bounded, output};
+    use crate::started::asking;
+    use std::io::ErrorKind;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    const LONG: Duration = Duration::from_mins(10);
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]).stdin(Stdio::null());
+        command.stderr(Stdio::null());
+        command
+    }
+
+    /// A copy of this test program is asked to end, because nobody can take a request back. What hangs
+    /// says first that it runs.
+    #[test]
+    fn a_question_under_way_ends_when_this_process_is_asked_to_end() {
+        const COPY: &str = "FG_TEST_STOPPED_IN";
+        if let Some(folder) = std::env::var_os(COPY) {
+            return asked_to_end(Path::new(&folder));
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let name =
+            "launch::stop_tests::a_question_under_way_ends_when_this_process_is_asked_to_end";
+        let mut copy = Command::new(std::env::current_exe().expect("this program"));
+        copy.args(["--exact", name, "--nocapture"]);
+        let ran = copy.env(COPY, folder.path()).output().expect("the copy");
+        let text = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "the copy ran the test: {text}");
+    }
+
+    fn asked_to_end(folder: &Path) {
+        let hangs = |name: &str, script: &str| {
+            let file = folder.join(name);
+            (sh(&format!("exec 3> '{}'; {script}", file.display())), file)
+        };
+        let (mut limited, first) = hangs("limited", "echo $$ >&3; exec sleep 600");
+        // It ends, and what it started holds its output.
+        let (mut held, second) = hangs("held", "sleep 600 & echo $! >&3");
+        let (mut plain, third) = hangs("plain", "echo $$ >&3; exec sleep 600");
+        let (mut writes, fourth) = hangs("writes", "echo $$ >&3; exec sleep 1");
+        let holds = second.clone();
+        std::thread::scope(|scope| {
+            let limited = scope.spawn(move || bounded(&mut limited, 64, LONG));
+            let held = scope.spawn(move || bounded(&mut held, 64, LONG));
+            let plain = scope.spawn(move || asking(|| output(&mut plain)));
+            let writes = scope.spawn(move || output(&mut writes));
+            for file in [first, second, third, fourth] {
+                while !std::fs::read_to_string(&file).is_ok_and(|pid| pid.ends_with('\n')) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let unread = ask(sh("exec sleep 600").stdout(Stdio::piped())).unwrap();
+            assert!(!crate::stop::asked());
+            crate::stop::ask();
+            assert!(crate::stop::asked());
+            assert_eq!(limited.join().unwrap().unwrap_err(), Unanswered::Stopped);
+            assert_eq!(held.join().unwrap().unwrap_err(), Unanswered::Stopped);
+            let plain = plain.join().unwrap().unwrap_err();
+            assert_eq!(plain.kind(), ErrorKind::Interrupted);
+            // Nobody read it before the request.
+            let unread = unread.answer().unwrap_err();
+            assert_eq!(unread.kind(), ErrorKind::Interrupted);
+            // It is no question, so it goes on to its end.
+            assert!(writes.join().unwrap().unwrap().status.success());
+        });
+        let holds = std::fs::read_to_string(holds).unwrap();
+        let _ = Command::new("kill").arg(holds.trim()).status();
+        // A clean-up may still ask what has no limit.
+        let later = asking(|| output(&mut sh("echo yes"))).unwrap();
+        assert_eq!(later.stdout, b"yes\n");
+        let later = bounded(&mut sh("echo yes"), 64, LONG);
+        assert_eq!(later.unwrap_err(), Unanswered::Stopped);
     }
 }

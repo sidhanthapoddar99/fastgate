@@ -74,6 +74,10 @@ pub(crate) mod systemd {
         use fastgate_exec::isolation::outcome::{RetirementError, RunError};
         use std::time::Instant;
 
+        /// A question for a higher limit. None is ever asked here.
+        #[derive(Debug, Default)]
+        pub(crate) struct Raising;
+
         /// A lease slice. None can be made here, so every method is unreachable.
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub(crate) struct Slice {
@@ -111,7 +115,12 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn raise_memory(&self, _: u64, _: Instant) -> Result<bool, String> {
+            pub(crate) fn raise_memory(
+                &self,
+                _: u64,
+                _: &mut Raising,
+                _: Instant,
+            ) -> Result<bool, String> {
                 match self.never {}
             }
 
@@ -209,7 +218,7 @@ pub(crate) mod systemd {
         pub(crate) enum HeldUnit {}
 
         impl HeldUnit {
-            pub(crate) fn write_bytes(&self) -> Option<u64> {
+            pub(crate) fn write_bytes(&self) -> std::io::Result<u64> {
                 match *self {}
             }
 
@@ -394,47 +403,7 @@ pub(crate) mod group {
     }
 }
 
-pub(crate) mod signal {
-    use crate::machine::handoff::Payload;
-    use crate::machine::procs::Signal;
-    use fastgate_exec::isolation::Unit;
-    use fastgate_exec::isolation::stop::StopStep;
-    use std::path::Path;
-
-    /// The trees a launcher can signal. No slice exists here, so none can be listed or signalled;
-    /// a run's own tree is the unit the launcher made, which its backend stops.
-    pub(crate) enum Tree<'a> {
-        Slice(&'a Path),
-        Unit(&'a Unit),
-    }
-
-    /// The tree of a launcher that made its run's unit: the unit its payload runs in.
-    pub(crate) fn group_tree(payload: &Payload) -> Option<Tree<'_>> {
-        payload.unit().map(Tree::Unit)
-    }
-
-    /// How many of the tree's processes are left besides the launcher and its exited payload. A
-    /// unit counts its members itself and never holds the launcher.
-    pub(crate) fn others(tree: Tree<'_>) -> Result<usize, String> {
-        match tree {
-            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
-            Tree::Unit(unit) => crate::machine::handoff::members(unit),
-        }
-    }
-
-    /// Sends one step of a stop to the whole tree.
-    pub(crate) fn send(tree: Tree<'_>, sig: Signal) -> Result<(), String> {
-        let step = if sig == Signal::KILL {
-            StopStep::Hard
-        } else {
-            StopStep::Polite
-        };
-        match tree {
-            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
-            Tree::Unit(unit) => unit.stop(step).map(|_| ()),
-        }
-    }
-}
+pub(crate) mod signal;
 
 #[cfg(test)]
 mod tests {

@@ -181,10 +181,7 @@ fn add_leaf(
                     || (absence == Absence::NotStarted
                         && stop.is_none_or(|(trigger, _)| *trigger == id))
                 {
-                    warnings.push(
-                        Diagnostic::error(&code::CANNOT_START, format!("`{target}`: {why}"))
-                            .next(format!("fastgate run {}", quote(target))),
-                    );
+                    warnings.push(absent(batch.interrupted, target, absence, why));
                 }
             }
         }
@@ -205,6 +202,18 @@ fn missing(result: &Settled, fail_fast: bool) -> Result<(Absence, &str), Failure
     })
 }
 
+/// Why the leaf `name` left no report. After an interrupt the stop kept it from one, and not its
+/// program, unless its time to start was over before.
+fn absent(interrupted: bool, name: &str, absence: Absence, why: &str) -> Diagnostic {
+    let code = if interrupted && absence != Absence::Expired {
+        &code::INTERRUPTED
+    } else {
+        &code::CANNOT_START
+    };
+    Diagnostic::error(code, format!("`{name}`: {why}"))
+        .next(format!("fastgate run {}", quote(name)))
+}
+
 fn render(
     driver: &Driver<'_, '_>,
     target: &str,
@@ -214,7 +223,10 @@ fn render(
 ) -> Result<(reports::Packet, Option<Left>), Failure> {
     let wall = own_wall(batch, target, names);
     let mut warnings = Vec::new();
-    let mut merged = Merge::default();
+    let mut merged = Merge {
+        interrupted: batch.interrupted,
+        ..Merge::default()
+    };
     let stop = batch
         .graph
         .stopped()
@@ -433,6 +445,8 @@ fn wall_of(batch: &Batch, jobs: impl Iterator<Item = JobId>) -> Duration {
 
 #[derive(Default)]
 struct Merge {
+    /// Whether somebody interrupted the run.
+    interrupted: bool,
     rows: Vec<Value>,
     packets: Vec<reports::Packet>,
     cases: Vec<CaseRow>,
@@ -520,10 +534,7 @@ impl Merge {
                 };
                 if absence == Absence::Expired || !sibling {
                     self.exit = 3;
-                    warnings.push(
-                        Diagnostic::error(&code::CANNOT_START, format!("`{name}`: {why}"))
-                            .next(format!("fastgate run {}", quote(name))),
-                    );
+                    warnings.push(absent(self.interrupted, name, absence, why));
                 }
                 json!({"name": name, "status": status, "reason": reason, "cases": null, "state": absence.state()})
             }
@@ -625,6 +636,7 @@ impl Merge {
 mod tests {
     use super::*;
     use crate::frame::emit::JOB_REPORT_LIMIT;
+    use fastgate_analytics::timings::Dispatch;
     use std::collections::BTreeMap;
 
     fn part(exit: u8, missed: bool, passed: u64) -> reports::Packet {
@@ -696,11 +708,13 @@ mod tests {
             shares: BTreeMap::new(),
             waits: BTreeMap::new(),
             suites: Default::default(),
+            turns: Default::default(),
             places: BTreeMap::new(),
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),
             handoff: None,
+            waited: Default::default(),
             baseline: Default::default(),
             writes: Default::default(),
             starts: Default::default(),
@@ -715,10 +729,53 @@ mod tests {
 
     #[test]
     fn ready_pool_keeps_the_grant_before_the_first_submission() {
-        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nthreads = 2");
+        let (mut batch, config) = with_runner("runner = 'rust'\nlib = true\nparallel = false");
         batch.width = 8;
         assert!(batch.active.is_empty());
-        assert_eq!(super::super::charge::demand(&config, &batch), 8);
+        assert!(super::super::charge::demand(&config, &batch, |_| 1) >= 8);
+    }
+
+    fn seen(wall: u64, cases: u32) -> BTreeMap<String, Dispatch> {
+        let hint = Dispatch {
+            wall: std::time::Duration::from_secs(wall),
+            work: std::time::Duration::from_secs(wall),
+            parts: BTreeMap::new(),
+            cases: std::num::NonZeroU32::new(cases),
+        };
+        [("t".to_owned(), hint)].into()
+    }
+
+    /// What a suite cannot use goes to the other runs of the machine, also before it starts.
+    #[test]
+    fn a_run_asks_for_no_more_threads_than_its_last_suite_has_tests() {
+        let demand = |runner: &str, cases: u32| {
+            let (mut batch, config) = with_runner(runner);
+            batch.width = 8;
+            batch.times = seen(5, cases);
+            super::super::charge::demand(&config, &batch, |_| 1)
+        };
+        assert_eq!(demand("runner = 'jest'", 3), 3);
+        assert_eq!(demand("runner = 'jest'", 0), u32::MAX, "never counted");
+        assert_eq!(demand("runner = 'jest'\nparallel = false", 3), 1);
+        assert_eq!(demand("runner = 'go'", 3), u32::MAX, "it builds first");
+    }
+
+    #[test]
+    fn a_wait_wins_nothing_where_no_thread_will_come_free() {
+        let (mut batch, _) = with_runner("runner = 'jest'");
+        let id = JobId::Target("t".into());
+        let ends = |batch: &Batch, first, times| {
+            super::super::order::ends_first(batch, (&id, first), times, &Default::default())
+        };
+        assert!(ends(&batch, None, 8), "nothing runs, so it starts now");
+        assert!(!ends(&batch, Some(&id), 8), "one starts beside it");
+        batch.times = seen(5, 3);
+        assert!(ends(&batch, Some(&id), 1), "both end together");
+        assert!(!ends(&batch, Some(&id), 2), "it would end after the other");
+        // Shared steps hold threads, and nobody knows until when.
+        batch.preparing = Some((4, fastgate_base::RunId::generate()));
+        assert!(!ends(&batch, None, 2));
+        assert!(ends(&batch, None, 1));
     }
 
     #[test]
@@ -908,6 +965,28 @@ mod tests {
             ..ran()
         };
         assert!(untouched.left_over(Some(&filter)).is_empty());
+    }
+
+    /// A person who pressed Ctrl-C has no program to install.
+    #[test]
+    fn after_an_interrupt_a_leaf_with_no_report_was_stopped() {
+        let expired: fn() -> Settled = || Settled::Expired("no room in time".into());
+        let waiting: fn() -> Settled = || Settled::NotRun("not started".into());
+        let told = |interrupted, settled: fn() -> Settled| {
+            let mut warnings = Vec::new();
+            let mut merged = Merge {
+                interrupted,
+                ..Merge::default()
+            };
+            merged
+                .add("p", Some(settled()), false, None, &mut warnings)
+                .unwrap();
+            assert_eq!(merged.exit, 3);
+            warnings[0].code.id
+        };
+        assert_eq!(told(true, waiting), code::INTERRUPTED.id);
+        assert_eq!(told(false, waiting), code::CANNOT_START.id);
+        assert_eq!(told(true, expired), code::CANNOT_START.id);
     }
 
     /// The list that names a split target, by how its parts were left.

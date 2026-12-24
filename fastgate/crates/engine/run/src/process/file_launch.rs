@@ -3,6 +3,7 @@
 use super::{Launcher, redact::Redactor, scope};
 use crate::database::Copy;
 use crate::machine::Share;
+use crate::running::Running;
 use fastgate_base::fs::claimed::{Claimed as Folder, Passing};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -61,6 +62,11 @@ impl FileLog {
     /// [`Launcher::start_wait`] over all launches.
     pub(crate) fn start_wait(&self) -> Option<fastgate_diag::room::Room> {
         self.work.waits.whole()
+    }
+
+    /// The files that run now.
+    pub(crate) fn running(&self) -> &Running {
+        &self.work.running
     }
 
     pub(crate) fn publish(&self) -> std::io::Result<()> {

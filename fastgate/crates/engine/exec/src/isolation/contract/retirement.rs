@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A workload that leaves a grandchild behind and fails at once.
-const LEAVES_ONE: &str = "sleep 30 & echo $! > \"$1\"; exit 3";
+const LEAVES_ONE: &str = "sleep 150 & echo $! > \"$1\"; exit 3";
 
 #[test]
 fn i4_a_unit_keeps_its_room_until_a_census_shows_it_empty() {
@@ -66,7 +66,7 @@ fn i4_a_unit_without_a_polite_stop_is_killed_at_the_first_look() {
 fn killed_at_the_first_look(subject: Subject) {
     let made = made(subject, &[]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
     let _ = made.target.retire(StopReason::Cancel, Duration::ZERO);
     let status = running.child.wait().expect("the workload ends");
     assert_eq!(status.signal(), Some(9), "{status:?}");
@@ -103,7 +103,7 @@ const LEFT: &str = "left";
 /// A grandchild in a session, and so a process group, of its own, whose parent waits for the
 /// file `$2` and then exits, so nothing in the unit's group is its ancestor any more.
 const LEAVES_ITS_GROUP: &str =
-    "setsid sleep 30 & echo $! > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.02; done; exit 0";
+    "setsid sleep 150 & echo $! > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.02; done; exit 0";
 
 /// A lease whose supervisor was killed with SIGKILL while its tree ran.
 pub(super) struct Orphaned {
@@ -225,7 +225,7 @@ fn freed_only_once_gone(subject: Subject, orphan: &Orphaned) {
     let declared = backend.declared();
     if declared.owner_death == OwnerDeath::KernelKill {
         assert!(
-            crate::isolation::poll::wait(Duration::from_secs(10), || !alive(grandchild)),
+            harness::comes(|| !alive(grandchild)),
             "the kernel ends the tree of a dead owner"
         );
     } else {
@@ -248,7 +248,7 @@ fn freed_only_once_gone(subject: Subject, orphan: &Orphaned) {
     };
     // Every answer until the tree is gone keeps the room, and the one after it frees it.
     let mut answers = Vec::new();
-    let freed = crate::isolation::poll::wait(Duration::from_secs(10), || {
+    let freed = harness::comes(|| {
         let presence = backend.presence_in(handle, Some(&orphan.supervisor), Some(&orphan.ledger));
         let live = alive(grandchild);
         answers.push((presence.clone(), live));
@@ -277,7 +277,7 @@ pub(super) fn supervise(subject: Subject) {
         (LEAVES_ITS_GROUP, shared.join("go"))
     } else {
         (
-            "sleep 30 & echo $! > \"$1\"; exec sleep 30",
+            "sleep 150 & echo $! > \"$1\"; exec sleep 150",
             shared.join("unused"),
         )
     };

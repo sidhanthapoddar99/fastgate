@@ -62,10 +62,12 @@ fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
         lease: fixture_lease("peer", 4),
         memory_now: None,
         held: 0,
+        in_limits: 0,
         cpu_threads: None,
         remaining_threads: None,
         age_ms,
         grown_ms,
+        narrowed_at_ms: None,
         promised: None,
         slice: None,
     };
@@ -124,7 +126,21 @@ pub(super) fn schedule_with(
     load1: f64,
     now_ms: u64,
 ) -> fastgate_schedule::schedule::Verdict {
-    use fastgate_schedule::model::{Budget, Machine, Ticket};
+    let mut ticket = fastgate_schedule::model::Ticket::fixture("ask", budget_threads, 1);
+    ticket.ask.threads_min = 1;
+    let budget = (budget_threads, reserve_threads);
+    schedule_ticket(ticket, budget, leases, waits, (busy, window, load1), now_ms)
+}
+
+fn schedule_ticket(
+    ticket: fastgate_schedule::model::Ticket,
+    (budget_threads, reserve_threads): (u32, u32),
+    leases: &[Live],
+    waits: bool,
+    (busy, window, load1): (f64, Option<u64>, f64),
+    now_ms: u64,
+) -> fastgate_schedule::schedule::Verdict {
+    use fastgate_schedule::model::{Budget, Machine};
     use fastgate_schedule::schedule::{Patience, Waiter, plan};
 
     let budget = Budget {
@@ -144,8 +160,6 @@ pub(super) fn schedule_with(
         cpu_window_ms: window,
         memory_full10: None,
     };
-    let mut ticket = Ticket::fixture("ask", budget_threads, 1);
-    ticket.ask.threads_min = 1;
     let waiter = Waiter {
         ticket,
         bounds: Vec::new(),
@@ -353,11 +367,13 @@ fn a_peers_own_load_takes_no_wait() {
         lease: fixture_lease("peer", 8),
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     };
     let mut ring = Ring::default();
@@ -520,11 +536,13 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
         lease: fixture_lease("peer", 2),
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }];
     let mut empty = Ring::default();
@@ -571,11 +589,13 @@ fn held(threads: u32, age_ms: u64, orphan: bool) -> Live {
         lease,
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }
 }
@@ -613,6 +633,158 @@ fn a_child_whose_parent_is_gone_is_charged_once_as_any_other_run() {
             );
         }
     }
+}
+
+/// What the next run is offered on 8 cores, 2 of them the reserve, beside a run that went from 6
+/// threads to 3 at `narrowed` and used 6 cores all the time from 9.0 to 10.1 seconds. Other programs
+/// used `others` cores then, and `runs` threads run at its end.
+fn offered_beside_a_narrowed_run(narrowed: u64, others: u64, runs: u32) -> Option<u32> {
+    use fastgate_schedule::model::Kept;
+    use fastgate_schedule::schedule::Verdict;
+
+    let mut peer = held(6, 60_000, false);
+    (peer.remaining_threads, peer.narrowed_at_ms) = (Some(3), Some(narrowed));
+    peer.lease.kept = Some(Kept {
+        threads: 2,
+        memory: 0,
+        floor: 0,
+    });
+    let key = registration_key(&peer);
+    let mut from = sample_at(9_000, 0, 0);
+    let mut now = sample_at(10_100, 1_100 * (6 + others), 1_100 * 8);
+    from.after.insert(key.clone(), 0);
+    now.before.insert(key, 6 * 1_100_000);
+    let mut ring = Ring {
+        readings: vec![from],
+        ..Ring::default()
+    };
+    let mut leases = [peer];
+    let (busy, window) = measure_with(&mut ring, now, &mut leases, 0.0, Some(runs), None, None);
+    match schedule_with((6, 2), &leases, true, busy, window, 0.0, 10_100) {
+        Verdict::Granted { threads, .. } => Some(threads),
+        Verdict::Waits { .. } => None,
+    }
+}
+
+/// The next run may have the threads at once, not only after a window in which nobody used them.
+#[test]
+fn threads_that_a_run_gave_back_are_free_although_it_used_them_in_the_window() {
+    for narrowed in [9_001, 9_500, 10_100] {
+        let offered = offered_beside_a_narrowed_run(narrowed, 0, 4);
+        assert_eq!(offered, Some(3), "at {narrowed}");
+    }
+}
+
+/// What a suite of 48 core seconds does on 8 cores, 2 of them the reserve, beside another run of that
+/// suite. The other one used 6 cores until its last program ended at `ended`, 200 ms after it went
+/// down to 2 threads, and nothing has recorded its end yet. Its counter went with its last program.
+/// `now` is 10.1 seconds, and the last look with a counter was 100 ms before the end.
+fn beside_a_run_whose_programs_ended(ended: u64) -> fastgate_schedule::schedule::Verdict {
+    let pace = fastgate_schedule::model::Pace::new(8_700, 48_000_000);
+    let mut peer = held(6, 9_000, false);
+    (peer.remaining_threads, peer.narrowed_at_ms) = (Some(2), Some(ended - 200));
+    peer.lease.ticket.pace = pace;
+    peer.lease.kept = Some(fastgate_schedule::model::Kept {
+        threads: 2,
+        memory: 0,
+        floor: 0,
+    });
+    let key = registration_key(&peer);
+    let look = |ms: u64| {
+        let mut reading = sample_at(ms, 6 * ms.min(ended), 8 * ms);
+        let counts = ms < ended;
+        reading.after = counts
+            .then(|| (key.clone(), 6_000 * ms))
+            .into_iter()
+            .collect();
+        reading
+    };
+    let looks = [7_000, 7_900, 9_000, ended - 100];
+    let mut ring = Ring {
+        readings: looks.into_iter().map(look).collect(),
+        ..Ring::default()
+    };
+    let mut leases = [peer];
+    let now = look(10_100);
+    let (busy, window) = measure_with(&mut ring, now, &mut leases, 0.0, Some(1), None, None);
+    let mut next = fastgate_schedule::model::Ticket::fixture("next", 8, 1);
+    (next.ask.threads_min, next.pace) = (1, pace);
+    schedule_ticket(next, (6, 2), &leases, true, (busy, window, 0.0), 10_100)
+}
+
+/// The load of the last second is the run's own, and it ends in a moment, so the next one waits for
+/// all of its threads. Counted as other programs' load, it left the next run 3 threads.
+#[test]
+fn a_run_whose_programs_have_just_ended_still_counts_with_what_it_used() {
+    use fastgate_schedule::schedule::{Reason, Verdict};
+
+    let waits = beside_a_run_whose_programs_ended(10_000);
+    let (need, free, outside) = (6, 4, None);
+    let all = Reason::Threads {
+        need,
+        free,
+        outside,
+    };
+    assert!(
+        matches!(&waits, Verdict::Waits { reason, .. } if *reason == all),
+        "{waits:?}"
+    );
+}
+
+/// Its command can hang or be killed before it records the end. Nothing waits for that run once a
+/// window shows none of its use.
+#[test]
+fn a_run_whose_programs_ended_long_ago_holds_nobody_back() {
+    use fastgate_schedule::schedule::Verdict;
+
+    let starts = beside_a_run_whose_programs_ended(8_000);
+    assert!(
+        matches!(starts, Verdict::Granted { threads: 6, .. }),
+        "{starts:?}"
+    );
+}
+
+/// The parent's counter has it all, so taking it off the machine's busy cores for the child too would
+/// hide as much of what other programs use.
+#[test]
+fn a_child_that_gave_threads_back_takes_nothing_off_the_busy_cores() {
+    for (orphan, busy) in [(false, 3.0), (true, 6.0)] {
+        let mut lease = held(6, 60_000, orphan);
+        (lease.remaining_threads, lease.narrowed_at_ms) = (Some(3), Some(9_500));
+        let key = registration_key(&lease);
+        let mut from = sample_at(9_000, 0, 0);
+        let mut to = sample_at(10_000, 6_000, 8_000);
+        from.after.insert(key.clone(), 0);
+        to.before.insert(key, 6_000_000);
+        let (measured, _) = rates(&from, &to, std::slice::from_mut(&mut lease));
+        assert!((measured - busy).abs() < 1e-9, "{orphan}: {measured}");
+    }
+}
+
+/// The window began after the run gave the threads back, so it uses 6 cores on 3 threads.
+#[test]
+fn a_run_that_uses_more_than_it_kept_is_charged_for_what_it_uses() {
+    for narrowed in [5_000, 9_000] {
+        let offered = offered_beside_a_narrowed_run(narrowed, 0, 7);
+        assert_eq!(offered, None, "at {narrowed}");
+    }
+}
+
+/// The first two cores of other programs fit in the reserve. The threads that came free are not
+/// theirs, whether they were busy for the whole window or have just begun.
+#[test]
+fn other_programs_beside_a_run_that_gave_threads_back_still_count() {
+    let in_the_window = |others, runs| offered_beside_a_narrowed_run(9_500, others, runs);
+    assert_eq!(in_the_window(2, 6), Some(3), "both in the reserve");
+    // The run has 3 threads, one more reads the count, and the rest are other programs'.
+    assert_eq!(in_the_window(0, 3 + 3 + 1), Some(2), "one beyond it");
+}
+
+/// Another program has just begun on 5 cores, so all 8 are busy: its 5 and the 3 that the run kept.
+#[test]
+fn a_full_machine_offers_nothing_after_a_run_gave_threads_back() {
+    let running = 5 + 3 + 1;
+    assert_eq!(offered_beside_a_narrowed_run(9_500, 0, running), None);
 }
 
 /// A run without a counter that idled for most of a long window and is busy now is charged for what
@@ -674,11 +846,13 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
         lease: fixture_lease("peer", 4),
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 500,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }];
     let mut ring_lease = Ring {
@@ -720,11 +894,13 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         lease: asleep_lease,
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 9_500,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     }];
     let mut prev = sample_at(1_000, 0, 100_000);
@@ -855,11 +1031,13 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
         lease: Lease::fixture(ticket, 4),
         memory_now: None,
         held: 0,
+        in_limits: 0,
         promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 600,
         grown_ms: None,
+        narrowed_at_ms: None,
         slice: None,
     };
     to.before.insert(registration_key(&lease), 1_500_000);

@@ -106,14 +106,14 @@ fn a_range_starts_on_the_threads_that_are_free_with_a_copy_for_each() {
         ranged(p, log, "/bin/false");
         let events = root.join("events");
         let until = format!("until [ -s {} ]; do sleep 0.05; done", events.display());
-        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nthreads=1\n";
+        let holder = "paths=['beside.txt']\n[target.holder]\nrunner='command'\nparallel=false\n";
         let holder = format!("{holder}timeout='20s'\ncommand=['sh','-c','{until}']\n");
         common::write(p.dir.path(), ".fastgate/boundaries/beside.toml", &holder);
         common::write(p.dir.path(), "beside.txt", "");
         common::write(
             p.dir.path(),
             "fastgate.toml",
-            "[share]\ncpu='4'\n[cache]\nenv-mode='strict'\n",
+            "[machine]\ncpu='4'\n[cache]\nenv-mode='strict'\n",
         );
         common::commit(p.dir.path(), "a target beside the pool");
         let grant = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "8192")]].concat();
@@ -168,7 +168,7 @@ fn a_range_starts_on_the_threads_that_rust_cases_leave_free() {
             );
         }
         common::write(checkout, ".fastgate/boundaries/beside.toml", &targets);
-        let config = "[share]\ncpu='5'\n[cache]\nenv-mode='strict'\n";
+        let config = "[machine]\ncpu='5'\n[cache]\nenv-mode='strict'\n";
         common::write(checkout, "fastgate.toml", config);
         common::commit(checkout, "Rust cases beside the pool");
         let homes = common::fixture::tool_homes();

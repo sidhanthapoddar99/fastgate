@@ -1,7 +1,0 @@
-paths = [
-    "CMakeLists.txt",
-    "CMake/**",
-    "absl/CMakeLists.txt",
-    "absl/copts/**",
-    "absl/time/internal/cctz/testdata/zoneinfo/**",
-]

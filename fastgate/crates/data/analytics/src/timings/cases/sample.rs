@@ -7,6 +7,7 @@ use crate::Reader;
 use crate::store::{CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA};
 use crate::timings::read::{nanos, query, read_error};
 use rusqlite::OptionalExtension;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// One passed first attempt: the case's key, its shown name and its time.
@@ -52,6 +53,37 @@ pub(in crate::timings) fn passed_first_attempts(
         }
     }
     Ok(Some(out))
+}
+
+/// The times of all cases of one run of a target, added up, and zero for one that kept none. When it
+/// `has_parts`, also by part, which the name of each case begins with.
+pub(in crate::timings) fn added_up(
+    reader: &Reader,
+    (run, target): (&str, &str),
+    has_parts: bool,
+) -> fastgate_diag::Result<(Duration, BTreeMap<String, Duration>)> {
+    let Some((group, packed)) = packed(reader, run, target)? else {
+        return Ok(Default::default());
+    };
+    let attempts = unpack(&packed).ok_or_else(|| damaged(run, target))?;
+    let mut known = Known::default();
+    let names = if has_parts {
+        known.of(reader, group)?
+    } else {
+        &[]
+    };
+    let mut places = Places::new(names);
+    let (mut all, mut parts) = (Duration::ZERO, BTreeMap::<String, Duration>::new());
+    for attempt in &attempts {
+        let time = attempt.duration().unwrap_or_default();
+        all = all.saturating_add(time);
+        let name = places.of(attempt.number).map(|at| &names[at].id);
+        if let Some((part, _)) = name.and_then(|name| name.split_once("::")) {
+            let sum = parts.entry(part.to_owned()).or_default();
+            *sum = sum.saturating_add(time);
+        }
+    }
+    Ok((all, parts))
 }
 
 fn packed(

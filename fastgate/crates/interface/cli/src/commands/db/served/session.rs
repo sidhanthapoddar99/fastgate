@@ -10,7 +10,7 @@ use fastgate_db::control::Control;
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_queue::{Ended, Queue};
-use fastgate_schedule::{Ask, Class, Request};
+use fastgate_schedule::{Ask, Cap, Class, Request};
 use fastgate_store::{Area, Home};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,6 @@ fn request(
     capacity: Option<Capacity>,
 ) -> Result<Request, Failure> {
     use crate::commands::queue::project;
-    let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let width = capacity.map_or(1, |c| c.test_threads);
     let mut request = Request {
         run: RunId::generate(),
@@ -85,10 +84,11 @@ fn request(
             threads_min: width,
             ..Ask::resources(width, MEMORY)
         },
-        cap,
+        cap: Cap::default(),
         expected_ms: None,
         pace: None,
-        checkout_cap,
+        builds: None,
+        checkout_cap: Cap::default(),
     };
     let most = queue.most_memory(&request)?;
     let memory = MEMORY.min(most);
@@ -97,7 +97,7 @@ fn request(
         // Each thread it is granted can add to what it asks for. It starts with no less than that,
         // or than three quarters of the most it may ever get, because other programs always hold
         // some of a small machine.
-        queue.size_first(&mut request, memory)?;
+        queue.size_first(&mut request)?;
         request.ask.memory = memory;
         if let Some(growth) = &mut request.ask.grow {
             growth.min_memory = memory.min(most - most / 4);
@@ -272,10 +272,10 @@ mod tests {
     const GIB: u64 = 1 << 30;
 
     /// What a session of `width` threads is granted on a machine of `total` GiB with `free` bytes
-    /// above the floor, in a project whose settings are `config`. It never waits.
-    fn granted(config: &str, width: u32, total: u64, free: u64) -> Option<u64> {
+    /// above the floor. It never waits.
+    fn granted(width: u32, total: u64, free: u64) -> Option<u64> {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("fastgate.toml"), config).unwrap();
+        std::fs::write(dir.path().join("fastgate.toml"), "").unwrap();
         let boundaries = dir.path().join(".fastgate/boundaries");
         std::fs::create_dir_all(&boundaries).unwrap();
         std::fs::write(boundaries.join("all.toml"), "paths = ['**']").unwrap();
@@ -310,11 +310,7 @@ mod tests {
             (2, 8, Some(8 * GIB)),
             (2, 7, None),
         ] {
-            assert_eq!(
-                granted("", width, 123, free * GIB),
-                memory,
-                "{width} {free}"
-            );
+            assert_eq!(granted(width, 123, free * GIB), memory, "{width} {free}");
         }
     }
 
@@ -323,17 +319,8 @@ mod tests {
     fn a_session_starts_on_a_small_machine() {
         // Free is what 8, 10 and 12 GiB leave beside the floor and 1 GiB of other programs.
         for (total, free) in [(8, 11 * GIB / 2), (10, 15 * GIB / 2), (12, 15 * GIB / 2)] {
-            assert_eq!(granted("", 2, total, free), Some(free), "{total}");
+            assert_eq!(granted(2, total, free), Some(free), "{total}");
         }
-        assert_eq!(granted("", 2, 8, 4 * GIB), None);
-    }
-
-    #[test]
-    fn a_session_stays_within_its_projects_share() {
-        for share in ["4GiB", "4%"] {
-            let config = format!("[share]\nmemory = \"{share}\"\n");
-            let memory = granted(&config, 2, 123, 100 * GIB).unwrap();
-            assert!((4 * GIB..5 * GIB).contains(&memory), "{share}: {memory}");
-        }
+        assert_eq!(granted(2, 8, 4 * GIB), None);
     }
 }

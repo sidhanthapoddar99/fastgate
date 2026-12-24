@@ -118,18 +118,15 @@ fn test() -> Vec<Entry> {
         held("\"4m\"", Layer::Local, 2),
         held("\"6m\"", Layer::Project, 9),
     ];
-    let mut threads = entry(
-        "test.threads",
+    let mut parallel = entry(
+        "test.parallel",
         "test",
-        "How many tests run at once. Unset: as many as the cores fastgate may use.",
-        Kind::Number {
-            min: Some(1),
-            max: Some(256),
-        },
+        "Whether tests may run side by side. Unset: they may.",
+        Kind::Flag,
         None,
     );
-    threads.set = vec![held("8", Layer::Project, 10)];
-    vec![budget, threads]
+    parallel.set = vec![held("false", Layer::Project, 10)];
+    vec![budget, parallel]
 }
 
 fn machine() -> Vec<Entry> {

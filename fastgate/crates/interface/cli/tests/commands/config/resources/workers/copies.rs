@@ -59,6 +59,7 @@ for value in $WORKER_TOKENS; do echo "worker reports $value"; done
 echo used >> "$LOG"
 "#;
 fn fixture(threads: u32, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
+    let parallel = threads > 1;
     let storage = tempfile::tempdir().unwrap();
     let root = storage.path();
     with_fixture(
@@ -78,7 +79,7 @@ fn fixture(threads: u32, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &st
                 &file,
                 fs::read_to_string(&file)
                     .unwrap()
-                    .replace("[target.a]", &format!("[target.a]\nthreads={threads}")),
+                    .replace("[target.a]", &format!("[target.a]\nparallel={parallel}")),
             )
             .unwrap();
             common::commit(dir, "private copies");
@@ -125,17 +126,17 @@ fn partial_copy_failure_unwinds_all_attempts_and_never_starts_a_test() {
     });
 }
 
+/// The three copies are for processes, which run on one thread too.
 #[test]
-fn insufficient_copy_width_starts_nothing() {
-    fixture(1, |p, root, log, env| {
+fn copies_ask_for_no_thread_each() {
+    fixture(3, |p, root, log, env| {
+        common::write(p.dir.path(), "fastgate.toml", "[machine]\ncpu='1'\n");
         let (doc, out) = p.json(RUN, env);
-        assert!(
-            out.status.code() == Some(3)
-                && !root.join("events").exists()
-                && !log.exists()
-                && doc.to_string().contains("copies"),
-            "{doc}"
-        );
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(doc["admission"]["threads"], 1, "{doc}");
+        let events = fs::read_to_string(root.join("events")).unwrap();
+        assert_eq!(events.matches("start").count(), 3, "{events}");
+        assert_eq!(fs::read_to_string(log).unwrap(), "used\n");
     });
 }
 
@@ -279,7 +280,7 @@ stop: []
             &file,
             fs::read_to_string(&file)
                 .unwrap()
-                .replace("[target.a]", "[target.a]\nthreads=3"),
+                .replace("[target.a]", "[target.a]\nparallel=true"),
         )
         .unwrap();
         common::write(
@@ -313,7 +314,7 @@ fn serial_batches_continue_after_a_failed_start_only_if_cleanup_succeeded() {
                 &api,
                 fs::read_to_string(&api)
                     .unwrap()
-                    .replace("[target.b]", "[target.b]\nthreads=3")
+                    .replace("[target.b]", "[target.b]\nparallel=true")
                     .replace("['web']", "['shared','web']"),
             )
             .unwrap();

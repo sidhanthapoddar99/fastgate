@@ -321,7 +321,7 @@ fn from_root(place: &str, folders: Folders<'_>) -> String {
 
 /// The first `CAUSE_LINES` lines, each cut at `LINE_CHARS` characters, and whether anything was
 /// left out.
-fn bounded(said: &[&str]) -> (Vec<String>, bool) {
+pub(crate) fn bounded(said: &[&str]) -> (Vec<String>, bool) {
     let mut cut = said.len() > CAUSE_LINES;
     let lines = said
         .iter()

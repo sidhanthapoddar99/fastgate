@@ -219,7 +219,7 @@ fn start_ready(groups: &Groups, script: &str, root: &std::path::Path) -> Started
         )
         .expect("started");
     let ready = root.join("ready");
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !ready.exists() {
         assert!(Instant::now() < end, "the group never got ready");
         std::thread::sleep(Duration::from_millis(10));
@@ -252,11 +252,13 @@ fn an_end_asks_each_group_to_end_on_its_own_first() {
 fn an_end_ends_hard_what_ignores_the_request() {
     let root = tempfile::tempdir().expect("fixture");
     let groups = Groups::new(None, Duration::from_secs(1));
-    let started = start_ready(&groups, "trap '' TERM; touch ready; sleep 30", root.path());
-    let asked = Instant::now();
+    let started = start_ready(&groups, "trap '' TERM; touch ready; sleep 150", root.path());
     groups.end(Duration::from_millis(300)).expect("ended");
-    assert!(asked.elapsed() < Duration::from_secs(10));
-    started.leader.wait_ended().expect("ended");
+    let ended = started.leader.wait_ended();
+    assert!(
+        matches!(ended, Ok(Ending::Signaled(9))),
+        "it ended by itself"
+    );
     let retired = groups.retire(Vec::new());
     assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
     started.leader.reap().expect("released");
@@ -273,6 +275,43 @@ fn a_started_group_is_live_until_its_home_lets_it_go() {
     let retired = groups.retire(Vec::new());
     assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
     started.leader.reap().expect("released");
+}
+
+/// A worker leads the group and has its suite in a group of its own. Asked to end, it asks the suite
+/// itself, or ends and leaves it. The suite is asked once either way, and cleans up.
+#[test]
+fn an_end_asks_a_worker_alone_and_what_it_leaves_behind() {
+    for (how, asked) in [
+        // Late enough for the suite to tell this request from another one.
+        (
+            "sleep 0.3; kill -TERM $suite; wait $suite; exit",
+            "the worker asks",
+        ),
+        ("exit", "the worker leaves it"),
+    ] {
+        let root = tempfile::tempdir().expect("fixture");
+        let suite = "trap \"echo term >> said; sleep 0.5 && echo cleaned >> said\" TERM; \
+                     touch ready; until grep -qs cleaned said; do sleep 0.1; done";
+        let worker = format!(
+            "/usr/bin/perl -e 'setpgrp(0,0); exec @ARGV' /bin/sh -c '{suite}' </dev/null >/dev/null 2>&1 & \
+             suite=$!; trap '{how}' TERM; wait $suite"
+        );
+        let groups = Groups::new(None, Duration::from_secs(1));
+        let started = start_ready(&groups, &worker, root.path());
+        {
+            let mut group = lock(&started.leader.group);
+            group.passes_a_stop_on = true;
+            // Its watch finds the suite's own group.
+            let _ = group.try_wait();
+        }
+        groups.end(Duration::from_secs(5)).expect("ended");
+        let said = std::fs::read_to_string(root.path().join("said")).unwrap_or_default();
+        assert_eq!(said, "term\ncleaned\n", "{asked}");
+        started.leader.wait_ended().expect("ended");
+        let retired = groups.retire(Vec::new());
+        assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+        started.leader.reap().expect("released");
+    }
 }
 
 /// Two-layer Darwin stop: the coordinator holds the worker group; the worker runs a suite in its

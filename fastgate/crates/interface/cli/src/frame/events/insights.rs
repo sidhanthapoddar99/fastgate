@@ -38,6 +38,7 @@ pub(super) fn after_work(
             .iter()
             .filter_map(|row| row.memory.clone())
             .collect(),
+        databases: history.databases.clone(),
         ..Observation::default()
     };
     let Some(snapshot) = refresh(&history.home, &history.project, observation) else {

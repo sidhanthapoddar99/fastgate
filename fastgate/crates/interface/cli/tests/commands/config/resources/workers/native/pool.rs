@@ -3,8 +3,9 @@
 use super::*;
 
 fn shell(name: &str, threads: u32, script: &str) -> String {
+    let parallel = threads > 1;
     format!(
-        "[target.{name}]\nrunner='command'\nthreads={threads}\ntimeout='60s'\n\
+        "[target.{name}]\nrunner='command'\nparallel={parallel}\ntimeout='60s'\n\
          cache-inputs='never'\ncommand=['sh','-c','''{script}''']\n"
     )
 }
@@ -15,7 +16,7 @@ fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
     fixture(RUST, 2, |p, log, env| {
         let root = p.dir.path();
         let [filled, building] = ["filled", "building"].map(|name| log.with_extension(name));
-        common::write(root, "fastgate.toml", "[share]\ncpu='4'\n");
+        common::write(root, "fastgate.toml", "[machine]\ncpu='4'\n");
         let fill = format!(
             "test $FASTGATE_LEASE_THREADS = 4 || exit 1; touch {}; \
              until [ -e {} ]; do sleep 0.05; done",
@@ -53,7 +54,7 @@ fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
 fn a_suite_that_waits_for_a_resource_keeps_no_slot_from_the_target_that_holds_it() {
     fixture(RUST, 2, |p, log, env| {
         let root = p.dir.path();
-        common::write(root, "fastgate.toml", "[share]\ncpu='4'\nmemory='8GiB'\n");
+        common::write(root, "fastgate.toml", "[machine]\ncpu='4'\nmemory='8GiB'\n");
         fs::remove_file(root.join(".fastgate/resources/team/web.yaml")).unwrap();
         for name in ["first", "second"] {
             let step = |phase: &str| {
@@ -74,7 +75,7 @@ fn a_suite_that_waits_for_a_resource_keeps_no_slot_from_the_target_that_holds_it
             );
         }
         let boundary = format!(
-            "paths=['**']\n[target.a]\nresources=['first']\nthreads=2\n{RUST}{}resources=['second']\n",
+            "paths=['**']\n[target.a]\nresources=['first']\nparallel=true\n{RUST}{}resources=['second']\n",
             shell("wide", 4, "true")
         );
         common::write(root, ".fastgate/boundaries/api.toml", &boundary);

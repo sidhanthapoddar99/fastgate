@@ -398,7 +398,7 @@ fn an_edit_to_an_ignored_file_the_build_compiled_in_selects_the_target() {
 
 /// The settings of a project with one thread, where each target starts after the one before it
 /// passed.
-const IN_TURN: &str = "[share]\ncpu = '1'\n";
+const IN_TURN: &str = "[machine]\ncpu = '1'\n";
 
 /// Three lanes whose tests open one ignored file that no config names. All passed once.
 fn sharing(settings: &str) -> Project {

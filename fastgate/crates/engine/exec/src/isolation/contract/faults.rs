@@ -142,7 +142,7 @@ fn lost_for_everyone(subject: Subject) {
 fn cap(subject: Subject, fault: Fault) {
     let made = made(subject, &[fault]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
     made.retire_target();
     let status = running.child.wait().expect("the workload ended");
     let seen = made.target.seen(made.target.kind().retirement());
@@ -174,7 +174,7 @@ fn cap(subject: Subject, fault: Fault) {
 fn retire_unknown(subject: Subject) {
     let made = made(subject, &[Fault::RetireUnknown]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
     match made.target.retire(StopReason::Cancel, GRACE) {
         Retirement::Unknown(why) => assert!(why.contains("census"), "{why}"),
         proved => panic!("an unreadable census proved {proved:?}"),
@@ -191,8 +191,8 @@ fn retire_unknown(subject: Subject) {
 fn escape(subject: Subject, profile: Profile) {
     let made = made(subject, &[Fault::EscapeOne]);
     let dir = folder();
-    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
-    let found = crate::isolation::poll::wait(Duration::from_secs(5), || {
+    let mut running = made.run(dir.path(), "exec sleep 150", &[]);
+    let found = harness::comes(|| {
         matches!(
             made.target.census(),
             crate::isolation::handle::Census::Populated { members: Some(n) } if n >= 2
@@ -214,11 +214,11 @@ fn crash(subject: Subject, profile: Profile) {
     let made = made(subject, &[Fault::SupervisorCrash]);
     let dir = folder();
     let left = dir.path().join("left");
-    let mut running = made.run(dir.path(), "sleep 30 & echo $! > \"$1\"; wait", &[&left]);
+    let mut running = made.run(dir.path(), "sleep 150 & echo $! > \"$1\"; wait", &[&left]);
     let pid = pid_in(&left);
     if profile.declared().owner_death == crate::capabilities::OwnerDeath::KernelKill {
         assert!(
-            crate::isolation::poll::wait(Duration::from_secs(10), || !alive(pid)),
+            harness::comes(|| !alive(pid)),
             "the dead owner's tree is ended"
         );
     } else {

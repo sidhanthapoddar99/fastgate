@@ -12,3 +12,5 @@ runner = "rust"
 packages = ["ruff_annotate_snippets"]
 features = ["testing-colors"]
 tests = true
+# Each case of tests/examples.rs builds an example with Cargo itself, so its time holds a compile.
+budget = "5m"

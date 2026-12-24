@@ -62,7 +62,7 @@ fn frame(app: &App, buf: &mut Buffer) {
         (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame, app.over_button()),
         (Mode::Picking(picker), _, Some(_)) => {
             bars::title(app, buf, frame.title, title);
-            let head = Head::new("Projects").focused(true);
+            let head = Head::new(picker.of.name()).focused(true);
             bars::filter::draw(app, buf, frame.filter);
             let inner = panel::draw(t, buf, frame.page, &head);
             over::picker::draw(t, (picker, app.row_under()), buf, inner);

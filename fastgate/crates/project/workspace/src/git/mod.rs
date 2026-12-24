@@ -14,6 +14,7 @@ pub mod ignore;
 mod inherited;
 mod listing;
 mod place;
+mod refreshed;
 mod run;
 mod shallow;
 mod uncommitted;
@@ -26,6 +27,7 @@ use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::{ForLook, LsFiles, Reading, Turn};
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
+pub use refreshed::keep_indexes_in;
 pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars, would_ignore};
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
@@ -72,7 +74,8 @@ pub struct Changed {
     pub outside: Vec<String>,
     /// A changed tracked symlink, relative to the Git top level, when there is one.
     pub tracked_link: Option<String>,
-    /// The links that Git tracks, relative to the Git top level.
+    /// The links that Git tracks, and the untracked ones left out as [`Self::skipped_untracked`],
+    /// relative to the Git top level. What such a link leads to can change all the same.
     pub links: Vec<String>,
     /// An index entry whose flag can hide an edit from this list, when there is one.
     pub hidden: Option<Hidden>,
@@ -316,6 +319,7 @@ impl Repo {
         let mut outside = BTreeSet::new();
         let mut loose = BTreeSet::new();
         let mut skipped_untracked = 0;
+        let mut links = diff::tracked_links(&tracked_records)?;
         for diff::Change { path, .. } in tracked {
             match self.relative(&path) {
                 Some(rel) => inside.insert(rel.to_string()),
@@ -324,7 +328,10 @@ impl Repo {
         }
         for path in &untracked {
             match self.relative(path) {
-                Some(rel) if skip_untracked(rel) => skipped_untracked += 1,
+                Some(rel) if skip_untracked(rel) => {
+                    skipped_untracked += 1;
+                    links.extend(self.top.join(path).is_symlink().then(|| path.clone()));
+                }
                 // A path that is also a tracked change, such as one just taken out of the index,
                 // counts as tracked.
                 Some(rel) => {
@@ -343,7 +350,7 @@ impl Repo {
                 paths: inside.into_iter().collect(),
                 outside: outside.into_iter().collect(),
                 tracked_link,
-                links: diff::tracked_links(&tracked_records)?,
+                links,
                 hidden,
                 skipped_untracked,
                 untracked: loose,
@@ -559,6 +566,7 @@ impl Repo {
     /// copy keeps the index's modification time, because git compares a file no older than its index
     /// by content: with a newer time, a same-size edit in the second the index was written would
     /// look unchanged. With no index yet the copy is absent, which git reads as an empty index.
+    /// A copy that would have git read many files again is a refreshed one: see [`refreshed`].
     /// With it comes what the index file was while it was copied, or `None` when it changed then.
     fn scratch_index(
         &self,
@@ -582,7 +590,12 @@ impl Repo {
         });
         let read_from = before.filter(|before| self.index_identity().as_ref() == Some(before));
         match copied {
-            Ok(()) => Ok((dir, read_from)),
+            Ok(()) => {
+                if let Some(index) = &read_from {
+                    let _ = refreshed::refresh(&self.top, index, &copy);
+                }
+                Ok((dir, read_from))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((dir, None)),
             Err(e) => Err(failed(
                 &format!("{} could not be copied", source.display()),

@@ -22,7 +22,9 @@ use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 use crate::input::InputStamp;
 pub use created::Created;
+use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::FastIgnore;
+use fastgate_workspace::select::Pattern;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 pub(super) use kept::unread;
@@ -41,6 +43,10 @@ pub use unlike::Unlike;
 /// Links to folders of the checkout, each with the folder it leads to, relative to its top.
 type Links = Vec<(PathBuf, PathBuf)>;
 
+/// Whose ignored files count: the target's own boundary, those that lead to it, and what the units
+/// of the others make there.
+type Lanes = (String, Vec<String>, Vec<Pattern>);
+
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
 pub(super) struct Shared {
@@ -48,7 +54,7 @@ pub(super) struct Shared {
     directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
-    ignored: Once<(Wanted, Option<String>), Result<Arc<Ignored>, Unkeyable>>,
+    ignored: Once<(Wanted, Option<Lanes>), Result<Arc<Ignored>, Unkeyable>>,
     through: Once<linked::Reader, Result<Through, Unkeyable>>,
     projections: projected::Projections,
 }
@@ -372,6 +378,12 @@ impl Whole {
             .filter(held)
     }
 
+    /// Whether the config says that the target itself writes the file at the absolute `path` again.
+    pub fn target_writes(&self, path: &Path) -> bool {
+        let own = path.strip_prefix(self.kept.files.root());
+        own.is_ok_and(|own| self.made.target_writes(own))
+    }
+
     /// Whether the config says that a step writes the file of `stamp`.
     pub(super) fn step_writes(&self, stamp: &InputStamp) -> bool {
         let path = self.stamped_at(stamp);
@@ -418,6 +430,14 @@ impl Whole {
         hash.update(self.files());
         self.ignored.feed_beside(hash, leaves_out);
         hash.update(self.listed_revisions());
+    }
+
+    pub(super) fn ignored_beside(&self, leaves_out: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        self.ignored.content_beside(leaves_out)
+    }
+
+    pub(super) fn loosely_ignored(&self, path: &Path) -> bool {
+        self.ignored.loose(path)
     }
 
     fn listed_revisions(&self) -> [u8; 32] {
@@ -473,10 +493,12 @@ impl Whole {
                 }
             }
         }
-        if !self.ignored.same_read_parents(now) {
-            return Err(refusal(
-                "a folder covered by a declared read changed during the command",
-            ));
+        // A step that makes its files again moves the folders that hold them. Whether anything else
+        // moved those after it is for [`RunInputs::verify_outputs_kept`] to say.
+        let top = self.kept.files.root();
+        let mut folders = self.ignored.moved_read_parents(now);
+        if folders.any(|folder| !publishing || !self.made.steps_make_in(top, folder)) {
+            return Err(moved_folder());
         }
         self.sort_created(created, out);
         if let Some(reason) = change {
@@ -503,6 +525,11 @@ impl Whole {
         changed.take(limit).collect()
     }
 
+    /// Whether a name may have come to the checkout, or gone, at or after `since`.
+    pub fn names_moved_since(&self, since: (i64, i64)) -> bool {
+        self.kept.files.names_moved_since(moment(since))
+    }
+
     /// Whether a file of the key, or an ignored one it counts, was written at or after `since`, or
     /// any file of the checkout went away since. The key holds only files that are there now, and
     /// one that is gone can have counted by its name, behind a link or as a tool's config.
@@ -515,6 +542,10 @@ impl Whole {
             || self.ignored_since(since, |_| true).is_some()
             || files.moved_away_since(moment(since))
     }
+}
+
+fn moved_folder() -> Unkeyable {
+    refusal("a folder covered by a declared read changed during the command")
 }
 
 fn moment((secs, nanos): (i64, i64)) -> SystemTime {
@@ -606,11 +637,21 @@ fn ignored(
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
-    // Scope::new uses the owning boundary and its transitive dependencies.
-    // A different leaf in that boundary needs the same walk if every other
+    // A different leaf of the same boundaries needs the same walk if every other
     // input (reads, outputs, folders and tool filters) also agrees.
-    let boundary = own.map(|(request, name)| boundary(request, name));
-    let boundary = boundary.transpose()?;
+    let lanes = own.map(|(request, name)| -> Result<Lanes, Unkeyable> {
+        let led = request
+            .compiled
+            .boundaries(name)
+            .into_iter()
+            .map(str::to_owned);
+        Ok((
+            boundary(request, name)?,
+            led.collect(),
+            request.around.made_beside.to_vec(),
+        ))
+    });
+    let lanes = lanes.transpose()?;
     // These patterns are already project-relative. Their source locations
     // are for config diagnostics, not part of what the walk can see.
     for rule in wanted
@@ -624,21 +665,23 @@ fn ignored(
             Path::new(""),
         );
     }
-    if let Some(((request, target), boundary)) = own.zip(boundary.clone()) {
+    if let Some(((request, target), (boundary, ..))) = own.zip(lanes.as_ref()) {
         let leads = request.compiled.leads();
-        let reader = linked::Reader::new(target, boundary, &wanted);
+        let reader = linked::Reader::new(target, boundary.clone(), &wanted);
         let same = |known: &linked::Reader, reader: &linked::Reader| known.same(reader, leads);
         let find = |_: &_| linked::through(listing, request, &linked(listing), &entries);
         wanted.through = listing.whole.through.get(reader, same, find)?;
     }
     let read = |(wanted, _): &(Wanted, _)| {
-        let scope = own
-            .map(|(request, name)| fastgate_workspace::boundary::Scope::new(request.project, name));
+        let scope = own.map(|(request, name)| {
+            let config = (request.project, request.compiled);
+            Scope::counted(config, name, request.around.made_beside)
+        });
         let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
             .ignored_for(&entries, wanted, until, (scope, &listing.observed))
             .map(Arc::new)
     };
-    let question = (wanted, boundary);
+    let question = (wanted, lanes);
     listing.whole.ignored.get(question, PartialEq::eq, read)
 }

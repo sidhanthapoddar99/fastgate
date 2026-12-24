@@ -5,10 +5,11 @@ use fastgate_reuse::program::{Facts, Look, Mode};
 #[test]
 fn only_a_pass_at_the_first_try_within_the_budget_and_a_skip_leave_the_older_pass() {
     let dir = tempfile::tempdir().expect("a folder");
-    let passes = Passes::new(dir.path());
+    let passes = Passes::open(dir.path());
     let reds = Reds {
         target: "c",
         passes: Passes::new(dir.path()),
+        any: AtomicBool::new(false),
         unmarked: dir.path().join("older"),
         asked: RefCell::default(),
     };

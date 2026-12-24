@@ -3,6 +3,7 @@
 use super::Sample;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -36,9 +37,21 @@ pub(crate) fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Outpu
     interrupt_at_barrier(command, ready, || {})
 }
 
+/// As [`interrupt_when_ready`], and goes on pressing Ctrl-C until fastgate has ended.
+pub(crate) fn interrupt_until_the_end(command: &mut Command, ready: &Path) -> Output {
+    let press = |pin: OwnedFd| {
+        std::thread::spawn(move || {
+            while pidfd_send_signal(&pin, Signal::INT).is_ok() {
+                std::thread::sleep(Duration::from_millis(600));
+            }
+        });
+    };
+    interrupt_with(command, || ready.exists(), || {}, press)
+}
+
 /// Interrupts once `ready` holds, such as when the run's log shows a state.
 pub(crate) fn interrupt_when(command: &mut Command, ready: impl FnMut() -> bool) -> Output {
-    interrupt_with(command, ready, || {}, || {})
+    interrupt_with(command, ready, || {}, drop)
 }
 
 pub(crate) fn interrupt_at_barrier(
@@ -63,14 +76,14 @@ fn interrupt_with_hooks(
     inspect: impl FnOnce(),
     release: impl FnOnce(),
 ) -> Output {
-    interrupt_with(command, || ready.exists(), inspect, release)
+    interrupt_with(command, || ready.exists(), inspect, |_| release())
 }
 
 fn interrupt_with(
     command: &mut Command,
     mut ready: impl FnMut() -> bool,
     inspect: impl FnOnce(),
-    release: impl FnOnce(),
+    release: impl FnOnce(OwnedFd),
 ) -> Output {
     let mut child = command
         .stdout(Stdio::piped())
@@ -93,7 +106,7 @@ fn interrupt_with(
     }
     inspect();
     pidfd_send_signal(&pin, Signal::INT).expect("interrupt fixture");
-    release();
+    release(pin);
     output_within(
         child,
         Duration::from_secs(15),
@@ -258,4 +271,31 @@ impl Drop for RefusedStop {
             }
         }
     }
+}
+
+/// Kills every fastgate process of the home of `sample` at one moment, so none of them can say
+/// anything.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub(crate) fn kill_every_fastgate(sample: &super::Sample) {
+    const KILL: &str = r#"
+import os, signal, sys
+home, found = f"FASTGATE_HOME={sys.argv[1]}".encode(), []
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        name = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        ours = home in open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
+    except OSError:
+        continue
+    if name.startswith("fastgate") and ours:
+        found.append(int(pid))
+for how in (signal.SIGSTOP, signal.SIGKILL):
+    for pid in found:
+        os.kill(pid, how)
+sys.exit(not found)
+"#;
+    let home = sample.home.path().join("fastgate");
+    let mut kill = Command::new("python3");
+    let killed = kill.args(["-c", KILL]).arg(home).status();
+    assert!(killed.expect("python runs").success());
 }

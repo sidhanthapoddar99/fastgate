@@ -68,6 +68,8 @@ pub(crate) struct Session {
     peer_compiled: BTreeSet<PathBuf>,
     compiled_invoked: BTreeMap<PathBuf, Timestamp>,
     recorded: BTreeMap<PathBuf, Timestamp>,
+    /// The newest start of a compiler was raised, and the disk may not hold it yet.
+    raised: bool,
     compiled_msgs: Vec<FirstPartyMessage>,
     pending_build_scripts: Vec<FirstPartyMessage>,
     /// The start of a line of Cargo's output whose end has not come yet.

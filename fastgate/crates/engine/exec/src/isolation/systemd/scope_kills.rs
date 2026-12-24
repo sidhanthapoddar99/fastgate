@@ -260,7 +260,8 @@ fn read_now(group: &OwnedFd, name: &str) -> io::Result<Option<String>> {
     }
 }
 
-fn populated_now(group: &OwnedFd) -> io::Result<bool> {
+/// Whether a process is in the pinned cgroup or below it. One that is gone holds none.
+pub(super) fn populated_now(group: &OwnedFd) -> io::Result<bool> {
     let Some(events) = read_now(group, "cgroup.events")? else {
         return Ok(false);
     };

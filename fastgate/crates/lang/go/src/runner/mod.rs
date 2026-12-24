@@ -83,7 +83,7 @@ impl Runner for GoRunner<'_> {
                 Err(d) => return Executed::stopped(*d),
             }
         }
-        let mut results = Results::default();
+        let mut results = Results::telling(ctx.launcher.running());
         let ran = {
             let _run = fastgate_base::trace::target_span("go_test", ctx.target);
             match self.trust(ctx, filter, &options, &selection) {

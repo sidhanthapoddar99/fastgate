@@ -213,7 +213,7 @@ def flush(*args):
 signal.signal(signal.SIGTERM, flush)
 if os.fork():
     os._exit(0)
-signal.alarm(12)
+signal.alarm(150)
 signal.pause()
 "#;
     let payload = [

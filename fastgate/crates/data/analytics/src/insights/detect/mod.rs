@@ -1,10 +1,11 @@
 //! Pure suggestions from measured project histories. These numbers never affect a verdict.
 
+mod database;
 mod shape;
 mod signals;
 mod split;
 
-use super::MemorySample;
+use super::{Database, MemorySample};
 use crate::commands::Waits;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,12 +23,15 @@ const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
 const SPLIT: &str = "FG6918";
+const SERVER: &str = "FG6919";
 
 /// What following a suggestion wins, when the kept runs can tell its time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Wins {
     /// Its target ends earlier.
     EarlierEnd,
+    /// The same, by no more than [`most_wins`] in one run.
+    AtMost,
     /// Its target is as fast as it was.
     OldTime,
 }
@@ -36,10 +40,53 @@ pub enum Wins {
 /// targets and not cases, and output or memory near its limit costs no time that they know.
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
+        LONG_POLE if subject.is_some() => Some(Wins::AtMost),
+        SERVER => Some(Wins::AtMost),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT => Some(Wins::EarlierEnd),
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
+}
+
+/// What the suggestion of this code asks for, in a few words that stand behind the name of its
+/// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
+pub fn to_do(code: &str, subject: Option<&str>) -> String {
+    let of_target = match code {
+        LONG_POLE => "split its longest case",
+        LONG_TAIL => "review its slowest cases",
+        CONCENTRATION => "move out its largest case group",
+        IMBALANCE => "split it into targets that run side by side",
+        TREND => "find what made it slower",
+        VARIANCE => "find why its time varies",
+        LOGS => "write less output",
+        MEMORY => "review its share of the memory",
+        SPLIT => "split it into smaller targets",
+        SERVER => "run its database on a Debian image, which sorts text in another order",
+        // Another version of fastgate stored it.
+        _ => return format!("{code}, which this fastgate does not know"),
+    };
+    let of_case = match code {
+        TREND => "find what made one case slower",
+        VARIANCE => "find why the time of one case varies",
+        LOGS => "write less output in one case",
+        _ => of_target,
+    };
+    match subject {
+        Some(subject) => format!("{of_case}, {}", printable(subject)),
+        None => of_target.to_owned(),
+    }
+}
+
+/// What one run wins at most by a suggestion of the kind [`Wins::AtMost`], as its evidence says. By
+/// the split of one long test, how much longer that took than its target needs for the other tests.
+pub fn most_wins(found: &Insight) -> Option<Duration> {
+    let of = |name| found.evidence.get(name).copied();
+    let most = match found.code.as_str() {
+        LONG_POLE => of(shape::MEDIAN)?.saturating_sub(of(shape::PEER_FLOOR)?),
+        SERVER => of(database::MOST)?,
+        _ => return None,
+    };
+    Some(Duration::from_millis(most))
 }
 
 /// Identifies the kind of measured unit, even when two rungs use the same name.
@@ -86,6 +133,8 @@ pub(crate) struct Target {
     pub cases: Vec<Case>,
     pub log_bytes: Vec<u64>,
     pub memory: Option<MemorySample>,
+    /// What gives each of its cases a database.
+    pub database: Option<Database>,
 }
 
 /// How long a target took for itself in each of its runs, newest first.
@@ -146,6 +195,7 @@ pub(crate) fn detect(input: &Input) -> Vec<Insight> {
         shape::detect(target, &mut found);
         signals::detect(target, &mut found);
         found.extend(split::detect(target));
+        found.extend(database::detect(target));
     }
     found.extend(shape::imbalance(&input.gates));
     split::fold(&mut found);
@@ -168,6 +218,7 @@ impl Insight {
             (LONG_POLE | LONG_TAIL | TREND | VARIANCE, UnitKind::Test) => {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }
+            (SERVER, _) => vec!["fastgate", "db", "status"],
             _ => vec!["fastgate", "status", "--machine", "--json"],
         };
         Self {

@@ -64,7 +64,7 @@ impl Machine {
             let sign = self.sign(name);
             let sign = sign.display();
             format!(
-                "[target.{name}]\nrunner = \"command\"\nthreads = 1\ntimeout = \"60s\"\n{more}\
+                "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n{more}\
                  command = [\"sh\", \"-ec\", \"touch {sign}.on; \
                  until [ -e {sign}.end ]; do sleep 0.02; done\"]\n"
             )
@@ -517,7 +517,7 @@ fn a_run_that_stops_early_gives_back_while_its_last_target_runs() {
         let sign = machine.sign(name);
         let script = script.replace("{}", &sign.display().to_string());
         format!(
-            "[target.{name}]\nrunner = \"command\"\nthreads = 1\ntimeout = \"60s\"\n\
+            "[target.{name}]\nrunner = \"command\"\nparallel = false\ntimeout = \"60s\"\n\
              command = [\"sh\", \"-c\", \"{script}\"]\n"
         )
     };

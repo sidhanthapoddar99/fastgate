@@ -6,6 +6,7 @@ use super::super::{
     worker_evidence, worst,
 };
 use super::{Plan, open::Ready};
+use crate::commands::open_ends::failed;
 use crate::frame::spec::{Failure, Outcome};
 use crate::runview::{
     self,
@@ -108,6 +109,15 @@ impl Plan<'_> {
             None => (work.selection.first().cloned().unwrap_or_default(), None),
         };
         let mut progress = Progress::new(self.ctx, run_id, work.rerun, first);
+        if self
+            .role
+            .plan()
+            .is_some_and(crate::frame::WorkerPlan::of_gate)
+        {
+            let (place, lease) = ((self.home, work.project), machine.lease().run());
+            let clear = || machine.memory_cap_clear().is_ok();
+            progress.notes(failed::Notes::of(place, (lease.as_str(), run_id), clear));
+        }
         machine.tells(progress.teller());
         let place = Place {
             run: invocation_folder,
@@ -183,13 +193,6 @@ impl Plan<'_> {
             &report,
             (verdicts.deferred, stale_shared),
         );
-        with_timings(
-            self.ctx,
-            self.home,
-            work.project,
-            &loaded.root,
-            outcome,
-            timing,
-        )
+        with_timings(self.ctx, self.home, work.project, loaded, outcome, timing)
     }
 }

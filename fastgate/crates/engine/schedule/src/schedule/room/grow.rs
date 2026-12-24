@@ -1,7 +1,7 @@
 //! How far a grant grows past its ask, from the room as it is before the grant is taken.
 
 use super::{Room, as_i64};
-use crate::model::{Growth, Ticket};
+use crate::model::{Growth, Ticket, most_of};
 use crate::schedule::{Bound, Live};
 
 /// Memory and threads that are free at one level: the machine, a project's share or a checkout's.
@@ -22,12 +22,9 @@ impl Free {
         u64::try_from(memory * threads / free).unwrap_or(u64::MAX)
     }
 
-    /// The most a run that asked for `asked` may get here: above its ask at most half of the free
-    /// memory. A run keeps its grant until it ends, also when it has lent its threads, so a run
-    /// that took all would leave the ones that borrow them nothing to start with.
+    /// The most a run that asked for `asked` may get here.
     fn most(&self, asked: u64) -> u64 {
-        let free = u64::try_from(self.memory).unwrap_or(0);
-        asked.saturating_add(free / 2).min(free)
+        most_of(asked, u64::try_from(self.memory).unwrap_or(0))
     }
 }
 
@@ -162,6 +159,8 @@ pub(super) fn widened(
         .fold(0, u32::saturating_add);
     let mut extra = own.lease.ticket.clone();
     extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);
+    // The build that has the folder is its own.
+    extra.builds = None;
     let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(most.saturating_sub(held)))
 }
@@ -209,10 +208,8 @@ pub fn live_loan(
     wanted: u64,
 ) -> u64 {
     let (held, next) = (own.lease.grant.memory, own.lease.ticket.ask.memory);
-    let stalls = machine
-        .memory_full10
-        .is_some_and(|p| p >= super::PRESSURE_STOP);
-    let Some((mut waiter, growth)) = starting_now(own, bounds).filter(|_| !stalls) else {
+    let calm = |_: &_| machine.stalls().is_none();
+    let Some((mut waiter, growth)) = starting_now(own, bounds).filter(calm) else {
         return 0;
     };
     let Some((room, bound)) = without(machine, leases, (own, used), &waiter) else {
@@ -243,7 +240,7 @@ fn without(
         .filter(|live| live.lease.run() != own.lease.run())
         .cloned()
         .collect();
-    let bound = room_above(waiter, (own, used), &others)?;
+    let bound = room_above(waiter, own, &others)?;
     // What the run itself uses now is no load beside it.
     let mut machine = machine.clone();
     machine.memory_available = machine.memory_available.saturating_add(used);
@@ -257,7 +254,8 @@ fn without(
 /// It asks for no more than it holds, so where nothing is free it gets nothing new.
 fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter, Growth)> {
     let mut ticket = own.lease.ticket.clone();
-    let growth = ticket.ask.grow?;
+    let mut growth = ticket.ask.grow?;
+    growth.per_thread = growth.per_thread.max(growth.each);
     let held = own.lease.grant.memory;
     ticket.ask.memory = ticket.ask.memory.min(held);
     ticket.ask.grow = Some(Growth {
@@ -274,11 +272,11 @@ fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter
 }
 
 /// The least room the cgroups of `waiter` leave `own` beside `others`: `Some(None)` without any,
-/// and `None` when one cannot be read. Only a cgroup that holds the run's slice counts what the run
-/// uses, so only there is that use its own to spend again.
+/// and `None` when one cannot be read. Only a cgroup that holds the run's slice counts what is in the
+/// slice, so only there is that the run's own to spend again.
 fn room_above(
     waiter: &crate::schedule::Waiter,
-    (own, used): (&Live, u64),
+    own: &Live,
     others: &[Live],
 ) -> Option<Option<u64>> {
     let spent = crate::schedule::spent_under(others, std::slice::from_ref(waiter));
@@ -288,12 +286,8 @@ fn room_above(
         let taken = spent
             .get(&bound.dir)
             .map_or(0, |spent| spent.other(&waiter.ticket));
-        let inside = own
-            .slice
-            .as_ref()
-            .is_some_and(|dir| dir.starts_with(&bound.dir));
-        let used = if inside { used } else { 0 };
-        let room = read.max.saturating_sub(read.used.saturating_sub(used));
+        let used = read.used.saturating_sub(own.used_inside(&bound.dir));
+        let room = read.max.saturating_sub(used);
         let room = room.saturating_sub(taken);
         least = Some(least.map_or(room, |least: u64| least.min(room)));
     }

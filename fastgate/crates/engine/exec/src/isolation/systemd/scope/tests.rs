@@ -1,6 +1,7 @@
 use super::*;
 use crate::isolation::poll::wait;
 use crate::isolation::systemd::client::Capture;
+use crate::process::placing::PLACEMENT;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::io;
 use std::process::{Command, Stdio};
@@ -287,7 +288,7 @@ fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
         let StartFailure::Uncertain(why) = error else {
             panic!("a submitted request may have created its slice");
         };
-        assert!(why.contains("deadline elapsed"), "{why}");
+        assert!(why.contains("systemd did not answer"), "{why}");
         return;
     }
     let bus = FakeSystemd::start(vec![Rule::any().answer(Answer::Hang)]).expect("fake bus");
@@ -319,7 +320,7 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
     bus::ASKED.take();
     let end = Instant::now() + limit;
-    let placed = slice.place_until(child.id(), end);
+    let placed = placing(|_| slice.place_until(child.id(), end));
     let asked = bus::ASKED.take();
     assert!(asked.iter().all(|(_, until)| *until == end), "{asked:?}");
     assert!(asked.len() == 2 || placed.is_err(), "{asked:?}");
@@ -392,7 +393,7 @@ fn a_scope_that_was_not_made_is_an_error_and_its_command_never_runs() {
         return;
     }
     let refusal = || Answer::error("org.freedesktop.DBus.Error.Failed", "fixture refusal");
-    let late = "deadline elapsed";
+    let late = "systemd did not answer for 1";
     for (answer, limit, says) in [
         (refusal(), PLACEMENT, ["fixture refusal"; 2]),
         (Answer::Drop, PLACEMENT, ["no answer"; 2]),
@@ -402,7 +403,7 @@ fn a_scope_that_was_not_made_is_an_error_and_its_command_never_runs() {
         (
             Answer::Path("/job/1".into()),
             Duration::from_secs(1),
-            ["did not enter", late],
+            ["systemd did not answer for 1"; 2],
         ),
     ] {
         let folder = tempfile::tempdir().expect("folder");

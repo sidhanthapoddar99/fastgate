@@ -121,7 +121,7 @@ fn a_strict_target_is_keyed_by_the_python_its_tests_run() {
     copy_environment(&active);
     let site = copy_environment(&found);
     std::os::unix::fs::symlink("python", found.join("bin/python3")).expect("a link");
-    let keys = "threads = 3\nbudget = '5s'\n[cache]\nenv-mode = 'strict'\n";
+    let keys = "budget = '5s'\n[cache]\nenv-mode = 'strict'\n";
     let suite = Suite::of(keys, &[("test_a.py", "def test_one():\n    pass\n")]);
     let search = format!("{}:/usr/bin:/bin", found.join("bin").display());
     let env = [
@@ -219,7 +219,7 @@ fn poetry_is_asked_once_before_pytest_and_again_before_storing_the_pass() {
         let tools = tempfile::tempdir().unwrap();
         let root = tools.path();
         poetry_fixture(root);
-        let keys = format!("threads = 1\n[cache]\nenv-mode = '{mode}'\n");
+        let keys = format!("parallel = false\n[cache]\nenv-mode = '{mode}'\n");
         let suite = Suite::of(
             &keys,
             &[("poetry.lock", ""), ("test_a.py", "def test_a(): pass\n")],

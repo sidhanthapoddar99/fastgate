@@ -96,7 +96,7 @@ impl Project {
         let sample = Sample::new();
         let root = sample.dir.path();
         let config =
-            format!("[share]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
+            format!("[machine]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
         write(root, "fastgate.toml", &crate::common::bounded(config));
         write(
             root,
@@ -223,7 +223,7 @@ fn doctests_that_outlast_the_cases_a_filter_or_one_thread_run_after_them() {
         assert!(log.contains("Doc-tests"), "{log}");
         project.remember(1);
     }
-    let project = Project::known("threads = 1\n", 1);
+    let project = Project::known("parallel = false\n", 1);
     let (doc, exit, log) = project.run(&[], &[]);
     assert_eq!(exit, 0, "{doc}");
     assert!(!log.contains(BESIDE), "{log}");

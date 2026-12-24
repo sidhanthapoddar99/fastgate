@@ -44,6 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::case::CaseId;
 use crate::database::Copy;
 
 /// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
@@ -69,6 +70,8 @@ pub struct Launcher {
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
+    /// The one test that each start of this launcher is, such as a file of a per-file target.
+    whole: Option<CaseId>,
     /// The secrets the log and the output hide: the run's, and those of each database copy that
     /// a case got since.
     redactor: Mutex<Arc<Redactor>>,
@@ -130,7 +133,7 @@ pub struct Finished {
 /// How one child ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
-    /// The exit status; `None` when a signal ended it.
+    /// The exit status; `None` when a signal ended it, or when it ran past its cap.
     pub exit: Option<i32>,
     /// The signal that ended it, by number.
     pub signal: Option<i32>,
@@ -251,6 +254,7 @@ impl Launcher {
             log,
             log_path,
             file_markers: None,
+            whole: None,
             redactor: Mutex::new(Arc::new(redactor.clone())),
             home: Home::own(slice, launcher_grace()).for_launcher(),
             grace: launcher_grace(),
@@ -538,6 +542,7 @@ impl Launcher {
         let exec = self.wrap.first().unwrap_or(program);
         self.wait_for_room()?;
         let _runs = clock::running();
+        let _runs_now = self.whole.as_ref().map(|id| self.work.running.during(id));
         let started = Instant::now();
         let cap = self.resource_deadline.map_or(cap, |until| {
             cap.min(until.saturating_duration_since(started))
@@ -647,11 +652,9 @@ impl Launcher {
         let _waits = clock::waiting();
         let check = self.work_check.as_deref().map(|check| check as _);
         let until = Instant::now().checked_add(self.room_limit);
-        self.work.waits.within(until, |until| {
-            // The target's services end at their own deadline, whatever its command waits for.
-            let until = until.into_iter().chain(self.resource_deadline).min();
-            room::wait_for_room(check, until)
-        })
+        let until = self.work.waits.left(until).into_iter();
+        // The target's services end at their own deadline, whatever its command waits for.
+        room::wait_for_room(check, until.chain(self.resource_deadline).min())
     }
 
     fn start_producer(
@@ -696,13 +699,15 @@ impl Launcher {
         for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
         }
+        let killed = drained.termination == drain::Termination::WorkloadCap;
         let ended = Ended {
-            exit: drained.exit,
+            // A command can still end by itself between its cap and the kill. That is no result.
+            exit: drained.exit.filter(|_| !killed),
             signal: drained.signal,
-            killed: drained.termination == drain::Termination::WorkloadCap,
+            killed,
             wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };
-        self.note(&texts::exit_line(ended.exit, ended.wall));
+        self.note(&texts::exit_line(drained.exit, ended.wall));
         ended
     }
 
@@ -914,6 +919,19 @@ mod log_tests {
     #[test]
     fn the_production_retirement_grace_is_ten_seconds() {
         assert_eq!(launcher_grace(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_command_that_ended_by_itself_past_its_cap_has_no_exit_code_to_trust() {
+        let log = TextLog::new(std::fs::File::open("/dev/null").expect("/dev/null"));
+        let root = Path::new("/");
+        let launcher = Launcher::with_log(root, &[], &BTreeMap::new(), root.into(), log, None);
+        let mut drained = drain::Drained::default();
+        drained.exit = Some(0);
+        assert_eq!(launcher.ended(&drained, Instant::now(), None).exit, Some(0));
+        drained.termination = drain::Termination::WorkloadCap;
+        let ended = launcher.ended(&drained, Instant::now(), None);
+        assert_eq!((ended.exit, ended.killed), (None, true));
     }
 
     #[test]

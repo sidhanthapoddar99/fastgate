@@ -133,8 +133,8 @@ Every error code, its exit code and its title:
   FG2029  2  the moved machine settings contain a reserve
   FG2030  2  no config key has this name
   FG2031  2  one config file was used in more than one layer
-  FG2032  2  the built-in directory list has no effect when git-ignore is on
-  FG2033  1  this config key has moved to a new table
+  FG2032  2  this config key does nothing any more
+  FG2033  1  this config key is an old one
   FG2034  2  a config key is set under both its old and new names in one file
   FG2035  2  this project requires a newer version of fastgate
   FG2037  2  this setting is never overridden by fastgate
@@ -164,6 +164,8 @@ Every error code, its exit code and its title:
   FG2061  2  no test target uses this resource
   FG2062  2  a resource command needs clearer file inputs
   FG2063  2  a build reads a file that no boundary counts for its target
+  FG2064  2  a command target runs CTest, and its pass counts no header that the config leaves out
+  FG2065  2  ignored files keep the tests of a CMake target from keeping passes of their own
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -265,6 +267,7 @@ Every error code, its exit code and its title:
   FG6044  2  extra Bun arguments can change the selected test files
   FG6045  2  The shell chooses another Rust than the project pins
   FG6046  1  a file changed between a run's steps and its targets
+  FG6047  3  a failure could not end an older pass
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time
@@ -310,13 +313,14 @@ Every error code, its exit code and its title:
   FG8022  3  the queue requires a proven local filesystem
   FG8023  3  the user's queue folder could not be located
   FG8024  3  the run was stopped for memory
-  FG8026  2  the configured share was clamped
   FG8027  1  a failed job hit its own memory cap
   FG8029  2  a nested run belongs to a different project
   FG8032  3  fastgate killed the run at its memory budget
   FG8035  3  the run reached its memory limit
   FG8036  3  a disk fell below its floor while the run worked
   FG8037  3  a command was not started, because a disk is full
+  FG8038  3  the gate was stopped for memory and ran once more
+  FG8039  3  the run gets fewer threads, because an earlier one was stopped for memory
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins

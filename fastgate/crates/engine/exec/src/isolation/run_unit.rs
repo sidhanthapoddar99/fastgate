@@ -5,8 +5,12 @@
 
 use super::{Backend, Unit};
 use crate::process::guard::{self, Guard};
+#[cfg(target_os = "linux")]
+use crate::process::placing::placing;
 use fastgate_diag::Diagnostic;
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 /// What a run asks of the unit it runs in.
 pub struct RunAsk<'a> {
@@ -60,18 +64,20 @@ impl Backend {
     }
 }
 
-/// How long systemd gets of `budget`, which is a target's limit and so can be an hour. One that does
-/// not answer must not hold the run for that long.
+/// Until when systemd gets of `budget`, which is a target's limit and so can be an hour. One that does
+/// not answer holds the run until `most` at most.
 #[cfg(target_os = "linux")]
-fn systemd_time(budget: Duration) -> Duration {
-    budget.min(super::systemd::scope::PLACEMENT)
+fn systemd_until(budget: Duration, most: Instant) -> Instant {
+    let end = Instant::now().checked_add(budget);
+    end.map_or(most, |end| end.min(most))
 }
 
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn a_silent_systemd_holds_no_run_for_the_limit_of_its_target() {
-    let [short, long, most] = [3, 3600, 20].map(Duration::from_secs);
-    assert_eq!([short, long].map(systemd_time), [short, most]);
+    let most = Instant::now() + Duration::from_secs(1_800);
+    assert_eq!(systemd_until(Duration::from_secs(3_600), most), most);
+    assert!(systemd_until(Duration::from_secs(3), most) < most);
 }
 
 /// With the guard on, a slice the user manager makes with swap off, whatever backend the host
@@ -86,21 +92,21 @@ fn linux_run_unit(
     use super::{Claim, group, systemd};
     match ask.guard {
         Guard::Required => {
-            let deadline = systemd::client::deadline_after(systemd_time(ask.budget))
-                .map_err(|e| guard::unavailable(&e.to_string()))?;
             let record = |claim: &Claim<'_>| match claim {
                 Claim::Slice(claim) => ask.scratch.record_slice(claim).map_err(|d| d.cause),
                 Claim::Lease(dir) => ask.scratch.borrow_unit(dir),
                 Claim::Handle(_) => Err("a guarded run records only its slice's claim".into()),
             };
-            Backend::Systemd(systemd::Driver)
-                .create(ask.lease, &UnitSpec::run(ask.run_id, deadline), &record)
-                .map_err(|fault| {
-                    if fault.leaves_unit() {
-                        ask.scratch.retain_for_recovery();
-                    }
-                    guard::unavailable(fault.why())
-                })
+            let create = |most| {
+                let spec = UnitSpec::run(ask.run_id, systemd_until(ask.budget, most));
+                Backend::Systemd(systemd::Driver).create(ask.lease, &spec, &record)
+            };
+            placing(create).map_err(|fault| {
+                if fault.leaves_unit() {
+                    ask.scratch.retain_for_recovery();
+                }
+                guard::unavailable(fault.why())
+            })
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;

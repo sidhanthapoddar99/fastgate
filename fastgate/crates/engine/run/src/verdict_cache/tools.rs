@@ -17,12 +17,14 @@ mod shared;
 mod toolchain;
 pub(super) mod toolset;
 mod under;
+mod waited;
 pub(super) use under::start_wrap;
 
-pub(super) use missing::Told;
+pub use missing::Told;
 use shared::SharedEntry;
 pub use shared::SharedMetadata;
 pub(super) use shared::{ManagerCheck, env_digest, is_manager_which, manager_answer_digest};
+pub use waited::Waited;
 
 use crate::language::{SettledAnswer, Settles, ToolQuery};
 use fastgate_base::started::{self, Mark};
@@ -57,6 +59,19 @@ pub(crate) const NO_ANSWER: &str = "did not succeed";
 /// How the reason ends when a tool still ran when its time was over.
 const LATE: &str = "did not finish in time";
 
+/// [`LIMIT`]. In a test build, `FG_TEST_ASK_LIMIT_MS` says how long one question may take.
+pub fn limit() -> Duration {
+    #[cfg(feature = "test-sample")]
+    if let Ok(ms) = std::env::var("FG_TEST_ASK_LIMIT_MS") {
+        return Duration::from_millis(ms.parse().expect("a number of milliseconds"));
+    }
+    LIMIT
+}
+
+fn choice_query((manager, name): (&Path, &str), cwd: &Path) -> ToolQuery {
+    ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd)
+}
+
 /// Asks a version manager through `ask` which file it starts for `name` in `cwd`: `None` when it
 /// ran to its end and starts none there, an error when the question itself failed.
 pub(super) fn manager_choice(
@@ -64,11 +79,7 @@ pub(super) fn manager_choice(
     cwd: &Path,
     ask: impl FnOnce(&ToolQuery) -> Result<String, String>,
 ) -> Result<Option<String>, String> {
-    match ask(&ToolQuery::new(
-        manager.to_string_lossy(),
-        ["which", name],
-        cwd,
-    )) {
+    match ask(&choice_query((manager, name), cwd)) {
         Ok(path) => Ok(Some(path)),
         Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
         Err(why) => Err(why),
@@ -127,8 +138,10 @@ pub(super) struct Answers {
     unanswered: missing::Unanswered,
     /// What each `wrap` changes for the programs under it.
     wraps: under::Wraps,
-    /// How long a `wrap` may take to answer.
-    pub(super) wrap_limit: Duration,
+    /// What the run waited for in vain.
+    waits: Mutex<waited::Waits>,
+    /// How long a question may take that names no time of its own.
+    pub(super) limit: Duration,
     /// For which facts mise said what its folders gave.
     agreed: agreed::Marks,
     /// Whether every command ended and a pass rests on what the tools say now.
@@ -204,7 +217,8 @@ impl Answers {
             manager_checks: Mutex::default(),
             unanswered: missing::Unanswered::default(),
             wraps: under::Wraps::default(),
-            wrap_limit: under::limit(),
+            waits: Mutex::default(),
+            limit: limit(),
             agreed: agreed::Marks::default(),
             after_run: false,
             #[cfg(test)]
@@ -242,20 +256,9 @@ impl Answers {
     pub(super) fn install_shared(&mut self, mut metadata: SharedMetadata) {
         self.unanswered.started_before(&mut metadata.started);
         self.wraps.moved_before(std::mem::take(&mut metadata.moved));
-        self.wait_no_more(std::mem::take(&mut metadata.waited));
         if !metadata.is_empty() {
             self.shared = Some(metadata);
         }
-    }
-
-    /// The questions that a look waited for in vain.
-    pub(super) fn waited(&self) -> BTreeSet<String> {
-        self.wraps.waited()
-    }
-
-    /// Asks none of the questions `waited` that an earlier look of this run waited for in vain.
-    pub(super) fn wait_no_more(&mut self, waited: BTreeSet<String>) {
-        self.wraps.waited_before(waited);
     }
 
     pub(super) fn has_shared(&self) -> bool {
@@ -269,9 +272,10 @@ impl Answers {
         self.recorded = Some(Mutex::default());
     }
 
-    /// Clears all cached and inherited probe answers while keeping the store's HMAC key.
+    /// Clears all cached and inherited probe answers while keeping the store's HMAC key. No command
+    /// ran, so a question that the run waited for in vain stays closed.
     pub(super) fn reset(&mut self) {
-        self.next_phase();
+        self.ask_again();
         self.earlier = None;
     }
 
@@ -338,9 +342,14 @@ impl Answers {
     /// may keep it, as [`Self::ask_settled_at`] says. A phase that asked nothing leaves the
     /// answers of the one before, which each use checks again.
     pub(super) fn next_phase(&mut self) {
+        self.waits().reopen();
+        self.ask_again();
+    }
+
+    fn ask_again(&mut self) {
         self.began = Mark::now();
         self.databases.forget();
-        self.wraps.reopen();
+        self.wraps.forget();
         let moment = self
             .moment
             .get_mut()
@@ -402,7 +411,6 @@ impl Answers {
         let mut shared = (recorded.lock().unwrap_or_else(PoisonError::into_inner)).clone();
         shared.started = self.unanswered.started();
         shared.moved = self.wraps.moved();
-        shared.waited = self.waited();
         shared
     }
 
@@ -412,7 +420,7 @@ impl Answers {
         effective: &[(OsString, OsString)],
         env: &BTreeMap<String, String>,
     ) -> Result<String, String> {
-        self.ask_within(query, effective, env, LIMIT)
+        self.ask_within(query, effective, env, self.limit)
     }
 
     /// Like [`Self::ask`], for a tool that gets `limit` to answer.
@@ -446,7 +454,7 @@ impl Answers {
                 |_, _| Some(SettledAnswer::default()),
             )
         };
-        self.answer(query, (effective, env), LIMIT, kept)
+        self.answer(query, (effective, env), self.limit, kept)
     }
 
     /// Like [`Self::ask_settled`], sharing `listing`'s Git-ignored inventory and validating
@@ -484,7 +492,7 @@ impl Answers {
                 answer_rests_on,
             )
         };
-        self.answer(query, (effective, env), LIMIT, kept)
+        self.answer(query, (effective, env), self.limit, kept)
     }
 
     /// The answer of the phase before to `query`, when it still holds.
@@ -661,6 +669,13 @@ impl Answers {
         {
             return given.clone();
         }
+        let question = shared::key_digest(&self.keys, query, effective);
+        let late = reason(query, LATE);
+        let before = self.waits().in_vain(&question, &late);
+        if let Some(said) = before {
+            self.unanswered.tell(&late, Told::by_a_tool(&late, said));
+            return Err(late);
+        }
         #[cfg(test)]
         {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -668,8 +683,18 @@ impl Answers {
                 std::thread::sleep(self.run_delay);
             }
         }
-        let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit)
-            .map_err(|failed| self.unanswered.told(failed, env));
+        let began = Instant::now();
+        let answer = run_with(query, env, &fastgate_base::env::ASK_ONLY, limit);
+        let answer = answer.map_err(|Failed { why, said }| {
+            if why == late {
+                // A busy machine can make a tool slower than a short time of its own.
+                let again = limit < self.limit;
+                let (asked, time) = ((question, &why[..]), (began, Instant::now()));
+                self.waits().note(asked, time, (said.words(env), again));
+            }
+            self.unanswered.tell(&why, Told::of(&why, &said, env));
+            why
+        });
         match given.and_then(|(given, _)| toolset::differs(query, &given, &answer)) {
             Some(why) => Err(why),
             None => {
@@ -697,6 +722,11 @@ pub fn run(
 struct Failed {
     why: String,
     said: missing::Said,
+}
+
+/// The reason that stands for the answer to `query`, which ends with `why`.
+fn reason(query: &ToolQuery, why: &str) -> String {
+    format!("`{} {}` {why}", query.program, query.args.join(" "))
 }
 
 /// The start of `query` in the environment `env` alone, with its stderr in `stderr`.
@@ -727,12 +757,13 @@ fn run_with(
     let _tools = fastgate_base::trace::span("cache_tool_probe");
     let stderr = tempfile::tempfile().ok();
     let said = || stderr.as_ref().map(missing::Said::read).unwrap_or_default();
-    // Mise reads the files with variables to list its config files, and may quote them.
+    // Mise reads the files with variables to list its config files, and may quote them. The name of
+    // one that it does not trust holds nothing of them.
     let quotes = mise::lists_configs(query);
     let failed = |why: &str| Failed {
-        why: format!("`{} {}` {why}", query.program, query.args.join(" ")),
+        why: reason(query, why),
         said: if quotes {
-            missing::Said::default()
+            said().only_untrusted()
         } else {
             said()
         },
@@ -746,6 +777,7 @@ fn run_with(
                 Unanswered::NotStarted => "could not start",
                 Unanswered::NoOutput => "gave no output",
                 Unanswered::Late => LATE,
+                Unanswered::Stopped => "was ended with the run",
                 Unanswered::NotWaited => "could not be waited for",
                 Unanswered::Unreadable => "output could not be read",
                 Unanswered::TooLong => "printed more than the key reads",

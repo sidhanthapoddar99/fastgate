@@ -2,7 +2,7 @@
 //! whether it sets variables.
 
 use super::missing::Said;
-use super::{Answers, manager_choice, toolset};
+use super::{Answers, choice_query, manager_choice, toolset};
 use crate::language::ToolQuery;
 use fastgate_cache::declared::lists_folders;
 use std::collections::BTreeMap;
@@ -27,6 +27,16 @@ pub(super) fn lists_configs(query: &ToolQuery) -> bool {
 /// [`configs`], as before 2024.10.8. Every other failure says nothing about its release.
 pub(super) fn is_too_old(status: ExitStatus, said: &Said) -> bool {
     status.code() == Some(2) && said.has("error: unexpected argument '--json'")
+}
+
+/// The config file that a `line` of mise names because nobody has trusted it yet, as both a shim and
+/// each question say it.
+pub(super) fn untrusted(line: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    fastgate_base::plain::line(&String::from_utf8_lossy(line), &mut text);
+    let (_, file) = text.split_once("Config files in ")?;
+    let (file, _) = file.rsplit_once(" are not trusted")?;
+    Some(file.to_owned())
 }
 
 impl Answers {
@@ -73,6 +83,22 @@ impl Answers {
             }),
             None => choose(),
         }
+    }
+
+    /// Whether nobody asked for this [`Self::choice`] in this phase before. The one that is told so
+    /// asks next, so everyone after it only takes the answer.
+    pub(in crate::verdict_cache) fn is_first(
+        &self,
+        choice: (&Path, &str),
+        cwd: &Path,
+        effective: &[(OsString, OsString)],
+    ) -> bool {
+        let asked = (choice_query(choice, cwd), effective.to_vec());
+        let local = self.local.lock();
+        let mut local = local.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_new = !local.contains_key(&asked);
+        local.entry(asked).or_default();
+        is_new
     }
 
     /// Each mise that this look asked for its config files in `cwd` with the variables `effective`.

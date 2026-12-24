@@ -27,7 +27,7 @@ pub(super) fn says_so(doc: &Value, targets: [&str; 2], (step, limit): (&str, &st
 fn a_step_over_its_time_limit_says_so_and_raises_no_internal_error() {
     let sample = Sample::new();
     let path = sample.dir.path().join("slow-step.toml");
-    let config = r#"[share]
+    let config = r#"[machine]
 cpu = "8"
 
 [step.slow]
@@ -37,12 +37,12 @@ timeout = "1s"
 runner = "command"
 command = ["true"]
 needs = ["slow"]
-threads = 1
+parallel = false
 [target.second]
 runner = "command"
 command = ["true"]
 needs = ["slow"]
-threads = 1
+parallel = false
 "#;
     common::write_project(&path, config).unwrap();
     let config = path.to_str().unwrap();

@@ -5,13 +5,16 @@
 //! files. Only when one of them lets it set variables is it asked for them, as a `wrap` is: their
 //! values go into one digest and nowhere else. Fastgate never opens a file with variables.
 
+mod once;
+
 use super::Unkeyable;
 use super::apart::{Apart, Before};
 use super::inside::{Inside, Launch, Says, Under};
 use super::snapshot::Reader;
 use super::tools::Answers;
 use super::wrappers::Wrappers;
-use fastgate_cache::declared::{MiseConfig, RunInputs, Which, lists_folders};
+use fastgate_base::path::AskedPaths;
+use fastgate_cache::declared::{MiseConfig, RunInputs, Unasked, Which, lists_folders};
 use fastgate_cache::ordinary::text_digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -37,6 +40,12 @@ pub(super) struct Place<'a> {
     mises: Mutex<BTreeSet<PathBuf>>,
 }
 
+/// The questions to the version managers of one [`Place`].
+pub(super) struct Asks<'a> {
+    pub(super) which: Box<Which<'a>>,
+    pub(super) unasked: Box<Unasked<'a>>,
+}
+
 impl<'a> Place<'a> {
     fn new(cwd: &'a Path, launch: Launched<'a>) -> Self {
         let mises = Mutex::default();
@@ -45,13 +54,18 @@ impl<'a> Place<'a> {
 
     /// Asks a version manager which file it starts here. `answers` asks each question once for all
     /// targets of a run.
-    pub(super) fn which(&'a self, answers: &'a Answers) -> Box<Which<'a>> {
-        Box::new(move |manager, name| {
-            if lists_folders(manager) {
-                self.mises().insert(manager.to_owned());
-            }
-            answers.choice((manager, name), self.cwd, self.launch)
-        })
+    pub(super) fn asks(&'a self, answers: &'a Answers) -> Asks<'a> {
+        Asks {
+            which: Box::new(move |manager, name| {
+                if lists_folders(manager) {
+                    self.mises().insert(manager.to_owned());
+                }
+                answers.choice((manager, name), self.cwd, self.launch)
+            }),
+            unasked: Box::new(move |manager, name| {
+                answers.is_first((manager, name), self.cwd, self.launch.0)
+            }),
+        }
     }
 
     fn mises(&self) -> std::sync::MutexGuard<'_, BTreeSet<PathBuf>> {
@@ -59,9 +73,9 @@ impl<'a> Place<'a> {
     }
 }
 
-/// [`Place::which`] of each of `places`, in their order.
-pub(super) fn whiches<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<Box<Which<'a>>> {
-    places.iter().map(|place| place.which(answers)).collect()
+/// [`Place::asks`] of each of `places`, in their order.
+pub(super) fn all_ask<'a>(places: &'a [Place<'a>], answers: &'a Answers) -> Vec<Asks<'a>> {
+    places.iter().map(|place| place.asks(answers)).collect()
 }
 
 /// Where the programs of a target start.
@@ -105,10 +119,10 @@ impl Reader<'_> {
     /// found.
     pub(super) fn by_mise(
         &self,
-        inputs: &mut RunInputs,
+        (inputs, paths): (&mut RunInputs, &AskedPaths),
         places: &Places<'_>,
     ) -> Result<ByMise, Unkeyable> {
-        let mut wrappers = Wrappers::of(inputs);
+        let mut wrappers = Wrappers::of(inputs, paths);
         let (mut sets, mut tools) = (Vec::new(), Vec::new());
         let of_steps = places.apart.iter().chain(&places.before);
         for place in std::iter::once(&places.own).chain(of_steps) {
@@ -125,11 +139,11 @@ impl Reader<'_> {
                 if wrappers.stand_in(&mise, &listed.configs) {
                     self.count_files(inputs, listed.configs.keys())?;
                 }
+                let versions = versions(&folders.unwrap_or_default());
                 if listed.sets() {
-                    let inside = self.mise_sets(&mise, place, &listed)?;
+                    let inside = self.mise_sets(&mise, place, (&listed, &versions))?;
                     sets.push(inside.digest(self.answers.keys(), &self.loaded.root));
                 }
-                let versions = versions(&folders.unwrap_or_default());
                 tools.push(text_digest(&versions, &self.loaded.root));
             }
         }
@@ -144,19 +158,17 @@ impl Reader<'_> {
         })
     }
 
-    /// What `mise` sets and takes away with the config files `listed`.
+    /// What `mise` sets and takes away with the config files `listed` and the tools in `versions`.
     fn mise_sets(
         &self,
         mise: &str,
         place: &Place<'_>,
-        listed: &Listed,
+        (listed, versions): (&Listed, &str),
     ) -> Result<Arc<Inside>, Unkeyable> {
         let words = [mise, "env", "--json"].map(str::to_owned);
-        let configs = || listed.configs.values();
-        let removes: BTreeSet<_> = (configs().flat_map(|config| &config.removes))
-            .cloned()
-            .collect();
-        let moves = listed.unknown || configs().any(|config| config.moves);
+        let removes = listed.configs.values().flat_map(|config| &config.removes);
+        let removes: BTreeSet<_> = removes.cloned().collect();
+        let moves = listed.moves();
         let (effective, env) = place.launch;
         let under = Under {
             wrap: &words,
@@ -168,7 +180,10 @@ impl Reader<'_> {
             },
             steady: &|name| !moves || self.steady(name),
         };
-        self.answers.inside(&under).map_err(Unkeyable::new)
+        let decides = once::decides((mise, &removes), place, (listed, versions));
+        once::once(decides, || {
+            self.answers.inside(&under).map_err(Unkeyable::new)
+        })
     }
 }
 
@@ -187,6 +202,8 @@ fn versions(folders: &str) -> String {
 /// What decides around the tools in one place.
 struct Listed {
     configs: BTreeMap<PathBuf, MiseConfig>,
+    /// Every file that mise lists, also those that only mise opens.
+    files: Vec<PathBuf>,
     /// Whether mise takes variables from a file that is no config file, or sets one for a tool that
     /// the folder of the tool does not tell.
     variables: bool,
@@ -199,6 +216,7 @@ impl Listed {
     fn unknown() -> Self {
         Self {
             configs: BTreeMap::new(),
+            files: Vec::new(),
             variables: false,
             unknown: true,
         }
@@ -217,6 +235,7 @@ impl Listed {
         let entries: Vec<Entry> = serde_json::from_str(answer).map_err(|_| unread())?;
         let mut all = Self {
             configs: BTreeMap::new(),
+            files: entries.iter().map(|entry| entry.path.clone()).collect(),
             // Not every release of mise lists that file.
             variables: env.contains_key("MISE_ENV_FILE"),
             unknown: false,
@@ -235,6 +254,11 @@ impl Listed {
             all.configs.insert(path, config);
         }
         Ok(all)
+    }
+
+    /// Whether a variable may get another value at each start.
+    fn moves(&self) -> bool {
+        self.unknown || self.configs.values().any(|config| config.moves)
     }
 
     fn sets(&self) -> bool {

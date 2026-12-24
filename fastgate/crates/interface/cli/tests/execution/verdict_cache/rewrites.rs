@@ -60,6 +60,11 @@ fn a_suite_that_writes_a_declared_file_again_keeps_its_pass_from_the_first_run()
             "[boundary.fixture]\npaths = ['**']\nrewrites = ['data/input.txt']\n{}",
             COMMAND.replace("[target.t]\n", "[target.t]\nboundary = 'fixture'\n")
         ),
+        // A `parts` target runs nothing itself, so its line speaks of its parts.
+        format!(
+            "{COMMAND}selection = 'opt-in'\n[target.whole]\nrunner = 'parts'\nparts = ['t']\n\
+             rewrites = ['data/input.txt']\n"
+        ),
     ];
     for config in declared {
         let project = Project::command(&config);

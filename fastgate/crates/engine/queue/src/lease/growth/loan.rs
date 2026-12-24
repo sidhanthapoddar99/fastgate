@@ -34,7 +34,8 @@ impl Lease {
         let admission = self.store.admission()?;
         let mut record = self.store.registered_launch(&self.registration())?;
         let loans = (record.promised_memory.take(), record.expanded_threads);
-        record.set_width(None, record.remaining_threads);
+        let held = (self.threads(), self.runner_memory());
+        record.set_width((None, record.remaining_threads), held, None);
         match loans {
             (None, None) => Ok(()),
             _ => self.store.write_launch(&admission, self.run(), &record),
@@ -64,6 +65,7 @@ impl CapacityEvents {
         mut settle: impl FnMut(u64) -> std::result::Result<u64, E>,
     ) -> std::result::Result<(), E> {
         let mut raises = lock(&lease.raises);
+        let awaited = raises.awaited.unwrap_or(0);
         self.pending.store(false, Ordering::Release);
         let mut look = |admission: &Admission,
                         record: &mut LaunchRecord|
@@ -97,9 +99,11 @@ impl CapacityEvents {
             Ok(None)
         };
         let low = self.recorded(lease, runs, &mut look)?.flatten();
-        // The limit goes up without the queue's lock, so what the queue lends is looked at again.
+        // The limit goes up without the queue's lock, so what the queue lends is looked at again. A
+        // smaller one than the run awaits would only end that question.
+        let limit = lease.runner_memory().saturating_add(wanted).max(awaited);
         if let Some(record) = low
-            && record.raise(lease.runner_memory().saturating_add(wanted), RAISED_WITHIN) == Ok(true)
+            && lease.raise(&record, limit, RAISED_WITHIN) == Ok(true)
         {
             self.recorded(lease, runs, &mut look)?;
         }

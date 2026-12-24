@@ -3,7 +3,6 @@
 use super::refusal;
 use crate::Unkeyable;
 use fastgate_workspace::config::FastIgnore;
-use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::git::Repo;
 use std::{
     collections::BTreeMap,
@@ -70,13 +69,4 @@ impl<'a> GitIgnored<'a> {
     pub(super) fn skips_boundary(&self, path: &Path, directory: bool) -> bool {
         self.boundary(path).is_some() && !self.rules.keeps(path, directory)
     }
-}
-
-pub(super) fn enabled_for(project: &ProjectFile, unit: &str) -> bool {
-    project
-        .target
-        .get(unit)
-        .and_then(|target| target.value.git_ignore.as_ref())
-        .unwrap_or(&project.cache.git_ignore)
-        .value
 }

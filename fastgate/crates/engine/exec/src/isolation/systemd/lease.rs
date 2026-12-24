@@ -18,9 +18,11 @@ mod memory_high;
 mod oom;
 mod ownership;
 pub mod presence;
+mod raise;
 mod read_back;
 pub use memory_high::MemoryHigh;
 pub use oom::{CapBaseline, FailedScope, HeldUnit, LauncherOom, SliceMemory, slice_cap_hits};
+pub use raise::Raising;
 pub use read_back::{Asked, applied, read_back};
 #[cfg(any(test, feature = "test-lease"))]
 pub mod testing;
@@ -123,8 +125,9 @@ impl Slice {
         });
         placed.then_some(()).ok_or_else(|| {
             format!(
-                "process {pid} did not enter the run's scope {}",
-                scope.display()
+                "process {pid} did not enter the run's scope {}: {}",
+                scope.display(),
+                super::client::elapsed()
             )
         })
     }
@@ -143,29 +146,6 @@ impl Slice {
             properties.push(("MemoryMax", bytes.into()));
         }
         properties
-    }
-
-    /// Raises the hard memory limit of the live slice, and of the launcher's scope in it, to `bytes`,
-    /// and the line of a gate's slice with it, and says whether the kernel gives them that by
-    /// `deadline`. After `false` they may still go up later. An error says that systemd was never asked, so they stay as they are. The manager is
-    /// told, not the cgroup alone, because it writes its own number again at its next reload.
-    pub fn raise_memory(&self, bytes: u64, deadline: Instant) -> Result<bool, String> {
-        use super::bus::{CallError, set_properties};
-        let units = [&self.name, &self.scope];
-        let mut limits = units.map(|unit| (unit.as_str(), vec![("MemoryMax", bytes.into())]));
-        if MemoryHigh::of(&self.dir)? == MemoryHigh::Gate {
-            let line = MemoryHigh::Gate.property(bytes);
-            limits[0].1.push(("MemoryHigh", line.into()));
-        }
-        match set_properties(limits, deadline) {
-            Err(CallError::Unsent(why)) => Err(format!("systemd could not be asked: {why}")),
-            Err(CallError::Refused(_) | CallError::Unanswered(_)) => Ok(false),
-            Ok(()) => Ok(crate::isolation::poll::wait_until(
-                deadline,
-                Duration::from_millis(1),
-                || self.allows(bytes),
-            )),
-        }
     }
 
     /// Whether the kernel gives the slice, and the launcher's scope in it, `bytes` of memory or more.

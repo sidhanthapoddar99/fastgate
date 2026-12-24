@@ -1062,6 +1062,7 @@ dependencies = [
  "fastgate-reuse",
  "fastgate-run",
  "fastgate-workspace",
+ "proc-macro2",
  "rustc-stable-hash",
  "rustix",
  "serde",
@@ -1290,6 +1291,7 @@ dependencies = [
 name = "fastgate-tui"
 version = "0.0.0"
 dependencies = [
+ "fastgate-analyze",
  "fastgate-base",
  "fastgate-diag",
  "fastgate-status",

@@ -26,6 +26,7 @@ fn target(cases: Vec<Case>) -> Target {
         cases,
         log_bytes: Vec::new(),
         memory: None,
+        database: None,
     }
 }
 
@@ -34,6 +35,48 @@ fn only(input: &Input, code: &str) -> Vec<Insight> {
         .into_iter()
         .filter(|finding| finding.code == code)
         .collect()
+}
+
+const ALPINE: &str = "PostgreSQL 18.7 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0)";
+const DEBIAN: &str = "PostgreSQL 18.7 on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19)";
+
+fn on_server(version: &str, runs_ms: &[u64]) -> Input {
+    let database = crate::insights::Database {
+        target: "suite".into(),
+        image: "registry.example/our-postgres:18".into(),
+        version: version.into(),
+    };
+    Input {
+        targets: vec![Target {
+            own: Own::exact(runs_ms),
+            database: Some(database),
+            ..target(Vec::new())
+        }],
+        ..Input::default()
+    }
+}
+
+#[test]
+fn a_server_built_for_alpine_is_known_by_its_own_words_and_not_by_its_images_name() {
+    let found = only(&on_server(ALPINE, &[38_000, 40_000, 44_000]), SERVER);
+    let [one] = &found[..] else {
+        panic!("{found:?}")
+    };
+    // What a run without other work beside its queries won, and no target wins more.
+    assert_eq!(most_wins(one), Some(Duration::from_secs(10)));
+    assert_eq!(wins(&one.code, None), Some(Wins::AtMost));
+    for told in [
+        "registry.example/our-postgres:18",
+        "sorts text in another order",
+        r#"`initdb-args = ["--locale=C.UTF-8"]`"#,
+    ] {
+        assert!(one.message.contains(told), "{}", one.message);
+    }
+
+    assert!(only(&on_server(DEBIAN, &[40_000]), SERVER).is_empty());
+    // Half a second in a run is not worth another image.
+    assert!(only(&on_server(ALPINE, &[1_900]), SERVER).is_empty());
+    assert!(only(&on_server(ALPINE, &[]), SERVER).is_empty());
 }
 
 #[test]
@@ -52,6 +95,9 @@ fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
     assert_eq!(findings[0].subject.as_deref(), Some("slow"));
     assert_eq!(findings[0].evidence["peer_floor_ms"], 4_250);
     assert_eq!(findings[0].evidence["program_scope"], 0);
+    let split = most_wins(&findings[0]).expect("a time");
+    let took = findings[0].evidence["median_ms"];
+    assert_eq!(split, Duration::from_millis(took - 4_250));
 
     input.targets[0].width = Some(1);
     assert!(only(&input, LONG_POLE).is_empty());
@@ -122,9 +168,23 @@ fn the_top_two_percent_must_account_for_thirty_percent_of_case_time() {
     };
     let findings = only(&input, LONG_TAIL);
     assert_eq!(findings[0].evidence["tail_cases"], 2);
+    assert!(
+        findings[0]
+            .message
+            .starts_with("Review the 2 slowest cases")
+    );
     assert_eq!(findings[0].evidence["share_bp"], 3_000);
     input.targets[0].cases[0].timings_ms[0] -= 1;
     assert!(only(&input, LONG_TAIL).is_empty());
+    input.targets[0].cases = vec![
+        case("slow", 1_800),
+        case("b", 900),
+        case("c", 900),
+        case("d", 900),
+    ];
+    let one = only(&input, LONG_TAIL);
+    assert_eq!(one[0].evidence["tail_cases"], 1);
+    assert!(one[0].message.starts_with("Review the slowest case in"));
 }
 
 #[test]

@@ -256,13 +256,14 @@ fn verified(
         selection,
         work.filter.as_ref(),
     )?;
-    let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
-    let split = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
-    if work.resources != resources + split.resources
+    let share = containers.share(lease, pool.minimum()?)?;
+    let split = pool.split(lease.memory().saturating_sub(share.bytes), lease.threads())?;
+    if work.resources != share.bytes + split.resources
+        || work.case_copies != share.case_copies
         || work.pool_bytes != split.resources
         || work.copies != split.copies
         || work.protected != split.protected
-        || lease.external_memory() != split.external + resources
+        || lease.external_memory() != split.external + share.bytes
     {
         return Err(refused(
             "the database servers are outside this run's reserved memory",

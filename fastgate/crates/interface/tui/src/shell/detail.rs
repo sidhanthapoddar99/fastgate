@@ -5,7 +5,7 @@
 use super::layout::{Body, inner_room};
 use crate::app::App;
 use crate::cx::Cx;
-use crate::pages::said::{self, Hint, Tip};
+use crate::pages::said::{self, Does, Hint, Tip};
 use crate::pages::{PageModel, Room, RowKey};
 use crate::theme::{Role, Theme};
 use crate::widgets::details::{self, Button, TITLE, on_button};
@@ -41,7 +41,8 @@ impl Laid {
             room.rows = Room::ALL;
         }
         let made = spilled(cx.theme, &*shown.model, (cx, at), (room, area.width));
-        let (head, lines, hints) = made;
+        let (head, mut lines, hints) = made;
+        details::ruled(cx.theme, &mut lines, room.width);
         let mut laid = Self {
             area,
             head,
@@ -83,13 +84,25 @@ impl Laid {
         tip_in(self.area, (&self.hints, self.top), at)
     }
 
+    /// What a click on the line under the mouse does.
+    pub(crate) fn does(&self, at: Position) -> Option<&Does> {
+        let hint = hint_in(self.area, (&self.hints, self.top), at)?;
+        hint.does.as_ref()
+    }
+
     /// The row under the mouse, when it is one that says something as a whole.
     fn row_at(&self, at: Position) -> Option<Rect> {
         let inner = panel::inner(self.area);
         let hint = hint_in(self.area, (&self.hints, self.top), at)?;
-        // From the space before the text to the edge, as in a list.
-        let row = Rect::new(inner.x - 1, at.y, inner.width + 1, 1);
-        hint.is_row().then_some(row)
+        let row = match hint.is_row() {
+            // From the space before the text to the edge, as in a list.
+            true => Rect::new(inner.x - 1, at.y, inner.width + 1, 1),
+            false => {
+                let cells = hint.cells.start..hint.cells.end.min(inner.width);
+                Rect::new(inner.x + cells.start, at.y, cells.end - cells.start, 1)
+            }
+        };
+        hint.stands_out.then_some(row)
     }
 
     /// `over`: the button under the mouse, whose whole text shows that a click takes it.

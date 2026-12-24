@@ -111,10 +111,9 @@ An adapter may also define these; the runner calls each one only when it exists.
 | `tool_checkout <tool> <src> <dest>` | once per tool, to make its checkout | `git worktree add --detach` |
 | `worktree_create <tool-checkout> <dest>` | for each fresh worktree | `git worktree add --detach … HEAD` |
 | `after_sample <tool> <checkout>` | after every timed sample and every warm-up | nothing |
-| `before_warm <tool> <checkout>` | before a warm scenario's untimed warm-up run | nothing |
 | `want_full_run` | before a warm-up, so a change-selected tool runs everything once | nothing |
 | `truth_env` | before the fresh run that a broken edit is judged by, to turn off a cache that the language's own tool keeps | nothing |
-| `worktree_cleanup <worktree>` | after each fresh-worktree and four-worktree sample | `git worktree remove --force` |
+| `worktree_cleanup <worktree>` | after each sample of a cell with worktrees | `git worktree remove --force` |
 
 ## fastgate's own tools
 

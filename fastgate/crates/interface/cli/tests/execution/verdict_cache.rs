@@ -2,6 +2,8 @@
 
 mod absent;
 #[cfg(target_os = "linux")]
+mod blocks;
+#[cfg(target_os = "linux")]
 mod boundaries;
 #[cfg(unix)]
 mod boundary_settings;
@@ -22,8 +24,11 @@ mod hidden;
 mod holes;
 mod last_round;
 mod left_behind;
+#[cfg(unix)]
+mod linked_config;
 #[cfg(target_os = "linux")]
 mod lost_ends;
+mod made_folders;
 mod managers;
 mod memory_cap;
 mod mise_variables;
@@ -31,6 +36,7 @@ mod moved;
 mod moving_names;
 mod narrowed;
 mod observed;
+mod output_spellings;
 #[cfg(unix)]
 mod outside_link;
 mod own_output;
@@ -56,6 +62,7 @@ mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
+mod writer;
 
 use crate::common::{Sample, assert_moved, assert_reused, code, stdout, write_script};
 use serde_json::Value;
@@ -204,7 +211,7 @@ fn commit_config(root: &Path, text: &str) {
     crate::common::write_project(root.join("fastgate.toml"), text).unwrap();
     let files = ["--", "fastgate.toml", ".fastgate"];
     crate::common::git(root, &[&["add"], &files[..]].concat());
-    let commit = ["commit", "-qm", "Set the test boundary"];
+    let commit = ["commit", "--allow-empty", "-qm", "Set the test boundary"];
     crate::common::git(root, &[&commit[..], &files].concat());
 }
 
@@ -485,7 +492,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
 }
 
 const CONFIG: &str = r#"
-[share]
+[machine]
 cpu = "1"
 memory = "512MiB"
 
@@ -501,7 +508,7 @@ boundary = "suite"
 runner = "command"
 command = ["./reporter"]
 junit = true
-threads = 1
+parallel = false
 cache-inputs = "declared"
 path-independent = true
 reads = ["fixture.in", "optional.in", "node_modules/.package-lock.json", "db-image.lock", "migrations/**", "package-lock.json"]

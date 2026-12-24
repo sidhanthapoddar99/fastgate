@@ -13,6 +13,7 @@ use crate::isolation::systemd::bus;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client;
+use crate::process::placing::placing;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -160,7 +161,11 @@ impl RunSlice {
         }
         Err(match read() {
             Ok(v) => format!("swap is not off: {} reads `{v}`", path.display()),
-            Err(e) => format!("{} could not be read: {e}", path.display()),
+            Err(e) => format!(
+                "{} could not be read: {e}. {}",
+                path.display(),
+                client::elapsed()
+            ),
         })
     }
 
@@ -366,11 +371,11 @@ impl Slice {
     /// Makes this slice where it is missing and puts the child `pid` in a new scope of it, as
     /// [`Slice::start_scope`] does.
     ///
-    /// systemd gets [`PLACEMENT`] for both together, whatever the command's own limit is: a short one
-    /// would end commands that were never late, and with a long one a start job that fails after
-    /// systemd took the call would be waited for, because it is reported to nobody.
+    /// systemd gets the time of [`placing`] for both together, whatever the command's own limit is: a
+    /// short one would end commands that were never late, and with a long one a start job that fails
+    /// after systemd took the call would be waited for, because it is reported to nobody.
     pub(crate) fn place(&self, pid: u32) -> Result<PathBuf, String> {
-        self.place_until(pid, Instant::now() + PLACEMENT)
+        placing(|deadline| self.place_until(pid, deadline))
     }
 
     fn place_until(&self, pid: u32, deadline: Instant) -> Result<PathBuf, String> {
@@ -409,8 +414,9 @@ impl Slice {
         }
         if !placed {
             return Err(format!(
-                "producer {pid} did not enter its scope {}",
-                scope.display()
+                "producer {pid} did not enter its scope {}: {}",
+                scope.display(),
+                client::elapsed()
             ));
         }
         super::scope_kills::end_whole(&scope, deadline)?;
@@ -429,11 +435,6 @@ impl Slice {
         properties
     }
 }
-
-/// How long systemd may take to make a run's slice, or a command's slice and its scope, and to put
-/// the command in it. Under a very full machine this takes seconds; a target's own limit can be an
-/// hour.
-pub(in crate::isolation) const PLACEMENT: Duration = Duration::from_secs(20);
 
 /// What every scope of fastgate's starts with, around the process `pid`: its slice, and a memory
 /// kill that systemd leaves to fastgate.

@@ -12,9 +12,11 @@
 //! An open alone is enough for `stable`, because a read through a mapping makes no read event. A
 //! read sign is needed for `changed`, because a writer opens its file too, and a report written
 //! again on every run must not cost the pass. A name new during the run is output or scratch and
-//! costs nothing. Change time decides "unchanged", never write time, because copies and unpacked
-//! archives keep an old write time on new bytes. Nothing here ever refuses: whatever cannot be
-//! watched is a `Gap`, which the caller shows once and which never withholds a pass.
+//! costs nothing to the pass of the target, which made it. Only a caller that keeps the pass of one
+//! test beside another asks for it (`came`). Change time decides "unchanged", never write time,
+//! because copies and unpacked archives keep an old write time on new bytes. Nothing here ever
+//! refuses: whatever cannot be watched is a `Gap`, which the caller shows once and which never
+//! withholds a target's pass.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -54,6 +56,9 @@ pub struct Observed {
     /// Absolute paths. Read, existed at arming, and changed or gone during the run. Another file
     /// renamed or linked to the name counts as changed, because that moves its change time.
     pub changed: BTreeSet<PathBuf>,
+    /// Absolute paths. New files and folders of the watched folders, still there at the end. Who
+    /// opened one is not seen. An audit and a watch on a single file tell none.
+    pub came: BTreeSet<PathBuf>,
     /// A file counts as unchanged only when its change time is before this moment (Unix seconds,
     /// nanoseconds). The caller hashes the stable files and must check the same bound around its
     /// read.
@@ -66,7 +71,8 @@ pub struct Observed {
     pub marked: BTreeSet<PathBuf>,
 }
 
-/// Why something was not observed. Each one is shown to a person once; none withholds a pass.
+/// Why something was not observed. Each one is shown to a person once; none withholds the pass of a
+/// target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gap {
     /// Watching could not start at all, so nothing was observed.
@@ -118,6 +124,17 @@ pub struct Watched<'a> {
     pub cache: Option<Marker<'a>>,
 }
 
+/// Folders that are watched with everything under them, or not at all when that is more than `bound`
+/// folders, so that nobody has to guess which ones are watched. More is a gap.
+#[derive(Clone, Copy)]
+pub struct Together<'a> {
+    /// Whether a folder is one of them. Nobody asks it of a folder below one.
+    pub holds: &'a dyn Fn(&Path) -> bool,
+    /// Which folders below one not to enter or watch, in the place of [`Watched::prune`].
+    pub prune: &'a dyn Fn(&Path) -> bool,
+    pub bound: usize,
+}
+
 /// A file whose name in a folder's listing asks `marks` whether the folder is a cache. A folder
 /// without the name costs no question, so no file is opened for it.
 #[derive(Clone, Copy)]
@@ -132,11 +149,24 @@ impl Observer {
         Self::arm_bounded(watched, FOLDERS)
     }
 
+    /// [`Observer::arm`] that takes the folders of `together` as one.
+    #[cfg(target_os = "linux")]
+    pub fn arm_together(watched: Watched<'_>, together: Together<'_>) -> Self {
+        Self {
+            armed: linux::Armed::arm(watched, FOLDERS, Some(together), false),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn arm_together(_: Watched<'_>, _: Together<'_>) -> Self {
+        Self {}
+    }
+
     /// [`Observer::arm`] that watches at most `bound` folders.
     #[cfg(target_os = "linux")]
     pub fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
         Self {
-            armed: linux::Armed::arm(watched, bound, false),
+            armed: linux::Armed::arm(watched, bound, None, false),
         }
     }
 
@@ -149,7 +179,7 @@ impl Observer {
     #[cfg(target_os = "linux")]
     pub fn arm_wide(watched: Watched<'_>) -> Self {
         Self {
-            armed: linux::Armed::arm(watched, WIDE, true),
+            armed: linux::Armed::arm(watched, WIDE, None, true),
         }
     }
 

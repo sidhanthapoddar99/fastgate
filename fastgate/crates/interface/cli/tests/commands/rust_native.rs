@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::fs;
 
 const CONFIG: &str = r#"
-[share]
+[machine]
 cpu = "2"
 memory = "512MiB"
 

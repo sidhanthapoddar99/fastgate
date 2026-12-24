@@ -19,7 +19,7 @@ pub(super) struct Options {
 impl Options {
     pub(super) fn of(go: &GoTest, ctx: &RunCtx<'_>) -> Self {
         Self {
-            width: fastgate_run::width::test_width(go.threads, ctx.width).to_string(),
+            width: fastgate_run::width::test_width(go.parallel, ctx.width).to_string(),
             trimpath: Trimpath::of(go.trimpath, &ctx.run.env),
             rebuild: false,
             goflags: goflags::of(&ctx.run.env),

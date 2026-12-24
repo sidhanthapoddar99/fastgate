@@ -8,7 +8,7 @@ mod served;
 mod session;
 pub(in crate::commands) mod workers;
 
-pub(crate) use served::Databases;
+pub(crate) use served::{Databases, known_databases};
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};

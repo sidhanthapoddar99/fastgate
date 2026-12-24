@@ -1,6 +1,6 @@
 //! Typed setting readers built on [`Resolver`].
 
-use super::{Resolver, Spec, wide_threads_paths};
+use super::{Resolver, Spec, wide_parallel_paths};
 use crate::config::build::duration;
 use crate::config::de::{Sink, read};
 use crate::config::keys::project::{OneTarget, Rung, Runner, Tier};
@@ -14,7 +14,6 @@ use crate::config::tree::{Entry, Node, Value};
 use fastgate_diag::Diagnostic;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 impl Resolver {
@@ -64,9 +63,12 @@ impl Resolver {
         self.budget(wide_budget_paths(runner), faults)
     }
 
-    pub fn target_threads(&self, target: &str, runner: Runner, rung: Rung) -> Option<NonZeroU32> {
-        let wide = wide_threads_paths(runner, rung);
-        self.setting(Some(&["target", target, "threads"]), wide)
+    /// Whether a test runner's or a check tool's target may use more than one thread at once: it
+    /// may, unless a layer says no.
+    pub fn target_parallel(&self, target: &str, runner: Runner, rung: Rung) -> bool {
+        let wide = wide_parallel_paths(runner, rung);
+        self.setting(Some(&["target", target, "parallel"]), wide)
+            .unwrap_or(true)
     }
 
     pub fn rust_build_once(&self) -> bool {

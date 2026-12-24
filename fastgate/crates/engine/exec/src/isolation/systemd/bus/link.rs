@@ -3,17 +3,19 @@
 //! none.
 
 use super::CallError;
-use crate::isolation::systemd::client::elapsed;
+use crate::isolation::systemd::client::{elapsed, given_up};
+use crate::process::placing::nap;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 use rustix::net::sockopt::{Timeout, set_socket_timeout};
 use rustix::net::{
-    AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect, recv,
-    send, socket_with,
+    self as net, AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
+    connect, recv, socket_with,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
+use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -26,10 +28,27 @@ const START: usize = 16;
 /// Far more than the properties of one unit take.
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 
+#[derive(Debug)]
 pub(super) struct Link {
     socket: OwnedFd,
     /// What the bus sent and no one has taken yet.
     received: Vec<u8>,
+}
+
+/// What went out on a link, and the replies that came so far.
+#[derive(Debug)]
+pub(super) struct Calls {
+    /// The place of each request that has no reply yet, by its serial number.
+    waiting: BTreeMap<NonZeroU32, usize>,
+    replies: Vec<(usize, Message)>,
+}
+
+impl Calls {
+    /// The replies in the order of their requests.
+    pub(super) fn replies(mut self) -> Vec<Message> {
+        self.replies.sort_by_key(|(request, _)| *request);
+        self.replies.into_iter().map(|(_, reply)| reply).collect()
+    }
 }
 
 impl Link {
@@ -61,8 +80,10 @@ impl Link {
                 answer.trim_end()
             )));
         }
-        let replies = link.replies(&[hello], end)?;
-        if replies
+        let mut greeted = calls(&[hello]);
+        link.hear(&mut greeted, end)?;
+        if greeted
+            .replies()
             .iter()
             .any(|reply| reply.message_type() == Type::Error)
         {
@@ -72,12 +93,19 @@ impl Link {
     }
 
     /// Sends `requests` in one write and waits for the reply to each, which can be an error reply.
-    /// After a failure the link must not be used again, because a reply can still come.
+    /// After a failure the link must not be used for another call, because a reply can still come.
     pub(super) fn call(
         &mut self,
         requests: &[Message],
         end: Instant,
     ) -> Result<Vec<Message>, CallError> {
+        let mut sent = self.send(requests, end)?;
+        self.hear(&mut sent, end).map_err(CallError::Unanswered)?;
+        Ok(sent.replies())
+    }
+
+    /// Sends `requests` in one write.
+    pub(super) fn send(&mut self, requests: &[Message], end: Instant) -> Result<Calls, CallError> {
         let bytes: Vec<u8> = requests
             .iter()
             .flat_map(|request| request.data().iter().copied())
@@ -91,7 +119,7 @@ impl Link {
                 false => CallError::Unanswered(why),
             });
         }
-        self.replies(requests, end).map_err(CallError::Unanswered)
+        Ok(calls(requests))
     }
 
     /// Makes every later send on this link fail, as one to a closed bus does.
@@ -104,7 +132,7 @@ impl Link {
     fn write(&mut self, bytes: &mut &[u8], end: Instant) -> io::Result<()> {
         while !bytes.is_empty() {
             left(end)?;
-            match send(&self.socket, bytes, SendFlags::NOSIGNAL) {
+            match net::send(&self.socket, bytes, SendFlags::NOSIGNAL) {
                 Ok(sent) => *bytes = &bytes[sent..],
                 Err(Errno::AGAIN) => self.wait(PollFlags::OUT, end)?,
                 Err(Errno::INTR) => {}
@@ -114,13 +142,10 @@ impl Link {
         Ok(())
     }
 
-    /// The reply to each of `requests`, in their order. What else the bus sends, such as a signal,
-    /// is dropped.
-    fn replies(&mut self, requests: &[Message], end: Instant) -> io::Result<Vec<Message>> {
-        let serials = requests.iter().map(|r| r.primary_header().serial_num());
-        let mut waiting: BTreeMap<_, _> = serials.zip(0..).collect();
-        let mut replies = Vec::with_capacity(requests.len());
-        while !waiting.is_empty() {
+    /// Waits until each of the calls `sent` on this link has its reply. After `end` a later wait can
+    /// go on. What else the bus sends, such as a signal, is dropped.
+    pub(super) fn hear(&mut self, sent: &mut Calls, end: Instant) -> io::Result<()> {
+        while !sent.waiting.is_empty() {
             self.fill(START, end)?;
             let (_, length) =
                 PrimaryHeader::parse_with_len(&self.received).map_err(io::Error::other)?;
@@ -133,13 +158,12 @@ impl Link {
             let answers = matches!(message.message_type(), Type::MethodReturn | Type::Error);
             let request = (message.header().reply_serial())
                 .filter(|_| answers)
-                .and_then(|serial| waiting.remove(&serial));
+                .and_then(|serial| sent.waiting.remove(&serial));
             if let Some(request) = request {
-                replies.push((request, message));
+                sent.replies.push((request, message));
             }
         }
-        replies.sort_by_key(|(request, _)| *request);
-        Ok(replies.into_iter().map(|(_, reply)| reply).collect())
+        Ok(())
     }
 
     /// One line of the greeting, with its end.
@@ -172,11 +196,21 @@ impl Link {
     }
 
     fn wait(&self, ready: PollFlags, end: Instant) -> io::Result<()> {
-        let left = Timespec::try_from(left(end)?).map_err(io::Error::other)?;
+        let left = nap(left(end)?).ok_or_else(given_up)?;
+        let left = Timespec::try_from(left).map_err(io::Error::other)?;
         match poll(&mut [PollFd::new(&self.socket, ready)], Some(&left)) {
             Ok(_) | Err(Errno::INTR) => Ok(()),
             Err(why) => Err(why.into()),
         }
+    }
+}
+
+/// `requests` that have just gone out.
+fn calls(requests: &[Message]) -> Calls {
+    let serials = requests.iter().map(|r| r.primary_header().serial_num());
+    Calls {
+        waiting: serials.zip(0..).collect(),
+        replies: Vec::with_capacity(requests.len()),
     }
 }
 

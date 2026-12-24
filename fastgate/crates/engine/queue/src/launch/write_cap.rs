@@ -19,7 +19,7 @@ enum Source {
 
 impl Meter {
     pub(super) fn start(limit: u64, slice: Option<&HeldUnit>) -> Result<Self, String> {
-        let (mode, before) = if let Some(before) = slice.and_then(HeldUnit::write_bytes) {
+        let (mode, before) = if let Some(before) = slice.and_then(|unit| unit.write_bytes().ok()) {
             (Source::Cgroup, before)
         } else {
             (Source::ProcessTree, process_writes("baseline", false)?)
@@ -46,8 +46,13 @@ impl Meter {
     ) -> Result<Option<String>, String> {
         let after = match self.mode {
             Source::Cgroup => slice
-                .and_then(HeldUnit::write_bytes)
-                .ok_or_else(|| unavailable("the owned cgroup counter could not be read"))?,
+                .ok_or_else(|| unavailable("the run's own cgroup is not known"))?
+                .write_bytes()
+                .map_err(|why| {
+                    unavailable(format_args!(
+                        "the owned cgroup counter could not be read: {why}"
+                    ))
+                })?,
             Source::ProcessTree => match payload {
                 Some(child) => sample_payload(child, || process_writes("poll", false))?,
                 None => process_writes("final", true)?,

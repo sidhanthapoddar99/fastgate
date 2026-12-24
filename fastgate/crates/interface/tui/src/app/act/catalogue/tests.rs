@@ -52,22 +52,19 @@ fn said(stage: &mut Stage) -> String {
 }
 
 #[test]
-fn a_number_typed_on_project_is_saved_in_the_project_file_and_said() {
-    let mut stage = on(Page::Project);
-    open(&mut stage, "test.threads");
+fn a_number_typed_on_global_is_saved_in_the_global_file_and_said() {
+    let mut stage = on(Page::Global);
+    open(&mut stage, "log.keep");
     let shown = stage.screen(120, 40);
     assert!(shown.contains("Where it is set"), "{shown}");
-    assert!(shown.contains("New value for the project file"), "{shown}");
+    assert!(shown.contains("New value for the global file"), "{shown}");
     stage.press("ctrl+u 12 enter");
     let change = Change::Set(Value::Number(12));
-    assert_eq!(
-        sent(&stage),
-        [(Layer::Project, "test.threads".into(), change)]
-    );
+    assert_eq!(sent(&stage), [(Layer::Global, "log.keep".into(), change)]);
     assert!(matches!(stage.app().mode, Mode::Page), "the save closed it");
     assert_eq!(
         said(&mut stage),
-        "test.threads: 12 saved in ~/projects/fastgate/.worktrees/slot-3/fastgate.toml."
+        "log.keep: 12 saved in ~/.fastgate/fastgate.toml."
     );
 }
 

@@ -49,7 +49,7 @@ fn a_stopped_sibling_runs_its_sigterm_cleanup_and_exits_early() {
         root.join("fastgate.toml"),
         format!(
             r#"
-[share]
+[machine]
 cpu = "2"
 memory = "384MiB"
 
@@ -164,7 +164,7 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
             "[target.{name}]\nrunner = 'command'\ntimeout = '60s'\ncommand = ['sh', '-c', '''{script}''']\n"
         )
     };
-    let mut config = String::from("[share]\ncpu = '8'\nmemory = '1GiB'\n");
+    let mut config = String::from("[machine]\ncpu = '8'\nmemory = '1GiB'\n");
     let mut ready = String::from("true");
     for name in SIBLINGS {
         let ignores = "trap '' TERM; echo $$ > NAME.pid; touch NAME.ready; \

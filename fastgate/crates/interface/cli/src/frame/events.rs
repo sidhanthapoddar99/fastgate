@@ -10,12 +10,14 @@ mod live;
 mod log;
 mod observe;
 pub(crate) mod seen;
+mod view;
 mod wire;
 pub(crate) mod worker;
 pub(crate) use agent::{result as agent_result, skipped};
 pub(super) use foreground::{Foreground, stopped};
 pub(crate) use log::{Place as LogPlace, report_text, save};
 pub(crate) use observe::Plan;
+pub(crate) use view::View;
 
 use super::emit::{self, Printed};
 use crate::commands::vulnerabilities::{self, Judged};
@@ -26,6 +28,7 @@ use crate::runview::{
     verdict::{self, Action},
 };
 use fastgate_base::sync::lock;
+use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_queue::store::Board;
 use fastgate_workspace::git::Place;
@@ -61,6 +64,19 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    /// Without a flag that says it: a terminal gets the live view, and a pipe, where agents read,
+    /// gets the agent's compact lines.
+    pub(crate) fn of_output(json: bool) -> Self {
+        use std::io::IsTerminal;
+        if json {
+            Self::Json
+        } else if std::io::stdout().is_terminal() {
+            Self::Live
+        } else {
+            Self::Agent
+        }
+    }
+
     pub(crate) fn json(self) -> bool {
         matches!(self, Self::Json | Self::Events)
     }
@@ -116,13 +132,18 @@ enum Line {
 
 impl Stream {
     pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
+        Self::since(Instant::now(), mode, max_output)
+    }
+
+    /// The same for a command that `started` before.
+    fn since(started: Instant, mode: Mode, max_output: usize) -> Self {
         let (send, receive) = mpsc::sync_channel(QUEUED_LINES);
         let state: Arc<Mutex<State>> = Arc::default();
-        let ticker = wire::Ticker::new(state.clone(), mode);
+        let ticker = wire::Ticker::new(state.clone(), mode, started);
         let writer = std::thread::spawn(move || write_live(&receive, &ticker));
         let live = Live {
             mode,
-            started: Instant::now(),
+            started,
             max_output,
             state,
             output: Some(send),
@@ -216,6 +237,9 @@ impl Stream {
             retain(retention, doc, printed, self.live.mode);
         }
         state.progress.describe(doc, elapsed_ms);
+        if printed.exit == INTERRUPTED {
+            state.progress.name_running(doc);
+        }
         agree_with_exit(doc, printed.exit);
         let fault = written.log_fault.as_deref().or(state.progress.log_fault());
         let log_path = log::describe(
@@ -245,6 +269,7 @@ impl Stream {
         if let Some(costs) = &costs {
             doc["short_id"] = json!(costs.command.short_id);
             doc["fastgate"] = json!(costs.command.fastgate);
+            doc["widths"] = json!(costs.command.widths);
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
@@ -325,6 +350,13 @@ impl Live {
     pub(crate) fn granted(&self, memory: u64, threads: u32) {
         if let Some(origin) = &mut self.lock().origin {
             origin.granted(memory, threads);
+        }
+    }
+
+    /// What its own grant held, once its work ended.
+    pub(crate) fn held(&self, widths: Option<Widths>) {
+        if let Some(origin) = &mut self.lock().origin {
+            origin.widths = widths;
         }
     }
 

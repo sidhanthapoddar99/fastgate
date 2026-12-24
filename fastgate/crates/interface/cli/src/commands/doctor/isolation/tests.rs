@@ -93,7 +93,7 @@ fn the_linux_isolation_blocks_keep_their_pinned_words() {
   cpu-time: exact · the CPU time: measured
   writes: lower-bound (the per-tree write counter) · the bytes written: at least the number shown
   cap-evidence: kernel-events · the kernel counts the processes it killed at the cap
-  pressure: read (/proc/pressure/memory) · the queue starts nothing while memory pressure is high
+  pressure: read (/proc/pressure/memory) · the queue starts nothing while memory is short and its pressure is high
   load: read (/proc/loadavg) · a report says when the machine was over-full
 "
     );
@@ -124,7 +124,7 @@ fn the_linux_isolation_blocks_keep_their_pinned_words() {
             "cpu-time | absent | - | the CPU time: not measured",
             "writes | lower-bound | the per-tree write counter | the bytes written: at least the number shown",
             "cap-evidence | absent | - | fastgate cannot tell whether a memory limit acted",
-            "pressure | read | /proc/pressure/memory | the queue starts nothing while memory pressure is high",
+            "pressure | read | /proc/pressure/memory | the queue starts nothing while memory is short and its pressure is high",
             "load | read | /proc/loadavg | a report says when the machine was over-full",
         ]
     );

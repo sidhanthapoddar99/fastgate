@@ -8,10 +8,10 @@ use super::seen::CaseSeen;
 use crate::frame::emit::Printed;
 use crate::runview::failures::Failure;
 use crate::runview::model::Model;
-use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
+use crate::runview::model::{Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
-use fastgate_base::progress::waits_for_room;
+use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
 use fastgate_workspace::git::Place;
 use serde_json::Value;
 use std::time::Instant;
@@ -20,7 +20,7 @@ use std::time::Instant;
 const MORE_CAUSE: usize = 2;
 
 /// `fastgate run: 14 targets · about 1,203 cases · about 1m40s`, with the queue wait if any.
-pub(super) fn start_line(snap: &Snapshot) -> String {
+pub(super) fn start_line(command: &str, snap: &Snapshot) -> String {
     let expected = snap.cases.expected.map_or_else(
         || "cases unknown".to_owned(),
         |n| format!("about {}", cases(n)),
@@ -29,10 +29,10 @@ pub(super) fn start_line(snap: &Snapshot) -> String {
         || "time unknown".to_owned(),
         |ms| format!("about {}", millis(Some(ms))),
     );
-    let mut line = format!(
-        "fastgate run: {} · {expected} · {time}",
-        targets(snap.targets_total)
-    );
+    let mut line = match snap.targets_total {
+        0 => format!("fastgate {command}: no test target · {time}"),
+        n => format!("fastgate {command}: {} · {expected} · {time}", targets(n)),
+    };
     if let Some(queue) = &snap.queue {
         line.push_str(&format!(" · {}", wait_text(&queue.wait, queue.start_ms)));
     }
@@ -147,14 +147,44 @@ fn status(snap: &Snapshot) -> String {
         0 => String::new(),
         n => format!(", {} failed", count(n)),
     };
-    let waits = waits(snap).map_or_else(String::new, |waits| format!(" · {waits}"));
+    let more = [units(snap), waits(snap), late(all_late(snap), snap)];
+    let more = more.into_iter().flatten();
+    let more: String = more.map(|more| format!(" · {more}")).collect();
+    if snap.targets_total == 0 {
+        return format!("{spent}{more}");
+    }
     format!(
-        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{waits}",
+        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{more}",
         snap.targets_ended,
         snap.targets_total,
         count(snap.cases.done),
         millis(snap.left_ms),
     )
+}
+
+/// `lint clippy runs for 58s`: the units of a gate's own rungs that go on now.
+fn units(snap: &Snapshot) -> Option<String> {
+    let running = |t: &&TargetSnapshot| t.unit && t.state == State::Running;
+    let running = snap.targets.iter().filter(running);
+    let said: Vec<_> = running
+        .map(|t| format!("{} runs for {}", t.name, millis(Some(t.spent_ms))))
+        .collect();
+    (!said.is_empty()).then(|| single_line(&said.join(", ")))
+}
+
+/// The one that has gone on longest of what is `late`, and how many more are.
+pub(super) fn late<'l>(
+    late: impl Iterator<Item = (&'l str, &'l Late)>,
+    snap: &Snapshot,
+) -> Option<String> {
+    let said = longest_late(late, snap.spent_ms, |ms| millis(Some(ms)));
+    said.map(|said| single_line(&said))
+}
+
+/// What is late of every target.
+pub(super) fn all_late(snap: &Snapshot) -> impl Iterator<Item = (&str, &Late)> {
+    let named = snap.targets.iter().map(|t| (t.name.as_str(), &t.late));
+    named.flat_map(|(name, late)| late.iter().map(move |late| (name, late)))
 }
 
 /// Which target waits for room to start a command, and what the machine lacks.
@@ -256,14 +286,14 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
     if kept.is_some() {
         printed.stderr.clear();
     }
-    printed.stdout = result(doc, max, kept);
+    // With a log kept, stderr is cleared, so an error's notes are printed here; without one, stderr
+    // prints every diagnostic whole.
+    printed.stdout = result(doc, max, (kept, kept.is_some()));
 }
 
-/// What `end` prints. `gate` shows the same for its test step.
-pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
-    // With a log kept, stderr is cleared, so an error's notes, which often hold its cause, are
-    // printed here; without one, stderr prints every diagnostic whole.
-    let noted = kept.is_some();
+/// What `end` prints, and with `noted` the notes of an error, which often hold its cause. `gate`
+/// shows the same for its test step.
+pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool)) -> String {
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc));
     if noted {
@@ -380,7 +410,7 @@ fn warning_lines(doc: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Coded notes and shared preparation changes need a line on every run.
+/// Coded notes, shared preparation changes and passes that matched in vain need a line on every run.
 pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '_ {
     rows(doc, "targets")
         .flat_map(|target| std::iter::once(target).chain(rows(target, "parts")))
@@ -399,6 +429,7 @@ pub(super) fn cache_information(doc: &Value) -> impl Iterator<Item = String> + '
                     ))
                 })
         })
+        .chain(crate::runview::cache::unused_passes(doc))
 }
 
 /// The headless end: nothing, unless no log could keep the result, when the diagnostics and why
