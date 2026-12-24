@@ -82,7 +82,7 @@ impl Silent {
         let said = answers.said_instead(&why).unwrap();
         let starts = std::fs::read_to_string(self.dir.path().join("starts")).unwrap();
         let ms = answers.waits().took(&why).expect("a wait");
-        (why + &said, ms, starts.lines().count())
+        (format!("{why}{said}"), ms, starts.lines().count())
     }
 }
 

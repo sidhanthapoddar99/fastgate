@@ -191,6 +191,39 @@ fn a_mise_too_old_to_list_its_config_files_is_asked_for_its_variables() {
     }
 }
 
+/// In a new checkout, mise reads no config file before somebody trusts it. The run names the file and the
+/// command, and nothing else of what mise printed. A pass comes with the trust.
+#[test]
+fn a_config_file_that_mise_does_not_trust_is_named_with_the_command_that_trusts_it() {
+    if guard_off() {
+        return;
+    }
+    let (project, tools) = (project(), Tools::new());
+    tools.write("local.toml", "[env]\nFLAVOUR = 'one'\n");
+    let file = tools.dir().join("local.toml").display().to_string();
+    tools.lists_no_configs(&format!(
+        "mise ERROR error parsing config file: {file}: made-up-line\nmise ERROR Config files in {file} \
+         are not trusted.\nTrust them with `mise trust`. See https://mise.jdx.dev for more.\n"
+    ));
+    runs(&project, &tools, "fresh");
+    let report = runs(&project, &tools, "fresh");
+    let [told] = &report["diagnostics"].as_array().unwrap()[..] else {
+        panic!("one warning: {report:#}");
+    };
+    assert_eq!(told["code"], "FG4026", "{told:#}");
+    assert_eq!(told["next"], format!("mise trust {file}"), "{told:#}");
+    let cause = told["cause"].as_str().unwrap();
+    let because =
+        format!("config ls --json` did not succeed, because mise does not trust `{file}`");
+    assert!(cause.contains(&because), "{cause}");
+    assert!(!report.to_string().contains("made-up-line"), "{report:#}");
+
+    std::fs::remove_file(tools.dir().join("usage")).unwrap();
+    tools.configures("[tools]\nnode = '22'\n", &[]);
+    runs(&project, &tools, "fresh");
+    runs(&project, &tools, "reused");
+}
+
 /// The stand-ins lead to a link named `mise`, and it to a file with another name.
 #[test]
 fn a_mise_whose_file_has_another_name_counts_like_any_other() {
