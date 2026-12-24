@@ -67,14 +67,14 @@ fn begin_outgrown<'g>(graphs: impl Iterator<Item = &'g Kept>, until: Instant) ->
     large.sort_unstable_by(|one, other| other.cmp(one));
     let in_time = large.iter().take_while(|_| Instant::now() < until);
     // Trouble with a graph is for the next run that writes into it, which says it.
-    let anew = |folder: &Path| begin_if_outgrown(folder).unwrap_or(false);
+    let anew = |folder: &Path| begin_if_outgrown(folder, until).unwrap_or(false);
     in_time.filter(|(_, folder)| anew(folder)).count()
 }
 
-fn begin_if_outgrown(folder: &Path) -> Answer<bool> {
+fn begin_if_outgrown(folder: &Path, until: Instant) -> Answer<bool> {
     let mut graph = Graph::open(folder)?;
     // This takes a while, and runs may write into it meanwhile. It only grows by that.
-    if !graph.has_outgrown()? {
+    if !graph.has_outgrown(&|| Instant::now() >= until)? {
         return Ok(false);
     }
     graph.begin_anew(PATIENCE).map(|new| new.is_some())

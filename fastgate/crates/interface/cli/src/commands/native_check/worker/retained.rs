@@ -95,7 +95,7 @@ impl Retained {
         match self.dropped.get(unit.name()) {
             Some(dropped) => Checked {
                 status: dropped.verdict,
-                clean: None,
+                coverage: None,
             },
             None => super::reuse::checked(unit),
         }
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(late.status(), Status::NotRun);
         let checked = retained.checked(&late);
         assert_eq!(checked.status, TargetStatus::Failed);
-        assert!(checked.clean.is_none());
+        assert!(checked.coverage.is_none());
     }
 
     #[test]

@@ -48,15 +48,50 @@ impl Graph {
     }
 
     /// Whether the graph takes far more room than the newest result of each work that it knows.
-    /// It reads much, so ask only when nobody waits.
-    pub fn has_outgrown(&mut self) -> Answer<bool> {
+    /// It reads much, so ask only when nobody waits. Once `stop` says so it breaks off, and then the
+    /// graph has not outgrown them, as far as anybody knows.
+    pub fn has_outgrown(&mut self, stop: &dyn Fn() -> bool) -> Answer<bool> {
         self.refresh()?;
         let packs: u64 = self.packs.iter().map(Pack::len).sum();
-        Ok(packs + self.log.len() > TIMES.saturating_mul(self.newest_results()?))
+        let size = packs + self.log.len();
+        let newest = self.newest_results(stop)?;
+        Ok(newest.is_some_and(|bytes| size > TIMES.saturating_mul(bytes)))
     }
 
-    /// The bytes that the newest result of each name takes, with all that it points at.
-    fn newest_results(&self) -> Answer<u64> {
+    /// The bytes that the newest result of each name takes, with all that it points at. `None` when
+    /// `stop` came before they were counted.
+    fn newest_results(&self, stop: &dyn Fn() -> bool) -> Answer<Option<u64>> {
+        let Some(newest) = self.newest_of_each(stop)? else {
+            return Ok(None);
+        };
+        let mut sets: BTreeSet<NameSet> = BTreeSet::new();
+        let mut things: BTreeSet<(Thing, u32)> = BTreeSet::new();
+        let mut bytes: u64 = newest.values().map(|one| one.bytes).sum();
+        things.extend(newest.keys().map(|name| (Thing::Name, name.0)));
+        for one in newest.into_values() {
+            sets.extend(one.sets);
+            let details = one.details.into_iter();
+            things.extend(details.map(|detail| (Thing::Detail, detail.0)));
+        }
+        for set in sets {
+            if stop() {
+                return Ok(None);
+            }
+            things.insert((Thing::Set, set.0));
+            let entries = self.entries_of(set)?.into_iter();
+            things.extend(entries.map(|entry| (Thing::Name, entry.name.0)));
+        }
+        for (thing, number) in things {
+            if stop() {
+                return Ok(None);
+            }
+            bytes += self.thing(thing, number)?.len() as u64;
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The newest result of each name. `None` when `stop` came before all works were read.
+    fn newest_of_each(&self, stop: &dyn Fn() -> bool) -> Answer<Option<BTreeMap<Name, Newest>>> {
         let mut works: BTreeSet<u128> = self.news.works.keys().copied().collect();
         for pack in &self.packs {
             pack.each_keyed(Keyed::Work, 0..=u128::MAX, |key, _| {
@@ -65,6 +100,9 @@ impl Graph {
         }
         let mut newest: BTreeMap<Name, Newest> = BTreeMap::new();
         for work in works {
+            if stop() {
+                return Ok(None);
+            }
             let Some(stored) = self.stored(Print::from_key(work))? else {
                 continue;
             };
@@ -76,25 +114,7 @@ impl Graph {
                 newest.insert(name, Newest::of(last));
             }
         }
-        let mut sets: BTreeSet<NameSet> = BTreeSet::new();
-        let mut details: BTreeSet<Detail> = BTreeSet::new();
-        let mut names: BTreeSet<Name> = newest.keys().copied().collect();
-        let mut bytes: u64 = newest.values().map(|one| one.bytes).sum();
-        for one in newest.into_values() {
-            sets.extend(one.sets);
-            details.extend(one.details);
-        }
-        for set in sets {
-            bytes += self.thing(Thing::Set, set.0)?.len() as u64;
-            names.extend(self.entries_of(set)?.into_iter().map(|entry| entry.name));
-        }
-        for detail in details {
-            bytes += self.thing(Thing::Detail, detail.0)?.len() as u64;
-        }
-        for name in names {
-            bytes += self.thing(Thing::Name, name.0)?.len() as u64;
-        }
-        Ok(bytes)
+        Ok(Some(newest))
     }
 }
 

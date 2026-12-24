@@ -845,6 +845,7 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 mod build_folders;
 mod compared;
 mod graph;
+mod graph_checks;
 #[cfg(all(test, unix))]
 mod ignored_script;
 #[cfg(all(test, unix))]

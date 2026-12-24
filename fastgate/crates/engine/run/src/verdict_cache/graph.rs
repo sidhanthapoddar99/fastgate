@@ -207,7 +207,10 @@ impl Run<'_> {
             None if !self.names_all(target, pending) => {
                 return Err("its report does not name all that it rests on");
             }
-            None => found_red(target)?,
+            None => match self.coverage.get(name) {
+                Some(over) => (End::Red, Things::covered(&over.covered), true),
+                None => found_red(target)?,
+            },
         };
         let choice = &pending.choice;
         let key = self.work_key(name, choice);
@@ -240,8 +243,8 @@ impl Run<'_> {
     }
 
     fn found_green(&self, target: &str, proved: &Proved) -> (End, Things, bool) {
-        if let Some(clean) = self.clean.get(target) {
-            return (End::Green, Things::covered(&clean.covered), true);
+        if let Some(over) = self.coverage.get(target) {
+            return (End::Green, Things::covered(&over.covered), true);
         }
         let (names, counts) = (&proved.names, &proved.pass.counts);
         let complete =

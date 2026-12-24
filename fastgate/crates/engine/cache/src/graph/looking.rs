@@ -7,7 +7,7 @@ use super::numbers::{Role, Says};
 use super::question::{List, PassSide, Proved, Question, Reply};
 use super::row::{Built, Origin, checkout};
 use super::work::Work;
-use fastgate_graph::{Answer, Name, NameSet, Outcome, Print, RunGraph, State, Work as Known};
+use fastgate_graph::{Answer, Name, NameSet, Outcome, Print, RunGraph, Seq, State, Work as Known};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -231,7 +231,10 @@ fn detail(outcome: &Outcome, says: Says) -> Option<fastgate_graph::Detail> {
 /// Why a work with no green that counts has none.
 fn ended(known: &Known) -> &'static str {
     let Some(last) = &known.last else {
-        return "no attempt of this work ended with a result";
+        return match known.last_red > Seq::default() {
+            true => "this work failed, and its run could not say all that it rested on",
+            false => "no attempt of this work ended with a result",
+        };
     };
     if last.outcome.state != State::Green || known.last_red > last.started {
         return "this work failed since its last green";

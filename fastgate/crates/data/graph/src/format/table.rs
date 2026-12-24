@@ -1,7 +1,7 @@
 //! The tables of the graph, in the log's memory and in the packed files alike.
 
 /// Things that get a number when they are made and never change after that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Thing {
     Name,
     Set,

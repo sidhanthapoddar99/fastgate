@@ -7,7 +7,7 @@ use crate::verdict_cache::Mark;
 use fastgate_cache::ordinary::{Results, Why};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::TARGET_FAILED;
-use fastgate_graph::{Entry, Graph, Print, Proof, RunGraph, State};
+use fastgate_graph::{Entry, Graph, NameSet, Print, Proof, RunGraph, State};
 use fastgate_store::run_graphs;
 use fastgate_workspace::config::keys::target::CacheInputs;
 
@@ -27,13 +27,13 @@ fn ran(case: &Case, asks: Asks, report: impl FnOnce() -> TargetReport) -> Result
 }
 
 /// What the only graph of the machine holds.
-struct Held {
-    graph: Graph,
+pub(super) struct Held {
+    pub(super) graph: Graph,
     folder: std::path::PathBuf,
 }
 
 impl Held {
-    fn of(case: &Case) -> Option<Self> {
+    pub(super) fn of(case: &Case) -> Option<Self> {
         let mut all = run_graphs::all(&case.checkout.home).unwrap();
         let kept = all.pop()?;
         assert!(all.is_empty(), "one project has one graph");
@@ -42,6 +42,16 @@ impl Held {
             graph,
             folder: kept.folder,
         })
+    }
+
+    /// The names in `set`, each with its role.
+    pub(super) fn texts(&mut self, set: NameSet) -> Vec<(u8, String)> {
+        let entries: Vec<Entry> = self.graph.entries(set).unwrap();
+        let text = |entry: Entry| {
+            let (_, text) = self.graph.text(entry.name).unwrap();
+            (entry.role, String::from_utf8(text).unwrap())
+        };
+        entries.into_iter().map(text).collect()
     }
 }
 
@@ -111,15 +121,7 @@ fn a_green_run_leaves_a_row_with_all_that_it_rests_on() {
         "its build read a file beside the checkout"
     );
     let mut held = Held::of(&case).unwrap();
-    let mut texts = |set| {
-        let entries: Vec<Entry> = held.graph.entries(set).unwrap();
-        let text = |entry: Entry| {
-            let (_, text) = held.graph.text(entry.name).unwrap();
-            (entry.role, String::from_utf8(text).unwrap())
-        };
-        entries.into_iter().map(text).collect::<Vec<_>>()
-    };
-    let reads = texts(outcome.reads);
+    let reads = held.texts(outcome.reads);
     let has = |role, end: &str| {
         let is = |(own, text): &(u8, String)| *own == role && text.ends_with(end);
         assert!(reads.iter().any(is), "{end} as {role}: {reads:?}");
@@ -130,7 +132,7 @@ fn a_green_run_leaves_a_row_with_all_that_it_rests_on() {
     has(16, "read-by-the-build");
     let found = outcome.found.expect("a list");
     assert!(found.complete);
-    assert_eq!(texts(found.names), [(32, "t::ok".to_owned())]);
+    assert_eq!(held.texts(found.names), [(32, "t::ok".to_owned())]);
     assert!(!held.folder.join("run-graph.log").exists());
 }
 

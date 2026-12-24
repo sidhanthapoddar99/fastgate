@@ -102,6 +102,32 @@ fn both_run_what_nobody_proved() {
     assert!(without.iter().all(|it| *it == (None, Vec::new(), None)));
 }
 
+/// A build that broke off, such as one with an error of the compiler, is the most common failure.
+#[test]
+fn a_failure_without_a_result_is_told_from_an_attempt_that_was_stopped() {
+    let case = Case::new();
+    let after = |report: TargetReport| {
+        let red = report.status == TargetStatus::Failed;
+        let end = |run: &mut Run<'_>| {
+            run.mark("t", Mark::Start);
+            if red {
+                run.mark("t", Mark::Red { since: None });
+            }
+        };
+        case.note(Asks::All, || report, end);
+        why(&compared(&case, Asks::All, || case.green()))
+            .1
+            .to_owned()
+    };
+    let stopped = after(super::graph::stopped(&case));
+    assert_eq!(stopped, "no attempt of this work ended with a result");
+    case.checkout.write("read.txt", "after\n");
+    let mut broke = case.red();
+    broke.cases.clear();
+    let unsaid = "this work failed, and its run could not say all that it rested on";
+    assert_eq!(after(broke), unsaid);
+}
+
 #[test]
 fn a_pass_from_before_the_graph_is_one_that_only_the_passes_know() {
     let case = Case::new();

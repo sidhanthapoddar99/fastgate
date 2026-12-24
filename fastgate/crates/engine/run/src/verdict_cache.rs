@@ -49,7 +49,7 @@ pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::{started, unsaid};
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
-pub use checks::{Check, Checked, Clean, covered};
+pub use checks::{Check, Checked, Coverage, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
@@ -162,9 +162,9 @@ pub struct Run<'a> {
     looked: BTreeSet<String>,
     /// The parts that ran fresh. A run's report holds only what they add up to.
     leaves: Vec<TargetReport>,
-    /// The checks that a tool makes, and of those that ran fresh the ones that found nothing.
+    /// The checks that a tool makes, and what each that ran fresh to its end went over.
     checked: BTreeMap<String, Check>,
-    clean: BTreeMap<String, Clean>,
+    coverage: BTreeMap<String, Coverage>,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// The targets whose fresh pass this run stored.
@@ -413,7 +413,7 @@ impl<'a> Run<'a> {
             looked: BTreeSet::new(),
             leaves: Vec::new(),
             checked: BTreeMap::new(),
-            clean: BTreeMap::new(),
+            coverage: BTreeMap::new(),
             stored: BTreeSet::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),

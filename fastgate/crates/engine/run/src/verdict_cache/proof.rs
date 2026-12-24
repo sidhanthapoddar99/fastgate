@@ -28,7 +28,7 @@ impl Run<'_> {
         let run = self.loaded.config.runs.get(&target.name)?;
         if self.checked.contains_key(&target.name) {
             return Some(Proved {
-                pass: self.checked_pass(&target.name)?,
+                pass: self.checked_pass(target)?,
                 report: None,
                 names: CaseNames::default(),
             });

@@ -6,6 +6,7 @@ use crate::model::*;
 use crate::tests::play::make::{self, end, name, outcome, print, starts};
 use crate::{Graph, RunGraph, Trouble};
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
+use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -58,6 +59,27 @@ fn a_graph_that_somebody_is_at_is_not_begun_anew() {
     assert!(known[0].is_some());
 }
 
+/// Wherever the time is up, the look breaks off at once and nobody knows, so nothing goes.
+#[test]
+fn a_look_that_is_stopped_never_says_that_a_graph_has_outgrown_its_results() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let mut graph = Graph::open(folder.path()).expect("a graph");
+    for n in 0..180 {
+        result(&mut graph, n);
+    }
+    let looks = Cell::new(0);
+    let mut ends_at = |end: u32| {
+        looks.set(0);
+        let stop = || looks.replace(looks.get() + 1) == end;
+        graph.has_outgrown(&stop).expect("an answer")
+    };
+    assert!(ends_at(u32::MAX));
+    for end in 0..looks.get() {
+        assert!(!ends_at(end), "look {end}");
+        assert_eq!(looks.get(), end + 1);
+    }
+}
+
 #[test]
 fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -65,15 +87,27 @@ fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     for n in 0..60 {
         result(&mut graph, n);
     }
-    assert!(!graph.has_outgrown().expect("an answer"), "60 versions");
+    assert!(
+        !graph.has_outgrown(&|| false).expect("an answer"),
+        "60 versions"
+    );
     graph.fold(&|| false).expect("a fold");
-    assert!(!graph.has_outgrown().expect("an answer"), "and folded");
+    assert!(
+        !graph.has_outgrown(&|| false).expect("an answer"),
+        "and folded"
+    );
     for n in 60..180 {
         result(&mut graph, n);
     }
-    assert!(graph.has_outgrown().expect("an answer"), "180 versions");
+    assert!(
+        graph.has_outgrown(&|| false).expect("an answer"),
+        "180 versions"
+    );
     graph.fold(&|| false).expect("a fold");
-    assert!(graph.has_outgrown().expect("an answer"), "and folded");
+    assert!(
+        graph.has_outgrown(&|| false).expect("an answer"),
+        "and folded"
+    );
 
     let mut other = Graph::open(folder.path()).expect("the graph");
     let mut new = begun(graph);

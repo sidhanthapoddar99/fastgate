@@ -293,10 +293,12 @@ while it holds the graph's own locks, so no run writes into a graph that goes.
 
 A run writes one row for each target and check that ran: the files, tools and settings that the
 result rests on, what was asked, how it was built, which cases it found and how it ended. It reads
-and hashes no file for that. Where it does not know one of these, there is no row. A start is written
-before the first process, a failure is on the disk before the run tells of it, and the rows follow at
-the end. A run that its passes answer writes nothing. One with `--no-cache` looks nothing up,
-so it has no keys and writes no rows. It tells the graph only that a target ended red.
+and hashes no file for that. Where it does not know one of these, there is no row. So a lint or type
+check with findings has one, with the files that it covered. A build that broke off has none, because
+nobody knows what else it would have read. A start is written before the first process, a failure is
+on the disk before the run tells of it, and the rows follow at the end. A run that its passes answer
+writes nothing. One with `--no-cache` looks nothing up, so it has no keys and writes no rows. It tells
+the graph only that a target ended red.
 
 Each run also asks the graph what it would have done. The passes decide first and never wait for it.
 The graph answers from what it held before the run wrote anything of the target, and once the run is
