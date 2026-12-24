@@ -100,6 +100,14 @@ Fixed
 - **A file that one target makes no longer stops another one behind the same step.** When the command of a target made a file or a folder that Git ignores, the targets that waited for a shared step could not start, and the run ended with exit 3 (`FG6025`). Now they start. They keep their pass when each step names its `inputs` and none of them names the file. Otherwise they run without a stored pass, `fastgate why` names the file, and `FG6046` warns when a step may have read or made it. A file that Git lists, one that a step names and an installed package still stop them.
 - `FG6025` no longer names files beside the one that stopped the target.
 - **A narrowed Rust run no longer ends with exit 3 when Cargo answers slowly.** `run --changed` and `gate` ask Cargo which packages an edit reaches. Each process of the run asked again and gave Cargo 5 seconds. On a busy machine one of them got the answer and the next one did not, and the run ended with "could not verify the coordinator's execution recipe" (`FG6024`). Now Cargo has 60 seconds, as every other tool that fastgate asks. When it gives no answer in that time, no later process of the run asks again, and the target runs with all its packages.
+- **`run --changed` and `gate` no longer pass over an edit that only another target names.** A plain `fastgate run` always found such an edit. A run of what changed ended green, with nothing started for it, in these cases:
+  - A target has `covered-by` and `selection = "opt-in"`, and a file of its boundary or its `reads` changed. No name was needed for this one, so it could happen in the gate. Now the targets of its `covered-by` run.
+  - You typed the name of a target that covers another one, or of a single part of a `parts` target, and the file belongs to the other one or to the `parts` target. Now the target that you named runs.
+  - A Rust file of one package changed in the same edit as a file that only a covered target names. The Rust target that covers it then ran that package alone. Now it runs whole. For a file that only a `parts` target names, this is so since 0.7.4.
+  - The file lies behind a new link that `ignore-untracked` leaves out, or behind a link in a folder that the boundary leaves out while the target counts every file there.
+
+  `fastgate plan` and `why` say the same as the run.
+- **A part keeps its pass when it writes a file that the `rewrites` of its `parts` target name.** Before, only the part's own `rewrites` or its boundary's counted, so the part ran again each time.
 
 ## 0.7.4
 

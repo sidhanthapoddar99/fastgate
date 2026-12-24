@@ -9,7 +9,8 @@
 //! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::select::compiled::Compiled;
-use crate::select::model::{RuleAction, Rung, SelectionKind, Target};
+use crate::select::hand::{Reasons, hand_on, taken, takes};
+use crate::select::model::{RuleAction, Rung, SelectionKind};
 use crate::select::plan::{Fate, Outcome, Plan, Reason, UnverifiedInput, Why};
 use crate::select::select::split_covered;
 use fastgate_diag::{Diagnostic, codes};
@@ -34,19 +35,14 @@ pub fn for_rung_with_inputs_and_configs(
         for path in &mut plan.paths {
             path.keep_rung(model, rung);
         }
-        if external.is_empty() {
-            return Ok(plan);
-        }
-        let mut picked = plan.take_picked();
-        for (name, target) in &model.targets {
-            if target.rung == rung && target.selection != SelectionKind::OptIn {
+        let mut all = plan.take_all();
+        for name in external.keys() {
+            if model.targets.get(name).is_some_and(|t| t.rung == rung) {
                 let reasons = unverified_reasons(&external, name);
-                if !reasons.is_empty() {
-                    picked.entry(name.clone()).or_default().extend(reasons);
-                }
+                all.entry(name.clone()).or_default().extend(reasons);
             }
         }
-        return Ok(with_picks(model, plan, picked));
+        return Ok(taken(model, plan, all, (rung, None)));
     }
     let triggers = check_triggers(compiled, &mut plan, rung, configs);
     let full_run = &plan.full_run;
@@ -62,8 +58,8 @@ pub fn for_rung_with_inputs_and_configs(
         )
         .boxed());
     }
-    let mut picked: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
-    for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
+    let mut picked = Reasons::new();
+    for (name, t) in units {
         let mut reasons = follows(&triggers, t.follows.iter().map(|f| f.name.as_str()));
         reasons.extend(reads(&plan, name));
         reasons.extend(plan.cargo_checks.get(name).into_iter().flatten().cloned());
@@ -85,34 +81,32 @@ pub fn for_rung_with_inputs_and_configs(
         }
     }
     require_no_excluded_trigger(compiled, &plan, rung, &picked)?;
-    Ok(with_picks(model, plan, picked))
+    Ok(taken(model, plan, picked, (rung, None)))
+}
+
+/// A test plan with those of its targets that a command names, one that runs by name alone too.
+pub fn among(compiled: &Compiled, mut plan: Plan, names: &[String]) -> Plan {
+    let all = plan.take_all();
+    taken(compiled.model(), plan, all, (Rung::Test, Some(names)))
 }
 
 /// `plan` with each of `unseen`, a target and the reason that its pass counts a file Git cannot
 /// show changed, and each unit of `rung` that follows such a target, directly or through others,
 /// with the same reason, as a unit follows an unverified input: the file is not among the changed
 /// paths, so a follower must check its whole scope. What reaches a part reaches each target that
-/// runs it. A follower in `settled` is one whose own record holds all that its key counts, and
-/// shows no change, so what the record of another target shows is nothing to it. A target of
-/// another rung, an opt-in one or one the model does not know runs only
-/// through these, as Git's own changes would leave it. With `asked`, the targets a command names,
-/// exactly those can join, an opt-in one too.
+/// runs it, and what reaches a unit that this run does not take reaches those that count its
+/// files. A target in `settled` is one whose own record holds all that its key counts, and shows
+/// no change, so what another target counts is nothing to it. A target of another rung, an opt-in
+/// one or one the model does not know runs only through these, as Git's own changes would leave
+/// it. With `asked`, the targets a command names, exactly those can join, an opt-in one too.
 pub fn with_unseen(
     compiled: &Compiled,
     mut plan: Plan,
-    (rung, asked): (Rung, Option<&[String]>),
+    run: (Rung, Option<&[String]>),
     unseen: Vec<(String, Reason)>,
     settled: &BTreeSet<String>,
 ) -> Plan {
     let model = compiled.model();
-    let takes = |name: &String| {
-        let joins = |t: &Target| match asked {
-            Some(asked) => asked.contains(name),
-            None => t.selection != SelectionKind::OptIn,
-        };
-        let target = model.targets.get(name);
-        target.is_some_and(|t| t.rung == rung && joins(t))
-    };
     let mut triggers = BTreeMap::<String, BTreeSet<usize>>::new();
     for (name, reason) in &unseen {
         // Two parts can count the same file, which is one reason to run the target they are of.
@@ -125,33 +119,42 @@ pub fn with_unseen(
     }
     let own: BTreeSet<String> = triggers.keys().cloned().collect();
     propagate(model, &mut triggers);
-    for (name, indexes) in &mut triggers {
+    let reason = |index: usize| unseen[index].1.clone();
+    let mut all: Reasons = triggers
+        .into_iter()
+        .map(|(name, indexes)| (name, indexes.into_iter().map(reason).collect()))
+        .collect();
+    let takes = takes(model, run);
+    let itself = |name: &str, reason: &Reason| unseen.iter().any(|(n, r)| n == name && r == reason);
+    let mut led = hand_on(model, &mut all, &takes, &|_, name, reason| {
+        itself(name, reason)
+    });
+    for (name, reasons) in &mut all {
         if settled.contains(name) && !own.contains(name) {
-            indexes.retain(|index| !recorded(&unseen[*index].1.why));
+            reasons.retain(|reason| !recorded(&reason.why));
         }
     }
-    let mut found = triggers
-        .into_iter()
-        .filter(|(name, indexes)| takes(name) && !indexes.is_empty())
-        .peekable();
-    if found.peek().is_none() {
+    all.retain(|_, reasons| !reasons.is_empty());
+    led.retain(|(name, _)| all.contains_key(name));
+    plan.led.extend(led.into_iter().map(|(name, _)| name));
+    all.retain(|name, _| takes(name));
+    if all.is_empty() {
         return plan;
     }
     let mut picked = plan.take_picked();
-    for (name, indexes) in found {
-        let reasons = indexes.into_iter().map(|index| unseen[index].1.clone());
+    for (name, reasons) in all {
         picked.entry(name).or_default().extend(reasons);
     }
     with_picks(model, plan, picked)
 }
 
-/// Whether the record of a target's last pass gave this reason.
+/// Whether the record of a target's last pass gave this reason, or the lack of a file in it.
 fn recorded(why: &Why) -> bool {
-    use crate::select::plan::Unseen::{Linked, Moved, Reach};
-    matches!(why, Why::Unseen { by, .. } if matches!(by, Moved | Linked | Reach))
+    use crate::select::plan::Unseen::{Declared, Linked, Moved, Reach};
+    matches!(why, Why::Unseen { by, .. } if matches!(by, Declared | Moved | Linked | Reach))
 }
 
-fn with_picks(
+pub(in crate::select) fn with_picks(
     model: &crate::select::Model,
     plan: Plan,
     picked: BTreeMap<String, Vec<Reason>>,

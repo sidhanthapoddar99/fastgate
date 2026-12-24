@@ -72,7 +72,8 @@ pub struct Changed {
     pub outside: Vec<String>,
     /// A changed tracked symlink, relative to the Git top level, when there is one.
     pub tracked_link: Option<String>,
-    /// The links that Git tracks, relative to the Git top level.
+    /// The links that Git tracks, and the untracked ones left out as [`Self::skipped_untracked`],
+    /// relative to the Git top level. What such a link leads to can change all the same.
     pub links: Vec<String>,
     /// An index entry whose flag can hide an edit from this list, when there is one.
     pub hidden: Option<Hidden>,
@@ -316,6 +317,7 @@ impl Repo {
         let mut outside = BTreeSet::new();
         let mut loose = BTreeSet::new();
         let mut skipped_untracked = 0;
+        let mut links = diff::tracked_links(&tracked_records)?;
         for diff::Change { path, .. } in tracked {
             match self.relative(&path) {
                 Some(rel) => inside.insert(rel.to_string()),
@@ -324,7 +326,10 @@ impl Repo {
         }
         for path in &untracked {
             match self.relative(path) {
-                Some(rel) if skip_untracked(rel) => skipped_untracked += 1,
+                Some(rel) if skip_untracked(rel) => {
+                    skipped_untracked += 1;
+                    links.extend(self.top.join(path).is_symlink().then(|| path.clone()));
+                }
                 // A path that is also a tracked change, such as one just taken out of the index,
                 // counts as tracked.
                 Some(rel) => {
@@ -343,7 +348,7 @@ impl Repo {
                 paths: inside.into_iter().collect(),
                 outside: outside.into_iter().collect(),
                 tracked_link,
-                links: diff::tracked_links(&tracked_records)?,
+                links,
                 hidden,
                 skipped_untracked,
                 untracked: loose,

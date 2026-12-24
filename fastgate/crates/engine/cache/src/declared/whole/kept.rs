@@ -6,7 +6,7 @@ use crate::declared::listing::{Listing, everywhere};
 use crate::declared::{Owned, Request, Scopes, config_named, explicit};
 use crate::files::Files;
 use fastgate_workspace::config::FastIgnore;
-use fastgate_workspace::select::{Compiled, Pattern, Rule, RuleAction};
+use fastgate_workspace::select::{Compiled, Pattern, Rule, RuleAction, Suite};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -125,8 +125,7 @@ pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
     let leads = request.compiled.leads();
     let led = request.targets.iter().filter_map(|name| leads.to(name));
     let own = led.flat_map(|led| led.reads.iter().chain(led.beside.iter().filter(|_| any)));
-    let suites = leads.suites().iter().filter(|_| any);
-    let suites = suites.filter(|suite| request.targets.iter().any(|name| suite.runs(name)));
+    let suites = suites(request).filter(|_| any);
     let all = own.chain(request.around.reads);
     all.chain(suites.flat_map(|suite| &suite.reads))
         .cloned()
@@ -138,7 +137,16 @@ pub(super) fn reads(request: &Request<'_>) -> Vec<Pattern> {
 pub(super) fn rewrites(request: &Request<'_>) -> Vec<Pattern> {
     let leads = request.compiled.leads();
     let led = request.targets.iter().filter_map(|name| leads.to(name));
-    led.flat_map(|led| &led.rewrites).cloned().collect()
+    let own = led.flat_map(|led| &led.rewrites);
+    own.chain(suites(request).flat_map(|suite| &suite.rewrites))
+        .cloned()
+        .collect()
+}
+
+/// The `parts` targets that run one of the request's targets.
+fn suites<'a>(request: &Request<'a>) -> impl Iterator<Item = &'a Suite> {
+    let leads = request.compiled.leads().suites().iter();
+    leads.filter(|suite| request.targets.iter().any(|name| suite.runs(name)))
 }
 
 /// The files that nobody reads.

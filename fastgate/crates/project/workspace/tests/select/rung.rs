@@ -239,8 +239,8 @@ fn an_unseen_file_of_a_part_joins_the_targets_that_run_the_part() {
 }
 
 /// A unit that follows a target counts less than the target does. Where its own record shows no
-/// change, what the target's record shows is no reason to look the unit up. A file that is not in
-/// any record yet is one, and so is a change in the unit's own record.
+/// change, what the target counts is no reason to look the unit up, unless a build of the target
+/// read the file. A change in the unit's own record is one.
 #[test]
 fn a_follower_whose_own_record_shows_no_change_is_left_out() {
     let c = model()
@@ -266,16 +266,13 @@ fn a_follower_whose_own_record_shows_no_change_is_left_out() {
         let asked = (Rung::Typecheck, None);
         names(&with_unseen(&c, nothing, asked, unseen.collect(), &settled)).join(" ")
     };
-    for by in [Unseen::Moved, Unseen::Linked, Unseen::Reach] {
+    let ignored = [Unseen::Declared, Unseen::Moved];
+    for by in ignored.into_iter().chain([Unseen::Linked, Unseen::Reach]) {
         assert_eq!(picked(&[("api", by)], &[]), "api-tsc next-tsc");
         assert_eq!(picked(&[("api", by)], &["api-tsc"]), "next-tsc");
         assert_eq!(picked(&[("api", by)], &["api-tsc", "next-tsc"]), "");
         assert_eq!(picked(&[("api-tsc", by)], &["next-tsc"]), "api-tsc");
     }
-    for by in [Unseen::Declared, Unseen::Compiled] {
-        assert_eq!(
-            picked(&[("api", by)], &["api-tsc", "next-tsc"]),
-            "api-tsc next-tsc"
-        );
-    }
+    let built = picked(&[("api", Unseen::Compiled)], &["api-tsc", "next-tsc"]);
+    assert_eq!(built, "api-tsc next-tsc");
 }

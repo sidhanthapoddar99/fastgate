@@ -79,6 +79,8 @@ pub struct Suite {
     /// What it or a unit it covers reads or writes again, without the globs by which a part counts
     /// ignored files too.
     pub reads: Vec<Pattern>,
+    /// Those of its reads that it writes again. Its parts are what runs, so one of them does.
+    pub rewrites: Vec<Pattern>,
     /// The paths of the databases of the units it covers, without those that stand at a part.
     pub listed: Vec<Pattern>,
     /// The rules that lead to a part.
@@ -246,11 +248,12 @@ fn suite(led: &BTreeMap<String, Led>, name: &str, parts: &[String]) -> Suite {
     let held_rules: BTreeSet<usize> = held().flat_map(|part| part.rules.clone()).collect();
     let of = &led[name];
     // A part that only lists a file leaves it to all parts where Git ignores it.
-    let counted = held().flat_map(|part| part.named().chain(&part.held));
+    let counted = || held().flat_map(|part| part.named().chain(&part.held));
     Suite {
         parts: parts.to_vec(),
         rules: of.rules.difference(&held_rules).copied().collect(),
-        reads: beside(of.named(), counted),
+        reads: beside(of.named(), counted()),
+        rewrites: beside(of.rewrites.iter(), counted()),
         listed: beside(of.listed.iter(), held().flat_map(Led::globs)),
         held_rules,
         held: held().flat_map(Led::globs).cloned().collect(),

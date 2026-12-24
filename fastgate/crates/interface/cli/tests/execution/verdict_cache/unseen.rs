@@ -5,6 +5,7 @@
 
 mod compiled;
 mod exceptions;
+mod other_units;
 mod parts;
 mod records;
 mod spelled;
@@ -179,6 +180,27 @@ fn an_edit_behind_a_link_the_pass_counts_selects_the_target() {
     selects(&project, gone, &["ignored-linked"]);
 }
 
+/// A new link that the config says is no change still leads the pass to files that can change.
+#[test]
+fn an_edit_behind_an_untracked_link_that_is_no_change_selects_the_target() {
+    let project = Project::command(
+        "[selection]\nignore-untracked = ['lane/new/**']\n\
+         [boundary.lane]\npaths = ['note', 'lane/**']\n\
+         [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
+    );
+    project.write("away/data.txt", "one\n");
+    project.write("lane/own.txt", "one\n");
+    commit(project.root(), "a file outside the lane");
+    fs::create_dir(project.root().join("lane/new")).expect("a folder");
+    let link = project.root().join("lane/new/data.txt");
+    std::os::unix::fs::symlink("../../away/data.txt", link).expect("a link");
+    project.fresh_once("the first run");
+    let (plan, _) = planned(&project);
+    assert!(kinds(&plan).is_empty(), "nothing changed: {plan}");
+    let edit = |p: &Project| p.write("away/data.txt", "two\n");
+    selects(&project, edit, &["ignored-linked"]);
+}
+
 #[test]
 fn a_target_with_no_link_and_no_whole_reach_is_not_looked_up() {
     let project = behind_a_link(false);
@@ -203,9 +225,15 @@ fn an_edit_in_the_reach_of_a_pass_that_counts_all_of_it_selects_the_target() {
     project.write("docs/example.txt", "ok\n");
     project.write("docs/notes.md", "one\n");
     project.write("away/notes.md", "one\n");
+    project.write("away/linked.txt", "one\n");
+    let link = project.root().join("docs/linked.md");
+    std::os::unix::fs::symlink("../away/linked.txt", link).expect("a link");
     commit(project.root(), "a doctest whose file no scan can name");
     project.fresh_once("the first run");
     selects(&project, |p| p.write("away/notes.md", "two\n"), &[]);
     let edit = |p: &Project| p.write("docs/notes.md", "two\n");
     selects(&project, edit, &["ignored-reach"]);
+    // The boundary leaves the link out, and the pass counts it and what it leads to.
+    let edit = |p: &Project| p.write("away/linked.txt", "two\n");
+    selects(&project, edit, &["ignored-linked"]);
 }
