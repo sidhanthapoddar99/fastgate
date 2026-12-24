@@ -47,6 +47,13 @@ impl<'a> Early<'a> {
         }
     }
 
+    /// One more group runs, with files that waited in another. None does after the check has
+    /// started, so the check has the last place of all.
+    pub(super) fn joined(&mut self) {
+        self.groups += 1;
+        self.left += 1;
+    }
+
     /// Whether the check has started, so a file that fails now may only want what the check holds.
     pub(super) fn started(&self) -> bool {
         self.started

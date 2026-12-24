@@ -16,6 +16,8 @@ pub(crate) struct Job {
     pub until: Vec<String>,
     /// It may be told while it runs where to end.
     pub stops: bool,
+    /// Its last files may go to another process while they wait.
+    pub gives: bool,
     /// Whether `cases` are what a person asked for, so that one which is not there is no fault.
     pub exact_filter: bool,
     /// The only cases to run, each by its whole ID.
@@ -36,14 +38,15 @@ impl Job {
     }
 
     /// `cap` is how long one case may take before its process ends itself. `ends` is the file that
-    /// will tell it where to end, and `left_out` names the cases that it only reports.
+    /// will tell it where to end, `claims` the start of the name of each file that claims one of its
+    /// files, and `left_out` names the cases that it only reports.
     pub(super) fn text(
         &self,
         root: &Path,
         cap: Option<Duration>,
         run: &str,
         batch: Option<(u32, &[String])>,
-        (ends, left_out): (Option<&Path>, &[CaseId]),
+        (ends, claims, left_out): (Option<&Path>, Option<&Path>, &[CaseId]),
     ) -> String {
         let worker = self.worker.map(|(index, count)| {
             json!({"workerid": format!("gw{index}"), "workercount": count, "testrunuid": run})
@@ -51,7 +54,7 @@ impl Job {
         json!({
             "root": root, "cap": cap.map(|cap| cap.as_secs_f64()), "worker": worker,
             "mine": self.mine, "others": self.others, "until": self.until,
-            "ends": ends,
+            "ends": ends, "claims": claims.map(|folder| folder.join("")),
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
             "exact_filter":self.exact_filter,"batch":batch,
             "cases": self.cases, "holds": self.holds,

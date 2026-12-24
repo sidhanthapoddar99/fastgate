@@ -4,6 +4,7 @@ import faulthandler
 import json
 import os
 import sys
+from itertools import groupby
 from time import perf_counter
 
 import pytest
@@ -42,6 +43,9 @@ class Plugin:
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
         self.ends, self.told = job.get("ends"), None
+        # Kept here, because a test may replace them for good. The files by their place in its order.
+        self.claims, self.make, self.shut = job.get("claims"), os.open, os.close
+        self.order, self.own = {}, set()
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
         self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
@@ -225,6 +229,10 @@ class Plugin:
             self.uses.setdefault(file, set()).update(getattr(item, "fixturenames", ()))
             self.left[file] = self.left.get(file, 0) + 1
         self.collected = True
+        files = [file for file, _ in groupby(self.key(item)[0] for item in session.items)]
+        if self.claims and len(files) == len(set(files)):  # Only a whole file can go elsewhere.
+            self.order = {file: str(place) for place, file in enumerate(files)}
+            self.send("order", files=files)
         for file in [file for file, left in self.left.items() if not left]:
             self.end_file(file, True)
 
@@ -261,13 +269,45 @@ class Plugin:
         yield
         if not self.controller:
             self.finish(item.nodeid, max(counts))
-        if self.ends and nextitem is not None:
-            self.end_early(item, nextitem)
+        if nextitem is not None:
+            if not self.claim(self.key(nextitem)[0]):
+                self.drop(nextitem)
+            elif self.ends:
+                self.end_early(item, nextitem)
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtestloop(self, session):
         if self.ends and session.items and not self.controller:  # It may be told while it collects.
             self.end_early(None, session.items[0])
+
+    def claim(self, file):
+        """Whether `file` is still its own. fastgate may give the last files that wait here to another
+        process. Whoever makes the claim of a file first has that one and all after it."""
+        if file not in self.order or file in self.own or pid() != self.pid:
+            return True
+        try:
+            self.shut(self.make(self.claims + self.order[file], os.O_CREAT | os.O_EXCL))
+        except FileExistsError:
+            return False
+        except OSError:  # A test took the folder away. Two may run the file now, and none loses it.
+            pass
+        self.own.add(file)
+        return True
+
+    def drop(self, following, keep=0):
+        """Leaves out the cases from the place `keep` on, `following` or a later one, and names those
+        that no other process has."""
+        items, names = following.session.items, {}
+        keep = max(keep, next(n for n, other in enumerate(items) if other is following))
+        for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
+            file, name = self.key(other)
+            self.left.pop(file, None)
+            names.setdefault(file, []).append(name)
+        for file, lost in names.items():
+            if not self.claim(file):
+                break
+            self.send("unrun", file=file, names=lost)
+        del items[keep:]  # pytest walks this very list.
 
     def end_early(self, item, following):
         """Drops the cases after the last file that fastgate asks for, once it has said which. It
@@ -279,16 +319,9 @@ class Plugin:
             return
         if until == self.told or until and item and self.key(following)[0] == self.key(item)[0]:
             return
-        self.told, items, names = until, following.session.items, {}
-        asked = [n for n, other in enumerate(items, 1) if self.key(other)[0] in until]
-        keep = max(asked + [next(n for n, other in enumerate(items) if other is following)])
-        for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
-            file, name = self.key(other)
-            self.left.pop(file, None)
-            names.setdefault(file, []).append(name)
-        for file, lost in names.items():
-            self.send("unrun", file=file, names=lost)
-        del items[keep:]  # pytest walks this very list.
+        self.told = until
+        asked = (n for n, other in enumerate(following.session.items, 1) if self.key(other)[0] in until)
+        self.drop(following, max(asked, default=0))
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item):

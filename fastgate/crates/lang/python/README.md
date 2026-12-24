@@ -15,6 +15,7 @@ Holds everything fastgate knows about pytest, behind the run crate's `Language` 
 |---|---|
 | `env` | finds the Python from the variables the tests get, the same for the run and its pass: `executable`, `UV_PROJECT_ENVIRONMENT`, the project's `.venv` or `venv`, Poetry's environment, an active one, then the system's when no lock file is there. It never installs, and names the command that does |
 | `runner/plan`, `groups` | one process, or groups of files over the run's cores: the fewest that end within 5% of the best split. The first group takes every file that no other lists, so a new file still runs |
+| `runner/over` | in a run without times: when a process has ended, a new one in its place takes the last files that wait in another. Each process claims a file before it starts it, and so does fastgate before it gives one away, so every file has one process |
 | `process` | starts `reporters/pytest/run.py` and reads its private event stream. A process proves something only when its end line, its exit and its cases agree |
 | `runner/stop` | tells a failure the moment it is certain, and ends the run after it unless every case is asked for. In groups a failure is certain when the files that ran before its file in the last pass did so again. So each group keeps the project's own order, also in a run over a change: a file moved to the front would fail sooner, and its red would come later, after a second look |
 | `runner/order` | looks once more, in the project's own order, at a file that failed in its group, and keeps what that shows |

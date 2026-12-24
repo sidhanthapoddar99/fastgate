@@ -41,6 +41,10 @@ pub enum Event {
     Stops {
         after: u32,
     },
+    /// The files of the process in the order in which it runs them, each of them in one piece.
+    Order {
+        files: Vec<String>,
+    },
     /// Cases of one file that fastgate told the tool to leave out while it ran.
     Unrun {
         file: String,

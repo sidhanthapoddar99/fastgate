@@ -4,6 +4,7 @@
 
 mod early;
 mod order;
+mod over;
 mod plan;
 mod report;
 mod search;
@@ -268,7 +269,11 @@ impl PytestRunner<'_> {
     ) -> fastgate_diag::Result<(Vec<Done>, Watched)> {
         let beside = jobs.len() > 1;
         let stops = matches!(self.schedule, Schedule::FailFast);
-        jobs.iter_mut().for_each(|job| job.stops = stops);
+        // Times that are known give an even split, so no process has much left when another ends.
+        let gives = beside && records.files.is_empty();
+        for job in &mut jobs {
+            (job.stops, job.gives) = (stops, gives);
+        }
         let proof = Proof {
             records,
             root: bench.ctx.root,
@@ -277,7 +282,8 @@ impl PytestRunner<'_> {
         };
         let mut stop = Stop::new(&jobs, proof, stops);
         let mut ran = bench.watch(&jobs, beside, &mut |row| tally.live(row), &mut stop)?;
-        let watched = stop.watched(&mut ran);
+        let mut watched = stop.watched(&mut ran);
+        jobs = std::mem::take(&mut watched.jobs);
         let mut all = Vec::new();
         for round in 0.. {
             let mut next = Vec::new();
@@ -295,6 +301,11 @@ impl PytestRunner<'_> {
             }
             jobs = next;
             ran = bench.run(&jobs, beside, &mut |row| tally.row(row))?;
+        }
+        if watched.stopped.is_none()
+            && let Some(lost) = over::lost(&all)
+        {
+            tally.fault(bench.ctx.target, &lost);
         }
         Ok((all, watched))
     }

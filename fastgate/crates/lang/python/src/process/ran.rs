@@ -5,6 +5,9 @@ use fastgate_base::process::ending::{crash, signal_name};
 use fastgate_run::events::{CaseKey, End, Event, Events, Fault};
 use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::path::PathBuf;
+use std::time::Instant;
 
 /// pytest's own exits.
 const FAILED: i32 = 1;
@@ -21,6 +24,14 @@ const PAST_CAP: &str = "Timeout (";
 pub(crate) struct Ran {
     /// Each file in the order its first case started.
     pub order: Vec<String>,
+    /// Its files in the order it runs them, when it said so, and how many of the last ones it gave to
+    /// other processes.
+    pub planned: Vec<String>,
+    given: usize,
+    /// When the last file of `order` began.
+    pub since: Option<Instant>,
+    /// The folder in which it claims each file before it starts it.
+    pub claims: Option<PathBuf>,
     /// Each file that ended, with the milliseconds it took.
     pub files: BTreeMap<String, f64>,
     /// Every case that passed or skipped itself.
@@ -91,7 +102,10 @@ impl Ran {
     pub(super) fn take(&mut self, event: Event, live: &mut dyn FnMut(CaseResult)) {
         match event {
             Event::Start(start) => self.version = Some(format!("{} {}", start.tool, start.version)),
-            Event::Begin(key) if !self.order.contains(&key.file) => self.order.push(key.file),
+            Event::Begin(key) if !self.order.contains(&key.file) => {
+                self.order.push(key.file);
+                self.since = Some(Instant::now());
+            }
             Event::Case(case) => {
                 let file = case.key.file.clone();
                 let result = case.result();
@@ -105,6 +119,7 @@ impl Ran {
             Event::File(end) if end.finished => drop(self.files.insert(end.file, end.ms)),
             Event::Alone { why } => self.alone = Some(why),
             Event::Stops { after } => self.limit = Some(after),
+            Event::Order { files } => self.planned = files,
             Event::Unrun { file, names } => self.unrun.extend(names.into_iter().map(|name| {
                 let file = file.clone();
                 let key = CaseKey {
@@ -116,6 +131,29 @@ impl Ran {
             })),
             _ => {}
         }
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        self.end.is_some()
+    }
+
+    /// How many of its files wait behind the one that runs.
+    pub(crate) fn waiting(&self) -> usize {
+        let now = self.order.last();
+        let now = now.and_then(|now| self.planned.iter().position(|file| file == now));
+        // One that could make no claim may run a file that it gave away.
+        let own = self.planned.len() - self.given;
+        now.map_or(0, |now| own.saturating_sub(now + 1))
+    }
+
+    /// Gives away its last `count` files, unless it has claimed the first of them already.
+    pub(crate) fn give(&mut self, count: usize) -> Option<Vec<String>> {
+        let end = self.planned.len() - self.given;
+        let first = end.checked_sub(count)?;
+        let claim = self.claims.as_ref()?.join(first.to_string());
+        File::create_new(claim).ok()?;
+        self.given += count;
+        Some(self.planned[first..end].to_vec())
     }
 
     /// The milliseconds of the process beside its files.

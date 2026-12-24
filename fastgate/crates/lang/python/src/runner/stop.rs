@@ -5,6 +5,7 @@
 
 use super::Done;
 use super::early::{Early, Found};
+use super::over;
 use crate::process::{Job, Outcome, Ran, Watch};
 use crate::records::Records;
 use fastgate_run::{CaseId, CaseResult};
@@ -78,8 +79,11 @@ impl State {
 }
 
 pub(super) struct Stop<'a> {
-    jobs: &'a [Job],
+    jobs: Vec<Job>,
     proof: Proof<'a>,
+    /// The place among the workers of each process that ended, for one that takes over from another.
+    /// No two run with the same one at once.
+    free: Vec<(usize, usize)>,
     /// A failure ends the run, or as many as the project's own settings say.
     stops: bool,
     early: Option<Early<'a>>,
@@ -99,6 +103,8 @@ pub(super) struct Stop<'a> {
 /// What watching a run gave.
 #[derive(Default)]
 pub(super) struct Watched {
+    /// The jobs with the files that each had in the end, and those that took over from others last.
+    pub jobs: Vec<Job>,
     pub found: Found,
     /// The run was told to end, and the first failure that was certain.
     pub stopped: Option<CaseId>,
@@ -106,11 +112,12 @@ pub(super) struct Watched {
 
 impl<'a> Stop<'a> {
     /// Watches `jobs`, with the check of the project's own order beside them when they are groups.
-    pub(super) fn new(jobs: &'a [Job], proof: Proof<'a>, stops: bool) -> Self {
+    pub(super) fn new(jobs: &[Job], proof: Proof<'a>, stops: bool) -> Self {
         let early = proof.split.then(|| Early::new(proof.records, jobs.len()));
         Self {
-            jobs,
+            jobs: jobs.to_vec(),
             proof,
+            free: Vec::new(),
             stops,
             early,
             state: State::Runs(Vec::new()),
@@ -126,6 +133,7 @@ impl<'a> Stop<'a> {
     /// Takes what the check gave out of `ran`: the results of `jobs` stay there.
     pub(super) fn watched(self, ran: &mut Vec<Ran>) -> Watched {
         Watched {
+            jobs: self.jobs,
             found: self
                 .early
                 .map_or_else(Found::default, |early| early.found(ran)),
@@ -172,6 +180,8 @@ impl Watch for Stop<'_> {
                 self.state.dies();
             }
         }
+        let job = self.jobs.get(place).filter(|job| job.gives);
+        self.free.extend(job.and_then(|job| job.worker));
         match self.state {
             State::Runs(_) => self.early.as_mut()?.ended(place, ran),
             State::Stops(..) => None,
@@ -192,6 +202,26 @@ impl Watch for Stop<'_> {
             State::Runs(_) if place < self.jobs.len() => None,
             State::Runs(_) => self.early.as_mut()?.until(ran),
         }
+    }
+
+    fn more(&mut self, all: &mut [&mut Ran]) -> Option<Job> {
+        let checks = self.early.as_ref().is_some_and(Early::started);
+        if checks || self.free.is_empty() || !matches!(self.state, State::Runs(_)) {
+            return None;
+        }
+        let (place, files) = over::next(all)?;
+        let from = &mut self.jobs[place];
+        let job = Job {
+            mine: Some(files.clone()),
+            others: Vec::new(),
+            worker: self.free.pop(),
+            ..from.clone()
+        };
+        *from = from.without(&files).unwrap_or_default();
+        self.jobs.push(job.clone());
+        self.seen.push(0);
+        self.early.iter_mut().for_each(Early::joined);
+        Some(job)
     }
 
     fn told(&mut self) -> Vec<CaseResult> {

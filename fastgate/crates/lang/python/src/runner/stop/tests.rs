@@ -245,3 +245,70 @@ fn a_failure_beside_the_check_of_the_order_waits_for_the_second_look() {
     assert!(check.is_some());
     assert_eq!(stop.until(0, &ran(&["a.py"], &["a.py"])), None);
 }
+
+/// The run of `last` as if no time were known, so files may go to other processes.
+fn gives(last: &Last, stops: bool) -> Stop<'_> {
+    let mut jobs = last.jobs.clone();
+    for (index, job) in jobs.iter_mut().enumerate() {
+        (job.gives, job.stops, job.worker) = (true, stops, Some((index, 2)));
+    }
+    Stop::new(&jobs, last.proof(true), stops)
+}
+
+/// The first process has begun its first file and the second one has ended, red in `red`. Gives the
+/// job that takes over.
+fn takes(last: &Last, stop: &mut Stop<'_>, red: &[&str]) -> Option<Job> {
+    let mut first = ran(&["a.py"], &[]);
+    first.planned = ["a.py", "b.py", "c.py"].map(str::to_owned).to_vec();
+    first.claims = Some(last.root.path().to_owned());
+    first.since = Some(
+        Instant::now()
+            .checked_sub(Duration::from_secs(9))
+            .expect("a time"),
+    );
+    let mut second = ran(&["x.py", "y.py", "z.py"], red).whole();
+    second.files = second
+        .order
+        .iter()
+        .map(|file| (file.clone(), 5.0))
+        .collect();
+    assert!(stop.more(&mut [&mut first, &mut second]).is_none());
+    assert_eq!(stop.ended(1, &second).is_some(), !red.is_empty());
+    stop.more(&mut [&mut first, &mut second])
+}
+
+#[test]
+fn files_that_go_to_another_process_are_its_own_and_take_the_free_place() {
+    let mut last = Last::new();
+    last.records = Records::default();
+    let mut stop = gives(&last, true);
+    let job = takes(&last, &mut stop, &[]).expect("a job");
+    let files = ["b.py", "c.py"].map(str::to_owned).to_vec();
+    assert_eq!(job.mine, Some(files.clone()));
+    assert_eq!(
+        (job.worker, job.gives, job.stops),
+        (Some((1, 2)), true, true)
+    );
+    // The new process is a group as the others are, so the check starts beside it.
+    assert!(stop.ended(0, &ran(&["a.py"], &["a.py"]).whole()).is_some());
+    let jobs = stop.watched(&mut Vec::new()).jobs;
+    assert_eq!((jobs.len(), &jobs[2]), (3, &job));
+    // Were the first process to die, another would run what it still had, and not these files.
+    assert!(jobs[0].takes("a.py") && jobs[0].takes("new.py"));
+    assert!(files.iter().all(|file| !jobs[0].takes(file)));
+}
+
+#[test]
+fn nothing_goes_to_another_process_beside_the_check_or_after_the_end_of_the_run() {
+    let mut last = Last::new();
+    last.records = Records::default();
+    assert!(takes(&last, &mut gives(&last, false), &["y.py"]).is_none());
+    let mut stop = gives(&last, true);
+    stop.state.dies();
+    let first = takes(&last, &mut stop, &[]);
+    assert!(first.is_none());
+    // A run that knows its times has even groups.
+    let mut stop = gives(&last, true);
+    stop.jobs.iter_mut().for_each(|job| job.gives = false);
+    assert!(takes(&last, &mut stop, &[]).is_none());
+}
