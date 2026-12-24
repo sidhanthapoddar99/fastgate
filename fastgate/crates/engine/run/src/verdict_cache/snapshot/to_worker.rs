@@ -14,6 +14,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::verdict_cache) struct SnapshotHandoff {
+    looked: (i64, i64),
     #[serde(deserialize_with = "Option::deserialize")]
     warning: Option<String>,
     computed: BTreeSet<String>,
@@ -38,6 +39,7 @@ impl Snapshot {
         max_bytes: usize,
     ) -> Option<SnapshotHandoff> {
         let Self {
+            looked,
             warning,
             computed,
             wrapped,
@@ -65,6 +67,7 @@ impl Snapshot {
             return None;
         };
         Some(SnapshotHandoff {
+            looked: *looked,
             warning: warning.clone(),
             computed: computed.clone(),
             wrapped: wrapped.clone(),
@@ -87,6 +90,7 @@ impl Snapshot {
         loaded: &Loaded,
     ) -> Option<Self> {
         let SnapshotHandoff {
+            looked,
             warning,
             computed,
             wrapped,
@@ -103,6 +107,7 @@ impl Snapshot {
         let (top, root) = (files.root(), &loaded.root);
         let outputs = Outputs::from_handoff(outputs, top, prefix, &place.exclude, root)?;
         Some(Self {
+            looked,
             computed,
             wrapped,
             test_files,

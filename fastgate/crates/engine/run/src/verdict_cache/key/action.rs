@@ -69,6 +69,9 @@ struct AroundAction<'a> {
     /// The test database each launch gets a fresh copy of. Its state is a fact of the key.
     #[serde(skip_serializing_if = "Option::is_none")]
     database: Option<&'a str>,
+    /// [`WATCHED`] for a target with resources.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watched: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -90,8 +93,9 @@ struct StepAction<'a> {
     watched: Option<u8>,
 }
 
-/// What the watch on a target behind a step sees. Since 2 it sees a test read what the step made in
-/// a new folder. A pass from before may lack such a file, so it answers nothing.
+/// What the watch on a target sees behind a step or a command of a resource. Since 2 it sees a test
+/// read what they made in a new folder. A pass from before may lack such a file, so it answers
+/// nothing.
 const WATCHED: u8 = 2;
 
 impl<'a> AroundAction<'a> {
@@ -110,8 +114,10 @@ impl<'a> AroundAction<'a> {
             fastgate_base::hex::encode(Sha256::digest(root))
         };
         let left_out: BTreeSet<_> = run.left_out().map(|entry| entry.case.as_str()).collect();
+        let watched = (!run.resources.is_empty()).then_some(WATCHED);
         let empty = wrap.is_empty() && steps.is_empty() && !own && left_out.is_empty();
-        (!empty || database.is_some()).then(|| Self {
+        let more = database.is_some() || watched.is_some();
+        (!empty || more).then(|| Self {
             wrap,
             steps: steps
                 .iter()
@@ -120,6 +126,7 @@ impl<'a> AroundAction<'a> {
             checkout: own.then(checkout),
             left_out,
             database,
+            watched,
         })
     }
 }
