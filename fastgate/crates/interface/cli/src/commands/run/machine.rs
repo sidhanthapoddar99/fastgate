@@ -666,9 +666,10 @@ pub(super) fn gate_launch(
         .exit;
     // However the worker ended. A queue that cannot be told now starts no later rung either.
     let _ = lease.end_loans();
+    let mut warnings = Vec::new();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
-        work.settle_open_ends(home, lease, interrupt.requested());
+        warnings = work.settle_open_ends(home, lease, interrupt.requested());
     }
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
@@ -681,6 +682,7 @@ pub(super) fn gate_launch(
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
+    let outcome = outcome.diagnostics(warnings);
     keep_timings(ctx, home, work, &outcome, timing.into_iter().collect());
     Ok(outcome)
 }

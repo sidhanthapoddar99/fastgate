@@ -1,12 +1,14 @@
 //! Files opened with care: only a regular file, never through a link and never blocking on a pipe;
-//! bounded reads; atomic replacement; advisory locks released when their owner is done; a lock on
-//! a record others read; a pinned folder whose entries are named relative to it; the identity of a
-//! file or folder, read without following a link; an absolute path reached one folder at a time,
-//! through the system's own links only; a folder whose entries are looked at only beneath it; the clearing of a private folder tree; the removal of a whole tree on every
-//! platform; a folder this process made for itself; a link made the same way on every platform;
+//! bounded reads; atomic replacement; advisory locks released when their owner is done; whether the
+//! owner of a file still lives; a lock on a record others read; a pinned folder whose entries are
+//! named relative to it; the identity of a file or folder, read without following a link; an absolute
+//! path reached one folder at a time, through the system's own links only; a folder whose entries are
+//! looked at only beneath it; the clearing of a private folder tree; the removal of a whole tree on
+//! every platform; a folder this process made for itself; a link made the same way on every platform;
 //! the memory disk an account keeps its short-lived files on;
 //! and the rules the Windows layer follows.
 
+pub mod alive;
 pub mod atomic;
 pub mod beneath;
 pub mod claimed;

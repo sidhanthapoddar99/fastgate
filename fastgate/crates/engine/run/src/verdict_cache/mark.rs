@@ -9,6 +9,11 @@
 //! beside the key, such as an ignored file that a test opens. It goes whatever that file is at both
 //! looks, because the file can have been the pass's own while the test read it.
 //!
+//! A run that looked also has a [`Block`] for each target, from before its first process until its end.
+//! While the run holds it, the older passes still answer other runs. Once the run is gone, or a case
+//! was red and no mark says so yet, they do not. So a run of some cases that is killed at once leaves
+//! no older pass over the same files either, and neither does one on a full disk.
+//!
 //! A unit that several targets of a run have as a part ends once for each of them, also in workers
 //! of their own. Red once in a run is red: the mark of a red end names the run, and no green end of
 //! that run stores a pass over the same files.
@@ -22,8 +27,7 @@
 //! runs and whether a case of it failed, and the process that outlives them ends the pass unless
 //! only a stop ended the target.
 //!
-//! Six limits are accepted. Four are of a run that did not look, the first one also of a run of some
-//! cases:
+//! Five limits are accepted. Four are of a run that did not look:
 //! - One that is stopped before its target ended, and before a case of it failed, leaves the older
 //!   pass, which stands on a green run of its own. The stop can come from the user, from another
 //!   target's failure or from a shared service of another one that died. The same goes for one
@@ -43,16 +47,12 @@
 //! The fifth is of a run that looked. A file of the key that is another one at the look and at the
 //! end, and was put back only while the test read it, leaves the pass over that text. Every edit
 //! during a red run would cost the target all its passes otherwise.
-//!
-//! The sixth is of any run. The store deletes its oldest entries when it is over its size limit,
-//! the marks among them. A mark that is written and deleted while another run of the target is
-//! under way does not reach that run. It takes a full store of newer passes, or a checkout whose
-//! limit keeps none.
 
 use super::{Pending, Run, Snapshot};
 use crate::session::{TargetReport, ended_red};
 use fastgate_cache::Unkeyable;
-use fastgate_cache::ordinary::{Why, Within};
+use fastgate_cache::ordinary::{Block, Outlives, VerdictKey, Within};
+use fastgate_diag::{Diagnostic, codes::run::PASS_NOT_WITHDRAWN};
 use std::time::SystemTime;
 
 /// What a run remembers about a target.
@@ -80,29 +80,76 @@ impl Run<'_> {
             Mark::Start => self.mark_start(target),
             // The start of a target that was looked up says all of it.
             Mark::Failing | Mark::Kept => self.pending.contains_key(target),
-            Mark::Red { .. } => self.mark_red(target),
+            Mark::Red { .. } => self.mark_red(target, None),
         }
     }
 
-    pub fn mark_red(&self, target: &str) -> bool {
+    /// The block of an attempt at `target`, which the caller holds from before the first process until
+    /// the end, or until a case is red. `None` when this run did not look `target` up, and when the
+    /// store takes no block.
+    pub fn block(&self, target: &str) -> Option<Block> {
+        let failed = self.failed_key(target).filter(|_| !self.audit)?;
+        self.passes().block(&failed)
+    }
+
+    /// Remembers the red end of an attempt at `target` with the block `block`, and says whether it
+    /// could: a run that did not look `target` up has no key for it.
+    pub fn mark_red(&mut self, target: &str, block: Option<Block>) -> bool {
         if self.audit {
             return true;
         }
-        if self.always_runs(target) {
-            self.passes().fail(&self.always_failed(target));
-            return true;
-        }
-        let Some(pending) = self.pending.get(target) else {
+        let Some(failed) = self.failed_key(target) else {
             return false;
         };
-        self.passes().fail(&pending.choice.failed);
+        let marked = self.passes().fail(&failed, block);
+        self.tell_end(target, marked);
         true
+    }
+
+    /// What a failure of `target` is remembered under. `None` when the run did not look it up.
+    fn failed_key(&self, target: &str) -> Option<VerdictKey> {
+        if self.always_runs(target) {
+            return Some(self.always_failed(target));
+        }
+        let pending = self.pending.get(target);
+        pending.map(|pending| pending.choice.failed.clone())
+    }
+
+    /// Tells a person when an older pass of `target` can come back after `marked`, the end of its
+    /// passes.
+    pub(super) fn tell_end(&mut self, target: &str, marked: Result<(), Outlives>) {
+        let Err(why) = marked else {
+            return;
+        };
+        self.tell_once(why.why(target));
+    }
+
+    fn tell_once(&mut self, cause: String) {
+        if !self.wrong.iter().any(|said| said.cause == cause) {
+            let said = Diagnostic::warning(&PASS_NOT_WITHDRAWN, cause);
+            self.wrong.push(said);
+        }
+    }
+
+    /// Tells once that the store takes no block, so that no pass answered this run.
+    pub(super) fn tell_no_blocks(&mut self) {
+        // The process that the user started looks before its workers do.
+        if self.store.takes_nothing() && self.invocation == self.run_id && !self.selecting {
+            let cause = "no stored pass was used, because the store of passes takes no new file, such \
+                         as on a full disk, so a failure could not end a pass there";
+            self.tell_once(cause.to_owned());
+        }
+    }
+
+    /// What there is to tell a person about the passes, for a run that decides nothing more.
+    pub fn said(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.wrong)
     }
 
     /// Remembers each red end of `ends`, which are those of the targets that were looked up, with the
     /// files as each left them.
     pub(super) fn mark_red_ends<'e>(
-        &self,
+        &mut self,
         ends: impl Iterator<Item = (&'e TargetReport, &'e (Pending, Result<Snapshot, Unkeyable>))>,
     ) {
         for (target, (pending, after)) in ends.filter(|(target, _)| ended_red(target)) {
@@ -114,7 +161,7 @@ impl Run<'_> {
     /// too, when they are not those of the look. Where nothing keys them any more, nobody knows
     /// which pass the end contradicts, so every pass of the target goes.
     fn mark_red_after(
-        &self,
+        &mut self,
         target: &str,
         pending: &Pending,
         after: Result<&Snapshot, &Unkeyable>,
@@ -123,15 +170,19 @@ impl Run<'_> {
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
             Some(now) if now.failed.selector == pending.choice.failed.selector => {}
-            Some(now) => self.passes().fail(&now.failed),
+            Some(now) => {
+                let marked = self.passes().fail(&now.failed, None);
+                self.tell_end(target, marked);
+            }
             None => self.mark_red_unknown(target),
         }
     }
 
     /// Remembers a red end of `target` over files that nobody knows any more, which ends every pass
-    /// of it. A store that cannot be written keeps them, as after any other failure.
-    pub(super) fn mark_red_unknown(&self, target: &str) {
-        let _ = self.store.take_back(target, Why::Red(self.invocation));
+    /// of it.
+    pub(super) fn mark_red_unknown(&mut self, target: &str) {
+        let ended = self.store.end_all(target, self.invocation);
+        self.tell_end(target, ended);
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

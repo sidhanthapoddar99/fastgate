@@ -323,7 +323,7 @@ impl Driver<'_, '_> {
             Ok(())
         };
         if driven.is_err() || retired.is_err() || fastgate_diag::exit_code(&batch.warnings) != 0 {
-            self.end_borrowed(&batch, &dir);
+            self.end_borrowed(&mut batch, &dir);
         }
         // No worker is left to read it.
         batch.handoff = None;
@@ -352,7 +352,7 @@ impl Driver<'_, '_> {
     /// Ends the older pass of each started leaf that used a shared service, in a run that could not
     /// vouch for its services to the end. A leaf's own worker sees only its own end. One that hands
     /// back a pass of its own was looked up, so its start ended the older one.
-    fn end_borrowed(&self, batch: &Batch, dir: &fastgate_base::fs::claimed::Claimed) {
+    fn end_borrowed(&self, batch: &mut Batch, dir: &fastgate_base::fs::claimed::Claimed) {
         if self.interrupt.requested() {
             return;
         }
@@ -370,7 +370,8 @@ impl Driver<'_, '_> {
             .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
         let leaves = borrowed.map(str::to_owned).collect();
         let lease = (self.lease, Stands::Inside);
-        self.work.end_passes(self.home, dir, &leaves, lease);
+        let said = self.work.end_passes(self.home, dir, &leaves, lease);
+        batch.warnings.extend(said.into_iter().flatten());
     }
 
     /// Place the builds left after reuse.

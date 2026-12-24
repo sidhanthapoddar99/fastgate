@@ -180,6 +180,7 @@ impl<'a> Run<'a> {
         };
         let looked = jobs.into_iter().zip(taken);
         let mut matched = self.look_up_all(looked, &lookups, &mut decided.snapshots, multiple);
+        self.tell_no_blocks();
         // Only a pass that a run can repeat is drawn, and none of a target that always runs,
         // because every other gate runs it anyway.
         let others = matched.extract_if(.., |found| {

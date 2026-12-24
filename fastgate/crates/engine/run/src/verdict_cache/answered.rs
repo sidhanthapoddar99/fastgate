@@ -237,7 +237,8 @@ impl Run<'_> {
             let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
                 continue;
             };
-            self.passes().fail(&keys.failed);
+            let marked = self.passes().fail(&keys.failed, None);
+            self.tell_end(&job.target, marked);
             if since.is_none_or(|since| !before.inputs().written_since(since)) {
                 known.insert(job.target);
             }

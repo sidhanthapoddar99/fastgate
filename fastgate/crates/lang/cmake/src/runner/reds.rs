@@ -8,17 +8,34 @@ use crate::folder::PASSES;
 use fastgate_reuse::program::Passes;
 use fastgate_run::{CaseId, CaseResult, Reported};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub(super) struct Reds<'a> {
     target: &'a str,
     passes: Passes,
+    /// Whether a test of the target ended red.
+    any: AtomicBool,
+}
+
+/// The target ended, and its red end is told after this.
+impl Drop for Reds<'_> {
+    fn drop(&mut self) {
+        if *self.any.get_mut() {
+            self.passes.flush_marks();
+        }
+    }
 }
 
 impl<'a> Reds<'a> {
     pub(super) fn new(target: &'a str, built: &Built) -> Self {
         let passes = Passes::new(&dir(built));
-        Self { target, passes }
+        let any = AtomicBool::new(false);
+        Self {
+            target,
+            passes,
+            any,
+        }
     }
 
     /// Hears how the test of `row` ended.
@@ -40,6 +57,7 @@ impl<'a> Reds<'a> {
     /// Ends every pass of the test `id`.
     pub(super) fn end(&self, id: &CaseId) {
         self.passes.red(&test(self.target, id));
+        self.any.store(true, Ordering::Relaxed);
     }
 }
 

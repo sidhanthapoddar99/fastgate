@@ -127,6 +127,13 @@ impl Passes {
         }
     }
 
+    /// Waits until the disk holds the marks that [`Self::red`] left, so a power cut brings no pass back.
+    /// Asked once after the last of them, because each wait costs time.
+    pub fn flush_marks(&self) {
+        // A mark whose text the disk lost is an empty one, and that ends the passes too.
+        let _ = atomic::flush_dir(&self.dir.join(RED));
+    }
+
     /// Deletes the pass of `under`, after its test was not a pass. The mark of [`Self::red`] ends it
     /// too, but an older version of fastgate on the same home reads no marks.
     pub fn forget(&self, under: &Under) {

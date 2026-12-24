@@ -88,7 +88,7 @@ pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
-    (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
+    (verdicts, since): (&mut verdict_cache::Run<'_>, SystemTime),
 ) {
     let (asked, unkeyed) = red_jobs(leaves, lease, place);
     verdicts.failed(asked, &unkeyed, Some(since));

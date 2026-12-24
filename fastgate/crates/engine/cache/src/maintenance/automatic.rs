@@ -3,7 +3,7 @@
 //! Removal takes the exclusive ordinary lock, for one pass at a time.
 
 use super::{LockMode, with_ordinary};
-use crate::ordinary::Results;
+use crate::ordinary::{Results, clean_marks};
 use fastgate_base::fs::{atomic, file, inspect::Identity, size};
 use fastgate_store::{Home, ProjectId};
 use std::ffi::OsString;
@@ -70,10 +70,11 @@ pub fn trim_passes(home: &Home, project: &ProjectId, limit: u64) -> io::Result<(
     };
     let counter = folder.join(COUNT);
     // Lookups go on during the walk, which is long over thousands of passes.
-    match with_ordinary(&counter, LockMode::Shared, |counter| over(counter, limit))?? {
-        Some(passes) => evict(&counter, passes, limit),
-        None => Ok(()),
+    let over = with_ordinary(&counter, LockMode::Shared, |counter| over(counter, limit))??;
+    if let Some(passes) = over {
+        evict(&counter, passes, limit)?;
     }
+    clean_marks(&folder)
 }
 
 /// The stored passes, when they hold more than `limit` bytes. The caller shares the ordinary lock,

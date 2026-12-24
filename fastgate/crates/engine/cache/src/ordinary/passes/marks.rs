@@ -2,10 +2,17 @@
 //! state of its files, and of its last start. Each is a small file beside the passes, and stands in
 //! the key of every pass that is made after it. So a pass from before a mark has a key that no look
 //! makes any more.
+//!
+//! The first two lie in a folder of their own, which the clean-up of the passes never enters. So no
+//! full store of newer passes takes a mark away from a run that began before it. They lie beside the
+//! passes too, because that is the one place that fastgate 0.7 reads and writes. Where the two places
+//! say different things, a key holds both.
 
 use super::super::{Results, Stored, VerdictKey, checkout_id, read, sealed};
-use super::{PassKeys, Passes, Within};
-use crate::maintenance::{LockMode, automatic, with_ordinary};
+use super::{Block, Outlives, PassKeys, Passes, Within};
+use crate::maintenance::automatic::{self, PASS};
+use crate::maintenance::{LockMode, with_ordinary};
+use fastgate_base::fs::atomic::{self, Landed};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// What stands in a key's selector before the mark of the last end of all passes, before that of a
 /// failure, and before that of a start, in this order.
 const WORDS: [&str; 3] = [ENDED, SINCE, STARTED];
+/// The folder of the marks, beside the passes.
+pub(super) const MARKS: &str = "marks";
+/// What stands between two marks of one kind in a key.
+const AND: &str = "+";
 /// What a mark of a failure ends with.
 const RED: &str = "-red";
 const ENDED: &str = " ended ";
@@ -28,7 +39,12 @@ impl Passes<'_> {
         keys: impl IntoIterator<Item = &'k mut VerdictKey>,
         failed: &VerdictKey,
     ) {
-        let suffix = self.marks(failed).concat();
+        self.store.settle_blocks();
+        self.store.restore(&failed.target, self.run);
+        // Without the lock, a block that another run is only just making looks like one that was left.
+        let any = self.store.failure(failed);
+        let marks = with_ordinary(&any, LockMode::Shared, |_| self.marks(failed));
+        let suffix = marks.unwrap_or_else(|_| self.marks(failed)).concat();
         for key in keys {
             key.selector.push_str(&suffix);
         }
@@ -50,7 +66,10 @@ impl Passes<'_> {
     ) {
         let start = unique(self.run);
         if within == Within::Checkout {
-            self.store.mark(&self.started(failed), &start);
+            let started = self.started(failed);
+            let _ = with_ordinary(&started, LockMode::Exclusive, |path| {
+                automatic::write(path, &text(&start)?)
+            });
             return renew(keys, STARTED, &start);
         }
         // No failure comes between the look at the last mark and this one.
@@ -67,10 +86,28 @@ impl Passes<'_> {
         }
     }
 
-    /// Marks a red end over the files of `failed`. The target's passes for other files stay. A store
-    /// that cannot be written to keeps the passes of these too, and stores no other either.
-    pub fn fail(&self, failed: &VerdictKey) {
-        self.store.mark(&self.store.failure(failed), &red(self.run));
+    /// Marks a red end over the files of `failed`, and takes away the `block` of the attempt that ended
+    /// so. The target's passes for other files stay. Asked before the end is told to anyone.
+    ///
+    /// Where the mark cannot be written, such as on a full disk, the block counts from now on, and the
+    /// passes of the target are taken back for the versions that know no block. Where nothing of all
+    /// that works, no run is refused, and the answer says that an older pass can come back.
+    pub fn fail(&self, failed: &VerdictKey, block: Option<Block>) -> Result<(), Outlives> {
+        let target = &failed.target;
+        let marked = self.store.mark(&self.store.failure(failed), &red(self.run));
+        let Ok(marked) = marked else {
+            let blocked = block.is_some();
+            drop(block);
+            let ended = self.store.withdraw(target) || blocked;
+            return ended.then_some(()).ok_or(Outlives::NothingWorked);
+        };
+        if let Some(block) = block {
+            block.lift();
+        }
+        if !marked.beside {
+            self.store.withdraw(target);
+        }
+        marked.on_disk()
     }
 
     /// Whether no failure, no other start and no end of all passes came since the key of the pass
@@ -83,23 +120,21 @@ impl Passes<'_> {
 
     /// Whether the last failure or start over the files of `failed` is a failure of this run.
     pub(super) fn failed_here(&self, failed: &VerdictKey) -> bool {
-        mark_id(&self.store.failure(failed))
-            .is_some_and(|mark| mark.starts_with(&format!("{}-", self.run)) && mark.ends_with(RED))
+        let ids = self.store.failures(failed);
+        ids.iter()
+            .any(|id| id.starts_with(&format!("{}-", self.run)) && id.ends_with(RED))
     }
 
     /// What a key says of the last end of all the target's passes, of the last failure and of the
     /// last start, each empty when there is none.
     fn marks(&self, failed: &VerdictKey) -> [String; 3] {
-        let said = |(word, path): (&str, PathBuf)| {
-            let id = mark_id(&path);
-            id.map_or_else(String::new, |id| format!("{word}{id}"))
-        };
+        let started = mark_id(&self.started(failed)).into_iter().collect();
         [
-            (ENDED, self.store.ended(&failed.target)),
-            (SINCE, self.store.failure(failed)),
-            (STARTED, self.started(failed)),
+            (ENDED, self.store.ids(&self.store.ended(&failed.target))),
+            (SINCE, self.store.failures(failed)),
+            (STARTED, started),
         ]
-        .map(said)
+        .map(|(word, ids)| said(word, ids))
     }
 
     fn started(&self, failed: &VerdictKey) -> PathBuf {
@@ -110,23 +145,58 @@ impl Passes<'_> {
     }
 }
 
+/// A mark that lies in its place.
+pub(super) struct Marked {
+    flushed: bool,
+    /// Whether it lies beside the passes too.
+    pub(super) beside: bool,
+}
+
+impl Marked {
+    pub(super) fn on_disk(&self) -> Result<(), Outlives> {
+        self.flushed.then_some(()).ok_or(Outlives::PowerCut)
+    }
+}
+
 impl Results {
-    /// Marks the end of every pass of `target`, also of those that a run under way would store.
-    pub(super) fn end_all(&self, target: &str, run: &str) {
-        self.mark(&self.ended(target), &unique(run));
+    /// Writes the mark `id` at `path` and in the folder of the marks, and waits until the disk holds
+    /// it. It has the store alone while it writes, so it waits for a run that stores or accepts a pass
+    /// at this moment. Nobody waits for the disk with it.
+    pub(super) fn mark(&self, path: &Path, id: &str) -> io::Result<Marked> {
+        let (landed, beside) = with_ordinary(path, LockMode::Exclusive, |path| write(path, id))??;
+        Ok(Marked {
+            flushed: landed.flush(&self.folder.join(MARKS)).is_ok(),
+            beside,
+        })
     }
 
-    /// Has the store alone, so it waits for a run that stores or accepts a pass at this moment.
-    fn mark(&self, path: &Path, id: &str) {
-        let _ = with_ordinary(path, LockMode::Exclusive, |path| write(path, id));
-    }
-
-    fn ended(&self, target: &str) -> PathBuf {
+    /// Where the mark of the last end of every pass of `target` lies.
+    pub(super) fn ended(&self, target: &str) -> PathBuf {
         self.entry(&format!("{target} ended"))
     }
 
-    fn failure(&self, failed: &VerdictKey) -> PathBuf {
+    pub(super) fn failure(&self, failed: &VerdictKey) -> PathBuf {
         self.entry(&format!("{} failed", failed.selector))
+    }
+
+    /// The marks of the last failure, or the last start in any checkout, over the files of `failed`,
+    /// with those that the blocks of attempts leave that ended without a word.
+    fn failures(&self, failed: &VerdictKey) -> Vec<String> {
+        let mark = self.failure(failed);
+        let mut ids = self.ids(&mark);
+        ids.extend(self.left_blocks(&mark));
+        ids
+    }
+
+    /// What the mark at `path`, beside the passes, and that of the same name in the marks' own folder
+    /// say.
+    fn ids(&self, path: &Path) -> Vec<String> {
+        let name = path.file_name().expect("a mark has a name");
+        let own = self.folder.join(MARKS).join(name);
+        [mark_id(path), mark_id(&own)]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 }
 
@@ -139,10 +209,44 @@ impl VerdictKey {
     }
 }
 
-/// Writes the mark `id` at `path`, whose folder the caller has locked.
-fn write(path: &Path, id: &str) -> io::Result<()> {
-    let bytes = sealed::seal(&serde_json::to_vec(id)?);
-    automatic::write(path, &bytes)
+/// The bytes of the mark `id`.
+fn text(id: &str) -> io::Result<Vec<u8>> {
+    Ok(sealed::seal(&serde_json::to_vec(id)?))
+}
+
+/// Writes the mark `id` in the folder of the marks and then at `path`, beside the passes, whose folder
+/// the caller has locked. Says too whether the second one was written, which only an older version of
+/// fastgate misses.
+pub(super) fn write(path: &Path, id: &str) -> io::Result<(Landed, bool)> {
+    let bytes = text(id)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let own = atomic::land(&path.with_file_name(MARKS).join(name), &bytes);
+    let beside = automatic::write(path, &bytes).is_ok();
+    Ok((own.map_err(io::Error::other)?, beside))
+}
+
+/// The name of the mark that `hash` stands for.
+pub(super) fn file_name(hash: &str) -> String {
+    format!("{PASS}{hash}.json")
+}
+
+/// The part of the name of the mark at `path` that tells it from every other one.
+pub(super) fn hash_of(path: &Path) -> &str {
+    let name = path.file_stem().and_then(|name| name.to_str());
+    name.and_then(|name| name.strip_prefix(PASS))
+        .unwrap_or_default()
+}
+
+/// What a key holds of the marks `ids` behind `word`: nothing when there is none, and `word` alone when
+/// one of them cannot be read.
+fn said(word: &str, mut ids: Vec<String>) -> String {
+    ids.sort();
+    ids.dedup();
+    match ids.first() {
+        None => String::new(),
+        Some(first) if first.is_empty() => word.to_owned(),
+        Some(_) => format!("{word}{}", ids.join(AND)),
+    }
 }
 
 /// `selector` with the mark `id` behind `word`, in the place of that word's mark and of those that
@@ -174,14 +278,14 @@ fn marked(key: &VerdictKey) -> Vec<&str> {
 
 /// A mark of the run `id` that no other mark equals, not even another one of the same run. An
 /// equal one would bring back the passes that a mark between the two had ended.
-fn unique(id: &str) -> String {
+pub(super) fn unique(id: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{id}-{}-{next}", std::process::id())
 }
 
 /// Such a mark for a failure.
-fn red(id: &str) -> String {
+pub(super) fn red(id: &str) -> String {
     format!("{}{RED}", unique(id))
 }
 

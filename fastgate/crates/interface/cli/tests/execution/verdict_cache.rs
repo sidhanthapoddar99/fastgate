@@ -2,6 +2,8 @@
 
 mod absent;
 #[cfg(target_os = "linux")]
+mod blocks;
+#[cfg(target_os = "linux")]
 mod boundaries;
 #[cfg(unix)]
 mod boundary_settings;

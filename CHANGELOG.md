@@ -8,6 +8,11 @@ Changed
 - **A nearly full disk gives the extra build folders back.** When a disk is below its floor, a run already removed the builds that nobody needs. If that is not enough, it now also removes shared Rust build folders, the one unused for longest first, and keeps for each project the one it used last. A line on stderr says so. The project's runs then take turns again.
 - **A run no longer holds threads while another run of the same checkout builds.** Cargo lets one of them use the checkout's `target/` at a time, so the second one held its threads and waited. It now waits in the queue without threads until the first build has ended, and `fastgate queue` says "run ... builds in the same folder". This holds for a run whose targets all are Rust targets without steps. It waits for half of its time to start at most, and a run that cannot wait starts as before.
 
+- **A run that is killed after a failure no longer leaves an older pass behind.** Before, a run with `--filter` or `--case` whose processes were all killed at once, such as by a closed terminal or an out-of-memory kill, could leave the target's older pass over the same files, and the next run answered green from it. Now the next run starts the target. The same holds from the first red case on while the run still goes on: no other run takes the older pass then.
+- **A failure ends the older pass also on a full disk.** Before, a failure that could not be written down was forgotten, and the older pass answered again once there was room. Now fastgate deletes the target's stored passes instead. While the store takes no new file at all, no stored pass answers, so each target runs, and a warning says so (`FG6047`). It also says when an older pass could not be withdrawn.
+- A failure is on the disk before the run ends, so a power cut after that does not bring an older pass back.
+- The clean-up of the stored passes no longer removes the memory of a failure while a pass from before it can still answer. Such a memory goes after a month.
+
 ## 0.7.3
 
 Added

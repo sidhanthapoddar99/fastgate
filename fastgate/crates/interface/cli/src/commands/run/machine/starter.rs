@@ -286,7 +286,8 @@ impl Starter<'_> {
         );
         if !ended.as_ref().is_ok_and(Supervised::green) {
             let lease = (&grant.lease, Stands::Outside);
-            work.settle_open_ends(self.home, lease, grant.interrupt.requested());
+            let stopped = grant.interrupt.requested();
+            warnings.extend(work.settle_open_ends(self.home, lease, stopped));
         }
         let finished = match ended? {
             Supervised::Ended(finished, interrupted, cleanup) => (finished, interrupted, cleanup),

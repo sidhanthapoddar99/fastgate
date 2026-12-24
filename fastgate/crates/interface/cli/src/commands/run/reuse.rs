@@ -7,6 +7,7 @@
 use super::{Folder, Home, Started};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
+use fastgate_diag::Diagnostic;
 use fastgate_lang_rust::cargo::scoped_runs;
 use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
@@ -14,7 +15,7 @@ use fastgate_run::{
     verdict_cache::{self, Always, Filters, Mark},
 };
 use fastgate_workspace::config::{Config, Loaded, Run};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
 
 /// The run's reuse flags.
 pub(super) fn args() -> [Arg; 5] {
@@ -114,6 +115,7 @@ pub(super) struct Keyed<'a> {
     work: &'a super::machine::Work<'a>,
     home: &'a Home,
     dir: &'a Folder,
+    said: RefCell<Vec<Diagnostic>>,
 }
 
 impl super::machine::Work<'_> {
@@ -135,6 +137,7 @@ impl super::machine::Work<'_> {
             work: self,
             home,
             dir,
+            said: RefCell::default(),
         }
     }
 }
@@ -214,8 +217,14 @@ impl<'a> Keyed<'a> {
                 &unknown,
                 (&run.machine.lease().env(), Stands::Inside),
                 (root, &self.planned.config, self.languages),
-                (verdicts, since.unwrap_or(run.work.started)),
+                (&mut verdicts, since.unwrap_or(run.work.started)),
             );
         }
+        self.said.borrow_mut().extend(verdicts.said());
+    }
+
+    /// What there is to tell a person of the passes that a red end should have ended.
+    pub(super) fn said(&self) -> Vec<Diagnostic> {
+        self.said.take()
     }
 }

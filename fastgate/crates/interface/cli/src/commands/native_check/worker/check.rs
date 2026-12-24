@@ -289,12 +289,12 @@ pub(in crate::commands::native_check) fn check(
     // This comes before the files are known to have held still, because a failure counts all the same.
     let red = |unit: &&UnitResult| retained.checked(unit).status != TargetStatus::Passed;
     let red: BTreeSet<_> = fresh.iter().filter(red).map(UnitResult::name).collect();
-    let unknown = match &answers {
-        Some(answers) => answers.failed(&red),
+    let unknown = match &mut answers {
+        Some(answers) => answers.ended(&red),
         None => red.clone(),
     };
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
-    Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
+    let kept_on = Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
     open.close();
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
@@ -311,6 +311,7 @@ pub(in crate::commands::native_check) fn check(
         (unit.name().to_owned(), proved)
     });
     let mut settled = settle(answers, proved.collect());
+    settled.warnings.extend(kept_on);
     let mut stored = std::mem::take(&mut settled.stored);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);

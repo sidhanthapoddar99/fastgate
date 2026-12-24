@@ -1,8 +1,11 @@
 //! What each call lets through and what it refuses.
 
+mod blocks;
 mod disabled;
 mod files_of_an_older_version;
 mod marks;
+#[cfg(unix)]
+mod withdrawn;
 
 use super::super::tests::{Fixture, attempt, counts};
 use super::super::{KeyedRun, VerdictScope, read, sealed};
@@ -98,9 +101,16 @@ impl Verdict {
             self.look_up(key, 0).into_attempt().is_err(),
             "a disabled target bound an attempt"
         );
-        assert!(!self.fixture.store.enabled(last));
+        assert!(!self.enabled(last, key));
         assert_eq!(self.remember(last, key, "after-disable"), Err(reuse_off()));
         assert!(!self.fixture.store.entry(&key.selector).exists());
+    }
+
+    /// Whether the target of `attempt`, which has no mark for `key`, still keeps passes.
+    fn enabled(&self, attempt: &Attempt, key: &VerdictKey) -> bool {
+        self.passes("a look")
+            .may_store(attempt, keys(key, key))
+            .is_ok()
     }
 
     /// Stores a pass of a target that has no mark.
@@ -183,11 +193,11 @@ fn a_pass_that_a_mark_ended_is_neither_stored_nor_accepted() {
     let v = Verdict::new();
     let store = &v.fixture.store;
     let failed = v.key(&v.inputs(&["input"], "same"));
-    let red_here = || v.passes("run").fail(&failed);
-    let red = || v.passes("another").fail(&failed);
+    let red_here = || v.passes("run").fail(&failed, None).unwrap();
+    let red = || v.passes("another").fail(&failed, None).unwrap();
     let started = || v.passes("another").start([], &failed, Within::Checkout);
     let shared = || v.passes("another").start([], &failed, Within::Project);
-    let all = || assert!(store.take_back("t", Why::Red("another")).is_ok());
+    let all = || assert!(store.end_all("t", "another").is_ok());
     let ends: [(&str, &dyn Fn(), NotStored); 5] = [
         ("red in the same run", &red_here, NotStored::RedHere),
         ("red in another run", &red, NotStored::Ended),
@@ -258,7 +268,7 @@ fn a_hold_of_the_store_delays_a_lookup_and_refuses_nothing() {
     let bound = v.attempt(&key);
     v.remember(&bound, &key, "a").unwrap();
     let hit = || matches!(v.decision(&key), Lookup::Hit(_));
-    let confirms = || store.enabled(&bound);
+    let confirms = || v.enabled(&bound, &key);
     let warns = || store.claim_input_warning(&v.root);
     let asks: [(&str, &(dyn Fn() -> bool + Sync)); 3] = [
         ("a lookup", &hit),
@@ -406,7 +416,7 @@ fn a_replacement_counts_only_its_growth_and_a_purge_subtracts_the_receipt() {
         v.remember(&v.attempt(&key), &key, origin).unwrap();
         check();
     }
-    v.passes("failed").fail(&key);
+    v.passes("failed").fail(&key, None).unwrap();
     check();
     store.take_back("t", Why::Moved).unwrap();
     check();

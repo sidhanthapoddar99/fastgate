@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -27,9 +28,12 @@ mod verdict_notes;
 
 pub use binaries::BinaryStamp;
 pub use case_names::CaseNames;
+pub(crate) use passes::clean_marks;
 #[cfg(target_os = "linux")]
 pub(crate) use passes::remembered;
-pub use passes::{BoundLookup, Distrust, Lookup, NotStored, PassKeys, Passes, Why, Within};
+pub use passes::{
+    Block, BoundLookup, Distrust, Lookup, NotStored, Outlives, PassKeys, Passes, Why, Within,
+};
 pub use recipe::text_digest;
 pub use verdict::{
     Cases, KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
@@ -45,6 +49,12 @@ const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub struct Results {
     folder: PathBuf,
     keys: fastgate_store::CaseKeys,
+    /// Whether it was opened to be written. A plan only looks.
+    writable: bool,
+    /// Whether a new file can be made in it, and whether the blocks that killed runs left are marks
+    /// by now, each asked once.
+    takes_blocks: OnceLock<bool>,
+    settled: OnceLock<()>,
 }
 
 /// The target, and its disable marker, under which one attempt began.
@@ -171,7 +181,7 @@ impl Results {
             .existing_case_keys()
             .map_err(unavailable)?
             .ok_or_else(|| unavailable(io::Error::other("the results key is absent")))?;
-        Ok(Self { folder, keys })
+        Ok(Self::at(folder, keys, false))
     }
 
     fn open_writable(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
@@ -180,10 +190,22 @@ impl Results {
             .map_err(unavailable)?;
         let folder = directory.join(ORDINARY);
         let _ = entry_dir(&folder).map_err(unavailable)?;
-        Ok(Self {
+        Self::make_folders(&folder);
+        Ok(Self::at(
             folder,
-            keys: home.case_keys().map_err(unavailable)?,
-        })
+            home.case_keys().map_err(unavailable)?,
+            true,
+        ))
+    }
+
+    fn at(folder: PathBuf, keys: fastgate_store::CaseKeys, writable: bool) -> Self {
+        Self {
+            folder,
+            keys,
+            writable,
+            takes_blocks: OnceLock::new(),
+            settled: OnceLock::new(),
+        }
     }
 
     /// The folder of the passes, which also holds the index of each checkout.

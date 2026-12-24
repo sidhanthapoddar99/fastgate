@@ -9,6 +9,7 @@ fn only_a_pass_at_the_first_try_within_the_budget_and_a_skip_leave_the_older_pas
     let reds = Reds {
         target: "c",
         passes: Passes::new(dir.path()),
+        any: AtomicBool::new(false),
     };
     let row = |reported, took: u64, retries| {
         let took = Some(Duration::from_millis(took));
