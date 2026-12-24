@@ -14,7 +14,7 @@ type Layout = (
     &'static [&'static str],
 );
 
-const LAYOUTS: [Layout; 5] = [
+const LAYOUTS: [Layout; 7] = [
     (
         "data/folder",
         "dist/",
@@ -49,6 +49,27 @@ const LAYOUTS: [Layout; 5] = [
         "gen/*\n!gen/kept",
         "gen/made",
         &["gen", "gen/", "gen/*", "gen/**", "gen/made"],
+    ),
+    // The step makes folders below the one that `outputs` name.
+    (
+        "data/nested",
+        "dist/",
+        "dist/assets/js/made",
+        &[
+            "dist",
+            "dist/",
+            "dist/*",
+            "dist/**",
+            "dist/assets",
+            "dist/assets/js/made",
+        ],
+    ),
+    // Git names the folder below by itself.
+    (
+        "data/apart",
+        "gen/*\n!gen/kept",
+        "gen/web/made",
+        &["gen", "gen/*", "gen/web"],
     ),
 ];
 
@@ -120,6 +141,53 @@ fn an_edit_of_what_a_step_made_is_seen_however_outputs_name_it() {
         !first.contains("FG2048"),
         "`outputs` name each file: {first}"
     );
+}
+
+/// The bound is one for all folders below the outputs of a target. Above it no folder is looked at
+/// by chance: only what lies directly in an output counts, and one warning for the run says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn too_many_folders_below_an_output_are_left_out_with_a_warning() {
+    let target = |name: &str| {
+        format!(
+            "[target.{name}]\nboundary = 'fixture'\nrunner = 'command'\nneeds = ['make']\n\
+             command = ['sh', '-c', 'grep -q good data/dist/made && grep -q good data/dist/1/made']\n"
+        )
+    };
+    let project = Project::command(&format!(
+        "[boundary.fixture]\npaths = ['data/**']\n[step.make]\ncommand = ['sh', 'makes']\n\
+         inputs = ['seed', 'makes']\noutputs = ['data/dist']\n{}{}",
+        target("t"),
+        target("u"),
+    ));
+    let makes = |folders: usize| {
+        format!(
+            "[ -e data/dist/made ] || {{ mkdir -p data/dist; cd data/dist; mkdir $(seq {folders}); \
+             cp ../../seed made; cp made 1/made; }}\n"
+        )
+    };
+    project.write(".gitignore", "/target\n/data/dist/\n");
+    project.write("seed", "good");
+    project.write("makes", &makes(1000));
+    commit(project.root(), "as many folders as are looked at");
+    let warned = |report: &Value| {
+        let found = report["diagnostics"].as_array().expect("a list");
+        found.iter().filter(|it| it["code"] == "FG2051").count()
+    };
+    let report = run(&project);
+    assert_eq!(warned(&report), 0, "{report}");
+    project.write("data/dist/1/made", "bad");
+    let report = run(&project);
+    assert_eq!(report["exit_code"], 1, "{report}");
+
+    std::fs::remove_dir_all(project.root().join("data/dist")).expect("removed");
+    project.write("makes", &makes(1001));
+    commit(project.root(), "one folder more");
+    let report = run(&project);
+    assert_eq!(warned(&report), 1, "{report}");
+    project.write("data/dist/made", "bad");
+    let report = run(&project);
+    assert_eq!(report["exit_code"], 1, "{report}");
 }
 
 /// A test may change what a step made, such as a cache in a bundle. Without a word on it no pass is

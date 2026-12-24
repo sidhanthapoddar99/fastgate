@@ -3,8 +3,8 @@
 
 use fastgate_base::ignored::CACHE_TAG;
 use fastgate_cache::files::Files;
-use fastgate_cache::outputs::{ANY, Outputs, tagged};
-use fastgate_reuse::observe::{self, Marker, Observed, Observer, Watched};
+use fastgate_cache::outputs::{ANY, Outputs, cache_name, tagged};
+use fastgate_reuse::observe::{self, Marker, Observed, Observer, Together, Watched};
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::config::project::ProjectFile;
 use std::path::{Path, PathBuf};
@@ -30,11 +30,14 @@ pub(in crate::verdict_cache) enum Moment {
     End,
 }
 
+/// Folders that one target watches at most below those that its steps make.
+const BELOW_MADE: usize = 1000;
+
 /// Whether a step before the target says that it makes the file at an absolute path.
 pub(in crate::verdict_cache) type Makes = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// The ignored entries to watch, absolute, and the target's outputs. Nobody watches those, but for
-/// what a step `makes`: the files that lie directly in its folder.
+/// what a step `makes`.
 #[derive(Clone)]
 pub(in crate::verdict_cache) struct Plan {
     entries: Vec<PathBuf>,
@@ -206,11 +209,18 @@ impl Plan {
     /// asked once whether the tag is a real one.
     fn arm(self) -> Observer {
         let (outputs, makes, listed) = (self.outputs, self.makes, self.listed);
+        let makes_all = |folder: &Path| makes(&folder.join(ANY));
+        // A folder below the one in which an output of a step begins.
+        let below = |folder: &Path| makes_all(folder) && makes(&folder.with_file_name(ANY));
+        // A package manager, a build or another tool keeps files of its own under these names.
+        let owned = |at: &Path| {
+            let name = at.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| matches!(name, "node_modules" | "target") || cache_name(name))
+        };
         let prune = |folder: &Path| match &listed {
             Some(listed) => wide_prune(listed, &outputs, folder),
-            // Of what a step makes, only the folder in which an output begins is entered.
-            None if makes(&folder.join(ANY)) => makes(&folder.with_file_name(ANY)),
-            None => outputs.prune_ignored(folder),
+            None if below(folder) => folder.ancestors().any(|at| owned(at) && makes_all(at)),
+            None => !makes_all(folder) && outputs.prune_ignored(folder),
         };
         let (mut roots, mut files) = (Vec::new(), Vec::new());
         for entry in self.entries {
@@ -233,7 +243,14 @@ impl Plan {
         };
         match listed {
             Some(_) => Observer::arm_wide(watched),
-            None => Observer::arm(watched),
+            None => Observer::arm_together(
+                watched,
+                Together {
+                    holds: &below,
+                    prune: &owned,
+                    bound: BELOW_MADE,
+                },
+            ),
         }
     }
 }

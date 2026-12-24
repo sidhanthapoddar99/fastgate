@@ -214,7 +214,7 @@ fn the_cap_counts_only_eligible_folders_and_counts_descendants_past_it() {
         prune: &|_| false,
         cache: None,
     };
-    let observer = Armed::arm(watched, 1, true);
+    let observer = Armed::arm(watched, 1, None, true);
     read(&root.join("a/b/input"));
     let seen = observer.finish();
     assert_eq!(seen.gaps, [Gap::TooMany { bound: 1, more: 2 }]);
