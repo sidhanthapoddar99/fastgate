@@ -11,7 +11,7 @@ fn secs(n: u64) -> Option<Duration> {
 }
 
 /// A target of which both say `result`, which ran so many seconds.
-fn beside(target: &str, result: &str, ran: Option<u64>) -> Beside {
+pub(super) fn beside(target: &str, result: &str, ran: Option<u64>) -> Beside {
     Beside {
         kind: "test".into(),
         target: target.into(),
@@ -23,7 +23,7 @@ fn beside(target: &str, result: &str, ran: Option<u64>) -> Beside {
     }
 }
 
-fn ended(target: &str, result: &str, ended: &str) -> Beside {
+pub(super) fn ended(target: &str, result: &str, ended: &str) -> Beside {
     Beside {
         origin: Some("0-1".into()),
         ended: Some(ended.into()),

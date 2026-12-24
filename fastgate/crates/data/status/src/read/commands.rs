@@ -2,8 +2,8 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost, TargetDay,
-    TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Held, Listed, Part, ReusedPass, ShownBy, Spread, TargetCost,
+    TargetDay, TargetPhases, Writes,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -100,6 +100,15 @@ fn gone(worktree: &str) -> bool {
     matches!(Path::new(worktree).try_exists(), Ok(false))
 }
 
+/// The run that `c` was, before the store has it: what it needed is in its `records`.
+pub fn ended(c: &kept::Command, records: &kept::Records) -> CommandRun {
+    let graph = kept::Graph::of(records);
+    CommandRun {
+        graph: Some(super::graph::of(&graph, &c.units)),
+        ..run(c)
+    }
+}
+
 pub(crate) fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
@@ -192,6 +201,11 @@ fn target(c: &kept::Command, t: &kept::TargetCost) -> TargetCost {
         average_bytes: t.average_bytes,
         log: t.log.clone(),
         why_ran: c.why_ran(t).map(|why| why.in_full()),
+        held: Held {
+            queued_ms: t.held.queued.map(millis),
+            queued_for: t.held.queued_for.clone(),
+            room_ms: t.held.room.map(millis),
+        },
     }
 }
 

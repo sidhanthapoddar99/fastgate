@@ -1,9 +1,9 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
-use super::{Stages, rows, why_ran};
+use super::{Stages, builds, rows, why_ran};
 use crate::runview::facts::Facts;
 use fastgate_analytics::commands::{
-    Busy, Cases, Measured, Parts, Phases, Reused, TargetCost, Waits,
+    Busy, Cases, Held, Measured, Parts, Phases, Reused, TargetCost, Waits,
 };
 use fastgate_analytics::outcome;
 use serde_json::Value;
@@ -37,6 +37,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
         cpu: Err(STOPPED.into()),
         phases: Err(STOPPED.into()),
         waits: Waits::default(),
+        held: Held::default(),
         why_ran: None,
         placement: None,
         peak_bytes: None,
@@ -61,12 +62,21 @@ pub(super) fn origin(target: &Value) -> Option<&str> {
     target["reused"]["origin"].as_str()
 }
 
-fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
-    let name = target["name"].as_str()?;
-    let wall = target["wall_ms"]
+/// Whether the target ran and reported what it did.
+pub(super) fn told(target: &Value) -> bool {
+    origin(target).is_none() && !wall(target).is_zero() && !cut_short(target)
+}
+
+fn wall(target: &Value) -> Duration {
+    target["wall_ms"]
         .as_f64()
         .filter(|ms| *ms > 0.0)
-        .map_or(Duration::ZERO, |ms| Duration::from_secs_f64(ms / 1000.0));
+        .map_or(Duration::ZERO, |ms| Duration::from_secs_f64(ms / 1000.0))
+}
+
+fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
+    let name = target["name"].as_str()?;
+    let wall = wall(target);
     let started = !wall.is_zero();
     let facts = Facts::read(target);
     // What it had done by then went with its worker.
@@ -88,6 +98,10 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
         waits: match cut {
             true => Waits::default(),
             false => waits(&facts),
+        },
+        held: match cut {
+            true => Held::default(),
+            false => builds::held(target),
         },
         why_ran: started.then(|| why_ran::of(target)).flatten(),
         placement: target["build_placement"].as_str().map(|name| {

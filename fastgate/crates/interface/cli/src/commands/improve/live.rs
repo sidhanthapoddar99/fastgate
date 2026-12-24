@@ -92,8 +92,8 @@ fn times(
         }
         let first_ms = i64::try_from(entry.first_ms).unwrap_or(i64::MAX);
         let found = current.iter().find(|found| track::key(found) == entry.key);
-        let split = found.and_then(insights::split_wins);
-        let time = costs.can_win((&entry.key, first_ms), since_ms, split)?;
+        let most = found.and_then(insights::most_wins);
+        let time = costs.can_win((&entry.key, first_ms), since_ms, most)?;
         u64::try_from(time.as_millis()).map_err(|_| NoTime::Unknown)
     };
     Ok(followed.iter().map(time).collect())

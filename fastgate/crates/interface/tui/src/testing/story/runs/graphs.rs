@@ -1,11 +1,13 @@
 //! Runs that say what their targets needed: one of 13 targets and one of 100, each ended or going
-//! on, with a red target or with none, and a gate with its single checks.
+//! on, with a red target or with none, a gate with its single checks, and two runs whose targets
+//! shared builds.
 
 use super::super::{HARBOR, SECOND, at, live};
 use super::made::{Ran, gate, run};
 use fastgate_base::progress::{State, Step, Target};
 use fastgate_status::{
-    CommandFailure, CommandRun, RunGraph, Running, ScriptCost, TargetNeeds, UnitCost, outcome,
+    BuildUser, CommandFailure, CommandRun, Held, RunGraph, Running, ScriptCost, SharedBuild,
+    TargetNeeds, UnitCost, outcome,
 };
 
 /// A script: its name, when it started and how long it took, in seconds.
@@ -90,6 +92,7 @@ pub(crate) fn thirteen(red: bool) -> CommandRun {
         targets: all.chain(reused).collect(),
         units: Vec::new(),
         folder_wait_ms: None,
+        builds: None,
     });
     for (name, ..) in RAN.iter().filter(blocked) {
         of.result = outcome::NOT_RUN.into();
@@ -171,6 +174,7 @@ pub(crate) fn hundred(red: bool) -> CommandRun {
         targets: targets.collect(),
         units: Vec::new(),
         folder_wait_ms: None,
+        builds: None,
     });
     of
 }
@@ -217,7 +221,167 @@ pub(crate) fn checked() -> CommandRun {
             unit("typecheck", "tsc web", true, 8_000),
         ],
         folder_wait_ms: Some(4_000),
+        builds: None,
     });
+    of
+}
+
+/// A target of a run with shared builds: its name, the scripts it needs, when it was let start and
+/// when its tests began, how long they took, in seconds, and its tests.
+type Shares = (&'static str, &'static [&'static str], [u64; 3], u32);
+
+/// A shared build: its maker, what it built, when it started and how long it took, in seconds, the
+/// time of its processes, and who used it and waited so many seconds for it.
+type Shared = (
+    &'static str,
+    &'static [&'static str],
+    [u64; 2],
+    Option<u64>,
+    &'static [(&'static str, u64)],
+);
+
+fn shared((by, packages, [start, took], cpu, users): Shared) -> SharedBuild {
+    let user = |(target, waited): &(&str, u64)| BuildUser {
+        target: (*target).into(),
+        waited_ms: waited * SECOND,
+    };
+    SharedBuild {
+        made_by: by.into(),
+        packages: packages.iter().map(|name| (*name).to_owned()).collect(),
+        status: outcome::PASSED.into(),
+        start_ms: start * SECOND,
+        wall_ms: took * SECOND,
+        cpu_ms: cpu.map(|s| s * SECOND),
+        users: users.iter().map(user).collect(),
+    }
+}
+
+/// A run of these scripts, builds and targets. A target that made a build shows it in its time, and
+/// one that waited for it shows no build at all.
+fn sharing(
+    id: &str,
+    parts: [u64; 5],
+    (scripts, builds, works): (&[Script], &[Shared], &[Shares]),
+) -> CommandRun {
+    let builds: Vec<SharedBuild> = builds.iter().copied().map(shared).collect();
+    let mut of = run(id, HARBOR, "slot-2", at(0, "14:32"), parts, &[]);
+    for (name, _, [began, tested, took], tests) in works {
+        let ran = Ran(
+            "test",
+            name,
+            *tested,
+            [0, *took],
+            2,
+            3.0,
+            1.0,
+            [*tests, 0, 0],
+        );
+        let mut cost = super::made::cost(HARBOR, &of.id, &ran);
+        cost.wall_ms = (tested + took - began) * SECOND;
+        let made = builds.iter().filter(|build| build.made_by == *name);
+        let made: Vec<&SharedBuild> = made.collect();
+        if let (Some(first), Some(phases)) = (made.first(), cost.phases.read().copied()) {
+            cost.start_ms = Some(first.start_ms);
+            cost.phases = fastgate_status::Part::Read(fastgate_status::TargetPhases {
+                build_ms: Some(made.iter().map(|build| build.wall_ms).sum()),
+                ..phases
+            });
+        }
+        of.targets.push(cost);
+    }
+    let all = works.iter();
+    of.graph = Some(RunGraph {
+        scripts: scripts.iter().map(|one| script(*one, false)).collect(),
+        targets: all.map(|(name, by, ..)| needs(name, by, None)).collect(),
+        units: Vec::new(),
+        folder_wait_ms: None,
+        builds: Some(builds),
+    });
+    of
+}
+
+/// Two targets after one script, of which one built for both, and one with a build of its own.
+pub(crate) fn two_of_one_build() -> CommandRun {
+    let mut of = sharing(
+        "1a2417a4d26-42fa1",
+        [0, 1, 19, 9, 1],
+        (
+            &[("gen-types", 1, 3)],
+            &[(
+                "api-tests",
+                &["api", "web"],
+                [4, 16],
+                Some(118),
+                &[("web-tests", 14)],
+            )],
+            &[
+                ("api-tests", &["gen-types"], [4, 20, 9], 1_208),
+                ("web-tests", &["gen-types"], [6, 20, 4], 480),
+                ("docs", &[], [1, 3, 5], 12),
+            ],
+        ),
+    );
+    let docs = &mut of.targets[2];
+    docs.start_ms = Some(SECOND);
+    docs.phases = fastgate_status::Part::Read(fastgate_status::TargetPhases {
+        build_ms: Some(2 * SECOND),
+        test_ms: Some(5 * SECOND),
+        lock_wait_ms: Some(0),
+    });
+    docs.held = Held {
+        queued_ms: Some(40),
+        queued_for: Some("setup".into()),
+        room_ms: None,
+    };
+    of
+}
+
+/// Eleven targets of three builds. The first build served six of them; one took its tests from two;
+/// one needs a script that its build did not need, and one waited for threads.
+pub(crate) fn three_builds() -> CommandRun {
+    let core: &[(&str, u64)] = &[
+        ("core-http", 41),
+        ("core-queue", 41),
+        ("core-store", 40),
+        ("core-cli", 38),
+        ("core-tui", 0),
+    ];
+    let ui: &[(&str, u64)] = &[("ui-browser", 21), ("core-tui", 3)];
+    let mut of = sharing(
+        "1a2417a5e38-42fb7",
+        [0, 1, 66, 31, 2],
+        (
+            &[("gen-types", 1, 3), ("ui-bundle", 4, 14)],
+            &[
+                (
+                    "core-api",
+                    &["core", "http", "queue", "store", "cli"],
+                    [4, 42],
+                    Some(310),
+                    core,
+                ),
+                ("ui-unit", &["ui"], [18, 23], None, ui),
+                ("tools", &[], [1, 9], Some(20), &[("tools-docs", 9)]),
+            ],
+            &[
+                ("core-api", &["gen-types"], [4, 46, 31], 1_208),
+                ("core-http", &["gen-types"], [5, 46, 12], 310),
+                ("core-queue", &["gen-types"], [5, 46, 9], 96),
+                ("core-store", &["gen-types"], [6, 46, 26], 214),
+                ("core-cli", &["gen-types"], [8, 46, 52], 604),
+                ("core-tui", &["gen-types"], [38, 46, 19], 853),
+                ("ui-unit", &["ui-bundle"], [18, 41, 6], 74),
+                ("ui-browser", &["gen-types", "ui-bundle"], [20, 41, 39], 31),
+                ("tools", &[], [1, 10, 2], 9),
+                ("tools-docs", &[], [1, 10, 1], 4),
+                ("lints", &[], [32, 32, 3], 1),
+            ],
+        ),
+    );
+    let lints = of.targets.last_mut().map(|target| &mut target.held);
+    if let Some(held) = lints {
+        (held.queued_ms, held.queued_for) = (Some(31 * SECOND), Some("threads".into()));
+    }
     of
 }
 

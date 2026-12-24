@@ -3,7 +3,7 @@
 use super::Sheet;
 use super::fold::{Fold, Item};
 use crate::fmt;
-use crate::model::graph::{Column, Node, State};
+use crate::model::graph::{Column, Graph, Node, State};
 use crate::theme::{Role, Theme};
 use ratatui::text::Span;
 
@@ -119,6 +119,14 @@ impl Label {
                 says.push(format!("{} {word} after it", fmt::number(count as u64)));
             }
         }
+        if let Some((build, test)) = node.phases.filter(|_| sheet.phases) {
+            says.push(format!(
+                "build {}, tests {}",
+                fmt::took(build),
+                fmt::took(test)
+            ));
+        }
+        says.extend(besides(graph, node));
         says.retain(|part| !part.is_empty());
         Self {
             sign,
@@ -193,6 +201,14 @@ impl Label {
         });
         spans
     }
+}
+
+/// The scripts that a target needs and the build before it does not, which no line shows.
+fn besides(graph: &Graph, node: &Node) -> Option<String> {
+    let build = &graph.nodes[node.build?];
+    let names = node.from.iter().filter(|at| !build.from.contains(at));
+    let names: Vec<&str> = names.map(|at| graph.nodes[*at].name.as_str()).collect();
+    (!names.is_empty()).then(|| format!("also needs {}", names.join(", ")))
 }
 
 fn padded(text: &str, cells: usize) -> String {

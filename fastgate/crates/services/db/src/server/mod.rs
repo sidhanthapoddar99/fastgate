@@ -7,12 +7,14 @@
 pub(crate) mod admin;
 mod files;
 mod found;
+mod image;
 mod start;
 
 use files::{RECORD_FORMAT, write_private};
 pub(crate) use files::{has_run_files, run_paths};
 pub use files::{read_password, read_record, sql_error, state_error, touch};
 pub use found::{Found, found};
+pub use image::{keep_version, version};
 use start::start;
 
 use crate::docker;

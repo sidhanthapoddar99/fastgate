@@ -6,7 +6,7 @@
 use super::built_beside::Builds;
 use super::preparation::{Revision, Revisions, Seal, ready_after};
 use super::snapshot::Snapshot;
-use super::{Run, around};
+use super::{Run, Told, around};
 use fastgate_cache::declared::{Preparation, RunInputs, Unlike, makes};
 use fastgate_diag::{Diagnostic, codes::run::MAY_NOT_FIT};
 use std::collections::BTreeMap;
@@ -47,12 +47,14 @@ impl Snapshot {
 }
 
 /// Why no pass of a target can rest on the steps before it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Unrested {
     pub why: String,
     /// The file, as shown, that held something else for a step than it does for the target. The
     /// target's result may then not fit the files either.
     pub changed: Option<String>,
+    /// The rest of the message when `why` names a question that a tool did not answer.
+    pub unanswered: Option<Told>,
 }
 
 impl<T: Into<String>> From<T> for Unrested {
@@ -60,6 +62,7 @@ impl<T: Into<String>> From<T> for Unrested {
         Self {
             why: why.into(),
             changed: None,
+            unanswered: None,
         }
     }
 }
@@ -131,8 +134,8 @@ impl Run<'_> {
             why.push_str(NAME_IT);
         }
         Unrested {
-            why,
             changed: (unlike.changed && !unlike.made).then_some(shown),
+            ..why.into()
         }
     }
 
@@ -146,7 +149,7 @@ impl Run<'_> {
         (before, after): (&Revisions, &Revisions),
         builds: &Builds,
     ) -> (Unsettled, bool) {
-        let mut found = Unsettled::new();
+        let mut found = self.keyless.clone();
         let mut still = ready_after(before, after);
         for (name, now) in after {
             let Ok(now) = now else { continue };

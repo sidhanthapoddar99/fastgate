@@ -12,6 +12,7 @@ use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::model::{Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
 use fastgate_base::progress::{Late, State, longest_late, waits_for_room};
+use fastgate_base::wait_for::WaitFor;
 use fastgate_workspace::git::Place;
 use serde_json::Value;
 use std::time::Instant;
@@ -303,6 +304,7 @@ pub(crate) fn result(doc: &Value, max: usize, (kept, noted): (Option<&str>, bool
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
+    lines.extend(crate::runview::costs::run_end_line(doc));
     lines.extend(crate::runview::waited::lines(doc));
     lines.extend(not_run_line(doc));
     let packages = doc["vulnerabilities"]["line"].as_str();
@@ -520,18 +522,24 @@ pub(super) fn busy_text(measured: &Value, of: Option<u64>) -> String {
         text.push_str(&format!(" · database broker wait {}", millis(Some(ms))));
     }
     if let Some((ms, why)) = delay(measured) {
-        text.push_str(&format!(" · in-run queue {} ({why})", millis(Some(ms))));
+        text.push_str(&format!(
+            " · in-run queue {} ({})",
+            millis(Some(ms)),
+            WaitFor::said(why)
+        ));
     } else if let Some((ms, why, name)) = rows(measured, "targets")
         .filter_map(|t| {
             let (ms, why) = delay(t)?;
-            (why != "setup").then_some((ms, why, t["name"].as_str()?))
+            let own = [WaitFor::Setup.word(), WaitFor::Step.word()].contains(&why);
+            (!own).then_some((ms, why, t["name"].as_str()?))
         })
         .max_by_key(|(ms, ..)| *ms)
     {
         text.push_str(&format!(
-            " · longest in-run queue {} ({} for {why})",
+            " · longest in-run queue {} ({} {})",
             millis(Some(ms)),
-            single_line(name)
+            single_line(name),
+            WaitFor::said(why)
         ));
     }
     text

@@ -54,7 +54,7 @@ const SUGGESTION_SEEN: &str = "max(first_ms, coalesce(last_seen_ms, 0), coalesce
 /// sums, and a project whose sums are gone would come back to them. Rows that belong to another
 /// table's go with it, but for the names of the test cases: one target can have so many that they
 /// would hold the store for long.
-pub const TABLES: [(&str, Belongs); 38] = [
+pub const TABLES: [(&str, Belongs); 39] = [
     ("command_unsummed", under("id", "command_run", "id")),
     ("hour_sum", Belongs::Named(Age::Day)),
     ("day_command", Belongs::Named(Age::Day)),
@@ -86,6 +86,7 @@ pub const TABLES: [(&str, Belongs); 38] = [
         under("command_id", "command_run", "id"),
     ),
     ("command_step", under("command_id", "command_run", "id")),
+    ("command_build", under("command_id", "command_run", "id")),
     ("command_failure", under("command_id", "command_run", "id")),
     ("failure_cause", Belongs::Named(Age::At("last_ms"))),
     ("command_day", Belongs::Shared("the days that have runs")),

@@ -7,6 +7,7 @@ use crate::declared::{Owned, config_named, settings};
 use crate::files::Files;
 use crate::files::ignored::Observation;
 use crate::globs::GlobScope;
+use fastgate_base::fs::file::stamped_now;
 use fastgate_workspace::boundary::{Scope, Tracking};
 use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::select::Pattern;
@@ -56,6 +57,7 @@ impl<'a> Listing<'a> {
         confirmed: bool,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
+        let began = stamped_now();
         let scopes = Scopes::of(&place, project, (targets, false))?;
         let files = Files::look_with(
             &place.repo,
@@ -65,7 +67,7 @@ impl<'a> Listing<'a> {
             Some(Arc::new(scopes)),
             confirmed,
         )?;
-        let observed = Observation::of_look(&place.repo, confirmed);
+        let observed = Observation::of_look(&place.repo, confirmed, began);
         Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 }

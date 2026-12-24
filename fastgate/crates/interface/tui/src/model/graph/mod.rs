@@ -1,6 +1,6 @@
-//! The work of one run as a graph: its scripts, its lints and type checks, its tests, and which of
-//! them needed which. It is worked out from what the run recorded, or says of itself while it
-//! goes on, and holds nothing that neither of them says.
+//! The work of one run as a graph: its scripts, its lints and type checks, the builds that served
+//! more than one target, its tests, and which of them needed which. It is worked out from what the
+//! run recorded, or says of itself while it goes on, and holds nothing that neither of them says.
 
 mod doing;
 mod ended;
@@ -14,6 +14,7 @@ pub(crate) use ended::of_run;
 pub(crate) enum Column {
     Scripts,
     Checks,
+    Builds,
     Tests,
 }
 
@@ -30,6 +31,7 @@ impl Column {
         match self {
             Self::Scripts => "Scripts",
             Self::Checks => "Checks",
+            Self::Builds => "Builds",
             Self::Tests => "Tests",
         }
     }
@@ -93,6 +95,8 @@ pub(crate) enum Source {
     Target(usize),
     /// Among the passes the run reused.
     Reused(usize),
+    /// Among the shared builds of the run's record.
+    Build(usize),
     /// Everything that is known stands in the node.
     Node,
 }
@@ -110,7 +114,8 @@ pub(crate) struct Node {
     pub(crate) column: Column,
     pub(crate) name: String,
     pub(crate) state: State,
-    /// How long it took, or has gone on. `None`: it never started, or nobody knows.
+    /// How long it took, or has gone on: behind a shared build what came after that. `None`: it
+    /// never started, or nobody knows.
     pub(crate) ms: Option<u64>,
     /// How long it usually takes, while it goes on.
     pub(crate) usual_ms: Option<u64>,
@@ -118,8 +123,13 @@ pub(crate) struct Node {
     pub(crate) says: String,
     /// The scripts it needs, by name. `None`: not recorded.
     pub(crate) needs: Option<Vec<String>>,
-    /// The nodes of those that are drawn, by place.
+    /// The nodes of those that are drawn, by place. A build has those of the target that made it.
     pub(crate) from: Vec<usize>,
+    /// The shared build that this one took its tests from, by place, whoever made it. Of several
+    /// the last one.
+    pub(crate) build: Option<usize>,
+    /// How long it built and tested, where it had a build of its own.
+    pub(crate) phases: Option<(u64, u64)>,
     /// Why it did not run, was stopped, or waits.
     pub(crate) why: Option<String>,
     /// What needed this script and did not run because it failed, by place.
@@ -141,6 +151,8 @@ impl Node {
             says: String::new(),
             needs: None,
             from: Vec::new(),
+            build: None,
+            phases: None,
             why: None,
             blocked: Vec::new(),
             after: Vec::new(),
@@ -150,12 +162,23 @@ impl Node {
     }
 }
 
-/// What ended last, so that the run could not end before it, and the script that let it start.
+/// What ended last, so that the run could not end before it, and what led to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Last {
     pub(crate) node: usize,
-    /// `None` too where something else may have held it until then.
+    /// The shared build that it made or had to wait for.
+    pub(crate) build: Option<usize>,
+    /// The script that let it start, or that build. `None` too where something else may have held
+    /// it until then.
     pub(crate) after: Option<usize>,
+}
+
+/// A target's wait for the build of another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wait {
+    pub(crate) target: String,
+    pub(crate) maker: String,
+    pub(crate) ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +187,13 @@ pub(crate) struct Graph {
     pub(crate) nodes: Vec<Node>,
     /// `None` while the run goes on, and for one that was stopped.
     pub(crate) last: Option<Last>,
+    /// The same in words with the time of each, where the run recorded its builds and more than one
+    /// thing led to its end.
+    pub(crate) chain: Option<String>,
+    /// Who waited for a build of another target, the longest wait first.
+    pub(crate) waits: Vec<Wait>,
+    /// Which builds served more than one target is recorded.
+    pub(crate) knows_builds: bool,
     /// The run goes on, so nodes keep their place.
     pub(crate) goes_on: bool,
     /// How long the run waited for a free build folder before it queued.
@@ -173,9 +203,10 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
-    /// The places of the nodes that need the script at `script`.
+    /// The places of the targets and checks that need the script at `script`.
     pub(crate) fn needing(&self, script: usize) -> impl Iterator<Item = usize> + '_ {
         let nodes = self.nodes.iter().enumerate();
+        let nodes = nodes.filter(|(_, node)| node.column != Column::Builds);
         nodes.filter_map(move |(at, node)| node.from.contains(&script).then_some(at))
     }
 

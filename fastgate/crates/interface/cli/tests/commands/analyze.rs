@@ -9,7 +9,7 @@ mod reuse;
 
 use crate::common::{Sample, code, conforms, stderr, stdout, write};
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost, Waits};
+use fastgate_analytics::commands::{Held, Reused, TargetCost, Waits};
 use fastgate_base::starter::Starter;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -52,6 +52,7 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
             others: Some(secs(0)),
             broker: Some(secs(0)),
         },
+        held: Held::default(),
         why_ran: None,
         average_bytes: None,
         log: None,

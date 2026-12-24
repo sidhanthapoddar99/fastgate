@@ -42,7 +42,7 @@ fn a_run_waits_once_for_a_wrap_that_never_answers() {
     let project = Project::new(&format!("{config}{second}"));
     let run = |names: &[&str]| {
         let mut command = project.0.command("one");
-        command.env("FG_TEST_WRAP_LIMIT_MS", "1500");
+        command.env("FG_TEST_ASK_LIMIT_MS", "1500");
         command.args(["run", "--cache", "--json"]).args(names);
         assert_json_exit(&command.output().unwrap(), 0)
     };
@@ -84,7 +84,7 @@ fn a_green_run_says_in_its_text_what_it_waited_for_in_vain() {
     let project = Project::new(&format!("{config}{second}"));
     for names in [&["t", "u"][..], &["t", "u"], &["t"]] {
         let mut command = project.0.command("one");
-        command.env("FG_TEST_WRAP_LIMIT_MS", "1500");
+        command.env("FG_TEST_ASK_LIMIT_MS", "1500");
         let out = command.args(["run", "--cache"]).args(names).output();
         let out = out.unwrap();
         let text = stdout(&out);

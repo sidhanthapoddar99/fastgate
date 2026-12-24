@@ -118,7 +118,7 @@ running (1):
   full  <project-name>-<hex>  .<project-name>  exec (edit)  16 threads, 32.0 MiB, using <bytes>  for <dur>, started by <starter>
 
 waiting (1):
-  1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur>, started by <starter>: it needs 2 threads and 0 are free
+  1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur> for threads, started by <starter>: it needs 2 threads and 0 are free
 next: fastgate queue why
 --- stderr
 
@@ -205,7 +205,7 @@ exit: Some(0)
 $ fastgate queue why next
 exit: Some(0)
 --- stdout
-run next waits at place 1: it needs 2 threads and 0 are free · related grants full
+run next waits at place 1 for threads: it needs 2 threads and 0 are free · related grants full
 next: fastgate queue
 --- stderr
 

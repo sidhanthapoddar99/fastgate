@@ -245,6 +245,8 @@ exit: Some(0)
               "unjudged": 0,
               "skipped": 0
             },
+            "in_run_queue_ms": <live>,
+            "in_run_queue_reason": "setup",
             "settings": {
               "build": {},
               "run": {
@@ -1037,6 +1039,8 @@ exit: Some(1)
               "unjudged": 0,
               "skipped": 0
             },
+            "in_run_queue_ms": <live>,
+            "in_run_queue_reason": "setup",
             "settings": {
               "build": {},
               "run": {

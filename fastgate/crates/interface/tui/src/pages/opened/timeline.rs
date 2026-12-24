@@ -19,9 +19,9 @@ use crate::say::fitting;
 use crate::theme::{Phase, Role};
 use crate::widgets::{bar, filled};
 use axis::axis;
-use fastgate_status::{CommandParts, CommandRun, ReusedPass, TargetCost};
+use fastgate_status::{CommandParts, CommandRun, ReusedPass, SharedBuild, TargetCost};
 use ratatui::text::{Line, Span};
-use rows::{Columns, GAP, SIGN, TOOK};
+use rows::{Columns, GAP, SIGN, TOOK, build_name, build_result, shared_builds};
 pub(super) use rows::{Row, rows};
 use std::ops::Range;
 
@@ -181,6 +181,7 @@ impl Timeline<'_> {
                 let text = fmt::fit(&format!("{UNKNOWN}: {why}"), room.into());
                 Line::from(vec![mark, dim(&text)])
             }
+            Row::Build(at) => self.build(mark, &shared_builds(self.run)[*at]),
             Row::Target(at) => self.target(mark, *at, marked),
             Row::Others(others) => self.line(
                 mark,
@@ -240,6 +241,20 @@ impl Timeline<'_> {
             true => long,
             false => said(true),
         }
+    }
+
+    /// A build that served more than one target. It is in the time of the one that made it too.
+    fn build(&self, mark: Span<'static>, build: &SharedBuild) -> Line<'static> {
+        let t = self.cx.theme;
+        let parts = [(Phase::Built, build.wall_ms)];
+        let whole = self.run.whole_ms;
+        let (role, text) = build_result(build);
+        let cells = Cells {
+            bar: bar::lane(t, build.start_ms, &parts, whole, self.columns.bar),
+            took: fmt::took(build.wall_ms),
+            result: Line::from(t.span(role, text)),
+        };
+        self.line(mark, t.span(Role::Dim, build_name(build)), cells)
     }
 
     /// Every target that did not run, in one row.

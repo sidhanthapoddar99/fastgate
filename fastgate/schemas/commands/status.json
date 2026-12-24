@@ -119,7 +119,16 @@
         "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
         "average_bytes": {"type": "integer", "minimum": 0, "description": "The memory it held on average while it ran. Absent when it was not measured."},
         "log": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-        "why_ran": {"type": "string", "description": "Why it ran though an earlier pass could have answered for it. Absent when it was not recorded, or it never started."}
+        "why_ran": {"type": "string", "description": "Why it ran though an earlier pass could have answered for it. Absent when it was not recorded, or it never started."},
+        "held": {
+          "type": "object",
+          "description": "What it waited for before its own work began. Absent when it was not recorded, or it had no such wait.",
+          "properties": {
+            "queued_ms": {"type": "integer", "minimum": 0, "description": "How long it stood in the run's own line."},
+            "queued_for": {"type": "string", "description": "What for, as in_run_queue_reason of the run's report has it."},
+            "room_ms": {"type": "integer", "minimum": 0, "description": "How long its commands waited for room to start."}
+          }
+        }
       }
     },
     "run_graph": {
@@ -171,7 +180,35 @@
             }
           }
         },
-        "folder_wait_ms": {"type": "integer", "minimum": 0, "description": "How long the run waited for a free build folder, because other runs held every one."}
+        "folder_wait_ms": {"type": "integer", "minimum": 0, "description": "How long the run waited for a free build folder, because other runs held every one."},
+        "builds": {
+          "type": "array",
+          "description": "The builds that served more than one target, in the order they started. Absent when it was not recorded; the time of any other build is in phases of its target.",
+          "items": {
+            "type": "object",
+            "required": ["made_by", "packages", "status", "start_ms", "wall_ms", "users"],
+            "properties": {
+              "made_by": {"type": "string", "description": "The target that made it, whose wall_ms holds its time."},
+              "packages": {"type": "array", "items": {"type": "string"}, "description": "What it built. Empty when it built all there is."},
+              "status": {"enum": ["passed", "failed"]},
+              "start_ms": {"type": "integer", "minimum": 0, "description": "From the start of the run."},
+              "wall_ms": {"type": "integer", "minimum": 0},
+              "cpu_ms": {"type": "integer", "minimum": 0, "description": "Its core time. Absent when nothing counted it."},
+              "users": {
+                "type": "array",
+                "description": "The other targets that used it.",
+                "items": {
+                  "type": "object",
+                  "required": ["target", "waited_ms"],
+                  "properties": {
+                    "target": {"type": "string"},
+                    "waited_ms": {"type": "integer", "minimum": 0, "description": "How long it waited for the build."}
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "command_failure": {

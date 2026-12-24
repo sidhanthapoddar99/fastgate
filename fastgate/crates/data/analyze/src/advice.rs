@@ -93,7 +93,7 @@ pub fn to_do(key: &str) -> String {
 /// The finding whose cause a suggestion answers.
 fn cause(parts: &track::Parts<'_>) -> Option<Rule> {
     Some(match wins(parts.code, parts.subject)? {
-        Wins::EarlierEnd | Wins::SplitTest => Rule::SetsTheEnd,
+        Wins::EarlierEnd | Wins::AtMost => Rule::SetsTheEnd,
         Wins::OldTime => Rule::GotSlower,
     })
 }

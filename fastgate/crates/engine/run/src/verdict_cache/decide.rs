@@ -16,7 +16,7 @@ use super::miss::NO_MATCH;
 use super::narrowed::{Builds, Found, Keys, Place};
 use super::snapshot::unsaid::Unsaid;
 use super::snapshot::{Snapshot, until};
-use super::{Choice, Pending, Run, Start, around, boundary, fresh};
+use super::{Choice, Pending, Run, Start, Told, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Stamps};
@@ -736,24 +736,50 @@ impl<'a> Run<'a> {
 
     /// Warns of `cause` when nothing said the same before.
     pub(super) fn warn_once(&mut self, code: &'static fastgate_diag::Code, cause: &str) {
-        let cause = super::run_redactor(&self.loaded.config, None).apply(cause);
-        if !self.wrong.iter().any(|d| d.cause == cause) {
-            let warning = fastgate_diag::Diagnostic::warning(code, cause);
-            self.wrong.push(warning);
+        self.warn_waited(code, (cause, None), None);
+    }
+
+    /// As [`Self::warn_once`], of something that the run waited for in vain, for so many
+    /// milliseconds in all.
+    fn warn_waited(
+        &mut self,
+        code: &'static fastgate_diag::Code,
+        (cause, next): (&str, Option<&str>),
+        waited_ms: Option<u64>,
+    ) {
+        let mask = super::run_redactor(&self.loaded.config, None);
+        let cause = mask.apply(cause);
+        match self.wrong.iter_mut().find(|d| d.cause == cause) {
+            Some(said) => said.waited_ms = said.waited_ms.max(waited_ms),
+            None => self.wrong.push(fastgate_diag::Diagnostic {
+                waited_ms,
+                next: next.filter(|it| mask.apply(it) == *it).map(str::to_owned),
+                ..fastgate_diag::Diagnostic::warning(code, cause)
+            }),
         }
     }
 
     /// Tells once of a tool that did not answer for the reason `why`, in a run that then stores no
     /// pass of `target`.
     fn warn_unanswered(&mut self, target: &str, why: &str) {
+        if let Some(told) = self.answers.said_instead(why) {
+            let waited = self.answers.waits().took(why);
+            self.tell_unanswered(target, (why, &told), waited);
+        }
+    }
+
+    pub(super) fn tell_unanswered(
+        &mut self,
+        target: &str,
+        (why, told): (&str, &Told),
+        waited_ms: Option<u64>,
+    ) {
         if self.selecting || self.always_runs(target) {
             return;
         }
-        let Some(said) = self.answers.said_instead(why) else {
-            return;
-        };
         let code = &fastgate_diag::codes::select::TOOL_UNANSWERED;
-        self.warn_once(code, &format!("{why}{said}"));
+        let cause = (&format!("{why}{told}")[..], told.next.as_deref());
+        self.warn_waited(code, cause, waited_ms);
     }
 
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it

@@ -7,6 +7,46 @@ use std::time::Duration;
 
 const PASSWORD: &str = "fake-password";
 
+fn at(port: u16, database: &str) -> Target {
+    Target {
+        host: "127.0.0.1".into(),
+        port,
+        user: "tester".into(),
+        password: Some(PASSWORD.into()),
+        database: database.into(),
+        timeout: Duration::from_secs(60),
+        until: None,
+    }
+}
+
+/// Every page of the template would go through the server's log otherwise, for each case.
+#[test]
+fn a_copy_takes_the_files_of_its_template() {
+    let (heard, sent) = mpsc::channel();
+    let server = FakeServer::start(PASSWORD, move |sql| {
+        let _ = heard.send(sql.to_owned());
+        Vec::new()
+    });
+    let mut mgmt = Conn::connect(&at(server.port, "management")).expect("signs in");
+    let made = create_with_options(
+        &mut mgmt,
+        &|database| at(server.port, database),
+        "template",
+        &["app".into()],
+        &plan("run", 1).expect("a plan"),
+        Options::default(),
+        &mut CopyTimings::default(),
+    );
+    assert_eq!(made.expect("a copy"), Created::Made);
+    let sent: Vec<String> = sent.try_iter().collect();
+    let creates = |sql: &&String| sql.contains("CREATE DATABASE");
+    let create = sent.iter().find(creates).expect("a create");
+    assert!(
+        create.contains(" TEMPLATE \"template\" STRATEGY FILE_COPY "),
+        "{create}"
+    );
+}
+
 /// A case may open every connection its copy allows as soon as it has the copy, and the server
 /// counts the one that prepared it among them, so the copy is not handed out before that one ended.
 #[test]
@@ -23,15 +63,6 @@ fn a_new_copy_waits_until_the_connection_inside_it_has_ended() {
             let _ = held.lock().expect("the gate").recv();
         },
     );
-    let at = |port: u16, database: &str| Target {
-        host: "127.0.0.1".into(),
-        port,
-        user: "tester".into(),
-        password: Some(PASSWORD.into()),
-        database: database.into(),
-        timeout: Duration::from_secs(60),
-        until: None,
-    };
     let (sent, made) = mpsc::channel();
     let port = inside.port;
     std::thread::spawn(move || {

@@ -54,6 +54,7 @@ fn is_silent(port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::net::{self, AddressFamily, SocketFlags, SocketType, socket_with};
     use std::net::TcpListener;
 
     /// A folder with the files of a port that answers and of one that does not, and what is left
@@ -62,9 +63,18 @@ mod tests {
     fn only_the_free_files_of_a_port_without_a_server_go() {
         let folder = tempfile::tempdir().unwrap();
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = |socket: &TcpListener| socket.local_addr().unwrap().port();
-        let here = port(&server);
-        let gone = port(&TcpListener::bind(("127.0.0.1", 0)).unwrap());
+        let here = server.local_addr().unwrap().port();
+        // Bound and never listening, it refuses, and no other test gets its port meanwhile.
+        let silent = socket_with(
+            AddressFamily::INET,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        net::bind(&silent, &SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let silent_at = SocketAddr::try_from(net::getsockname(&silent).unwrap()).unwrap();
+        let gone = silent_at.port();
         let names = [
             format!("postgres-{gone}-0.lock"),
             format!("template-{gone}-fgt_a-b.lock"),

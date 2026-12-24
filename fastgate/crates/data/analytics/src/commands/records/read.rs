@@ -22,7 +22,8 @@ pub fn records(reader: &Reader, id: &str) -> fastgate_diag::Result<Option<Kept>>
     if reader.schema().written < RECORDS_SCHEMA {
         return Ok(None);
     }
-    reader.in_one_snapshot(|reader| read(reader.connection(), id).map_err(read_error))
+    let written = reader.schema().written;
+    reader.in_one_snapshot(|reader| read(reader.connection(), written, id).map_err(read_error))
 }
 
 /// When the last kept command of a project's checkout started before `before_ms`. `None`: the
@@ -44,7 +45,7 @@ pub fn started_before(
     found.optional().map_err(read_error)
 }
 
-fn read(conn: &Connection, id: &str) -> rusqlite::Result<Option<Kept>> {
+fn read(conn: &Connection, written: u32, id: &str) -> rusqlite::Result<Option<Kept>> {
     let of_run = conn
         .query_row(
             "SELECT shared_folder_wait_ns, changed_files, changed_count
@@ -82,6 +83,7 @@ fn read(conn: &Connection, id: &str) -> rusqlite::Result<Option<Kept>> {
         id,
         proof,
     )?;
+    records.builds = super::builds::of_command(conn, written, id)?;
     let cases = all(
         conn,
         "SELECT c.command_id, c.target, c.part, c.ended_ms, c.whole, c.unproved, c.project, l.names

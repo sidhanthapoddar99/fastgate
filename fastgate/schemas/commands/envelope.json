@@ -148,6 +148,11 @@
             "type": "string",
             "description": "The words of the tool that failed, such as the compiler's first error, without fastgate's sentence around them. Cut at 2,000 characters."
           },
+          "waited_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many milliseconds the run waited in all for the tool or the `wrap` that the warning names. Only on a warning about something that gave no answer in time."
+          },
           "rendered": {
             "type": "string"
           }
@@ -181,6 +186,32 @@
           "items": { "$ref": "#/$defs/width" }
         },
         "left_out": { "type": "integer", "minimum": 0, "description": "How many later changes had no room in the list." }
+      }
+    },
+    "end_set_by": {
+      "type": "object",
+      "description": "What set the end of the run: the work that ended last, the build of several targets that it made or waited for, and the script that let that begin. Absent when these works took less than 5 seconds together, when only one work ran, when the run was stopped, and when nothing of it was kept.",
+      "additionalProperties": false,
+      "required": ["works", "text"],
+      "properties": {
+        "works": {
+          "type": "array",
+          "minItems": 1,
+          "description": "In their order, the first one first. Each time is the work's own, so a target has only the time after the build. A gate has one after another what set the end of each rung, without an earlier rung that took less than a second. A rung that has no targets, such as lint, is one target.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ms"],
+            "properties": {
+              "kind": { "enum": ["step", "build", "target"] },
+              "name": { "type": "string", "description": "Of a step or a target." },
+              "made_by": { "type": "string", "description": "Of a build: the target that made it." },
+              "packages": { "type": "array", "items": { "type": "string" }, "description": "Of a build: what it built. Empty when it built all there is." },
+              "ms": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "text": { "type": "string", "description": "The same in words, as the result as text has it." }
       }
     },
     "width": {
@@ -349,7 +380,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},

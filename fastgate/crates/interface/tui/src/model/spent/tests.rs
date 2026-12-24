@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_status::{CommandParts, Cpu, Part, TargetPhases, Writes};
+use fastgate_status::{CommandParts, Cpu, Held, Part, TargetPhases, Writes, outcome};
 
 /// A target of kind `test` that took this long, the last `own` of it its own.
 fn cost(wall: u64, own: u64, phases: [Option<u64>; 3]) -> TargetCost {
@@ -31,6 +31,7 @@ fn cost(wall: u64, own: u64, phases: [Option<u64>; 3]) -> TargetCost {
         average_bytes: None,
         log: None,
         why_ran: None,
+        held: Held::default(),
     }
 }
 

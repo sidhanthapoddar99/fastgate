@@ -47,6 +47,9 @@ fn the_server_is_found_only_as_recorded_and_only_its_own_containers_go() {
 
     let s = server::ensure(&dir, &spec()).expect("a server");
     data_lives_on_its_own_tmpfs(&s);
+    // Kept beside the servers, so a look at the home knows what is in the image without a server.
+    let said = server::version(&dir, IMAGE).expect("what the server said of itself");
+    assert!(said.contains("-linux-musl"), "{said}");
     let identity = s.identity.to_string();
     let first = s.record.shards[0].clone();
     drop(s);

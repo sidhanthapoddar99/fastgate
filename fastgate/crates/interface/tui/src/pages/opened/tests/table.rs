@@ -334,6 +334,19 @@ fn the_mouse_over_a_row_says_all_that_the_table_leaves_out() {
     assert!(!bar.contains("in which none"), "{bar}");
 }
 
+/// Two targets of one run that build in one folder take turns there, before the time of the second.
+#[test]
+fn a_target_that_took_its_turn_in_a_build_folder_says_so() {
+    let change = |run: &mut CommandRun| {
+        let held = &mut run.targets[0].held;
+        (held.queued_ms, held.queued_for) = (Some(41_000), Some("builds".into()));
+    };
+    let (mut stage, screen) = at_size(change, HIGH);
+    says(&screen, &["Note", "waited 41s for another build"]);
+    let api = moved(&mut stage, HIGH, at(&screen, "api"));
+    says(&api, &["Before it", "41s for another build"]);
+}
+
 #[test]
 fn without_room_for_the_table_a_bar_says_it_all() {
     let (mut stage, screen) = at_size(|_| (), (80, 24));

@@ -56,6 +56,10 @@ pub(crate) fn text(d: &Diagnostic) -> String {
     for note in &d.notes {
         let _ = writeln!(out, "  = note: {note}");
     }
+    if let Some(ms) = d.waited_ms {
+        let time = fastgate_base::format::duration(ms);
+        let _ = writeln!(out, "  = note: this run waited {time} for it in all");
+    }
     let _ = writeln!(out, "  hint: run {}", hint(d));
     out
 }
@@ -76,6 +80,9 @@ pub(crate) struct Json<'a> {
     /// The words of the tool that failed, without fastgate's sentence around them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_error: Option<&'a str>,
+    /// How long the run waited in all for what a warning names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waited_ms: Option<u64>,
     /// The same diagnostic as [`text`] prints it, so a reader needs no second call.
     pub rendered: String,
 }
@@ -113,6 +120,7 @@ pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
         next: hint(d),
         notes: &d.notes,
         tool_error: d.tool_error.as_deref(),
+        waited_ms: d.waited_ms,
         rendered: text(d),
     }
 }

@@ -33,11 +33,22 @@ struct Sheet<'a> {
     cx: &'a Cx<'a>,
     graph: &'a Graph,
     folded: &'a Folded,
+    /// Whether a target with a build of its own says how long that took.
+    phases: bool,
 }
 
 impl<'a> Sheet<'a> {
     fn of(cx: &'a Cx<'a>, graph: &'a Graph, folded: &'a Folded) -> Self {
-        Self { cx, graph, folded }
+        Self {
+            cx,
+            graph,
+            folded,
+            phases: false,
+        }
+    }
+
+    fn with_phases(&self, phases: bool) -> Self {
+        Self { phases, ..*self }
     }
 }
 
@@ -72,7 +83,7 @@ pub(crate) struct Picture {
 impl Picture {
     pub(crate) fn of(cx: &Cx<'_>, graph: &Graph, asked: &Asked<'_>) -> Self {
         let width = usize::from(asked.width);
-        let notes = notes::lines(cx, graph, asked.width);
+        let notes = notes::lines(cx, graph, (asked.width, asked.rows));
         let is_open = |key: &str| cx.scope.shape.is_open(asked.run, key);
         // A row for the names of the columns, and one for the reused ones where there are any.
         let rows = asked.rows.max(LEAST).saturating_sub(notes.len());

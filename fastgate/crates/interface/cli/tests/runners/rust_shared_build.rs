@@ -1,0 +1,168 @@
+//! A run tells the build that several of its targets share: what it cost, who waited for it, and
+//! that it set the end of the run.
+
+use super::shared_build_pass::{DECLARED, targets};
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{
+    FIXED_QUEUE, RUN_MEMORY, Sample, code, commit, conforms, document, fixture, stdout, target,
+    write,
+};
+use serde_json::{Value, json};
+
+const TARGETS: [&str; 2] = ["alpha", "beta"];
+
+/// Two targets that wait for one script, and a Cargo whose build of their tests takes 5 seconds.
+struct Checkout {
+    sample: Sample,
+    _tools: tempfile::TempDir,
+    path: String,
+}
+
+impl Checkout {
+    fn new() -> Self {
+        let sample = Sample::new();
+        let root = sample.dir.path();
+        let needs = targets(&TARGETS, &format!("needs = ['generate']\n{DECLARED}"));
+        let step =
+            "[step.generate]\ncommand = ['sleep', '1']\ninputs = ['Cargo.lock']\ntimeout = '30s'\n";
+        write(
+            root,
+            "fastgate.toml",
+            &crate::common::bounded(format!("{step}{needs}")),
+        );
+        let test = "#[test]\nfn passes() {}\n";
+        write_workspace(root, &TARGETS.map(|name| (name, "", test)));
+        generate_lockfile(root);
+        commit(root, "crates");
+        let tools = tempfile::tempdir().expect("tools");
+        let slow = "case \"$*\" in *--no-run*) sleep 5 ;; esac\n";
+        Self {
+            path: fixture::cargo_shim(tools.path(), slow),
+            _tools: tools,
+            sample,
+        }
+    }
+
+    /// fastgate with `args`, which passed.
+    fn ran(&self, args: &[&str]) -> std::process::Output {
+        let mut command = self.sample.kept_command();
+        command.env("PATH", &self.path).args(args);
+        let out = command
+            .envs([FIXED_QUEUE, RUN_MEMORY])
+            .output()
+            .expect("fastgate runs");
+        assert_eq!(code(&out), 0, "{out:?}");
+        out
+    }
+
+    fn run(&self) -> Value {
+        let (doc, _) = document(&self.ran(&["run", "alpha", "beta", "--json"]));
+        conforms(&self.sample, &["run"], &doc);
+        doc
+    }
+
+    /// The last run as the store has it.
+    fn kept(&self) -> Value {
+        let (doc, _) = self.sample.json(&["status", "--machine"]);
+        conforms(&self.sample, &["status"], &doc);
+        doc["status"]["commands"]["runs"][0].clone()
+    }
+}
+
+fn ms(value: &Value) -> u64 {
+    value.as_u64().unwrap_or_else(|| panic!("a time: {value}"))
+}
+
+/// The one of the two that made the build, and the one that waited for it.
+fn maker_and_user(doc: &Value) -> [&'static str; 2] {
+    let made = |name: &str| target(doc, name)["shared_builds"].is_null();
+    match TARGETS.map(made) {
+        [true, false] => TARGETS,
+        [false, true] => [TARGETS[1], TARGETS[0]],
+        both => panic!("one makes it and the other uses it, {both:?}: {doc}"),
+    }
+}
+
+/// What the one that waited says of the build.
+fn assert_told(doc: &Value, [maker, user]: [&str; 2]) {
+    let uses = &target(doc, user)["shared_builds"];
+    assert_eq!(uses.as_array().map(Vec::len), Some(1), "{doc}");
+    let build = &uses[0];
+    let said = [&build["made_by"], &build["packages"], &build["passed"]];
+    assert_eq!(said, [&json!(maker), &json!(TARGETS), &json!(true)]);
+    let least = [("wall_ms", 5_000), ("waited_ms", 3_000), ("cpu_ms", 1)];
+    let short = least.iter().find(|(key, least)| ms(&build[*key]) < *least);
+    assert_eq!(short, None, "{build}");
+    let queued = TARGETS.map(|name| target(doc, name)["in_run_queue_reason"].clone());
+    assert_eq!(queued, ["step", "step"], "{doc}");
+}
+
+/// The script, then the build, then only the tests of the target that ended last.
+fn assert_end(doc: &Value, maker: &str) {
+    let works = doc["end_set_by"]["works"].as_array().expect("the works");
+    let kinds: Vec<_> = works.iter().map(|work| &work["kind"]).collect();
+    assert_eq!(kinds, ["step", "build", "target"], "{works:?}");
+    let names = [&works[0]["name"], &works[1]["made_by"]];
+    assert_eq!(names, ["generate", maker], "{works:?}");
+    let (build, tests) = (ms(&works[1]["ms"]), ms(&works[2]["ms"]));
+    assert!(build >= 5_000 && tests < 5_000, "{works:?}");
+}
+
+/// The store has the same as the report.
+fn assert_kept(kept: &Value, doc: &Value, [maker, user]: [&str; 2]) {
+    let told = &target(doc, user)["shared_builds"][0];
+    let builds = kept["graph"]["builds"].as_array().expect("its builds");
+    assert_eq!(builds.len(), 1, "{kept}");
+    let build = &builds[0];
+    let users = json!([{"target": user, "waited_ms": told["waited_ms"]}]);
+    assert_eq!(build["made_by"], maker, "{kept}");
+    assert_eq!(build["users"], users, "{kept}");
+    assert_eq!(build["wall_ms"], told["wall_ms"], "{kept}");
+    assert_eq!(kept["targets"][0]["held"]["queued_for"], "step", "{kept}");
+}
+
+#[test]
+fn a_run_keeps_the_build_that_its_targets_share_and_an_unchanged_one_keeps_nothing() {
+    let checkout = Checkout::new();
+    let doc = checkout.run();
+    let both = maker_and_user(&doc);
+    assert_told(&doc, both);
+    assert_end(&doc, both[0]);
+    assert_kept(&checkout.kept(), &doc, both);
+
+    let doc = checkout.run();
+    assert_eq!(doc["end_set_by"], Value::Null, "nothing ran: {doc}");
+    let kept = checkout.kept();
+    assert_eq!(kept["targets"], json!([]), "each reused its pass: {kept}");
+    assert_eq!(kept["graph"]["builds"], Value::Null, "{kept}");
+}
+
+#[test]
+fn a_run_and_a_gate_name_what_set_their_end() {
+    let checkout = Checkout::new();
+    let said = |text: &str| {
+        let mut lines = text.lines();
+        let line = lines.find(|line| line.ends_with(" set the end of the run"));
+        let line = line.unwrap_or_else(|| panic!("no such line: {text}"));
+        assert!(line.starts_with("generate 1."), "{line}");
+        assert!(
+            line.contains(", then the build of alpha and beta "),
+            "{line}"
+        );
+    };
+    said(&stdout(&checkout.ran(&["run", "alpha", "beta", "--agent"])));
+    for name in TARGETS {
+        let file = format!("{name}/src/lib.rs");
+        checkout.sample.write(&file, "#[test]\nfn edited() {}\n");
+    }
+    said(&stdout(&checkout.ran(&["gate", "--test-all"])));
+    // The grant of a gate is older than its tests, and still they say what they waited for.
+    let kept = checkout.kept();
+    let targets = kept["targets"].as_array().expect("its targets");
+    let held: Vec<_> = targets.iter().map(|t| &t["held"]).collect();
+    assert_eq!(held.len(), 2, "{kept}");
+    for held in held {
+        assert_eq!(held["queued_for"], "step", "{kept}");
+        assert!((1_000..60_000).contains(&ms(&held["queued_ms"])), "{kept}");
+    }
+}

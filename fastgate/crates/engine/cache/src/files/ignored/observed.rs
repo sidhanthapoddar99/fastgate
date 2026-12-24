@@ -44,6 +44,8 @@ static BESIDE: Mutex<Vec<(Weak<LsFiles>, Arc<Observation>)>> = Mutex::new(Vec::n
 pub struct Observation {
     /// Which observation of this process it is, for the trace of the walks that share it.
     id: u64,
+    /// When the look began that listed the files, on the clock that a change time is told by.
+    pub(crate) began: (i64, i64),
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     budget: Budget,
     folders: Cells<Folder>,
@@ -135,6 +137,7 @@ impl Observation {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            began: Default::default(),
             entries: OnceLock::new(),
             budget: Budget::new(most),
             folders: Cells::default(),
@@ -146,10 +149,16 @@ impl Observation {
     /// The observation of a look at `repo`'s checkout. A `first` look that starts from the listing
     /// of the look before it takes that look's observation too: both were read while nothing ran,
     /// and the later look that confirms every answer of this one observes the checkout anew. Any
-    /// other look gets a new one.
-    pub(crate) fn of_look(repo: &Repo, first: bool) -> Arc<Self> {
+    /// other look, which `began` then, gets a new one.
+    pub(crate) fn of_look(repo: &Repo, first: bool, began: (i64, i64)) -> Arc<Self> {
+        let new = || {
+            Arc::new(Self {
+                began,
+                ..Self::default()
+            })
+        };
         let Some(listed) = repo.kept_listing() else {
-            return Arc::default();
+            return new();
         };
         let mut beside = BESIDE.lock().unwrap_or_else(PoisonError::into_inner);
         let own = |(of, _): &(Weak<LsFiles>, _)| of.as_ptr() == Arc::as_ptr(&listed);
@@ -160,7 +169,7 @@ impl Observation {
             }
         }
         beside.retain(|kept| kept.0.strong_count() > 0 && !own(kept));
-        let observed = Arc::<Self>::default();
+        let observed = new();
         beside.push((Arc::downgrade(&listed), Arc::clone(&observed)));
         observed
     }

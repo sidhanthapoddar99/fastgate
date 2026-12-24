@@ -270,6 +270,9 @@ impl Stream {
             doc["short_id"] = json!(costs.command.short_id);
             doc["fastgate"] = json!(costs.command.fastgate);
             doc["widths"] = json!(costs.command.widths);
+            if let Some(end) = costs.end_set_by() {
+                doc["end_set_by"] = end;
+            }
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),

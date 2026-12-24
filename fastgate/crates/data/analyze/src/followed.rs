@@ -19,19 +19,19 @@ pub enum NoTime {
 
 impl TargetCosts<'_> {
     /// How much the runs, which are those from `since_ms` on, can win at most by the suggestion with
-    /// this key, which was first made at `first_ms`. `split`: what it wins of one run at most when it
-    /// is about one long test, as the newest analysis measured that.
+    /// this key, which was first made at `first_ms`. `most`: what it wins of one run at most, when
+    /// the newest analysis measured that.
     pub fn can_win(
         &self,
         (key, first_ms): (&str, i64),
         since_ms: i64,
-        split: Option<Duration>,
+        most: Option<Duration>,
     ) -> Result<Duration, NoTime> {
         let key = track::parts(key).ok_or(NoTime::Unknown)?;
         match wins(key.code, key.subject).ok_or(NoTime::Unknown)? {
             Wins::EarlierEnd => self.at_the_end(key.kind, key.target),
-            Wins::SplitTest => {
-                let most = split.ok_or(NoTime::Unknown)?;
+            Wins::AtMost => {
+                let most = most.ok_or(NoTime::Unknown)?;
                 self.at_the_end_by(key.kind, key.target, most)
             }
             Wins::OldTime if first_ms < since_ms => return Err(NoTime::Older),

@@ -9,6 +9,7 @@ use crate::pages::opened::timebox::Drawn;
 use crate::pages::opened::{facts, words};
 use crate::pages::ran;
 use crate::theme::{Activity, Phase, Role, Theme};
+use fastgate_base::wait_for::WaitFor;
 use fastgate_status::{CommandRun, TargetCost, outcome};
 use ratatui::text::Span;
 
@@ -133,46 +134,65 @@ pub(super) fn notes_of_run(run: &CommandRun) -> Vec<String> {
     whole.into_iter().chain(waited).collect()
 }
 
-/// What a person should know of a target beside its numbers, the most telling thing only. The
-/// mouse over its row says all of it.
-pub(super) fn note(target: &OpenTarget<'_>) -> Option<(Role, String)> {
+/// What a person should know of a target beside its numbers, the most telling thing only, in more
+/// words and in fewer. The mouse over its row says all of it.
+pub(super) fn note(run: &CommandRun, target: &OpenTarget<'_>) -> Option<(Role, Vec<String>)> {
     let Some(cost) = target.cost.filter(|cost| started(cost)) else {
-        return Some((Role::Dim, "it never started".into()));
+        return Some((Role::Dim, vec!["it never started".into()]));
     };
     if own(cost) == Own::Unknown {
         let text = match cost.status.as_str() {
             outcome::INTERRUPTED => "it was stopped, its parts are unknown",
             _ => "its build and test times are unknown",
         };
-        return Some((Role::Dim, text.into()));
+        return Some((Role::Dim, vec![text.into()]));
     }
     let idle = cost.cpu.read().and_then(|cpu| cpu.waiting_ms).unwrap_or(0);
-    let (role, text, ms) = held(cost)
+    let (role, text, ms) = held(run, cost)
         // A target that waits uses no processor, so a wait that is most of the idle time says why.
         .filter(|(_, _, ms)| ms.saturating_mul(2) >= idle)
         .unwrap_or_else(|| {
             let text = format!("used no processor for {}", fmt::took(idle));
-            (Role::Warn, text, idle)
+            (Role::Warn, vec![text], idle)
         });
-    (ms >= WORTH_MS).then_some((role, text))
+    let noted = match queued(cost).filter(|(_, longer)| *longer > ms) {
+        Some((why, ms)) => (Role::Dim, vec![waited(ms, why.text())], ms),
+        None => (role, text, ms),
+    };
+    (noted.2 >= WORTH_MS).then_some((noted.0, noted.1))
 }
 
-/// The longer of its two waits: for the build that another target of the run made for both, and
-/// for the lock that a build of another command held.
-fn held(cost: &TargetCost) -> Option<(Role, String, u64)> {
+fn waited(ms: u64, what: &str) -> String {
+    format!("waited {} {what}", fmt::took(ms))
+}
+
+/// Its wait in the line of its own run, before its time began, and what for. The run's setup comes
+/// before every target of it.
+fn queued(cost: &TargetCost) -> Option<(WaitFor, u64)> {
+    let why = WaitFor::of(cost.held.queued_for.as_deref()?)?;
+    let ms = cost.held.queued_ms?;
+    (why != WaitFor::Setup).then_some((why, ms))
+}
+
+/// The longest of its waits inside its time: for the build that another target of the run made for
+/// both, for the lock that a build of another command held, and for room to start a command.
+fn held(run: &CommandRun, cost: &TargetCost) -> Option<(Role, Vec<String>, u64)> {
     let (phase, before) = before(cost);
     let shared = if phase == Phase::Waited { before } else { 0 };
     let lock = cost.phases.read().and_then(|p| p.lock_wait_ms).unwrap_or(0);
-    let took = |ms| fmt::took(ms);
-    match shared.max(lock) {
+    let room = cost.held.room_ms.unwrap_or(0);
+    let few = |why: WaitFor, ms| vec![waited(ms, why.text())];
+    match shared.max(lock).max(room) {
         0 => None,
         ms if ms == shared => {
-            let text = format!("waited {} for the shared build", took(ms));
-            Some((Role::Dim, text, ms))
+            let mut texts = few(WaitFor::SharedBuild, ms);
+            if let Some((build, ms)) = ran::waited(run, &cost.target) {
+                let what = format!("for the build that {} made", build.made_by);
+                texts.insert(0, waited(ms, &what));
+            }
+            Some((Role::Dim, texts, ms))
         }
-        ms => {
-            let text = format!("waited {} for another build", took(ms));
-            Some((Role::Warn, text, ms))
-        }
+        ms if ms == lock => Some((Role::Warn, few(WaitFor::Build, ms), ms)),
+        ms => Some((Role::Warn, few(WaitFor::Room, ms), ms)),
     }
 }

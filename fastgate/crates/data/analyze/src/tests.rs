@@ -15,7 +15,7 @@ mod trends;
 mod two;
 
 use fastgate_analytics::commands::{Busy, Cases, Cause, Command, Failed, Parts, Phases};
-use fastgate_analytics::commands::{Reused, TargetCost, UnitCost, Waits, WhyRan};
+use fastgate_analytics::commands::{Held, Reused, TargetCost, UnitCost, Waits, WhyRan};
 use fastgate_analytics::outcome;
 use fastgate_base::starter::Starter;
 use std::time::Duration;
@@ -95,6 +95,7 @@ fn target(name: &str, start: u64, end: u64) -> TargetCost {
             others: Some(Duration::ZERO),
             broker: Some(Duration::ZERO),
         },
+        held: Held::default(),
         why_ran: None,
         average_bytes: None,
         log: None,

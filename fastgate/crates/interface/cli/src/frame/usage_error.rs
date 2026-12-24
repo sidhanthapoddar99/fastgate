@@ -2,6 +2,7 @@
 //! exits 2 with the command's help as the next step.
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+pub(crate) use fastgate_base::shell::quote;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 
 /// The diagnostic for a parser error at the command path `path`, such as `["config"]`, for the
@@ -82,19 +83,6 @@ fn corrected(args: &[String], word: &str, with: &str) -> Option<String> {
             .map(|(i, a)| if i == at { with.to_owned() } else { quote(a) }),
     );
     Some(words.collect::<Vec<_>>().join(" "))
-}
-
-/// A word as a POSIX shell reads it back: bare when it is plain, else in single quotes.
-pub(crate) fn quote(word: &str) -> String {
-    let plain = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./=:,@%+".contains(c));
-    if plain {
-        word.to_owned()
-    } else {
-        format!("'{}'", word.replace('\'', r"'\''"))
-    }
 }
 
 fn context(err: &clap::Error, kind: ContextKind) -> Option<String> {
@@ -210,12 +198,5 @@ mod tests {
         assert_eq!(d.code.id, "FG1001");
         assert!(d.cause.contains("`b` is extra"), "{}", d.cause);
         assert_eq!(error_of(cmd(), &["x", "--nope"]).code.id, "FG1003");
-    }
-
-    #[test]
-    fn odd_words_are_quoted() {
-        assert_eq!(quote("a b"), "'a b'");
-        assert_eq!(quote("it's"), r"'it'\''s'");
-        assert_eq!(quote("--json"), "--json");
     }
 }

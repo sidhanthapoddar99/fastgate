@@ -109,7 +109,7 @@ fn a_second_shard_name_collision_retires_only_the_started_shard() {
         (&fixture.identity, &fixture.image, GENERATION),
         &fixture.spec,
         None,
-        |shard, password| set_up(shard, password, crate::owners::DEFAULT_IDLE),
+        |shard, password| set_up(shard, password, crate::owners::DEFAULT_IDLE).map(drop),
     )
     .expect_err("the second name belongs to a different container");
     assert_eq!(error.code.id, code::NAME_TAKEN.id, "{error}");

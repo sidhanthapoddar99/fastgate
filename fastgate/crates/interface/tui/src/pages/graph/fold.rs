@@ -22,6 +22,8 @@ pub(super) struct Fold {
     pub(super) column: Column,
     /// The scripts that all of its nodes need.
     pub(super) from: Vec<usize>,
+    /// The shared build that all of them took their tests from.
+    pub(super) build: Option<usize>,
     pub(super) nodes: Vec<usize>,
     /// Others of its place stand alone over it.
     pub(super) more: bool,
@@ -31,8 +33,10 @@ pub(super) struct Fold {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Folded {
     pub(super) scripts: Vec<usize>,
+    /// The builds that served more than one target.
+    pub(super) builds: Vec<usize>,
     /// The checks and tests, one place after the other: those that need scripts first, by their
-    /// scripts, and in each place its fold last.
+    /// scripts and their build, then those with only a build, and in each place its fold last.
     pub(super) items: Vec<Item>,
     pub(super) folds: Vec<Fold>,
     /// Those of an earlier pass, which one line tells of.
@@ -40,10 +44,28 @@ pub(super) struct Folded {
 }
 
 impl Folded {
+    /// The scripts it needs.
     pub(super) fn from<'a>(&'a self, graph: &'a Graph, item: Item) -> &'a [usize] {
         match item {
             Item::Node(at) => &graph.nodes[at].from,
             Item::Fold(at) => &self.folds[at].from,
+        }
+    }
+
+    /// The scripts that it stands right behind. What took its tests from a shared build stands
+    /// behind that.
+    pub(super) fn behind<'a>(&'a self, graph: &'a Graph, item: Item) -> &'a [usize] {
+        match self.build(graph, item) {
+            Some(_) => &[],
+            None => self.from(graph, item),
+        }
+    }
+
+    /// The shared build it took its tests from.
+    pub(super) fn build(&self, graph: &Graph, item: Item) -> Option<usize> {
+        match item {
+            Item::Node(at) => graph.nodes[at].build,
+            Item::Fold(at) => self.folds[at].build,
         }
     }
 
@@ -57,7 +79,7 @@ impl Folded {
 
 /// What the picture may take, and what of it a person chose.
 pub(super) struct Wanted<'a> {
-    /// The rows of the scripts, checks and tests together.
+    /// The rows of the scripts, checks, builds and tests together.
     pub(super) rows: usize,
     /// The node a person chose, which never hides.
     pub(super) chosen: Option<usize>,
@@ -73,7 +95,7 @@ pub(super) fn folded(
 ) -> Folded {
     let all = |reused_apart: bool| {
         let nodes = graph.nodes.iter().enumerate();
-        let nodes = nodes.filter(|(_, node)| node.column != Column::Scripts);
+        let nodes = nodes.filter(|(_, node)| folds(node.column));
         nodes.partition::<Vec<_>, _>(|(_, n)| reused_apart && n.state == State::Reused)
     };
     // While the run goes on every node keeps its place, also one that a pass answered, as long as
@@ -102,6 +124,46 @@ pub(super) fn folded(
     with(fits)
 }
 
+/// The scripts and the shared builds are few, and others stand behind them.
+fn folds(column: Column) -> bool {
+    matches!(column, Column::Checks | Column::Tests)
+}
+
+/// What the nodes of one place have in common, in the order of the places.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Spot {
+    /// It needs neither a script nor a shared build.
+    free: bool,
+    /// Nor does its build need one.
+    no_script: bool,
+    /// The scripts before it: those of its build, where it has one.
+    first: Vec<usize>,
+    /// Those with a build stand before the others.
+    build: (bool, Option<usize>),
+    column: Column,
+    from: Vec<usize>,
+}
+
+impl Spot {
+    fn of(graph: &Graph, at: usize) -> Self {
+        let node = &graph.nodes[at];
+        let sorted = |from: &[usize]| {
+            let mut from = from.to_vec();
+            from.sort_unstable();
+            from
+        };
+        let first = sorted(&graph.nodes[node.build.unwrap_or(at)].from);
+        Self {
+            free: first.is_empty() && node.build.is_none(),
+            no_script: first.is_empty(),
+            first,
+            build: (node.build.is_none(), node.build),
+            column: node.column,
+            from: sorted(&node.from),
+        }
+    }
+}
+
 fn places<T>(nodes: &[(usize, T)]) -> Vec<usize> {
     nodes.iter().map(|(at, _)| *at).collect()
 }
@@ -119,24 +181,24 @@ fn arranged(
     for at in ranked.iter().take(alone) {
         stands[*at] = true;
     }
-    // By place: what needs no script last, the others by their scripts.
-    let mut groups: BTreeMap<(bool, Vec<usize>, Column), Vec<usize>> = BTreeMap::new();
+    // By place: what needs nothing last, the others by their scripts and builds.
+    let mut groups: BTreeMap<Spot, Vec<usize>> = BTreeMap::new();
     for at in rest {
-        let node = &graph.nodes[*at];
-        let mut from = node.from.clone();
-        from.sort_unstable();
-        let place = (from.is_empty(), from, node.column);
-        groups.entry(place).or_default().push(*at);
+        groups.entry(Spot::of(graph, *at)).or_default().push(*at);
     }
-    let scripts = graph.nodes.iter().enumerate();
-    let scripts = scripts.filter(|(_, node)| node.column == Column::Scripts);
+    let of = |column: Column| {
+        let nodes = graph.nodes.iter().enumerate();
+        let nodes = nodes.filter(|(_, node)| node.column == column);
+        nodes.map(|(at, _)| at).collect::<Vec<_>>()
+    };
     let mut folded = Folded {
-        scripts: scripts.map(|(at, _)| at).collect(),
+        scripts: of(Column::Scripts),
+        builds: of(Column::Builds),
         reused: reused.to_vec(),
         ..Folded::default()
     };
-    for ((_, from, column), nodes) in groups {
-        let key = key(graph, column, &from);
+    for (spot, nodes) in groups {
+        let key = key(graph, &spot);
         let hidden: Vec<usize> = nodes.iter().copied().filter(|at| !stands[*at]).collect();
         // One node takes the line that its fold would.
         if hidden.len() < 2 || (wanted.is_open)(&key) {
@@ -148,8 +210,9 @@ fn arranged(
         folded.items.push(Item::Fold(folded.folds.len()));
         folded.folds.push(Fold {
             key,
-            column,
-            from,
+            column: spot.column,
+            from: spot.from,
+            build: spot.build.1,
             more: hidden.len() < nodes.len(),
             nodes: hidden,
         });
@@ -189,8 +252,14 @@ fn rank(graph: &Graph, chosen: Option<usize>, at: usize) -> (u8, Reverse<u64>, u
 }
 
 /// What names a place in the picture for as long as the run is shown.
-fn key(graph: &Graph, column: Column, from: &[usize]) -> String {
-    let names = from.iter().map(|at| graph.nodes[*at].name.as_str());
-    let names: Vec<&str> = std::iter::once(column.name()).chain(names).collect();
+fn key(graph: &Graph, spot: &Spot) -> String {
+    let name = |at: &usize| graph.nodes[*at].name.clone();
+    // Two builds can have one name.
+    let build = spot.build.1.map(|at| format!("{at} {}", name(&at)));
+    let names = [spot.column.name().to_owned()].into_iter();
+    let names: Vec<String> = names
+        .chain(spot.from.iter().map(name))
+        .chain(build)
+        .collect();
     names.join("\n")
 }

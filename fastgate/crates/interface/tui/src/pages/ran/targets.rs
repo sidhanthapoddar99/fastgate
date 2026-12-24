@@ -7,6 +7,7 @@ use crate::model::runs::outcome;
 use crate::model::spent::{Own, before, busy, own, started};
 use crate::pages::said::Tip;
 use crate::theme::Phase;
+use fastgate_base::wait_for::WaitFor;
 use fastgate_status::{CaseCounts, ReusedPass, Switch, TargetCost};
 
 /// All that is known of a target that failed or was given up before it began.
@@ -32,12 +33,23 @@ pub(crate) fn target(cx: &Cx<'_>, target: &TargetCost) -> Tip {
             "Started",
             started.map(|ms| format!("{} into the run", fmt::took(ms))),
         );
+    let held = &target.held;
+    let queued = held.queued_for.as_deref().and_then(WaitFor::of);
+    let tip = tip
+        .maybe("Before it", wait(held.queued_ms, queued))
+        .maybe("Held up", wait(held.room_ms, Some(WaitFor::Room)));
     times(tip, target)
         .maybe("Tests", target.cases.as_ref().map(cases))
         .fact("Threads", kept(threads))
         .maybe("Idle", idle)
         .fact("Memory", memory(target))
         .fact("Written", written(cx, target))
+}
+
+/// `40s for threads`. Less than a tenth of a second is no wait.
+fn wait(ms: Option<u64>, why: Option<WaitFor>) -> Option<String> {
+    let ms = ms.filter(|ms| *ms >= 100)?;
+    Some(format!("{} {}", fmt::took(ms), why?.text()))
 }
 
 /// What it wrote, or why nobody counted it and what a person can do about that.

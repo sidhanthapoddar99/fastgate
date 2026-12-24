@@ -4,11 +4,11 @@
 use crate::fmt::share_out;
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::theme::{Activity, Phase};
-use fastgate_status::{CommandRun, TargetCost, outcome};
+use fastgate_status::{CommandRun, TargetCost};
 
 /// Not so for what was still to come when its run ended.
 pub(crate) fn started(cost: &TargetCost) -> bool {
-    cost.status != outcome::NOT_RUN || cost.wall_ms > 0
+    cost.started()
 }
 
 /// The part of its time before its first own build or test, and what it did then. One build can

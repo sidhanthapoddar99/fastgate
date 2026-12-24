@@ -15,6 +15,7 @@ use crate::files::Files;
 use crate::files::ignored::Observation;
 use crate::input::{InputKind, InputStamp};
 use crate::outputs::Outputs;
+use fastgate_base::fs::file::stamped_now;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
 use std::collections::BTreeMap;
@@ -72,9 +73,10 @@ impl<'a> Listing<'a> {
     /// this one, so this look may start from the listing that a reader before it made.
     pub fn look(place: Arc<Place<'a>>, until: Instant, confirmed: bool) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
+        let began = stamped_now();
         let (repo, folder, exclude) = (&place.repo, &place.folder, &place.exclude);
         let files = Files::look_with(repo, folder, exclude, until, None, confirmed)?;
-        let observed = Observation::of_look(repo, confirmed);
+        let observed = Observation::of_look(repo, confirmed, began);
         Ok(Self::of(place, Arc::new(files), Vec::new(), observed))
     }
 
@@ -86,11 +88,12 @@ impl<'a> Listing<'a> {
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
+        let began = stamped_now();
         let (now, moved) = match files.later(until)? {
             None => (Arc::clone(files), Vec::new()),
             Some((later, moved)) => (Arc::new(later), moved),
         };
-        let observed = Observation::of_look(&place.repo, false);
+        let observed = Observation::of_look(&place.repo, false, began);
         Ok(Self {
             earlier: Some(Arc::clone(files)),
             ..Self::of(place, now, moved, observed)
@@ -122,6 +125,12 @@ impl<'a> Listing<'a> {
             observed,
             whole: Shared::default(),
         }
+    }
+
+    /// The time right before the look at what this moment holds, on the clock that a change time is
+    /// told by.
+    pub fn began(&self) -> (i64, i64) {
+        self.observed.began
     }
 
     /// The look at the checkout's files that this moment began with.

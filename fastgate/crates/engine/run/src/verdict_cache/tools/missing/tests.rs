@@ -162,8 +162,12 @@ fn one_process_at_a_time_starts_a_missing_tool() {
     assert!(tool.answers.install_missing(&|_| ()));
 }
 
-/// The words of a tool that fails with `script`.
+/// The message on a tool that fails with `script`.
 fn said(script: &str, env: &[(&str, &str)]) -> String {
+    told(script, env).to_string()
+}
+
+fn told(script: &str, env: &[(&str, &str)]) -> Told {
     let mut tool = Tool::new(":");
     std::fs::write(tool.dir.path().join("version"), script).unwrap();
     let env = env.iter().map(|&(k, v)| (k.to_owned(), v.to_owned()));
@@ -211,6 +215,7 @@ fn a_tool_that_was_waited_for_in_vain_is_told_with_what_to_do() {
     let manager = format!("the version of `x` could not be read ({why})");
     for why in [&why, &manager] {
         let told = tool.answers.said_instead(why).expect("a message");
+        let told = told.to_string();
         assert!(
             told.contains("each run waits for it. Start it by hand"),
             "{told}"
@@ -222,7 +227,64 @@ fn a_tool_that_was_waited_for_in_vain_is_told_with_what_to_do() {
     let told = tool
         .answers
         .said_instead(&answer.unwrap_err())
-        .expect("a message");
+        .expect("a message")
+        .to_string();
     assert!(told.contains("broken") && !told.contains("waits"), "{told}");
-    assert_eq!(tool.answers.said_instead("another reason"), None);
+    assert!(tool.answers.said_instead("another reason").is_none());
+}
+
+/// What mise 2026.9.11 and 2026.12.15 write, plain, in colour and with `MISE_VERBOSE`. A shim writes it too.
+#[test]
+fn a_config_file_that_mise_does_not_trust_is_named_with_the_command_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_str().unwrap();
+    std::fs::create_dir(dir.path().join("my app")).unwrap();
+    for file in ["mise.toml", "my app/.mise.toml"] {
+        std::fs::write(dir.path().join(file), "").unwrap();
+    }
+    let written = |start: &str, file: &str| {
+        format!(
+            "printf '%b' '{start}error parsing config file: {file}\\n{start}Config files in {file} \
+             are not trusted.\\nTrust them with `mise trust`.\\n' >&2; exit 1"
+        )
+    };
+    let (plain, spaced) = (format!("{home}/mise.toml"), "~/my app/.mise.toml");
+    let coloured = "\\033[31mmise\\033[0m \\033[31mERROR\\033[0m ";
+    for (start, file, named, next) in [
+        (
+            "mise ERROR ",
+            &plain[..],
+            &plain,
+            format!("mise trust {plain}"),
+        ),
+        (coloured, &plain, &plain, format!("mise trust {plain}")),
+        (
+            "   1: \\033[91m",
+            spaced,
+            &format!("{home}/my app/.mise.toml"),
+            format!("mise trust '{home}/my app/.mise.toml'"),
+        ),
+    ] {
+        let told = told(&written(start, file), &[("HOME", home)]);
+        let because = format!(", because mise does not trust `{named}`, so no pass ");
+        assert!(told.to_string().starts_with(&because), "{told}");
+        assert!(
+            told.to_string().ends_with(&format!(" then run `{next}`.")),
+            "{told}"
+        );
+        assert_eq!(told.next, Some(next));
+    }
+
+    // A command with a mask in it, or for a file that is not there, repairs nothing.
+    let env = [("HOME", home), ("API_TOKEN", "made-up-pa55word")];
+    std::fs::write(dir.path().join("made-up-pa55word.toml"), "").unwrap();
+    for file in ["~/made-up-pa55word.toml", "/none/mise.toml"] {
+        let told = told(&written("", file), &env);
+        assert!(
+            told.to_string().ends_with(" then run `mise trust`."),
+            "{told}"
+        );
+        assert!(!told.to_string().contains("pa55word"), "{told}");
+        assert_eq!(told.next, None, "{told}");
+    }
 }

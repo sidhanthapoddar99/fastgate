@@ -3,8 +3,10 @@
 //! apart.
 
 mod asked;
+mod builds;
 mod failures;
 mod proofs;
+mod run_end;
 mod rungs;
 mod saved;
 mod targets;
@@ -15,6 +17,7 @@ mod why_ran;
 
 pub(crate) use asked::own_args;
 pub(crate) use proofs::{Leaf, leaves};
+pub(crate) use run_end::line as run_end_line;
 pub(crate) use rungs::{Listed as InReport, Rung};
 pub(crate) use saved::LastSave;
 
@@ -276,6 +279,7 @@ pub(crate) fn of(
         changed: None,
         steps: proofs::steps((tests, rungs), started_ms),
         proofs: proofs::all((tests, rungs), &origin, started_ms),
+        builds: builds::used(tests, started_ms),
     };
     let listed = rungs::targets(Proof::TEST, tests).into_iter();
     let listed = listed.chain(rungs::units(rungs));

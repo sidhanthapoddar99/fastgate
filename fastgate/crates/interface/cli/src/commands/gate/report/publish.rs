@@ -5,6 +5,7 @@ use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
     folder, render,
+    repeated::Once,
     spec::Outcome,
 };
 use crate::runview::{self, retained::READ_LIMIT, verdict};
@@ -15,7 +16,6 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -119,6 +119,9 @@ impl Report {
             document["fastgate"] = json!(crate::version::shown());
             document["widths"] = json!(self.widths);
         }
+        if let Some(end) = &self.end_set_by {
+            document["end_set_by"] = end.clone();
+        }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
             document["checkout"] = json!(Place::of(root));
@@ -158,14 +161,16 @@ impl Report {
     /// With `whole`, the test step shows every failure, as the log of a run does.
     fn text(&self, exit: u8, whole: bool) -> String {
         let mut text = String::new();
-        let mut warned = BTreeSet::new();
-        for rung in self.rungs.iter() {
+        let own = |rung: &Row| match &rung.details {
+            Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
+            _ => rung.text.clone(),
+        };
+        let own: Vec<_> = self.rungs.iter().map(|rung| (rung, own(rung))).collect();
+        let shown = own.iter().flat_map(|(rung, text)| warnings(rung, text));
+        let mut once = Once::of(shown.map(|(warning, _)| warning));
+        for (rung, own) in own {
             timing::rung(&mut text, rung);
-            let own = match &rung.details {
-                Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
-                _ => rung.text.clone(),
-            };
-            text.push_str(&said_once(own, rung, &mut warned));
+            text.push_str(&said_once(own, rung, &mut once));
         }
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
@@ -175,6 +180,10 @@ impl Report {
         }
         if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
+        }
+        let end = json!({"end_set_by": self.end_set_by});
+        if let Some(line) = crate::runview::costs::run_end_line(&end) {
+            let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
             0 => "passed",
@@ -264,16 +273,22 @@ fn no_unit(row: &Row) -> bool {
         .is_some_and(|said| said["no_unit"] == true)
 }
 
-/// `text` of a rung without the warnings that an earlier rung gave word for word. Each rung reads
-/// the config by itself, so a warning about the config would stand under every one of them.
-fn said_once<'a>(mut text: String, rung: &'a Row, warned: &mut BTreeSet<&'a str>) -> String {
-    for warning in rung.details.iter().flat_map(|own| rows(own, "diagnostics")) {
-        let told = warning["rendered"].as_str();
-        let shown = |told: &&str| warning["severity"] == "warning" && text.contains(*told);
-        let Some(told) = told.filter(shown) else {
-            continue;
-        };
-        if !warned.insert(told) {
+/// The warnings of `rung` and of its command units that stand in `text`, each with its words there.
+fn warnings<'a>(rung: &'a Row, text: &str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+    let parts = rung.details.iter().flat_map(|own| [own, &own["commands"]]);
+    let all = parts.flat_map(|part| rows(part, "diagnostics"));
+    all.filter(|entry| entry["severity"] == "warning")
+        .filter_map(|warning| Some((warning, warning["rendered"].as_str()?)))
+        .filter(|(_, told)| text.contains(*told))
+}
+
+/// `text` of a rung without the warnings that another rung gives word for word, and without a wait
+/// that another one knows to be longer. Each rung reads the config by itself, so a warning about the
+/// config would stand under every one of them.
+fn said_once(mut text: String, rung: &Row, once: &mut Once) -> String {
+    let shown: Vec<_> = warnings(rung, &text).collect();
+    for (warning, told) in shown {
+        if !once.tells(warning) {
             text = text.replacen(told, "", 1);
         }
     }

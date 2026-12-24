@@ -1,4 +1,5 @@
 use super::*;
+use crate::insights::Database;
 
 #[test]
 fn only_new_materially_worse_and_different_subjects_get_notices() {
@@ -97,4 +98,51 @@ fn history_without_rung_provenance_is_never_used_for_a_native_trend() {
         .collect();
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].kind, UnitKind::Lint);
+}
+
+#[test]
+fn a_runs_own_time_and_its_server_give_the_suggestion_until_the_image_is_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::fixture(dir.path());
+    let project = ProjectId::explicit("project").unwrap();
+    let targets = [crate::timings::TargetRow {
+        target: "api".into(),
+        status: "passed".into(),
+        completion: crate::timings::Completion::Complete,
+        wall: std::time::Duration::from_secs(40),
+        waits: Default::default(),
+        tool: None,
+        peak_bytes: None,
+        peak_scope: None,
+        log: None,
+    }];
+    let codes = |target: &str, version: &str| {
+        let server = Database {
+            target: target.into(),
+            image: "postgres:18-alpine".into(),
+            version: version.into(),
+        };
+        let observation = Observation {
+            current: vec![crate::insights::CurrentRun {
+                id: "run",
+                width: 8,
+                filtered: false,
+                over_full: false,
+                targets: &targets,
+                cases: &[],
+            }],
+            databases: vec![server],
+            ..Observation::default()
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let latest = refresh(&home, &project, observation, deadline).unwrap();
+        let codes = latest.suggestions.into_iter().map(|found| found.code);
+        codes.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes("api", "PostgreSQL 18.7 on x86_64-pc-linux-musl"),
+        ["FG6919"]
+    );
+    assert!(codes("web", "PostgreSQL 18.7 on x86_64-pc-linux-musl").is_empty());
+    assert!(codes("api", "PostgreSQL 18.7 on x86_64-pc-linux-gnu").is_empty());
 }

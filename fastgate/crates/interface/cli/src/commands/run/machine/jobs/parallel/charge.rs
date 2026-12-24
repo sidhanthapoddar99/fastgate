@@ -199,6 +199,7 @@ pub(super) fn demand(
     let mut pending = 0u32;
     let mut pool = false;
     let mut demand = 0u32;
+    let mut taken = batch.turns.taken(batch.active.keys());
     for id in batch.graph.nodes() {
         let state = batch.graph.state(id);
         if matches!(state, Some(State::Ready | State::Submitted)) {
@@ -210,7 +211,11 @@ pub(super) fn demand(
             let ceiling = fastgate_run::width::useful_width(kind, copies, cases);
             demand = demand.saturating_add(ceiling);
             if state == Some(State::Ready) {
-                pending = pending.saturating_add(ceiling);
+                pending = match batch.turns.take(id, &mut taken) {
+                    true => pending.saturating_add(ceiling),
+                    // It starts once another one ends, whose threads it then has.
+                    false => pending.max(ceiling),
+                };
             }
         }
     }
