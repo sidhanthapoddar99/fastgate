@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -358,8 +358,9 @@ fn input_parts(
     configs: &[PathBuf],
     global: Option<&(PathBuf, [u8; 32])>,
 ) -> Vec<(String, String)> {
-    // Each config's path as an input names it, worked out once for every input.
-    let configs: Vec<&Path> = configs
+    // Each config's path as an input names it, worked out once for every input. A project can have
+    // a hundred of them, and each target counts them all.
+    let configs: HashSet<&Path> = configs
         .iter()
         .map(|config| config.strip_prefix(root).unwrap_or(config))
         .collect();
@@ -405,8 +406,8 @@ fn fact_parts(
 
 /// The part an input of `kind` at `path` joins, where `configs` are the config files' paths as an
 /// input names them.
-fn category(path: &Path, kind: InputKind, configs: &[&Path]) -> &'static str {
-    if configs.contains(&path) {
+fn category(path: &Path, kind: InputKind, configs: &HashSet<&Path>) -> &'static str {
+    if configs.contains(path) {
         "configuration"
     } else if matches!(kind, InputKind::Executable | InputKind::NativeContent) {
         "tools"
