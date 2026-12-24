@@ -2,7 +2,7 @@
 //! target behind a step that does not say what it reads.
 
 use super::snapshot::Snapshot;
-use super::{Asked, Reused, Run, around};
+use super::{Asked, Pending, Reused, Run, around};
 use fastgate_cache::files::ignored::Ignored;
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ impl IgnoredLook {
 pub(super) enum Start {
     /// At the look that keys it.
     Looked,
-    /// A step wrote after that look, and nobody has looked since.
+    /// A step ran after that look, and nobody has looked since.
     Behind,
     /// At this later look.
     Found(Box<Snapshot>),
@@ -73,43 +73,79 @@ impl Run<'_> {
         for (target, pending) in &mut self.pending {
             let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
             let steps = around::steps(config, above, &config.runs[target]);
-            let mut wrote = steps.iter().filter(|(_, step)| !step.outputs.is_empty());
-            if wrote.any(|(name, _)| *name == ran) {
+            if steps.iter().any(|(name, _)| *name == ran) {
                 pending.start = Start::Behind;
             }
         }
     }
 
-    /// Looks at `target` right before it starts, when its steps wrote files after the look that
-    /// keys it.
+    /// Looks at `target` once its steps ran after the look that keys it. A step that names no
+    /// `outputs` and moved no name in a folder left nothing that the first look does not know.
     fn look_at_start(&mut self, target: &str) {
+        let behind = |pending: &Pending| matches!(pending.start, Start::Behind);
+        if !self.pending.get(target).is_some_and(behind) {
+            return;
+        }
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let config = &self.loaded.config;
+        let steps = around::steps(config, above, &config.runs[target]);
+        if steps.iter().any(|(_, step)| !step.outputs.is_empty()) || self.names_moved(target) {
+            self.look_again(target);
+        }
+    }
+
+    /// Looks at `target` again when the commands of its resources moved a name in a folder. They run
+    /// after its steps, right before it starts.
+    pub(crate) fn resources_ready(&mut self, target: &str) {
+        if self.names_moved(target) {
+            self.look_again(target);
+        }
+    }
+
+    /// Whether a name came or went in a folder of the checkout since the last look at `target`,
+    /// where a watch can tell what its tests read.
+    fn names_moved(&self, target: &str) -> bool {
+        let Some(pending) = self.pending.get(target) else {
+            return false;
+        };
+        let last = pending.start.of(&pending.before);
+        let whole = last.inputs().whole();
+        fastgate_reuse::observe::AVAILABLE && !self.audit && whole.names_moved_since(last.looked)
+    }
+
+    /// Looks at `target` where it starts, and plans its watch again: the key leaves out an ignored
+    /// file that a command before it made new, as it does one that was there before, so only the
+    /// watch can learn that a test read it.
+    ///
+    /// Another program may write between this look and the start of the watch. In a folder that the
+    /// plan has, the watch sees the test read what was written, and the pass holds those bytes. An
+    /// entry that comes new after this look is in no plan, as one that comes while the test runs.
+    fn look_again(&mut self, target: &str) {
         let Some(pending) = self.pending.get(target) else {
             return;
         };
-        if !matches!(pending.start, Start::Behind) {
-            return;
-        }
-        let asked = [(target.to_owned(), pending.launched.clone())];
-        let jobs = self.prepare_jobs(&asked);
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let config = &self.loaded.config;
         let made = around::made(&around::steps(config, above, &config.runs[target]));
+        let asked = [(target.to_owned(), pending.launched.clone())];
+        let jobs = self.prepare_jobs(&asked);
         let makes = fastgate_cache::declared::maker(&self.loaded.root, &made);
         let top = self.place.repo.top.clone();
         let listing = self.moment(&asked, false);
         let found = listing.and_then(|listing| self.take(&jobs, &listing, true).remove(0));
-        match (found, self.pending.get_mut(target)) {
-            (Ok(found), Some(pending)) => {
+        let Some(mut pending) = self.pending.remove(target) else {
+            return;
+        };
+        match found {
+            Ok(found) => {
                 pending.start = Start::Found(Box::new(found));
                 if let Ok(makes) = makes {
                     pending.learned.look_at_start(&top, makes);
                 }
+                self.plan_watch(target, &mut pending);
+                self.pending.insert(target.to_owned(), pending);
             }
-            (Err(why), _) => {
-                self.pending.remove(target);
-                self.refuse(target, why.0);
-            }
-            (Ok(_), None) => {}
+            Err(why) => self.refuse(target, why.0),
         }
     }
 

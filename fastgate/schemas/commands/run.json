@@ -814,8 +814,8 @@
           "description": "From the run's grant, or in a gate from the start of its tests, to the start of this target, including worker setup. Excludes machine admission and the target's wall time. Absent for reused targets and in a run inside another run's grant."
         },
         "in_run_queue_reason": {
-          "enum": ["setup", "step", "threads", "memory", "copies", "serial"],
-          "description": "The first group starts after setup, and a target that needs shared scripts after the last of them (step). Later groups waited for threads, for the run's memory, for a free copy of a kept service, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
+          "enum": ["setup", "step", "threads", "memory", "copies", "builds", "serial"],
+          "description": "The first group starts after setup, and a target that needs shared scripts after the last of them (step). Later groups waited for threads, for the run's memory, for a free copy of a kept service, for a command that builds in the same folder, or for serial execution. The reason names what the target waited for last, not every millisecond of the interval."
         },
         "shared_builds": {
           "type": "array",

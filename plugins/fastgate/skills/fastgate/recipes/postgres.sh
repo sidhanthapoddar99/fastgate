@@ -325,7 +325,7 @@ seal() {
   set -- $SCHEMAS
   # shellcheck disable=SC2046 # the names are meant to split
   fresh_schemas $(randoms $#)
-  { printf 'CREATE DATABASE trial TEMPLATE seed;\nALTER DATABASE trial ALLOW_CONNECTIONS true;\n\\connect trial\n'
+  { printf 'CREATE DATABASE trial TEMPLATE seed STRATEGY FILE_COPY;\nALTER DATABASE trial ALLOW_CONNECTIONS true;\n\\connect trial\n'
     rename_sql $renamed; } | sql
   dump=${state%/*}/dump
   docker exec "$container" pg_dump -U postgres trial > "$dump"
@@ -400,7 +400,7 @@ DO \$late\$ BEGIN
   IF EXISTS (SELECT FROM dropped WHERE name = '$name') THEN RAISE '$name was dropped already'; END IF;
 END \$late\$;
 CREATE ROLE "$name" LOGIN PASSWORD '$secret' CONNECTION LIMIT ${CONNECTIONS:-16} $rights;
-CREATE DATABASE "$name" $owner TEMPLATE seed ALLOW_CONNECTIONS false;
+CREATE DATABASE "$name" $owner TEMPLATE seed STRATEGY FILE_COPY ALLOW_CONNECTIONS false;
 REVOKE ALL ON DATABASE "$name" FROM PUBLIC;
 GRANT ALL ON DATABASE "$name" TO "$name";
 ALTER DATABASE "$name" ALLOW_CONNECTIONS true;

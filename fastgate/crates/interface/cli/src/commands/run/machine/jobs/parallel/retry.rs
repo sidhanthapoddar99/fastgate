@@ -61,7 +61,7 @@ impl Driver<'_, '_> {
         }
     }
 
-    fn after_steps(&self, check: &Check, dir: &Claimed) -> After {
+    fn after_steps(&self, check: &mut Check, dir: &Claimed) -> After {
         let Some(args) = self.work.reuse else {
             return After::default();
         };
@@ -82,6 +82,8 @@ impl Driver<'_, '_> {
                 let look = Look::begins();
                 verdicts.look_after_steps(asked);
                 let mut revisions = verdicts.take_preparation();
+                // The steps owe no proof to a leaf that has no key now.
+                (check.before).retain(|name, _| verdicts.requires_preparation(name));
                 verdicts.look_beside(&mut revisions, &check.parents, &check.writes);
                 // A leaf that the look refused a pass has a revision too, which its worker checks.
                 let known = revisions.iter().filter_map(|(name, row)| {
@@ -112,7 +114,7 @@ impl Driver<'_, '_> {
         if first.0.failed.is_some() || check.parents.is_empty() || self.work.reuse.is_none() {
             return Ok((first, After::default()));
         }
-        let after = self.after_steps(&check, dir);
+        let after = self.after_steps(&mut check, dir);
         if after.still {
             return Ok((first, after));
         }
@@ -143,7 +145,7 @@ impl Driver<'_, '_> {
         first.2.text.push_str(&said.text);
         let mut last = After::default();
         if prepared.failed.is_none() {
-            last = self.after_steps(&check, dir);
+            last = self.after_steps(&mut check, dir);
             prepared.seal.change = Some(
                 self.difference(&check.before, &last.revisions, &steps, true)
                     .unwrap_or(note),

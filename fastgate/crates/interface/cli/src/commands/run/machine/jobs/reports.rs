@@ -3,6 +3,7 @@
 use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::folder;
+use crate::frame::repeated::Once;
 use crate::runview::overlap;
 use crate::runview::stopped::with_targets;
 use fastgate_analytics::timings::CaseRow;
@@ -586,12 +587,14 @@ pub(super) fn counts(packets: &[Packet]) -> Result<Value, Failure> {
 }
 
 /// Drops each diagnostic a worker repeats word for word from an earlier one, from its list and from
-/// its printed text, so the run tells it once. Every worker sweeps the same scratch and reads the
-/// same home, so a warning about either would otherwise print once for each target. The printed
-/// text is rebuilt from the kept entries, and only when it is exactly the entries' text joined;
-/// otherwise that worker's diagnostics stay whole, because cutting text could split another one.
+/// its printed text, so the run tells it once. Of one wait, the longest time is told. Every worker
+/// sweeps the same scratch and reads the same home, so a warning about either would otherwise print
+/// once for each target. The printed text is rebuilt from the kept entries, and only when it is
+/// exactly the entries' text joined; otherwise that worker's diagnostics stay whole, because cutting
+/// text could split another one.
 pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
-    let mut seen = std::collections::HashSet::new();
+    let lists = packets.iter().map(|p| &p.worker.document["diagnostics"]);
+    let mut once = Once::of(lists.filter_map(Value::as_array).flatten());
     for packet in packets {
         let JobPacket {
             document,
@@ -605,14 +608,10 @@ pub(super) fn drop_repeated(packets: &mut [Packet]) -> Result<(), Failure> {
             .iter()
             .map(|entry| entry["rendered"].as_str().map(str::to_owned))
             .collect();
+        let keep: Vec<bool> = list.iter().map(|entry| once.tells(entry)).collect();
         let Some(rendered) = rendered.filter(|all| all.concat() == *printed) else {
-            seen.extend(
-                list.iter()
-                    .filter_map(|e| e["rendered"].as_str().map(str::to_owned)),
-            );
             continue;
         };
-        let keep: Vec<bool> = rendered.iter().map(|r| seen.insert(r.clone())).collect();
         if keep.iter().all(|kept| *kept) {
             continue;
         }

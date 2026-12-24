@@ -203,11 +203,14 @@ pub const TOOL_UNANSWERED: Code = Code {
     title: "a tool did not say its version",
     explain: "A pass names the tool that made it, so fastgate asks the tool before the run, as the \
 runner starts it. This tool gave no answer. The tests run and their result is right, but their pass \
-is not stored, so the next run runs them again. The warning ends with what the tool said, such as a \
-config file that its version manager does not trust yet. It also comes for a `wrap` under which \
+is not stored, so the next run runs them again. The warning ends with what the tool said. When mise \
+does not trust a config file yet, it names the file, and the next command trusts it. Read the file \
+first, because mise then runs the commands in it. It also comes for a `wrap` under which \
 fastgate's own program does not answer, or that leads to another folder, a container, another \
 machine or another user, because the pass counts what the `wrap` sets and what the programs under \
-it can read. It does not change the exit code.",
+it can read. A run waits 60 seconds for an answer, and waits for the same one again only after a \
+command of the project ran. The note says how long it waited in all. It does not change the exit \
+code.",
     next: Some("fastgate check"),
 };
 

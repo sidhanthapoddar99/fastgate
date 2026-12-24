@@ -51,6 +51,7 @@ impl Report {
                     .chain(native(types, UnitKind::Typecheck))
                     .collect(),
                 memory: std::mem::take(&mut self.insight_memory),
+                databases: crate::commands::db::known_databases(home, loaded),
                 ..Observation::default()
             },
         );

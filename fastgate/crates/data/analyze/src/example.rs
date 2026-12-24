@@ -323,18 +323,18 @@ impl Example {
     }
 
     /// What the suggestion with this key can win in `project`, by these runs, which are those from
-    /// `since_ms` on. `split`: as [`TargetCosts::can_win`] has it.
+    /// `since_ms` on. `most`: as [`TargetCosts::can_win`] has it.
     pub fn can_win(
         &self,
         project: &str,
         (key, first_ms): (&str, i64),
         since_ms: i64,
-        split: Option<Duration>,
+        most: Option<Duration>,
     ) -> Result<u64, NoTime> {
         let days = self.days();
         let own = self.runs.iter().filter(|run| run.project == project);
         let costs = TargetCosts::of(own.collect(), &days);
-        let won = costs.can_win((key, first_ms), since_ms, split)?;
+        let won = costs.can_win((key, first_ms), since_ms, most)?;
         u64::try_from(won.as_millis()).map_err(|_| NoTime::Unknown)
     }
 }

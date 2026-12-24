@@ -503,6 +503,11 @@ impl Whole {
         changed.take(limit).collect()
     }
 
+    /// Whether a name may have come to the checkout, or gone, at or after `since`.
+    pub fn names_moved_since(&self, since: (i64, i64)) -> bool {
+        self.kept.files.names_moved_since(moment(since))
+    }
+
     /// Whether a file of the key, or an ignored one it counts, was written at or after `since`, or
     /// any file of the checkout went away since. The key holds only files that are there now, and
     /// one that is gone can have counted by its name, behind a link or as a tool's config.

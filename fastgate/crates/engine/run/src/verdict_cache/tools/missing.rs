@@ -7,11 +7,12 @@
 //! under the target's `wrap`. A question that still has no answer is told with what its tool said.
 
 use super::super::inside::Under;
-use super::{Answers, Failed, LATE, NO_ANSWER, command, shared};
+use super::{Answers, LATE, NO_ANSWER, command, mise, shared};
 use crate::language::{ToolQuery, ToolStart};
 use crate::process::redact::Redactor;
 use fastgate_base::fs::flock::{FileLock, open_private_lock};
 use fastgate_base::secret::without_userinfo;
+use fastgate_base::shell::quote;
 use fastgate_exec::process::owned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -62,28 +63,66 @@ pub(super) struct Unanswered {
 }
 
 /// What a message adds to the reason that a question has no answer.
-pub(in crate::verdict_cache) struct Told {
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Told {
     /// What follows from it, and what to do.
     then: String,
     /// The first words of what the tool said instead.
     said: String,
+    /// The command that repairs it, when one does.
+    pub(in crate::verdict_cache) next: Option<String>,
+}
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.then)?;
+        match self.said.is_empty() {
+            true => Ok(()),
+            false => write!(f, " It said: {}", self.said),
+        }
+    }
 }
 
 impl Told {
     /// Of a tool that did not answer for the reason `why`, and `said` this instead.
-    fn by_a_tool(why: &str, said: String) -> Self {
+    pub(super) fn by_a_tool(why: &str, said: String) -> Self {
         let then = match why.ends_with(LATE) {
             true => ", and each run waits for it. Start it by hand to see what it waits for.",
             false => ".",
         };
         let then = format!(", so no pass that depends on this tool is stored{then}");
-        Self { then, said }
+        let next = None;
+        Self { then, said, next }
+    }
+
+    /// Of a tool that did not answer for the reason `why` in the environment `env`, and wrote `said`.
+    pub(super) fn of(why: &str, said: &Said, env: &BTreeMap<String, String>) -> Self {
+        let Some(file) = said.untrusted() else {
+            return Self::by_a_tool(why, said.words(env));
+        };
+        // Mise writes the home folder as `~`, which no shell reads in quotes.
+        let file = match (file.strip_prefix("~/"), env.get("HOME")) {
+            (Some(rest), Some(home)) => format!("{home}/{rest}"),
+            _ => file,
+        };
+        let shown = masked(env)(&file);
+        // Nobody can start a command with a mask in it.
+        let known = shown == file && Path::new(&file).is_file();
+        let next = known.then(|| format!("mise trust {}", quote(&file)));
+        let command = next.as_deref().unwrap_or("mise trust");
+        let then = format!(
+            ", because mise does not trust `{shown}`, so no pass that depends on this tool is \
+             stored. Read that file, because mise runs the commands in a file it trusts, and then \
+             run `{command}`."
+        );
+        let said = String::new();
+        Self { then, said, next }
     }
 
     /// A message that says only what to do.
     pub(in crate::verdict_cache) fn to_do(then: String) -> Self {
-        let said = String::new();
-        Self { then, said }
+        let (said, next) = (String::new(), None);
+        Self { then, said, next }
     }
 }
 
@@ -98,22 +137,15 @@ impl Unanswered {
         self.started.iter().cloned().collect()
     }
 
-    /// Keeps what the tool of a question in the environment `env` said, and gives the reason that
-    /// stands for its answer.
-    pub(super) fn told(&self, failed: Failed, env: &BTreeMap<String, String>) -> String {
-        let told = Told::by_a_tool(&failed.why, failed.said.words(env));
-        self.tell(&failed.why, told);
-        failed.why
-    }
-
-    fn tell(&self, why: &str, told: Told) {
+    /// Keeps what a message adds to the reason `why`.
+    pub(super) fn tell(&self, why: &str, told: Told) {
         let mut all = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(why.to_owned(), told);
     }
 }
 
 /// What a tool wrote to stderr: a version manager names the fault there, and how to repair it. It
-/// can hold a credential, so nothing but [`Self::words`] shows any of it.
+/// can hold a credential, so only [`Self::words`] and [`Told::of`] show any of it.
 #[derive(Default)]
 pub(super) struct Said(Vec<u8>);
 
@@ -142,14 +174,25 @@ impl Said {
         lines.any(|line| line.starts_with(words.as_bytes()))
     }
 
-    /// The first words, with every credential masked before anything is cut: each secret of `env` and
-    /// of this process, and what stands before the host of a URL.
+    /// The config file that mise does not trust, when that is why it did nothing.
+    fn untrusted(&self) -> Option<String> {
+        let mut lines = self.0.split(|&byte| byte == b'\n');
+        lines.find_map(mise::untrusted)
+    }
+
+    /// Only what names such a file, for a tool that may quote what a secret file holds.
+    pub(super) fn only_untrusted(mut self) -> Self {
+        let lines = self.0.split_inclusive(|&byte| byte == b'\n');
+        let lines = lines.filter(|line| mise::untrusted(line).is_some());
+        self.0 = lines.collect::<Vec<_>>().concat();
+        self
+    }
+
+    /// The first words, with every credential masked before anything is cut.
     pub(super) fn words(&self, env: &BTreeMap<String, String>) -> String {
         const LINES: usize = 3;
         const MOST: usize = 300;
-        let known = env.iter().map(|(name, value)| (name.as_str(), &value[..]));
-        let known = Redactor::from_process_and(known);
-        let masked = |text: &str| known.apply(&without_userinfo(&known.apply(text)));
+        let masked = masked(env);
         // A colour in the middle of a credential hides it, so the text is masked with and without.
         let text = masked(&String::from_utf8_lossy(&self.0));
         let mut plain = String::with_capacity(text.len());
@@ -162,6 +205,13 @@ impl Said {
         let words = lines.take(LINES).collect::<Vec<_>>().join(" ");
         words.chars().take(MOST).collect()
     }
+}
+
+/// Masks each secret of `env` and of this process, and what stands before the host of a URL.
+fn masked(env: &BTreeMap<String, String>) -> impl Fn(&str) -> String {
+    let known = env.iter().map(|(name, value)| (name.as_str(), &value[..]));
+    let known = Redactor::from_process_and(known);
+    move |text| known.apply(&without_userinfo(&known.apply(text)))
 }
 
 /// Tells once what a run waits for, when it waits for longer than a moment.
@@ -219,7 +269,8 @@ impl Answers {
     }
 
     /// As [`Self::note_unanswered`], for a tool that starts under the `wrap` of `under`. The `wrap`
-    /// installs it, and the variables it sets may not lead to the tool before.
+    /// installs it, and the variables it sets may not lead to the tool before. A tool that ran and did
+    /// not end in time is there, so nothing starts it again.
     pub(in crate::verdict_cache) fn note_unanswered_under(
         &self,
         query: &ToolQuery,
@@ -228,6 +279,7 @@ impl Answers {
         answer: &Result<String, String>,
     ) {
         if let Err(why) = answer
+            && !why.ends_with(LATE)
             && start.installs
             && asks_a_version(query)
             && let Some((query, named)) = under.plain_start()
@@ -256,14 +308,11 @@ impl Answers {
 
     /// The rest of the message on a target that has no key for the reason `why`, which names a question
     /// that has no answer.
-    pub(in crate::verdict_cache) fn said_instead(&self, why: &str) -> Option<String> {
+    pub(in crate::verdict_cache) fn said_instead(&self, why: &str) -> Option<Told> {
         let told = self.unanswered.told.lock();
         let told = told.unwrap_or_else(PoisonError::into_inner);
-        let (_, Told { then, said }) = told.iter().find(|(known, _)| why.contains(&known[..]))?;
-        Some(match said.is_empty() {
-            true => then.clone(),
-            false => format!("{then} It said: {said}"),
-        })
+        let (_, told) = told.iter().find(|(known, _)| why.contains(&known[..]))?;
+        Some(told.clone())
     }
 
     /// Asks what no tool answered once more, as the targets of a run start their tools, so a version
@@ -320,9 +369,8 @@ impl Answers {
             return true;
         }
         let said = stderr.as_ref().map(Said::read).unwrap_or_default();
-        let said = said.words(&question.env);
-        if question.quoted && !said.is_empty() {
-            self.tell(&question.why, Told::by_a_tool(&question.why, said));
+        if question.quoted && !said.words(&question.env).is_empty() {
+            self.tell(&question.why, Told::of(&question.why, &said, &question.env));
         }
         false
     }

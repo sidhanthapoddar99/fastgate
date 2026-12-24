@@ -36,6 +36,7 @@ mod proof;
 mod python;
 mod reach;
 mod resources;
+pub use reach::built_in;
 pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{portable_settings, preparation_inputs, resource_names};
 mod rewrites;
@@ -72,7 +73,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
-pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
+pub use tools::{SharedMetadata, Told, Waited, ask_managers, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, ended_red, run_redactor};
@@ -191,8 +192,9 @@ pub struct Run<'a> {
     drawn: BTreeSet<String>,
     /// Shared setup evidence is separate from the bounded diagnostic notes.
     revisions: Option<preparation::Revisions>,
-    /// The targets whose last look found no key by nature, such as a missing container image.
-    keyless: BTreeSet<String>,
+    /// Why the last look at a target gave no key, though no input may have changed: it has none by
+    /// nature, such as with a missing container image, or a tool did not say what the key holds.
+    keyless: unsettled::Unsettled,
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
@@ -352,7 +354,7 @@ struct Pending {
     unread: bool,
     attempt: Attempt,
     before: Snapshot,
-    /// Where the target itself starts, when its steps wrote files after `before`.
+    /// Where the target itself starts, when its steps ran after `before`.
     start: Start,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
@@ -436,7 +438,7 @@ impl<'a> Run<'a> {
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
             revisions: None,
-            keyless: BTreeSet::new(),
+            keyless: unsettled::Unsettled::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
@@ -1318,9 +1320,12 @@ impl Run<'_> {
         if same && self.confirms(target, seal) {
             return Ok(true);
         }
-        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
-        {
+        // It stores no pass, so nothing rests on what this look could not say.
+        if now.is_none() && !seal.blocked() && !self.requires_preparation(target) {
             return Ok(true);
+        }
+        if self.keyless_before(target, seal) {
+            return Ok(false);
         }
         if self.moved_by_builds_alone(target, seal) {
             return Ok(self.rests_beside_builds(target, seal));

@@ -56,13 +56,15 @@ pub(crate) struct History {
     pub project: ProjectId,
     pub root: std::path::PathBuf,
     pub rows: Vec<Pending>,
+    /// What gives the project's targets their databases, for the suggestions.
+    pub databases: Vec<fastgate_analytics::insights::Database>,
 }
 
 pub(crate) fn defer(
     live: Option<&crate::frame::events::Live>,
     home: &Home,
     project: &ProjectId,
-    root: &Path,
+    loaded: &fastgate_workspace::config::Loaded,
     rows: Vec<Pending>,
 ) {
     if !rows.is_empty()
@@ -71,8 +73,9 @@ pub(crate) fn defer(
         live.keep_timings(History {
             home: home.clone(),
             project: project.clone(),
-            root: root.to_owned(),
+            root: loaded.root.clone(),
             rows,
+            databases: crate::commands::db::known_databases(home, loaded),
         });
     }
 }
@@ -471,6 +474,7 @@ mod tests {
                 listed: Vec::new(),
                 memory: None,
             }],
+            databases: Vec::new(),
         };
         keep(Some(history), None, 0)
     }

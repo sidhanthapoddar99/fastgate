@@ -78,7 +78,10 @@ impl Launches<'_> {
             }
         }
         if !words.is_empty() {
-            self.commands.calls.push(Call { words, cwd });
+            self.commands.calls.push(Call {
+                cwd,
+                ..words.into()
+            });
         }
     }
 

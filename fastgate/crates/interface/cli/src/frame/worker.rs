@@ -3,7 +3,7 @@
 use crate::selection::unseen::{Seen, Sight};
 use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_schedule::model::Limits;
 use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
@@ -225,6 +225,9 @@ pub(crate) struct LeafWork {
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
+    /// What the run waited for in vain, so that no worker waits for it again.
+    #[serde(default, skip_serializing_if = "Waited::is_empty")]
+    pub waited: Waited,
     /// What the coordinator knew of this leaf before the work that its worker may use, when it
     /// looked at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

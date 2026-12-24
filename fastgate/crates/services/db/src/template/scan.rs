@@ -31,9 +31,9 @@ pub(super) fn scan(
     ))
     .and_then(|()| {
         mgmt.execute(&format!(
-            "CREATE DATABASE {} TEMPLATE {} ALLOW_CONNECTIONS false",
+            "CREATE DATABASE {} {} ALLOW_CONNECTIONS false",
             q(&trial),
-            q(build)
+            crate::ident::copy_of(build)
         ))
     })
     .map_err(|e| sql_error("make a trial copy of the template", &e))?;

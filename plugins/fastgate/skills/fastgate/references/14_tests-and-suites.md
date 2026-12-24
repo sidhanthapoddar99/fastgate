@@ -51,7 +51,7 @@ Keep no root `tests/` folder for several apps. Each app owns its suite, so its b
 `02_config.md` § A fresh database for each case and § A PostgreSQL server for each pytest-xdist worker hold the keys. `12_worked-examples.md` § Database suites shows a whole project. These rules decide how to use them:
 
 - Run a database suite on a server its run starts, never on a development database or any database a person uses. A development database can be stopped, half-migrated or holding someone's work, and a test that writes there fails on it or destroys it. A resource file starts such a server for the tests (`18_resources.md` § PostgreSQL), and an existing `[database.<name>]` table does too.
-- Give the server the image production runs, so the tests meet the engine version production runs.
+- Give the server the PostgreSQL version production runs, so the tests meet the engine production runs. Where production runs an `-alpine` image, take the Debian image of the same version, which needs less processor time, with the setting that keeps Alpine's order of sorted text (`02_config.md` § A fresh database for each case, `image`).
 - Build the schema with the migration tool and the migration files production uses, in `build-template`, because a schema copied any other way can differ from production in roles, grants and settings.
 - Give each case or each file its own copy of the migrated template, as `database` on a Rust or `command` target does. A copy takes milliseconds where a migration takes seconds.
 - Wrapping each test in a transaction that it rolls back is faster than a copy, but only for code that opens no transaction of its own.

@@ -42,6 +42,7 @@ mod run_id;
 pub use run_id::RunId;
 pub mod search_path;
 pub mod secret;
+pub mod shell;
 pub mod started;
 pub mod starter;
 pub mod sync;

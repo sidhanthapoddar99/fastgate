@@ -46,9 +46,12 @@ impl Work<'_> {
             let Some(mut verdicts) = verdicts else {
                 return Answered::default();
             };
-            let drawn = self.answered.map(|answered| &answered.sampled);
-            if let Some(drawn) = drawn.filter(|drawn| !drawn.is_empty()) {
-                verdicts.sample(drawn);
+            if let Some(earlier) = self.answered {
+                verdicts.waited_before(&earlier.waited);
+                // A look that no draw went before draws its own.
+                if !earlier.sampled.is_empty() {
+                    verdicts.sample(&earlier.sampled);
+                }
             }
             let names = self.picked.targets.iter();
             let leaves = names.map(|name| (name.clone(), Vec::new()));

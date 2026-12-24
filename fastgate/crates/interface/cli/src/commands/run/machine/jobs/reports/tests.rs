@@ -85,6 +85,25 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
 }
 
 #[test]
+fn of_one_wait_that_two_workers_tell_the_longer_is_kept() {
+    let waited = |ms| Diagnostic {
+        waited_ms: Some(ms),
+        ..Diagnostic::warning(
+            &fastgate_diag::codes::select::TOOL_UNANSWERED,
+            "no answer in time",
+        )
+    };
+    let mut packets = [60_000, 120_000, 60_000].map(|ms| reporting(&[&waited(ms)]));
+    drop_repeated(&mut packets).unwrap();
+    let printed: String = (packets.iter())
+        .map(|p| p.worker.diagnostics.as_str())
+        .collect();
+    assert_eq!(printed, crate::frame::render::text(&waited(120_000)));
+    assert!(printed.contains("this run waited 2m00s for it in all"));
+    assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 1);
+}
+
+#[test]
 fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     let code = &fastgate_diag::codes::run::CANNOT_START;
     let short = Diagnostic::warning(code, "scratch kept 1 run");

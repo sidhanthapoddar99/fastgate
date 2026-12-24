@@ -2,7 +2,8 @@
 //! A worker always decides from the full digest. It opens a diagnostic
 //! index only after a mismatch, to name current inputs in the refusal.
 use super::snapshot::handoff;
-use super::{Handed, Run, SealedFile, Snapshot, around};
+use super::unsettled::Unrested;
+use super::{Handed, Run, SealedFile, Snapshot, Told, around};
 use fastgate_cache::declared::{Preparation, Unindexed};
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use std::collections::BTreeMap;
@@ -69,6 +70,9 @@ pub struct Seal {
     /// Why the target stores no pass, though it may start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsettled: Option<String>,
+    /// The rest of the message when `unsettled` names a question that a tool did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unanswered: Option<Told>,
     /// What must still be so of a consumer whose inputs moved, for it to start all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<super::built_beside::Beside>,
@@ -188,14 +192,14 @@ impl Run<'_> {
     /// keyless goes, because such a consumer owes the steps no proof.
     pub fn add_preparation(&mut self, baseline: &mut Revisions) {
         baseline.extend(self.take_preparation());
-        baseline.retain(|name, _| !self.keyless.contains(name));
+        baseline.retain(|name, _| !self.keyless.contains_key(name));
     }
 
     /// Register expected leaves before taking the listing. A failed
     /// listing never reaches the per-target snapshot callbacks. A target
-    /// with no key by nature stores nothing, so the steps owe it no proof.
+    /// that has no key stores nothing, so the steps owe it no proof.
     pub fn requires_preparation(&self, target: &str) -> bool {
-        self.permits(target) && !self.keyless.contains(target)
+        self.permits(target) && !self.keyless.contains_key(target)
     }
 
     pub(super) fn observe_preparation(
@@ -203,11 +207,19 @@ impl Run<'_> {
         target: &str,
         before: Result<&Snapshot, &fastgate_cache::Unkeyable>,
     ) {
-        // No key by nature is no evidence of a changed input: such a consumer runs and stores
-        // nothing, and records no row, so it stops no neighbour.
-        if before.is_err_and(fastgate_cache::Unkeyable::is_keyless) {
-            self.keyless.insert(target.to_owned());
-            return;
+        // No key by nature is no evidence of a changed input, and neither is a tool that did not
+        // answer: such a consumer runs and stores nothing, and records no row, so it stops no
+        // neighbour.
+        if let Err(why) = before {
+            let unanswered = self.answers.said_instead(&why.0);
+            if why.is_keyless() || unanswered.is_some() {
+                let why = Unrested {
+                    unanswered,
+                    ..why.0.as_str().into()
+                };
+                self.keyless.insert(target.to_owned(), why);
+                return;
+            }
         }
         self.keyless.remove(target);
         let Some(rows) = self.revisions.as_mut() else {
@@ -402,6 +414,22 @@ impl Run<'_> {
                 format!("{own}, the largest folders are {}", all.join(", "))
             }
         }
+    }
+
+    /// In a worker: whether `target` starts and stores no pass, because the look right after its
+    /// steps gave it no key, so nothing says that this one finds the same.
+    pub(super) fn keyless_before(&mut self, target: &str, seal: &Seal) -> bool {
+        let none = !seal.blocked() && seal.folders.is_none();
+        let Some(why) = seal.unsettled.as_ref().filter(|_| none) else {
+            return false;
+        };
+        if let Some(rest) = &seal.unanswered {
+            self.tell_unanswered(target, (why, rest), None);
+        }
+        self.forget(target);
+        self.settled.remove(target);
+        self.refuse(target, why);
+        true
     }
 
     pub(crate) fn confirms(&self, target: &str, seal: &Seal) -> bool {

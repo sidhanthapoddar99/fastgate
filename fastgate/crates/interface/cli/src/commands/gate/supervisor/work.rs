@@ -21,8 +21,9 @@ use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
-use fastgate_run::verdict_cache::Answered;
+use fastgate_run::verdict_cache::{Answered, Waited};
 use fastgate_store::{Home, ProjectId};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,8 @@ pub(super) struct Work<'a, 'b> {
     pub(super) answers_hold: bool,
     /// The units beside the test targets that the gate's own look drew for a verification sample.
     pub(super) drawn: &'a BTreeSet<String>,
+    /// What the gate waited for in vain, and does not wait for again before a target ran.
+    pub(super) waited: &'a RefCell<Waited>,
 }
 
 /// A native rung's outcome, and the native units whose config files its pick found changed, when it
@@ -307,6 +310,7 @@ impl Work<'_, '_> {
             commit: inputs.head().ok().flatten(),
             borrows: true,
             tells: self.tells(None),
+            waited: self.waited,
         }
     }
 

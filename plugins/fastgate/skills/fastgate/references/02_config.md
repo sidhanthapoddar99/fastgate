@@ -763,7 +763,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 
 | Key | What to write |
 |---|---|
-| `image` | the PostgreSQL image, such as `postgres:18`. Pin the version production runs. The image's ID counts, so a tag that moves starts a new server |
+| `image` | the PostgreSQL image, such as `postgres:18`. Pin the version production runs. Take its Debian image and not the `-alpine` one, because the C library of Alpine gives memory back to the system after nearly each statement, which costs processor time. Debian sorts text in another order: where production runs Alpine, `initdb-args = ["--locale=C.UTF-8"]` keeps Alpine's order. The image's ID counts, so a tag that moves starts a new server |
 | `schemas` | the schemas the template holds: lowercase letters, digits and `_`, at most 40 long, not starting with a digit, no repeats, and none PostgreSQL already has or reserves: `public` and `information_schema`, which every new database has, and any name that starts with `pg_` (all FG2013, at load). fastgate creates each schema before the build, so such a name could never build. Name a schema of the project's own, such as `app` |
 | `inputs` | at least one glob, such as `["migrations/*.sql"]`: the files the template is built from. An empty list stops the load (FG2013) |
 | `build-template` | the command that builds the template, such as a migration script. It runs from the project root once for each schema, with `{url}` and `{schema}` naming that schema, and again when an input changes |

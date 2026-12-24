@@ -735,10 +735,11 @@ fn keep_timings(
             project: work.project.clone(),
             root: work.loaded.root.clone(),
             rows,
+            databases: Vec::new(),
         };
         record::settle(Some(history), None, outcome.exit_code(true));
     } else {
-        record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
+        record::defer(ctx.live, home, work.project, work.loaded, rows);
     }
 }
 
@@ -1105,7 +1106,8 @@ fn settled_run(
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         let rendered =
             serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?;
-        if !diagnostics.contains(&rendered) {
+        let said = |own| crate::frame::repeated::covers(own, &rendered);
+        if !diagnostics.iter().any(said) {
             diagnostics.push(rendered);
             packet
                 .diagnostics

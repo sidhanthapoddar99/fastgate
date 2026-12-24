@@ -239,6 +239,25 @@ impl Files {
         })
     }
 
+    /// Whether a folder of the checkout gained or lost a name at or after `when`, so that this look
+    /// may miss a file or a folder, an ignored one too. No file is looked at. Nobody can say it of a
+    /// folder that Git names whole, because empty folders below it are in no list.
+    pub fn names_moved_since(&self, when: SystemTime) -> bool {
+        if self.trees.iter().any(|tree| !tree.folders.is_empty()) {
+            return true;
+        }
+        let after = stamp::time(when);
+        let mut folders = BTreeSet::from([Path::new("")]);
+        for (name, _) in self.table.rows() {
+            let mut above = Path::new(name).ancestors().skip(1);
+            while above.next().is_some_and(|folder| folders.insert(folder)) {}
+        }
+        folders.into_iter().any(|folder| {
+            let now = Stamp::at(&self.root.join(folder)).ok().flatten();
+            now.is_none_or(|(_, now)| now.newest() >= after)
+        })
+    }
+
     fn since(&self, when: SystemTime, counts: impl Fn(&str, &Seen) -> bool) -> Vec<PathBuf> {
         let after = stamp::time(when);
         let mut changed =

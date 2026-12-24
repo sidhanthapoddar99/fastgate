@@ -10,9 +10,11 @@
 #
 # Copy postgres.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
 inputs: ["migrations/*.sql"]
-# The servers run this exact image. Pull it once: docker pull postgres:19.0-alpine
+# The servers run this exact image. Pull it once: docker pull postgres:19.0
+# A Debian image, because PostgreSQL needs more processor time on an `-alpine` one. It sorts text in
+# another order. Where production runs Alpine, give the `server` step `env: { INITDB: "--locale=C.UTF-8" }`.
 identity:
-  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
+  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0"]
 
 # What each server may use, its data folder in memory included. fastgate reserves the same for it.
 memory: 512MiB

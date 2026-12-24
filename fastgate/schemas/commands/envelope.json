@@ -148,6 +148,11 @@
             "type": "string",
             "description": "The words of the tool that failed, such as the compiler's first error, without fastgate's sentence around them. Cut at 2,000 characters."
           },
+          "waited_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many milliseconds the run waited in all for the tool or the `wrap` that the warning names. Only on a warning about something that gave no answer in time."
+          },
           "rendered": {
             "type": "string"
           }
@@ -375,7 +380,7 @@
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918", "FG6919"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},
