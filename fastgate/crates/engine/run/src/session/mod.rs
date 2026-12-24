@@ -820,7 +820,8 @@ fn launch(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     let since = Some(SystemTime::now());
-    let mut block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
+    let block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
+    let held = block.map(verdict_cache::Held::new);
     let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
@@ -831,8 +832,8 @@ fn launch(
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
             // The next line tells the red, and its mark comes only at the end of the target.
-            if let Some(block) = &mut block {
-                block.let_go();
+            if let Some(held) = &held {
+                held.let_go();
             }
             if !looked {
                 (req.mark)(&[t.name], Mark::Failing);
@@ -854,17 +855,16 @@ fn launch(
     let ended_red = ended_red(&leaf.report);
     let failed = leaf.report.status == TargetStatus::Failed;
     leaf.report.first_red_ms = first_red.or_else(|| failed.then(fastgate_base::time::now_ms));
-    let marked = match (ended_red, block) {
+    let marked = match (ended_red, held.and_then(verdict_cache::Held::take)) {
         (true, block) => cache.is_some_and(|cache| cache.mark_red(t.name, block)),
-        (false, block) => {
-            // A stop can come after a red case and before the report that holds it. The block stays
-            // then and counts.
-            let red = first_red.is_some() && leaf.report.status != TargetStatus::Passed;
-            if let Some(block) = block.filter(|_| !red) {
-                block.lift();
+        (false, Some(block)) => {
+            match leaf.report.status == TargetStatus::Passed {
+                true => block.lift(),
+                false => block.stopped(),
             }
             true
         }
+        (false, None) => true,
     };
     if !marked {
         (req.mark)(&[t.name], Mark::Red { since });

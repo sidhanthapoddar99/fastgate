@@ -4,8 +4,8 @@
 //! over the same files as the mark of a red end does. So a run that is killed after it saw a failure
 //! leaves no older pass behind, and neither does one that cannot write the failure down.
 //!
-//! - An attempt that ends green, or is stopped with no failure, takes its own block away with
-//!   [`Block::lift`], and never one of another attempt.
+//! - An attempt that ends green takes its own block away with [`Block::lift`], and never one of
+//!   another attempt. One that is stopped does so with [`Block::stopped`] unless it saw a failure.
 //! - Before a failure is told to anyone, its mark is written, or the attempt lets go of its block
 //!   with [`Block::let_go`].
 //! - A block that an attempt left behind becomes a mark for the same files when the next run opens
@@ -41,6 +41,14 @@ impl Block {
     /// that saw a failure and did not write it down yet.
     pub fn let_go(&mut self) {
         self.sign = None;
+    }
+
+    /// Ends an attempt that did not end green and whose end tells of no failure, such as one that the
+    /// user stopped. One that let go of its block saw a failure before that, so the block stays.
+    pub fn stopped(self) {
+        if self.sign.is_some() {
+            self.lift();
+        }
     }
 
     /// Takes the block away. The attempt says nothing against an older pass, or its mark does.

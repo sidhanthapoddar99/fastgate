@@ -5,11 +5,12 @@
 use super::whole::Project;
 use crate::common::interrupt::kill_every_fastgate;
 use crate::common::{commit, document, target};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::PathBuf;
-use std::process::{Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// A target of three files with one thread. While the folder `GIT/other` is there, the first case that
@@ -40,9 +41,9 @@ fn project() -> Project {
 }
 
 /// A run of some cases that began before a green run of the whole target over the same files, so it
-/// found no pass and the store has one now. `exit` is the end of its first case, and `meanwhile` comes
-/// after that end is known and before the run comes to its own.
-fn beside_a_pass(project: &Project, exit: u8, meanwhile: impl FnOnce()) -> Output {
+/// found no pass and the store has one now. `exit` is the end of its first case, and `meanwhile`, which
+/// gets the process of the run, comes after that end is known and before the run comes to its own.
+fn beside_a_pass(project: &Project, exit: u8, meanwhile: impl FnOnce(&Child)) -> Output {
     let other = project.git.join("other");
     fs::create_dir(&other).expect("a folder");
     let mut command = project.sample.kept_command();
@@ -53,7 +54,7 @@ fn beside_a_pass(project: &Project, exit: u8, meanwhile: impl FnOnce()) -> Outpu
     project.fresh_once("the other run is under way");
     fs::write(other.join("go"), exit.to_string()).expect("written");
     until(|| other.join("going").is_file());
-    meanwhile();
+    meanwhile(&child);
     fs::write(other.join("enough"), "").expect("written");
     let out = child.wait_with_output().expect("it ends");
     fs::remove_dir_all(&other).expect("removed");
@@ -106,7 +107,7 @@ fn warned(report: &Value) -> usize {
 #[test]
 fn a_run_that_is_killed_whole_after_a_failure_ends_the_pass_over_its_files() {
     let project = project();
-    let out = beside_a_pass(&project, 1, || {
+    let out = beside_a_pass(&project, 1, |_| {
         kill_every_fastgate(&project.sample);
         project.fresh_once("a case was red when the run was killed");
     });
@@ -117,7 +118,7 @@ fn a_run_that_is_killed_whole_after_a_failure_ends_the_pass_over_its_files() {
 #[test]
 fn a_failure_that_a_run_told_ends_the_pass_while_the_run_goes_on() {
     let project = project();
-    let out = beside_a_pass(&project, 1, || {
+    let out = beside_a_pass(&project, 1, |_| {
         project.fresh_once("the other run saw a red case");
     });
     assert_eq!(document(&out).1, 1, "{out:?}");
@@ -128,11 +129,34 @@ fn a_failure_that_a_run_told_ends_the_pass_while_the_run_goes_on() {
 #[test]
 fn a_run_without_a_failure_says_nothing_against_a_pass_over_its_files() {
     let project = project();
-    let out = beside_a_pass(&project, 0, || {
+    let out = beside_a_pass(&project, 0, |_| {
         project.reused("the other run is under way");
     });
     assert_eq!(document(&out).1, 0, "{out:?}");
     project.reused("the other run was green");
+}
+
+/// Only a failure says something against the files. A stop alone does not.
+#[test]
+fn a_run_that_the_user_stopped_ends_the_pass_over_its_files_only_after_a_failure() {
+    let project = project();
+    for (exit, case) in [(0, "green"), (1, "red")] {
+        project.write("data/input.txt", case);
+        let out = beside_a_pass(&project, exit, |run| {
+            kill_process(Pid::from_child(run), Signal::INT).expect("it is told to stop");
+            let stat = format!("/proc/{}/stat", run.id());
+            until(|| {
+                fs::read_to_string(&stat)
+                    .expect("not reaped")
+                    .contains(") Z ")
+            });
+        });
+        assert_eq!(out.status.code(), Some(130), "{case}: {out:?}");
+        match exit {
+            0 => project.reused("no case was red"),
+            _ => project.fresh_once("a case was red before the stop"),
+        };
+    }
 }
 
 #[test]
@@ -142,7 +166,7 @@ fn a_failure_that_cannot_be_written_down_ends_the_pass_all_the_same() {
     for names in [&["marks"][..], &["marks", ""]] {
         project.write("data/input.txt", &format!("{names:?}"));
         let mut shut = None;
-        let out = beside_a_pass(&project, 1, || shut = Some(Shut::new(&project, names)));
+        let out = beside_a_pass(&project, 1, |_| shut = Some(Shut::new(&project, names)));
         let (report, exit) = document(&out);
         assert_eq!(exit, 1, "{report}");
         assert_eq!(warned(&report), 0, "the block ends it: {report}");

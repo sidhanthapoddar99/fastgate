@@ -90,6 +90,20 @@ fn an_attempt_that_lets_go_of_its_block_ends_the_older_passes_while_it_lives() {
     assert_eq!(v.blocks(), 0);
 }
 
+/// The stop can come after the failure and before anything that holds it.
+#[test]
+fn an_attempt_that_is_stopped_ends_the_older_passes_only_after_a_failure() {
+    let v = Verdict::new();
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    v.green(&failed, "before");
+    v.block(&failed, "stopped").stopped();
+    assert!(v.answers(&failed));
+    let mut block = v.block(&failed, "red, then stopped");
+    block.let_go();
+    block.stopped();
+    assert!(!v.answers(&failed));
+}
+
 #[test]
 fn an_attempt_ends_its_own_block_and_nothing_of_another_one() {
     let v = Verdict::new();
