@@ -128,9 +128,10 @@ fn keep(history: Option<History>, mut costs: Option<Costs>, exit: u8) -> fastgat
         .as_ref()
         .map(|costs| disks([home.root(), &costs.origin.root]))
         .unwrap_or_default();
-    let (mut held, mut records) = (None, Records::default());
+    let (mut held, mut records, mut beside) = (None, Records::default(), Vec::new());
     let command = costs.map(|mut costs| {
         held = costs.held.take();
+        beside = std::mem::take(&mut costs.beside);
         records = costs.records(|project, worktree, before| {
             commands::started_before(&store, (project, worktree), before).ok()
         });
@@ -142,6 +143,7 @@ fn keep(history: Option<History>, mut costs: Option<Costs>, exit: u8) -> fastgat
             runs: &runs,
             command: command.as_ref(),
             records: Some(&records),
+            beside: &beside,
             listed: &listed,
             held: held.as_ref(),
             disks: &disks,

@@ -168,6 +168,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate analyze compare` | from 0.7.1, whether something got faster: two periods, two versions of fastgate or two runs, like against like (`19_analyze.md` § Did it get faster) |
 | `fastgate analyze trend <target>` | from 0.7.1, one target per day and per version, and the days on which it changed |
 | `fastgate analyze reuse` | from 0.7.1, how often an earlier pass answered for a test target or a unit of a gate, and why the others ran (`19_analyze.md` § Why targets ran again) |
+| `fastgate analyze graph` | from 0.8.1, how often the project's run graph would have answered as the kept passes did, and every green of the graph that was red (`19_analyze.md` § What the run graph would have done) |
 | `fastgate analyze time` | from 0.7.1, where the time went by day, or with `--by` by project, target, command, worktree, starter, session or hour (`19_analyze.md` § The time by one thing) |
 | `fastgate analyze machine` | from 0.7.1, what the runs waited for, how many were at work at once, and how much of their memory their targets held |
 | `fastgate analyze failures` | from 0.7.1, what went red, each cause once, and the targets that were red and green in one state |

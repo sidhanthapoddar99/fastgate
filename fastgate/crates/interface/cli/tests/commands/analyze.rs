@@ -3,6 +3,7 @@
 
 mod change;
 mod findings;
+mod graph;
 mod many;
 mod reuse;
 

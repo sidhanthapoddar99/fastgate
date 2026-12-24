@@ -7,6 +7,7 @@
 //! to open the store or start a write.
 
 mod full_runs;
+mod graph;
 mod holders;
 mod records;
 mod short_ids;
@@ -51,6 +52,7 @@ pub(crate) const WAITS_SCHEMA: u32 = 21;
 pub(crate) const WHY_RAN_SCHEMA: u32 = 22;
 pub(crate) const UNITS_SCHEMA: u32 = 23;
 pub(crate) const RECORDS_SCHEMA: u32 = 24;
+pub(crate) const GRAPH_SCHEMA: u32 = 26;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -173,6 +175,16 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: RECORDS_SCHEMA,
         sql: records::RECORDS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: 25,
+        sql: "ALTER TABLE command_run ADD COLUMN widths TEXT;",
+        oldest_usable: 4,
+    },
+    Migration {
+        version: GRAPH_SCHEMA,
+        sql: graph::GRAPH,
         oldest_usable: 4,
     },
 ];

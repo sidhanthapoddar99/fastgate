@@ -75,7 +75,11 @@ pub(super) fn all(
     origin: &Origin,
     started_ms: i64,
 ) -> Vec<Proof> {
-    let mut found = targets(Proof::TEST, tests, started_ms);
+    let read =
+        |of: rungs::Listed<'_>| proof::read(of.kind, (of.target, of.part), of.row, started_ms);
+    let mut found: Vec<Proof> = (rungs::targets(Proof::TEST, tests).into_iter())
+        .map(read)
+        .collect();
     for leaf in &origin.leaves {
         let is_it = |p: &&mut Proof| p.target == leaf.target && p.part == leaf.part;
         let at = found.iter_mut().find(is_it);
@@ -102,33 +106,7 @@ pub(super) fn all(
             }
         }
     }
-    for step in rungs::checks(steps) {
-        let units = rows(step.details, "units").filter_map(|unit| {
-            let name = unit["name"].as_str()?;
-            Some(proof::read(step.name, (name, None), unit, started_ms))
-        });
-        found.extend(units);
-        found.extend(targets(step.name, &step.details["commands"], started_ms));
-    }
-    found
-}
-
-/// Those of the targets of one run's report. The parts of a target stand for it.
-fn targets(kind: &str, doc: &Value, started_ms: i64) -> Vec<Proof> {
-    let mut found = Vec::new();
-    for target in rows(doc, "targets") {
-        let Some(name) = target["name"].as_str() else {
-            continue;
-        };
-        let mut parts = rows(target, "parts").peekable();
-        if parts.peek().is_none() {
-            found.push(proof::read(kind, (name, None), target, started_ms));
-        }
-        for row in parts.filter(|row| row["status"] != "filtered") {
-            let part = row["name"].as_str();
-            found.push(proof::read(kind, (name, part), row, started_ms));
-        }
-    }
+    found.extend(rungs::units(steps).into_iter().map(read));
     found
 }
 

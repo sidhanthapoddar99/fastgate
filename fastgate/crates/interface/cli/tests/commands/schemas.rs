@@ -191,6 +191,7 @@ every_example_exits_as_it_says_and_passes_its_commands_schema! {
     analyze_compare: "analyze compare";
     analyze_trend: "analyze trend";
     analyze_reuse: "analyze reuse";
+    analyze_graph: "analyze graph";
     analyze_time: "analyze time";
     analyze_machine: "analyze machine";
     analyze_failures: "analyze failures";

@@ -29,7 +29,8 @@ pub use read::{
     first_of_version, newest_end, project_of, projects, read, started_in, window,
 };
 pub use records::{
-    Changed, Kept, Listed, Proof, Question, Records, StepCost, case_mark, records, started_before,
+    Added, Alike, Beside, Changed, GraphBeside, Kept, Listed, Proof, Question, Records, StepCost,
+    case_mark, graphs_beside, records, started_before,
 };
 pub(crate) use short_id::fill_all;
 pub use short_id::{SHORT_ID_LEAST, SHORT_ID_LEN, ShownBy, find, is_short_id};

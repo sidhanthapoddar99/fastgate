@@ -1,6 +1,6 @@
 # What the kept runs say: `fastgate analyze`
 
-From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <target>` since when, and `fastgate analyze reuse` why targets ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
+From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze run <ID>` tells everything about one of them, `fastgate analyze compare` says whether something got faster, `fastgate analyze trend <target>` since when, and `fastgate analyze reuse` why targets ran again. Three more take one question each over many runs: `fastgate analyze time`, `machine` and `failures`. From 0.8.1, `fastgate analyze graph` says whether the run graph agrees with the kept passes. All of them read records that are already there, so they start no test, change nothing and answer in about a second or less. Use them instead of opening logs one by one.
 
 ## When to use it
 
@@ -20,12 +20,13 @@ From 0.7.1, `fastgate analyze` adds up the runs fastgate kept, `fastgate analyze
 | Why did this run take longer than that one? | `fastgate analyze compare <ID> <ID>`, the earlier one first |
 | Since when is this target slower? | `fastgate analyze trend <target>` |
 | Why do tests, lint or typecheck run again instead of answering from their last pass? | `fastgate analyze reuse` |
+| Would the run graph have given the right answers? | `fastgate analyze graph` |
 | Behind which run did this one wait? | `fastgate analyze run <ID>` |
 | What happened on another machine? | `fastgate analyze --from <zip>`, with a zip that `fastgate export` wrote there |
 | Which test cases are slow? | `fastgate times`, because `analyze` stops at the target |
 | Why would this target run again now? | `fastgate why <target>` |
 
-Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `time`, `machine` or `failures` after it, describes it.
+Give `--json` when you compute with the numbers: it holds every number unrounded, and `fastgate schema analyze`, and the same with `run`, `compare`, `trend`, `reuse`, `graph`, `time`, `machine` or `failures` after it, describes it.
 
 ## Many runs
 
@@ -325,6 +326,25 @@ The runs that chose some of the cases
 - The reason names the parts that changed and the first variable or ignored file, and never a changed file that Git tracks. For a run whose report is still there, `fastgate analyze run <ID>` has the whole sentence.
 - A test target counts, and so does each unit of a gate's lint, typecheck and check, such as one linter in one folder. `kind` in the list of targets tells them apart. `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. With `--target` only that test target counts.
 - Two runs are in the same state when the command, the worktree, the commit, the version of fastgate, the number of uncommitted files and the time the newest was saved are the same. From 0.7.1 that holds for a checkout without an uncommitted file too. An older run in such a checkout does not say its state.
+
+## What the run graph would have done
+
+From 0.8.1 each run asks the project's run graph what it would have answered, beside the kept passes, which alone decide (`04_reuse.md` § The run graph). `fastgate analyze graph` adds these comparisons up. It takes the filters of `fastgate analyze` but `--target`. Each run keeps its comparisons for as long as the run itself is kept, and an export carries them.
+
+| Answer | What it means |
+|---|---|
+| both reuse, both run it | the two agree |
+| only the passes reuse | the graph would have run work that a pass answered. That costs time and is never wrong |
+| only the graph reuses | the work ran, and the graph would have answered it: time to win, or a wrong green |
+| not compared | nobody can say what the graph would have done, and the reason stands in the list below |
+
+- Read `compared` under "What that is worth" first. When only a small share of the work was compared, no disagreement says little.
+- The last part names every target and check that the graph had a green result for and that ended red: its run, whose green it was, and what the passes saw. `--top` never cuts that list. `WRONG GREEN` there means red over the same files. It is a fault in fastgate, so report it. A plain "red" can be one whose files changed while it ran.
+- A check that found only a warning counts as red, because no pass is kept of one either.
+- `fastgate lint`, `typecheck` and `check` on their own keep no run, so they are not in it. Their comparison is in `run_graph` of their own `--json`.
+- With `[cache] run-graph = "off"` everything stands under "not compared".
+- `(4 unknown)` beside a time counts the work whose time nobody measured. fastgate does not measure the processor time of a check, or how long each part of a target took when its pass was earned.
+- There is nothing to do about a disagreement. The graph decides nothing, so no run of yours was wrong because of it.
 
 ## Traps
 

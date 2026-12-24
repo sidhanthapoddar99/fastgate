@@ -306,7 +306,8 @@ over both answers are laid side by side. It compares files by the stamps that th
 reads only those that they did not look at. An attempt of a target without an end is compared with
 nothing, because nobody can say here whether its run still lives. When the graph would have answered a
 target that then ends red over the same files, `run-graph.log` and the target's record say `WRONG GREEN`.
-The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target.
+The counts are `run_graph` in the JSON report, and `fastgate why <target>` shows one target. The history
+keeps the comparisons with each run, and `fastgate analyze graph` adds them up.
 
 The graph has a thread of its own, and a run waits at most a second for it, once. Whatever goes wrong
 there, the run goes on without it, and one line in `run-graph.log` in the run's folder says why. After

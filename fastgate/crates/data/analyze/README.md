@@ -19,6 +19,7 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | `machine`, `Machine` | what the runs waited for in line, how many were at work at once, and the memory they were granted against what their targets held |
 | `failures`, `Failures` | each red cause once with its runs, and the targets that were red and green in one state |
 | `reuse`, `Reuse` | how often an earlier pass answered for a test target, why the others ran, and what the runs of chosen cases repeated |
+| `graph`, `Graph` | how often the run graph would have answered as the passes did, the time each answer is worth, how much was compared, and every green of the graph that was red |
 | `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
 | `findings`, `Finding`, `Rule`, `Sure` | what is worth doing about the time of some runs: at most five findings, the most hours first, each with its evidence, how sure it is, how much of its time an earlier finding counts too, and what shows more. Each file of `src/findings/` says what its rules count |
 | `TargetCosts` | what the suggestions about one target can win, by the same rules, for `fastgate improve` |

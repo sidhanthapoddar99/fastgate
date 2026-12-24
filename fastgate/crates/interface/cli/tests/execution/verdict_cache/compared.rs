@@ -3,7 +3,7 @@
 
 use super::rust::run_targets;
 use crate::common::cargo::{generate_lockfile, write_workspace};
-use crate::common::{Sample, commit, stdout, target};
+use crate::common::{Sample, code, commit, stdout, target};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -59,6 +59,26 @@ fn a_run_counts_what_the_graph_would_have_done_and_why_tells_it_of_one_target() 
     assert!(why.contains(line), "{why}");
     let normal = output(&["run", "a", "b"]);
     assert!(!normal.contains("graph"), "{normal}");
+
+    let (kept, out) = project.json(&["analyze", "graph"]);
+    assert_eq!(code(&out), 0, "{kept}");
+    let kept = &kept["graph"];
+    assert_eq!(kept["runs"], 4, "{kept}");
+    let ran = &kept["results"]["both_run"];
+    assert_eq!(
+        (&ran["times"], &ran["time"]["recorded"]),
+        (&json!(2), &json!(2))
+    );
+    // What each target took is known, and not what each part of one took.
+    let reused = &kept["results"]["both_reuse"];
+    let time = &reused["time"];
+    assert_eq!(
+        (&reused["times"], &time["recorded"], &time["unknown"]),
+        (&json!(6), &json!(4), &json!(2)),
+        "{kept}"
+    );
+    let compared = &kept["started"]["compared"]["times"];
+    assert_eq!((compared, &kept["red"]), (&json!(2), &json!([])), "{kept}");
 }
 
 /// `alpha` is green only beside `beta`, which turns a feature on for both.
