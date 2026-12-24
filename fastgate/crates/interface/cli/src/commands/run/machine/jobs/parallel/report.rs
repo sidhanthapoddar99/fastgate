@@ -181,10 +181,7 @@ fn add_leaf(
                     || (absence == Absence::NotStarted
                         && stop.is_none_or(|(trigger, _)| *trigger == id))
                 {
-                    warnings.push(
-                        Diagnostic::error(&code::CANNOT_START, format!("`{target}`: {why}"))
-                            .next(format!("fastgate run {}", quote(target))),
-                    );
+                    warnings.push(absent(batch.interrupted, target, absence, why));
                 }
             }
         }
@@ -205,6 +202,18 @@ fn missing(result: &Settled, fail_fast: bool) -> Result<(Absence, &str), Failure
     })
 }
 
+/// Why the leaf `name` left no report. After an interrupt the stop kept it from one, and not its
+/// program, unless its time to start was over before.
+fn absent(interrupted: bool, name: &str, absence: Absence, why: &str) -> Diagnostic {
+    let code = if interrupted && absence != Absence::Expired {
+        &code::INTERRUPTED
+    } else {
+        &code::CANNOT_START
+    };
+    Diagnostic::error(code, format!("`{name}`: {why}"))
+        .next(format!("fastgate run {}", quote(name)))
+}
+
 fn render(
     driver: &Driver<'_, '_>,
     target: &str,
@@ -214,7 +223,10 @@ fn render(
 ) -> Result<(reports::Packet, Option<Left>), Failure> {
     let wall = own_wall(batch, target, names);
     let mut warnings = Vec::new();
-    let mut merged = Merge::default();
+    let mut merged = Merge {
+        interrupted: batch.interrupted,
+        ..Merge::default()
+    };
     let stop = batch
         .graph
         .stopped()
@@ -435,6 +447,8 @@ fn wall_of(batch: &Batch, jobs: impl Iterator<Item = JobId>) -> Duration {
 
 #[derive(Default)]
 struct Merge {
+    /// Whether somebody interrupted the run.
+    interrupted: bool,
     rows: Vec<Value>,
     packets: Vec<reports::Packet>,
     cases: Vec<CaseRow>,
@@ -522,10 +536,7 @@ impl Merge {
                 };
                 if absence == Absence::Expired || !sibling {
                     self.exit = 3;
-                    warnings.push(
-                        Diagnostic::error(&code::CANNOT_START, format!("`{name}`: {why}"))
-                            .next(format!("fastgate run {}", quote(name))),
-                    );
+                    warnings.push(absent(self.interrupted, name, absence, why));
                 }
                 json!({"name": name, "status": status, "reason": reason, "cases": null, "state": absence.state()})
             }
@@ -955,6 +966,28 @@ mod tests {
             ..ran()
         };
         assert!(untouched.left_over(Some(&filter)).is_empty());
+    }
+
+    /// A person who pressed Ctrl-C has no program to install.
+    #[test]
+    fn after_an_interrupt_a_leaf_with_no_report_was_stopped() {
+        let expired: fn() -> Settled = || Settled::Expired("no room in time".into());
+        let waiting: fn() -> Settled = || Settled::NotRun("not started".into());
+        let told = |interrupted, settled: fn() -> Settled| {
+            let mut warnings = Vec::new();
+            let mut merged = Merge {
+                interrupted,
+                ..Merge::default()
+            };
+            merged
+                .add("p", Some(settled()), false, None, &mut warnings)
+                .unwrap();
+            assert_eq!(merged.exit, 3);
+            warnings[0].code.id
+        };
+        assert_eq!(told(true, waiting), code::INTERRUPTED.id);
+        assert_eq!(told(false, waiting), code::CANNOT_START.id);
+        assert_eq!(told(true, expired), code::CANNOT_START.id);
     }
 
     /// The list that names a split target, by how its parts were left.
