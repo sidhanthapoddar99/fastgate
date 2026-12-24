@@ -65,6 +65,17 @@ impl Tools {
         write_script(&self.dir().join("one").join(name), "#!/bin/sh\nexit 0\n");
     }
 
+    /// Mise is a file with a name of its own, as it is downloaded, and `mise` a link to it. Gives the
+    /// file.
+    pub(crate) fn downloaded(&self) -> PathBuf {
+        let (link, file) = ["mise", "mise-2026-linux-x64"]
+            .map(|name| self.dir().join("bin").join(name))
+            .into();
+        fs::rename(&link, &file).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        file
+    }
+
     /// Mise starts `command` in place of `name`, by a config file in the folder above every project.
     pub(crate) fn wraps(&self, name: &str, command: &str) {
         let stand_ins = self.dir().join("command-wrappers/bin");
