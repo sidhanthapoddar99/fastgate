@@ -507,7 +507,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a `*.log` file that Git ignores, and what a link to a `.cache` folder leads to;
 - the program of a mise wrapper (`[wrappers]`), such as a script outside the target's boundary, and what it reads. `FG4027` names the wrapper. A `[wrappers]` table in a config file with a name that only `.miserc.toml` gives goes unseen when that file names no tool;
 - a variable that mise only takes away by a script (`_.source`) that unsets it, and behind a mise older than 2024.10.8 also by `false` in `[env]`. mise does not tell this, so it counts under `wrap = ["mise", "exec", "--"]` and not behind mise's shims;
-- a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`;
+- a program that a test starts by itself. The same goes for a program of another package in Cargo's `target/`, for a target with `runner = "rust"`. Name such a program in the target's `reads`, such as `reads = ["target/debug/app"]`, and it counts;
 - a file in Cargo's `target/` that is no program, such as a type file that a generator writes there. Let the generator write it elsewhere;
 - an installed package that a person edited by hand in `node_modules` or in a Python environment;
 - an installed package that its installer wrote again with other content at the same version, when no record tells: after `bun install --force`, and for a Python package whose `RECORD` holds no hashes;
