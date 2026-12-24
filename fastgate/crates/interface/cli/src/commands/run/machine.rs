@@ -14,6 +14,7 @@ pub(super) mod forecast;
 mod growth;
 mod idle;
 mod jobs;
+pub(super) mod last_round;
 pub(super) mod look;
 mod lost;
 #[cfg(test)]
@@ -551,6 +552,40 @@ pub(super) fn launch(
     let answered = work.look(home, queue, |files| {
         tracked.get_or_insert_with(|| files.tracked());
     });
+    let outcome = round(ctx, (home, queue), work, answered, tracked)?;
+    if work.audit {
+        return Ok(outcome);
+    }
+    let look = || work.look(home, queue, |_| {});
+    last_round::after(ctx, outcome, &work.picked.targets, look, |answered| {
+        let run_id = super::new_run_id(std::time::SystemTime::now());
+        let shown = super::Stream {
+            loaded: work.loaded,
+            home,
+            project: work.project,
+            run_id: &run_id,
+            picked: work.picked,
+            filter: work.filter,
+            log: work.args.and_then(super::log_flag),
+        };
+        super::show_run(ctx, shown);
+        let work = Work {
+            run_id: &run_id,
+            ..*work
+        };
+        round(ctx, (home, queue), &work, answered, None)
+    })
+}
+
+/// Runs what `answered`, the look of a moment ago, leaves of the picked targets.
+fn round(
+    ctx: &Ctx<'_>,
+    (home, queue): (&Home, &Queue),
+    work: &Work<'_>,
+    mut answered: Answered,
+    tracked: Option<Vec<String>>,
+) -> Result<Outcome, Failure> {
+    work.carries(&mut answered);
     let mut warnings = super::run_warnings(
         ctx,
         work.checkout,

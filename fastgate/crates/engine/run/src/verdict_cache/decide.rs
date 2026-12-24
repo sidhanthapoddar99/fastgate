@@ -470,7 +470,7 @@ impl<'a> Run<'a> {
                 }
             };
             let target = found.looked.target.clone();
-            let cases = found.pass.cases.clone();
+            let cases = found.pass.cases.exact.clone();
             match self.settle(found, (&artifacts, since)) {
                 Some(reused) => {
                     decided.cases.insert(target.clone(), cases);

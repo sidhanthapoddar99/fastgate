@@ -3,7 +3,7 @@ use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Fact, Language, Languages, PassInputs};
 use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::{PassCounts, VerdictPass};
+use fastgate_cache::ordinary::{Cases, PassCounts, VerdictPass};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
 use fastgate_workspace::config::{Loaded, Run as TargetConfig};
@@ -401,7 +401,7 @@ fn a_worker_gets_every_field_of_the_decision_and_the_look() {
                     passed: std::num::NonZeroUsize::MIN,
                     skipped: 3,
                 },
-                "cases".into(),
+                Cases::named("cases".into()),
             )
         }),
     };

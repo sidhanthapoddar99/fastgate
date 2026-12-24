@@ -347,7 +347,6 @@ struct Stream<'a> {
 
 fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
-        live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
         if ctx.run_worker.is_none() {
             live.packages(super::vulnerabilities::Project::of(
@@ -357,6 +356,14 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
             ));
             live.daily(super::update::daily::start(live.draws(), s.home.root()));
         }
+        show_run(ctx, s);
+    }
+}
+
+/// Shows a run that starts, and opens its log. A command that starts a second one shows that then.
+fn show_run(ctx: &Ctx<'_>, s: Stream<'_>) {
+    if let Some(live) = ctx.live {
+        live.run_id(s.run_id);
         live.remember(runview::explain::Retention::new(
             &s.loaded.root,
             s.project.clone(),

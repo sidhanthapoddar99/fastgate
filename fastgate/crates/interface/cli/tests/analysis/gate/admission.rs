@@ -123,9 +123,9 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     assert!(second["lease"].is_string(), "{second}");
 }
 
-/// A tool of another rung writes what the answered test reads. The gate tells both.
+/// A tool of another rung writes what the answered test reads. The gate tells it, and runs the test.
 #[test]
-fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
+fn a_gate_runs_a_test_whose_files_another_rung_wrote_after_its_answer() {
     if guard_off() {
         return;
     }
@@ -149,8 +149,12 @@ fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
     fs::write(root.join(".git/writes"), "").unwrap();
     // The linter counts every file, so it runs, and nothing else reads this one.
     fs::write(root.join("notes.txt"), "a note\n").unwrap();
+    // The linter's own rung ends with FG9013, because it changed a file while it ran.
     let report = gate(&sample, &["--all"], 3);
     assert!(report.to_string().contains("FG6036"), "{report}");
+    let target = &tests(&report)["targets"][0];
+    assert_eq!(target["status"], "passed", "{report}");
+    assert!(target["reused"].is_null(), "{report}");
     // The files are as they were, and the deleted pass does not answer for them.
     fs::remove_file(root.join(".git/writes")).unwrap();
     fs::write(root.join("app/input.txt"), "one").unwrap();

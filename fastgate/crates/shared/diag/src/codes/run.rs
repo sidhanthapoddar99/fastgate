@@ -245,9 +245,10 @@ pub const REUSED_PASS_MOVED: Code = Code {
     title: "the files of a reused pass changed during the run",
     explain: "A target was answered from its last pass, and other targets of the same run then ran. \
 The files the answered target depends on changed meanwhile, so its pass says nothing about the code \
-as it is now. Run again: the pass is deleted, so the next run runs the target fresh. When a run \
-writes such a file each time, that run stores no pass of the target, so the target runs each time. \
-Name the file or its folder in `.fastignore` if no test reads it, or give the target \
+as it is now, and it is deleted. When every other target passed and kept its pass, the run starts \
+the target once at the end, its result counts, and this is a warning. Otherwise the run ends here: \
+run again, and the next run starts the target. When a run writes such a file each time, the target \
+runs each time. Name the file or its folder in `.fastignore` if no test reads it, or give the target \
 `cache-inputs = \"never\"`.",
     next: Some("fastgate run"),
 };
