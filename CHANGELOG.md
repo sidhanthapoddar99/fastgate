@@ -41,6 +41,9 @@ Changed
 - **A certain pytest failure shows at once,** while the other pytest processes still end their present tests. Before, it showed after the last of them had ended. With `--no-fail-fast`, a target in several pytest processes still tells its failures at its end.
 - **A gate that is stopped at its own memory limit asks once more,** for at least twice as much and at most what its limits allow. It then runs again by itself, and what had passed by then is not run twice. The report says so in one line (FG8038). Before, such a gate ended with exit 3 and FG8011. A gate that is stopped a second time, or that had about all it may have, still ends so and says what to do. A gate in which a test had already failed does not ask again: it ends red with exit 1 and names the test, and the stop stands beside it. Before, such a failure was lost when the stop came before the test step had ended.
 - After a gate was stopped for memory, the next gate of the same tests asks for more from the start, as `fastgate run` does.
+- **`fastgate check --reads` also names what a step reads.** The watch now begins before the steps of the target. The steps of a `parts` target still run before it.
+- `fastgate check` names a step without `inputs` before a target whose boundary leaves out some files. If the step reads one of those, an edit to it starts nothing again.
+- **The keys `git-ignore` and `[cache] default-excludes` do nothing, and `fastgate check` now says so** (`FG2032`). They had no effect on a pass since 0.7.0, but the guide still said that `git-ignore = false` counts ignored files. To count one, name it in `reads`, in a boundary's `include` or with a `!` line in `.fastignore`.
 
 Fixed
 
@@ -53,6 +56,9 @@ Fixed
 - **fastgate no longer dies without a word when a btrfs disk is full.** The system ended it when a write to its history found no room. Now a run gives its result with a warning that the history could not be opened (`FG5010`), and `fastgate analyze` ends with that message.
 - **Below a memory limit, a run no longer waits for memory that is free.** In a container or a systemd slice with a limit, fastgate took what its running runs held off the limit twice: as used, and as promised to them. With a limit of 16 GiB and one run that held its 7, a run that asked for 6 was told that 2 were free, and not 9. A running run that wants more memory was held back in the same way. This needs a user systemd manager, which gives each run a cgroup of its own. With `FASTGATE_GUARD=off` nobody can tell what a run holds, so there it still counts twice.
 - A run that stalls for want of memory under its own limit now counts as stopped at that limit. The next run asks for more. Before, only a run in which the kernel ended a program did.
+- **A run that waited 10 minutes for room below a memory limit now goes before newer runs below the same limit.** Before, smaller ones could pass it without end. Runs outside that limit still start.
+- **A target keeps its pass after an edit when a step makes a file that its tests read.** This is about a file that Git ignores inside the boundary of the target, such as a bundle in `web/dist`. Before, the first edit made the step write the file again, fastgate took that for a change during the test (`FG6038`), and from then on every run started the target anew. fastgate now looks at the file when the steps are done.
+- What a pass counts is kept in a file for each target and checkout. The files of checkouts that are gone stayed for ever. They now go after a month.
 
 ## 0.7.3
 

@@ -31,6 +31,7 @@ pub(in crate::verdict_cache) enum Moment {
 }
 
 /// The ignored entries to watch, absolute, and the target's outputs, which nobody watches.
+#[derive(Clone)]
 pub(in crate::verdict_cache) struct Plan {
     entries: Vec<PathBuf>,
     outputs: Arc<Outputs>,

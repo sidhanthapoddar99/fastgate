@@ -21,34 +21,6 @@ pub(super) use links::verify_workspace_file;
 /// Folders of installed packages, which a walk never enters.
 const STORES: &[&str] = &["node_modules", ".venv", "venv"];
 
-const DEFAULTS: &[&str] = &[
-    "__pycache__",
-    ".mypy_cache",
-    ".ruff_cache",
-    ".pytest_cache",
-    ".turbo",
-    ".parcel-cache",
-    ".vite",
-    ".gradle",
-    ".cache",
-    ".nx",
-    ".angular",
-    "target",
-    "dist",
-    "build",
-    "out",
-    ".next",
-    ".nuxt",
-    ".output",
-    ".svelte-kit",
-    "coverage",
-    "_build",
-];
-
-pub fn default_excludes() -> impl Iterator<Item = &'static str> {
-    STORES.iter().chain(DEFAULTS).copied()
-}
-
 pub(super) struct Exclusions<'a> {
     root: &'a Path,
     git: GitIgnored<'a>,
@@ -152,7 +124,7 @@ impl<'a> Exclusions<'a> {
     }
 }
 
-/// Both Git and built-in skips must allow a negative rule to reach its match.
+/// What Git ignores must allow a negative rule to reach its match.
 fn stays_ignored(rules: &FastIgnore, path: &Path, directory: bool) -> bool {
     !(rules.keeps(path, directory) || directory && rules.may_keep_below(path))
 }

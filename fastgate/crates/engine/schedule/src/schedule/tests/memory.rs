@@ -324,6 +324,37 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
     assert_eq!(granted(&p), vec![("small".into(), 2)]);
 }
 
+/// What the runs below a limit give back is room for the one that waited too long below it. What
+/// other programs hold there never comes back.
+#[test]
+fn a_starved_run_below_a_limit_holds_back_only_the_runs_below_it() {
+    let starve = 600_001;
+    let plan = |used: u64, own: u64| {
+        let mut busy = live(ticket("x", "q", Class::Suite, (1, 1), 7, 0), 1);
+        busy.lease.ticket.bounds = vec![CG.into()];
+        busy.slice = Some(PathBuf::from(CG).join("app-x.slice"));
+        busy.in_limits = own * GIB;
+        let young = |run: &str| ticket(run, "r", Class::Suite, (1, 1), 2, starve - 1);
+        let beside = Waiter {
+            ticket: young("beside"),
+            bounds: Vec::new(),
+            patience: Patience::Its,
+        };
+        let old = ticket("old", "p", Class::Suite, (1, 1), 10, 0);
+        let below = [old, young("small")].map(|ticket| under(ticket, 16, used));
+        plan_at(&[busy], &[&below[..], &[beside]].concat(), starve)
+    };
+    let p = plan(7, 7);
+    assert!(matches!(reason(&p, "old"), Reason::Cgroup { .. }), "{p:?}");
+    let held =
+        matches!(reason(&p, "small"), Reason::BehindStarved { run } if run.as_str() == "old");
+    assert!(held, "{p:?}");
+    assert_eq!(granted(&p), vec![("beside".into(), 1)]);
+    let p = plan(10, 3);
+    let both = vec![("beside".into(), 1), ("small".into(), 1)];
+    assert_eq!(granted(&p), both, "9 of 16 GiB can come free: {p:?}");
+}
+
 #[test]
 fn the_live_memory_floor_stays_free_after_outside_work_uses_the_reserve() {
     let m = Machine::fixed(32, 128 * GIB, 27 * GIB);

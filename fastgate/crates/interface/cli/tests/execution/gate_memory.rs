@@ -109,6 +109,16 @@ fn ran(sample: &Sample) -> (usize, Vec<u64>) {
     )
 }
 
+/// The memory of each grant that the gate says it held, in MiB, in the order of their times.
+fn started(doc: &Value) -> Vec<u64> {
+    let held = doc["widths"]["entries"].as_array().expect("a grant");
+    let at = |width: &Value| width["at_ms"].as_u64().expect("a time");
+    assert!(held.is_sorted_by_key(at), "{doc}");
+    let started = held.iter().filter(|width| width["kind"] == "started");
+    let mib = |width: &Value| width["memory_bytes"].as_u64().expect("bytes") / MIB;
+    started.map(mib).collect()
+}
+
 const ONCE_MORE: &str = "the gate was stopped at its memory limit of 512.0 MiB, so it asked once \
                          more, for at least 1.0 GiB";
 
@@ -125,6 +135,7 @@ fn a_gate_stopped_at_its_limit_asks_once_more_and_ends_green() {
     assert_eq!(told[0].0, ONCE_MORE);
     // What had passed before the stop is not run again.
     assert_eq!(ran(&sample), (1, vec![512, 1024]), "{doc}");
+    assert_eq!(started(&doc), [512, 1024], "{doc}");
     // The tests of the next gate need as much, so it asks for that from the start.
     let (doc, exit) = gate(&sample, &["--no-cache"]);
     assert_eq!(exit, 0, "{doc}");

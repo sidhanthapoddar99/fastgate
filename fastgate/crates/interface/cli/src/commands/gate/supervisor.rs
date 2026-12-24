@@ -228,6 +228,8 @@ fn supervise(
         mut queue,
         mut warnings,
     } = Machine::open(inputs)?;
+    // What the rounds before this one held belongs to the gate too.
+    let widths = report.origin.take().and_then(|before| before.widths);
     report.origin = Some(runview::costs::Origin {
         home: home.clone(),
         project: project.clone(),
@@ -240,7 +242,7 @@ fn supervise(
         ),
         grant_bytes: None,
         grant_threads: None,
-        widths: None,
+        widths,
         picked: Vec::new(),
         leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
@@ -320,6 +322,13 @@ struct Coordinator<'a, 'b> {
     admission: Admission,
 }
 
+/// Gives back a grant that no worker of the gate used, and tells the report that it had it.
+fn give_back(held: Option<Lease>, report: &mut Report) {
+    if let (Some(held), Some(origin)) = (held, &mut report.origin) {
+        origin.held(held.widths());
+    }
+}
+
 impl Coordinator<'_, '_> {
     /// Runs the gate, or gives back what the next round begins with: the grant when what it chose is
     /// out of date after the wait for it, or the stop at its own memory limit.
@@ -363,6 +372,7 @@ impl Coordinator<'_, '_> {
                     return Ok(None);
                 }
                 Ok(rows) => {
+                    give_back(held, report);
                     for row in rows {
                         report.rungs.tell(row);
                     }
@@ -382,9 +392,12 @@ impl Coordinator<'_, '_> {
         make_room(self.ctx, (queue, &request.worktree), warnings)?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let asked = (request.clone(), timeout);
-        let granted = match held.filter(|held| covers(held, &request)) {
-            Some(held) => Some((held, false)),
-            None => self.admit(request, timeout, interrupt)?,
+        let granted = match held {
+            Some(held) if covers(&held, &request) => Some((held, false)),
+            held => {
+                give_back(held, report);
+                self.admit(request, timeout, interrupt)?
+            }
         };
         let Some((mut lease, waited)) = granted else {
             report.interrupt_worker();

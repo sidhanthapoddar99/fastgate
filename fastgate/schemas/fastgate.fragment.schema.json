@@ -523,12 +523,12 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no\neffect on a target that declares no inputs.",
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.",
           "default": true
         },
         "default-excludes": {
           "type": "boolean",
-          "description": "With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.",
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.",
           "default": true
         },
         "strip-session-env": {
@@ -1264,7 +1264,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -1989,7 +1989,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",

@@ -131,8 +131,8 @@ definitions! {
     /// it, a target whose command or script starts containers always runs.
     #[serde(default)]
     pub container_images: Vec<Sourced<String>>,
-    /// Override the project's Git-ignore policy for this target's declared inputs. It has no effect
-    /// on a target that declares none.
+    /// Does nothing any more, and stays so that an older config loads. fastgate decides which files
+    /// that Git ignores a pass counts. `.fastignore`, `include` and `reads` change that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_ignore: Option<Sourced<bool>>,
     /// The gate rung this target belongs to.
