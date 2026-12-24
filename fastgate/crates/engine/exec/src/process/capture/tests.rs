@@ -72,24 +72,20 @@ fn assert_observed_capture_stops() {
     );
 }
 
-/// systemd takes longer to make a command's slice, and again its scope, than the command may run.
+/// systemd takes its time to make a command's slice, and again its scope. Neither the command's
+/// limit nor its measured time holds any of it.
 #[test]
 fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
     const FIXTURE: &str = "FG_TEST_SLOW_SCOPE";
     const NAME: &str = "a_command_waits_for_its_scope_on_no_time_of_its_own";
-    let limit = Duration::from_secs(2);
+    let slow = Duration::from_millis(500);
     if std::env::var_os(FIXTURE).is_some() {
-        let session = Session::new().expect("a session");
-        let ran = session.run(Command::new("echo").arg("ran"), limit, 1024);
-        let ran = ran.expect("systemd's time is not the command's");
-        assert_eq!(ran.stdout.trim(), "ran");
-        return;
+        return assert_placing_is_no_time_of_the_command(slow * 2);
     }
     if !crate::isolation::systemd::cgroup::manager::available() {
         return;
     }
-    let slow = Rule::on("StartTransientUnit")
-        .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
+    let slow = Rule::on("StartTransientUnit").before(move |_| std::thread::sleep(slow));
     let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
     let output = bus
         .point(&mut rerun::again(module_path!(), NAME))
@@ -97,6 +93,37 @@ fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
         .output()
         .expect("run the child");
     rerun::passed(&output, NAME);
+}
+
+fn assert_placing_is_no_time_of_the_command(placing: Duration) {
+    let session = Session::new().expect("a session");
+    let ends = std::sync::Mutex::new(Vec::new());
+    let check = |_: owned::WorkPhase,
+                 end: Option<std::time::Instant>,
+                 open: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+        ends.lock().unwrap().push(end.expect("the command's limit"));
+        open()
+    };
+    let said = tempfile::NamedTempFile::new().expect("an output file");
+    let began = std::time::Instant::now();
+    let run = session.run_redirected_observed(
+        Command::new("echo").arg("ran"),
+        Duration::from_secs(60),
+        Sink::Both(said.reopen().expect("the output file")),
+        &check,
+        &mut |_| false,
+    );
+    let took = began.elapsed();
+    assert_eq!(run.exit.expect("it ran"), ObservedExit::Exited(Some(0)));
+    assert_eq!(std::fs::read_to_string(said.path()).unwrap(), "ran\n");
+    let ends = ends.into_inner().unwrap();
+    assert_eq!(ends.len(), 2, "one check before the start, one at the gate");
+    assert!(
+        ends[1] >= ends[0] + placing,
+        "the limit held systemd's time"
+    );
+    let wall = run.wall.expect("a measured time");
+    assert!(wall + placing <= took, "{wall:?} of {took:?}");
 }
 
 /// A capture's own scope ends as a whole on an OOM kill even after systemd reset its group bit,

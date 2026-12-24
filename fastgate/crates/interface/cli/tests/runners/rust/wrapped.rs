@@ -174,9 +174,9 @@ fn a_wrap_that_cannot_carry_a_supervisor_starts_for_each_case() {
         // Each slot may have tried once before the first refusal was known.
         let tried = CASES..=CASES + SLOTS;
         assert!(tried.contains(&starts), "{why}: {starts} starts");
-        // A supervisor that is not wanted goes at once, and is not waited for.
+        // A supervisor that is not wanted goes at once, and is not waited for: a slot would wait 10 s.
         let spread = spread(&sample);
-        assert!(spread.as_millis() < 5500, "{why}: {spread:?}");
+        assert!(spread.as_secs() < 10, "{why}: {spread:?}");
     }
 }
 

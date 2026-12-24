@@ -269,16 +269,25 @@ fn a_targets_cases_start_once_its_build_has_ended() {
     assert_eq!(all["cases"]["passed"], 2, "{doc}");
 }
 
-/// `count` cases that each leave a mark as they start, then sleep `seconds`.
-fn sleepers(count: usize, seconds: u64) -> String {
-    (0..count)
-        .map(|n| {
-            format!(
-                "#[test] fn sleep_{n}() {{ marks::mark_and_wait(\"sleep-{n}\", 1); \
-                 std::thread::sleep(std::time::Duration::from_secs({seconds})); }}\n"
-            )
-        })
-        .collect()
+/// `count` cases that each leave a mark as they start. The first four sleep for a second. Every later
+/// one waits until the doctest has run, and sleeps then.
+fn sleepers(count: usize) -> String {
+    let rest = r#"fn rest() {
+    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
+    let first = marks.read_dir().unwrap().count() <= 4;
+    let mut looks = 0;
+    while !first && !marks.join("doc").exists() {
+        assert!(looks < 3000, "the doctest got no slot");
+        looks += 1;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+}
+"#;
+    let cases = (0..count).map(|n| {
+        format!("#[test] fn sleep_{n}() {{ marks::mark_and_wait(\"sleep-{n}\", 1); rest(); }}\n")
+    });
+    rest.to_owned() + &cases.collect::<String>()
 }
 
 /// A case that ends once another target's case has started, so the other target has built and
@@ -290,7 +299,7 @@ const AFTER_ONE: &str = "#[test] fn quick() { marks::wait_for(1); }\n";
 /// holds only its own time, and nothing of it stays for the others.
 #[test]
 fn a_target_gets_a_slot_for_its_doctests_and_ends_while_another_still_has_cases() {
-    let busy = sleepers(16, 1);
+    let busy = sleepers(16);
     let docs = "/// ```\n/// marks::mark_and_wait(\"doc\", 1);\n/// ```\npub fn f() {}\n";
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
@@ -313,6 +322,7 @@ fn a_target_gets_a_slot_for_its_doctests_and_ends_while_another_still_has_cases(
     let last = (0..16).map(|n| marked(&format!("sleep-{n}"))).max();
     assert!(Some(marked("doc")) < last, "after the last case: {doc}");
     let wall = |row: &Value| row["wall_ms"].as_f64().expect("a wall time");
+    // Twelve cases still had their second to sleep on four slots when the doctest ran.
     assert!(wall(docs) + 1_000.0 <= wall(busy), "{doc}");
 }
 

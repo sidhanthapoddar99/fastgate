@@ -417,32 +417,26 @@ mod tests {
         use std::os::unix::net::UnixStream;
         use std::process::Command;
         use std::time::Instant;
-        let mut leader = Command::new("sleep").arg("1.5").spawn().expect("leader");
         let helper = Command::new("true").spawn().expect("helper").id();
+        // The case ends once its helper is reaped.
+        let case = "while [ -e \"/proc/$1\" ]; do sleep 0.02; done";
+        let mut leader = Command::new("sh")
+            .args(["-c", case, "case", &helper.to_string()])
+            .spawn()
+            .expect("leader");
         let (cancelled, _cancel) = UnixStream::pair().unwrap();
         let (mut exited, _exit) = UnixStream::pair().unwrap();
         exited.set_nonblocking(true).unwrap();
         let (control, _parent) = UnixStream::pair().unwrap();
-        let started = Instant::now();
-        let watch = std::thread::spawn(move || {
-            let stat = format!("/proc/{helper}/stat");
-            while started.elapsed() < Duration::from_millis(1400) {
-                if std::fs::metadata(&stat).is_err() {
-                    return Some(started.elapsed());
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            None
-        });
         let pid = nix::unistd::Pid::from_raw(leader.id() as i32);
-        let deadline = started + Duration::from_secs(10);
-        let ended = super::wait(pid, control.as_fd(), &cancelled, &mut exited, deadline);
-        assert_eq!(ended.unwrap(), (false, false), "the leader ended");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let ended = super::wait(pid, control.as_fd(), &cancelled, &mut exited, deadline).unwrap();
+        let _ = leader.kill();
         leader.wait().unwrap();
-        let reaped = watch.join().unwrap();
-        assert!(
-            reaped.is_some_and(|at| at < Duration::from_secs(1)),
-            "the helper stayed a zombie while the case ran: {reaped:?}"
+        assert_eq!(
+            ended,
+            (false, false),
+            "the helper stayed a zombie while the case ran"
         );
     }
 

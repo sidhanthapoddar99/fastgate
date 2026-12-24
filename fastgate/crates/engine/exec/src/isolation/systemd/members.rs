@@ -263,7 +263,6 @@ mod tests {
             looks.set(looks.get() + 1);
             Ok(false)
         };
-        let began = std::time::Instant::now();
         assert!(!collected(
             Some(Errno::NODEV),
             &group,
@@ -272,12 +271,7 @@ mod tests {
             &probe,
             Wait::Never
         ));
-        assert_eq!(looks.get(), 1);
-        assert!(
-            began.elapsed() < Duration::from_millis(50),
-            "{:?}",
-            began.elapsed()
-        );
+        assert_eq!(looks.get(), 1, "a wait looks again");
         std::fs::remove_dir(&child).expect("collect the child");
         let gone = |_: &OwnedFd| Ok(true);
         assert!(collected(

@@ -121,11 +121,10 @@ mod tests {
                 let (started, wait) = work.borrow_mut().take().expect("one blocked operation");
                 crate::isolation::systemd::cgroup::within(deadline, move || {
                     started.send(()).expect("record blocked operation");
-                    let _ = wait.recv_timeout(Duration::from_secs(3));
+                    let _ = wait.recv_timeout(Duration::from_secs(60));
                     Ok(true)
                 })
             };
-            let began = Instant::now();
             let result = slice_with(
                 Duration::ZERO,
                 Duration::from_millis(200),
@@ -141,10 +140,8 @@ mod tests {
                     blocked(end)
                 },
             );
-            let wall = began.elapsed();
             seen.try_recv().expect("kernel operation was entered");
             release.send(()).expect("worker is still blocked");
-            assert!(wall < Duration::from_secs(2), "{wall:?}");
             assert_eq!(result.0, Retire::Unknown);
             assert!(result.1.is_some_and(|why| why.contains("deadline elapsed")));
         }

@@ -196,7 +196,7 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
         "each sibling gets the whole grace before SIGKILL: {after_fail:?}"
     );
     assert!(
-        after_fail < Duration::from_secs(3),
+        after_fail < Duration::from_millis(500) * SIBLINGS.len() as u32,
         "the siblings share one grace: {after_fail:?}"
     );
 }

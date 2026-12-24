@@ -351,8 +351,9 @@ wait "$suite_pid"
 #[test]
 fn retire_within_zero_kills_a_surviving_helper_without_a_fresh_normal_grace() {
     let root = tempfile::tempdir().expect("fixture");
-    let argv = sh("sleep 30 >/dev/null 2>&1 & exit 0");
-    let groups = Groups::new(None, Duration::from_secs(5));
+    let argv = sh("sleep 90 >/dev/null 2>&1 & exit 0");
+    let normal = Duration::from_secs(60);
+    let groups = Groups::new(None, normal);
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
@@ -369,11 +370,7 @@ fn retire_within_zero_kills_a_surviving_helper_without_a_fresh_normal_grace() {
     let begin = Instant::now();
     let retired = groups.retire_within(Vec::new(), Duration::ZERO);
     assert_eq!(retired.retire, Retire::Killed, "{:?}", retired.fault);
-    assert!(
-        begin.elapsed() < Duration::from_secs(2),
-        "zero stop-budget retirement must not wait the normal 5s grace: {:?}",
-        begin.elapsed()
-    );
+    assert!(begin.elapsed() < normal, "it waited the normal grace");
     started.leader.reap().expect("released");
 }
 

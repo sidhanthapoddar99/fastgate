@@ -94,6 +94,18 @@ fn an_orphaned_process_group_is_ended_before_its_room_comes_back() {
     orphan_swept(true);
 }
 
+/// Whether the ledger of a launch in `q` names process `pid`.
+fn witnessed(q: &fastgate_queue::Queue, pid: u32) -> bool {
+    let launches = std::fs::read_dir(q.store.root().join("launch")).expect("the launches");
+    launches.flatten().any(|launch| {
+        std::fs::read(launch.path().join("members.json"))
+            .ok()
+            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+            .and_then(|ledger| ledger["members"].as_array().cloned())
+            .is_some_and(|members| members.iter().any(|member| member["pid"] == pid))
+    })
+}
+
 /// A launcher killed with SIGKILL while its command's leaf runs in a process group of its own:
 /// the next admission ends the leaf too, and the room comes back only once the leaf is gone.
 /// With `parent_dies`, the command is killed as well, so nothing in the launcher's group is left
@@ -108,9 +120,12 @@ fn leaf_swept(parent_dies: bool) {
         "the fixture runs in a process group"
     );
     let leaf = helper::await_pid(&dir.path().join("leaf-pid"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !witnessed(&q, leaf) {
+        assert!(Instant::now() < end, "the launcher never named the leaf");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let leaf = procs::pin(leaf).expect("pin the leaf");
-    // Lets the launcher's ledger, written every 250 ms, name the leaf.
-    std::thread::sleep(Duration::from_millis(600));
     proof.kill_launcher();
     if parent_dies {
         proof.kill_payload();
