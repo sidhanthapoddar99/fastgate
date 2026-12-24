@@ -20,6 +20,8 @@ pub(super) struct Observation {
     pub(super) receipts: FileReceipts,
     pub(super) fresh_work: Cell<bool>,
     pub(super) history: RefCell<Option<super::history::Pending>>,
+    /// Whether the worker looked at everything again after its checks, for this same plan.
+    pub(super) confirmed: Cell<bool>,
     /// What a lone check's selection found out about the files that Git does not list.
     pub(super) seen: Option<Seen>,
 }
@@ -66,6 +68,7 @@ impl Observation {
             receipts: Default::default(),
             fresh_work: Default::default(),
             history: Default::default(),
+            confirmed: Default::default(),
             seen: None,
         })
     }

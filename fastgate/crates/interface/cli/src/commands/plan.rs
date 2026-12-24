@@ -287,6 +287,7 @@ pub(crate) fn changed(
 ) -> Result<Made, Failure> {
     let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
+        crate::runview::keep_indexes(loaded, repo);
         repo.changed_tracked(reference, |p| loaded.compiled.ignores_untracked(p))?
     };
     let mut made = changed_from(

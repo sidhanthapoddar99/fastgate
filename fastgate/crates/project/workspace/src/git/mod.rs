@@ -14,6 +14,7 @@ pub mod ignore;
 mod inherited;
 mod listing;
 mod place;
+mod refreshed;
 mod run;
 mod shallow;
 mod uncommitted;
@@ -26,6 +27,7 @@ use fastgate_diag::codes;
 pub use inherited::Inherited;
 pub use listing::{ForLook, LsFiles, Reading, Turn};
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
+pub use refreshed::keep_indexes_in;
 pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars, would_ignore};
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
@@ -564,6 +566,7 @@ impl Repo {
     /// copy keeps the index's modification time, because git compares a file no older than its index
     /// by content: with a newer time, a same-size edit in the second the index was written would
     /// look unchanged. With no index yet the copy is absent, which git reads as an empty index.
+    /// A copy that would have git read many files again is a refreshed one: see [`refreshed`].
     /// With it comes what the index file was while it was copied, or `None` when it changed then.
     fn scratch_index(
         &self,
@@ -587,7 +590,12 @@ impl Repo {
         });
         let read_from = before.filter(|before| self.index_identity().as_ref() == Some(before));
         match copied {
-            Ok(()) => Ok((dir, read_from)),
+            Ok(()) => {
+                if let Some(index) = &read_from {
+                    let _ = refreshed::refresh(&self.top, index, &copy);
+                }
+                Ok((dir, read_from))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((dir, None)),
             Err(e) => Err(failed(
                 &format!("{} could not be copied", source.display()),

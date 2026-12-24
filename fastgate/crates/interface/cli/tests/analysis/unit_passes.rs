@@ -7,6 +7,7 @@ mod first_look;
 mod kept;
 mod keys;
 mod links;
+mod looks;
 #[cfg(target_os = "linux")]
 mod lost;
 mod outside;
