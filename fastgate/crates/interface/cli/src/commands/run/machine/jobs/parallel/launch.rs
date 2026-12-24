@@ -120,8 +120,9 @@ impl Driver<'_, '_> {
             if let Told::Over(room) = told {
                 *lock(&waited) = Some(room.clone());
             }
-            let seen = Seen::told(told, job.target.clone(), job.part.clone());
-            self.publish(Some(&job.run), seen);
+            if let Some(seen) = Seen::told(told, job.target.clone(), job.part.clone()) {
+                self.publish(Some(&job.run), seen);
+            }
         };
         let check = self
             .lease

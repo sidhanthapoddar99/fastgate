@@ -258,9 +258,7 @@ pub(in crate::commands::native_check) fn check(
             let starts = lease.capture_check(serial, |told| waits.hear(told));
             let check =
                 |phase, until, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| match phase {
-                    WorkPhase::Preflight => {
-                        waits.within(until, |until| starts(phase, until, allow))
-                    }
+                    WorkPhase::Preflight => starts(phase, waits.left(until), allow),
                     WorkPhase::Handoff | WorkPhase::Case => starts(phase, until, allow),
                 };
             job_ctx.control.before_child = Some(&check);

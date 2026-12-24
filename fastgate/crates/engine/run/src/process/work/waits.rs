@@ -6,6 +6,7 @@ use fastgate_base::fs::claimed::Claimed;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_exec::process::owned::{self, WorkPhase};
+use fastgate_exec::process::room::Told;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -23,12 +24,15 @@ impl<W: Fn(Duration) + Send + Sync + 'static> Share for Waiting<W> {
     fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>> {
         Ok(None)
     }
-    fn work_check(&self, _: Tell) -> Option<WorkCheck> {
+    fn work_check(&self, tell: Tell) -> Option<WorkCheck> {
         let wait = Arc::clone(&self.0);
         Some(Arc::new(move |phase, until: Option<Instant>, allow| {
             if phase == WorkPhase::Preflight {
                 let until = until.expect("no start waits without a limit");
-                wait(until.saturating_duration_since(Instant::now()));
+                let began = Instant::now();
+                tell(Told::Began(began));
+                wait(until.saturating_duration_since(began));
+                tell(Told::Ended(Instant::now()));
             }
             allow()
         }))

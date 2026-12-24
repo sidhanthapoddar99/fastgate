@@ -144,9 +144,10 @@ impl Seen {
         }
     }
 
-    /// The wait of a start in a target, or in its `part`.
-    pub(crate) fn told(told: Told<'_>, target: String, part: Option<String>) -> Self {
-        match told {
+    /// The wait of a start in a target, or in its `part`, once it is long enough to show.
+    pub(crate) fn told(told: Told<'_>, target: String, part: Option<String>) -> Option<Self> {
+        Some(match told {
+            Told::Began(_) | Told::Ended(_) => return None,
             Told::Waits(why) => Self::Waits {
                 target,
                 part,
@@ -157,7 +158,7 @@ impl Seen {
                 part,
                 room: room.clone(),
             },
-        }
+        })
     }
 
     /// The tests that have run for a while, as the engine told of them.

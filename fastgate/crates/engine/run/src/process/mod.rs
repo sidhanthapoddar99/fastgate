@@ -652,11 +652,9 @@ impl Launcher {
         let _waits = clock::waiting();
         let check = self.work_check.as_deref().map(|check| check as _);
         let until = Instant::now().checked_add(self.room_limit);
-        self.work.waits.within(until, |until| {
-            // The target's services end at their own deadline, whatever its command waits for.
-            let until = until.into_iter().chain(self.resource_deadline).min();
-            room::wait_for_room(check, until)
-        })
+        let until = self.work.waits.left(until).into_iter();
+        // The target's services end at their own deadline, whatever its command waits for.
+        room::wait_for_room(check, until.chain(self.resource_deadline).min())
     }
 
     fn start_producer(
