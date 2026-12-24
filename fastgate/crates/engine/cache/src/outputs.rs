@@ -20,16 +20,12 @@
 
 use crate::Unkeyable;
 use crate::globs::GlobScope;
-use fastgate_base::ignored::{CACHE_TAG, CACHES};
+use fastgate_base::ignored::{CACHES, cache_tag};
 use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::select::Pattern;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
-
-/// How the file begins that marks a folder as a cache.
-const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 /// Why a path is an output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,7 +185,7 @@ impl Outputs {
     /// Whether a walk that goes down from the checkout's top leaves the absolute folder `folder`
     /// out whole: a tool's root or a name that `.fastignore` takes out. It reads nothing, and
     /// it holds for a folder that may hold a file Git lists. A caller that lists the folder and
-    /// sees [`CACHE_TAG`] in it asks [`tagged`].
+    /// sees a cache's tag in it asks [`tagged`].
     pub fn prune(&self, folder: &Path) -> bool {
         self.prune_by(folder, |own| {
             self.folder(own).or_else(|| self.named(own, false))
@@ -274,12 +270,7 @@ impl Outputs {
 /// Whether the folder `folder` holds a cache tag that begins with the tag's signature, as the
 /// tag's own definition asks. One that cannot be read is no tag.
 pub fn tagged(folder: &Path) -> bool {
-    let Ok(Some(file)) = fastgate_base::fs::regular::open(&folder.join(CACHE_TAG)) else {
-        return false;
-    };
-    let mut start = Vec::with_capacity(SIGNATURE.len());
-    let read = file.take(SIGNATURE.len() as u64).read_to_end(&mut start);
-    read.is_ok() && start == SIGNATURE
+    cache_tag(folder).is_some()
 }
 
 /// Whether `name` is one of the shared list of caches.

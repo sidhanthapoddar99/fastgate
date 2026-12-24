@@ -5,12 +5,12 @@ use super::Walk;
 use crate::files::Stop;
 use crate::files::ignored::{name, python};
 use fastgate_base::fs::regular;
-use fastgate_base::ignored::CACHE_TAG;
+use fastgate_base::ignored::{CACHE_TAG, CARGO_MARKER, Tag, cache_tag};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::outputs::{cache_name, tagged};
+use crate::outputs::cache_name;
 
 /// What an ignored folder is, by what lies in it.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,12 +42,19 @@ impl Walk<'_> {
     pub(super) fn kind(&self, path: &str, children: &[Child]) -> Result<Kind, Stop> {
         let has = |name: &str| children.iter().any(|child| child.name == name);
         let vendor = || has("modules.txt") || has("composer");
+        let tag = || {
+            let tagged = has(CACHE_TAG).then(|| cache_tag(&self.look.root.join(path)));
+            tagged.flatten()
+        };
         Ok(if has(python::CONFIG) {
             Kind::Python
-        } else if has(fastgate_base::ignored::CARGO_MARKER) {
+        } else if has(CARGO_MARKER) {
             Kind::Cargo
-        } else if has(CACHE_TAG) && tagged(&self.look.root.join(path)) {
-            Kind::Cache
+        } else if let Some(tag) = tag() {
+            match tag {
+                Tag::Cargo => Kind::Cargo,
+                Tag::Other => Kind::Cache,
+            }
         } else if has(".git") && self.worktree(path)? {
             Kind::Worktree
         } else if self.wanted.vendor && name(path) == "vendor" && vendor() {

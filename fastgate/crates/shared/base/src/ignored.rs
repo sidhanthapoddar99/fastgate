@@ -1,7 +1,7 @@
 //! Common bounds for reading inputs and placing watches on ignored trees.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
 /// Folders that a tool or an editor keeps for itself. A test can be slower without one and never
@@ -16,7 +16,8 @@ pub const CACHES: &[&str] = &[
     ".claude", ".codex", ".cursor", ".gemini", ".grok", ".playwright-mcp",
 ];
 
-/// The file Cargo writes at the top of its build folder: what it knows of the compiler.
+/// The file Cargo writes at the top of the folder it compiles in: what it knows of the compiler.
+/// [`cargo_builds_in`] says which folders are Cargo's, because not all of them have one.
 pub const CARGO_MARKER: &str = ".rustc_info.json";
 
 /// The name of the file that marks a folder as a cache.
@@ -28,6 +29,42 @@ Signature: 8a477f597d28d172789f06886806bc55
 # This file is a cache directory tag created by cargo.
 # For information about cache directory tags see https://bford.info/cachedir/
 ";
+
+/// How the file begins that marks a folder as a cache, by the tag's own definition.
+const SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// The line after it in the tag of each version of Cargo.
+const CARGO_LINE: &str = "# This file is a cache directory tag created by cargo.";
+
+/// Who marked a folder as a cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    Cargo,
+    Other,
+}
+
+/// The cache tag of `folder`. One that cannot be read, or has no signature, is none.
+pub fn cache_tag(folder: &Path) -> Option<Tag> {
+    let file = crate::fs::regular::open(&folder.join(CACHE_TAG)).ok()??;
+    let mut start = Vec::with_capacity(CARGO_TAG.len());
+    let most = CARGO_TAG.len() as u64;
+    file.take(most).read_to_end(&mut start).ok()?;
+    let rest = start.strip_prefix(SIGNATURE.as_bytes())?;
+    let rest = String::from_utf8_lossy(rest);
+    Some(match rest.lines().nth(1) {
+        Some(CARGO_LINE) => Tag::Cargo,
+        _ => Tag::Other,
+    })
+}
+
+/// Whether Cargo builds in `folder`, so that programs which it leaves for others to start lie
+/// there. Its note on the compiler says so, or its tag. Only the tag is there when Cargo compiles
+/// in a folder of its own (`build.build-dir`), and when it may keep no note
+/// (`CARGO_CACHE_RUSTC_INFO=0`).
+pub fn cargo_builds_in(folder: &Path) -> bool {
+    let note = folder.join(CARGO_MARKER).symlink_metadata();
+    note.is_ok_and(|meta| meta.is_file()) || cache_tag(folder) == Some(Tag::Cargo)
+}
 
 /// Makes the missing folder `build`, which `mark` tells a tool's cache by, as that tool would. A
 /// tool such as Cargo marks only a folder that it makes itself. So a folder that is made for it
@@ -66,7 +103,7 @@ pub fn build_state(path: &Path) -> bool {
         let holds = |name: &&str| folder.join(name).is_file();
         match own.as_slice() {
             [CARGO_MARKER] => true,
-            [ours, _, ..] if ours.starts_with(".fastgate-") => holds(&CARGO_MARKER),
+            [ours, _, ..] if ours.starts_with(".fastgate-") => cargo_builds_in(folder),
             [".cargo-lock" | ".cargo-build-lock" | ".cargo-artifact-lock"]
             | [".fingerprint" | "incremental", _, ..]
             | ["build", _, _, "fingerprint", _, ..] => CARGO_LOCKS.iter().any(holds),
@@ -96,6 +133,35 @@ mod tests {
         assert_eq!(tag("plain"), None, "somebody made it before");
         fs::write(dir.path().join("file"), "").unwrap();
         assert!(make_build_folder(&dir.path().join("file"), None).is_err());
+    }
+
+    #[test]
+    fn cargo_builds_where_its_note_or_its_tag_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str, file: &str, text: &str| {
+            let folder = dir.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join(file), text).unwrap();
+            (cargo_builds_in(&folder), cache_tag(&folder))
+        };
+        assert_eq!(folder("noted", CARGO_MARKER, "{}"), (true, None));
+        assert_eq!(
+            folder("tagged", CACHE_TAG, CARGO_TAG),
+            (true, Some(Tag::Cargo))
+        );
+        // The last lines differ between versions of Cargo.
+        let older = format!("{SIGNATURE}\n{CARGO_LINE}\n# For information, see:\n");
+        assert_eq!(folder("older", CACHE_TAG, &older).1, Some(Tag::Cargo));
+        let other = format!("{SIGNATURE}\n# This file is a cache directory tag of pytest.\n");
+        assert_eq!(
+            folder("other", CACHE_TAG, &other),
+            (false, Some(Tag::Other))
+        );
+        assert_eq!(
+            folder("bare", CACHE_TAG, SIGNATURE),
+            (false, Some(Tag::Other))
+        );
+        assert_eq!(folder("unsigned", CACHE_TAG, CARGO_LINE), (false, None));
     }
 
     #[test]
