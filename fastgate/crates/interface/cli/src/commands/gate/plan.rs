@@ -11,6 +11,7 @@ use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
 use crate::selection::unseen::{Seen, Sight};
 use clap::ArgMatches;
+use fastgate_base::started::Mark;
 use fastgate_diag::Diagnostic;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::config::Loaded;
@@ -68,6 +69,9 @@ impl<'a> Mode<'a> {
 }
 
 pub(super) struct Inputs {
+    /// Taken before the checkout was read for these inputs: while it is quiet, nothing that this
+    /// process started can have moved one of them.
+    pub(super) mark: Mark,
     pub(super) loaded: Loaded,
     /// The config the native rungs check with: each `tsc` unit on its chosen checker, and every
     /// unit that keeps state checking with none. The test rung's jobs load the project themselves
@@ -192,6 +196,7 @@ impl Inputs {
 
     /// The scope step against `reference`, or over every tracked file when there is none.
     fn select_at(loaded: Loaded, repo: Repo, reference: Option<&str>) -> Result<Self, Failure> {
+        let mark = Mark::now();
         let mut checked = loaded.clone();
         crate::selection::cold(&mut checked);
         let scope = match reference {
@@ -209,6 +214,7 @@ impl Inputs {
             }
         };
         Ok(Self {
+            mark,
             loaded,
             checked,
             repo,

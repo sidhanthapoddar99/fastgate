@@ -9,6 +9,7 @@ use super::super::{
     worker::{self, Borrowed, Scoped, SharedCheck},
 };
 use crate::frame::spec::Failure;
+use fastgate_base::started::Mark;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::Scope;
 use fastgate_lint::inputs::{receipt::FileReceipt, snapshot::Snapshot};
@@ -16,7 +17,6 @@ use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::git::Repo;
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::commands) struct SharedClippy<'a> {
@@ -29,9 +29,6 @@ pub(in crate::commands) struct SharedClippy<'a> {
     /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
     /// twin run, so the gate confirms the evidence again after the rung's later work.
     pub(in crate::commands::native_check) lent: bool,
-    /// Whether a process may have changed a file since the evidence was last observed. A look
-    /// proves the checkout as it was, so a second look proves more only after something ran.
-    moved: Cell<bool>,
 }
 
 /// The lint selection and every input it saw: one digest of all of it, and the files' identities,
@@ -58,6 +55,9 @@ impl Bound {
 /// What the lint rung proved, bound to the inputs it saw.
 struct Evidence {
     bound: Bound,
+    /// Taken before the rung last observed these inputs. A look proves the checkout as it was, so a
+    /// second look proves more only after something ran.
+    looked: Mark,
     /// The receipt of the files the fresh units read. `None` when only stored passes answered.
     live: Option<FileReceipt>,
     units: Vec<UnitResult>,
@@ -86,7 +86,6 @@ impl<'a> SharedClippy<'a> {
             providers,
             evidence: None,
             lent: false,
-            moved: Cell::new(false),
         })
     }
 
@@ -94,7 +93,7 @@ impl<'a> SharedClippy<'a> {
     /// receipt, and stored ones, which each [`Self::confirm`] asks the store for again.
     pub(super) fn remember(
         &mut self,
-        bound: Bound,
+        (bound, looked): (Bound, Mark),
         live: FileReceipt,
         (fresh, answered, mut stored): (Vec<UnitResult>, Vec<UnitResult>, BTreeSet<String>),
     ) {
@@ -112,22 +111,16 @@ impl<'a> SharedClippy<'a> {
                         || self.aliases.values().any(|name| *name == unit.name()))
             })
             .collect();
-        // The rung observed these inputs after its last tool ended.
-        self.moved.set(false);
         if !units.is_empty() {
             stored.retain(|name| units.iter().any(|unit| unit.name() == name));
             self.evidence = Some(Evidence {
                 bound,
+                looked,
                 live: windowed.then_some(live),
                 units,
                 stored,
             });
         }
-    }
-
-    /// Notes that a rung started a process, which may change a file the evidence covered.
-    pub(in crate::commands) fn ran(&self) {
-        self.moved.set(true);
     }
 
     /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
@@ -158,7 +151,7 @@ impl<'a> SharedClippy<'a> {
                 return Err("a named pipe is among the files".to_owned());
             }
         }
-        if !self.moved.get() {
+        if evidence.looked.quiet() {
             return Ok(());
         }
         let unread = |_| "they could not be read again".to_owned();
@@ -167,8 +160,8 @@ impl<'a> SharedClippy<'a> {
         if bound.digest != evidence.bound.digest {
             return Err(moved(&bound.files, &evidence.bound.files));
         }
-        // Only the lint rung's own look clears the flag, because a caller may hold a plan older than
-        // the process that ran.
+        // The evidence keeps the mark of the lint rung's own look, because a caller may hold a plan
+        // older than the process that ran.
         let jobs = self.lint.jobs(loaded);
         worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
     }

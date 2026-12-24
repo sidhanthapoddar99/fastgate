@@ -832,7 +832,8 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     assert!(probes.get(&other, env).is_none());
     let other = ToolQuery::new("git", ["status"], &checkout.loaded.root);
     assert!(probes.get(&other, env).is_none());
-    run.commands_ran();
+    fastgate_base::started::count();
+    run.commands_ended();
     assert!(run.probes("t").unwrap().get(&query, env).is_none());
     assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
 }

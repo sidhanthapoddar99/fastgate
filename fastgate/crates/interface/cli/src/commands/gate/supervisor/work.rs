@@ -17,7 +17,7 @@ use crate::commands::{
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
-use fastgate_base::RunId;
+use fastgate_base::{RunId, started::Mark};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
@@ -43,8 +43,6 @@ pub(super) struct Work<'a, 'b> {
     pub(super) answered: &'a Answered,
     /// The units beside the test targets that the gate's own look drew for a verification sample.
     pub(super) drawn: &'a BTreeSet<String>,
-    /// Whether a rung started a tool or a command unit, which may change a file the plan read.
-    pub(super) moved: std::cell::Cell<bool>,
 }
 
 /// A native rung's outcome, and the native units whose config files its pick found changed, when it
@@ -92,7 +90,7 @@ impl Work<'_, '_> {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
                 // The plan was bound before the first rung; only a process can have moved it.
-                if index == TESTS && !self.mode.test_only() && self.moved.get() {
+                if index == TESTS && !self.mode.test_only() && !self.inputs.mark.quiet() {
                     self.verify_test_selection(binding)?;
                 }
                 let given = (&mut tests, &mut report.leaf_insight_memory);
@@ -143,7 +141,7 @@ impl Work<'_, '_> {
     /// The row of the check rung, selected from the tree as this rung finds it, which is the tree
     /// the worker selected from while no process ran since.
     fn check_rung(&self, lease: &Lease, start: Instant) -> Row {
-        if !self.moved.get() {
+        if self.inputs.mark.quiet() {
             return self.check_row(lease, self.inputs, start);
         }
         match self.inputs.current(self.args, self.mode) {
@@ -157,22 +155,9 @@ impl Work<'_, '_> {
         let row = Row::outcome("check", inputs.check(), start.elapsed());
         let commands = inputs.commands(self.mode, &[Rung::Check], None);
         match self.commands_row(lease, (inputs, commands.transpose()), start) {
-            Some((commands, _)) => row.with_commands(commands),
+            Some(commands) => row.with_commands(commands),
             None => row,
         }
-    }
-
-    /// Lets the next look start from what the look before it read, while no process ran.
-    pub(super) fn offer_look(&self) {
-        if !self.moved.get() {
-            self.inputs.repo.offer_listing();
-        }
-    }
-
-    /// Notes that a process ran which may have changed a file, a tool or its settings, so nothing
-    /// that was read before it is used again.
-    fn process_ran(&self) {
-        self.moved.set(true);
     }
 
     /// The row of native rung `index`, lint or typecheck, joined to its command units.
@@ -193,21 +178,15 @@ impl Work<'_, '_> {
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
-        let commands = (self.inputs, commands.transpose());
-        let commands = self.commands_row(lease, commands, start);
-        let ran = commands.as_ref().is_some_and(|(_, ran)| *ran);
-        if ran && let Some(clippy) = clippy.as_deref() {
-            clippy.ran();
-        }
-        let lent = clippy.as_deref().filter(|clippy| clippy.lent());
-        let native = match (lent, ran, picks) {
-            (Some(clippy), true, Some([lint, _])) => {
-                self.still_lent(name, native, clippy, lint, start)
-            }
+        let judged = Mark::now();
+        let commands = self.commands_row(lease, (self.inputs, commands.transpose()), start);
+        let lent = clippy.filter(|clippy| clippy.lent() && !judged.quiet());
+        let native = match (lent, picks) {
+            (Some(clippy), Some([lint, _])) => self.still_lent(name, native, clippy, lint, start),
             _ => native,
         };
         Ok(match commands {
-            Some((commands, _)) => native.with_commands(commands),
+            Some(commands) => native.with_commands(commands),
             None => native,
         })
     }
@@ -220,31 +199,25 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    /// The row of the rung's command units, run by the test runner inside the gate's lease, and
-    /// whether one of them ran instead of answering from its stored pass.
+    /// The row of the rung's command units, run by the test runner inside the gate's lease.
     fn commands_row(
         &self,
         lease: &Lease,
         (inputs, commands): (&Inputs, Option<Result<Picked, Failure>>),
         start: Instant,
-    ) -> Option<(Row, bool)> {
+    ) -> Option<Row> {
         let picked = commands?;
-        self.offer_look();
-        let mut ran = false;
+        inputs.repo.offer_listing();
         let outcome = picked.and_then(|picked| {
             let tests = run::Tests {
                 borrows: false,
                 ..self.tests(inputs, &picked)
             };
+            let looked = Mark::now();
             let answered = tests.look(self.queue, self.drawn);
-            ran = !tests.left(&answered).targets.is_empty();
-            let outcome = tests.run(self.ctx, (self.queue, lease), (&answered, false));
-            if ran {
-                self.process_ran();
-            }
-            outcome
+            tests.run(self.ctx, (self.queue, lease), (&answered, looked))
         });
-        Some((Row::outcome("run", outcome, start.elapsed()), ran))
+        Some(Row::outcome("run", outcome, start.elapsed()))
     }
 
     /// The run of `picked`, test targets or the command units of a rung, selected from `inputs`.
@@ -314,7 +287,7 @@ impl Work<'_, '_> {
             Ok(chosen) => chosen,
             Err(failure) => return Ok((Err(failure), None)),
         };
-        self.offer_look();
+        self.inputs.repo.offer_listing();
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &checked,
@@ -322,7 +295,7 @@ impl Work<'_, '_> {
             pick,
             self.scope(),
             clippy,
-            (self.moved.get(), || {
+            (self.inputs.mark, || {
                 let current = self.inputs.again(self.args, self.mode)?;
                 let pick = current.native(kind)?;
                 let (checked, _) = current.chosen(&pick)?;
@@ -336,14 +309,10 @@ impl Work<'_, '_> {
                     ..Left::default()
                 });
             }
-            Ok(RungEnd::Done(outcome, ran)) => Ok((*outcome, ran)),
+            Ok(RungEnd::Done(outcome)) => Ok(*outcome),
             Err(failure) => Err(failure),
         };
-        // A rung that stopped may have started a tool first, and nothing says it did not.
-        if outcome.as_ref().ok().is_none_or(|(_, ran)| *ran) {
-            self.process_ran();
-        }
-        let outcome = outcome.map(|(outcome, _)| {
+        let outcome = outcome.map(|outcome| {
             let outcome = outcome.diagnostics(chosen.notes);
             if chosen.checkers.is_empty() {
                 outcome
@@ -368,12 +337,9 @@ impl Work<'_, '_> {
                 ..self.ctx.clone()
             };
             let tests = self.tests(self.inputs, &picked);
-            let given = (self.answered, self.moved.get());
-            let outcome = tests.run(&ctx, (self.queue, lease), given);
-            if !tests.left(self.answered).targets.is_empty() {
-                self.process_ran();
-            }
-            let outcome = outcome?;
+            // The binding held, so the answers of the gate's supervisor are for these inputs.
+            let given = (self.answered, self.inputs.mark);
+            let outcome = tests.run(&ctx, (self.queue, lease), given)?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

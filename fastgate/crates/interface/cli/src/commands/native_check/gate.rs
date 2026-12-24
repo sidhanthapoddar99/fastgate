@@ -6,20 +6,21 @@ use worker::Scoped;
 
 use super::{Kind, outcome, pick::Pick, probe, verify_receipt, worker};
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_base::started::Mark;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeSet;
 
 /// What a native rung came to.
 pub(in crate::commands) enum RungEnd {
-    /// Its outcome, and whether it started a tool, which may change a file a later rung reads.
-    Done(Box<Outcome>, bool),
+    Done(Box<Outcome>),
     /// Without a grant: a unit is left to run. Holds those drawn for a verification sample.
     Left(BTreeSet<String>),
 }
 
 /// Checks the rung, or without a grant looks whether stored passes answer it.
-/// `stale` says that a process ran since the gate chose `pick`, so the rung chooses again.
+/// `picked` was taken before the gate chose `pick`: unless it is still quiet, the rung chooses
+/// again with `refresh`.
 pub(in crate::commands) fn borrowed_rung(
     reference: &str,
     loaded: &Loaded,
@@ -27,9 +28,10 @@ pub(in crate::commands) fn borrowed_rung(
     pick: &Pick,
     scope: Scoped<'_>,
     clippy: Option<&mut SharedClippy<'_>>,
-    (stale, refresh): (bool, impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>),
+    (picked, refresh): (Mark, impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>),
 ) -> Result<RungEnd, Failure> {
     let no_work = pick.no_work(loaded);
+    let mut looked = Mark::now();
     let observed = probe::Observation::take(loaded, repo, pick, !no_work)?;
     let binding = if pick.kind == Kind::Lint && clippy.is_some() && !no_work {
         clippy::Bound::of(&observed, loaded, pick, reference).ok()
@@ -59,17 +61,13 @@ pub(in crate::commands) fn borrowed_rung(
             fresh,
             answered,
             stored,
-            ran,
         } = *checked;
-        (outcome, credited, Some((fresh, answered, stored, ran)))
+        (outcome, credited, Some((fresh, answered, stored)))
     };
     // A look proves the checkout as it was, so the rung looks again only once a process ran
     // since its pick was chosen: one of its own tools, or an earlier rung's.
-    let ran = proved.as_ref().is_some_and(|(.., ran)| *ran);
-    if ran && let Some(clippy) = clippy.as_deref() {
-        clippy.ran();
-    }
-    let current = if ran || stale {
+    let current = if !picked.quiet() {
+        looked = Mark::now();
         let (current, current_repo, current_pick) = refresh()?;
         observed.confirm_pick(
             loaded,
@@ -110,13 +108,12 @@ pub(in crate::commands) fn borrowed_rung(
     let mut evidence = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
     if let Some(clippy) = clippy {
-        if let Some((binding, (fresh, answered, stored, _))) = binding.zip(proved) {
-            let proved = (fresh, answered, stored);
-            clippy.remember(binding, evidence.live, proved);
+        if let Some((binding, proved)) = binding.zip(proved) {
+            clippy.remember((binding, looked), evidence.live, proved);
         }
         // An exact twin's alias borrows the same lint evidence as a credit does, so either one
         // makes the gate confirm that evidence again after the rung's command units.
         clippy.lent |= credited || aliased;
     }
-    Ok(RungEnd::Done(Box::new(report), ran))
+    Ok(RungEnd::Done(Box::new(report)))
 }

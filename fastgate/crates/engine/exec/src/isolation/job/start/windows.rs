@@ -221,6 +221,7 @@ pub(crate) fn spawn_env(
     startup.startup_info.std_error = Some(fio::WriteHandle::from(&stderr_end));
     startup.attribute_list =
         Some(process::ThreadAttributeList::try_from(&attributes[..]).map_err(os_error)?);
+    fastgate_base::started::count();
     let started = process::create_process_w(
         program,
         Some(&mut line[..]),

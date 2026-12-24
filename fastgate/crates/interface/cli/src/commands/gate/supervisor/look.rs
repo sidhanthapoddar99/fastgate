@@ -143,7 +143,7 @@ impl Work<'_, '_> {
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(self.inputs, picked);
-        self.offer_look();
+        self.inputs.repo.offer_listing();
         let answered = tests.look_at_all(self.queue, self.drawn);
         let left = tests.left(&answered).targets;
         if left.is_empty() {
@@ -257,7 +257,6 @@ impl Coordinator<'_, '_> {
             lease: None,
             answered,
             drawn: &none,
-            moved: std::cell::Cell::new(false),
         };
         let found = match selected.as_ref().map(|selected| work.found(selected)) {
             Some(Err(Left { drawn, commands })) => {

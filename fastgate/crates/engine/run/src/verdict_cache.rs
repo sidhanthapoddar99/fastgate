@@ -1360,11 +1360,12 @@ impl Run<'_> {
         self.starting_snapshots = self.starting_looks(asked);
     }
 
-    /// A target of a serial run or a step before it ran its commands, which may have changed a tool
-    /// that the next look names.
-    pub(crate) fn commands_ran(&mut self) {
-        self.answers.next_phase();
-        self.makes_build_folders = false;
+    /// A target of a serial run or a step before it ended. When it started a program, that may have
+    /// changed a tool that the next look names.
+    pub(crate) fn commands_ended(&mut self) {
+        if self.answers.after_commands() {
+            self.makes_build_folders = false;
+        }
     }
 }
 

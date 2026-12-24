@@ -149,7 +149,6 @@ fn work(
         // The binding holds, so what the supervisor settled is for this very content.
         answered: &answered,
         drawn: &worker.drawn(),
-        moved: std::cell::Cell::new(false),
     };
     work.run(&lease, tests, &binding, report)?;
     Ok(machine.warnings)
