@@ -218,9 +218,16 @@ impl Walk<'_> {
         if t.supplemental_parent().is_some() {
             return self.room.fits(t, None);
         }
-        bounds(w, &self.spent, self.settled(w))?;
+        let below = bounds(w, &self.spent, self.settled(w));
+        // The whole machine can leave less than a limit above the run. Then `fits` says so, because
+        // room below that limit alone would not start it.
+        let left = u64::try_from(self.room.available_to(t)).unwrap_or(0);
+        if !matches!(below, Err(Reason::Cgroup { room, .. }) if left < room) {
+            below.clone()?;
+        }
         self.lock_order(t)?;
         let threads = self.room.fits(t, self.bound(w))?;
+        below?;
         let below = || w.bounds.iter().find_map(|b| self.ahead_below.get(&b.dir));
         if let Some(run) = self.ahead.as_ref().or_else(below) {
             return Err(Reason::BehindStarved { run: run.clone() });
