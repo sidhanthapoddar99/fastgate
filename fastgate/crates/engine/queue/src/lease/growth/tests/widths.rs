@@ -3,6 +3,7 @@
 
 use super::raise::without_a_slice;
 use super::*;
+use crate::store::fake_cpu::Counters;
 use fastgate_base::widths::Cores;
 
 /// The changes of the run so far: the threads, the memory in GiB, and the threads that the queue saw
@@ -45,6 +46,71 @@ fn a_run_notes_the_threads_that_it_takes_and_those_that_it_gives_back() {
     assert_eq!(changes(&lease), [(6, 1, Some(5.0)), (3, 1, None)]);
     let saw = lease.widths().unwrap().entries[0].queue_saw.unwrap();
     assert_eq!((saw.busy, saw.others), (None, None), "no time was measured");
+}
+
+/// The queue tells the threads that a run gave back from those it has, for as long as the run did
+/// not take more again. The record of an older version says nothing of it.
+#[test]
+fn the_queue_knows_when_a_run_gave_threads_back_last() {
+    let (_temp, store) = store();
+    let (lease, q) = running(&store);
+    let gave_back = || {
+        let scan = store.scan().unwrap();
+        let live = scan.registered(&lease.registration()).unwrap();
+        (live.charged_threads(), live.narrowed_at_ms)
+    };
+    let last = || lease.widths().unwrap().entries.last().unwrap().at_ms;
+    assert_eq!(gave_back(), (1, None), "it has its grant");
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert_eq!(gave_back(), (6, None), "it took more");
+    lease.narrow(3).unwrap();
+    assert_eq!(gave_back(), (3, Some(last())));
+    let rewrite = |change: &dyn Fn(&mut LaunchRecord)| {
+        let mut record = store.registered_launch(&lease.registration()).unwrap();
+        change(&mut record);
+        let admission = store.admission().unwrap();
+        store
+            .write_launch(&admission, lease.run(), &record)
+            .unwrap();
+    };
+    rewrite(&|record| record.set_width((Some(6), Some(5)), (1, GIB), None));
+    assert_eq!(gave_back(), (5, None), "it took some of them again");
+    lease.narrow(2).unwrap();
+    assert_eq!(gave_back(), (2, Some(last())));
+    rewrite(&|record| record.widths.left_out = 1);
+    assert_eq!(gave_back(), (2, None), "the last change had no room");
+    rewrite(&|record| record.widths = Widths::default());
+    assert_eq!(gave_back(), (2, None), "an older version wrote it");
+}
+
+/// It gave threads back twice since the reading that the look is measured from. It counts for the
+/// 3 that it has now, and what it used on the other 3 comes off the machine's busy cores once.
+#[test]
+fn a_run_that_gave_threads_back_twice_in_one_window_counts_for_what_it_has_now() {
+    let (_temp, store) = store();
+    let (lease, q) = running(&store);
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    let counters = Counters {
+        cpus: 16,
+        // Another program keeps 2 cores busy.
+        busy: 8,
+        runs: [("run", 6)].into(),
+    };
+    counters.clone().set();
+    store.seed_cpu(&counters, 500, &store.scan().unwrap().leases);
+    lease.narrow(4).unwrap();
+    lease.narrow(3).unwrap();
+    let mut leases = store.scan().unwrap().leases;
+    let admission = store.admission().unwrap();
+    let (busy, window) = store
+        .sample_cpu(&admission, &mut leases, 0.0, None)
+        .unwrap();
+    assert!(window.is_some_and(|ms| ms >= 500), "{window:?}");
+    let used = leases[0].cpu_threads.unwrap();
+    assert!((used - 3.0).abs() < 0.1, "{used} by the run");
+    assert!((busy - 5.0).abs() < 0.1, "{busy} by all");
 }
 
 /// The run is told of more memory that its slice never gets, so it goes back to what it has.

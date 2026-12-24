@@ -64,6 +64,8 @@ pub struct Live {
     pub age_ms: u64,
     /// How long ago it last took more threads, when it did.
     pub grown_ms: Option<u64>,
+    /// The boot clock when it gave threads back, when that was the last change of its width.
+    pub narrowed_at_ms: Option<u64>,
     /// The cgroup folder of its slice, when it has one.
     pub slice: Option<PathBuf>,
 }

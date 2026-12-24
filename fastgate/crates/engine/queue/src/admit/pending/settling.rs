@@ -114,6 +114,7 @@ mod tests {
         let mut ending = Live {
             age_ms: 0,
             grown_ms: None,
+            narrowed_at_ms: None,
             memory_now: None,
             held: 0,
             in_limits: 0,

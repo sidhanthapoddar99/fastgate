@@ -143,6 +143,7 @@ mod tests {
                 remaining_threads: None,
                 age_ms: 0,
                 grown_ms: None,
+                narrowed_at_ms: None,
                 slice: Some("run.slice".into()),
             }];
             let now = Cell::new(before);
