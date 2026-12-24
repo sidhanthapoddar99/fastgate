@@ -16,6 +16,12 @@ const ONE_WRITE: Duration = Duration::from_millis(10);
 const FIRST: u32 = 16;
 const MOST: u32 = 4096;
 
+/// An error when this build can take no project out of the store: it can not write it, or a newer
+/// build added tables. Ask before anything else of a project goes, so that it stays whole.
+pub fn removable(store: &mut Store) -> fastgate_diag::Result<()> {
+    known_keys(store).map(drop)
+}
+
 /// Takes the rows of `project` out of the store that were there at `began_ms`, and says whether all
 /// of them are gone. It stops at `until`. The file keeps its size: the housekeeping of a
 /// later run gives the empty room back, because that holds the store longer than any write here.
@@ -25,15 +31,8 @@ pub fn take(
     began_ms: i64,
     until: Option<Instant>,
 ) -> fastgate_diag::Result<bool> {
-    let (newer, keys) = store.batch(|tx| Ok((unknown(tx)?, keys(tx)?)))?;
-    if !newer.is_empty() {
-        let why = format!(
-            "a newer fastgate added {} to the store, and this one can not tell what they hold of \
-             a project",
-            newer.join(", ")
-        );
-        return Err(Diagnostic::error(&code::NEWER_STORE, why).boxed());
-    }
+    // Asked again, because a newer build can have come since.
+    let keys = known_keys(store)?;
     for ((table, belongs), key) in TABLES.into_iter().zip(keys) {
         let Some(sql) = deletion(table, belongs, &key) else {
             continue;
@@ -54,6 +53,20 @@ pub fn take(
         }
     }
     Ok(true)
+}
+
+/// The [`keys`] of the tables, or an error when there are others that this build does not know.
+fn known_keys(store: &mut Store) -> fastgate_diag::Result<Vec<String>> {
+    let (newer, keys) = store.batch(|tx| Ok((unknown(tx)?, keys(tx)?)))?;
+    if newer.is_empty() {
+        return Ok(keys);
+    }
+    let why = format!(
+        "a newer fastgate added {} to the store, and this one can not tell what they hold of a \
+         project, so it removes none",
+        newer.join(", ")
+    );
+    Err(Diagnostic::error(&code::NEWER_STORE, why).boxed())
 }
 
 /// Deletes some rows, and says how many went and how long the store was held for it.

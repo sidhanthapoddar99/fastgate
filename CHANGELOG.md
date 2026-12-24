@@ -41,6 +41,8 @@ Fixed
 - An edit to a file that no part of a gate reads no longer stops a gate that stored passes answer.
 - A run no longer ends with exit 3 and "did not acknowledge startup in time" (`FG8011`) when its command started in time and only fastgate itself was held up, such as on a very full machine.
 - **A large run that has waited for 10 minutes (`[reserve] starve-after`) is no longer passed by smaller, newer ones while fastgate's own runs fill the memory.** fastgate took the memory that its runs used for memory that never comes free. So it kept no room for the large run, which could wait for as long as small ones kept coming. Memory that other programs use still counts as gone, so a run that can never start holds up no other.
+- **A removal that the store refuses now leaves the project whole.** When a newer fastgate had added to the store, `fastgate projects remove --apply` and the daily removal of old temporary projects first moved the project's logs, passes and builds away and only then stopped (`FG5011`), so the project stayed half removed. Now the store is asked first. fastgate 0.7.1 and 0.7.2 still do this on a home that 0.7.3 has used: update them, and the next removal by 0.7.3 finishes what they left.
+- `fastgate explain FG5011` now also says what is true for such a removal: nothing was removed, and runs go on as before. Before, it said only that this fastgate cannot use the store.
 - A gate over Rust code asks Cargo for its package graph once for lint and typecheck. Before, it asked up to three times.
 
 ## 0.7.2

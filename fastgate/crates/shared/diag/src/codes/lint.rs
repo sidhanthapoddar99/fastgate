@@ -103,8 +103,10 @@ untracked file, or checker configuration changed during the run, so the check ha
 the current files. Stop the edits and run the check again. A gate does the same for all of its parts \
 together: it is green only when each of them read the same files, so it says this too when a file \
 that a part reads changed after that part had ended. Where a target itself writes a file that it \
-reads and that Git tracks, name the file in the target's `rewrites`, or in the `outputs` of the \
-step that writes it. When the cause says permission denied, \
+reads and that Git tracks, name the file in the target's `rewrites`, or in the `outputs` of its step \
+that writes it. Neither helps when a built-in lint, format or typecheck tool reads the file too, \
+because that tool checked the older bytes: run what writes the file before the gate and commit the \
+result, since the same bytes written again end no gate. When the cause says permission denied, \
 a file or folder the check reads could not be read, Git-ignored ones included, so no change could be \
 ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
 name in `.fastignore`, such as `/pgdata/` for a database volume. \

@@ -5,6 +5,7 @@ use fastgate_analytics::commands::{Command, Ended, record_ended};
 use fastgate_analytics::{Store, projects, timings};
 use fastgate_base::starter::Starter;
 use fastgate_diag::codes::cli as code;
+use fastgate_diag::codes::home::NEWER_STORE;
 use fastgate_store::logs::started::Started;
 use fastgate_store::{Area, CacheShare, Home, PROJECT_ID_FILE, ProjectId};
 use fastgate_vulnerabilities::{Checked, Every, Policy};
@@ -166,8 +167,8 @@ impl Fixture {
 
     fn remove(&self, project: &str) -> fastgate_diag::Result<()> {
         let removal = Removal::start(&self.home)?;
-        removal.begin(&id(project))?;
-        assert!(removal.take(&id(project), None)?, "all of it");
+        let store = removal.begin(&id(project))?;
+        assert!(removal.take(store, &id(project), None)?, "all of it");
         Ok(())
     }
 
@@ -259,7 +260,7 @@ fn a_removal_that_is_stopped_at_any_folder_is_finished_as_far_as_it_came() {
 fn a_stopped_removal_leaves_what_came_after_it_began() {
     let f = Fixture::new();
     let removal = Removal::start(&f.home).expect("the turn");
-    removal.begin(&id(HERE)).expect("begun");
+    drop(removal.begin(&id(HERE)).expect("begun"));
     let moved = f.home.path(Area::Removed).join(id(HERE).folder_name());
     fs::create_dir(moved.join("cache-0")).expect("moved earlier");
     drop(removal);
@@ -272,14 +273,46 @@ fn a_stopped_removal_leaves_what_came_after_it_began() {
     assert!(holds::folder(&f.home, Area::Cache, &id(HERE)).exists());
 }
 
+/// Only a newer fastgate can tell what a table that it added holds of a project, and only that one
+/// can write a store that it changed for good.
+#[test]
+fn a_project_stays_whole_when_the_store_is_for_a_newer_fastgate() {
+    let changes = [
+        ("CREATE TABLE of_tomorrow (project TEXT)", "of_tomorrow"),
+        (
+            "PRAGMA user_version = 9999;
+             UPDATE meta SET value = '9999' WHERE key = 'oldest_usable_schema'",
+            "9999",
+        ),
+    ];
+    for (change, named) in changes {
+        let f = Fixture::new();
+        let (files, checks) = (f.naming(HERE), f.checks(HERE));
+        let mut store = Store::open(&f.home).expect("store");
+        store
+            .batch(|tx| tx.execute_batch(change))
+            .expect("a newer fastgate wrote it");
+        drop(store);
+        let refused = f.remove(HERE).expect_err(change);
+        assert_eq!(refused.code.id, NEWER_STORE.id, "{change}");
+        assert!(refused.cause.contains(named), "{}", refused.cause);
+        assert_eq!(
+            (f.naming(HERE), f.checks(HERE)),
+            (files, checks),
+            "{change}"
+        );
+        assert_eq!(removal::began(&f.home, &id(HERE)), None, "{change}");
+    }
+}
+
 /// The daily removal has only so long.
 #[test]
 fn a_removal_whose_time_is_up_is_finished_by_the_next_one() {
     let f = Fixture::new();
     let other = f.all(THERE);
     let removal = Removal::start(&f.home).expect("the turn");
-    removal.begin(&id(HERE)).expect("begun");
-    let ended = removal.take(&id(HERE), Some(Instant::now()));
+    let store = removal.begin(&id(HERE)).expect("begun");
+    let ended = removal.take(store, &id(HERE), Some(Instant::now()));
     assert!(!ended.expect("stopped"));
     let again = removal.finish_stopped(Some(Instant::now()));
     let again = again.expect("stopped again");
