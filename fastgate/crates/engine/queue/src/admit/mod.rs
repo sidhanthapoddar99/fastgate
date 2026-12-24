@@ -22,8 +22,9 @@ use wait::WaitFor;
 
 use crate::lease::{self, Lease};
 use crate::machine;
-use crate::store::{Admission, Scan, Store};
+use crate::store::{Admission, LaunchRecord, Scan, Store};
 use fastgate_base::RunId;
+use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 #[cfg(test)]
 use fastgate_schedule::model::Ask;
@@ -467,24 +468,26 @@ impl Queue {
         Ok((scan, plan, machine))
     }
 
-    /// Grant the queue entry and register it with its parent when it borrows an allocation.
+    /// Grant the queue entry and register it with its parent when it borrows an allocation. `widths`
+    /// is what the record of the run begins with.
     fn grant(
         &self,
         admission: &Admission,
         record: model::Lease,
         floor: u64,
-        started: Instant,
+        (started, widths): (Instant, Widths),
     ) -> fastgate_diag::Result<Lease> {
-        let held = if let Some(parent) = record.ticket.supplemental_parent() {
-            let launch = crate::store::LaunchRecord::for_supplemental_claim(
+        let mut launch = match record.ticket.supplemental_parent() {
+            Some(parent) => LaunchRecord::for_supplemental_claim(
                 self.store.registered_launch(parent)?,
                 record.ticket.seq,
-            );
-            self.store
-                .write_lease_with_launch(admission, &record, &launch)?
-        } else {
-            self.store.write_lease(admission, &record)?
+            ),
+            None => LaunchRecord::for_ticket(&record.ticket),
         };
+        launch.widths = widths;
+        let held = self
+            .store
+            .write_lease_with_launch(admission, &record, &launch)?;
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
 }

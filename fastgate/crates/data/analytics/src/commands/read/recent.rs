@@ -116,6 +116,7 @@ pub(in crate::commands) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         edited: None,
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),

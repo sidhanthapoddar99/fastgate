@@ -7,6 +7,7 @@ pub use growth::{CapacityEvents, LOOKS_AGAIN, Use};
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
+use fastgate_base::widths::Widths;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_exec::process::owned::WorkPhase;
@@ -65,7 +66,8 @@ impl Lease {
         if record.registered == Some(registration.seq)
             && remaining < record.charged_width(self.threads())
         {
-            record.set_width(record.expanded_threads, Some(remaining));
+            let held = (self.threads(), self.runner_memory());
+            record.set_width((record.expanded_threads, Some(remaining)), held, None);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())
@@ -87,6 +89,13 @@ impl Lease {
     pub fn held_threads(&self) -> Option<u32> {
         let record = self.store.registered_launch(&self.registration()).ok()?;
         (!record.gave_way).then_some(self.threads())
+    }
+
+    /// What the run that owns this lease held since it began to wait, on the boot clock. `None` when
+    /// its record cannot tell.
+    pub fn widths(&self) -> Option<Widths> {
+        let record = self.store.registered_launch(&self.registration()).ok()?;
+        (!record.widths.is_empty()).then_some(record.widths)
     }
 
     /// Whether the run had more threads than its grant at some time, or its record cannot tell.

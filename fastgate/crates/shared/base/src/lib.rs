@@ -53,3 +53,4 @@ pub mod trace;
 pub mod version;
 pub mod wait_for;
 pub mod waited;
+pub mod widths;

@@ -401,10 +401,11 @@ fn a_run_takes_back_what_its_worker_borrowed() {
     assert_eq!(run.stands(), (4, 4, 4));
     let after = run.record();
     assert!(after.width_since_ms.is_some(), "it has its own width again");
-    let width_since_ms = None;
+    let (width_since_ms, widths) = (None, before.widths.clone());
     assert_eq!(
         LaunchRecord {
             width_since_ms,
+            widths,
             ..after
         },
         before

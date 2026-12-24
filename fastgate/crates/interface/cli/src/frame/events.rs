@@ -26,6 +26,7 @@ use crate::runview::{
     verdict::{self, Action},
 };
 use fastgate_base::sync::lock;
+use fastgate_base::widths::Widths;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_queue::store::Board;
 use fastgate_workspace::git::Place;
@@ -245,6 +246,7 @@ impl Stream {
         if let Some(costs) = &costs {
             doc["short_id"] = json!(costs.command.short_id);
             doc["fastgate"] = json!(costs.command.fastgate);
+            doc["widths"] = json!(costs.command.widths);
         }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
@@ -325,6 +327,13 @@ impl Live {
     pub(crate) fn granted(&self, memory: u64, threads: u32) {
         if let Some(origin) = &mut self.lock().origin {
             origin.granted(memory, threads);
+        }
+    }
+
+    /// What its own grant held, once its work ended.
+    pub(crate) fn held(&self, widths: Option<Widths>) {
+        if let Some(origin) = &mut self.lock().origin {
+            origin.widths = widths;
         }
     }
 

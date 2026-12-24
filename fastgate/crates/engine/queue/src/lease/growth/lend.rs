@@ -7,6 +7,7 @@ use super::super::Lease;
 use super::CapacityEvents;
 use crate::store::{Admission, LaunchRecord, Scan, Stage};
 use fastgate_base::sync::lock;
+use fastgate_base::widths::Saw;
 use fastgate_diag::{Diagnostic, Result};
 use fastgate_schedule::model::{Machine, Ticket};
 use fastgate_schedule::schedule::{self, Live};
@@ -26,6 +27,8 @@ pub struct Use {
 struct Fit {
     width: u32,
     why: Why,
+    /// `None` when the machine was not measured for it.
+    saw: Option<Saw>,
 }
 
 enum Why {
@@ -92,10 +95,11 @@ impl CapacityEvents {
                 let gave_way =
                     record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
                 let held = settle(next.min(now.width))?.min(charged);
+                let saw = fit.as_ref().and_then(|fit| fit.saw);
                 if let Some(fit) = fit {
                     self.borrowed.store(fit.borrows(held), Ordering::Release);
                 }
-                charge(lease, admission, record, (next.max(held), gave_way))?;
+                charge(lease, admission, record, (next.max(held), gave_way), saw)?;
                 Ok(next)
             };
         let next = self.recorded(lease, runs, settled)?;
@@ -140,6 +144,7 @@ impl CapacityEvents {
             return Some(Fit {
                 width: now.width,
                 why: Why::Usual,
+                saw: None,
             });
         }
         // The last CPU interval of a retired lease must not count as another program's work.
@@ -147,6 +152,7 @@ impl CapacityEvents {
         let machine = self.queue.measured(admission, &mut scan).ok()?;
         let own = scan.registered(&self.registration)?.clone();
         let leases: Vec<Live> = scan.charged_leases().cloned().collect();
+        let saw = Some(schedule::saw(&machine, &leases, Some(&self.registration)));
         let waiting = waiting(&scan, &leases);
         // A loan brings no memory of its own.
         let ceiling = now.wanted.min(self.ceiling).min(lease.width_limit());
@@ -156,6 +162,7 @@ impl CapacityEvents {
             return Some(Fit {
                 width: lent.max(now.width.min(usual)),
                 why: Why::Alone { usual },
+                saw,
             });
         }
         if borrowed {
@@ -171,6 +178,7 @@ impl CapacityEvents {
                 why: Why::Returns {
                     waited_for: self.starting_beside(&machine, &mut scan).is_none(),
                 },
+                saw,
             });
         }
         let may_grow = own.charged_threads() == now.width && started(&machine, &leases, &own);
@@ -183,7 +191,7 @@ impl CapacityEvents {
             regrown(&machine, &leases, own, ceiling).max(now.width)
         });
         let why = Why::Usual;
-        Some(Fit { width, why })
+        Some(Fit { width, why, saw })
     }
 
     /// The runs that start beside this one as soon as the lock or the slot they wait for comes free,
@@ -244,6 +252,7 @@ fn charge(
     admission: &Admission,
     record: &mut LaunchRecord,
     (threads, gave_way): (u32, bool),
+    saw: Option<Saw>,
 ) -> Result<()> {
     let (expanded, remaining) = match threads.cmp(&lease.threads()) {
         Than::Greater => (Some(threads), None),
@@ -256,7 +265,8 @@ fn charge(
     }
     record.gave_way = gave_way;
     record.borrowed |= expanded.is_some();
-    record.set_width(expanded, remaining);
+    let held = (lease.threads(), lease.runner_memory());
+    record.set_width((expanded, remaining), held, saw);
     lease.store.write_launch(admission, lease.run(), record)
 }
 

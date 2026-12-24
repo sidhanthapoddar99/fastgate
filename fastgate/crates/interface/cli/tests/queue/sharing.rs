@@ -1,5 +1,7 @@
 //! Suites that start together share the machine's threads once an earlier run has measured them.
 
+mod widths;
+
 use super::{Bg, launched, sample};
 use crate::common::FIXED_QUEUE as FIXED;
 use std::time::{Duration, Instant};

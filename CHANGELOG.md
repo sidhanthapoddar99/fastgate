@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+Added
+
+- **Each run and each gate records what it held of the machine over time,** and the JSON report shows it as `widths`: when it began to wait, when it started, and each later change of its threads, with its memory from then on. Beside each stands what the queue counted at that moment: the threads that other runs held, the cores that they really used, and the cores that other programs used. So you can see afterwards whether a run waited, or stayed narrow, because the machine was busy or because other runs held threads they did not use. An older fastgate can still open the store, and the runs that it writes have none of this.
+
 ## 0.7.3
 
 Added

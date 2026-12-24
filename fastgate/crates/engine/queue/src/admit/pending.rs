@@ -1,5 +1,6 @@
 //! Ticket publication and one planning attempt.
 
+mod counted;
 mod recovery;
 mod settling;
 mod window;
@@ -32,6 +33,7 @@ pub(super) struct Pending {
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
     settling: settling::Settling,
+    counted: counted::Counted,
 }
 
 pub(super) enum Step {
@@ -201,6 +203,7 @@ impl Queue {
             inventory: None,
             tried: None,
             settling: settling::Settling::default(),
+            counted: counted::Counted::default(),
         })
     }
 
@@ -306,7 +309,11 @@ impl Queue {
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
-            let mut lease = self.grant(&a, record, offer.reserve.floor, pending.started)?;
+            let counted = std::mem::take(&mut pending.counted);
+            let held = (offer.threads, offer.memory);
+            let widths = counted.started(pending.ticket.registered_tick, held);
+            let since = (pending.started, widths);
+            let mut lease = self.grant(&a, record, offer.reserve.floor, since)?;
             pending.file.remove();
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
@@ -390,6 +397,8 @@ impl Queue {
         if self.window_could_widen(pending, mode, seen, disk)? {
             return Ok(Planned::Measure);
         }
+        let saw = schedule::saw(&machine, &scan.leases, None);
+        pending.counted.look(crate::clock::boot_ms(), saw);
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted {
                 threads,
@@ -411,6 +420,7 @@ impl Queue {
             }
             Some(v @ Verdict::Waits { .. }) => {
                 pending.settling.note(&v, Instant::now());
+                pending.counted.waits();
                 Ok(Planned::Wait(v))
             }
             None => Err(internal("the plan left out the run that asked")),

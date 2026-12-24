@@ -151,6 +151,7 @@ fn keep_a_command(home: &fastgate_store::Home) {
         uncommitted: None,
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),

@@ -279,6 +279,9 @@ impl Starter<'_> {
             &grant.interrupt,
             &mut peaks,
         );
+        if let Some(live) = ctx.live {
+            live.held(grant.lease.widths());
+        }
         if !ended.as_ref().is_ok_and(Supervised::green) {
             let lease = (&grant.lease, Stands::Outside);
             work.settle_open_ends(self.home, lease, grant.interrupt.requested());

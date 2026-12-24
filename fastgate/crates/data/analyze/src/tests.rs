@@ -58,6 +58,7 @@ fn run(id: &str, minute: i64) -> Command {
         edited: None,
         grant_bytes: None,
         grant_threads: Some(4),
+        widths: None,
         targets: vec![target("api", 15, 95)],
         reused: Vec::new(),
         units: Vec::new(),

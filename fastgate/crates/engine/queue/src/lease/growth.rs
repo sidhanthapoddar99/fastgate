@@ -14,6 +14,7 @@ pub(super) use limit::Raises;
 use super::Lease;
 use crate::store::{Admission, LaunchRecord, Stage};
 use fastgate_base::sync::lock;
+use fastgate_base::widths::{Kind, Saw, Width};
 use fastgate_diag::Result;
 use fastgate_schedule::model;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
@@ -247,15 +248,15 @@ impl CapacityEvents {
         let held = lease.runner_memory();
         let known = raises.awaited.is_none() && !raises.refused;
         let grows = self.more_memory && record.raises() && known;
-        let (next, memory) = self
-            .offer(store, &admission, (width, ceiling), (held, grows))
-            .unwrap_or((width, held));
-        if next <= width {
+        let offer = self.offer(store, &admission, (width, ceiling), (held, grows));
+        let Some(offer) = offer.filter(|offer| offer.width > width) else {
             return Ok(width);
-        }
+        };
+        let (next, memory) = (offer.width, offer.memory);
         let awaited = (memory > held).then_some(memory).or(raises.awaited);
         let more = Raises { awaited, ..*raises };
-        record.set_width(Some(next), record.remaining_threads);
+        let charge = (Some(next), record.remaining_threads);
+        record.set_width(charge, (lease.threads(), memory), Some(offer.saw));
         record.borrowed |= self.lends() && next > lease.threads();
         record.promised_memory = more.promise(held);
         store.write_launch(&admission, lease.run(), &record)?;
@@ -271,13 +272,31 @@ impl CapacityEvents {
 }
 
 impl LaunchRecord {
-    /// Sets the threads the run is charged for beyond its grant, or those that are left of it, and
-    /// notes when they changed.
-    pub(super) fn set_width(&mut self, expanded: Option<u32>, remaining: Option<u32>) {
+    /// Sets the threads that a run of `grant` threads is charged for beyond them, or those that are
+    /// left of them, and notes when they changed, with the memory it has then and what the queue
+    /// `saw` when it decided so.
+    pub(super) fn set_width(
+        &mut self,
+        (expanded, remaining): (Option<u32>, Option<u32>),
+        (grant, memory_bytes): (u32, u64),
+        saw: Option<Saw>,
+    ) {
         let had = (self.expanded_threads, self.remaining_threads);
+        let before = self.charged_width(grant);
         if had != (expanded, remaining) {
             (self.expanded_threads, self.remaining_threads) = (expanded, remaining);
-            self.width_since_ms = Some(crate::clock::boot_ms());
+            let at_ms = crate::clock::boot_ms();
+            self.width_since_ms = Some(at_ms);
+            let threads = self.charged_width(grant);
+            if threads != before {
+                self.widths.push(Width {
+                    kind: Kind::Changed,
+                    at_ms,
+                    threads,
+                    memory_bytes,
+                    queue_saw: saw,
+                });
+            }
         }
     }
 

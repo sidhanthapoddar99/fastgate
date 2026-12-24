@@ -4,7 +4,7 @@ use super::*;
 
 /// A live run on one thread with 4 GiB that may grow to 16, whose slice is not there, so systemd
 /// never raises its limit.
-fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
+pub(super) fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
     sliceless(store, false, 0)
 }
 
@@ -75,7 +75,7 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
     let admission = store.admission().unwrap();
     let offer = events.offer(&store, &admission, (1, 8), (4 * GIB, true));
     // Eight of sixteen free threads get half of the 22 GiB that are free and the 2 it holds.
-    assert_eq!(offer.unwrap().1, 12 * GIB);
+    assert_eq!(offer.unwrap().memory, 12 * GIB);
 }
 
 /// The queue's lock fails once the limit was asked for, so nobody hears how that ended. The run
