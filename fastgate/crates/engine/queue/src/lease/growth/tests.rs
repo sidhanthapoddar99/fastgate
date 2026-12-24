@@ -5,6 +5,8 @@ mod loan;
 #[cfg(all(test, target_os = "linux"))]
 mod nested;
 mod raise;
+#[cfg(all(test, target_os = "linux"))]
+mod slice;
 mod waiters;
 mod widths;
 
