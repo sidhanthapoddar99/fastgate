@@ -85,6 +85,14 @@ fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
         failure["failure"]["case"]
     );
     assert_eq!(terminal["verdict"]["targets"]["passed"], 1);
+    // The red case was sure long before its target ended.
+    let released = fs::metadata(root.join("release")).and_then(|file| file.modified());
+    let released = fastgate_base::time::unix_ms(released.expect("its time"));
+    let red = &crate::common::target(terminal, "rust")["proof"];
+    let sure = red["first_red_ms"].as_u64();
+    assert!(sure.is_some() && sure <= released, "{red} {released:?}");
+    assert_eq!(red["checked"], "red");
+    assert!(crate::common::target(terminal, "peer")["proof"]["first_red_ms"].is_null());
     assert!(root.join("peer-finished").is_file());
     assert!(root.join("rust-finished").is_file());
 }

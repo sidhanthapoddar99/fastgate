@@ -4,6 +4,7 @@
 
 mod asked;
 mod failures;
+mod proofs;
 mod rungs;
 mod saved;
 mod targets;
@@ -13,11 +14,15 @@ mod units;
 mod why_ran;
 
 pub(crate) use asked::own_args;
+pub(crate) use proofs::{Leaf, leaves};
 pub(crate) use rungs::Rung;
 pub(crate) use saved::LastSave;
 
+use super::listed::{Cases, Ended};
 use super::rows;
-use fastgate_analytics::commands::{self, Command, Measured, Span, split};
+use fastgate_analytics::commands::{
+    self, Command, LANE_WAIT, Listed, Measured, Records, Span, spent_in, split,
+};
 use fastgate_analytics::insights::Snapshot;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
@@ -42,6 +47,10 @@ pub(crate) struct Origin {
     pub grant_threads: Option<u32>,
     /// The targets it was to run.
     pub picked: Vec<String>,
+    /// The same targets, each part of one by itself.
+    pub leaves: Vec<Leaf>,
+    /// The cases that were seen to end.
+    pub ended: Ended,
     /// Its uncommitted files and when the newest was saved.
     pub saved: LastSave,
 }
@@ -63,6 +72,8 @@ impl Origin {
             grant_bytes: None,
             grant_threads: None,
             picked: Vec::new(),
+            leaves: Vec::new(),
+            ended: Ended::default(),
             saved: LastSave::default(),
         })
     }
@@ -92,6 +103,10 @@ fn project_of(home: &Home, repo: &fastgate_workspace::git::Repo) -> Option<Proje
 pub(crate) struct Costs {
     pub origin: Origin,
     pub command: Command,
+    /// What it leaves beside its costs, but for the files that changed.
+    records: Records,
+    /// The tracked files that differ from the commit, when git said so in time.
+    tracked: Option<saved::Saved>,
     /// The code of its first error.
     pub code: Option<String>,
     /// The suggestions it found at its end, when it looked for them.
@@ -99,6 +114,36 @@ pub(crate) struct Costs {
 }
 
 impl Costs {
+    /// What the command leaves beside its costs. `last` says when the last kept command of a
+    /// project's checkout started before a moment, or nothing when the store cannot tell.
+    pub(crate) fn records(
+        &mut self,
+        last: impl FnOnce(&str, &str, i64) -> Option<Option<i64>>,
+    ) -> Records {
+        let of = &self.command;
+        let tracked = self.tracked.take();
+        let changed = tracked.and_then(|files| {
+            let last = last(&of.project, &of.worktree, of.started_ms)?;
+            Some(files.after(last))
+        });
+        Records {
+            changed,
+            ..std::mem::take(&mut self.records)
+        }
+    }
+
+    /// The cases that were seen to end in the targets that `listed` lacks.
+    pub(crate) fn seen_to_end(&mut self, listed: &[Listed]) -> Vec<Listed> {
+        let command = &self.command;
+        let ended_ms = i64::try_from(fastgate_base::time::now_ms()).unwrap_or(i64::MAX);
+        let known = |cases: &Cases| listed.iter().any(|of| cases.is_of(of));
+        std::mem::take(&mut self.origin.ended)
+            .cases()
+            .filter(|cases| !known(cases))
+            .map(|cases| cases.kept((&command.project, &command.id), ended_ms))
+            .collect()
+    }
+
     /// The command as it ended. `fastgate last` learns how it ended too, until its report is kept.
     pub(crate) fn settled(mut self, exit: u8) -> Command {
         self.command.exit = exit;
@@ -163,6 +208,13 @@ impl Stages {
         }
     }
 
+    /// How long the stages `name` took together. `None` where there is none, or where one could be
+    /// lost.
+    fn spent(&self, name: &str) -> Option<Duration> {
+        let known = self.lost.is_none();
+        known.then(|| spent_in(&self.spans(None), name)).flatten()
+    }
+
     fn extent(&self, target: &str) -> Option<(Duration, Duration)> {
         fastgate_analytics::commands::extent(&self.spans(Some(target)))
     }
@@ -204,17 +256,27 @@ pub(crate) fn of(
         );
     let (wait_reason, wait_kind) = asked::wait(doc);
     let uncommitted = origin.saved.known();
+    let started_ms = now_ms.saturating_sub(whole_ms);
+    let records = Records {
+        shared_folder_wait: stages.spent(LANE_WAIT),
+        // Worked out from the store as the command is written.
+        changed: None,
+        steps: proofs::steps((tests, rungs), started_ms),
+        proofs: proofs::all((tests, rungs), &origin, started_ms),
+    };
     let mut costs = Costs {
         code: rows(doc, "diagnostics")
             .find(|row| row["severity"] == "error")
             .and_then(|row| row["code"].as_str())
             .map(str::to_owned),
         held: None,
+        records,
+        tracked: uncommitted.tracked,
         command: Command {
             id,
             short_id: None,
             project: origin.project.as_str().to_owned(),
-            started_ms: now_ms.saturating_sub(whole_ms),
+            started_ms,
             saved_ms: uncommitted.saved_ms,
             uncommitted: uncommitted.files,
             command: name.to_owned(),

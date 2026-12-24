@@ -31,6 +31,7 @@ use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub use uncommitted::{Differs, Uncommitted};
 pub use worktree::{Target, Worktree};
 
 #[cfg(unix)]

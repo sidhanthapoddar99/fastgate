@@ -14,12 +14,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufRead;
 use std::path::Path;
 
-/// The tables that hold the kept commands and what became of them.
-pub const COMMAND_TABLES: [&str; 6] = [
+/// The tables that hold the kept commands and what became of them. Not the cases of their targets,
+/// which are blobs, and an export leaves those out.
+pub const COMMAND_TABLES: [&str; 8] = [
     "command_run",
     "command_target",
     "command_reused",
     "command_unit",
+    "command_proof",
+    "command_step",
     "command_failure",
     "failure_cause",
 ];

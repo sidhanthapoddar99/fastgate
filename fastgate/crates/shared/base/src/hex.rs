@@ -28,6 +28,13 @@ pub fn decode32(text: &str) -> Option<[u8; 32]> {
     digits.next().is_none().then_some(out)
 }
 
+/// The start of `hash` as a number of 63 bits, for a record that only asks whether two are equal
+/// and is kept where a number is smaller and safer than bytes.
+pub fn number(hash: &[u8; 32]) -> i64 {
+    let start = hash.iter().take(8);
+    start.fold(0, |number, byte| number << 8 | i64::from(*byte)) & i64::MAX
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +55,16 @@ mod tests {
         for wrong in ["", &text[1..], &format!("{text}0"), &text.replace('0', "g")] {
             assert_eq!(decode32(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_number_holds_the_start_of_a_hash_and_is_never_negative() {
+        let mut hash = [0xff; 32];
+        assert_eq!(number(&hash), i64::MAX);
+        hash[31] = 0;
+        assert_eq!(number(&hash), i64::MAX, "the end does not count");
+        hash[7] = 0xfe;
+        assert_eq!(number(&hash), i64::MAX - 1);
     }
 
     #[test]
