@@ -4,6 +4,7 @@
 use crate::machine;
 use fastgate_schedule::model::Machine;
 use fastgate_schedule::schedule::Live;
+use std::path::Path;
 
 /// Opt in to fixed capacity for a private test queue.
 pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
@@ -50,26 +51,30 @@ impl crate::Queue {
     /// The machine's state now, and in each of `leases` what its programs held all the while it was
     /// read.
     pub(crate) fn machine_beside(&self, leases: &mut [Live]) -> fastgate_diag::Result<Machine> {
-        let taken = |live: &Live| {
-            let slice = live.slice.as_deref();
-            slice.and_then(machine::cgroup::taken).unwrap_or(0)
-        };
-        held_while(leases, taken, || self.machine())
+        let (machine, held) = held_while(leases, machine::cgroup::taken, || self.machine());
+        for (live, held) in leases.iter_mut().zip(held) {
+            live.held = held;
+        }
+        machine
     }
 }
 
-/// Does `read`, and says in each of `leases` what `taken` found both before and after it. A run
-/// that ended or gave memory back on the way counts for the less of the two, because `read` may
-/// have seen that memory free.
-fn held_while<T>(leases: &mut [Live], taken: impl Fn(&Live) -> u64, read: impl FnOnce() -> T) -> T {
-    for live in leases.iter_mut() {
-        live.held = taken(live);
-    }
+/// Does `read`, and says for the slice of each of `leases` what `of` found both before and after it.
+/// A run that ended or gave memory back on the way counts for the less of the two, because `read` may
+/// have seen that memory free. One without a slice counts for nothing.
+pub(crate) fn held_while<T>(
+    leases: &[Live],
+    of: impl Fn(&Path) -> Option<u64>,
+    read: impl FnOnce() -> T,
+) -> (T, Vec<u64>) {
+    let look = |live: &Live| live.slice.as_deref().and_then(&of).unwrap_or(0);
+    let before: Vec<_> = leases.iter().map(look).collect();
     let out = read();
-    for live in leases {
-        live.held = live.held.min(taken(live));
-    }
-    out
+    let both = leases.iter().zip(before);
+    (
+        out,
+        both.map(|(live, before)| before.min(look(live))).collect(),
+    )
 }
 
 #[cfg(test)]
@@ -84,20 +89,21 @@ mod tests {
     fn a_run_counts_for_what_it_held_before_and_after_the_machine_was_read() {
         for (before, after, held) in [(9, 9, 9), (9, 2, 2), (2, 9, 2), (9, 0, 0), (0, 9, 0)] {
             let lease = Lease::fixture(Ticket::fixture("run", 1, 1 << 30), 1);
-            let mut leases = [Live {
+            let leases = [Live {
                 lease,
                 memory_now: Some(9),
                 held: 7,
+                in_limits: 0,
                 promised: None,
                 cpu_threads: None,
                 remaining_threads: None,
                 age_ms: 0,
                 grown_ms: None,
-                slice: None,
+                slice: Some("run.slice".into()),
             }];
             let now = Cell::new(before);
-            let read = held_while(&mut leases, |_| now.get(), || now.replace(after));
-            assert_eq!((read, leases[0].held), (before, held), "{before} {after}");
+            let read = held_while(&leases, |_| Some(now.get()), || now.replace(after));
+            assert_eq!(read, (before, vec![held]), "{before} {after}");
         }
     }
 }

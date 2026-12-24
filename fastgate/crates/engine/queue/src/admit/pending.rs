@@ -1,5 +1,6 @@
 //! Ticket publication and one planning attempt.
 
+mod counted;
 mod recovery;
 mod settling;
 mod window;
@@ -32,6 +33,7 @@ pub(super) struct Pending {
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
     settling: settling::Settling,
+    counted: counted::Counted,
 }
 
 pub(super) enum Step {
@@ -148,6 +150,13 @@ impl Queue {
             let known = crate::sizing::known_for(starves, patience.unwrap_or_default());
             growth.known_ms = u64::try_from(known.as_millis()).unwrap_or(u64::MAX);
         }
+        // It waits for half its time at most, and one that cannot wait starts at once. Others wait for
+        // its build either way. One in the grant of another run holds threads of that grant.
+        let roots = own.parent.is_none() && self.parent.is_none();
+        own.builds = own.builds.take().filter(|_| roots);
+        if let Some(builds) = &mut own.builds {
+            builds.patience_ms = fastgate_base::time::millis(patience.unwrap_or_default() / 2);
+        }
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
             {
@@ -201,6 +210,7 @@ impl Queue {
             inventory: None,
             tried: None,
             settling: settling::Settling::default(),
+            counted: counted::Counted::default(),
         })
     }
 
@@ -306,7 +316,11 @@ impl Queue {
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
-            let mut lease = self.grant(&a, record, offer.reserve.floor, pending.started)?;
+            let counted = std::mem::take(&mut pending.counted);
+            let held = (offer.threads, offer.memory);
+            let widths = counted.started(pending.ticket.registered_tick, held);
+            let since = (pending.started, widths);
+            let mut lease = self.grant(&a, record, offer.reserve.floor, since)?;
             pending.file.remove();
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
@@ -390,6 +404,8 @@ impl Queue {
         if self.window_could_widen(pending, mode, seen, disk)? {
             return Ok(Planned::Measure);
         }
+        let saw = schedule::saw(&machine, &scan.leases, None);
+        pending.counted.look(crate::clock::boot_ms(), saw);
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted {
                 threads,
@@ -411,6 +427,7 @@ impl Queue {
             }
             Some(v @ Verdict::Waits { .. }) => {
                 pending.settling.note(&v, Instant::now());
+                pending.counted.waits();
                 Ok(Planned::Wait(v))
             }
             None => Err(internal("the plan left out the run that asked")),

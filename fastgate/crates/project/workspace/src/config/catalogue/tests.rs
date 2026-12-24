@@ -57,7 +57,7 @@ impl Place {
         let place = Self::new(PROJECT);
         let project = format!("[general]\ninclude = ['more.toml']\n{GENERAL}");
         std::fs::write(place.root.join(PROJECT_FILE), project).expect("project");
-        place.write("more.toml", "[test]\nthreads = 3\n");
+        place.write("more.toml", "[test]\nparallel = false\n");
         place
     }
 
@@ -108,11 +108,8 @@ fn each_key_has_the_kind_its_schema_gives() {
     let read = Place::new(PROJECT).read();
     assert_eq!(read.problems, Vec::<String>::new());
     assert_eq!(entry(&read, "test.fail-fast").kind, Kind::Flag);
-    let threads = &entry(&read, "test.threads").kind;
-    assert!(
-        matches!(threads, Kind::Number { min: Some(1), .. }),
-        "{threads:?}"
-    );
+    let age = &entry(&read, "retention.old-builds-after-days").kind;
+    assert!(matches!(age, Kind::Number { min: Some(0), .. }), "{age:?}");
     let budget = &entry(&read, "test.budget").kind;
     assert!(
         matches!(budget, Kind::Text { example: Some(e), .. } if e == "90s"),
@@ -194,12 +191,12 @@ fn the_value_in_force_comes_first_then_each_one_below_it() {
 fn a_value_in_an_included_file_comes_from_another_file() {
     let place = Place::including_more();
     let read = place.read();
-    let threads = &entry(&read, "test.threads").set[0];
+    let parallel = &entry(&read, "test.parallel").set[0];
     assert_eq!(
-        (threads.origin.clone(), threads.value.as_str()),
-        (Origin::Other, "3")
+        (parallel.origin.clone(), parallel.value.as_str()),
+        (Origin::Other, "false")
     );
-    assert!(threads.file.contains("more.toml"), "{}", threads.file);
+    assert!(parallel.file.contains("more.toml"), "{}", parallel.file);
 }
 
 #[test]
@@ -219,14 +216,17 @@ fn a_key_under_a_name_goes_under_its_table_and_a_new_file_holds_only_it() {
     let place = Place::new(PROJECT);
     let saved = place.save(
         Layer::Project,
-        "rust.test.threads",
-        Change::Set(Value::Number(2)),
+        "rust.test.parallel",
+        Change::Set(Value::Flag(false)),
     );
     let saved = saved.expect("saved");
     assert!(saved.changed);
-    assert_eq!(saved.in_force.map(|h| h.value), Some("2".into()));
+    assert_eq!(saved.in_force.map(|h| h.value), Some("false".into()));
     let project = place.text(Layer::Project);
-    assert!(project.ends_with("[rust.test]\nthreads = 2\n"), "{project}");
+    assert!(
+        project.ends_with("[rust.test]\nparallel = false\n"),
+        "{project}"
+    );
     let local = place.save(Layer::Local, "target.py.timeout", text("7m"));
     assert_eq!(
         local.expect("saved").in_force.map(|h| h.origin),
@@ -269,9 +269,9 @@ fn a_removal_drops_the_key_and_a_table_left_empty() {
 fn several_keys_leave_the_machines_file_in_one_write_and_everything_else_stays() {
     let place = Place::new(PROJECT);
     let kept = "# mine\n[reserve]\n# why\nmemory = \"8GiB\"\n";
-    let more = "cpu = \"50%\"\n\n[lint]\nthreads = 3\n";
+    let more = "cpu = \"50%\"\n\n[lint]\nparallel = false\n";
     place.write(GLOBAL_FILE, &format!("{kept}{more}"));
-    let keys = ["reserve.cpu", "lint.threads", "test.budget"].map(str::to_owned);
+    let keys = ["reserve.cpu", "lint.parallel", "test.budget"].map(str::to_owned);
     assert!(unset(&place.options(), &keys).expect("unset").is_some());
     assert_eq!(place.text(Layer::Global), kept);
     assert_eq!(
@@ -356,8 +356,8 @@ fn a_change_fastgate_would_not_start_with_is_refused_in_the_loaders_words() {
         why.contains("would not start") && why.contains("FG2047"),
         "{why}"
     );
-    let number = place.save(Layer::Project, "test.threads", text("many"));
-    assert!(number.is_err());
+    let word = place.save(Layer::Project, "test.parallel", text("many"));
+    assert!(word.is_err());
     assert_eq!(place.text(Layer::Project), GENERAL);
 }
 
@@ -390,8 +390,8 @@ fn a_key_another_file_of_the_project_sets_is_changed_there() {
     let place = Place::including_more();
     let saved = place.save(
         Layer::Project,
-        "test.threads",
-        Change::Set(Value::Number(4)),
+        "test.parallel",
+        Change::Set(Value::Flag(true)),
     );
     let why = saved.expect_err("set in more.toml");
     assert!(

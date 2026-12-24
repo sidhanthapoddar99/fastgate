@@ -3,7 +3,7 @@
 use super::{NOON, command, cost, keep, open};
 use crate::Reader;
 use crate::commands::{
-    Cause, Command, Failed, Reused, first_of_version, newest_end, projects, started_in,
+    Cause, Command, Failed, Reused, first_of_version, newest_end, projects, started_in, versions,
 };
 use crate::insights::track;
 use crate::store::{COMMAND_TABLES, Import, MIGRATIONS};
@@ -86,6 +86,8 @@ fn a_period_holds_what_started_in_it_of_one_project_or_of_all() {
     let first = |version: &str| first_of_version(&reader, version).expect("read");
     assert_eq!(first("9.9.9"), Some(NOON + 20));
     assert_eq!(first("9.9"), None);
+    let mine = command("a", NOON).fastgate;
+    assert_eq!(versions(&reader).expect("read"), ["9.9.9".to_owned(), mine]);
     let last = command("c", NOON + 20);
     let end = NOON + 20 + i64::try_from(last.whole.as_millis()).expect("short");
     assert_eq!(newest_end(&reader).expect("read"), Some(end));

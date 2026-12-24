@@ -36,7 +36,7 @@ fn cancelling_a_ticket_during_one_stop_leaves_the_next_copy_charged() {
             &api,
             fs::read_to_string(&api)
                 .unwrap()
-                .replace("[target.a]", "[target.a]\nthreads=2"),
+                .replace("[target.a]", "[target.a]\nparallel=true"),
         )
         .unwrap();
         common::commit(p.dir.path(), "interrupt holding two copies");

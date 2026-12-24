@@ -102,8 +102,8 @@ impl<'a> Bench<'a> {
         self.start(jobs, beside, live, &mut Wait)
     }
 
-    /// The same, and lets `watch` add a job or end one early meanwhile. The results of those it
-    /// added come last.
+    /// The same, and lets `watch` add a job, end one early or hand `live` a failure that is certain
+    /// meanwhile. The results of the jobs it added come last.
     pub(crate) fn watch(
         &self,
         jobs: &[Job],
@@ -146,11 +146,6 @@ impl<'a> Bench<'a> {
             all.push(ran);
         }
         Ok(all)
-    }
-
-    /// Where a scan of the run's change writes how near each test file stands.
-    pub(crate) fn near(&self) -> PathBuf {
-        self.files.path().join("near")
     }
 
     fn ready(&self, job: &Job) -> fastgate_diag::Result<Ready> {

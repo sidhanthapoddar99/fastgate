@@ -2,7 +2,7 @@
 
 use super::Project;
 use crate::common::document;
-use crate::common::interrupt::{interrupt_when, kills_fastgate};
+use crate::common::interrupt::{interrupt_when, kill_every_fastgate, kills_fastgate};
 use std::fs;
 use std::time::Duration;
 
@@ -28,6 +28,29 @@ fn a_check_that_lost_its_worker_ends_its_pass() {
         project.write(".git/during", "true\n");
         project.settled("ts", &format!("{words:?} lost its worker"));
     }
+}
+
+/// The command that was killed looked for a pass and found none. Another one stored one meanwhile.
+#[test]
+fn a_check_that_was_killed_whole_ends_the_pass_that_came_beside_it() {
+    let project = Project::new();
+    let during = "mkdir ../.git/first 2> /dev/null || exit 0\n\
+                  while [ ! -e ../.git/enough ]; do sleep 0.05; done\n";
+    project.write(".git/during", during);
+    // A lease of one thread leaves room for the other command.
+    let mut command = project.sample.kept_command();
+    command.args("queue exec --edit --threads 1 --memory 256MiB --".split(' '));
+    command.args([env!("CARGO_BIN_EXE_fastgate"), "typecheck", "ts"]);
+    let mut killed = command.spawn().expect("it runs");
+    while !project.root().join(".git/first").is_dir() {
+        assert!(killed.try_wait().expect("a state").is_none());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    project.settled("ts", "the other one is under way");
+    kill_every_fastgate(&project.sample);
+    killed.wait().expect("it ended");
+    project.write(".git/enough", "");
+    project.settled("ts", "nobody knows what the other one saw");
 }
 
 /// One check ended without a clean verdict, and the last one still runs. Inside another command's

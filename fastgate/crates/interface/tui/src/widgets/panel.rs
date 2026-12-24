@@ -106,6 +106,16 @@ fn titles(t: &Theme, buf: &mut Buffer, area: Rect, head: &Head) {
     }
 }
 
+/// Where the title stands on the top edge of the box.
+pub(crate) fn title(area: Rect, head: &Head) -> Option<Rect> {
+    let room = area
+        .width
+        .checked_sub(SIDES)
+        .filter(|_| area.height >= EDGES)?;
+    let width = u16::try_from(head.title.width()).unwrap_or(u16::MAX);
+    Some(Rect::new(area.x + 2, area.y, width.min(room), 1))
+}
+
 /// Where the note stands on the top edge of the box, when it has room there.
 pub(crate) fn note(area: Rect, head: &Head) -> Option<Rect> {
     let room = usize::from(area.width.saturating_sub(4));

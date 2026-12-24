@@ -170,7 +170,7 @@ fn gate(sample: &Sample, memory: &str) {
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nthreads = 2\n\
+        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; \
         while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
@@ -201,14 +201,10 @@ const FANS_OUT: &str = r#"fn main() {
 
 /// `alpha` and `beta` write folders of their own, so no lock of Cargo's keeps them apart. The run
 /// still builds them one after the other, each on all of its threads, so the compilers never pass
-/// what one build was given. Only the compile call is wide: `beta` may use two threads for its cases.
+/// what one build was given.
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
-    let config = format!(
-        "[share]\ncpu = '4'\n{}{}threads = 2\n",
-        rust("alpha"),
-        rust("beta")
-    );
+    let config = format!("[share]\ncpu = '4'\n{}{}", rust("alpha"), rust("beta"));
     let sample = workspace(&config, &[("alpha", 8, 2), ("beta", 8, 12)]);
     let root = sample.dir.path();
     #[cfg(target_os = "linux")]
@@ -475,7 +471,7 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
         return;
     }
     let config = format!(
-        "{}timeout = '6s'\nthreads = 2\n{}",
+        "{}timeout = '6s'\nparallel = true\n{}",
         rust("stuck"),
         rust("many")
     );
@@ -547,7 +543,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
 fn beside_a_service(ends: &str) -> String {
     format!(
         "[share]\ncpu = '4'\n{}container-images = ['db:1']\n\
-        [target.peer]\nrunner = 'command'\nthreads = 4\n\
+        [target.peer]\nrunner = 'command'\nparallel = true\n\
         command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
         rust("service")
     )

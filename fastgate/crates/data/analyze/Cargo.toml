@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Made-up runs and what the analyzer says of them, for the tests of who shows it.
+test-example = []
+
 [dependencies]
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true

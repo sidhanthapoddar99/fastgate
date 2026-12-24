@@ -11,6 +11,7 @@ use crate::judge::evidence::Evidence;
 use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
 use crate::verdict_cache::Mark;
+use fastgate_diag::blocked::{Blocked, Failed};
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::{Run, RunKind};
@@ -76,10 +77,10 @@ pub(super) fn shared(
         failed: None,
     };
     for name in names {
-        if !run_one(&preparation, name, (done, progress), slice, share) {
+        let red = || mark_needing(req, None, name);
+        if !run_one(&preparation, name, (done, progress), (slice, share), red) {
             let why = done.reports.last().and_then(|r| r.why.clone());
             result.failed = Some((name.clone(), why));
-            mark_needing(req, None, name);
             break;
         }
         result.passed.push(name.clone());
@@ -211,9 +212,9 @@ pub(super) fn run_needed(
             waiting = super::reuse::waiting(req, name, (share, slice), cache);
             cache.look_before_step(&waiting);
         }
-        if !run_one(&local, name, (done, progress), slice, share) {
+        let red = || mark_needing(req, cache.as_deref_mut(), name);
+        if !run_one(&local, name, (done, progress), (slice, share), red) {
             let why = done.reports.last().and_then(|report| report.why.clone());
-            mark_needing(req, cache.as_deref(), name);
             return Some((name.clone(), why));
         }
         if let Some(cache) = cache.as_deref_mut() {
@@ -225,7 +226,7 @@ pub(super) fn run_needed(
         }
     }
     let (name, why) = verify_needed(req, run)?;
-    mark_needing(req, cache.as_deref(), &name);
+    mark_needing(req, cache, &name);
     Some((name, Some(why)))
 }
 
@@ -234,7 +235,11 @@ pub(super) fn run_needed(
 ///
 /// The step may have written what they read, so one that this run looked up is marked for the files
 /// it was looked up with, and any other one counts from the start of the run.
-fn mark_needing(req: &Request<'_>, cache: Option<&crate::verdict_cache::Run<'_>>, step: &str) {
+fn mark_needing(
+    req: &Request<'_>,
+    mut cache: Option<&mut crate::verdict_cache::Run<'_>>,
+    step: &str,
+) {
     if owned::stopping() {
         return;
     }
@@ -247,24 +252,32 @@ fn mark_needing(req: &Request<'_>, cache: Option<&crate::verdict_cache::Run<'_>>
         _ => std::slice::from_ref(name),
     });
     let leaves: BTreeSet<&str> = leaves.map(String::as_str).collect();
-    let marked = |leaf: &&str| cache.is_some_and(|cache| cache.mark_red(leaf));
+    let mut marked = |leaf: &str| {
+        let cache = cache.as_deref_mut();
+        cache.is_some_and(|cache| cache.mark_red(leaf, None))
+    };
     let left: Vec<&str> = leaves.into_iter().filter(|leaf| !marked(leaf)).collect();
     if !left.is_empty() {
         (req.mark)(&left, Mark::Red { since: None });
     }
 }
 
+/// Runs the step `name` and says whether it passed. `red` ends the passes that rest on it, before
+/// anyone is told that it failed.
 fn run_one(
     req: &Preparation<'_>,
     name: &str,
     (done, progress): (&mut Done, &mut dyn FnMut(Event<'_>)),
-    slice: Option<&RunUnit>,
-    share: &dyn crate::machine::Share,
+    (slice, share): (Option<&RunUnit>, &dyn crate::machine::Share),
+    red: impl FnOnce(),
 ) -> bool {
     let index = FIRST_STEP_SLICE + done.reports.len();
     progress(Event::Step(name, None));
     let report = one(req, name, slice.and_then(|s| s.target(index)), share);
     let passed = report.passed;
+    if !passed {
+        red();
+    }
     progress(Event::Step(name, Some(passed)));
     done.reports.push(report);
     passed
@@ -429,14 +442,21 @@ pub(super) fn blocked(
         req.dir
     };
     let log = dir.path().join(log_name(step));
-    let reason = match (req.prepared, why) {
-        (Some(prepared), Some(reason)) if prepared.failed.is_none() => reason.to_owned(),
-        _ => failed_text(step, why, &log),
+    let text = match (req.prepared, why) {
+        (Some(prepared), Some(reason)) if prepared.failed.is_none() => {
+            format!("target `{name}` did not run: {reason}")
+        }
+        _ => {
+            let log = log.to_string_lossy();
+            let by = Failed {
+                step,
+                why,
+                log: Some(&log),
+            };
+            Blocked { target: name, by }.to_string()
+        }
     };
-    let d = Diagnostic::error(
-        &code::STEP_FAILED,
-        format!("target `{name}` did not run: {reason}"),
-    );
+    let d = Diagnostic::error(&code::STEP_FAILED, text);
     faulted(name, log, d)
 }
 
@@ -446,14 +466,12 @@ pub(super) fn blocked(
 pub(super) fn failure(prepared: &Prepared, steps: &[StepReport]) -> Option<Diagnostic> {
     let (step, why) = prepared.failed.as_ref()?;
     let log = &steps.iter().find(|report| &report.name == step)?.log;
-    let text = failed_text(step, why.as_deref(), log);
-    Some(Diagnostic::error(&code::STEP_FAILED, text))
-}
-
-/// What a failed step says: its name, why it failed when that is known, and its log.
-fn failed_text(step: &str, why: Option<&str>, log: &Path) -> String {
-    let why = why.map_or_else(String::new, |why| format!(": {why}"));
-    format!("step `{step}` failed{why}; see {}", log.display())
+    let text = Failed {
+        step,
+        why: why.as_deref(),
+        log: Some(&log.to_string_lossy()),
+    };
+    Some(Diagnostic::error(&code::STEP_FAILED, text.to_string()))
 }
 
 #[cfg(test)]

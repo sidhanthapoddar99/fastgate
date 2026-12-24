@@ -1,6 +1,6 @@
 //! The queue as a view shows it: what runs, what waits and why, and the budget they share.
 
-use fastgate_base::progress::Target;
+use fastgate_base::progress::{Step, Target};
 use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -99,6 +99,9 @@ pub struct Running {
     /// fastgate, or one on a machine with no RAM folder for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<Target>>,
+    /// The scripts that its targets need, each once. None for a run that does not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
     /// Anything that stops it starting new work or that cannot be verified.
     pub note: Option<String>,
 }

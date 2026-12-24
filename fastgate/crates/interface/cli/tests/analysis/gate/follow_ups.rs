@@ -126,7 +126,7 @@ cpu = "1"
 
 [target.first]
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/sh", "-ec", 'exec 3< .git/release; touch .git/first-ready; cat <&3']
 
 [target.first.env]
@@ -135,7 +135,7 @@ CARGO_TARGET_DIR = {target:?}
 
 [target.second]
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/sh", "-ec", 'mkdir -p "$CARGO_BUILD_BUILD_DIR/second" "$CARGO_TARGET_DIR/second"']
 
 [target.second.env]

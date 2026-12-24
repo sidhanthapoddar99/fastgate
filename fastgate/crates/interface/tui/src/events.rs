@@ -5,6 +5,7 @@
 mod keys;
 mod threads;
 
+use crate::analysis;
 use crate::app::log::{Log, MOST};
 use crate::app::{App, Ask, Clock, Effect, Msg, Work, is_move};
 use crate::copy::osc52;
@@ -19,7 +20,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use threads::{Outbox, do_work, documents, keep_places, thread};
+use threads::{Outbox, analyse, do_work, documents, keep_places, thread};
 
 /// The screen looks at the clock this long after its second. The reader starts on the second, so
 /// one frame shows the new document and the new time.
@@ -50,6 +51,7 @@ pub(crate) struct Links {
     asks: Sender<Ask>,
     work: Sender<Work>,
     places: Sender<String>,
+    analyses: Sender<analysis::Ask>,
     actions: Arc<dyn Actions>,
     saving: u32,
     /// How many places are still to be kept.
@@ -84,12 +86,18 @@ impl Links {
         thread("fastgate-tui-place", move || {
             keep_places(&*keeps, &left, &kept);
         })?;
+        let (analyses, asked) = channel();
+        let (says, said) = (Arc::clone(&actions), mail.clone());
+        thread("fastgate-tui-analysis", move || {
+            analyse(&*says, &asked, &said);
+        })?;
         let links = Self {
             mail,
             slot,
             asks,
             work,
             places,
+            analyses,
             actions,
             saving: 0,
             keeping: 0,
@@ -146,6 +154,7 @@ impl Links {
             }
             Effect::Export => self.run_export()?,
             Effect::Projects(errand) => self.run_projects(errand)?,
+            Effect::Analyse(ask) => drop(self.analyses.send(ask)),
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
                 thread("fastgate-tui-log", move || {

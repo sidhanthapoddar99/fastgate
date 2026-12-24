@@ -16,6 +16,9 @@ impl App {
                 Vec::new()
             }
             Ok(mark) => {
+                // The next `x` moves the same one, wherever its new status puts it in its row.
+                let row = shown.fixed.items.get(at).map(|item| item.key.0.clone());
+                self.scope.worth.way = row.map(|row| (row, mark.key.clone()));
                 self.say(&format!("Setting it {}…", words(mark.status)));
                 vec![Effect::Work(Work::Mark {
                     project: mark.project,
@@ -41,6 +44,8 @@ impl App {
                 );
                 self.notice = Some(Notice::Said(said));
                 self.need = Need::Document;
+                // Nobody worked out what a closed one wins, and it can be open now.
+                self.analyses.refresh();
                 vec![Effect::Ask(Ask::Refresh)]
             }
         }

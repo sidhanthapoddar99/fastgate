@@ -9,7 +9,9 @@ mod failures;
 mod findings;
 mod hours;
 mod kept;
+pub(super) mod live;
 mod machine;
+mod many;
 mod page;
 pub(super) mod period;
 mod reuse;
@@ -23,10 +25,11 @@ mod zip;
 use super::load_args::{CONFIG_VAR, HOME_VAR};
 use super::named_run;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use args::Asked;
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::commands;
+use fastgate_analyze::{MOST, Summary};
 use kept::Kept;
+use many::Many;
 use source::Source;
 
 pub(crate) const SPEC: Spec = Spec {
@@ -157,6 +160,10 @@ fn command() -> Command {
 }
 
 fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    answered(m)
+}
+
+fn answered(m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("run", sub)) => one(sub),
         Some(("compare", sub)) => change::compare::run(sub),
@@ -171,25 +178,18 @@ fn run(_: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn many(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let source = Source::open(m)?;
-    let asked = Asked::read(&source, m)?;
-    let runs: Vec<&commands::Command> = asked.runs.iter().collect();
-    let read = fastgate_analyze::Read::of(&runs);
-    let summary = fastgate_analyze::summary(&runs, &asked.filter, asked.top);
-    let findings = findings::Told::of(&source, &asked, &read, m)?;
-    Ok(Outcome::new()
-        .text(summary::text(
-            &source.told,
-            &asked,
-            &read,
-            (&summary, &findings),
-        ))
-        .field("source", &source.told)
-        .field("period", asked.period)
-        .field("filter", &asked.filter)
-        .field("read", &read)
-        .field("summary", &summary)
-        .field("findings", &findings))
+    let (many, findings) = summed(m, MOST)?;
+    let text = summary::text(&many, &findings);
+    Ok(many.outcome("summary", text).field("findings", &findings))
+}
+
+/// The sums over many runs, and at most `most` things that are worth doing about their time.
+fn summed(m: &ArgMatches, most: usize) -> Result<(Many<Summary>, findings::Told), Failure> {
+    let many = Many::of(m, |runs, asked| {
+        fastgate_analyze::summary(runs, &asked.filter, asked.top)
+    })?;
+    let findings = findings::Told::of(&many.source, &many.asked, &many.read, (m, most))?;
+    Ok((many, findings))
 }
 
 /// The kept run that `id` names, of any project.

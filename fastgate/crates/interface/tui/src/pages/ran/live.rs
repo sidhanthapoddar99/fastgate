@@ -1,14 +1,14 @@
 //! What each target of a running run does now: its state, the time so far and, where its last
 //! runs say it, the time it usually takes.
 
-use super::{head, names_width, padded};
+use super::{names_width, padded};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::outcome;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::{bar, told};
-use fastgate_base::progress::{State, Target};
+use crate::widgets::{bar, told, wrapped};
+use fastgate_base::progress::{Late, State, Target};
 use fastgate_status::outcome;
 use ratatui::text::{Line, Span};
 
@@ -22,16 +22,15 @@ const ORDER: [State; 6] = [
     State::Passed,
 ];
 
-/// Under their heading, how many targets do what, and a line for each at `now_ms`. `column`: the
-/// cells of the names of the facts.
-pub(crate) fn doing(
+/// How many targets do what, and a line for each at `now_ms`. `column`: the cells of the names of
+/// the facts.
+pub(super) fn listed(
     cx: &Cx<'_>,
     targets: &[Target],
     now_ms: u64,
     (width, column): (u16, u16),
 ) -> Said {
     let mut said = Said::default();
-    said.add(head(cx, "What runs now", width));
     let all = format!("{}: {}", targets.len(), counts(targets));
     said.add(told(cx.theme, "Targets", &all, width, column));
     let names = names_width(targets.iter().map(|t| t.name.as_str()), width);
@@ -61,8 +60,40 @@ pub(crate) fn doing(
         });
         line.push_span(t.span(Role::Dim, format!(" {says:>words$}")));
         said.told(line, tip(target, now_ms));
+        for line in late(cx, target, now_ms, width) {
+            said.told(line, tip(target, now_ms));
+        }
     }
     said
+}
+
+/// Under a target, what of it has gone on far over its usual time: its tests that have longest, or
+/// the target itself.
+fn late(cx: &Cx<'_>, target: &Target, now_ms: u64, width: u16) -> Vec<Line<'static>> {
+    const TESTS: usize = 3;
+    const SIGN: &str = "  ! ";
+    let said = |late: &Late| match (&late.test, late.not_back) {
+        (Some(test), _) => format!("{test}: {}", late.time(now_ms, fmt::took)),
+        (None, None | Some(0)) => "far over its usual time".to_owned(),
+        (None, Some(n)) => {
+            let tests = fmt::count(n, "test is", "tests are");
+            format!("far over its usual time, and {tests} not back")
+        }
+    };
+    let more = target.late.len().saturating_sub(TESTS);
+    let more = (more > 0).then(|| format!("{more} more far over their usual time"));
+    let said = target.late.iter().take(TESTS).map(said).chain(more);
+    let indent = fmt::cells(SIGN);
+    let room = width.saturating_sub(indent as u16);
+    let lines = said.flat_map(|text| {
+        let lines = wrapped(cx.theme, Role::Warn, &text, room);
+        lines.into_iter().enumerate().map(|(row, mut line)| {
+            let sign = if row == 0 { SIGN } else { "    " };
+            line.spans.insert(0, cx.theme.span(Role::Warn, sign));
+            line
+        })
+    });
+    lines.collect()
 }
 
 /// How long it has gone on, or took.
@@ -133,7 +164,8 @@ fn whole_seconds(ms: u64) -> u64 {
     if ms < 1000 { ms } else { ms / 1000 * 1000 }
 }
 
-fn tip(target: &Target, now_ms: u64) -> Tip {
+/// All that is known of a target at this moment.
+pub(crate) fn tip(target: &Target, now_ms: u64) -> Tip {
     let means = match target.state {
         _ if reused(target) => "Nothing it reads has changed since it last passed.",
         State::Queued => "It starts when the run has room for it.",

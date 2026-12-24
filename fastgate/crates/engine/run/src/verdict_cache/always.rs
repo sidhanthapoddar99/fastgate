@@ -13,11 +13,9 @@
 //! target's name alone and ends the passes of every checkout, and so is a step it needs that
 //! failed.
 //!
-//! Three limits are accepted. A mark is not flushed to the disk, so a power cut in the second after a
-//! start can lose it. And a run that is stopped after a failed case, but before its target ended,
-//! ends only the pass of its own checkout: that of another one stands on a green run of its own.
-//! Where the store can be read but not written, a mark is lost and the old pass still answers,
-//! because a full disk must not stop every run.
+//! One limit is accepted. The mark of a start is not flushed to the disk, so a power cut in the second
+//! after it can lose it. A run that is killed, or stopped after a failed case, leaves its block, which
+//! ends the passes of every checkout. Where the store takes no new file, no pass answers at all.
 
 use super::snapshot::{Snapshot, until};
 use super::{Run, VerdictKey};

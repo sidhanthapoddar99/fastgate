@@ -3,12 +3,15 @@
 //! Each of the four stands on its own, and `None` always means that nobody knows it.
 
 mod cases;
+mod graph;
 mod read;
 
 pub use cases::{Listed, case_mark};
+pub use graph::{Graph, Needs};
 pub use read::{Kept, records, started_before};
 
 pub(super) use cases::{insert as insert_cases, prune as prune_cases};
+pub(super) use graph::fill as fill_graphs;
 
 use super::Command;
 use crate::store::RECORDS_SCHEMA;

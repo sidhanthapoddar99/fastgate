@@ -118,7 +118,60 @@
         "placement_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
         "average_bytes": {"type": "integer", "minimum": 0, "description": "The memory it held on average while it ran. Absent when it was not measured."},
-        "log": {"oneOf": [{"type": "string"}, {"type": "null"}]}
+        "log": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "why_ran": {"type": "string", "description": "Why it ran though an earlier pass could have answered for it. Absent when it was not recorded, or it never started."}
+      }
+    },
+    "run_graph": {
+      "type": "object",
+      "required": ["scripts", "targets"],
+      "properties": {
+        "scripts": {
+          "type": "array",
+          "description": "The scripts that ran, in the order they started. A run that was stopped does not say them.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "status", "wall_ms"],
+            "properties": {
+              "kind": {"type": "string", "description": "Whom it ran for: test, or the step of a gate."},
+              "name": {"type": "string"},
+              "status": {"enum": ["passed", "failed"]},
+              "start_ms": {"type": "integer", "minimum": 0, "description": "From the start of the run. Absent when it could not start."},
+              "wall_ms": {"type": "integer", "minimum": 0},
+              "waited_ms": {"type": "integer", "minimum": 0, "description": "How long it waited until the machine had room to start it, which wall_ms leaves out."}
+            }
+          }
+        },
+        "targets": {
+          "type": "array",
+          "description": "Every target the run was to run. One that is neither among the targets nor among the reused ones of the run did not run.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "target"],
+            "properties": {
+              "kind": {"type": "string"},
+              "target": {"type": "string"},
+              "needs": {"type": "array", "items": {"type": "string"}, "description": "The scripts it needs. Absent when it was not recorded."},
+              "first_red_ms": {"type": "integer", "minimum": 0, "description": "When its first red result was sure, from the start of the run. Absent for one with none."}
+            }
+          }
+        },
+        "units": {
+          "type": "array",
+          "description": "What a gate's lint, typecheck and check did one by one.",
+          "items": {
+            "type": "object",
+            "required": ["kind", "name", "status", "reused"],
+            "properties": {
+              "kind": {"type": "string"},
+              "name": {"type": "string"},
+              "status": {"type": "string"},
+              "reused": {"type": "boolean"},
+              "wall_ms": {"type": "integer", "minimum": 0, "description": "Of a reused one, the time of the run that earned the pass. Absent when it is not known."}
+            }
+          }
+        },
+        "folder_wait_ms": {"type": "integer", "minimum": 0, "description": "How long the run waited for a free build folder, because other runs held every one."}
       }
     },
     "command_failure": {
@@ -217,7 +270,8 @@
             }
           }
         },
-        "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}}
+        "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}},
+        "graph": {"$ref": "#/$defs/run_graph", "description": "What its targets needed. Absent when the fastgate that ran it did not keep it."}
       },
       "description": "One command, such as one gate. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes and grant_threads are the memory and the threads that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
     },
@@ -1037,7 +1091,37 @@
               "filter": {"type": "string", "description": "The filter of a run that was given --filter or --case."},
               "usual_ms": {"type": "integer", "minimum": 0, "description": "The median time of its full runs, or of those with the same filter. Absent when it is not known."},
               "tests": {"type": "integer", "minimum": 0, "description": "The tests that the newest of those runs judged."},
-              "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."}
+              "waits": {"type": "string", "description": "What the machine lacks, while a command of the target waits for room to start. Absent while none waits."},
+              "needs": {"type": "array", "items": {"type": "string"}, "description": "The scripts it needs, by the name they have in steps. Absent when it needs none."},
+              "late": {
+                "type": "array",
+                "description": "What of the target has gone on far longer than it usually does, the longest first: more than twice its usual time and at least ten seconds over it, or with no usual time more than a tenth of its limit. Nothing is stopped by it. Absent while nothing does.",
+                "items": {
+                  "type": "object",
+                  "required": ["started_ms"],
+                  "properties": {
+                    "test": {"type": "string", "description": "The test. Absent for the target as a whole, when nothing says which of its tests it is."},
+                    "started_ms": {"type": "integer", "minimum": 0},
+                    "usual_ms": {"type": "integer", "minimum": 0, "description": "The time that 19 of 20 passes of the test stayed within, or the median time of the target. Absent when it is not known."},
+                    "cap_ms": {"type": "integer", "minimum": 0, "description": "The time the test may take at most."},
+                    "not_back": {"type": "integer", "minimum": 0, "description": "Only for the target as a whole: how many of its tests have not ended, by the number that its last such run had."}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "description": "The scripts that the targets need, each once. Absent when they need none, or when the run's fastgate does not say it.",
+          "items": {
+            "type": "object",
+            "required": ["name", "state"],
+            "properties": {
+              "name": {"type": "string"},
+              "state": {"enum": ["queued", "building", "running", "passed", "failed", "not_run"], "description": "not_run: no target needs it any more."},
+              "started_ms": {"type": "integer", "minimum": 0, "description": "In Unix milliseconds."},
+              "ended_ms": {"type": "integer", "minimum": 0}
             }
           }
         },

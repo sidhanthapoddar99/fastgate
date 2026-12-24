@@ -190,5 +190,14 @@ pub(crate) fn line(line: &str, tests: &Tests) -> Option<CaseResult> {
     Some(CaseResult::new(tests.only(name)?.clone(), reported, None))
 }
 
+/// The test that `line` says starts, such as `    Start 3: parse`. `None` for any other line, and
+/// for a name that more than one test has.
+pub(crate) fn start<'t>(line: &str, tests: &'t Tests) -> Option<&'t CaseId> {
+    let rest = line.trim_start().strip_prefix("Start ")?;
+    let (number, name) = rest.trim_start().split_once(": ")?;
+    number.parse::<u32>().ok()?;
+    tests.only(name.trim_end())
+}
+
 #[cfg(test)]
 mod tests;

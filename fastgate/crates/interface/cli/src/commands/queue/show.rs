@@ -5,7 +5,8 @@ use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
-use fastgate_base::progress::waits_for_room;
+use fastgate_base::progress::{Target, runs_long, waits_for_room};
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
 use serde::Serialize;
@@ -81,10 +82,13 @@ fn text(s: &Snapshot) -> String {
     out
 }
 
-/// What each target of the run says that it waits for.
-fn waits(r: &Running) -> impl Iterator<Item = String> + '_ {
-    let targets = r.targets.iter().flatten();
-    targets.filter_map(|t| Some(waits_for_room(&t.name, t.waits.as_ref()?)))
+/// What each target of the run says that it waits for, and what of them has gone on far over its
+/// usual time.
+fn holds(r: &Running) -> impl Iterator<Item = String> + '_ {
+    let targets = r.targets.as_deref().unwrap_or_default();
+    let waits = |t: &Target| Some(waits_for_room(&t.name, t.waits.as_ref()?));
+    let waits = targets.iter().filter_map(waits);
+    waits.chain(runs_long(targets, now_ms(), duration))
 }
 
 fn running_line(r: &Running) -> String {
@@ -102,9 +106,9 @@ fn running_line(r: &Running) -> String {
         .flatten()
         .map(|why| format!(", {why}"))
         .collect();
-    let waits: String = waits(r).map(|why| format!(", {why}")).collect();
+    let holds: String = holds(r).map(|why| format!(", {why}")).collect();
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}, started by {}{orphan}{uncertainty}{waits}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}, started by {}{orphan}{uncertainty}{holds}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -260,7 +264,7 @@ fn why_text(w: &Why) -> String {
             bytes(r.memory),
             duration(r.running_ms)
         );
-        for why in waits(r) {
+        for why in holds(r) {
             let _ = write!(text, "; {why}");
         }
         if let Some(why) = &r.disk_start_block {
@@ -308,6 +312,7 @@ mod profiles;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::progress::Late;
     use fastgate_base::starter::Starter;
     use fastgate_schedule::{Class, Priority};
 
@@ -364,11 +369,28 @@ mod tests {
         }
     }
 
-    /// A run that waits for room to start a command says so on its own line and in `queue why`.
+    /// A run with a test that hangs names it on its own line, however many targets it has.
     #[test]
-    fn a_running_run_tells_the_target_that_waits_for_room() {
+    fn a_running_run_names_the_test_far_over_its_usual_time() {
         let mut r = running(4_200);
-        let target = |name: &str, waits: Option<&str>| fastgate_base::progress::Target {
+        let mut target = target("web", None);
+        let hangs = |test: &str, ago| Late {
+            test: Some(test.into()),
+            started_ms: now_ms() - ago,
+            usual_ms: Some(400),
+            cap_ms: Some(900_000),
+            not_back: None,
+        };
+        target.late = vec![hangs("a::hangs", 123_000), hangs("b", 60_000)];
+        r.targets = Some(vec![target]);
+        let line = running_line(&r);
+        let said = "started by you, web: a::hangs has run 2m03s, usually within 400ms; \
+                    1 more far over their usual time\n";
+        assert!(line.ends_with(said), "{line}");
+    }
+
+    fn target(name: &str, waits: Option<&str>) -> fastgate_base::progress::Target {
+        fastgate_base::progress::Target {
             name: name.into(),
             state: fastgate_base::progress::State::Building,
             started_ms: Some(1),
@@ -378,7 +400,14 @@ mod tests {
             tests: None,
             waits: waits.map(str::to_owned),
             needs: Vec::new(),
-        };
+            late: Vec::new(),
+        }
+    }
+
+    /// A run that waits for room to start a command says so on its own line and in `queue why`.
+    #[test]
+    fn a_running_run_tells_the_target_that_waits_for_room() {
+        let mut r = running(4_200);
         r.targets = Some(vec![target("a", None), target("b", Some("memory is low"))]);
         let said = "b waits for room to start a command: memory is low";
         let line = running_line(&r);

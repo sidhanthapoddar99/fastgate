@@ -8,7 +8,7 @@
 //! [`Mark`]: fastgate_run::verdict_cache::Mark
 
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::{Results, Why};
+use fastgate_cache::ordinary::{Outlives, Results};
 use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
 use serde::de::DeserializeOwned;
@@ -112,7 +112,8 @@ fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopp
     if !left.leaves.is_empty() {
         let store = Results::open_verdict(home, project);
         for leaf in &left.leaves {
-            let end = |store: &Results| store.take_back(leaf, Why::Red(lease)).is_ok();
+            // One that the disk did not confirm is ended all the same.
+            let end = |store: &Results| store.end_all(leaf, lease) != Err(Outlives::NothingWorked);
             ended &= store.as_ref().is_ok_and(end);
         }
     }

@@ -1,6 +1,7 @@
 //! What the view is told, and what it asks of the program.
 
 use super::log::Log;
+use crate::analysis;
 use crate::theme::Scheme;
 use crate::updates::{Errand, UpgradeMove};
 use fastgate_status::Status;
@@ -63,6 +64,11 @@ pub(crate) enum Msg {
     Export(crate::export::ExportMove),
     /// The projects of this machine, or what a removal of some takes or took.
     Projects(crate::projects::Answer),
+    /// What `fastgate analyze` or `fastgate improve` says to what a page asked.
+    Analysed {
+        ask: analysis::Ask,
+        read: Result<analysis::Answer, String>,
+    },
     /// The text of one config file.
     ConfigFile {
         path: String,
@@ -179,6 +185,8 @@ pub(crate) enum Effect {
     Export,
     /// About the projects of this machine: their list, or the removal of some.
     Projects(crate::projects::Errand),
+    /// What a page about many runs asks. Only the one asked last is answered.
+    Analyse(analysis::Ask),
     Quit,
     /// The other fastgate in this program's place takes the terminal, in this process's stead, and
     /// hears where the person is.

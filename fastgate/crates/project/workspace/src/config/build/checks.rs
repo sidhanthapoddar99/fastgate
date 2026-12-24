@@ -6,15 +6,14 @@ use crate::check::{ClippyOptions, Tool, Unit, paths::normalize};
 use crate::config::de::Sourced;
 use crate::config::keys::target::{Rung, TargetDef};
 use fastgate_diag::{Diagnostic, codes};
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub unit: Unit,
     pub timeout: Duration,
-    /// Optional ceiling on the tool's thread parallelism (never enters the pass key).
-    pub threads: Option<NonZeroU32>,
+    /// Whether the tool may use more than one thread at once (never enters the pass key).
+    pub parallel: bool,
 }
 
 pub(super) fn resolve(
@@ -50,7 +49,7 @@ pub(super) fn resolve(
     } else {
         ClippyOptions::default()
     };
-    let threads = resolver.target_threads(name, target.runner, target.rung);
+    let parallel = resolver.target_parallel(name, target.runner, target.rung);
     let mut unit = Unit {
         name: name.to_owned(),
         tool,
@@ -87,7 +86,7 @@ pub(super) fn resolve(
     Some(Check {
         unit,
         timeout,
-        threads,
+        parallel,
     })
 }
 

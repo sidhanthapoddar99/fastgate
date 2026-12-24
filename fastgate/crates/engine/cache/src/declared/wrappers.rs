@@ -2,7 +2,7 @@
 //! program in place of a command. The file on the search path stays the same, and `mise which` names
 //! the tool and never the wrapper.
 
-use super::managers::lists_folders;
+use super::managers::{self, lists_folders};
 use std::path::{Path, PathBuf};
 
 /// Where mise keeps a stand-in for each wrapped command, in its own folder, for all projects.
@@ -17,8 +17,10 @@ pub fn may_be_wrapped(path: &Path) -> Option<PathBuf> {
         shims if shims.ends_with("shims") => shims.parent()?.join(STAND_INS),
         _ => return None,
     };
-    let mise = fastgate_base::path::canonical(stand_ins.join(name)).ok()?;
-    lists_folders(&mise).then_some(mise)
+    let stand_in = stand_ins.join(name);
+    let real = fastgate_base::path::canonical(&stand_in).ok()?;
+    let mise = managers::mise(&stand_in, &real)?;
+    lists_folders(&mise).then_some(real)
 }
 
 #[cfg(all(test, unix))]

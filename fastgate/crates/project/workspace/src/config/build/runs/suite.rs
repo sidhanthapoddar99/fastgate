@@ -61,8 +61,8 @@ pub struct Suite {
     pub executable: Option<PathBuf>,
     /// Words before the tool's.
     pub launcher: Vec<String>,
-    /// The most threads the tool may use. The run's grant decides below it.
-    pub threads: Option<NonZeroU32>,
+    /// Whether its tests may run side by side. The run decides on how many threads.
+    pub parallel: bool,
 }
 
 impl Suite {
@@ -71,6 +71,20 @@ impl Suite {
         match self.tool {
             SuiteTool::Pytest { batch, .. } => batch.map(NonZeroU32::get),
             _ => None,
+        }
+    }
+
+    /// Whether the tool is told how many threads it may use. Unity takes no such number, and a
+    /// pytest suite that is not split runs in one process, or in as many as its own arguments say.
+    pub fn reads_width(&self) -> bool {
+        match self.tool {
+            SuiteTool::Pytest {
+                split,
+                ref database,
+                batch,
+            } => split || database.is_some() || batch.is_some(),
+            SuiteTool::Unity { .. } => false,
+            _ => true,
         }
     }
 
@@ -254,7 +268,7 @@ const SHARED: &[&str] = &[
     "container-images",
     "budget",
     "timeout",
-    "threads",
+    "parallel",
     "needs",
 ];
 
@@ -321,7 +335,7 @@ pub(super) fn kind(
         args: strings(&def.args),
         executable,
         launcher: strings(&def.launcher),
-        threads: def.threads.as_ref().map(|threads| threads.value),
+        parallel: super::side_by_side(def),
     })
 }
 

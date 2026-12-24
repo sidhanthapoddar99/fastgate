@@ -4,6 +4,7 @@
 //! old-style file and its new-style equivalent normalize to the same canonical keys while
 //! preserving original locations and spellings for diagnostics and `config explain`.
 
+pub(in crate::config) mod numbers;
 mod renames;
 
 use renames::Rename;
@@ -73,6 +74,12 @@ pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Fou
         found.deprecated(&entry.key_source, table.old, what);
         prune_empty_tables(tree, &path);
     }
+    numbers::read(tree, kind, found);
+}
+
+/// Reads the old thread numbers of the command line's own layer. Its other keys take new names only.
+pub(super) fn normalize_flags(tree: &mut Node, found: &mut Found) {
+    numbers::read(tree, &LayerKind::Flags, found);
 }
 
 /// What the new key says in place of the old switch.

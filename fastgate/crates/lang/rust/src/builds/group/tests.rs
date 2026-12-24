@@ -2,6 +2,7 @@ mod guests;
 
 use super::*;
 use fastgate_workspace::config::{Find, LoadOptions, load};
+use std::path::Path;
 
 const BOUNDARY: &str = r#"
 [boundary.workspace]
@@ -38,13 +39,17 @@ cwd = "nested"
 
 fn loaded(rust: &str, targets: &str) -> Loaded {
     let dir = tempfile::tempdir().expect("project");
-    std::fs::create_dir(dir.path().join("nested")).expect("nested folder");
+    loaded_in(dir.path(), rust, targets)
+}
+
+fn loaded_in(dir: &Path, rust: &str, targets: &str) -> Loaded {
+    std::fs::create_dir(dir.join("nested")).expect("nested folder");
     fastgate_workspace::config::migrate::write_test_project(
-        dir.path().join("fastgate.toml"),
+        dir.join("fastgate.toml"),
         format!("{BOUNDARY}{rust}{targets}"),
     )
     .expect("config");
-    load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("loads")
+    load(&LoadOptions::files_only(Find::Upward(dir.into()))).expect("loads")
 }
 
 fn config(rust: &str) -> Config {
@@ -398,4 +403,27 @@ needs = ["generate"]
         together(&config, &names(&["ab", "cd"])),
         [names(&["a", "b", "c", "d"])]
     );
+}
+
+#[test]
+fn runs_lock_one_folder_only_when_all_of_them_build_there() {
+    let folder = |targets: &str| {
+        let dir = tempfile::tempdir().expect("project");
+        let loaded = loaded_in(dir.path(), "", targets);
+        let manifest = "[workspace]\n";
+        std::fs::write(dir.path().join("Cargo.toml"), manifest).expect("manifest");
+        let runs: Vec<_> = loaded.config.runs.values().collect();
+        crate::builds::locked_folder(&loaded.root, &runs)
+    };
+    let target = |name: &str, more: &str| {
+        format!("[target.{name}]\nboundary = \"workspace\"\npackages = [\"{name}\"]\n{more}\n")
+    };
+    let (one, two) = (target("one", ""), target("two", ""));
+    let name = folder(&format!("{one}{two}")).expect("one folder");
+    assert!(name.contains("/target/debug"), "{name}");
+    let elsewhere = ["profile = \"release\"", "target-dir = \"other\""];
+    for other in elsewhere {
+        let two = target("two", other);
+        assert_eq!(folder(&format!("{one}{two}")), None, "{other}");
+    }
 }

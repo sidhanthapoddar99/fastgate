@@ -23,7 +23,12 @@ use std::path::Path;
 /// The question whose answer settles `query`, when `query` asks mise for a program.
 pub(super) fn folders_of(query: &ToolQuery) -> Option<ToolQuery> {
     (is_manager_which(query) && lists_folders(Path::new(&query.program)))
-        .then(|| ToolQuery::new(&query.program, ["bin-paths"], &query.cwd))
+        .then(|| folders(&query.program, &query.cwd))
+}
+
+/// The question that has the folders of the tools which `mise` uses in `cwd` for an answer.
+pub(super) fn folders(mise: &str, cwd: &Path) -> ToolQuery {
+    ToolQuery::new(mise, ["bin-paths"], cwd)
 }
 
 /// What `query` answers when mise lists `folders`, or `None` when they cannot tell.

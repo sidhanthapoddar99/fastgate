@@ -1,7 +1,9 @@
 //! What the live view may ask of this program: the end of a log, a saved theme, a newer fastgate,
 //! and whether someone asked it to stop.
 
+use crate::commands::{analyze, improve};
 use fastgate_queue::launch::Interrupt;
+use fastgate_tui::analysis::{Answer, Ask};
 use fastgate_tui::updates::Updates;
 use fastgate_tui::{LogText, Scheme};
 use std::io::{Read, Seek, SeekFrom};
@@ -222,6 +224,18 @@ impl fastgate_tui::Actions for Local {
 
     fn stop_asked(&self) -> bool {
         self.stop.requested()
+    }
+
+    fn analyze(&self, ask: &Ask) -> Result<Answer, String> {
+        let answer = match ask {
+            Ask::Analyze(words) => analyze::live::answer(words)
+                .map(Box::new)
+                .map(Answer::Analyzed),
+            Ask::Improve { project } => improve::live::answer(project.as_deref())
+                .map(Box::new)
+                .map(Answer::Improved),
+        };
+        answer.map_err(said)
     }
 
     fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String> {

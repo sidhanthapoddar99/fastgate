@@ -85,6 +85,7 @@
             "disk-paths",
             "slot",
             "lock",
+            "builds",
             "behind-lock",
             "behind-starved",
             "behind-alone",

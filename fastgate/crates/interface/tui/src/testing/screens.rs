@@ -98,16 +98,16 @@ fn readable(buffer: &Buffer, theme: &Theme, at: &str) {
     }
 }
 
-/// The time line's box and the table in it, whose numbers would be cut at its edge.
-fn time_line(cx: &crate::cx::Cx<'_>, run: &crate::app::opened::Opened, size: (u16, u16), at: &str) {
-    let inside =
-        crate::widgets::panel::inner(crate::shell::opened::Plan::of(cx, run, size).timeline);
-    let rows = usize::from(inside.height);
-    let Some(time) = crate::pages::opened::TimeBox::of(run, rows).filter(|_| rows > 0) else {
+/// The box of the time line with the table in it, whose numbers would be cut at its edge, or of
+/// the graph in its place.
+fn picture(cx: &crate::cx::Cx<'_>, run: &crate::app::opened::Opened, size: (u16, u16), at: &str) {
+    let plan = crate::shell::opened::Plan::of(cx, run, size);
+    let inside = crate::widgets::panel::inner(plan.picture);
+    let Some(drawn) = plan.drawn.filter(|_| inside.height > 0) else {
         return;
     };
-    let lines = time.lines(cx, inside.width);
-    assert_eq!(lines.len(), rows, "{at}: the time line");
+    let lines = drawn.lines(cx, inside.width);
+    assert_eq!(lines.len(), usize::from(inside.height), "{at}: the picture");
     for line in lines {
         assert!(line.width() <= usize::from(inside.width), "{at}: {line}");
     }
@@ -126,7 +126,7 @@ fn room(stage: &mut Stage, at: &str) {
         let room = Plan::of(&cx, run, app.size).log_room();
         let log = crate::pages::opened::log(&cx, run, room);
         assert!(log.lines.len() <= usize::from(room.rows), "{at}: the log");
-        time_line(&cx, run, app.size, at);
+        picture(&cx, run, app.size, at);
         return;
     }
     let tiles = shown.model.tiles(&cx);

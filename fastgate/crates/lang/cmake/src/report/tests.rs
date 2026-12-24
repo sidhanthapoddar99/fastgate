@@ -157,3 +157,21 @@ fn a_line_of_ctest_gives_the_result_at_once() {
         assert_eq!(seen, expected, "{text}");
     }
 }
+
+#[test]
+fn a_start_names_its_test_and_no_other_line_does() {
+    let tests = listed(&["a", "b: c", "twice", "twice"]);
+    let start = |line: &str| super::start(line, &tests).map(|id| id.0.clone());
+    assert!(start("    Start 1: a").is_some());
+    assert_eq!(start("    Start 1: a"), start("      Start  1: a"));
+    assert!(start("    Start 2: b: c").is_some());
+    for line in [
+        "    Start 3: twice",
+        "    Start 9: gone",
+        "    Start a: a",
+        "1/2 Test #1: a ....   Passed    0.02 sec",
+        "Start",
+    ] {
+        assert_eq!(start(line), None, "{line}");
+    }
+}

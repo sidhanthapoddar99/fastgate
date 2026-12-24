@@ -4,6 +4,7 @@
 //! [`codes`], with the exit class, a one-line title and the long form that `fastgate explain` prints,
 //! so a code means the same thing everywhere and can be looked up.
 
+pub mod blocked;
 pub mod cause;
 pub mod codes;
 pub mod findings;

@@ -197,12 +197,12 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let own_folder = "target-dir = 'target-later'\n";
     let parts = format!(
         "[target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n{}{}",
-        rust("first", &format!("{part}threads = 3\n")),
+        rust("first", &format!("{part}parallel = true\n")),
         rust("later", &format!("{part}{own_folder}"))
     );
     let after_steps = format!(
         "[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}",
-        rust("first", "needs = ['one']\nthreads = 3\n"),
+        rust("first", "needs = ['one']\nparallel = true\n"),
         rust("later", &format!("needs = ['two']\n{own_folder}"))
     );
     for (config, targets) in [
@@ -256,7 +256,7 @@ fn kills_its_worker() {
     let later = filling(8);
     let config = format!(
         "[share]\ncpu = '4'\n{}\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nthreads = 3\n\
+         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nparallel = true\n\
          [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
          target-dir = 'target-later'\nneeds = ['running']\n",
         step_until("running", &["runs-a", "runs-b", "runs-c"]),
@@ -336,11 +336,12 @@ fn a_target_that_waits_to_build_again_holds_no_slot() {
     assert_eq!(doc["cases"]["passed"], 72, "{doc}");
 }
 
-/// A command requests up to `threads` seats. Every granted seat must be
+/// A command that can use every thread, and is offered up to `threads`. Every granted seat must be
 /// free for the command to take, even as the Rust worker asks for it too.
 fn seated(name: &str, threads: usize, seconds: &str, first: &str) -> String {
+    let parallel = threads > 1;
     format!(
-        "[target.{name}]\nrunner = 'command'\nthreads = {threads}\ntimeout = '30s'\ncommand = ['sh', '-c', \"\"\"\n\
+        "[target.{name}]\nrunner = 'command'\nparallel = {parallel}\ntimeout = '30s'\ncommand = ['sh', '-c', \"\"\"\n\
          {first}\nset -C\n[ $FASTGATE_LEASE_THREADS -ge 1 ] && [ $FASTGATE_LEASE_THREADS -le {threads} ] || exit 1\nmkdir -p seats\nfor seat in 0 1 2 3; do\n  \
          if [ $# -lt $FASTGATE_LEASE_THREADS ] && (: > seats/$seat) 2>/dev/null; then set -- $* seats/$seat; fi\n\
          done\n[ $# = $FASTGATE_LEASE_THREADS ] || exit 1\nsleep {seconds}\nrm $*\n\"\"\", 'sh']\n"
@@ -439,16 +440,16 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
 fn cases_run_on_the_free_slots_while_a_wide_command_waits_for_other_commands() {
     let hold = |name: &str| {
         format!(
-            "[target.{name}]\nrunner = 'command'\nthreads = 1\ntimeout = '30s'\ncommand = ['sh', '-c', \
+            "[target.{name}]\nrunner = 'command'\nparallel = false\ntimeout = '30s'\ncommand = ['sh', '-c', \
              'n=0; until [ -e case-marks/b0 ] && [ -e case-marks/b1 ]; do n=$((n+1)); \
              [ $n -lt 500 ] || exit 1; sleep 0.02; done']\n"
         )
     };
     let config = format!(
         "[share]\ncpu = '6'\n{}{}{}\
-         [target.a4]\nrunner = 'command'\nthreads = 2\ncommand = ['true']\n\
+         [target.a4]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n\
          [target.other]\nrunner = 'rust'\npackages = ['other']\nlib = true\n\
-         [target.wide]\nrunner = 'command'\nthreads = 6\ncommand = ['true']\n",
+         [target.wide]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n",
         hold("a1"),
         hold("a2"),
         hold("a3"),

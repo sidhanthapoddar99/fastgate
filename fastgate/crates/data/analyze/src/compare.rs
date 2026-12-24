@@ -47,6 +47,18 @@ pub struct Table<K> {
     pub alone_in_all: usize,
 }
 
+impl<K> Table<K> {
+    /// The three numbers of a run by name, how many pairs differ in each, and the words for the
+    /// two ways to differ: less time is faster.
+    pub fn numbers(&self) -> [(&'static str, &Counts, [&'static str; 2]); 3] {
+        [
+            ("time", &self.time, ["faster", "slower"]),
+            ("core time", &self.core, ["less", "more"]),
+            ("threads used", &self.threads_used, ["less", "more"]),
+        ]
+    }
+}
+
 /// What became of the runs of one side.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Taken {

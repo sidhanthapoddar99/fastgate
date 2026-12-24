@@ -666,9 +666,10 @@ pub(super) fn gate_launch(
         .exit;
     // However the worker ended. A queue that cannot be told now starts no later rung either.
     let _ = lease.end_loans();
+    let mut warnings = Vec::new();
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
         let lease = (lease, super::Stands::Inside);
-        work.settle_open_ends(home, lease, interrupt.requested());
+        warnings = work.settle_open_ends(home, lease, interrupt.requested());
     }
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
@@ -681,6 +682,7 @@ pub(super) fn gate_launch(
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
+    let outcome = outcome.diagnostics(warnings);
     keep_timings(ctx, home, work, &outcome, timing.into_iter().collect());
     Ok(outcome)
 }
@@ -730,11 +732,24 @@ pub(in crate::commands) fn selected_leaves<'a>(
         .map(|name| (name.as_str(), &runs[name].kind))
 }
 
-/// A serial run can use at most the largest of its targets’ ceilings.
+/// The most threads that `name` can use when it has a run to itself, or `None` when that is all the
+/// run gets.
+pub(super) fn lone_width(loaded: &Loaded, name: &str) -> Option<u32> {
+    let run = &loaded.config.runs[name];
+    let copies = loaded.copy_width(run);
+    match run.kind {
+        _ if run.kind.one_thread() => Some(1),
+        // It starts one process for each copy, and no more.
+        RunKind::Command { .. } if copies > 1 => Some(copies),
+        _ => None,
+    }
+}
+
+/// A serial run can use at most what the widest of its targets can.
 pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
     let mut most = (!work.picked.targets.is_empty()).then_some(1);
-    for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
-        let own = kind.most_threads().map(std::num::NonZeroU32::get);
+    for (name, _) in selected_leaves(&work.loaded.config, &work.picked.targets) {
+        let own = lone_width(work.loaded, name);
         most = most.zip(own).map(|(most, own)| most.max(own));
     }
     if let Some(most) = most {
@@ -790,6 +805,7 @@ pub(super) fn request(
         cap,
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap,
     };
     queue.size_first(&mut request, ceiling)?;

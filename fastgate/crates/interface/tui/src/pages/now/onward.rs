@@ -20,10 +20,7 @@ pub(super) fn enter(cx: &Cx<'_>, row: Row<'_>) -> Enter {
 fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
     let scope = Scope {
         project: Some(project.to_owned()),
-        range: cx.scope.range,
-        look: cx.scope.look,
-        narrowed: cx.scope.narrowed,
-        temporary: cx.scope.temporary,
+        ..cx.scope.clone()
     };
     // The page itself says whether it would have a row, so the two cannot disagree.
     let there = Cx {

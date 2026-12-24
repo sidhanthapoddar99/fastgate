@@ -59,6 +59,7 @@ for value in $WORKER_TOKENS; do echo "worker reports $value"; done
 echo used >> "$LOG"
 "#;
 fn fixture(threads: u32, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
+    let parallel = threads > 1;
     let storage = tempfile::tempdir().unwrap();
     let root = storage.path();
     with_fixture(
@@ -78,7 +79,7 @@ fn fixture(threads: u32, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &st
                 &file,
                 fs::read_to_string(&file)
                     .unwrap()
-                    .replace("[target.a]", &format!("[target.a]\nthreads={threads}")),
+                    .replace("[target.a]", &format!("[target.a]\nparallel={parallel}")),
             )
             .unwrap();
             common::commit(dir, "private copies");
@@ -279,7 +280,7 @@ stop: []
             &file,
             fs::read_to_string(&file)
                 .unwrap()
-                .replace("[target.a]", "[target.a]\nthreads=3"),
+                .replace("[target.a]", "[target.a]\nparallel=true"),
         )
         .unwrap();
         common::write(
@@ -313,7 +314,7 @@ fn serial_batches_continue_after_a_failed_start_only_if_cleanup_succeeded() {
                 &api,
                 fs::read_to_string(&api)
                     .unwrap()
-                    .replace("[target.b]", "[target.b]\nthreads=3")
+                    .replace("[target.b]", "[target.b]\nparallel=true")
                     .replace("['web']", "['shared','web']"),
             )
             .unwrap();

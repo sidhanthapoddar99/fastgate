@@ -7,7 +7,7 @@ const OTHER: &str = ".fastgate/resources/second.yaml";
 #[test]
 fn copies_range_validation_and_binding() {
     let recipe = format!("{RANGE}{SERVICE}{READY}");
-    let suite = format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nthreads=8\n");
+    let suite = format!("{BOUND}[target.t]\nrunner='pytest'\nsplit=false\nparallel=true\n");
     let loaded = loads(&[(MAIL, &recipe), (API, &suite)]);
     for rows in [
         crate::config::show::set_values(&loaded),
@@ -64,7 +64,7 @@ fn copies_range_validation_and_binding() {
     }
     refused(&[
         (MAIL, &recipe.replace("min: 2", "min: 4")),
-        (API, &suite.replace("threads=8", "threads=2")),
+        (API, &suite.replace("parallel=true", "parallel=false")),
     ]);
 }
 

@@ -38,6 +38,7 @@
           "enum": ["every_change_ignored", null],
           "description": "Verified reason an empty run passed, when there was one."
         },
+        "widths": { "$ref": "envelope.json#/$defs/widths" },
         "stopped": {
           "oneOf": [
             { "type": "null" },
@@ -1099,7 +1100,7 @@
           "additionalProperties": false,
           "properties": {
             "budget_ms": { "type": "integer", "minimum": 0 },
-            "threads": { "type": "integer", "minimum": 1 },
+            "parallel": { "type": "boolean", "description": "Whether the target may use more than one thread at once. Only there when that is not what its runner does without the setting." },
             "timeout_ms": { "type": "integer", "minimum": 0 }
           }
         },

@@ -4,10 +4,11 @@
 
 use crate::runview::failures::Failure;
 use fastgate_base::progress::State;
+use fastgate_base::time::millis;
 use fastgate_diag::room::Room;
 use fastgate_exec::process::room::Told;
 use fastgate_run::driver::{CaseEvent, Event};
-use fastgate_run::{Reported, TargetStatus};
+use fastgate_run::{Reported, TargetStatus, running};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +45,13 @@ pub(crate) enum Seen {
         target: String,
         status: Ended,
     },
+    /// The tests of a target, or of one part of it, that have run for a while: all of them, in
+    /// place of those told before. It comes only when they are others than before.
+    Tests {
+        target: String,
+        part: Option<String>,
+        tests: Vec<LongTest>,
+    },
     /// A step that targets of the run need started, or ended, and then whether it passed.
     Step {
         name: String,
@@ -62,6 +70,19 @@ pub(crate) struct CaseSeen {
     pub ms: Option<u64>,
     /// The failure as an agent reads it, for a failed or timed-out case.
     pub failure: Option<Failure>,
+}
+
+/// A test that has run for a while. It says how long and not since when, because the clock of
+/// another machine may differ.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LongTest {
+    pub test: String,
+    pub ran_ms: u64,
+    /// The time that 19 of 20 of its passes stayed within.
+    pub usual_ms: Option<u64>,
+    /// What it may take at most.
+    pub cap_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +146,21 @@ impl Seen {
         }
     }
 
+    /// The tests that have run for a while, as the engine told of them.
+    pub(crate) fn tests(told: &running::Told<'_>) -> Self {
+        let tests = told.tests.iter().map(|test| LongTest {
+            test: test.test.clone(),
+            ran_ms: millis(test.ran),
+            usual_ms: test.usual.map(millis),
+            cap_ms: millis(test.cap),
+        });
+        Self::Tests {
+            target: told.target.into(),
+            part: told.part.map(str::to_owned),
+            tests: tests.collect(),
+        }
+    }
+
     /// The runner's event as seen, with the failure filled in for a failed case while `failures`
     /// allows. `rerun` is how the run was started, for the failure's rerun command.
     pub(crate) fn of(event: Event<'_>, rerun: &str, failures: bool) -> Self {
@@ -167,7 +203,7 @@ fn case_seen(case: &CaseEvent<'_>, rerun: &str, failures: bool) -> CaseSeen {
         part: case.part.map(str::to_owned),
         case: case.result.id.0.clone(),
         outcome,
-        ms: case.result.duration.map(fastgate_base::time::millis),
+        ms: case.result.duration.map(millis),
         failure: failures
             .then(|| crate::runview::failures::observed(case, rerun))
             .flatten(),

@@ -254,7 +254,7 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     // The list names its kind and test, and leaves the words to the detail.
     let row = line(&screen, "▌✗");
     assert!(!row.contains("word"), "{row}");
-    let says = &screen[screen.find("── Why").expect("what it says")..];
+    let says = &screen[screen.find("│ Why ").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
     }

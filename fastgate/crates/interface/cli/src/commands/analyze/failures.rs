@@ -2,12 +2,12 @@
 //! state.
 
 use super::args::{Asked, filters_but};
+use super::many::Many;
 use super::page::{Column, Page, count, maybe, moment, time};
-use super::source::{self, Source, Told};
+use super::source::{self, Told};
 use super::summary::{id, of_project, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
-use fastgate_analytics::commands;
 use fastgate_analyze::{BothWays, Failures, Met, Read};
 
 pub(super) const DOC: Doc = Doc {
@@ -58,18 +58,15 @@ pub(super) fn command() -> Command {
 }
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let source = Source::open(m)?;
-    let asked = Asked::read(&source, m)?;
-    let runs: Vec<&commands::Command> = asked.runs.iter().collect();
-    let read = Read::of(&runs);
-    let failures = fastgate_analyze::failures(&runs, asked.filter.target.as_deref(), asked.top);
-    Ok(Outcome::new()
-        .text(page(&source.told, &asked, &read, &failures))
-        .field("source", &source.told)
-        .field("period", asked.period)
-        .field("filter", &asked.filter)
-        .field("read", &read)
-        .field("failures", &failures))
+    let many = read(m)?;
+    let text = page(&many.source.told, &many.asked, &many.read, &many.found);
+    Ok(many.outcome("failures", text))
+}
+
+pub(super) fn read(m: &ArgMatches) -> Result<Many<Failures>, Failure> {
+    Many::of(m, |runs, asked| {
+        fastgate_analyze::failures(runs, asked.filter.target.as_deref(), asked.top)
+    })
 }
 
 fn page(told: &Told, asked: &Asked, read: &Read, failures: &Failures) -> String {

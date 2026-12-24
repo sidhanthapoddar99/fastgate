@@ -7,7 +7,7 @@ use std::fs;
 const TARGET: &str = r#"
 [target.t]
 runner = "command"
-threads = 2
+parallel = true
 per-file = { files = ["specs/*.spec"], command = ["/bin/sh", "run.sh", "{file}"] }
 "#;
 
@@ -210,7 +210,10 @@ printf '<testsuite>%s</testsuite>\n' "$row" > "$FASTGATE_JUNIT"
 
 #[test]
 fn fail_fast_does_not_launch_the_files_after_a_verified_failure() {
-    let sample = fixture(&TARGET.replace("threads = 2", "threads = 1"), SCRIPT);
+    let sample = fixture(
+        &TARGET.replace("parallel = true", "parallel = false"),
+        SCRIPT,
+    );
     fs::write(sample.dir.path().join("specs/a.spec"), "fail\n").unwrap();
     let stopped = run(&sample, &[], 1);
     assert_launches(&stopped, &["a.spec"]);

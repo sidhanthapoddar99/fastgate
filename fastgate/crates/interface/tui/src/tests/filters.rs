@@ -243,11 +243,12 @@ fn the_open_tab_and_the_chip_in_use_stand_out_and_no_two_chips_touch() {
 fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool {
     use crate::shell::bars::filter::Chip;
     match chip {
-        Chip::Tab(tab) => tab == app.scope.look.tab,
+        Chip::Tab(tab) => crate::model::look::Tab::ALL[tab] == app.scope.look.tab,
         Chip::Days(days) => days == app.scope.look.days,
         Chip::Project => app.scope.project.is_some(),
         Chip::Narrowed => app.scope.narrowed,
         Chip::Temporary => app.scope.temporary,
+        Chip::Source | Chip::Against => false,
     }
 }
 
@@ -358,7 +359,7 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
     );
     assert_eq!(counted(&mut s), sums + 2, "and the day sums count them");
     assert!(s.screen(160, 48).contains("n  narrowed shown"));
-    for page in ["3", "4", "5", "6", "7"] {
+    for page in ["3", "4", "5", "6"] {
         s.press(page);
         let screen = s.screen(160, 48);
         assert!(
@@ -419,7 +420,7 @@ fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
         ("4", "usual time counts full runs only"),
         ("5", "wrote"),
         ("6", "every chart"),
-        ("7", "the week's sums"),
+        ("7", "This page counts every run"),
     ] {
         let mut s = Stage::new(story());
         s.press(&format!("{page} ?"));

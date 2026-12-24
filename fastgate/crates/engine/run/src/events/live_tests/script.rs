@@ -189,3 +189,27 @@ fn a_jest_that_stops_early_is_a_fault_or_a_failure() {
     );
     assert!(!ran.success && results(&ran.events).iter().any(|case| case.1 == Failed));
 }
+
+/// Jest says which case runs, in its own process and in its workers. Only a case of its own process
+/// is the one to blame when that process dies.
+#[test]
+#[ignore = "requires node and FG_EVENTS_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_says_what_runs_also_in_its_workers() {
+    let files = [
+        ("a.test.js", "test('one', () => {}); test('two', () => {});"),
+        ("b.test.js", "test('three', () => {});"),
+    ];
+    for (args, own) in [(["-i"], true), (["--maxWorkers=2"], false)] {
+        let ran = jest(&files, &args);
+        let now = ran.events.iter().filter_map(|event| match event {
+            Event::Now(now) => Some((now.key.id().0, now.own)),
+            _ => None,
+        });
+        let mut now: Vec<_> = now.collect();
+        now.sort();
+        let cases = ["a.test.js", "a.test.js one", "a.test.js two"];
+        let cases = cases.into_iter().chain(["b.test.js", "b.test.js three"]);
+        let expected: Vec<_> = cases.map(|case| (case.to_owned(), own)).collect();
+        assert_eq!(now, expected, "{args:?}");
+    }
+}

@@ -1,6 +1,10 @@
 //! What a running run does now, as the run writes it for everyone who looks at the
 //! machine's queue: a view draws it, and nothing decides a result by it.
 
+mod late;
+
+pub use late::{Late, far_over, longest_late, ran_until_stop};
+
 use fastgate_diag::room::ROOM;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -38,6 +42,14 @@ impl State {
 /// `None` once the usual time is over: from then on nobody knows, and a number would be a guess.
 pub fn time_left(usual: Duration, spent: Duration) -> Option<Duration> {
     usual.checked_sub(spent).filter(|left| !left.is_zero())
+}
+
+/// What of a run's `targets` has gone on longest far over its usual time, at `now_ms`, in the words
+/// of [`longest_late`].
+pub fn runs_long(targets: &[Target], now_ms: u64, took: impl Fn(u64) -> String) -> Option<String> {
+    let named = targets.iter().map(|t| (t.name.as_str(), &t.late));
+    let late = named.flat_map(|(name, late)| late.iter().map(move |late| (name, late)));
+    longest_late(late, now_ms, took)
 }
 
 /// `web waits for room to start a command: available memory is …`.
@@ -92,4 +104,7 @@ pub struct Target {
     /// The names of the steps it needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// What of it has gone on far longer than it usually does, the longest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late: Vec<Late>,
 }

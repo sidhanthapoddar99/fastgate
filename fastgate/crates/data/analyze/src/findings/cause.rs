@@ -86,17 +86,24 @@ fn told<'a>(met: &Met<'a>, claims: Vec<Claim<'a>>) -> Option<Found<'a>> {
     let last = claims.last()?.run;
     let line = cause.lines.iter().find(|line| !line.is_empty());
     let line = line.or(cause.location.as_ref()).map(|line| clip(line));
-    let all = met.runs.len();
+    let line = line.unwrap_or_default();
+    let times = count(met.runs.len(), "time");
+    let first = match about.target.is_empty() {
+        true => String::new(),
+        false => format!("{about}: "),
+    };
+    let says = match line.is_empty() {
+        true => String::new(),
+        false => format!(", {line}"),
+    };
     Some(Found {
         rule: Rule::SameCause,
         about: (!about.target.is_empty()).then_some(about),
+        title: format!("{first}red {times}{says}"),
         message: Box::new(move |time| {
-            format!(
-                "{} of {about} were red for one cause, and those after the first took {time}",
-                count(all, "run")
-            )
+            format!("{first}red {times} for one cause, and the runs after the first took {time}")
         }),
-        evidence: format!("it says: {}", line.unwrap_or_default()),
+        evidence: format!("it says: {line}"),
         sure: Sure::AtMost,
         why: "a run that was red for several causes counts whole, for the one that most runs met"
             .to_owned(),

@@ -105,7 +105,7 @@ cpu = "3"
 [target.rust]
 runner = "rust"
 manifest = "Cargo.toml"
-threads = 2
+parallel = true
 timeout = "90s"
 
 [target.peer]

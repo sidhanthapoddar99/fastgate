@@ -5,6 +5,7 @@
 mod activity;
 mod commands;
 mod disks;
+mod graph;
 mod history;
 mod insights;
 mod machine;
@@ -20,6 +21,7 @@ pub use commands::{
     TargetPhases, Writes,
 };
 pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
+pub use graph::{RunGraph, ScriptCost, TargetNeeds, UnitCost};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };

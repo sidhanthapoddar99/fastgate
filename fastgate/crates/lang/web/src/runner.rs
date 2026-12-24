@@ -110,7 +110,7 @@ impl WebRunner<'_> {
             chosen: &chosen,
             paths,
             folder: temp.path(),
-            width: fastgate_run::width::test_width(self.suite.threads, ctx.width),
+            width: fastgate_run::width::test_width(self.suite.parallel, ctx.width),
         };
         let mut results = Results::new(filter, sink);
         let _run = fastgate_base::trace::target_span("web_test", ctx.target);

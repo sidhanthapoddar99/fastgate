@@ -31,6 +31,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
                 cap: Default::default(),
                 expected_ms: None,
                 pace: None,
+                builds: None,
                 checkout_cap: Default::default(),
             },
             Wait::No,

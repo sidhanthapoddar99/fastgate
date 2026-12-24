@@ -52,7 +52,7 @@
     },
     "cache-inputs": {
       "$ref": "#/$defs/CacheInputs",
-      "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+      "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
       "default": "auto"
     },
     "path-independent": {
@@ -247,11 +247,9 @@
       "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
       "minLength": 1
     },
-    "threads": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 1,
-      "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+    "parallel": {
+      "type": "boolean",
+      "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
     },
     "split": {
       "type": "boolean",
@@ -450,7 +448,7 @@
         },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
           "default": "auto"
         },
         "path-independent": {
@@ -645,11 +643,9 @@
           "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
           "minLength": 1
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command cannot, unless this is\n`true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`."
         },
         "split": {
           "type": "boolean",

@@ -142,7 +142,7 @@ impl<'a> Plan<'a> {
             let [target] = targets.as_slice() else {
                 return None;
             };
-            work.loaded.config.runs[target].kind.command_width()
+            machine::lone_width(work.loaded, target)
         });
         let lease = queue.retain_outputs(lease, checkout)?;
         let mut reserved = machine::Reserved::new(

@@ -131,6 +131,7 @@ pub fn drive<R: Runner + ?Sized>(
             streamed: sink.results,
             faults: executed.faults,
             warnings: executed.warnings,
+            cut: Vec::new(),
             budget: ctx.run.budget,
             pressure: Pressure::NotApplicable,
         },

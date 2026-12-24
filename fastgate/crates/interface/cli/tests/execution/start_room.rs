@@ -216,7 +216,7 @@ fn case() {{
     let package = "[package]\nname = 'fills'\nversion = '0.1.0'\nedition = '2024'\n";
     s.write("Cargo.toml", package);
     fixture::lock(s.dir.path(), "fills");
-    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nthreads = 1\n";
+    let target = "[target.fills]\nrunner = \"rust\"\nlib = true\nparallel = false\n";
     s.write("fastgate.toml", &common::bounded(target));
     let mut run = s.command();
     run.args(["run", "--json"])

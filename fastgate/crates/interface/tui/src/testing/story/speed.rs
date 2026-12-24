@@ -4,7 +4,7 @@
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, HARBOR, MINUTE, NOW, tree};
 use fastgate_status::{
     Analytics, Builds, CaseLists, CaseTimes, Insight, InsightProject, Part, ProjectInsights,
-    Timings, Tracked, UnitKind, WorktreeBuild,
+    StatusSet, Timings, Tracked, UnitKind, WorktreeBuild,
 };
 use std::collections::BTreeMap;
 
@@ -101,7 +101,7 @@ fn cases() -> CaseLists {
 }
 
 /// What the projects' own analysis found when their last runs ended.
-pub(super) fn insights() -> ProjectInsights {
+pub(crate) fn insights() -> ProjectInsights {
     let slower = |target: &str, before: u64, now: u64| Insight {
         code: "FG6914".into(),
         target: target.into(),
@@ -137,7 +137,19 @@ pub(super) fn insights() -> ProjectInsights {
         next: times("fastgate"),
         strength: 14_200,
     };
-    // Each with a history: one in progress, one never looked at, one called fixed that came back.
+    let slowest = Insight {
+        code: "FG6911".into(),
+        target: "fastgate".into(),
+        kind: UnitKind::Test,
+        subject: None,
+        evidence: BTreeMap::from([("share_bp".into(), 6_100)]),
+        message: "Review the 20 slowest cases in fastgate. They account for 61% of measured case \
+                  time. Split the slow tests or move them to a separate target."
+            .into(),
+        next: times("fastgate"),
+        strength: 6_100,
+    };
+    // Each with a history: one in progress, two never looked at, one called fixed that came back.
     let followed = |s: &Insight, id: &str, status: &str, (seen, days): (u64, u64)| Tracked {
         key: s.key(),
         id: id.into(),
@@ -148,10 +160,15 @@ pub(super) fn insights() -> ProjectInsights {
         first: Some(super::runs::shown_by(&format!("first of {id}"))),
         last_seen_ms: Some(READ),
         last: Some(super::runs::shown_by(id)),
-        set: None,
+        set: (status != "not-started").then(|| StatusSet {
+            by: "person".into(),
+            at_ms: READ - 86_400_000,
+            fastgate: Some("0.1.230".into()),
+        }),
     };
     let tracked = [
         followed(&split, "5a1c09e2", "in-progress", (6, 4)),
+        followed(&slowest, "7e20b6a4", "not-started", (5, 4)),
         followed(
             &slower("fastgate", 152, 192),
             "0b7d4f13",
@@ -177,7 +194,7 @@ pub(super) fn insights() -> ProjectInsights {
     };
     ProjectInsights {
         projects: vec![
-            of(FASTGATE, vec![split, slower("fastgate", 152, 192)]),
+            of(FASTGATE, vec![split, slowest, slower("fastgate", 152, 192)]),
             of(HARBOR, vec![slower("api", 116, 152)]),
         ],
         read_at_ms: READ,

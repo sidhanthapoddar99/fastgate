@@ -107,6 +107,50 @@ pub struct Disable {
     pub reason: String,
 }
 
+/// Why a target reuses nothing when its failure could not be written down in another way. An empty
+/// marker, which fits on a full disk, says the same.
+pub(crate) const NOT_WRITTEN: &str = "a failure could not be written down, such as on a full disk";
+
+/// Why the marker at `marker` keeps its target from reuse. `None` when there is none, or when it
+/// cannot be read.
+pub(crate) fn disabled_reason(marker: &Path) -> Option<String> {
+    let bytes = regular::read(marker, MAX_REASON).ok()??;
+    if bytes.is_empty() {
+        return Some(NOT_WRITTEN.to_owned());
+    }
+    let saved: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    saved.get("reason")?.as_str().map(str::to_owned)
+}
+
+/// The most bytes of a marker.
+const MAX_REASON: usize = 16 << 10;
+
+/// A disk on which nothing but a deletion works, which no test can fill.
+#[cfg(test)]
+pub(crate) mod full {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static FULL: Cell<bool> = const { Cell::new(false) });
+
+    /// Fails while the disk is full. Asked before the store makes a file.
+    pub(crate) fn refuse() -> io::Result<()> {
+        match FULL.get() {
+            true => Err(io::ErrorKind::StorageFull.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Does `step` with a full disk, for this thread alone.
+    #[cfg(unix)]
+    pub(crate) fn during<T>(step: impl FnOnce() -> T) -> T {
+        FULL.set(true);
+        let done = step();
+        FULL.set(false);
+        done
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum LockMode {
     Shared,

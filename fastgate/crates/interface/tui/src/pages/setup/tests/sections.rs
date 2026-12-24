@@ -120,12 +120,12 @@ fn with_files() -> Catalogue {
     let mut catalogue = settings_story();
     let root = catalogue.root.clone().unwrap_or_default();
     let web = format!("{root}/.fastgate/boundaries/web.toml");
-    let threads = catalogue
+    let parallel = catalogue
         .entries
         .iter_mut()
-        .find(|e| e.key == "test.threads");
-    threads.expect("the story has it").set = vec![Held {
-        value: "6".into(),
+        .find(|e| e.key == "test.parallel");
+    parallel.expect("the story has it").set = vec![Held {
+        value: "false".into(),
         from: From::Layer(Layer::Project),
         file: format!("{web}:3"),
     }];
@@ -162,7 +162,7 @@ fn the_project_s_other_files_are_rows_and_a_value_set_there_names_its_file() {
         "{local}"
     );
     assert!(
-        line(&project, "threads ").contains(".fastgate/boundaries/web.toml"),
+        line(&project, "parallel ").contains(".fastgate/boundaries/web.toml"),
         "{project}"
     );
     // The project's own shape comes first, and its files last.

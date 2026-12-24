@@ -89,6 +89,31 @@ pub fn write_unflushed_with(
         .map_err(|e| fail(path, "renamed into place", e.error))
 }
 
+/// A file that is in its place, where every reader sees it, and that the disk may not hold yet.
+#[derive(Debug)]
+#[must_use = "a power cut can lose the file until it is flushed"]
+pub struct Landed(File);
+
+/// As [`write_unflushed`], for a file whose loss would give a wrong answer and whose writer has a
+/// lock. It puts the file in its place under the lock and lets go of the lock before it waits for
+/// the disk in [`Landed::flush`].
+pub fn land(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<Landed> {
+    let (_, temp) = prepare_with(path, |f| f.write_all(bytes), |_| Ok(()))?;
+    let landed = temp.persist(path);
+    landed
+        .map(Landed)
+        .map_err(|e| fail(path, "renamed into place", e.error))
+}
+
+impl Landed {
+    /// Waits until the disk holds the file, and the folder `dir`, which it is in, records it. The
+    /// file stays in its place when that fails.
+    pub fn flush(self, dir: &Path) -> io::Result<()> {
+        self.0.sync_all()?;
+        sync_dir(dir)
+    }
+}
+
 /// Writes `bytes` at `path` only if nothing is there yet. Returns whether this call created it;
 /// `false` means another writer was first, and its file stands. The loser cannot know whether the
 /// winner has flushed the folder yet, so it reports [`Written::DurabilityUnknown`].

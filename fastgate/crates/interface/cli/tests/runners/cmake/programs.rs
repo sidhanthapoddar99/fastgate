@@ -1,5 +1,6 @@
 //! A test whose program and reads did not change keeps its pass when another program rebuilt.
 
+mod around;
 mod lane;
 mod red;
 mod review;

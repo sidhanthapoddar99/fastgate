@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::Pace;
+use fastgate_base::widths::Cores;
 
 fn measured(busy: f64, reserve: u64, leases: &[Live], asks: Vec<Ticket>) -> Plan {
     let (mut machine, budget) = eight(busy, reserve);
@@ -22,6 +23,36 @@ fn idle_cpu_is_available_even_without_individual_slice_counters() {
     }
     let p = measured(8.0, 0, &[held], vec![wide("new")]);
     assert!(granted(&p).is_empty());
+}
+
+/// Five runs' worth of cores at one look: this run's own, one that is measured, one that has just
+/// begun, and what is left for other programs.
+#[test]
+fn what_a_look_saw_is_what_the_plan_counts_beside_the_run() {
+    let (mut machine, _) = eight(6.5, 0);
+    let mut own = live(wide("own"), 3);
+    own.cpu_threads = Some(1.25);
+    let mut peer = live(wide("peer"), 2);
+    peer.cpu_threads = Some(1.5);
+    let mut young = live(wide("young"), 1);
+    (young.cpu_threads, young.age_ms) = (Some(0.0), 10);
+    let registration = own.lease.ticket.registration();
+    let mut leases = [own, peer, young];
+    let mut look = |change: fn(&mut Machine, &mut [Live; 3])| {
+        change(&mut machine, &mut leases);
+        let saw = saw(&machine, &leases, Some(&registration));
+        let known = [saw.busy, saw.starting, saw.others].map(|c| c.map(Cores::number));
+        (saw.granted.number(), known)
+    };
+    assert_eq!(
+        look(|_, _| {}),
+        (3.0, [None; 3]),
+        "no time was measured, so nobody knows"
+    );
+    let all = [Some(1.5), Some(1.0), Some(3.75)];
+    assert_eq!(look(|m, _| m.cpu_window_ms = Some(1_000)), (3.0, all));
+    let peer_unknown = look(|_, leases| leases[1].cpu_threads = None);
+    assert_eq!(peer_unknown, (3.0, [None, Some(1.0), Some(3.25)]));
 }
 
 /// Two of the eight threads are the reserve, so what others keep busy beyond two is taken.

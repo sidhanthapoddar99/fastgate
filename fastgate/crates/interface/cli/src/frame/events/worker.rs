@@ -139,6 +139,7 @@ impl<'a> Channel<'a> {
             Seen::Tool { .. } | Seen::Step { .. } => true,
             Seen::Start { target, part }
             | Seen::Around { target, part }
+            | Seen::Tests { target, part, .. }
             | Seen::Waits { target, part, .. }
             | Seen::Waited { target, part, .. } => owned(target) && in_part(part.as_ref()),
             Seen::End { target, .. } => owned(target),

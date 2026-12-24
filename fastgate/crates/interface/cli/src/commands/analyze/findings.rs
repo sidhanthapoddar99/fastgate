@@ -2,40 +2,40 @@
 //! more of it, and the time of the temporary projects, which are left out.
 
 use super::args::{Asked, text};
+use super::many::days;
 use super::page::{Page, count};
 use super::source::{Kind, Source};
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_analytics::commands::Command;
-use fastgate_analytics::local_time;
-use fastgate_analyze::{Finding, Next, Read, Sure};
+use fastgate_analyze::{Finding, Next, Read};
 use fastgate_base::format::duration;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Serialize)]
 pub(super) struct Told {
-    first: Vec<Row>,
-    more: usize,
+    pub(super) first: Vec<Row>,
+    pub(super) more: usize,
     /// `None` when the answer is about one project, or its source does not say where projects lie.
-    temporary: Option<Temporary>,
+    pub(super) temporary: Option<Temporary>,
 }
 
 #[derive(Debug, Serialize)]
-struct Row {
+pub(super) struct Row {
     #[serde(flatten)]
-    finding: Finding,
+    pub(super) finding: Finding,
     /// The command that shows more, as an argument vector.
-    next: Vec<String>,
+    pub(super) next: Vec<String>,
 }
 
 /// The projects in folders for temporary files. Nobody makes one of them faster, so no finding is
 /// about them.
 #[derive(Debug, Default, Serialize)]
-struct Temporary {
-    projects: usize,
-    runs: usize,
-    time_ms: u64,
+pub(super) struct Temporary {
+    pub(super) projects: usize,
+    pub(super) runs: usize,
+    pub(super) time_ms: u64,
 }
 
 impl Told {
@@ -43,7 +43,7 @@ impl Told {
         source: &Source,
         asked: &Asked,
         read: &Read,
-        m: &ArgMatches,
+        (m, most): (&ArgMatches, usize),
     ) -> Result<Self, Failure> {
         let several = read.projects.len() > 1;
         let temporary = match (source.told.kind, several) {
@@ -56,11 +56,7 @@ impl Told {
             !left_out
         };
         let (runs, left_out): (Vec<&Command>, Vec<&Command>) = asked.runs.iter().partition(is_kept);
-        let days = match read.first_ms.zip(read.last_ms) {
-            Some((first, last)) => local_time::days(first, last)?,
-            None => Vec::new(),
-        };
-        let found = fastgate_analyze::findings(&runs, &days);
+        let found = fastgate_analyze::findings(&runs, &days(read)?, most);
         let next = Shown {
             export: matches!(source.told.kind, Kind::Export).then_some(&source.told.path),
             named: several || text(m, "project").is_some(),
@@ -86,7 +82,7 @@ impl Told {
             let finding = &row.finding;
             page.line(format!("  {}. {}", nth + 1, finding.message));
             page.line(format!("     evidence: {}", finding.evidence));
-            page.line(format!("     {}: {}", sure(finding.sure), finding.why));
+            page.line(format!("     {}: {}", finding.sure.word(), finding.why));
             if finding.counted_before_ms > 0 {
                 let before = duration(finding.counted_before_ms);
                 page.line(format!(
@@ -109,14 +105,6 @@ impl Told {
                 duration(left_out.time_ms)
             ));
         }
-    }
-}
-
-fn sure(sure: Sure) -> &'static str {
-    match sure {
-        Sure::Measured => "measured",
-        Sure::AtMost => "at most",
-        Sure::Likely => "likely",
     }
 }
 

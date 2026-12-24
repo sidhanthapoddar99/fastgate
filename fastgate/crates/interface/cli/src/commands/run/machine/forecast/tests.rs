@@ -122,19 +122,19 @@ fn a_new_thread_limit_starts_a_history_of_its_own() {
         selection = 'opt-in'\nrunner = 'command'\ncommand = ['true']";
     for runner in [RUST, PYTEST, GO, COMMAND, PARTS] {
         for targets in [&["one"][..], &["one", "two"]] {
-            let four = format!("{runner}\nthreads = 4");
-            let two = format!("{runner}\nthreads = 2");
+            // Each says the opposite of what its runner does without the word.
+            let commands = [COMMAND, PARTS].contains(&runner);
+            let other = format!("{runner}\nparallel = {commands}");
             let share = "[share]\ncpu = '4'";
             let keys = [
                 key_of(targets, "", runner),
-                key_of(targets, "", &four),
-                key_of(targets, "", &two),
+                key_of(targets, "", &other),
                 key_of(targets, share, runner),
                 key_of(targets, "[share]\ncpu = '25%'", runner),
             ];
             let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
             assert_eq!(distinct.len(), keys.len(), "{runner} {targets:?}");
-            assert_eq!(key_of(targets, share, runner), keys[3], "the same limit");
+            assert_eq!(key_of(targets, share, runner), keys[2], "the same limit");
             let memory = "[share]\nmemory = '8GiB'";
             assert_eq!(key_of(targets, memory, runner), keys[0], "not of threads");
         }

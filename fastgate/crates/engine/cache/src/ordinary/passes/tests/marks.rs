@@ -8,8 +8,8 @@ fn no_later_mark_brings_back_a_pass_that_an_earlier_one_ended() {
     let v = Verdict::new();
     let failed = v.key(&v.inputs(&["input"], "same"));
     let stands = |key: &VerdictKey| v.passes("a look").stands(keys(key, &failed));
-    let fail = |run: &str| v.passes(run).fail(&failed);
-    let start = |run: &str| v.passes(run).start([], &failed, Within::Checkout);
+    let fail = |run: &str| v.passes(run).fail(&failed, None).unwrap();
+    let start = |run: &str| v.passes(run).start([], &failed, Within::Checkout).unwrap();
     for mark in [&fail as &dyn Fn(&str), &start] {
         mark("a");
         let stored = v.look(&failed);
@@ -32,19 +32,21 @@ fn a_start_moves_the_key_of_its_own_run_and_forgets_no_failure() {
     let v = Verdict::new();
     let failed = v.key(&v.inputs(&["input"], "same"));
     let same = |key: &VerdictKey| v.passes("a look").stands(keys(key, &failed));
-    v.passes("red").fail(&failed);
+    v.passes("red").fail(&failed, None).unwrap();
     let mut key = v.look(&failed);
     for run in ["one", "two"] {
-        v.passes(run).start([&mut key], &failed, Within::Checkout);
+        v.passes(run)
+            .start([&mut key], &failed, Within::Checkout)
+            .unwrap();
         assert!(same(&key), "{run}: {}", key.selector);
     }
     let elsewhere = v.root.join("another checkout");
     let three = v.fixture.store.passes(&elsewhere, "three");
-    three.start([], &failed, Within::Checkout);
+    three.start([], &failed, Within::Checkout).unwrap();
     assert!(same(&key), "a start in another checkout");
-    v.passes("red again").fail(&failed);
+    v.passes("red again").fail(&failed, None).unwrap();
     let four = v.passes("four");
-    four.start([&mut key], &failed, Within::Checkout);
+    four.start([&mut key], &failed, Within::Checkout).unwrap();
     assert!(!same(&key), "a failure from before the start");
 }
 
@@ -59,7 +61,7 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     let keep = |key: &VerdictKey| v.store(&v.attempt(key), keys(key, &failed), "a");
     let under_way = v.look(&failed);
     keep(&under_way).unwrap();
-    store.take_back("t", Why::Red("red")).unwrap();
+    store.end_all("t", "red").unwrap();
     assert!(!store.files_move("t"));
     assert!(!stands(&under_way));
     v.store_late(&under_way, "a");
@@ -68,12 +70,12 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     keep(&key).unwrap();
     assert!(matches!(v.lookup(&v.look(&failed), 0), Lookup::Hit(_)));
     // The marks of a later failure and start stand behind it, and each keeps it.
-    v.passes("red").fail(&failed);
+    v.passes("red").fail(&failed, None).unwrap();
     let mut later = v.look(&failed);
     assert!(!later.marks_stand_in(&key));
     assert!(key.marks_stand_in(&later));
     let start = v.passes("start");
-    start.start([&mut later], &failed, Within::Project);
+    start.start([&mut later], &failed, Within::Project).unwrap();
     assert!(stands(&later));
 }
 
@@ -85,14 +87,14 @@ fn a_start_keeps_the_failure_of_its_own_run() {
     let failed = v.key(&v.inputs(&["input"], "same"));
     let mut second = v.look(&failed);
     let run = v.passes("run");
-    run.start([], &failed, Within::Project);
-    run.fail(&failed);
-    run.start([&mut second], &failed, Within::Project);
+    run.start([], &failed, Within::Project).unwrap();
+    run.fail(&failed, None).unwrap();
+    run.start([&mut second], &failed, Within::Project).unwrap();
     assert!(run.failed_here(&failed));
     assert!(!run.stands(keys(&second, &failed)));
     // The next run starts it anew, and its pass counts.
     let next = v.passes("next");
-    next.start([&mut second], &failed, Within::Project);
+    next.start([&mut second], &failed, Within::Project).unwrap();
     assert!(!next.failed_here(&failed));
     assert!(next.stands(keys(&second, &failed)));
 }
@@ -105,8 +107,9 @@ fn a_red_end_while_a_run_waits_for_the_store_reaches_it() {
     let failed = v.key(&v.inputs(&["input"], "same"));
     let ended = |red: &str, ask: &(dyn Fn(&Attempt, PassKeys<'_>) -> bool + Sync)| {
         let key = v.look(&failed);
+        v.store(&v.attempt(&key), keys(&key, &failed), "before")
+            .unwrap();
         let attempt = v.attempt(&key);
-        v.store(&attempt, keys(&key, &failed), "before").unwrap();
         std::thread::scope(|scope| {
             let held = with_ordinary(&v.fixture.store.disabled("t"), LockMode::Exclusive, |_| {
                 let asks = scope.spawn(|| ask(&attempt, keys(&key, &failed)));
@@ -137,9 +140,13 @@ fn a_red_end_while_a_run_waits_for_the_store_reaches_it() {
 fn a_mark_waits_for_a_run_that_stores_a_pass() {
     let v = Verdict::new();
     let failed = v.key(&v.inputs(&["input"], "same"));
-    let fail = || v.passes("red").fail(&failed);
-    let start = || v.passes("a start").start([], &failed, Within::Checkout);
-    let all = || v.fixture.store.end_all("t", "red");
+    let fail = || v.passes("red").fail(&failed, None).unwrap();
+    let start = || {
+        v.passes("a start")
+            .start([], &failed, Within::Checkout)
+            .unwrap()
+    };
+    let all = || v.fixture.store.end_all("t", "red").unwrap();
     let ends: [&(dyn Fn() + Sync); 3] = [&fail, &start, &all];
     for end in ends {
         std::thread::scope(|scope| {

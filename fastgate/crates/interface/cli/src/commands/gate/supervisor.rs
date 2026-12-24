@@ -240,6 +240,7 @@ fn supervise(
         ),
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         picked: Vec::new(),
         leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))

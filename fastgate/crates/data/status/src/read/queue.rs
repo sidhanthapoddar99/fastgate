@@ -222,6 +222,7 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         parent_project: r.parent_project.clone(),
         claim: r.claim,
         targets: r.targets.clone(),
+        steps: r.steps.clone(),
         note: (!note.is_empty()).then(|| note.join("; ")),
     }
 }
@@ -388,6 +389,7 @@ mod tests {
             parent_project: None,
             claim: false,
             targets: None,
+            steps: Vec::new(),
             note: None,
         }
     }
@@ -405,6 +407,7 @@ mod tests {
                 tests: None,
                 waits: None,
                 needs: Vec::new(),
+                late: Vec::new(),
             }]
         };
         let whole = || Some(557_000);

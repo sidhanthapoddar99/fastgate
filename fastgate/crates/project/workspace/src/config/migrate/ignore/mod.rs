@@ -4,16 +4,14 @@ mod cache_table;
 mod lines;
 mod reads;
 
+use super::texts::{current, documents, replace};
 use super::{Planned, layout, project, scan::extract_comments, shown_path};
 use crate::config::load::{
     boundary_file,
     folder::{FASTIGNORE, OLD_FASTIGNORE, Part},
 };
 use fastgate_diag::Diagnostic;
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
 type Result<T> = std::result::Result<T, Vec<Diagnostic>>;
@@ -82,55 +80,6 @@ fn convert_documents(
         })?;
     }
     Ok(rules)
-}
-
-fn documents(
-    root: &Path,
-    files: &[PathBuf],
-    changes: &[Planned],
-    in_folder: bool,
-) -> Result<BTreeSet<PathBuf>> {
-    let mut docs: BTreeSet<_> = files.iter().cloned().collect();
-    if in_folder {
-        let boundary = |path: &PathBuf| Part::of(root, path) == Some(Part::Boundary);
-        docs.extend(
-            project::entries(&root.join(boundary_file::FOLDER))?
-                .into_iter()
-                .filter(boundary),
-        );
-        docs.extend(changes.iter().map(|c| c.path.clone()).filter(boundary));
-    }
-    Ok(docs)
-}
-
-/// Read the result of any prior conversion, retaining the original for the diff and write check.
-fn current(path: &Path, changes: &[Planned]) -> Result<Option<String>> {
-    match changes.iter().find(|change| change.path == path) {
-        Some(change) => Ok(change.new_text.clone()),
-        None => project::existing(path),
-    }
-}
-
-fn replace(
-    root: &Path,
-    path: &Path,
-    mut old: Option<String>,
-    text: String,
-    changes: &mut Vec<Planned>,
-) {
-    if old.as_ref() == Some(&text) {
-        return;
-    }
-    if let Some(index) = changes.iter().position(|c| c.path == path) {
-        old = changes.remove(index).old_text;
-    }
-    let shown = shown_path(root, path);
-    changes.push(Planned::new(
-        path.into(),
-        &shown.to_string_lossy(),
-        old,
-        Some(text),
-    ));
 }
 
 fn edit(

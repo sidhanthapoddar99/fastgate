@@ -267,11 +267,10 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
-    /// A native worker takes one place in each private service. Without a
-    /// declared width, an ordinary service reserves one allocation. Warm
-    /// copies use their generation's allocation and its configured limit.
+    /// A native worker takes one place in each private service. An ordinary service reserves one
+    /// allocation. Warm copies use their generation's allocation and its configured limit.
     pub fn case_limit(&self, run: &crate::config::Run) -> u32 {
-        let cap = run.kind.thread_cap().map(std::num::NonZeroU32::get);
+        let cap = (!run.kind.parallel()).then_some(1);
         run.resources
             .iter()
             .filter_map(|name| {
@@ -280,7 +279,7 @@ impl crate::config::Loaded {
                     return None;
                 }
                 if spec.release.is_none() {
-                    return Some(cap.unwrap_or(1));
+                    return Some(1);
                 }
                 spec.max_copies.as_ref().map(|v| v.value.get())
             })

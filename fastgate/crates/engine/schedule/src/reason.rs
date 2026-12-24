@@ -111,10 +111,13 @@ pub fn reason_text(r: &Reason) -> String {
             held_ms,
             longest_ms,
         } => format!(
-            "every build lane is busy, lane {lane} with run {run} for {}. This run waits {} at most",
+            "run {run} has build lane {lane}, for {} now. This run waits {} for a lane at most",
             duration(*held_ms),
             duration(*longest_ms)
         ),
+        Reason::Builds { run } => {
+            format!("run {run} builds in the same folder, and this run starts after that build")
+        }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
             behind_text(r)
@@ -199,6 +202,7 @@ mod tests {
             Reason::Slot { .. } => WaitFor::Slot,
             Reason::Lock { .. } => WaitFor::Lock,
             Reason::Lane { .. } => WaitFor::Lane,
+            Reason::Builds { .. } => WaitFor::Build,
             Reason::RunsAlone => WaitFor::Alone,
             Reason::BehindLock { .. }
             | Reason::BehindStarved { .. }
@@ -280,6 +284,7 @@ mod tests {
                 held_ms: 1,
                 longest_ms: 2,
             },
+            Reason::Builds { run: run() },
             Reason::BehindLock {
                 name: name(),
                 run: run(),

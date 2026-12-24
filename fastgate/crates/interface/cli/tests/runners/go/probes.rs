@@ -24,7 +24,7 @@ fn module(files: &[(&str, &str)], keys: &str, env: &str) -> Sample {
         sample.write(path, text);
     }
     let config = format!(
-        "{keys}\nrunner = 'go'\nthreads = 2\n[target.go.env]\nGOENV = 'off'\nGOTOOLCHAIN = 'local'\n{env}\n"
+        "{keys}\nrunner = 'go'\nparallel = true\n[target.go.env]\nGOENV = 'off'\nGOTOOLCHAIN = 'local'\n{env}\n"
     );
     crate::common::write_project(dir.join("fastgate.toml"), config).expect("config");
     commit(dir, "a Go module");
@@ -523,7 +523,7 @@ fn warm_hit_rejects_stale_pass_when_goenv_changes_during_listing() {
     fs::write(&goenv, "GOFLAGS=\n").expect("initial goenv");
     // Point the target at the external GOENV file instead of GOENV=off, without overriding GOFLAGS.
     let cfg = format!(
-        "[target.go]\nrunner = 'go'\nthreads = 2\n[target.go.env]\nGOENV = '{}'\nGOTOOLCHAIN = 'local'\n",
+        "[target.go]\nrunner = 'go'\nparallel = true\n[target.go.env]\nGOENV = '{}'\nGOTOOLCHAIN = 'local'\n",
         goenv.display()
     );
     crate::common::write_project(dir.join("fastgate.toml"), &cfg).expect("config");

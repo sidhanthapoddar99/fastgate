@@ -23,14 +23,15 @@ pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     HOLDERS_SCHEMA, KEYED_CASE_ROWS, MEANS_SCHEMA, NATIVE_TIMINGS_SCHEMA, OVERLAP_SCHEMA,
     RECORDS_SCHEMA, SAVED_SCHEMA, SHORT_ID_SCHEMA, STARTER_SCHEMA, SUMMARIES_SCHEMA,
-    TIMINGS_SCHEMA, TRACKED_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA,
+    TIMINGS_SCHEMA, TRACKED_SCHEMA, UNITS_SCHEMA, WAITS_SCHEMA, WHY_RAN_SCHEMA, WIDTHS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 pub use snapshot::Snapshot;
 pub use stamp::StoreStamp;
 
+use fastgate_base::fs::mapped;
 use fastgate_base::fs::regular::{self, Refused};
-use fastgate_diag::{Diagnostic, Location, codes::home as code};
+use fastgate_diag::{Code, Diagnostic, Location, codes::home as code};
 use fastgate_store::Area;
 use fastgate_store::Home;
 use rusqlite::config::DbConfig;
@@ -106,6 +107,7 @@ impl Store {
         wait: Duration,
     ) -> fastgate_diag::Result<Self> {
         let known = migrate::check_steps(steps)?;
+        room(path, &code::STORE_OPEN, "opened")?;
         if regular_store(path)? {
             if let Ok(found) = peek::peek(path) {
                 migrate::check_usable(path, found, known)?;
@@ -149,6 +151,7 @@ impl Store {
         write: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
     ) -> fastgate_diag::Result<T> {
         let path = self.path.clone();
+        room(&path, &code::STORE_WRITE, "written")?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -223,6 +226,7 @@ impl Reader {
         wait: Duration,
     ) -> fastgate_diag::Result<Self> {
         Self::checked(path, steps, |path| {
+            room(path, &code::STORE_OPEN, "opened")?;
             let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX
                 | OpenFlags::SQLITE_OPEN_NOFOLLOW;
@@ -324,6 +328,17 @@ impl Reader {
         // Ending it rolls back, which for a read changes nothing.
         drop(snapshot);
         out
+    }
+}
+
+/// Refuses the store at `path` while a write to its `-shm` file, which SQLite maps, could end this
+/// process. A read writes there too.
+fn room(path: &Path, code: &'static Code, what: &str) -> fastgate_diag::Result<()> {
+    match path.parent().and_then(mapped::refused) {
+        None => Ok(()),
+        Some(full) => Err(Diagnostic::io(code, path, what, &full)
+            .at(Location::file(path))
+            .boxed()),
     }
 }
 

@@ -8,7 +8,6 @@ pub use crate::select::model::{Rung, SelectionKind as Selection, Tier};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 /// Runtime for a project's installed Vitest script.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,7 +113,8 @@ macro_rules! definitions {
 
 definitions! {
     /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
-    /// `auto` uses the boundary and the runner's build inputs. `never` always runs the target.
+    /// `auto` uses the boundary and the runner's build inputs. `never` runs the target every time.
+    /// Only a gate with nothing else to run reuses its green result, for up to 24 hours.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
@@ -249,11 +249,11 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub profile: Option<Sourced<String>>,
-    /// For a command target: the most threads to assign from the shared grant.
-    /// For a Rust target: the maximum number of test threads.
-    /// For any other test runner: the ceiling for its parallelism.
+    /// Whether the target can use more than one thread at once. A test runner's target can, unless
+    /// this is `false`: its tests then run one after another. A command cannot, unless this is
+    /// `true`: it then reads its number of threads from `FASTGATE_LEASE_THREADS`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub threads: Option<Sourced<NonZeroU32>>,
+    pub parallel: Option<Sourced<bool>>,
     /// For pytest: split the test files into groups that run side by side. Defaults to true.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<Sourced<bool>>,

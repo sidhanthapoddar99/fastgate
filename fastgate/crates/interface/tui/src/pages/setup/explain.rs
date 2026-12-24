@@ -30,7 +30,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Recommended",
         "fastgate's own default. `✓ recommended` where this machine is on it; else the value to \
          take. `d` takes it for the row, `D` for every row after a list of what would change. \
-         Where fastgate has none, such as a number of threads, the project decides.",
+         Where fastgate has none, such as a list of tags, the project decides.",
     ),
     (
         "+1",

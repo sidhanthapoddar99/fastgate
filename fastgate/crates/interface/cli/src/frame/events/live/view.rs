@@ -7,7 +7,7 @@ use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, TargetSnapshot};
 use crate::runview::{rows, verdict::single_line};
-use fastgate_base::progress::State;
+use fastgate_base::progress::{Late, State};
 use fastgate_base::{format, time};
 use fastgate_tui::run::{Bar, Board, Ended, Fact, Mark, Said, Summary, Tone};
 use serde_json::Value;
@@ -65,9 +65,25 @@ pub(super) fn board(snap: &Snapshot, first: Option<&Failure>) -> Board {
     Board {
         now: running(snap),
         bars,
-        notes: agent::waits(snap).into_iter().collect(),
+        notes: agent::waits(snap).into_iter().chain(late(snap)).collect(),
         failure,
     }
+}
+
+/// What has gone on far over its usual time, a line each for the ones that have longest.
+fn late(snap: &Snapshot) -> Vec<String> {
+    const LINES: usize = 3;
+    let mut late: Vec<_> = agent::all_late(snap).collect();
+    late.sort_by_key(|(_, late)| late.started_ms);
+    let more = late.len().saturating_sub(LINES);
+    let said = |(name, late): &(&str, &Late)| {
+        single_line(&late.said(name, snap.spent_ms, |ms| millis(Some(ms))))
+    };
+    let mut lines: Vec<String> = late.iter().take(LINES).map(said).collect();
+    if more > 0 {
+        lines.push(format!("{} more far over their usual time", count(more)));
+    }
+    lines
 }
 
 fn queued(queue: &QueueSnapshot, failure: Option<String>) -> Board {
@@ -180,10 +196,15 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
             ended.push(not_run(name, "not run"));
         }
     }
-    let mut tail: Vec<(String, String)> = crate::runview::skip_list::lines(doc)
-        .iter()
-        .filter_map(|line| line.split_once(": "))
-        .map(|(label, text)| (label.to_owned(), text.to_owned()))
+    // The notes of the error that the verdict names, such as the tests that ran until a stop.
+    let notes = crate::runview::faults::verdict_notes(doc).into_iter();
+    let notes = notes.filter_map(|line| line.trim().strip_prefix("= ").map(str::to_owned));
+    let mut tail: Vec<(String, String)> = notes
+        .chain(crate::runview::skip_list::lines(doc))
+        .filter_map(|line| {
+            let (label, text) = line.split_once(": ")?;
+            Some((label.to_owned(), text.to_owned()))
+        })
         .collect();
     let warnings = rows(doc, "diagnostics")
         .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))

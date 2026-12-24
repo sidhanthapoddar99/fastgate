@@ -111,12 +111,20 @@ pub(crate) fn run_id(t: &Theme, id: &str) -> Vec<Span<'static>> {
     spans
 }
 
-/// The line of a run's ID with its name in `names` cells. In a narrow box the name gives way first,
-/// and then the end of the ID, so the button is always there to click.
-pub(crate) fn run_id_line(t: &Theme, id: &str, (width, names): (u16, u16)) -> Line<'static> {
-    const NAME: &str = "Run ID";
-    let beside = |names| super::label(t, NAME, names, run_id(t, id));
-    let close = u16::try_from(NAME.len() + 1).unwrap_or(names);
+/// The line of a run's ID with its name in `names` cells.
+pub(crate) fn run_id_line(t: &Theme, id: &str, room: (u16, u16)) -> Line<'static> {
+    named_id_line(t, ("Run ID", id), room)
+}
+
+/// The same under another name. In a narrow box the name gives way first, and then the end of the
+/// ID, so the button is always there to click.
+pub(crate) fn named_id_line(
+    t: &Theme,
+    (name, id): (&str, &str),
+    (width, names): (u16, u16),
+) -> Line<'static> {
+    let beside = |names| super::label(t, name, names, run_id(t, id));
+    let close = u16::try_from(name.len() + 1).unwrap_or(names);
     [beside(names), beside(close), Line::from(run_id(t, id))]
         .into_iter()
         .find(|line| line.width() <= usize::from(width))
@@ -176,16 +184,38 @@ pub(crate) fn text(t: &Theme, command: &str, width: u16) -> Vec<Line<'static>> {
     lines.map(marked).collect()
 }
 
-/// `── Run it again ──────`: a rule across the box with a section's name in it, and nothing
-/// after the rule. What a section has to say stands in the lines under it.
+/// Stands, without a cell of its own, at the start of a line that names a part.
+fn names_a_part() -> Span<'static> {
+    let look = Modifier::HIDDEN | Modifier::BOLD;
+    Span::styled("", Style::new().add_modifier(look))
+}
+
+/// The name of a part, bold on a line of its own. What it has to say stands in the lines under
+/// it. [`ruled`] draws the rule over it, where it has an empty line before it.
 pub(crate) fn heading(t: &Theme, name: &str, width: u16) -> Line<'static> {
-    let name = fmt::fit(name, usize::from(width).saturating_sub(5));
-    let rest = usize::from(width).saturating_sub(fmt::cells(&name) + 4);
-    Line::from(vec![
-        t.span(Role::Dim, "── "),
-        Span::styled(name, t.bold()),
-        t.span(Role::Dim, format!(" {}", "─".repeat(rest))),
-    ])
+    let name = fmt::fit(name, usize::from(width));
+    titled(vec![Span::styled(name, t.bold())])
+}
+
+/// A line that names a part with words of its own look.
+pub(crate) fn titled(words: Vec<Span<'static>>) -> Line<'static> {
+    Line::from_iter([names_a_part()].into_iter().chain(words))
+}
+
+/// Whether the line names a part.
+pub(crate) fn is_name(line: &Line<'_>) -> bool {
+    line.spans.first() == Some(&names_a_part())
+}
+
+/// Makes each empty line before the name of a part a rule across the box. No rule has a word in
+/// it.
+pub(crate) fn ruled(t: &Theme, lines: &mut [Line<'static>], width: u16) {
+    for at in 1..lines.len() {
+        if is_name(&lines[at]) && lines[at - 1].width() == 0 {
+            let rule = "─".repeat(usize::from(width));
+            lines[at - 1] = Line::from(t.span(Role::Dim, rule));
+        }
+    }
 }
 
 /// What the row is, in bold over the box's first lines, where a page would otherwise name it in a
@@ -573,15 +603,38 @@ mod tests {
         let lines = command(&t, "Run it again", shown, 50);
         assert_eq!(
             texts(&lines),
-            [
-                "── Run it again ──────────────────────────────────",
-                "fastgate run tui --filter theme::  ⧉ c",
-            ]
+            ["Run it again", "fastgate run tui --filter theme::  ⧉ c",]
         );
         assert_eq!(button(&lines[0], Button::Copy), None);
         assert_eq!(copied(&lines[0], Button::Copy), None);
         assert_eq!(copied(&lines[1], Button::Copy), Some(0..33));
         assert_eq!(button(&lines[1], Button::Copy), Some(35..38));
+    }
+
+    #[test]
+    fn a_rule_stands_over_the_name_of_a_part_and_has_no_word_in_it() {
+        let t = t();
+        let mut lines = vec![
+            Line::raw("Time  8s"),
+            Line::default(),
+            heading(&t, "What it used", 14),
+            Line::raw("Idle  4%"),
+            Line::default(),
+            Line::raw("Usual  7s"),
+            heading(&t, "A name of many words", 14),
+        ];
+        ruled(&t, &mut lines, 14);
+        let rule = "─".repeat(14);
+        let ruled = [
+            "Time  8s",
+            &rule,
+            "What it used",
+            "Idle  4%",
+            "",
+            "Usual  7s",
+            "A name of man…",
+        ];
+        assert_eq!(texts(&lines), ruled);
     }
 
     #[test]
@@ -621,7 +674,7 @@ mod tests {
         assert_eq!(
             texts(&lines),
             [
-                "── Run it again ────────────",
+                "Run it again",
                 "fastgate run cli --filter",
                 "frame::events --no-cache",
                 "⧉ c",

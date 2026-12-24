@@ -16,6 +16,7 @@ mod place;
 mod projects;
 mod restart;
 mod selection;
+mod shape;
 
 use crate::app::{App, Notice};
 use crate::pages::Page;

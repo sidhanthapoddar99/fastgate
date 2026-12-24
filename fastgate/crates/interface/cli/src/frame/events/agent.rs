@@ -11,7 +11,7 @@ use crate::runview::model::Model;
 use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::{rows, verdict::single_line};
-use fastgate_base::progress::waits_for_room;
+use fastgate_base::progress::{Late, longest_late, waits_for_room};
 use fastgate_workspace::git::Place;
 use serde_json::Value;
 use std::time::Instant;
@@ -147,14 +147,31 @@ fn status(snap: &Snapshot) -> String {
         0 => String::new(),
         n => format!(", {} failed", count(n)),
     };
-    let waits = waits(snap).map_or_else(String::new, |waits| format!(" · {waits}"));
+    let more = [waits(snap), late(all_late(snap), snap)];
+    let more = more.into_iter().flatten();
+    let more: String = more.map(|more| format!(" · {more}")).collect();
     format!(
-        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{waits}",
+        "{spent} · {} of {} targets done · {} cases{expected}{failed} · {} left{more}",
         snap.targets_ended,
         snap.targets_total,
         count(snap.cases.done),
         millis(snap.left_ms),
     )
+}
+
+/// The one that has gone on longest of what is `late`, and how many more are.
+pub(super) fn late<'l>(
+    late: impl Iterator<Item = (&'l str, &'l Late)>,
+    snap: &Snapshot,
+) -> Option<String> {
+    let said = longest_late(late, snap.spent_ms, |ms| millis(Some(ms)));
+    said.map(|said| single_line(&said))
+}
+
+/// What is late of every target.
+pub(super) fn all_late(snap: &Snapshot) -> impl Iterator<Item = (&str, &Late)> {
+    let named = snap.targets.iter().map(|t| (t.name.as_str(), &t.late));
+    named.flat_map(|(name, late)| late.iter().map(move |late| (name, late)))
 }
 
 /// Which target waits for room to start a command, and what the machine lacks.

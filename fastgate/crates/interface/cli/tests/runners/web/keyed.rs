@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 /// the key's own files. No test imports it, so nothing else in the key moves.
 #[test]
 fn a_new_untracked_file_in_the_boundary_runs_the_target_again() {
-    let project = Project::new("runner = 'vitest'\nthreads = 1");
+    let project = Project::new("runner = 'vitest'\nparallel = false");
     commit(project.sample.dir.path(), "web");
     project.reports(&[&case("a", "passed", 1)]);
     let cache = |want: &str| -> Value {

@@ -21,8 +21,9 @@ use fastgate_run::database::{Databases, Workers};
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_run::width::test_width;
-use fastgate_run::{CaseId, CaseResult};
+use fastgate_run::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::{Suite, SuiteTool};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 use stop::{Proof, Stop, Watched, left};
@@ -43,6 +44,8 @@ pub(crate) struct PytestRunner<'a> {
 struct Tally<'s> {
     sink: &'s mut dyn ResultSink,
     rows: Vec<CaseResult>,
+    /// The failures that were told while their processes still ran.
+    told: BTreeSet<CaseId>,
     faults: Vec<Diagnostic>,
     warnings: Vec<Diagnostic>,
     version: Option<String>,
@@ -57,8 +60,20 @@ struct Tally<'s> {
 type Done = (Job, Ran);
 
 impl Tally<'_> {
+    /// Takes a case while its process still runs. A failure comes here only once it is certain, and
+    /// again with all others at the end.
+    fn live(&mut self, row: CaseResult) {
+        let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut);
+        let told = failed.then(|| row.id.clone());
+        self.row(row);
+        self.told.extend(told);
+    }
+
     /// Every process names the cases it leaves out, also one that runs files again.
     fn row(&mut self, row: CaseResult) {
+        if self.told.remove(&row.id) {
+            return;
+        }
         if self.left_out.contains(&row.id) && self.rows.iter().any(|known| known.id == row.id) {
             return;
         }
@@ -91,6 +106,7 @@ impl Runner for PytestRunner<'_> {
         let mut tally = Tally {
             sink,
             rows: Vec::new(),
+            told: BTreeSet::new(),
             faults: Vec::new(),
             warnings: Vec::new(),
             version: None,
@@ -160,7 +176,7 @@ impl PytestRunner<'_> {
         let broker = self
             .databases
             .ok_or_else(|| ctx.cannot_start("this run serves no database").boxed())?;
-        let width = test_width(self.suite.threads, ctx.width);
+        let width = test_width(self.suite.parallel, ctx.width);
         broker
             .workers(db, &ctx.run.env, width, Instant::now() + ctx.run.timeout)
             .map(Some)
@@ -184,11 +200,10 @@ impl PytestRunner<'_> {
         let install = search.installs_pytest(&python);
         let bench = Bench::new(ctx, self.suite, python, workers)?;
         let mut records = Records::load(self.records, ctx.target);
-        // The scan of the change ends with the run, before the bench's folder goes.
-        let (mut jobs, _near) = match (self.schedule, filter) {
-            (Schedule::Around(cases), _) => (vec![plan::of_cases(ctx.root, cases)], None),
-            (_, Some(filter)) => (vec![plan::filtered(ctx.root, filter)], None),
-            (_, None) => self.plan(ctx, &records, &bench.near()),
+        let mut jobs = match (self.schedule, filter) {
+            (Schedule::Around(cases), _) => vec![plan::of_cases(ctx.root, cases)],
+            (_, Some(filter)) => vec![plan::filtered(ctx.root, filter)],
+            (_, None) => self.plan(ctx, &records),
         };
         let mut split = jobs.len() > 1;
         let (mut done, mut watched) = self.processes(&bench, &records, jobs, tally)?;
@@ -223,7 +238,7 @@ impl PytestRunner<'_> {
         if !split {
             records.alone = done[0].1.alone.clone();
         } else if whole {
-            let width = test_width(self.suite.threads, ctx.width);
+            let width = test_width(self.suite.parallel, ctx.width);
             order::settle((&bench, width), &mut records, &done, watched.found, tally)?;
         }
         tally.stop = stopped.map(|remaining| NativeStop {
@@ -261,7 +276,7 @@ impl PytestRunner<'_> {
             beside: None,
         };
         let mut stop = Stop::new(&jobs, proof, stops);
-        let mut ran = bench.watch(&jobs, beside, &mut |row| tally.row(row), &mut stop)?;
+        let mut ran = bench.watch(&jobs, beside, &mut |row| tally.live(row), &mut stop)?;
         let watched = stop.watched(&mut ran);
         let mut all = Vec::new();
         for round in 0.. {

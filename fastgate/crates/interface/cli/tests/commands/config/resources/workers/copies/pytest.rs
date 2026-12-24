@@ -49,7 +49,7 @@ def test_other():
 
 #[test]
 fn whole_pytest_checks_the_entire_batch_before_the_first_start() {
-    fixture(2, |p, root, log, env| {
+    fixture(1, |p, root, log, env| {
         suite(p, log, "/bin/false", "2", false);
         let (doc, out) = p.json(RUN, &[env, &[common::FIXED_QUEUE]].concat());
         assert!(
@@ -233,7 +233,7 @@ fn one_pytest_process_can_filter_a_case_and_releases_after_failure() {
             p.dir.path(),
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['test_api.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\nenv={{LOG='{}'}}",
+                "paths=['test_api.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\nenv={{LOG='{}'}}",
                 log.display()
             ),
         );
@@ -274,7 +274,7 @@ fn a_killed_pytest_process_cannot_hand_dirty_state_to_another_process() {
             p.dir.path(),
             ".fastgate/boundaries/api.toml",
             &format!(
-                "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nthreads=1\nexecutable='{python}'\nenv={{LOG='{}'}}",
+                "paths=['*.py']\nresources=['web']\n[target.a]\nrunner='pytest'\nsplit=false\nparallel=false\nexecutable='{python}'\nenv={{LOG='{}'}}",
                 log.display()
             ),
         );

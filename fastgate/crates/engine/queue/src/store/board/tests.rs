@@ -12,6 +12,7 @@ fn target(name: &str, state: State) -> Target {
         tests: Some(3),
         waits: None,
         needs: vec!["gen".into()],
+        late: Vec::new(),
     }
 }
 

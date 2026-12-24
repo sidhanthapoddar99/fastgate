@@ -181,7 +181,7 @@ fn a_new_local_file_does_not_match() {
 #[test]
 fn a_new_include_match_or_boundary_does_not_match() {
     for (file, text) in [
-        ("parts/b.toml", "[test]\nthreads = 3\n"),
+        ("parts/b.toml", "[test]\nparallel = true\n"),
         (".fastgate/boundaries/more.toml", "paths = ['more/**']\n"),
     ] {
         let project = Project::new();

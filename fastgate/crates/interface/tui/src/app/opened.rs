@@ -33,6 +33,15 @@ pub(crate) enum Spot {
     Whole,
 }
 
+/// What is under the mouse in the picture of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Over {
+    /// Of the time line and its table.
+    Spot(Spot),
+    /// Of the graph: a place of its picture, as it is drawn.
+    Place(usize),
+}
+
 #[derive(Debug)]
 pub(crate) struct Opened {
     /// The page it was opened from, which the way back leads to.
@@ -40,13 +49,15 @@ pub(crate) struct Opened {
     pub(crate) what: What,
     /// A place in `targets()`.
     pub(crate) target: usize,
-    /// What the bar or the row under the mouse tells of. Both are marked as `Tab` would mark a
-    /// target, but its log is not read, so a sweep of the mouse reads nothing.
-    pub(crate) hovered: Option<Spot>,
-    /// The first row in view of the table under the time line, while the mouse is over them.
-    /// `None`: the table follows the chosen target.
+    /// What the bar, the row or the node under the mouse tells of. It is marked as `Tab` would
+    /// mark a target, but its log is not read, so a sweep of the mouse reads nothing.
+    pub(crate) hovered: Option<Over>,
+    /// The first row in view of the table under the time line, or of the graph, while the mouse
+    /// is over them. `None`: they follow the chosen target.
     pub(crate) table_top: Option<usize>,
     pub(crate) pane: Pane,
+    /// `v` was pressed, so in a window too short for the picture and the log, the picture is in view.
+    pub(crate) pictured: bool,
     pub(crate) log: LogState,
     /// The first visible line of the log.
     pub(crate) top: usize,
@@ -134,6 +145,7 @@ impl Opened {
             hovered: None,
             table_top: None,
             pane: Pane::Whole,
+            pictured: false,
             log: LogState::Missing("This target kept no log.".into()),
             top: 0,
             find: String::new(),
@@ -172,7 +184,10 @@ impl Opened {
 
     /// What the time line and its table mark: what is under the mouse, else the chosen target.
     pub(crate) fn shown(&self) -> Spot {
-        self.hovered.unwrap_or(Spot::Target(self.target))
+        match self.hovered {
+            Some(Over::Spot(spot)) => spot,
+            _ => Spot::Target(self.target),
+        }
     }
 
     /// The current target's failures.

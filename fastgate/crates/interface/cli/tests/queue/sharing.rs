@@ -1,5 +1,7 @@
 //! Suites that start together share the machine's threads once an earlier run has measured them.
 
+mod widths;
+
 use super::{Bg, launched, sample};
 use crate::common::FIXED_QUEUE as FIXED;
 use std::time::{Duration, Instant};
@@ -169,7 +171,7 @@ fn a_peer_exit_grows_a_live_run_while_its_first_command_is_blocked() {
             std::fs::read_to_string(s.dir.path().join("width"))
                 .unwrap()
                 .trim(),
-            "3",
+            "15",
             "{doc}"
         );
     }
@@ -196,13 +198,13 @@ fn wait_for_first(ready: std::fs::File) -> bool {
 const GROW: &str = r#"
 [target.first]
 runner = "command"
-threads = 1
+parallel = false
 command = ["sh", "-ec", "echo ready > ready; read ok < gate"]
 timeout = "10s"
 
 [target.second]
 runner = "command"
-threads = 3
+parallel = true
 command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate']
 timeout = "10s"
 "#;

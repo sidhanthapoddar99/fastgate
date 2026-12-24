@@ -556,20 +556,20 @@ fn config_explain_for_target_reports_winner_and_losers() {
     let project = Project::new(&[
         (
             "fastgate.toml",
-            "[rust.test]\nthreads = 8\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
+            "[rust.test]\nparallel = true\n[boundary.fixture]\npaths = ['**']\n[target.api]\nboundary = 'fixture'\nrunner = \"rust\"\npackages = [\"api\"]\n",
         ),
-        ("fastgate.local.toml", "[test]\nthreads = 4\n"),
+        ("fastgate.local.toml", "[test]\nparallel = false\n"),
     ]);
     let (doc, out) = project.json(
-        &["config", "explain", "api", "rust.test.threads", "--json"],
+        &["config", "explain", "api", "rust.test.parallel", "--json"],
         &[],
     );
     assert_eq!(out.status.code(), Some(0), "{doc}");
     assert_eq!(doc["applies"], true);
     assert_eq!(doc["target"], "api");
-    assert_eq!(doc["value"], 4);
-    assert_eq!(doc["winner"]["table"], "[test] threads");
-    assert_eq!(doc["losers"][0]["table"], "[rust.test] threads");
+    assert_eq!(doc["value"], false);
+    assert_eq!(doc["winner"]["table"], "[test] parallel");
+    assert_eq!(doc["losers"][0]["table"], "[rust.test] parallel");
     assert_eq!(
         doc["losers"][0]["reason"],
         "a higher file wins, even through a wider table"
@@ -577,15 +577,15 @@ fn config_explain_for_target_reports_winner_and_losers() {
     assert_eq!(doc["in_pass_key"], true);
     assert_eq!(doc["in_group_key"], false);
 
-    let text = project.run(&["config", "explain", "api", "rust.test.threads"], &[]);
+    let text = project.run(&["config", "explain", "api", "rust.test.parallel"], &[]);
     assert_eq!(text.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&text.stdout);
     assert!(
-        stdout.contains("rust.test.threads = 4   for target api"),
+        stdout.contains("rust.test.parallel = false   for target api"),
         "{stdout}"
     );
-    assert!(stdout.contains("[test] threads"), "{stdout}");
-    assert!(stdout.contains("[rust.test] threads"), "{stdout}");
+    assert!(stdout.contains("[test] parallel"), "{stdout}");
+    assert!(stdout.contains("[rust.test] parallel"), "{stdout}");
 }
 
 #[cfg(feature = "schema")]
@@ -596,7 +596,7 @@ fn config_explain_for_target_reports_not_applicable_and_unknown_target() {
         "[boundary.fixture]\npaths = ['**']\n[target.web]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )]);
     let (na_doc, na_out) = project.json(
-        &["config", "explain", "web", "rust.test.threads", "--json"],
+        &["config", "explain", "web", "rust.test.parallel", "--json"],
         &[],
     );
     assert_eq!(na_out.status.code(), Some(0), "{na_doc}");
@@ -942,6 +942,7 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     assert!(!out2.contains("to use the project's own value"), "{out2}");
 }
 mod migrated;
+mod numbers;
 mod reserve;
 mod versions;
 

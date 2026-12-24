@@ -1,12 +1,13 @@
 //! Ends a run early once enough of its failures are certain. The process that met one of them goes
 //! on with that file for a while, so the failures near it are known too, and every other one ends
-//! after its present case, with its teardowns.
+//! after its present case, with its teardowns. The run tells a failure the moment nothing can change
+//! it, and does not wait for those ends.
 
 use super::Done;
 use super::early::{Early, Found};
 use crate::process::{Job, Outcome, Ran, Watch};
 use crate::records::Records;
-use fastgate_run::CaseId;
+use fastgate_run::{CaseId, CaseResult};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -54,16 +55,18 @@ enum State {
 }
 
 impl State {
-    /// `red` is certain now, and the run ends with the failure that makes `limit` of them.
-    fn fails(&mut self, red: Red, limit: usize) {
-        if let Self::Runs(reds) = self {
-            let mut reds = std::mem::take(reds);
-            reds.push(red);
-            *self = match reds.len() < limit {
-                true => Self::Runs(reds),
-                false => Self::Stops(reds, Instant::now()),
-            };
+    /// `red` is certain now, and the run ends with the failure that makes `limit` of them. Says
+    /// whether this one does.
+    fn fails(&mut self, red: Red, limit: usize) -> bool {
+        let Self::Runs(reds) = self else {
+            return false;
+        };
+        reds.push(red);
+        let ends = reds.len() >= limit;
+        if ends {
+            *self = Self::Stops(std::mem::take(reds), Instant::now());
         }
+        ends
     }
 
     /// A process died, which ends plain pytest too.
@@ -82,6 +85,12 @@ pub(super) struct Stop<'a> {
     early: Option<Early<'a>>,
     state: State,
     first: Option<CaseId>,
+    /// No check of the project's own order runs beside the groups or can still start there, so what
+    /// is certain stays so.
+    settled: bool,
+    /// The certain failures that wait for that, and those to tell now.
+    certain: Vec<CaseResult>,
+    tell: Vec<CaseResult>,
     /// How many failures of each process were looked at.
     seen: Vec<usize>,
     near: Duration,
@@ -106,6 +115,9 @@ impl<'a> Stop<'a> {
             early,
             state: State::Runs(Vec::new()),
             first: None,
+            settled: !proof.split,
+            certain: Vec::new(),
+            tell: Vec::new(),
             seen: vec![0; jobs.len()],
             near: NEAR,
         }
@@ -125,16 +137,25 @@ impl<'a> Stop<'a> {
 
     fn look(&mut self, place: usize, ran: &Ran) {
         let beside = self.early.as_ref().is_some_and(Early::started);
-        let Some(job) = self.jobs.get(place).filter(|_| self.stops && !beside) else {
+        // Groups that all run to their end may start that check until the last one ends.
+        let waits = !self.stops && !self.settled;
+        let Some(job) = self.jobs.get(place).filter(|_| !beside && !waits) else {
             return;
         };
         let limit = ran.limit.map_or(1, |limit| limit as usize);
         for (file, row) in &ran.failed[std::mem::replace(&mut self.seen[place], ran.failed.len())..]
         {
-            if matches!(self.state, State::Runs(_)) && self.proof.holds(job, ran, file) {
-                self.first.get_or_insert_with(|| row.id.clone());
-                self.state.fails((place, file.clone()), limit);
+            if !self.proof.holds(job, ran, file) {
+                continue;
             }
+            self.certain.push(row.clone());
+            if self.stops && matches!(self.state, State::Runs(_)) {
+                self.first.get_or_insert_with(|| row.id.clone());
+                self.settled |= self.state.fails((place, file.clone()), limit);
+            }
+        }
+        if self.settled {
+            self.tell.append(&mut self.certain);
         }
     }
 }
@@ -143,12 +164,13 @@ impl Watch for Stop<'_> {
     fn ended(&mut self, place: usize, ran: &Ran) -> Option<Job> {
         self.look(place, ran);
         if let Outcome::Crashed(cases) = ran.outcome()
-            && self.stops
             && place < self.jobs.len()
-            && let Some(case) = cases.first()
         {
-            self.first.get_or_insert_with(|| case.id());
-            self.state.dies();
+            self.tell.extend(cases.iter().map(|case| ran.died(case)));
+            if let Some(case) = cases.first().filter(|_| self.stops) {
+                self.first.get_or_insert_with(|| case.id());
+                self.state.dies();
+            }
         }
         match self.state {
             State::Runs(_) => self.early.as_mut()?.ended(place, ran),
@@ -170,6 +192,10 @@ impl Watch for Stop<'_> {
             State::Runs(_) if place < self.jobs.len() => None,
             State::Runs(_) => self.early.as_mut()?.until(ran),
         }
+    }
+
+    fn told(&mut self) -> Vec<CaseResult> {
+        std::mem::take(&mut self.tell)
     }
 }
 

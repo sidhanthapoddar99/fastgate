@@ -55,7 +55,7 @@
  │                    │ │                                                  │ │             default                    │
  │                    │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
  │ Machine            │ │                                                  │ │             es/slot-1                  │
- │ Processor      72% │ │                                                  │ │ ── In its folder ───────────────────── │
+ │ Processor      72% │ │                                                  │ │ In its folder                          │
  │ Memory         65% │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -97,8 +97,8 @@
  │                    │ │                                                                        │ │             is off by default                            │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ Folder      ~/projects/harbor/.worktrees/slot-1          │
- │ Machine            │ │                                                                        │ │                                                          │
- │ Processor      72% │ │                                                                        │ │ ── In its folder ─────────────────────────────────────── │
+ │ Machine            │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
+ │ Processor      72% │ │                                                                        │ │ In its folder                                            │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ fastgate vulnerabilities  ⧉ c                            │
  │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -164,8 +164,8 @@
  │ Project          · │ │                                                  │ │ Gate        ✗ red by this finding      │
  │ Project local    · │ │                                                  │ │                                        │
  │ Export           · │ │                                                  │ │ Also        CVE-2026-90001             │
- │                    │ │                                                  │ │                                        │
- │ Help             ? │ │                                                  │ │ ── Advisory ────────────────────────── │
+ │                    │ │                                                  │ │ ────────────────────────────────────── │
+ │ Help             ? │ │                                                  │ │ Advisory                               │
  │ Integrations     · │ │                                                  │ │ https://osv.dev/vulnerability/GHSA-aaa │
  │                    │ │                                                  │ │ a-2222-bbbb  ⧉ c                       │
  │                    │ │                                                  │ │                                        │
@@ -204,8 +204,8 @@
  │ Global        !1 9 │ │                                                                        │ │ Gate        ✗ red by this finding                        │
  │ Project          · │ │                                                                        │ │                                                          │
  │ Project local    · │ │                                                                        │ │ Also        CVE-2026-90001                               │
- │ Export           · │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Advisory ──────────────────────────────────────────── │
+ │ Export           · │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
+ │                    │ │                                                                        │ │ Advisory                                                 │
  │ Help             ? │ │                                                                        │ │ https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb  ⧉ c   │
  │ Integrations     · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -246,8 +246,8 @@
  │ Improve          7 │ │▌unknown  tools/report/package.json: … —          │ │                                        │
  │▌Vulnerable    !2 · │ │ accepted argsplit 1.2.5               1.2.6      │ │ To settle   Commit its lockfile, or    │
  │ AI slop guard    · │ │ notice   leftfill 1.3.0               no fix     │ │             leave it out with exclude. │
- │ Code quality     · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ ── Check again ─────────────────────── │
+ │ Code quality     · │ │                                                  │ │ ────────────────────────────────────── │
+ │                    │ │                                                  │ │ Check again                            │
  │ Settings           │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
  │ In force         8 │ │                                                  │ │                                        │
  │ Global        !1 9 │ │                                                  │ │                                        │
@@ -295,8 +295,8 @@
  │ Project          · │ │                                                  │ │ Because     only the build script      │
  │ Project local    · │ │                                                  │ │             reads it, with our own     │
  │ Export           · │ │                                                  │ │             arguments                  │
- │                    │ │                                                  │ │                                        │
- │ Help             ? │ │                                                  │ │ ── Advisory ────────────────────────── │
+ │                    │ │                                                  │ │ ────────────────────────────────────── │
+ │ Help             ? │ │                                                  │ │ Advisory                               │
  │ Integrations     · │ │                                                  │ │ https://osv.dev/vulnerability/GHSA-jjj │
  │                    │ │                                                  │ │ j-6666-kkkk  ⧉ c                       │
  │                    │ │                                                  │ │                                        │
@@ -342,7 +342,7 @@
  │                    │ │                                                  │ │             default                    │
  │                    │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
  │ Machine            │ │                                                  │ │             es/slot-1                  │
- │ Processor      72% │ │                                                  │ │ ── In its folder ───────────────────── │
+ │ Processor      72% │ │                                                  │ │ In its folder                          │
  │ Memory         65% │ │                                                  │ │ fastgate vulnerabilities  ⧉ c          │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
@@ -418,26 +418,26 @@
  │ Project          · │ │                   there.                                               │ │ /          find in the table                             │
  │ Project local    · │ │ Gate              warns: no finding makes it red. A project sets a     │ │ s          sort by the next column, S the other way      │
  │ Export           · │ │                   severity with fail-on, and then a finding from it on │ │ p          one project, or all                           │
- │                    │ │                   makes the gate red, and anything unknown stops it.   │ │ t          today, 7 days, 30 days, and on Activity 92    │
- │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            days                                          │
+ │                    │ │                   makes the gate red, and anything unknown stops it.   │ │ t          today, 7 days, 30 days, and on Activity and   │
+ │▌Help             ? │ │ accepted          The project accepts the finding until a day, with a  │ │            Analytics 92 days                             │
  │ Integrations     · │ │                   reason. Then it counts again.                        │ │ n          show or hide narrowed runs, those given       │
  │                    │ │ Lists             u reads them again from the internet, beside the     │ │            --filter or --case                            │
  │                    │ │                   view. fastgate does so by itself after a run when    │ │ P          show or hide the projects in temporary        │
  │                    │ │                   they are old.                                        │ │            folders                                       │
- │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        Activity: the next tab, and Shift+Tab the one │
- │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            before, also v and V                          │
- │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ x          Improve: set the suggestion's status: in      │
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            progress, fixed, dropped, open again          │
- │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ d          Global: take the recommended option of the    │
- │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            row                                           │
- │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ D          Global: list every recommended option not     │
- │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            taken, and take them all                      │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ f          Global: turn on what the row says is off,     │
- │                    │ │ ·         in a small chart: no run that day                            │ │            here, with the command it names               │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ Space      Global: choose the project of the row, or     │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            leave it out again                            │
- │ fastgate slot-3    │                                                                            │ a          Global: choose every temporary project, or    │
- │ ○ this project     │                                                                            │            none of them                                  │
- ╰────────────────────╯                                                                            │ X          Global: show what removing the chosen         │
+ │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ Tab        the next tab, on Improve the next way to      │
+ │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            change the row, on Now and Runs the other     │
+ │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │            picture of a run, and Shift+Tab the one       │
+ │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            before, also v and V                          │
+ │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ z          the graph of a run: each node alone, or the   │
+ │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            many in one line again                        │
+ │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ x          Improve: set the status of the way in view:   │
+ │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            in progress, fixed, dropped, open again       │
+ │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ l          Improve: show or hide what its list leaves    │
+ │                    │ │ ·         in a small chart: no run that day                            │ │            out                                           │
+ │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ d          Global: take the recommended option of the    │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            row                                           │
+ │ fastgate slot-3    │                                                                            │ D          Global: list every recommended option not     │
+ │ ○ this project     │                                                                            │            taken, and take them all                      │
+ ╰────────────────────╯                                                                            │ f          Global: turn on what the row says is off,     │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

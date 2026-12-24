@@ -1,6 +1,7 @@
 //! The options a `FASTGATE_*` environment variable or a command-line flag can set, and the trees
 //! those layers become. Only the keys listed here are read from either.
 
+use crate::config::load::migrate::numbers;
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value};
 use fastgate_base::env;
@@ -107,6 +108,7 @@ pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
                 let mut single = Node::empty_table();
                 match super::set::apply(&mut single, raw) {
                     Ok(()) => {
+                        numbers::read_one(&mut single);
                         let single_faults = if single.at(&["reserve"]).is_some() {
                             crate::config::build::check::global_layer(&single)
                         } else {

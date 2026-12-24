@@ -37,6 +37,9 @@ pub struct Lacking {
     pub stages: usize,
     /// The processor time of a target.
     pub core: usize,
+    /// The targets of those runs that lack it. The sum of the core time leaves out so many, so a
+    /// reader is shown this number and not the runs'.
+    pub core_targets: u64,
     /// The threads they were granted.
     pub threads: usize,
 }
@@ -60,6 +63,7 @@ impl Read {
             lacking: Lacking {
                 stages: lacks(&|r| r.parts.is_err()),
                 core: lacks(&|r| core_of(r).unknown() > 0),
+                core_targets: runs.iter().map(|r| core_of(r).unknown()).sum(),
                 threads: lacks(&|r| r.grant_threads.is_none() && !r.targets.is_empty()),
             },
         }

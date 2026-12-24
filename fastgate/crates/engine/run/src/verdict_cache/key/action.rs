@@ -160,7 +160,7 @@ impl<'a> PerFileAction<'a> {
             argv,
             junit,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = per_file;
         Self {
             files,
@@ -182,7 +182,7 @@ impl<'a> GoAction<'a> {
             packages,
             trimpath,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = go;
         Self {
             packages,
@@ -209,7 +209,7 @@ impl<'a> SuiteAction<'a> {
             executable,
             launcher,
             // In the key's `settings` part.
-            threads: _,
+            parallel: _,
         } = suite;
         Self {
             tool,
@@ -233,7 +233,7 @@ mod tests {
             args: Vec::new(),
             executable: None,
             launcher: Vec::new(),
-            threads: None,
+            parallel: true,
         };
         let word = || vec!["x".to_owned()];
         let suites = [
@@ -273,11 +273,11 @@ mod tests {
             .map(|suite| typed(&SuiteAction::of(suite)))
             .collect();
         assert_eq!(keys.len(), suites.len(), "{keys:#?}");
-        // The grant may be as wide as it likes: the key's settings hold the target's own.
-        let wide = Suite {
-            threads: std::num::NonZeroU32::new(8),
+        // Whether its tests may run side by side stands in the key's settings.
+        let alone = Suite {
+            parallel: false,
             ..plain(SuiteTool::Jest)
         };
-        assert!(keys.contains(&typed(&SuiteAction::of(&wide))));
+        assert!(keys.contains(&typed(&SuiteAction::of(&alone))));
     }
 }
