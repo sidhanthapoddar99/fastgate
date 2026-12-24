@@ -248,12 +248,12 @@ pub enum Reason {
     ParentGrant {
         run: RunId,
     },
-    /// Its project's share leaves fewer threads than it needs.
+    /// The limit of its gate leaves fewer threads than it needs.
     ShareThreads {
         need: u32,
         free: u32,
     },
-    /// Its project's share leaves less memory than it needs.
+    /// The limit of its gate leaves less memory than it needs.
     ShareMemory {
         need: u64,
         free: u64,

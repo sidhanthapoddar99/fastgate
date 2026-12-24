@@ -31,14 +31,14 @@ pub(in crate::commands) fn gate_request(
 ) -> Result<(Request, Option<WorkloadHistory>), Failure> {
     let opened = Checkout::new(&loaded.root);
     let work = work(loaded, project, picked, run, &opened);
-    let mut request = machine::request(queue, &work, warnings)?;
+    let mut request = machine::request(queue, &work)?;
     let Admission {
         cap,
         test_only,
         raise,
     } = admission;
     request.target = TARGET.into();
-    request.checkout_cap = request.checkout_cap.strictest(cap);
+    request.checkout_cap = cap;
     size_suite(queue, &work, &mut request, test_only)?;
     let width = width(loaded, picked, test_only);
     let taught = machine::forecast::gate(queue, &work, width, &mut request)?;

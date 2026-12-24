@@ -30,7 +30,7 @@ const CONFIG: &str = r#"
 [typescript.typecheck]
 checker = "tsc"
 
-[share]
+[machine]
 memory = "1GiB"
 cpu = "2"
 

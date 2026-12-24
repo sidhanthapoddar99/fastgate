@@ -74,7 +74,7 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
         Reason::ShareThreads { need, free } => {
             let threads = threads(*need);
-            format!("it needs {threads} and its project's share leaves {free}")
+            format!("it needs {threads} and the limit it was given leaves {free}")
         }
         Reason::Pressure { full10 } => format!(
             "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
@@ -170,7 +170,7 @@ fn memory_text(r: &Reason) -> String {
             bytes(*room)
         ),
         Reason::ShareMemory { need, free, .. } => format!(
-            "it needs {} and its project's share leaves {}",
+            "it needs {} and the limit it was given leaves {}",
             bytes(*need),
             bytes(*free)
         ),

@@ -446,7 +446,7 @@ fn a_target_that_leads_a_package_out_of_the_checkout_stops_no_later_one() {
                 os.WriteFile(\"../node_modules/.package-lock.json\", nil, 0o644)\n\
                 os.Symlink(\"/usr\", \"../node_modules/linked\")\n}\n";
     write(dir, "app/app_test.go", test);
-    let step = format!("{SCRIPT}[share]\ncpu = '1'\n");
+    let step = format!("{SCRIPT}[machine]\ncpu = '1'\n");
     configure(dir, &step, project.targets, &format!("needs = ['s']\n{GO}"));
     for _ in 0..2 {
         let (report, exit) = project.run(project.targets);
@@ -460,7 +460,7 @@ fn a_target_that_leads_a_package_out_of_the_checkout_stops_no_later_one() {
 #[test]
 fn a_later_target_counts_the_files_as_the_step_left_them() {
     // One leaf at a time, each in a worker of its own.
-    let workers = format!("{SCRIPT}[share]\ncpu = '1'\n");
+    let workers = format!("{SCRIPT}[machine]\ncpu = '1'\n");
     std::thread::scope(|scope| {
         scope.spawn(|| later_targets(&workers, Some("data/local.in")));
         for before in [Some("data/local.in"), Some("app/gen/local.in"), None] {

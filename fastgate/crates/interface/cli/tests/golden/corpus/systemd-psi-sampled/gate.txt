@@ -214,9 +214,9 @@ exit: Some(0)
           "run_id": "<gate-run>",
           "threads": 2,
           "memory_bytes": 805306368,
-          "reserve_threads": 4,
-          "reserve_memory_bytes": 8589934592,
-          "memory_floor_bytes": 1610612736
+          "reserve_threads": 0,
+          "reserve_memory_bytes": 0,
+          "memory_floor_bytes": 0
         },
         "width": 2,
         "machine": {
@@ -970,9 +970,9 @@ exit: Some(1)
           "run_id": "<gate-run>",
           "threads": 2,
           "memory_bytes": 805306368,
-          "reserve_threads": 4,
-          "reserve_memory_bytes": 8589934592,
-          "memory_floor_bytes": 1610612736
+          "reserve_threads": 0,
+          "reserve_memory_bytes": 0,
+          "memory_floor_bytes": 0
         },
         "width": 2,
         "machine": {

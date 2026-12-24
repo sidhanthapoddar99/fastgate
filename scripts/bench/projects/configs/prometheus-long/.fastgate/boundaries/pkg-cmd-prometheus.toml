@@ -8,4 +8,4 @@ uses = ["pkg-discovery-gce", "pkg-plugins", "pkg-tracing", "pkg-util-documentcli
 [target.go-cmd-prometheus]
 runner = "command"
 command = ["go", "test", "./cmd/prometheus"]
-threads = 4
+parallel = true

@@ -8,9 +8,9 @@ fn a_clean_project_without_automatic_tests_cannot_report_green() {
         return;
     }
     let sample = fixture();
-    let (share, rest) = CONFIG.split_once("[target.app-tests]").unwrap();
+    let (head, rest) = CONFIG.split_once("[target.app-tests]").unwrap();
     let (_, native) = rest.split_once("[target.app-lint]").unwrap();
-    let config = format!("{share}[target.app-lint]{native}")
+    let config = format!("{head}[target.app-lint]{native}")
         .replace("follows = [\"app-tests\"]", "reads = [\"app/**\"]");
     let root = sample.dir.path();
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
@@ -47,30 +47,21 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
 }
 
 #[test]
-fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_grant() {
+fn a_gate_with_limits_of_its_own_lets_another_worktree_finish_beside_it() {
     if guard_off() {
         return;
     }
     let sample = fixture();
     let peer = fixture();
     let root = sample.dir.path();
-    // Both checkouts share a queue. Give their gates a one-thread cap so the
-    // barrier measures the 1 GiB share with CPU room available for the peer.
-    let global = sample.home.path().join("fastgate/fastgate.toml");
-    fs::write(global, crate::queue::GLOBAL.replace("99%", "0%")).unwrap();
+    // One queue serves both checkouts, and its machine has room for two such gates.
+    let limits = ["--max-threads", "1", "--max-memory", "1GiB"];
     let config = with_test_command("touch .git/gate.ready; cat .git/gate.release");
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        config.replace("cpu = \"2\"", "cpu = \"1\""),
-    )
-    .unwrap();
-    peer.write(
-        "fastgate.toml",
-        &crate::common::bounded(CONFIG.replace("cpu = \"2\"", "cpu = \"1\"")),
-    );
+    let config = config.replace("memory = \"1GiB\"", "memory = \"2GiB\"");
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
-    command.args(["gate", "--all", "--json"]);
+    command.args(["gate", "--all", "--json"]).args(limits);
     let mut observed = None;
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
@@ -89,6 +80,7 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
                     .command()
                     .current_dir(peer.dir.path())
                     .args(["gate", "--all", "--json"])
+                    .args(limits)
                     .output()
             });
             observed = Some((alone, peer_output));

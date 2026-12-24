@@ -28,7 +28,7 @@ fn files(dir: &Path, suffix: &str) -> Vec<(String, String)> {
 fn project(names: &[&str], target: impl Fn(&str) -> String) -> Project {
     let dir = recipes();
     // Small, because the live cases may run beside others in a narrow grant.
-    let p = Project::new(&[("fastgate.toml", "[share]\nmemory = '2GiB'\n")]);
+    let p = Project::new(&[("fastgate.toml", "[machine]\nmemory = '2GiB'\n")]);
     let root = p.dir.path();
     let mut boundary = "paths = ['client.py']\n".to_owned();
     for name in names {

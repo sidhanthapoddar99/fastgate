@@ -49,7 +49,7 @@ impl Running {
         env: &[(&str, &str)],
     ) -> Self {
         let sample = Sample::new();
-        let mut config = String::from("[share]\ncpu = '4'\nmemory = '512MiB'\n");
+        let mut config = String::from("[machine]\ncpu = '4'\nmemory = '512MiB'\n");
         for name in suites {
             config.push_str(&format!(
                 "[target.{name}]\nrunner = 'command'\ntimeout = '60s'\ncommand = ['sh', 'suite.sh', '{name}', '{cleanup}']\n"

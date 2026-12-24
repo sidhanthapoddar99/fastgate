@@ -60,7 +60,7 @@ fn configure(sample: &Sample, output: &Path, parent: Option<&str>) {
     );
     let config = format!(
         r#"
-[share]
+[machine]
 memory = "1GiB"
 cpu = "1"
 

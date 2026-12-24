@@ -10,6 +10,16 @@ This page owns the rules that keep a project's checks fast without weakening the
 - Run `--all` only when you doubt the selection itself, such as a boundary that may miss what a test reads, because a run over a change already reaches everything its paths touch.
 - Wait for the command to exit, then read its verdict line, instead of polling its output, because only the verdict line is the result and each poll spends context on partial output.
 
+## No number of threads or memory in a config
+
+fastgate finds both by itself: each run measures what its tests used, and the next one asks for that. So a project's config names no number of threads, no memory and no share of the machine. A number that fits one machine is wrong on the next: it leaves cores idle on a larger one, and on a smaller one it asks for what is not there. A number that fits today is also wrong once the suite grows.
+
+When a suite is slow, do not look for a number to raise. `fastgate analyze` says whether it waited, built or tested (`19_analyze.md`). Say these three things instead, where fastgate cannot know them:
+
+- `parallel = true` on a `command` target whose script reads `FASTGATE_LEASE_THREADS`, because fastgate sees only the command line;
+- `parallel = false` on a test target whose tests share one thing, such as a port or a folder;
+- room for every worker in a service that the target starts itself (`06_queue-and-status.md` § Limits for one target).
+
 ## Rules for fast verification
 
 These hold for every check a project adds, and above all for a command unit or a step the project writes itself.
@@ -17,7 +27,7 @@ These hold for every check a project adds, and above all for a command unit or a
 - Inside one command, run the checks that compile nothing before any check that compiles, because a formatting slip found after a ten-minute build wastes the build. fastgate already orders its rungs this way.
 - Check prerequisites, such as a tool, a running engine or a free port, before a build starts, for the same reason.
 - Inside one command, build independent pieces at the same time, because one after another the command waits on the sum of their times, and side by side on the slowest.
-- Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Limits for one project or target), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
+- Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Limits for one target), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
 - When a project's own command keeps a built artifact between runs, reuse it only when every input matches: the source, the toolchain, the profile, the features and every variable that enters the build. A mismatch rebuilds, because an artifact built from other inputs proves nothing about this change. Leave out what does not change the output, such as the job count, so it causes no needless rebuild.
 - Build the release profile only for a test that must run the shipped bytes, and give it a target of its own whose pass is reused. Every other check builds the dev profile with incremental compilation on, because fat LTO and one codegen unit run on one core.
 - Keep the default suite of each app under about a minute warm. Put a test that needs more, such as a large corpus or a long fuzz, in an opt-in target, because the default suite runs on every change that reaches the app.

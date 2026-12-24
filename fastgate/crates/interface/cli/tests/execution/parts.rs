@@ -374,7 +374,7 @@ command = ["sh", "-c", "cat prepared > consumed"]
 static PARALLEL_PARTS_BARRIER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const INDEPENDENT: &str = r#"
-[share]
+[machine]
 cpu = "2"
 [target.mix]
 runner = "parts"

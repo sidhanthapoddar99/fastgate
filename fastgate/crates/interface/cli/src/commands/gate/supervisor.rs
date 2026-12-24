@@ -202,12 +202,9 @@ fn verify_worker(
     binding: String,
     ceiling: Cap,
 ) -> Result<(), Failure> {
-    let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
-    lease.verify_share(
-        machine.project.as_str(),
-        &inputs.repo.top,
-        cap,
-        checkout.strictest(ceiling),
+    lease.verify_limits(
+        (machine.project.as_str(), &inputs.repo.top),
+        (Cap::default(), ceiling),
     )?;
     let who = &lease.record().ticket.who;
     if who.target != TARGET

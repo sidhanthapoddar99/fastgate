@@ -6,6 +6,7 @@
 
 pub(in crate::config) mod numbers;
 mod renames;
+pub(in crate::config) mod share;
 
 use renames::Rename;
 pub(crate) use renames::canonical_key;
@@ -75,6 +76,7 @@ pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Fou
         prune_empty_tables(tree, &path);
     }
     numbers::read(tree, kind, found);
+    share::read(tree, kind, found);
 }
 
 /// Reads the old thread numbers of the command line's own layer. Its other keys take new names only.

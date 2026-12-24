@@ -14,7 +14,7 @@ pub(super) fn sample() -> Sample {
     crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
-[share]
+[machine]
 memory = "384MiB"
 
 [target.work]
@@ -174,7 +174,7 @@ printf '%s\n' '<testsuite name="bun"><testcase name="first" time="0.001"/><testc
 "#;
     fs::write(sample.dir.path().join("junit-fixture"), script).unwrap();
     let config = r#"
-[share]
+[machine]
 memory = "1024MiB"
 [target.work]
 runner = "command"
@@ -243,7 +243,7 @@ fn command_grant(sample: &Sample, parallel: bool, tool_override: &str, cap_mib: 
     let root = sample.dir.path();
     let config = format!(
         r#"
-[share]
+[machine]
 memory = "{cap_mib}MiB"
 
 [target.work]

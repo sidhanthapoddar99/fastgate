@@ -63,7 +63,7 @@ impl Queue {
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.runner_memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
-        outer.verify_share(&req.project, &req.worktree, req.cap, req.checkout_cap)?;
+        outer.verify_limits((&req.project, &req.worktree), (req.cap, req.checkout_cap))?;
         if req.ask.alone && !outer.record().ticket.ask.alone {
             return Err(asks_more(&req, &outer, "the machine to itself"));
         }
@@ -122,20 +122,18 @@ fn needs_outputs(outer: &Lease, requested: Option<&DiskPolicy>) -> bool {
 }
 
 impl Lease {
-    /// Inheritance can use only the project and checkout scopes already charged by the queue.
-    pub fn verify_share(
+    /// A run inside this one belongs to the project and the checkout that the queue charged.
+    pub fn verify_scope(
         &self,
         project: &str,
         checkout: &std::path::Path,
-        cap: Cap,
-        checkout_cap: Cap,
     ) -> fastgate_diag::Result<()> {
         let enclosing = &self.record().ticket;
         let refusal = |reason| {
             Diagnostic::error(&code::ASKS_MORE, format!("{reason} (lease {})", self.run()))
         };
         if checkout != enclosing.who.worktree {
-            return Err(refusal("a run cannot inherit a share across a checkout boundary").into());
+            return Err(refusal("a run cannot use the lease of a run in another checkout").into());
         }
         if project != enclosing.who.project {
             return Err(Diagnostic::error(
@@ -150,12 +148,26 @@ impl Lease {
             )
             .into());
         }
+        Ok(())
+    }
+
+    /// The same for a run with limits of its own, which this one must hold too.
+    pub fn verify_limits(
+        &self,
+        (project, checkout): (&str, &std::path::Path),
+        (cap, checkout_cap): (Cap, Cap),
+    ) -> fastgate_diag::Result<()> {
+        self.verify_scope(project, checkout)?;
+        let enclosing = &self.record().ticket;
         if enclosing.cap.strictest(cap) != enclosing.cap
             || enclosing.checkout_cap.strictest(checkout_cap) != enclosing.checkout_cap
         {
-            return Err(
-                refusal("a run cannot inherit a lease that omits its configured share").into(),
-            );
+            let why = "a run cannot use a lease without the limits it asks for";
+            return Err(Diagnostic::error(
+                &code::ASKS_MORE,
+                format!("{why} (lease {})", self.run()),
+            )
+            .into());
         }
         Ok(())
     }

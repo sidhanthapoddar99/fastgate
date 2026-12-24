@@ -945,6 +945,7 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
 mod migrated;
 mod numbers;
 mod reserve;
+mod share;
 mod steps;
 mod versions;
 

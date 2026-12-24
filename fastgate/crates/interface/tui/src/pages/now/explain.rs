@@ -37,9 +37,8 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Share",
         "How many threads, such as tests, the run may start at once. It is no hard limit: a test \
          can start programs of its own, so a run can use more cores than its share. A run gets \
-         less than the others when they hold the rest, when its project has a [share], or when \
-         it asks for no more, as threads in its target's settings says. Most test tools keep the \
-         share that they start with.",
+         less than the others when they hold the rest, or when it has no use for more, such as a \
+         command that uses one thread. Most test tools keep the share that they start with.",
     ),
     (
         "Holds and uses",

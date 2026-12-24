@@ -47,7 +47,7 @@ impl Runs {
     fn sized(&self, threads: u32) -> (Request, WorkloadHistory) {
         let mut request = Request::fixture("next", 1, GIB);
         request.ask = Ask::resources(threads, 1);
-        self.queue.size_first(&mut request, u64::MAX).unwrap();
+        self.queue.size_first(&mut request).unwrap();
         let history = self.queue.size_from_history(&mut request, "work").unwrap();
         (request, history)
     }

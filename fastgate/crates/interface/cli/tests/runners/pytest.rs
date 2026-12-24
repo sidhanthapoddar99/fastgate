@@ -38,7 +38,7 @@ impl Suite {
     fn with(keys: &str, files: &[(&str, &str)]) -> Self {
         let python = std::env::var("FG_PYTEST_PYTHON").expect(NEEDS);
         let own = format!("budget = '5s'\nexecutable = '{python}'\n{keys}\n");
-        Self::of(&format!("{own}[share]\ncpu = '3'\n"), files)
+        Self::of(&format!("{own}[machine]\ncpu = '3'\n"), files)
     }
 
     /// A target with no key of its own, so fastgate looks for the Python.

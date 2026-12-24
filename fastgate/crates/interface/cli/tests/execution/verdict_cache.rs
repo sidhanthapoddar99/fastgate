@@ -206,7 +206,7 @@ fn commit_config(root: &Path, text: &str) {
     crate::common::write_project(root.join("fastgate.toml"), text).unwrap();
     let files = ["--", "fastgate.toml", ".fastgate"];
     crate::common::git(root, &[&["add"], &files[..]].concat());
-    let commit = ["commit", "-qm", "Set the test boundary"];
+    let commit = ["commit", "--allow-empty", "-qm", "Set the test boundary"];
     crate::common::git(root, &[&commit[..], &files].concat());
 }
 
@@ -487,7 +487,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
 }
 
 const CONFIG: &str = r#"
-[share]
+[machine]
 cpu = "1"
 memory = "512MiB"
 

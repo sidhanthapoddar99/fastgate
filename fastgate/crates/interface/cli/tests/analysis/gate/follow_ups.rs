@@ -123,7 +123,7 @@ fn gate_followup_admission_names_shared_external_build_and_target_directories() 
     .unwrap();
     let config = format!(
         r#"
-[share]
+[machine]
 memory = "1GiB"
 cpu = "1"
 

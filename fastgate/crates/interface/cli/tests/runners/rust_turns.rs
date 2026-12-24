@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 
 /// The threads of the run's share, which the fixtures here ask for unless they say otherwise.
-const SHARE: u32 = 4;
+const MACHINE: u32 = 4;
 
 /// One Cargo call or case the fixture recorded: when it ran, how many threads it used, what it
 /// was, and the packages it built or tested.
@@ -122,7 +122,7 @@ fn in_turns(spans: &[Span], shown: &str) {
     }
     let builds = jobs_of(spans, "build");
     assert!(
-        builds.iter().all(|jobs| *jobs == SHARE),
+        builds.iter().all(|jobs| *jobs == MACHINE),
         "{builds:?}:\n{shown}"
     );
 }
@@ -187,7 +187,7 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
         .iter()
         .map(|(name, source)| (*name, source.as_str()))
         .collect();
-    let mut config = "[share]\ncpu = '4'\n\
+    let mut config = "[machine]\ncpu = '4'\n\
                       [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\nparallel = true\n\
                       [target.beta]\nrunner = 'rust'\npackages = ['beta']\nparallel = true\n"
         .to_owned();
@@ -258,7 +258,7 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
         .iter()
         .map(|(name, source)| (*name, source.as_str()))
         .collect();
-    let mut config = "[share]\ncpu = '4'\n".to_owned();
+    let mut config = "[machine]\ncpu = '4'\n".to_owned();
     for (name, _) in &crates {
         config.push_str(&format!(
             "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nfeatures = ['x']\n",
@@ -286,7 +286,7 @@ fn builds_and_doctest_passes_run_one_at_a_time() {
 /// Two parts of one target build in turn, as two targets do.
 #[test]
 fn two_parts_capped_at_the_whole_share_build_in_turn() {
-    let mut config = "[share]\ncpu = '4'\n\
+    let mut config = "[machine]\ncpu = '4'\n\
                       [target.suite]\nrunner = 'parts'\nparts = ['p1', 'p2']\n"
         .to_owned();
     for name in ["p1", "p2"] {
@@ -320,7 +320,7 @@ fn two_parts_capped_at_the_whole_share_build_in_turn() {
 #[test]
 fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
     let sample = workspace(
-        "[share]\ncpu = '4'\n\
+        "[machine]\ncpu = '4'\n\
          [target.suite]\nrunner = 'parts'\nparts = ['alpha', 'beta']\n\
          [target.alpha]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
          parallel = true\n\
@@ -357,7 +357,7 @@ fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
 /// in between, and the second call of `a` waits for its turn like any other build.
 #[test]
 fn a_second_call_for_one_build_waits_for_its_turn() {
-    let mut config = "[share]\ncpu = '4'\n".to_owned();
+    let mut config = "[machine]\ncpu = '4'\n".to_owned();
     for name in ["a", "c"] {
         config.push_str(&format!(
             "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nparallel = true\nfeatures = ['x']\n",
@@ -395,7 +395,7 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
 /// still tests, not when the slowest one ends.
 #[test]
 fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
-    let config = "[share]\ncpu = '2'\n\
+    let config = "[machine]\ncpu = '2'\n\
                   [target.a]\nrunner = 'rust'\npackages = ['a']\n\
                   [target.b]\nrunner = 'command'\ncommand = ['true']\n\
                   [target.c]\nrunner = 'command'\n\

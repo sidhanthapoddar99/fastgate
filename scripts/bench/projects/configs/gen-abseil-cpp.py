@@ -2,7 +2,7 @@
 """Generate Abseil benchmark boundaries from a checkout with a configured CMake build.
 
 Run gen-abseil-cpp.py CHECKOUT OUT. Each target builds once and runs its package's
-CTest suite. All targets request eight threads to avoid concurrent builds.
+CTest suite on the threads that fastgate gives it.
 A package's tests use its own files, their direct includes and all transitive
 library includes. Keeping test sources separate avoids cycles among libraries
 that use each other only in tests.
@@ -94,7 +94,6 @@ for p in tested:
         'runner = "command"',
         f"command = {json.dumps(['sh', '-c', command(p)])}",
         "junit = true",
-        "threads = 8",
         'timeout = "90m"',
         "path-independent = true",
         f'description = "CTest tests under absl/{p}"',

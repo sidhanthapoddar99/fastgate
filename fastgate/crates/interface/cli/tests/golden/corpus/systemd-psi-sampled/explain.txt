@@ -134,7 +134,7 @@ Every error code, its exit code and its title:
   FG2030  2  no config key has this name
   FG2031  2  one config file was used in more than one layer
   FG2032  2  this config key does nothing any more
-  FG2033  1  this config key has moved to a new table
+  FG2033  1  this config key is an old one
   FG2034  2  a config key is set under both its old and new names in one file
   FG2035  2  this project requires a newer version of fastgate
   FG2037  2  this setting is never overridden by fastgate
@@ -311,7 +311,6 @@ Every error code, its exit code and its title:
   FG8022  3  the queue requires a proven local filesystem
   FG8023  3  the user's queue folder could not be located
   FG8024  3  the run was stopped for memory
-  FG8026  2  the configured share was clamped
   FG8027  1  a failed job hit its own memory cap
   FG8029  2  a nested run belongs to a different project
   FG8032  3  fastgate killed the run at its memory budget

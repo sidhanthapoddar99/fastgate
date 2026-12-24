@@ -16,7 +16,7 @@ fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
     fixture(RUST, 2, |p, log, env| {
         let root = p.dir.path();
         let [filled, building] = ["filled", "building"].map(|name| log.with_extension(name));
-        common::write(root, "fastgate.toml", "[share]\ncpu='4'\n");
+        common::write(root, "fastgate.toml", "[machine]\ncpu='4'\n");
         let fill = format!(
             "test $FASTGATE_LEASE_THREADS = 4 || exit 1; touch {}; \
              until [ -e {} ]; do sleep 0.05; done",
@@ -54,7 +54,7 @@ fn a_capped_target_with_a_resource_starts_while_no_slot_is_free() {
 fn a_suite_that_waits_for_a_resource_keeps_no_slot_from_the_target_that_holds_it() {
     fixture(RUST, 2, |p, log, env| {
         let root = p.dir.path();
-        common::write(root, "fastgate.toml", "[share]\ncpu='4'\nmemory='8GiB'\n");
+        common::write(root, "fastgate.toml", "[machine]\ncpu='4'\nmemory='8GiB'\n");
         fs::remove_file(root.join(".fastgate/resources/team/web.yaml")).unwrap();
         for name in ["first", "second"] {
             let step = |phase: &str| {

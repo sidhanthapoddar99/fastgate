@@ -18,7 +18,7 @@ use std::fs;
 use std::path::Path;
 
 const CLIPPY_CONFIG: &str = r#"
-[share]
+[machine]
 cpu = "2"
 memory = "1GiB"
 

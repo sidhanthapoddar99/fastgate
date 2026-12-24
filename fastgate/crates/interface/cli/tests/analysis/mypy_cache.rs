@@ -176,7 +176,7 @@ fn a_gate_names_the_answers_from_mypys_cache_and_no_cache_takes_none() {
         return;
     }
     let sample = fixture(&format!(
-        "{ON}[share]\nmemory = \"1GiB\"\ncpu = \"2\"\n[boundary.lane-t]\npaths = [\"app/**\"]\n[target.t]\nrunner = \"command\"\n\
+        "{ON}[machine]\nmemory = \"1GiB\"\ncpu = \"2\"\n[boundary.lane-t]\npaths = [\"app/**\"]\n[target.t]\nrunner = \"command\"\n\
          command = [\"true\"]\nboundary = 'lane-t'\n"
     ));
     let gate = |args: &[&str]| {

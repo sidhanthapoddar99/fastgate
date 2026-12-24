@@ -5,7 +5,7 @@ use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
 use super::{at_once, edit};
 use crate::common::busy::{Busy, piped, tickets};
-use crate::common::{assert_json_exit, assert_reused, commit, conforms, stdout, target};
+use crate::common::{assert_json_exit, assert_reused, conforms, stdout, target};
 use std::fs;
 
 #[test]
@@ -39,24 +39,24 @@ fn a_gate_looks_first_too() {
     assert!(report["lease"].is_string(), "{report}");
 }
 
-/// A share above the machine's budget is clamped when a request is sized, with a warning. A gate
-/// whose stored passes answer every test asks the queue for nothing, so it sizes nothing either.
+/// A reserve that keeps the whole machine free refuses each run that is sized. A gate whose stored
+/// passes answer every test asks the queue for nothing, so it sizes nothing either.
 #[test]
 fn a_gate_its_passes_answer_whole_sizes_no_request() {
     let project = workspace();
-    let config = project.dir.path().join("fastgate.toml");
-    let text = crate::common::project_text(&config).unwrap();
-    crate::common::write_test_project(&config, text + "[share]\ncpu = '99999'\n").unwrap();
-    commit(project.dir.path(), "a share above the machine");
     let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
     run_all(&project, &env);
-    let mut gate = project.kept_command();
-    gate.args(["gate", "--test-all", "--json"]).envs(env);
-    let report = assert_json_exit(&gate.output().unwrap(), 0);
+    let gate = |code| {
+        let mut gate = project.kept_command();
+        gate.args(["gate", "--test-all", "--json", "--set", "reserve.cpu=99999"]);
+        assert_json_exit(&gate.envs(env).output().unwrap(), code)
+    };
+    let report = gate(0);
     assert!(report["lease"].is_null(), "{report}");
     assert_reused(&report["rungs"][2]["details"], &NAMES);
-    let said = report["diagnostics"].as_array().expect("diagnostics");
-    assert!(said.iter().all(|d| d["code"] != "FG8026"), "{report}");
+    edit(&project, "alpha", "edited");
+    let report = gate(3).to_string();
+    assert!(report.contains("leaves fastgate nothing"), "{report}");
 }
 
 /// Nothing of the gate has started while it waits, so it chooses again from the files as they are

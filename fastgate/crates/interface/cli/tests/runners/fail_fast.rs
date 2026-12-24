@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 const NATIVE: &str = r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.rust]
@@ -298,7 +298,7 @@ fn a_command_failure_stops_later_targets() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let targets = r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.a]
