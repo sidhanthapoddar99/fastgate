@@ -3,15 +3,14 @@
 use super::known::{self, Question};
 use super::{ChangedPath, graph::Graph};
 use crate::metadata::{Query, graph::Metadata};
-use fastgate_exec::process::capture::Session;
+use fastgate_exec::process::owned;
 use fastgate_run::verdict_cache::ask_limit;
-use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(super) struct Catalog<'a> {
     root: &'a Path,
@@ -20,7 +19,6 @@ pub(super) struct Catalog<'a> {
     /// Manifests whose read completed without a usable graph: the same query on the same
     /// snapshot answers the same, so every caller shares the answer.
     unavailable: BTreeSet<PathBuf>,
-    session: OnceCell<Option<Session>>,
     deadline: Option<Instant>,
     resolve: bool,
 }
@@ -32,7 +30,6 @@ impl<'a> Catalog<'a> {
             changes,
             graphs: Vec::new(),
             unavailable: BTreeSet::new(),
-            session: OnceCell::new(),
             deadline: None,
             resolve,
         }
@@ -123,27 +120,18 @@ impl<'a> Catalog<'a> {
         if let Some(inventory) = question.as_ref().and_then(Question::known) {
             return Ok(Graph::new(inventory, manifest, &self.changes));
         }
-        let session = self
-            .session
-            .get_or_init(|| Session::new().ok())
-            .as_ref()
-            .ok_or(Starved)?;
         let mut command = Command::new("cargo");
         command
             .current_dir(self.root)
             .args(&words)
-            .envs(fastgate_base::env::ASK_ONLY);
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or(Starved)?;
-        // A run that fails, including one stopped at the deadline, gives no answer to share.
-        let output = session
-            .run(&command, remaining, MAX_BYTES)
-            .map_err(|_| Starved)?;
-        if output.code != Some(0) {
-            return Ok(None);
-        }
-        let Ok(inventory) = serde_json::from_str::<Metadata>(&output.stdout) else {
+            .envs(fastgate_base::env::ASK_ONLY)
+            .stderr(Stdio::null());
+        // It ends with a stop of the run. One that was stopped, at the deadline too, gives no answer to
+        // share.
+        let answer = owned::answered_aside(&mut command, b"", MAX_BYTES, deadline);
+        let answer = answer.map_err(|_| Starved)?;
+        let inventory = answer.and_then(|answer| serde_json::from_slice::<Metadata>(&answer).ok());
+        let Some(inventory) = inventory else {
             return Ok(None);
         };
         if resolve && inventory.resolve.is_none() {

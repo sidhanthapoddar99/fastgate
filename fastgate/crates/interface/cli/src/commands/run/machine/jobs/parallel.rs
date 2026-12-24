@@ -913,10 +913,10 @@ impl Driver<'_, '_> {
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let (active, parallel) = (batch.held(), self.parallel_for(batch));
+        let (held, parallel) = (order::held(batch), self.parallel_for(batch));
         let is_rust = |id: &&JobId| self.is_rust(id);
         if !parallel && ready.peek().is_some_and(is_rust) {
-            let first = ready.next().filter(|_| active.is_empty());
+            let first = ready.next().filter(|_| held.is_empty());
             return self.rust_widths(batch, first.into_iter());
         }
         let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
@@ -930,13 +930,13 @@ impl Driver<'_, '_> {
             Ready {
                 id: id.clone(),
                 kind: &run.kind,
-                share: order::service_share(self.work.loaded, &batch.times, id),
+                work: order::work(&batch.times, id),
                 cases: order::cases(&batch.times, id),
                 copies: self.work.loaded.copy_width(run),
                 least: self.range_start(id.run_name()).unwrap_or(1),
             }
         });
-        let mut widths = split(batch.width, &active, parallel, suites, ends_first);
+        let mut widths = split(batch.width, &held, parallel, suites, ends_first);
         let kept = self.kept(batch);
         for (id, threads) in &mut widths {
             *threads = told(*threads, self.slots(id, *threads), kept);

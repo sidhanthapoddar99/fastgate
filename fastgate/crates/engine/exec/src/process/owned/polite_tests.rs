@@ -1,5 +1,5 @@
-use super::super::linux::{own, stop_everything};
-use super::{Left, Looks, Tree, stop_until};
+use super::super::linux::{own, stop_within};
+use super::{Left, Looks, Tree, stop_tree, stop_until};
 use crate::isolation::group::tree::Look;
 use crate::rerun;
 use std::path::Path;
@@ -138,35 +138,49 @@ fn alone(name: &str, case: impl FnOnce(&Path)) {
     rerun::passed(&output, name);
 }
 
-/// Stops a run without a slice whose one child is in no register of the run. Its owner collects
-/// the exit `late` after the child ended. The whole stop must prove the child gone.
-fn stops(dir: &Path, script: &str, late: Duration) -> Duration {
+fn sh(dir: &Path, script: &str) -> Command {
     let mut command = Command::new("sh");
     command.args(["-c", script]).current_dir(dir);
-    stops_command(dir, command, late)
+    command
 }
 
-fn stops_command(dir: &Path, mut command: Command, late: Duration) -> Duration {
+/// How long what a stop asked may take here. A full machine needs far more than the few seconds of a
+/// real stop, and a stop that waits for nothing takes it whole.
+const GRACE: Duration = Duration::from_secs(60);
+
+/// Stops a run without a slice whose one child is in no register of the run. The whole stop must prove
+/// the child gone.
+fn stops(dir: &Path, command: Command) -> Duration {
+    let owner = owned(dir, command, || {});
+    let began = Instant::now();
+    assert_eq!(stop_within([GRACE; 2]), Ok(()));
+    let took = began.elapsed();
+    owner.join().expect("the owner");
+    took
+}
+
+/// Starts `command` for a run without a slice, in no register of the run, and waits until it is ready.
+/// Its owner collects the exit once the child ended and `free` returned.
+fn owned(
+    dir: &Path,
+    mut command: Command,
+    free: impl FnOnce() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
     // As a worker does, so a child whose parent ends first stays below this process.
     crate::isolation::group::tree::become_subreaper().expect("a subreaper");
     own(None);
     let mut child = fastgate_base::reaper::spawn(&mut command).expect("a child");
     let ready =
-        crate::isolation::poll::wait(Duration::from_secs(10), || dir.join("ready").exists());
+        crate::isolation::poll::wait(Duration::from_secs(60), || dir.join("ready").exists());
     assert!(ready, "the child never started");
     let pid = rustix::process::Pid::from_child(&child);
-    let owner = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         use rustix::process::{WaitId, WaitIdOptions, waitid};
         let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
         let _ = waitid(WaitId::Pid(pid), ended);
-        std::thread::sleep(late);
+        free();
         child.wait().expect("collected");
-    });
-    let began = Instant::now();
-    assert_eq!(stop_everything(), Ok(()));
-    let took = began.elapsed();
-    owner.join().expect("the owner");
-    took
+    })
 }
 
 #[test]
@@ -176,10 +190,10 @@ fn a_stop_asks_a_child_that_runs_beside_the_slice() {
         // that comes between its fork and that start goes to the trap it still has from its
         // parent, and is lost.
         let script = "trap 'echo > asked; exit' TERM; \
-                      sh -c 'echo > ready; exec sleep 30' & wait";
-        let took = stops(dir, script, Duration::ZERO);
+                      sh -c 'echo > ready; exec sleep 150' & wait";
+        let took = stops(dir, sh(dir, script));
         assert!(dir.join("asked").exists(), "it was killed and never asked");
-        assert!(took < Duration::from_secs(5), "took {took:?}");
+        assert!(took < GRACE, "took {took:?}");
     });
 }
 
@@ -187,8 +201,8 @@ fn a_stop_asks_a_child_that_runs_beside_the_slice() {
 fn a_stop_leaves_the_programs_of_a_clean_up_alone() {
     alone("a_stop_leaves_the_programs_of_a_clean_up_alone", |dir| {
         let script = "trap 'sleep 0.5 && echo > cleaned; exit' TERM; \
-                      sleep 30 & echo > ready; wait";
-        stops(dir, script, Duration::ZERO);
+                      sleep 150 & echo > ready; wait";
+        stops(dir, sh(dir, script));
         assert!(dir.join("cleaned").exists(), "its `sleep` was asked to end");
     });
 }
@@ -232,7 +246,7 @@ fn a_stop_asks_another_fastgate_and_what_that_one_leaves_behind() {
             std::fs::create_dir(&dir).expect("a folder");
             let mut command = rerun::again(module_path!(), name);
             command.env(ALONE, &dir).env(BETWEEN, how);
-            stops_command(&dir, command, Duration::ZERO);
+            stops(&dir, command);
             let asked = std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
             assert_eq!(asked, "term\ncleaned\n", "{how}");
         }
@@ -247,22 +261,31 @@ fn a_stop_asks_a_child_that_an_asked_process_left_behind() {
         |dir| {
             std::fs::write(
                 dir.join("late.sh"),
-                "trap 'echo > asked; exit' TERM; sleep 30 & echo > up; wait",
+                "trap 'echo > asked; exit' TERM; sleep 150 & echo > up; wait",
             )
             .expect("a script");
             let script = "trap 'sh late.sh & until [ -e up ]; do sleep 0.01; done; exit' TERM; \
-                          sleep 30 & echo > ready; wait";
-            let took = stops(dir, script, Duration::ZERO);
+                          sleep 150 & echo > ready; wait";
+            let took = stops(dir, sh(dir, script));
             assert!(dir.join("asked").exists(), "it was killed and never asked");
-            assert!(took < Duration::from_secs(5), "took {took:?}");
+            assert!(took < GRACE, "took {took:?}");
         },
     );
 }
 
+/// The owner collects the ended child only once the stop is through with it, and the stop says itself
+/// when its grace ran out.
 #[test]
 fn a_stop_does_not_spend_its_grace_on_an_ended_child() {
     alone("a_stop_does_not_spend_its_grace_on_an_ended_child", |dir| {
-        let took = stops(dir, "echo > ready; sleep 0.3", Duration::from_secs(2));
-        assert!(took < Duration::from_secs(5), "took {took:?}");
+        let (through, wait) = std::sync::mpsc::channel::<()>();
+        let command = sh(dir, "echo > ready; sleep 0.3");
+        let owner = owned(dir, command, move || {
+            let _ = wait.recv();
+        });
+        assert!(stop_tree(None, [GRACE; 2]), "it waited");
+        drop(through);
+        assert_eq!(stop_within([GRACE; 2]), Ok(()));
+        owner.join().expect("the owner");
     });
 }

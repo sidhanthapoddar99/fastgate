@@ -10,13 +10,14 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-/// A target that fails once [`stop`] has said so, for a run with one thread. The run decides about
-/// every target first, then starts the one that took the longest, and starts none after a failure.
-/// So it says which targets have to start, and starts next to none of them.
+/// A target that fails once [`stop`] has said so. The run decides about every target first, then
+/// starts the one that took the longest and a few beside it, and starts none after a failure. So it
+/// says which targets have to start, and does not wait for most of them. The first run starts them
+/// all, so it has several threads.
 const STOP: &str = "
 [machine]
-cpu = '1'
-memory = '1GiB'
+cpu = '3'
+memory = '3GiB'
 [boundary.stop-files]
 paths = ['stop/**']
 [target.stop]

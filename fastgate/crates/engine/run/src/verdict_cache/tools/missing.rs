@@ -137,8 +137,12 @@ impl Unanswered {
         self.started.iter().cloned().collect()
     }
 
-    /// Keeps what a message adds to the reason `why`.
+    /// Keeps what a message adds to the reason `why`. A stop of the run ends each question, which
+    /// says nothing about the tool.
     pub(super) fn tell(&self, why: &str, told: Told) {
+        if fastgate_base::stop::asked() {
+            return;
+        }
         let mut all = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(why.to_owned(), told);
     }
@@ -386,8 +390,9 @@ fn turn(path: &Path, end: Instant, wait: &mut Wait<'_>) -> Option<FileLock> {
     let file = open_private_lock(path, "the lock of tool installs is not a plain file").ok()?;
     let wait = std::cell::RefCell::new(wait);
     let check = || {
-        if owned::stopping() {
+        if fastgate_base::stop::asked() {
             owned::hold_if_stopping();
+            return Err(());
         }
         let other = || "another run starts one, which may install it".to_owned();
         wait.borrow_mut().turn(other);

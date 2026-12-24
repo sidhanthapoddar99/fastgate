@@ -2,7 +2,7 @@
 //! a pidfd pins a process for a wait. Each read goes through the bounded reader, so a stalled
 //! `/proc` read cannot outlast its caller's cutoff.
 
-use super::{Ancestor, Birth, BootToken, Identity};
+use super::{Ancestor, Birth, BootToken, Identity, Woke};
 use crate::bounded_io;
 use crate::proc;
 use rustix::fd::OwnedFd;
@@ -191,17 +191,24 @@ impl Waiter {
         }
     }
 
-    pub(super) fn wait(&self, deadline: Instant) -> io::Result<bool> {
+    /// Waits for the exit, and with `stops` also for the request to end this process.
+    pub(super) fn wait(&self, deadline: Instant, stops: bool) -> io::Result<Woke> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let Some(pinned) = &self.0 else {
-            return Ok(true);
+            return Ok(Woke::Exited);
         };
+        let stop = stops.then(crate::stop::event).flatten();
+        let mut fds = vec![PollFd::new(pinned, PollFlags::IN)];
+        fds.extend(stop.map(|stop| PollFd::new(stop, PollFlags::IN)));
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            if exited_within(pinned, left).map_err(io::Error::other)? {
-                return Ok(true);
-            }
-            if Instant::now() >= deadline {
-                return Ok(false);
+            let timeout = Timespec::try_from(left).map_err(io::Error::other)?;
+            match poll(&mut fds, Some(&timeout)) {
+                Ok(0) | Err(Errno::INTR) if Instant::now() >= deadline => return Ok(Woke::Late),
+                Ok(0) | Err(Errno::INTR) => {}
+                Ok(_) if fds[0].revents().is_empty() => return Ok(Woke::Stop),
+                Ok(_) => return Ok(Woke::Exited),
+                Err(e) => return Err(e.into()),
             }
         }
     }

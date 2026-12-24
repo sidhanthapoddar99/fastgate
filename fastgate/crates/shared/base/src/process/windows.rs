@@ -2,9 +2,9 @@
 //! wakes a wait. A handle opened while the birth matches pins that process, so its ID cannot name
 //! another one while the handle is open.
 
-use super::{Ancestor, Birth, BootToken, Identity};
+use super::{Ancestor, Birth, BootToken, Identity, Woke};
 use std::io;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winsafe::{HPROCESS, HPROCESSLIST, co, guard::CloseHandleGuard};
 
 fn win_error(error: co::ERROR) -> io::Error {
@@ -145,7 +145,25 @@ impl Waiter {
         Ok(Self(open(pid)?.map(|(process, _)| process)))
     }
 
-    pub(super) fn wait(&self, deadline: Instant) -> io::Result<bool> {
+    /// Waits for the exit, and with `stops` also for the request to end this process, at which it
+    /// looks every tenth of a second.
+    pub(super) fn wait(&self, deadline: Instant, stops: bool) -> io::Result<Woke> {
+        const LOOK: Duration = Duration::from_millis(100);
+        while stops && !crate::stop::asked() && Instant::now() + LOOK < deadline {
+            if self.exits_by(Instant::now() + LOOK)? {
+                return Ok(Woke::Exited);
+            }
+        }
+        let asked = stops && crate::stop::asked();
+        let end = if asked { Instant::now() } else { deadline };
+        Ok(match self.exits_by(end)? {
+            true => Woke::Exited,
+            false if asked => Woke::Stop,
+            false => Woke::Late,
+        })
+    }
+
+    fn exits_by(&self, deadline: Instant) -> io::Result<bool> {
         let Some(process) = &self.0 else {
             return Ok(true);
         };

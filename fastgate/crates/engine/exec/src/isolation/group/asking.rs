@@ -12,8 +12,6 @@ pub struct Asked {
     all: BTreeSet<u32>,
     /// Those that end what runs below them themselves.
     relays: BTreeSet<u32>,
-    /// Whether the last search left a process to one of them.
-    left: bool,
     /// How many of them had ended before the last search. None when that ran out of time.
     ended: Option<usize>,
 }
@@ -25,8 +23,9 @@ impl Asked {
     /// A process below one that was asked in an earlier search is left alone: that one is ending, and
     /// may have started it to clean up. So is all that runs below another fastgate, which asks it
     /// itself. Whoever is left gets asked in a later search once nobody that was asked holds it, so a
-    /// search is [`due`](Self::due) again when one of them has ended. No search and no signal starts
-    /// after `deadline`.
+    /// search is [`due`](Self::due) again when one of them has ended, also when the last one left
+    /// nobody: that one can have started another after it. No search and no signal starts after
+    /// `deadline`.
     pub fn ask(
         &mut self,
         deadline: Instant,
@@ -36,7 +35,7 @@ impl Asked {
         let ended = self.ended_now();
         let relays = &mut self.relays;
         let mut missed = Vec::new();
-        self.left = ask_all(deadline, &mut self.all, running, |pid, before| {
+        ask_all(deadline, &mut self.all, running, |pid, before| {
             let asked = |above| before.contains(&above) || relays.contains(&above);
             let nobody = before.is_empty() && relays.is_empty();
             if !nobody && members::held_by(pid, asked) == Ok(true) {
@@ -51,15 +50,13 @@ impl Asked {
             missed.extend(fault.map(|why| (pid, why)));
             true
         });
-        let whole = Instant::now() < deadline;
-        self.left |= !whole;
-        self.ended = whole.then_some(ended);
+        self.ended = (Instant::now() < deadline).then_some(ended);
         missed
     }
 
     /// Whether a process may be there that is still to be asked.
     pub fn due(&self) -> bool {
-        self.all.is_empty() || self.left && self.ended != Some(self.ended_now())
+        self.all.is_empty() || self.ended != Some(self.ended_now())
     }
 
     /// Whether another fastgate was asked, which needs time of its own after what it waits for.
@@ -84,43 +81,39 @@ impl Asked {
 }
 
 /// Asks each process that `running` lists and that is not `asked` yet, and adds it there. `ask` sees
-/// who was asked in earlier searches and says no to a process that is left alone; the answer is
-/// whether there was one. One forked just before its parent was asked is in no list yet, so the
-/// search repeats until it asks nobody.
+/// who was asked in earlier searches and says no to a process that is left alone. One forked just
+/// before its parent was asked is in no list yet, so the search repeats until it asks nobody.
 fn ask_all(
     deadline: Instant,
     asked: &mut BTreeSet<u32>,
     mut running: impl FnMut() -> Vec<u32>,
     mut ask: impl FnMut(u32, &BTreeSet<u32>) -> bool,
-) -> bool {
-    let mut left = false;
+) {
     while Instant::now() < deadline {
         let before = asked.clone();
-        left = false;
         for pid in running() {
             if before.contains(&pid) {
                 continue;
             }
             if Instant::now() >= deadline {
-                return left;
+                return;
             }
             if ask(pid, &before) {
                 asked.insert(pid);
-            } else {
-                left = true;
             }
         }
         if asked.len() == before.len() {
             break;
         }
     }
-    left
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::io::Read as _;
+    use std::process::Stdio;
     use std::time::Duration;
 
     #[test]
@@ -146,6 +139,31 @@ mod tests {
         assert_eq!(known, BTreeSet::from([1]));
     }
 
+    /// The search found only the shell, and that one can still start a program before it ends.
+    #[test]
+    fn a_search_is_due_again_once_a_process_that_was_asked_has_ended() {
+        let end = Instant::now() + Duration::from_secs(60);
+        let script = "trap '' TERM; echo ready; read end";
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut shell = fastgate_base::reaper::spawn(&mut command).expect("a shell");
+        let mut ready = [0; 6];
+        let mut said = shell.stdout.take().expect("its output");
+        said.read_exact(&mut ready).expect("it is ready");
+        let mut asked = Asked::default();
+        assert!(asked.due(), "nobody was asked yet");
+        assert_eq!(asked.ask(end, || vec![shell.id()]), Vec::new());
+        assert!(!asked.due(), "whom it asked still runs");
+        drop(shell.stdin.take());
+        while members::runs(shell.id()) != Ok(false) {
+            assert!(Instant::now() < end, "the shell never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(asked.due(), "it may have left somebody");
+        shell.wait().expect("collected");
+    }
+
     /// Process 1 ends at the signal and leaves 2, which it forked just before. Process 3 cleans up,
     /// and its helper 4 is left alone for as long as 3 runs.
     #[test]
@@ -165,8 +183,8 @@ mod tests {
                 },
             )
         };
-        assert!(search(&[&[1, 3], &[1, 2, 3, 4], &[2, 3, 4]], &[4]));
-        assert!(!search(&[&[2, 3, 4], &[4]], &[]));
+        search(&[&[1, 3], &[1, 2, 3, 4], &[2, 3, 4]], &[4]);
+        search(&[&[2, 3, 4], &[4]], &[]);
         assert_eq!(order, [1, 3, 2, 4]);
     }
 }

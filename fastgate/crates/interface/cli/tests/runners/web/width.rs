@@ -7,7 +7,7 @@ use crate::common::{FIXED_QUEUE, code};
 /// never started on the one that is left. Once a run has counted its tests, it takes no more
 /// threads than those, and the command gets the others.
 #[test]
-fn a_suite_without_a_number_waits_for_half_and_then_takes_what_its_tests_can_use() {
+fn a_suite_without_a_number_gets_its_part_and_then_what_its_tests_can_use() {
     let project = Project::new(
         "runner = 'jest'\n[target.peer]\nrunner = 'command'\nparallel = true\n\
          command = ['sh', '-c', 'echo $FASTGATE_LEASE_THREADS > peer.width']\n[machine]\ncpu = '4'",
@@ -33,4 +33,37 @@ fn a_suite_without_a_number_waits_for_half_and_then_takes_what_its_tests_can_use
     };
     assert_eq!(widths(), ("2".into(), "2".into()), "nobody knows its tests");
     assert_eq!(widths(), ("3".into(), "1".into()), "it has one test");
+}
+
+/// Two short commands beside a long one. Nobody knows that in the first run, so the first of them
+/// gets half of the threads. The next run knows it, and each short one gets the one it needs.
+#[test]
+fn targets_get_their_part_of_the_threads_by_what_an_earlier_run_took() {
+    let command = |name: &str, seconds: &str| {
+        format!(
+            "\n[target.{name}]\nrunner = 'command'\nparallel = true\ncommand = ['sh', '-c', \
+             'echo $FASTGATE_LEASE_THREADS > {name}.width; sleep {seconds}']"
+        )
+    };
+    let config = [("long", "1"), ("a", "0"), ("b", "0")].map(|(name, time)| command(name, time));
+    let project = Project::new(&format!(
+        "runner = 'jest'{}\n[machine]\ncpu = '4'",
+        config.concat()
+    ));
+    project.sample.write(
+        ".gitignore",
+        "node_modules\n.git-fixture-home/\n/logs/\n*.width\n",
+    );
+    let short = || {
+        let args = ["run", "long", "a", "b", "--no-cache"];
+        let (doc, out) = project.sample.json_env(&args, &[FIXED_QUEUE]);
+        assert_eq!(code(&out), 0, "{doc:#}");
+        ["a", "b"].map(|name| {
+            let file = project.sample.dir.path().join(format!("{name}.width"));
+            let told = std::fs::read_to_string(file).expect("the command ran");
+            told.trim().parse::<u32>().expect("a number")
+        })
+    };
+    assert!(short().contains(&2), "nobody knows which one is long");
+    assert_eq!(short(), [1, 1]);
 }

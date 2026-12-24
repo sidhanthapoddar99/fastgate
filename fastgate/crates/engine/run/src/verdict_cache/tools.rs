@@ -777,6 +777,7 @@ fn run_with(
                 Unanswered::NotStarted => "could not start",
                 Unanswered::NoOutput => "gave no output",
                 Unanswered::Late => LATE,
+                Unanswered::Stopped => "was ended with the run",
                 Unanswered::NotWaited => "could not be waited for",
                 Unanswered::Unreadable => "output could not be read",
                 Unanswered::TooLong => "printed more than the key reads",

@@ -22,9 +22,26 @@ const STOP_SIGNALS: [std::ffi::c_int; 3] = [
 #[cfg(unix)]
 pub(crate) fn on_stop(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
     for signal in STOP_SIGNALS {
-        let id = signal_hook::flag::register(signal, flag.clone())?;
-        caught.push(id);
+        on_request(signal, flag, caught)?;
     }
+    fastgate_exec::process::owned::caught();
+    Ok(())
+}
+
+/// Sets `flag` on `signal`, and wakes each wait that ends with a stop. The flag comes first, because
+/// whoever such a wait gives way to reads it.
+#[cfg(unix)]
+fn on_request(
+    signal: std::ffi::c_int,
+    flag: &Arc<AtomicBool>,
+    caught: &mut Vec<Caught>,
+) -> io::Result<()> {
+    caught.push(signal_hook::flag::register(signal, flag.clone())?);
+    let event = fastgate_base::stop::on_signal()?;
+    caught.push(signal_hook::low_level::pipe::register(signal, event)?);
+    // A request from before still holds, such as one that came while an earlier catcher let go.
+    let before = fastgate_base::stop::asked();
+    flag.fetch_or(before, std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
@@ -40,9 +57,7 @@ pub(crate) fn on_press(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::
 /// launcher to end its run at once.
 #[cfg(unix)]
 pub(crate) fn on_user_signal(flag: &Arc<AtomicBool>, caught: &mut Vec<Caught>) -> io::Result<()> {
-    let id = signal_hook::flag::register(signal_hook::consts::SIGUSR1, flag.clone())?;
-    caught.push(id);
-    Ok(())
+    on_request(signal_hook::consts::SIGUSR1, flag, caught)
 }
 
 #[cfg(unix)]
@@ -74,6 +89,7 @@ mod console {
                 for (_, flag) in flags().iter() {
                     flag.store(true, Ordering::Relaxed);
                 }
+                fastgate_base::stop::ask();
             })
             .map_err(|error| error.to_string())
         }) {

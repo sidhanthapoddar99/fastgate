@@ -166,7 +166,7 @@ pub(in crate::store) fn fake(profile: Profile, faults: &[Fault]) -> Backend {
 fn lease_spec(profile: Profile) -> UnitSpec {
     let spec = UnitSpec::run(
         &format!("queue-crash-{}", std::process::id()),
-        Instant::now() + Duration::from_secs(20),
+        Instant::now() + PATIENCE,
     );
     if profile == Profile::LinuxGroup {
         spec.swap_inherited()
@@ -175,7 +175,11 @@ fn lease_spec(profile: Profile) -> UnitSpec {
     }
 }
 
-/// A fake lease with one released `sleep 30` in it.
+/// How long what must come may take. The workload of a lease sleeps longer, so its own end is never
+/// taken for that of its unit.
+pub(in crate::store) const PATIENCE: Duration = Duration::from_secs(60);
+
+/// A fake lease with one released workload in it.
 pub(in crate::store) fn running(
     backend: &Backend,
     profile: Profile,
@@ -185,7 +189,7 @@ pub(in crate::store) fn running(
         .create(None, &lease_spec(profile), &|_| Ok(()))
         .expect("a lease unit");
     let mut command = Command::new("sleep");
-    command.arg("30");
+    command.arg("150");
     let child = backend
         .spawn(&lease, &command, &dir.join("marker"))
         .expect("held")
@@ -227,7 +231,7 @@ fn a_fake_unit_keeps_its_room_after_its_supervisor_crashes() {
         let occupancy = || free(phase.unit_presence(&ask).expect("a unit"));
         if profile.declared().owner_death == OwnerDeath::KernelKill {
             let pid = child.id();
-            let ended = poll::wait(Duration::from_secs(10), || {
+            let ended = poll::wait(PATIENCE, || {
                 // Read the room before the process: a freed room seen while it still runs is a
                 // fault, and a process that stops running never runs again.
                 if occupancy() == Liveness::Dead {
@@ -237,7 +241,7 @@ fn a_fake_unit_keeps_its_room_after_its_supervisor_crashes() {
             });
             assert!(ended, "{profile:?}: the dead owner's tree is ended");
             assert!(
-                poll::wait(Duration::from_secs(10), || occupancy() == Liveness::Dead),
+                poll::wait(PATIENCE, || occupancy() == Liveness::Dead),
                 "{profile:?}: the room comes back once the tree is gone"
             );
         } else {

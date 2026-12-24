@@ -355,6 +355,39 @@ fn a_starved_run_below_a_limit_holds_back_only_the_runs_below_it() {
     assert_eq!(granted(&p), both, "9 of 16 GiB can come free: {p:?}");
 }
 
+/// A gate with `--max-memory` that waited too long keeps the room below that limit. It counts for
+/// every run of its checkout, so only those wait. An entry of an older fastgate can name one for its
+/// whole project.
+#[test]
+fn a_starved_run_below_the_limit_of_its_gate_is_passed_by_no_run_that_counts_there_too() {
+    let starve = 600_001;
+    let plan = |limit: fn(&mut Ticket) -> &mut Cap, waited: u64| {
+        let of = |run: &str, checkout: &str, gib: u64, at: u64| {
+            let mut t = ticket(run, "p", Class::Suite, (1, 1), gib, at);
+            t.who.worktree = checkout.into();
+            t
+        };
+        let mut old = of("old", "/a", 6, starve - waited);
+        limit(&mut old).memory = Some(10 * GIB);
+        let young = [("same", "/a"), ("other", "/b")];
+        let young = young.map(|(run, checkout)| of(run, checkout, 2, starve));
+        let busy = [live(of("x", "/a", 7, 0), 1)];
+        plan_at(&busy, &waiting([vec![old], young.into()].concat()), starve)
+    };
+    let started = |p: &Plan| {
+        granted(p)
+            .into_iter()
+            .map(|(run, _)| run)
+            .collect::<Vec<_>>()
+    };
+    let gate: fn(&mut Ticket) -> &mut Cap = |t| &mut t.checkout_cap;
+    let project: fn(&mut Ticket) -> &mut Cap = |t| &mut t.cap;
+    assert_eq!(started(&plan(gate, starve)), ["other"]);
+    assert_eq!(started(&plan(project, starve)), [""; 0]);
+    // One that has not waited too long keeps nobody back.
+    assert_eq!(started(&plan(gate, 1)), ["other", "same"]);
+}
+
 #[test]
 fn the_live_memory_floor_stays_free_after_outside_work_uses_the_reserve() {
     let m = Machine::fixed(32, 128 * GIB, 27 * GIB);

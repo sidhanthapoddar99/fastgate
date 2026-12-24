@@ -8,7 +8,7 @@ use super::{
     report::{Kept, Report},
     shown::Shown,
 };
-use crate::commands::cache::daily::{AfterAnswer, make_room};
+use crate::commands::cache::daily::make_room;
 use crate::commands::{open_ends, queue, run};
 use crate::frame::events::worker::Relay;
 use crate::frame::spec::{Ctx, Failure};
@@ -26,6 +26,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 mod admission;
+mod begin;
 mod look;
 mod settle;
 mod work;
@@ -295,24 +296,16 @@ fn supervise(
         report.interrupt_worker();
         return Ok(Round::Ended(warnings));
     }
-    let tests = selection.tests.as_ref().ok();
-    let binding = limits::bind(&inputs.binding(tests)?, mode, coordinator.admission.cap);
-    let empty = runview::named(&inputs.loaded, &[])?;
-    let targets = tests.map_or(&[][..], |picked| &picked.targets);
-    warnings.extend(crate::selection::boundaries::warnings(
-        &inputs.loaded,
-        targets,
-        Some(inputs.tracked()),
-    )?);
-    warnings.extend(inputs.passed_over(mode)?);
-    AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
-    let again = coordinator.run(
-        (tests.unwrap_or(&empty), tests.is_some()),
-        (binding, ground),
-        (earlier, &interrupt),
-        report,
-        &mut warnings,
-    )?;
+    let (selected, held) = ((selection, ground), (earlier, &interrupt));
+    let again = match coordinator.begin(selected, held, report, &mut warnings) {
+        // The stop ends a question under way, so its error is no fault of the gate.
+        Err(why) if interrupt.requested() => {
+            report.interrupt_worker();
+            report.add(why.0);
+            None
+        }
+        again => again?,
+    };
     if let Some(earlier) = again {
         return Ok(Round::Again(Box::new(earlier)));
     }

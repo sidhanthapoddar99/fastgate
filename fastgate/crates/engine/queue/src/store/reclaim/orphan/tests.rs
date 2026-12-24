@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::launch::crash_tests::{PROFILES, dead_supervisor, fake, finish, running, runs};
+use crate::store::launch::crash_tests::{
+    PATIENCE, PROFILES, dead_supervisor, fake, finish, running, runs,
+};
 use fastgate_base::process::Birth;
 use fastgate_exec::capabilities::{OwnerDeath, Proof};
 use fastgate_exec::isolation::fake::Fault;
@@ -302,7 +304,7 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
         let mut state = Orphan::Supervised;
         if declared == OwnerDeath::KernelKill {
             assert!(
-                poll::wait(Duration::from_secs(10), || {
+                poll::wait(PATIENCE, || {
                     let seen = look_now();
                     assert_ne!(seen, Seen::Abandoned, "{profile:?} claimed a kernel's tree");
                     if seen == Seen::Empty {
@@ -330,7 +332,7 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
             .advance(swept(backend.sweep(unit, supervisor, None)))
             .expect("a move");
         assert_eq!(state, Orphan::Sent, "{profile:?}");
-        let cleared = poll::wait(Duration::from_secs(10), || {
+        let cleared = poll::wait(PATIENCE, || {
             let seen = look_now();
             if seen == Seen::Empty {
                 assert!(!runs(pid), "{profile:?} freed a live tree");

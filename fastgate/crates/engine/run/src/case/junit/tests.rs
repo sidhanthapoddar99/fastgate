@@ -310,6 +310,39 @@ fn disabled_and_not_run_rows_can_never_be_passes() {
     );
 }
 
+/// Each report is one that the tool wrote, cut to its outcomes: CTest 3.28, Ginkgo 2 and behave 1.3.
+#[test]
+fn each_tools_own_words_for_an_outcome_are_read() {
+    use Reported::{Failed, Passed, Skipped, TimedOut};
+    let ctest = r#"<testsuite name="(empty)" tests="4" failures="2" disabled="1" skipped="0">
+        <testcase name="ok" classname="ok" time="0.001" status="run"/>
+        <testcase name="bad" time="0.002" status="fail"><failure message="Failed"/></testcase>
+        <testcase name="slow" time="1.02" status="fail"><failure message="Timeout"/></testcase>
+        <testcase name="off" time="0" status="disabled"/>
+        </testsuite>"#;
+    let ginkgo = r#"<testsuites tests="4" disabled="1" errors="1" failures="1">
+        <testsuite name="all" tests="4" disabled="1" skipped="0" errors="1" failures="1">
+        <testcase name="passes" status="passed" time="0.1"/>
+        <testcase name="hangs" status="timedout"><failure type="timedout">late</failure></testcase>
+        <testcase name="panics" status="panicked"><error type="panicked">oh</error></testcase>
+        <testcase name="waits" status="pending"><skipped message="pending"/></testcase>
+        </testsuite></testsuites>"#;
+    let behave = r#"<testsuite name="a.a" tests="3" errors="1" failures="0" skipped="2">
+        <testcase name="hook" status="hook_error"><error type="ValueError">oh</error></testcase>
+        <testcase name="skips" status="skipped"><skipped/></testcase>
+        <testcase name="later" status="untested"><skipped/></testcase>
+        </testsuite>"#;
+    for (report, ends) in [
+        (ctest, &[Passed, Failed, Failed, Skipped][..]),
+        (ginkgo, &[Passed, TimedOut, Failed, Skipped]),
+        (behave, &[Failed, Skipped, Skipped]),
+    ] {
+        let cases = parse(report).expect("a report");
+        let read: Vec<_> = cases.iter().map(|case| case.reported).collect();
+        assert_eq!(read, ends, "{report}");
+    }
+}
+
 #[test]
 fn distinct_nonempty_whitespace_elements_are_kept() {
     let xml = "<testsuite><testcase name=\"a\"><system-out>  </system-out><system-err>\t </system-err></testcase></testsuite>";

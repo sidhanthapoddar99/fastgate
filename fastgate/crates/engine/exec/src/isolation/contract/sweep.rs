@@ -26,7 +26,7 @@ fn supervisor_lives(subject: Subject) {
     let left = dir.path().join("left");
     let mut running = made.run(
         dir.path(),
-        "sleep 30 & echo $! > \"$1\"; exec sleep 30",
+        "sleep 150 & echo $! > \"$1\"; exec sleep 150",
         &[&left],
     );
     let pid = pid_in(&left);
@@ -102,7 +102,7 @@ fn racing_sweepers(subject: Subject) {
     // A process outside every unit, in a group of its own.
     let mut outside = fastgate_base::reaper::spawn(
         std::process::Command::new("sleep")
-            .arg("30")
+            .arg("150")
             .process_group(0),
     )
     .expect("a bystander");
@@ -122,7 +122,7 @@ fn racing_sweepers(subject: Subject) {
     let _ = outside.wait();
     sweeps_end_the_tree_once(subject, &results, &orphan, kernel_kills);
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(10), || {
+        harness::comes(|| {
             backend.presence_in(
                 &orphan.handle,
                 Some(&orphan.supervisor),
@@ -168,7 +168,7 @@ fn sweeps_end_the_tree_once(
         // The test's own kill is repeated while the tree lives, because a kill whose read timed
         // out sends nothing; the tree must still end.
         let mut sent = Err(String::from("never tried"));
-        let ended = crate::isolation::poll::wait(Duration::from_secs(10), || {
+        let ended = harness::comes(|| {
             if !alive(orphan.grandchild) {
                 return true;
             }

@@ -2,7 +2,7 @@
 //! them can get its answer late, or none, and the run must still start what it planned.
 
 use super::*;
-use crate::common::{interrupt::interrupt_when, write_script};
+use crate::common::{alive, interrupt::interrupt_when, write_script};
 use std::ffi::OsString;
 
 /// `alpha` with an edit of a later time than any question to Cargo. No answer stands for such a new
@@ -78,7 +78,7 @@ fn a_stop_ends_a_question_that_cargo_does_not_answer() {
         let out = interrupt_when(&mut command, told);
         assert_eq!(out.status.code(), Some(130), "{nth}");
         let pid = fs::read_to_string(&sleeps).expect("the process");
-        let stat = fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
-        assert!(stat.is_err(), "{nth}: {stat:?}");
+        let pid = pid.trim().parse().expect("its ID");
+        assert!(!alive(pid), "{nth}: Cargo goes on");
     }
 }

@@ -9,7 +9,7 @@ use crate::isolation::stop::{StopReason, StopSent, StopStep};
 use std::path::Path;
 
 /// A workload that names itself and sleeps.
-const SLEEPS: &str = "echo $$ > \"$1\"; exec sleep 30";
+const SLEEPS: &str = "echo $$ > \"$1\"; exec sleep 150";
 
 #[test]
 fn leaves_run_apart_except_in_a_group() {

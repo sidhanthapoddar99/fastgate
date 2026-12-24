@@ -10,6 +10,8 @@ use crate::isolation::HoldEvidence;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::process::owned;
 use crate::process::{Retire, writes::Window};
+use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+use nix::unistd::Pid;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,9 +48,12 @@ impl Home {
     }
 
     /// Whether producer `pid` reached its workload: the startup shell's own arguments name the
-    /// marker, so a process that no longer carries them has run its exec.
+    /// marker, so a process that no longer carries them has run its exec. One that has ended shows
+    /// no arguments. It is past its start too, and its marker says whether the workload began.
     pub fn workload_observed(&self, pid: u32, marker: &Path) -> bool {
-        scope::workload_observed(pid, marker)
+        let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+        let look = || waitid(Id::Pid(Pid::from_raw(pid as i32)), flags);
+        scope::workload_observed(pid, marker) || look().is_ok_and(|s| s != WaitStatus::StillAlive)
     }
 
     /// The target's slice, for a reader on another thread.

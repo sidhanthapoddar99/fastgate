@@ -15,3 +15,4 @@ runner = "rust"
 manifest = "fastgate/Cargo.toml"
 cwd = "fastgate"
 packages = ["fastgate-exec", "fastgate-link", "fastgate-queue", "fastgate-schedule"]
+budget = "2m" # the contract runs a case on seven backends, and each look at a fake one reads every process

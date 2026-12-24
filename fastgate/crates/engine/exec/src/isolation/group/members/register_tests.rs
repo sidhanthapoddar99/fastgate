@@ -1,10 +1,12 @@
-use super::{descendants, members, task_of};
+use super::{descendants, listed, members, task_of};
+use fastgate_base::bounded_io::{READ_TIMEOUT, within_cutoff};
+use fastgate_base::deadline::MonotonicDeadline;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Waits until the child `pid` has exited and is not yet reaped.
 fn until_exited(pid: u32) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + Duration::from_secs(60);
     while !task_of(pid)
         .expect("the child's state reads")
         .is_some_and(|task| task.zombie)
@@ -24,6 +26,23 @@ fn until_exited_or_reaped(pid: u32) {
         assert!(Instant::now() < end, "the child {pid} never exited");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A busy machine can hold a listing of all processes for seconds, so only its caller says when it is late.
+#[test]
+fn a_listing_has_the_limit_of_the_read_around_it() {
+    let over = MonotonicDeadline::after(Duration::ZERO);
+    let late = within_cutoff(over, || listed(|path| std::fs::read(path)));
+    let late = late.expect_err("nobody waits any more");
+    assert!(late.contains("listing deadline elapsed"), "{late}");
+    // Longer than one read of a file may take.
+    let slow = std::sync::Once::new();
+    let read = |path: &std::path::Path| {
+        slow.call_once(|| std::thread::sleep(READ_TIMEOUT + Duration::from_millis(100)));
+        std::fs::read(path)
+    };
+    let wait = MonotonicDeadline::after(Duration::from_secs(60));
+    within_cutoff(wait, || listed(read)).expect("its caller still waits");
 }
 
 #[test]

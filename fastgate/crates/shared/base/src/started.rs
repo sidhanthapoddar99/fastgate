@@ -45,6 +45,11 @@ pub fn count() {
     }
 }
 
+/// Whether this thread is [`asking`].
+pub(crate) fn is_question() -> bool {
+    ASKING.get()
+}
+
 /// Runs `start`, which starts a program on this thread that only answers a question and writes
 /// nothing that a check reads. Its start does not count.
 pub fn asking<T>(start: impl FnOnce() -> T) -> T {
@@ -63,7 +68,12 @@ mod tests {
     use super::{Mark, asking};
     use crate::launch;
     use std::process::{Command, Stdio};
+    use std::sync::Mutex;
     use std::time::Duration;
+
+    /// Held by each test that starts programs without a pause, which would leave no quiet moment to
+    /// another one.
+    static BUSY: Mutex<()> = Mutex::new(());
 
     fn command() -> Command {
         let mut command = Command::new("true");
@@ -71,18 +81,24 @@ mod tests {
         command
     }
 
-    /// Whether `start` ever leaves the mark before it quiet. Another test of this process may start a
-    /// program at any moment, so one loud try says nothing.
-    fn ever_quiet(start: impl Fn()) -> bool {
-        (0..200).any(|_| {
+    /// Whether `start` leaves the mark before it quiet in one of `tries`. Another test of this process
+    /// may start a program at any moment, so one loud try says nothing.
+    fn quiet_once(tries: u32, start: impl Fn()) -> bool {
+        (0..tries).any(|_| {
             let before = Mark::now();
             start();
             before.quiet()
         })
     }
 
+    /// For a start that must count: each try is made and starts a program, so there are few.
+    fn ever_quiet(start: impl Fn()) -> bool {
+        quiet_once(20, start)
+    }
+
     #[test]
     fn every_way_to_start_a_program_counts_and_a_question_does_not() {
+        let _turn = crate::sync::lock(&BUSY);
         let limit = Duration::from_secs(20);
         let ways: [(&str, &dyn Fn()); 5] = [
             ("spawn", &|| {
@@ -99,12 +115,13 @@ mod tests {
         ];
         for (name, start) in ways {
             assert!(!ever_quiet(start), "{name}");
-            assert!(ever_quiet(|| asking(start)), "a question by {name}");
+            assert!(quiet_once(200, || asking(start)), "a question by {name}");
         }
     }
 
     #[test]
     fn a_question_leaves_what_starts_after_it_and_beside_it_counted() {
+        let _turn = crate::sync::lock(&BUSY);
         let start = || drop(launch::output(&mut command()).unwrap());
         assert!(!ever_quiet(|| {
             asking(|| asking(start));

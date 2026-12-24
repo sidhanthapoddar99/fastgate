@@ -6,6 +6,8 @@ use std::fs;
 mod data_readers;
 mod database;
 mod scope;
+#[cfg(target_os = "linux")]
+mod stop;
 
 #[test]
 fn a_provider_change_reaches_declared_consumers_and_explains_the_failure() {
