@@ -134,10 +134,14 @@ pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
         }
     }
     cmd.envs(tool_homes()).envs(super::NO_NETWORK);
+    // A sample below the build folder also lies below this checkout, whose `.mise.toml` is not trusted
+    // in the sample's home. mise then answers nothing, on a machine where any usual program is a shim.
+    cmd.env("MISE_CEILING_PATHS", env!("CARGO_TARGET_TMPDIR"));
     cmd.env("HOME", home)
         .env("FASTGATE_HOME", home)
         .env("FASTGATE_PRIVATE_QUEUE", runtime)
-        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime));
+        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime))
+        .envs(super::boundaries::machine_of(dir));
     if let Ok(me) = fastgate_base::process::Identity::this() {
         cmd.env("FG_TEST_OWNER", format!("{}:{}", me.pid, me.birth.number()));
     }

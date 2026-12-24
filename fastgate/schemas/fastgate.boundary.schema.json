@@ -78,7 +78,7 @@
     },
     "git-ignore": {
       "type": "boolean",
-      "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+      "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
     },
     "rung": {
       "$ref": "#/$defs/Rung",
@@ -474,7 +474,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+          "description": "Does nothing any more, and stays so that an older config loads. fastgate decides which files\nthat Git ignores a pass counts. `.fastignore`, `include` and `reads` change that."
         },
         "rung": {
           "$ref": "#/$defs/Rung",

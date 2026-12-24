@@ -280,7 +280,8 @@ impl Sample {
         let mut cmd = command(program, self.home.path(), self.runtime.path());
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
-            .env("FG_TEST_VIEW_RUNTIME", self.views.path());
+            .env("FG_TEST_VIEW_RUNTIME", self.views.path())
+            .envs(boundaries::machine_of(self.dir.path()));
         cmd
     }
 
@@ -467,6 +468,7 @@ pub(crate) fn fastgate_at(
     command(program, home, runtime.path())
         .args(args)
         .current_dir(dir)
+        .envs(boundaries::machine_of(dir))
         .envs(env.iter().copied())
         .output()
         .expect("the binary runs")

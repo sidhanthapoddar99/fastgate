@@ -165,6 +165,13 @@ impl Model {
         })
     }
 
+    /// The worker was stopped and tells no more, so what had not ended is left to run again.
+    pub(crate) fn halted(&mut self) {
+        for t in self.targets.iter_mut().filter(|t| !t.state.ended()) {
+            *t = Target::queued(t.plan.clone(), t.rung.take());
+        }
+    }
+
     /// The step starts, or it ended and `passed` or not. Targets that prepare apart run it once
     /// each. Then it runs until the last of them told its end, and is red from the first failure on.
     pub(crate) fn step(&mut self, name: &str, passed: Option<bool>, now: Instant) -> bool {

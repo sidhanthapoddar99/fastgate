@@ -140,8 +140,9 @@ mod signal {
             ends.note("t", &BTreeMap::from([("t", true)]));
             ends.end_at_stop();
             let me = std::process::id().to_string();
-            let sent = Command::new("kill").args(["-TERM", &me]).status();
-            assert!(sent.expect("kill runs").success());
+            // The stop ends and collects each program of this process, so it can take `kill` away from
+            // this wait. The exit code below says whether the signal came.
+            let _ = Command::new("kill").args(["-TERM", &me]).status();
             std::thread::sleep(std::time::Duration::from_mins(1));
             return;
         }

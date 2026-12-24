@@ -96,7 +96,7 @@ impl Project {
         let sample = Sample::new();
         let root = sample.dir.path();
         let config =
-            format!("[share]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
+            format!("[machine]\ncpu = '2'\n[target.all]\nrunner = 'rust'\nbudget = '20s'\n{extra}");
         write(root, "fastgate.toml", &crate::common::bounded(config));
         write(
             root,

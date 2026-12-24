@@ -34,9 +34,17 @@ fn sample(test: &str) -> Sample {
     with_config(fixture(), &(config + &contract()))
 }
 
+/// The command that [`unit`] gives the lint rung here.
+const PASSES: &str = "test \\\"$(cat app/s)\\\" = ok";
+
 /// The gate's sample with [`contract`] and a command on each native rung. The fixture's native
 /// tools are scripts, which run every time, and here every rung answers from its pass.
 fn quiet_sample() -> Sample {
+    quiet_with(PASSES)
+}
+
+/// The same with `lint` as the command on the lint rung, which reads `app/s`.
+fn quiet_with(lint: &str) -> Sample {
     let native = CONFIG.find("[target.app-lint]").unwrap();
     let mut config = CONFIG[..native].to_owned() + &contract();
     let sample = fixture();
@@ -44,7 +52,8 @@ fn quiet_sample() -> Sample {
         config += &unit(name, rung, name);
         sample.write(&format!("app/{name}"), "ok\n");
     }
-    with_config(sample, &config)
+    assert!(config.contains(PASSES), "{config}");
+    with_config(sample, &config.replace(PASSES, lint))
 }
 
 #[test]
@@ -83,6 +92,30 @@ fn an_unchanged_gate_asks_git_and_mise_once_for_each_answer() {
     assert!(!git.lines().any(|call| call.ends_with("ls-files -z")));
 }
 
+/// The gate looks at its tests and at the commands of three rungs, and each look asks mise which
+/// tools there are. What it sets for them is asked once, while each file that decides it stays.
+#[test]
+fn an_unchanged_gate_asks_mise_once_what_it_sets() {
+    if guard_off() {
+        return;
+    }
+    let (sample, tools) = (quiet_sample(), Tools::new());
+    let variables = "variables.toml";
+    tools.write(variables, "FLAVOUR = 'one'\n");
+    tools.configures("[env]\n_.file = 'variables.toml'\n", &[variables]);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    gate(&tools, &sample, 0);
+    let asks = || {
+        tools.start_count();
+        let doc = gate(&tools, &sample, 0);
+        assert_eq!(statuses(&doc), ["passed"; 4]);
+        ["config ls", "env --json"].map(|words| tools.count("mise", words))
+    };
+    assert_eq!(asks(), [4, 1], "{}", tools.read("mise"));
+    tools.grows(variables);
+    assert_eq!(asks(), [4, 4], "{}", tools.read("mise"));
+}
+
 /// Runs the gate until every pass is stored, then once more with a test that runs `act`, and wants
 /// the check rung's command to run the program that mise starts by then, which fails.
 fn switched_by_a_test(folders: &str, act: impl Fn(&str) -> String) {
@@ -119,6 +152,32 @@ fn a_test_that_installs_a_program_is_seen_by_the_check_rung() {
     switched_by_a_test("ROOT/zero\nROOT/one\n", |root| {
         format!("cp '{root}/two/{TOOL}' '{root}/zero/{TOOL}'")
     });
+}
+
+/// The gate asks what mise sets when it looks for the pass of the lint command, which then changes
+/// it. No file that mise lists tells of that.
+#[test]
+fn a_command_that_changes_what_mise_sets_is_seen_by_the_check_rung() {
+    if guard_off() {
+        return;
+    }
+    let tools = Tools::new();
+    let root = tools.dir().display().to_string();
+    tools.configures("[env]\nFLAVOUR = 'one'\n", &[]);
+    tools.sets("{\"FLAVOUR\": \"one\"}");
+    tools.write("act", "");
+    let sample = quiet_with(&format!("sh '{root}/act'"));
+    gate(&tools, &sample, 0);
+    // Only the lint command's own file changes each time, so the check command keeps its key.
+    let reused = |text: &str| {
+        sample.write("app/s", text);
+        let doc = gate(&tools, &sample, 0);
+        let check = &doc["rungs"][3]["details"]["commands"]["targets"][0];
+        check["reused"]["origin"].is_string()
+    };
+    assert!(reused("again\n"));
+    tools.write("act", &format!("sed -i s/one/two/ '{root}/sets'"));
+    assert!(!reused("once more\n"));
 }
 
 /// Someone switches the tool while the gate looks for passes.

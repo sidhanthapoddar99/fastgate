@@ -63,7 +63,7 @@ pub(super) fn run(
             Round::Ended(warnings) => return Ok(warnings),
             Round::Again(earlier) => *earlier,
         };
-        report.begin_again();
+        report.begin_again(&earlier.why);
         let loaded = run::session_environment::load(args)?;
         let repo = Repo::open_kept(&loaded.root)?;
         round = selected(ctx, (args, mode), (loaded, repo), earlier, report)?;
@@ -85,6 +85,8 @@ struct Earlier {
     held: Option<Lease>,
     /// The round that was stopped at its own memory limit.
     stopped: Option<Before>,
+    /// Why the gate begins again, for the one who watches it.
+    why: String,
 }
 
 /// Selects the gate's work from the files as they are now, and supervises it.
@@ -200,12 +202,9 @@ fn verify_worker(
     binding: String,
     ceiling: Cap,
 ) -> Result<(), Failure> {
-    let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
-    lease.verify_share(
-        machine.project.as_str(),
-        &inputs.repo.top,
-        cap,
-        checkout.strictest(ceiling),
+    lease.verify_limits(
+        (machine.project.as_str(), &inputs.repo.top),
+        (Cap::default(), ceiling),
     )?;
     let who = &lease.record().ticket.who;
     if who.target != TARGET
@@ -232,6 +231,8 @@ fn supervise(
         mut queue,
         mut warnings,
     } = Machine::open(inputs)?;
+    // What the rounds before this one held belongs to the gate too.
+    let widths = report.origin.take().and_then(|before| before.widths);
     report.origin = Some(runview::costs::Origin {
         home: home.clone(),
         project: project.clone(),
@@ -244,7 +245,7 @@ fn supervise(
         ),
         grant_bytes: None,
         grant_threads: None,
-        widths: None,
+        widths,
         picked: Vec::new(),
         leaves: (selection.tests.as_ref().ok())
             .map(|picked| runview::costs::leaves(&inputs.loaded.config, picked, None))
@@ -324,6 +325,13 @@ struct Coordinator<'a, 'b> {
     admission: Admission,
 }
 
+/// Gives back a grant that no worker of the gate used, and tells the report that it had it.
+fn give_back(held: Option<Lease>, report: &mut Report) {
+    if let (Some(held), Some(origin)) = (held, &mut report.origin) {
+        origin.held(held.widths());
+    }
+}
+
 impl Coordinator<'_, '_> {
     /// Runs the gate, or gives back what the next round begins with: the grant when what it chose is
     /// out of date after the wait for it, or the stop at its own memory limit.
@@ -332,7 +340,7 @@ impl Coordinator<'_, '_> {
         // The tests, and whether their selection could be made. Without one there are none here.
         (picked, selected): (&Picked, bool),
         (binding, mut ground): (String, Ground),
-        (Earlier { held, stopped }, interrupt): (Earlier, &Interrupt),
+        (Earlier { held, stopped, .. }, interrupt): (Earlier, &Interrupt),
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<Option<Earlier>, Failure> {
@@ -368,6 +376,7 @@ impl Coordinator<'_, '_> {
                     return Ok(None);
                 }
                 Ok(rows) => {
+                    give_back(held, report);
                     for row in rows {
                         report.rungs.tell(row);
                     }
@@ -389,17 +398,30 @@ impl Coordinator<'_, '_> {
         shown.plan((loaded, self.home, project), picked, &answered);
         let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let asked = (request.clone(), timeout);
-        let granted = match held.filter(|held| covers(held, &request)) {
-            Some(held) => Some((held, false)),
-            None => self.admit(request, timeout, interrupt)?,
+        let granted = match held {
+            Some(held) if covers(&held, &request) => Some((held, false)),
+            held => {
+                give_back(held, report);
+                self.admit(request, timeout, interrupt)?
+            }
         };
         let Some((mut lease, waited)) = granted else {
             report.interrupt_worker();
             return Ok(None);
         };
-        if waited && (ground.moved(self.args, self.inputs)? || !tests.still_answered(&answered)) {
-            let held = Some(lease);
-            return Ok(Some(Earlier { held, stopped }));
+        let changed = if !waited {
+            None
+        } else if ground.moved(self.args, self.inputs)? {
+            Some("a file changed")
+        } else {
+            (!tests.still_answered(&answered)).then_some("a stored pass ended")
+        };
+        if let Some(changed) = changed {
+            return Ok(Some(Earlier {
+                held: Some(lease),
+                stopped,
+                why: format!("{changed} while the gate waited, so it chose its work again"),
+            }));
         }
         let databases = crate::commands::db::workers::reserve(
             loaded,
@@ -442,10 +464,10 @@ impl Coordinator<'_, '_> {
             let place = (self.home, self.project);
             open_ends::end_lost(place, id.as_str(), interrupt.requested());
         }
-        let stopped = ran?;
-        Ok(stopped.is_some().then_some(Earlier {
+        Ok(ran?.map(|stopped| Earlier {
             held: None,
-            stopped,
+            why: stopped.said().cause,
+            stopped: Some(stopped),
         }))
     }
 }

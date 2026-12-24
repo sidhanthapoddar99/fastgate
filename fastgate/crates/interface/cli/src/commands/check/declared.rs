@@ -10,16 +10,7 @@ pub(super) fn inspect(
     diagnostics: &mut Vec<Diagnostic>,
     hints: &mut Vec<String>,
 ) {
-    let cache = &loaded.project.cache;
-    if !matches!(cache.default_excludes.source, Source::Default) && any_active(loaded) {
-        diagnostics.push(cache.default_excludes.source.place(
-            Diagnostic::warning(
-                &codes::config::IGNORED_CACHE_EXCLUDES,
-                "`cache.default-excludes` has no effect where `git-ignore` is on",
-            ),
-            &cache.default_excludes.key,
-        ));
-    }
+    diagnostics.extend(without_effect(loaded));
     if git_ok {
         if let Some(saved) = last_hints(loaded) {
             hints.extend(saved)
@@ -160,12 +151,17 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
     }
 }
 
-fn any_active(loaded: &Loaded) -> bool {
-    let default = &loaded.project.cache.git_ignore;
-    default.value
-        || loaded
-            .project
-            .target
-            .values()
-            .any(|target| target.value.git_ignore.as_ref().unwrap_or(default).value)
+/// The keys that the config sets and that decide nothing any more.
+fn without_effect(loaded: &Loaded) -> impl Iterator<Item = Diagnostic> {
+    let cache = &loaded.project.cache;
+    let project = [&cache.git_ignore, &cache.default_excludes].into_iter();
+    let targets = loaded.project.target.values();
+    let targets = targets.filter_map(|target| target.value.git_ignore.as_ref());
+    let set = project.chain(targets);
+    let set = set.filter(|key| !matches!(key.source, Source::Default));
+    set.map(|key| {
+        let why = format!("`{}` does nothing any more", key.key);
+        let warning = Diagnostic::warning(&codes::config::KEY_WITHOUT_EFFECT, why);
+        key.source.place(warning, &key.key)
+    })
 }

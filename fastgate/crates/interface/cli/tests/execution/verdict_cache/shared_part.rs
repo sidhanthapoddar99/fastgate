@@ -72,7 +72,7 @@ fn a_part_after_other_steps_runs_for_each_target() {
 fn a_part_that_is_red_for_one_of_its_targets_keeps_no_pass() {
     let first = "if mkdir 'GIT/first' 2> /dev/null; then exit 1; fi\n";
     let second = "mkdir 'GIT/first'\n";
-    let alone = "[share]\ncpu = '1'\n";
+    let alone = "[machine]\ncpu = '1'\n";
     let serial = (SERIAL, "'make'");
     for (step, red) in [
         (("", ""), first),

@@ -2,12 +2,56 @@
 //! test sets.
 
 use crate::machine;
-use fastgate_schedule::model::Machine;
+use fastgate_base::amount::{Amount, Unit, parse};
+use fastgate_schedule::model::{Limits, Machine};
 use fastgate_schedule::schedule::Live;
 use std::path::Path;
 
 /// Opt in to fixed capacity for a private test queue.
 pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
+
+/// The threads and the memory of the machine that a private test queue runs on, each optional, such
+/// as `cpu=4 memory=2GiB`. Runs may use all of what it names, so no reserve is kept of it.
+pub const TEST_MACHINE_ENV: &str = "FG_TEST_MACHINE";
+
+/// What [`TEST_MACHINE_ENV`] says, and nothing outside a private test queue.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Named {
+    pub threads: Option<u32>,
+    pub memory: Option<u64>,
+}
+
+impl Named {
+    pub(crate) fn read() -> Self {
+        let mut named = Self::default();
+        if !cfg!(feature = "test-machine") || !crate::Store::uses_private_fixture() {
+            return named;
+        }
+        let text = std::env::var(TEST_MACHINE_ENV).unwrap_or_default();
+        for part in text.split_whitespace() {
+            let count = |unit| match part.split_once('=').map(|(_, value)| parse(value, unit)) {
+                Some(Ok(Amount::Count(count))) => count,
+                _ => panic!("{TEST_MACHINE_ENV}: `{part}` is no part of a machine"),
+            };
+            match part.split_once('=') {
+                Some(("cpu", _)) => named.threads = u32::try_from(count(Unit::Threads)).ok(),
+                _ => named.memory = Some(count(Unit::Memory)),
+            }
+        }
+        named
+    }
+
+    pub(crate) fn limits(self, mut limits: Limits) -> Limits {
+        if self.threads.is_some() {
+            limits.reserve_cpu = Amount::Count(0);
+        }
+        if self.memory.is_some() {
+            limits.reserve_memory = Some(Amount::Count(0));
+            limits.memory_floor = Amount::Count(0);
+        }
+        limits
+    }
+}
 
 /// Where the queue reads the machine's state.
 #[derive(Debug, Clone, PartialEq)]

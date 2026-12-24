@@ -96,7 +96,7 @@ impl Starter<'_> {
     ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
         let (work, queue) = (self.work, self.queue);
         let _sizing = fastgate_base::trace::span("queue_sizing");
-        let mut request = request(queue, work, warnings)?;
+        let mut request = request(queue, work)?;
         serial_width(work, &mut request.ask);
         if let Some(graph) = &graph {
             request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);

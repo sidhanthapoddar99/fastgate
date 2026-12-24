@@ -247,19 +247,15 @@ impl Processes {
         }
     }
 
-    /// Makes sure the payload is gone. A starter's death already stops its run's payload, so the
-    /// payload may have ended before this signal; the caller's exit check stays the proof.
+    /// Makes sure the payload is gone. The caller's exit check stays the proof.
     #[allow(dead_code)] // The caller's library fixture can kill the payload independently.
     pub(super) fn kill_payload(&self) {
-        match pidfd_send_signal(&self.payload, Signal::KILL) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(error) => panic!("kill the held payload: {error}"),
-        }
+        kill(&self.payload, "payload");
     }
 
     #[allow(dead_code)] // The CLI crash fixture kills the supervisor before emptying its slice.
     pub(super) fn kill_launcher(&self) {
-        pidfd_send_signal(&self.launcher, Signal::KILL).expect("kill the held launcher");
+        kill(&self.launcher, "launcher");
         assert_eq!(
             exited_within(&self.launcher, Duration::from_secs(4)),
             Ok(true)
@@ -269,6 +265,16 @@ impl Processes {
     pub(super) fn exited(&self) -> bool {
         exited_within(&self.payload, Duration::ZERO) == Ok(true)
             && exited_within(&self.launcher, Duration::ZERO) == Ok(true)
+    }
+}
+
+/// Kills one process of the run. A starter's death already stops its run's payload, and the launcher
+/// ends after the payload, so either may be gone before this signal.
+#[allow(dead_code)] // As its two callers.
+fn kill(pid: &OwnedFd, name: &str) {
+    match pidfd_send_signal(pid, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+        Err(error) => panic!("kill the held {name}: {error}"),
     }
 }
 

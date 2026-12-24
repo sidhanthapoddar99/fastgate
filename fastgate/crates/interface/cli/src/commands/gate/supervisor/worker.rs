@@ -52,7 +52,7 @@ impl Coordinator<'_, '_> {
             },
         );
         if let Some(origin) = &mut report.origin {
-            origin.widths = lease.widths();
+            origin.held(lease.widths());
         }
         if let Ok(Some(finished)) = &launched {
             run::sweep_after_worker(finished, warnings);

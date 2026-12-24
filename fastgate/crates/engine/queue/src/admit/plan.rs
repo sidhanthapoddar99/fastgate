@@ -784,6 +784,22 @@ mod tests {
         drop(held);
     }
 
+    /// Whoever keeps an answer from before the wait asks again.
+    #[test]
+    fn a_wait_counts_as_a_start_because_other_runs_start_meanwhile() {
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let held = q
+            .admit(request("all", 8, dir.path()), Wait::No, &mut |_| {})
+            .expect("all threads");
+        let before = fastgate_base::started::Mark::now();
+        let soon = Wait::Until(Instant::now() + Duration::from_millis(50));
+        let next = request("next", 8, &dir.path().join("next"));
+        assert!(q.admit(next, soon, &mut |_| {}).is_err());
+        assert!(!before.quiet());
+        drop(held);
+    }
+
     /// The wait for a better width starts with the first offer, not with the wait for a thread, and
     /// it ends the moment the floor is free.
     #[test]

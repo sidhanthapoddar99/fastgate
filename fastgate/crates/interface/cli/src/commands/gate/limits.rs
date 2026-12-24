@@ -1,4 +1,4 @@
-//! The invocation's resource ceilings, applied within the machine and checkout limits.
+//! The invocation's resource ceilings, applied within what the machine has.
 
 use clap::{Arg, ArgMatches, builder::ValueParser};
 use fastgate_base::amount::{Amount, Unit, parse};
@@ -10,12 +10,12 @@ pub(super) fn args() -> [Arg; 2] {
             .long("max-threads")
             .value_name("COUNT")
             .value_parser(clap::value_parser!(u32).range(1..))
-            .help("Use at most this many worker threads, within all queue and project limits"),
+            .help("Use at most this many worker threads, within what the queue gives"),
         Arg::new("max-memory")
             .long("max-memory")
             .value_name("SIZE")
             .value_parser(ValueParser::new(memory))
-            .help("Use at most this much memory, for example 8GiB, within all queue and project limits"),
+            .help("Use at most this much memory, for example 8GiB, within what the queue gives"),
     ]
 }
 

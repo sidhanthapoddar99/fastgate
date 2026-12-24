@@ -228,6 +228,8 @@ pub struct Run<'a> {
     /// A read audit watches every leaf, including those refused before a snapshot.
     /// These watches have no key, no pass and no place in normal settlement.
     unkeyed: BTreeMap<String, boundary::Watch>,
+    /// What a read audit sees of the steps of its target.
+    stepped: boundary::Steps,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -450,6 +452,7 @@ impl<'a> Run<'a> {
             audit: false,
             always: Always::Runs,
             unkeyed: BTreeMap::new(),
+            stepped: boundary::Steps::default(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             handoff: None,
             tells_tools: None,

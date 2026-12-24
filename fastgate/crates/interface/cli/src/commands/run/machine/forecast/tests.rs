@@ -6,7 +6,7 @@ use crate::commands::queue::project::Checkout;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun};
 use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
-use fastgate_schedule::{Ask, Limits, Machine, Request};
+use fastgate_schedule::{Ask, Cap, Limits, Machine, Request};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use serde_json::{Value, json};
@@ -91,12 +91,12 @@ pub(super) fn queue(dir: &std::path::Path) -> Queue {
     queue
 }
 
-/// The key of a run of `targets` in a project with these settings.
-fn key_of(targets: &[&str], share: &str, one: &str) -> String {
+/// The key of a run of `targets` under `cap`, the limits its gate was given.
+fn key_of(targets: &[&str], cap: Cap, one: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("fastgate.toml");
     let text = format!(
-        "{share}\n[boundary.b]\npaths = ['**']\n[target.one]\nboundary = 'b'\n{one}\n\
+        "[boundary.b]\npaths = ['**']\n[target.one]\nboundary = 'b'\n{one}\n\
          [target.two]\nboundary = 'b'\nrunner = 'command'\ncommand = ['true']\n"
     );
     fastgate_workspace::config::migrate::write_test_project(&file, text).unwrap();
@@ -106,7 +106,8 @@ fn key_of(targets: &[&str], share: &str, one: &str) -> String {
     let project = ProjectId::explicit("fixture").unwrap();
     let (run, checkout) = (RunId::generate(), Checkout::new(&loaded.root));
     let work = crate::commands::run::gate::work(&loaded, &project, &picked, &run, &checkout);
-    let request = super::super::request(&queue(dir.path()), &work, &mut Vec::new()).unwrap();
+    let mut request = super::super::request(&queue(dir.path()), &work).unwrap();
+    request.checkout_cap = cap;
     key(&work, &request).unwrap()
 }
 
@@ -124,17 +125,27 @@ fn a_new_thread_limit_starts_a_history_of_its_own() {
             // Each says the opposite of what its runner does without the word.
             let commands = [COMMAND, PARTS].contains(&runner);
             let other = format!("{runner}\nparallel = {commands}");
-            let share = "[share]\ncpu = '4'";
+            let threads = |threads| Cap {
+                threads: Some(threads),
+                ..Cap::default()
+            };
             let keys = [
-                key_of(targets, "", runner),
-                key_of(targets, "", &other),
-                key_of(targets, share, runner),
-                key_of(targets, "[share]\ncpu = '25%'", runner),
+                key_of(targets, Cap::default(), runner),
+                key_of(targets, Cap::default(), &other),
+                key_of(targets, threads(4), runner),
+                key_of(targets, threads(8), runner),
             ];
             let distinct: std::collections::BTreeSet<_> = keys.iter().collect();
             assert_eq!(distinct.len(), keys.len(), "{runner} {targets:?}");
-            assert_eq!(key_of(targets, share, runner), keys[2], "the same limit");
-            let memory = "[share]\nmemory = '8GiB'";
+            assert_eq!(
+                key_of(targets, threads(4), runner),
+                keys[2],
+                "the same limit"
+            );
+            let memory = Cap {
+                memory: Some(8 * GIB),
+                ..Cap::default()
+            };
             assert_eq!(key_of(targets, memory, runner), keys[0], "not of threads");
         }
     }
@@ -192,7 +203,7 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
         let sized = || {
             let mut request = Request::fixture("next", 1, GIB);
             request.ask = Ask::resources(1, 1);
-            queue.size_first(&mut request, u64::MAX).unwrap();
+            queue.size_first(&mut request).unwrap();
             let first = request.ask.memory;
             let history = queue.size_from_history(&mut request, "work").unwrap();
             (asks_because(&history, first, &request), history)

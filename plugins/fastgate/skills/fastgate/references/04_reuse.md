@@ -600,12 +600,12 @@ Go has one too. After an edit to a C header outside the package's folder, run wi
 
 Every worktree of one repository is the same project, because fastgate names a project by its Git common directory. `fastgate status` prints the project's ID after the checkout path, so you can compare two worktrees.
 
-Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the limits of `[share]`, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
+Two separate clones are two projects and share nothing. The same `[general] id` in both makes them one project for the queue's turns and for what earlier runs needed, but not for passes: a pass answers only in the clone that earned it and in that clone's worktrees.
 
 | Shared | How |
 |---|---|
 | Passes | A pass answers in every worktree whose files, tools, packages and variables are the same, for a test target, a command unit and a lint or type unit alike. Set `path-independent = false` on a target whose result depends on the checkout's own path |
-| The project's limits | `[share]` caps what all worktrees hold at once (`06_queue-and-status.md`) |
+| What a run needs | The memory, the threads and the time that a run in one worktree took decide what a run in another asks for (`06_queue-and-status.md`) |
 | Rust builds | Linked worktrees take turns on build folders in fastgate's home, so a new one compiles no outside crate again (`02_config.md` § Rust targets) |
 | Go builds | The build cache lies at `cache/<project>/go` in the home. `trimpath = false` or your own `GOCACHE` changes this |
 

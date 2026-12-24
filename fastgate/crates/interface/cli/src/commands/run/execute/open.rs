@@ -92,7 +92,6 @@ impl<'a> Plan<'a> {
         }
         self.role.verify_recipe(&self.work, &queue.limits, lease)?;
         machine::verify_scope(
-            queue,
             lease,
             (self.work.loaded, self.work.checkout),
             self.work.project,

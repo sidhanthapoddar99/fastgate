@@ -60,7 +60,7 @@ impl Project {
         write_script(&bin.path().join("dotnet"), TOOL);
         let path = format!("{}:/usr/bin:/bin", bin.path().display());
         let config = format!(
-            "[cache]\nreuse = true\n[share]\ncpu = '2'\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
+            "[cache]\nreuse = true\n[machine]\ncpu = '2'\n[target.net]\nrunner = 'dotnet'\n{target}\nenv = {{ PATH = \
              '{path}' }}\n"
         );
         sample.write("fastgate.toml", &crate::common::bounded(config));

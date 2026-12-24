@@ -22,7 +22,7 @@ use crate::config::de::{Sink, read};
 use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::folder::{self, Part};
 use crate::config::load::include::Patterns;
-use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
+use crate::config::load::migrate::{RENAMES, normalize_standalone, parts, share};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, config_text, find};
 #[cfg(any(test, feature = "test-project"))]
 use crate::config::load::{FASTIGNORE, boundary_file};
@@ -64,7 +64,8 @@ pub struct FileChange {
 pub struct ExtraOldKey {
     pub file: PathBuf,
     pub old_key: String,
-    pub new_key: String,
+    /// `None` for a key that nothing took the place of.
+    pub new_key: Option<String>,
 }
 
 /// Result of a migration run.
@@ -385,8 +386,10 @@ fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>
         None
     };
     let from = switched.as_deref().unwrap_or(&old_text);
+    let shared = keys::share::without_share(from, &label)?;
+    let from = shared.as_deref().unwrap_or(from);
     let mut new_text = rewrite::rewrite_toml(from, is_global, &label)?;
-    if new_text != old_text {
+    if new_text != from {
         verify::verify_migration(from, &new_text, is_global, &shown)?;
     }
     // A project's numbers go once its files are the ones of today's layout.
@@ -504,7 +507,7 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
         found.push(ExtraOldKey {
             file: target.clone(),
             old_key,
-            new_key,
+            new_key: Some(new_key),
         });
     }
     for (key, _) in crate::config::load::old_layout::removed(&tree) {
@@ -516,14 +519,21 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
         found.push(ExtraOldKey {
             file: target.clone(),
             old_key: key,
-            new_key: to.into(),
+            new_key: Some(to.into()),
+        });
+    }
+    if tree.at(&[share::OLD]).is_some() {
+        found.push(ExtraOldKey {
+            file: target.clone(),
+            old_key: share::OLD.into(),
+            new_key: None,
         });
     }
     if tree.at(&["testing"]).is_some() {
         found.push(ExtraOldKey {
             file: target.clone(),
             old_key: "testing".into(),
-            new_key: "test".into(),
+            new_key: Some("test".into()),
         });
     }
     for r in RENAMES.iter().filter(|r| r.in_project) {
@@ -531,7 +541,7 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
             found.push(ExtraOldKey {
                 file: target.clone(),
                 old_key: r.old.into(),
-                new_key: r.new.into(),
+                new_key: Some(r.new.into()),
             });
         }
     }

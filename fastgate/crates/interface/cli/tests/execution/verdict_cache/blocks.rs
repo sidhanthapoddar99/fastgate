@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// starts waits for the file `go` in it and ends with the exit code that this file says. The case
 /// after it, which starts once that end is known, makes `going` and waits for `enough`. Then it kills
 /// the worker of its run while `dies` is there. Every other one is green.
-const TARGET: &str = "[share]\ncpu = '4'\nmemory = '2GiB'\n\
+const TARGET: &str = "[machine]\ncpu = '4'\nmemory = '2GiB'\n\
                       [boundary.lane]\npaths = ['case', 'cases/**', 'data/**']\n\
                       [boundary.other]\npaths = ['other/**']\n\
                       [target.t]\nboundary = 'lane'\nrunner = 'command'\nthreads = 1\n\

@@ -33,7 +33,7 @@ use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Allowance, Machine, Share, Tell};
 use fastgate_run::session::graph::Graph;
 use fastgate_run::verdict_cache::Answered;
-use fastgate_schedule::{Ask, Class, Request};
+use fastgate_schedule::{Ask, Cap, Class, Request};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
@@ -41,14 +41,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 pub(super) fn verify_scope(
-    queue: &Queue,
     lease: &Lease,
     (loaded, opened): (&Loaded, &project::Checkout),
     id: &ProjectId,
 ) -> Result<PathBuf, Failure> {
-    let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let checkout = opened.folder(loaded)?;
-    lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
+    lease.verify_scope(id.as_str(), &checkout)?;
     Ok(checkout)
 }
 
@@ -790,19 +788,8 @@ pub(super) fn is_rust(kind: &RunKind) -> bool {
     matches!(kind, RunKind::Rust(_))
 }
 
-pub(super) fn request(
-    queue: &Queue,
-    work: &Work<'_>,
-    warnings: &mut Vec<Diagnostic>,
-) -> Result<Request, Failure> {
+pub(super) fn request(queue: &Queue, work: &Work<'_>) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
-    let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
-        if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
-            fault(&diag.cause)
-        } else {
-            failure
-        }
-    })?;
     let class = if work.filter.is_some() {
         Class::Edit
     } else {
@@ -823,7 +810,6 @@ pub(super) fn request(
             _ => {}
         }
     }
-    let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
     let mut request = Request {
         run: RunId::new(work.run_id)?,
         project,
@@ -831,26 +817,17 @@ pub(super) fn request(
         worktree: work.checkout.folder(work.loaded)?,
         class,
         ask: Ask::resources(u32::MAX, 0),
-        cap,
+        cap: Cap::default(),
         expected_ms: None,
         pace: None,
         builds: None,
-        checkout_cap,
+        checkout_cap: Cap::default(),
     };
-    queue.size_first(&mut request, ceiling)?;
+    // A reserve that leaves nothing starts nothing, whatever the run asks for.
+    let machine = queue.machine()?;
+    queue.limits.budget(&machine).map_err(queue_fault)?;
+    queue.size_first(&mut request)?;
     Ok(request)
-}
-
-pub(super) fn memory_ceiling(
-    queue: &Queue,
-    cap: fastgate_schedule::Cap,
-    checkout_cap: fastgate_schedule::Cap,
-) -> Result<u64, Failure> {
-    let budget = queue
-        .limits
-        .budget(&queue.machine()?)
-        .map_err(queue_fault)?;
-    Ok(budget.memory_ceiling(cap, checkout_cap))
 }
 
 enum Supervised {

@@ -150,12 +150,15 @@ fn check_reports_warnings_and_still_passes() {
 }
 
 #[test]
-fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
+fn check_lists_skipped_input_boundaries_and_names_the_keys_that_do_nothing() {
     let target = TARGET.replace("['fastgate.toml']", "['fastgate.toml', 'app/**/*.rs']");
     let p = Project::new(&[
         (
             "fastgate.toml",
-            &format!("[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n"),
+            &format!(
+                "[cache]\ndefault-excludes = false\n{target}cache-inputs = 'declared'\n\
+                 git-ignore = false\n"
+            ),
         ),
         (
             ".gitignore",
@@ -185,14 +188,12 @@ fn check_lists_skipped_input_boundaries_and_warns_about_the_legacy_list() {
     );
     assert!(hint.contains("`/app/generated` to `.fastignore`"), "{hint}");
     assert!(hint.contains("`!/app/generated`"), "{hint}");
-    assert!(
-        doc["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|note| note["code"] == "FG2032"),
-        "{doc}"
-    );
+    let notes = doc["diagnostics"].as_array().unwrap().iter();
+    let without_effect = notes.filter(|note| note["code"] == "FG2032");
+    let causes: Vec<_> = without_effect.map(|note| &note["cause"]).collect();
+    let keys = ["cache.default-excludes", "target.t.git-ignore"];
+    let keys = keys.map(|key| format!("`{key}` does nothing any more"));
+    assert_eq!(causes, keys.each_ref(), "{doc}");
 }
 
 #[test]
@@ -944,6 +945,8 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
 mod migrated;
 mod numbers;
 mod reserve;
+mod share;
+mod steps;
 mod versions;
 
 #[test]

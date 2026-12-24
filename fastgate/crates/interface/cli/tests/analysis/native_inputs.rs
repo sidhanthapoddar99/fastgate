@@ -30,7 +30,7 @@ files
 const TARGETS: &str = r#"
 [project]
 id = "native-inputs"
-[share]
+[machine]
 memory = "512MiB"
 [boundary.lane-app-tests]
 paths = ["app/**", "whole-tree"]

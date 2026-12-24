@@ -10,7 +10,7 @@ fn junit(cases: &str, tests: usize) -> String {
 #[test]
 fn bun_spreads_its_files_and_each_case_keeps_its_folder() {
     for (key, flag) in [("", None), ("\nisolate = false", Some("--no-isolate"))] {
-        let target = format!("runner = 'bun'\ncwd = 'web/ui'{key}\n[share]\ncpu = '2'");
+        let target = format!("runner = 'bun'\ncwd = 'web/ui'{key}\n[machine]\ncpu = '2'");
         let project = Project::new(&target);
         project.sample.write("web/ui/b.test.ts", "");
         write(project.bin.path(), "report", &junit(CASES, 1));

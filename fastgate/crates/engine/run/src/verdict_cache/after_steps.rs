@@ -91,10 +91,20 @@ impl Run<'_> {
         }
         let asked = [(target.to_owned(), pending.launched.clone())];
         let jobs = self.prepare_jobs(&asked);
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let config = &self.loaded.config;
+        let made = around::made(&around::steps(config, above, &config.runs[target]));
+        let makes = fastgate_cache::declared::maker(&self.loaded.root, &made);
+        let top = self.place.repo.top.clone();
         let listing = self.moment(&asked, false);
         let found = listing.and_then(|listing| self.take(&jobs, &listing, true).remove(0));
         match (found, self.pending.get_mut(target)) {
-            (Ok(found), Some(pending)) => pending.start = Start::Found(Box::new(found)),
+            (Ok(found), Some(pending)) => {
+                pending.start = Start::Found(Box::new(found));
+                if let Ok(makes) = makes {
+                    pending.learned.look_at_start(&top, makes);
+                }
+            }
             (Err(why), _) => {
                 self.pending.remove(target);
                 self.refuse(target, why.0);

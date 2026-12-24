@@ -89,9 +89,9 @@ fn a_target_answered_before_another_one_wrote_its_files_is_no_pass() {
 /// would answer the next run, and the writer would move its files again.
 #[test]
 fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
-    let share = "[share]\ncpu = '1'\nmemory = '1GiB'\n";
+    let machine = "[machine]\ncpu = '1'\nmemory = '1GiB'\n";
     let wide = "parallel = true\n";
-    let config = format!("{share}{COMMAND}{wide}{}", writer(wide));
+    let config = format!("{machine}{COMMAND}{wide}{}", writer(wide));
     let project = project(&config, "echo x >> out/lines\n");
     green_and_fresh(&project);
     taken_back(&project, "`out/lines`");
@@ -175,7 +175,7 @@ fn interrupted_writer(targets: &str, setup: &str) -> Value {
     use crate::common::interrupt::interrupt_when_ready;
 
     let config = format!(
-        "[share]\ncpu='1'\n{targets}[target.other]\nrunner='command'\n\
+        "[machine]\ncpu='1'\n{targets}[target.other]\nrunner='command'\n\
          command=['true']\ncache-inputs='never'\n{}",
         writer("")
     );

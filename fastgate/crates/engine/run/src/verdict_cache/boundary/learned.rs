@@ -22,22 +22,54 @@ use std::path::{Path, PathBuf};
 pub(in crate::verdict_cache) struct Recorded {
     /// The target's record when the run was decided. `None` when there was none.
     record: Option<Record>,
-    /// Each file the record says a test opened, with its revision at the look before the run.
-    before: Vec<(String, Option<Identity>)>,
-    /// When that look began.
-    looked: (i64, i64),
+    /// Each file the record says a test opened, as the last look before the target found it.
+    before: Vec<Known>,
     /// The files a test opened that the new pass checks.
     pub(in crate::verdict_cache) opened: BTreeSet<String>,
 }
 
+/// A learned file at one look.
+struct Known {
+    path: String,
+    revision: Option<Identity>,
+    /// When that look began.
+    looked: (i64, i64),
+}
+
+impl Known {
+    fn at(top: &Path, path: String, looked: (i64, i64)) -> Self {
+        let revision = revision(top, &path);
+        Self {
+            path,
+            revision,
+            looked,
+        }
+    }
+}
+
 impl Recorded {
+    /// Looks again, right before the target starts, at each file that its steps `make`. They wrote
+    /// it after the first look, and what the target reads is what they left.
+    pub(in crate::verdict_cache) fn look_at_start(
+        &mut self,
+        top: &Path,
+        makes: impl Fn(&Path) -> bool,
+    ) {
+        let looked = fastgate_base::fs::file::stamped_now();
+        for known in &mut self.before {
+            if makes(&top.join(&known.path)) {
+                *known = Known::at(top, std::mem::take(&mut known.path), looked);
+            }
+        }
+    }
+
     /// Whether `path`, below `top`, is a file the record names, so the watch leaves it alone.
     pub(super) fn holds(&self, top: &Path, path: &Path) -> bool {
         let own = path
             .strip_prefix(top)
             .ok()
             .and_then(fastgate_base::path::slashes);
-        own.is_some_and(|own| self.before.iter().any(|(known, _)| *known == own))
+        own.is_some_and(|own| self.before.iter().any(|known| known.path == own))
     }
 
     /// Adds the files the watch stamped in this run, relative to the checkout's top.
@@ -58,10 +90,9 @@ impl Run<'_> {
         let before = record.iter().flat_map(|record| &record.opened);
         pending.learned = Recorded {
             before: before
-                .map(|path| (path.clone(), revision(top, path)))
+                .map(|path| Known::at(top, path.clone(), looked))
                 .collect(),
             record,
-            looked,
             opened: BTreeSet::new(),
         };
     }
@@ -98,7 +129,8 @@ impl Run<'_> {
         let top = self.place.repo.top.clone();
         let whole = pending.before.inputs().whole();
         let mut changed = Vec::new();
-        for (path, was) in &pending.learned.before {
+        for known in &pending.learned.before {
+            let (path, was) = (&known.path, &known.revision);
             let now = revision(&top, path);
             // A missing file has only a historical name. Keep the refusal without
             // using that name in the warning, its remedy or the stored reason.
@@ -113,7 +145,7 @@ impl Run<'_> {
                 ));
             }
             let late = now.as_ref().and_then(Identity::changed);
-            if now != *was || late.is_some_and(|late| late >= pending.learned.looked) {
+            if now != *was || late.is_some_and(|late| late >= known.looked) {
                 changed.push(PathBuf::from(path));
                 continue;
             }

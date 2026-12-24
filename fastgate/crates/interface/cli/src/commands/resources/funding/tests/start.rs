@@ -75,7 +75,7 @@ impl Fixture {
             builds: None,
             checkout_cap: Default::default(),
         };
-        self.queue.size_first(&mut request, u64::MAX).unwrap();
+        self.queue.size_first(&mut request).unwrap();
         let history = self.queue.size_from_history(&mut request, "work").unwrap();
         let names = ["t".to_owned()];
         let past = Some(&history);

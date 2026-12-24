@@ -5,12 +5,12 @@ use super::*;
 
 /// The Rust target `app` and the commands `a` and `b` behind the step `gen`, which count every
 /// file. The step ends once the build is on its way, and the build then waits until one of the
-/// commands runs. The share has room for the build and one command, so the other one starts later.
+/// commands runs. The machine has room for the build and one command, so the other one starts later.
 /// `rules` are further lines of the step.
 fn beside_a_build(rules: &str) -> Sample {
     let s = Sample::new();
     let mut text = format!(
-        "[share]\ncpu='1'\nmemory='2GiB'\n[boundary.all]\npaths=['**']\n[step.gen]\ncommand=['sh','gen']\n{rules}\n\
+        "[machine]\ncpu='1'\nmemory='2GiB'\n[boundary.all]\npaths=['**']\n[step.gen]\ncommand=['sh','gen']\n{rules}\n\
          [target.app]\nboundary='all'\nrunner='rust'\nthreads=1\n"
     );
     for name in ["a", "b"] {

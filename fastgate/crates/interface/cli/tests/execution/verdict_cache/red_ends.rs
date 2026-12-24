@@ -217,8 +217,8 @@ fn a_failure_that_takes_away_what_the_key_needs_ends_the_pass() {
 /// over which files it did, so no run that was under way then keeps a pass.
 #[test]
 fn a_failure_over_unknown_files_ends_the_pass_that_a_run_elsewhere_is_making() {
-    let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
+    let machine = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
+    let mut project = project(&format!("{machine}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let beside = tempfile::tempdir().expect("a folder");
     let tree = beside.path().join("linked");
@@ -246,10 +246,10 @@ fn a_run_that_looked_for_no_pass_and_saw_no_failure_leaves_the_pass() {
 /// Another target's failure stops the run while this one still works. That says nothing of it.
 #[test]
 fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
-    let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
+    let machine = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
     let bad = "parallel = false\n[target.bad]\nrunner = 'command'\nselection = 'opt-in'\nparallel = false\n\
                command = ['sh', '-c', 'while [ ! -e .git/ready ]; do sleep 0.05; done; exit 1']\n";
-    let mut project = project(&format!("{share}{COMMAND}{bad}"));
+    let mut project = project(&format!("{machine}{COMMAND}{bad}"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     project.fresh_once("the first run");
     // Nothing ever releases `t`, so the run ends only because it stops `t`.
@@ -385,9 +385,9 @@ fn puts_back(text: &str, file: &str) -> String {
 /// green one began before the failure and does not take it back.
 #[test]
 fn a_green_run_that_began_before_another_one_failed_stores_no_pass() {
-    // The share holds both runs at once.
-    let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
+    // The machine holds both runs at once.
+    let machine = "[machine]\ncpu = '4'\nmemory = '2GiB'\n";
+    let mut project = project(&format!("{machine}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let (report, exit) = project.held(|project| {
         fs::remove_file(project.git.join("hold")).expect("removed");

@@ -42,7 +42,10 @@
             "properties": {
               "file": { "type": "string" },
               "old_key": { "type": "string" },
-              "new_key": { "type": "string" }
+              "new_key": {
+                "type": ["string", "null"],
+                "description": "Null for a key that nothing took the place of."
+              }
             }
           }
         },

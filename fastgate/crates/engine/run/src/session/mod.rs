@@ -768,6 +768,9 @@ fn run_target(
     if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
         return reused;
     }
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.audit_steps_of(t.name);
+    }
     let ran = steps::run_needed(
         req,
         t.run,

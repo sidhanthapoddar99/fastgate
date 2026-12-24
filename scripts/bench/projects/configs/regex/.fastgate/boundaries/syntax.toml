@@ -5,5 +5,5 @@ uses = ["workspace"]
 runner = "command"
 command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-syntax"]
 env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
-threads = 8
+parallel = true
 description = "regex-syntax's tests on wasm32-wasip1"

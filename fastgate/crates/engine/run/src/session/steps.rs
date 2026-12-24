@@ -211,9 +211,14 @@ pub(super) fn run_needed(
         if let Some(cache) = cache.as_deref_mut() {
             waiting = super::reuse::waiting(req, name, (share, slice), cache);
             cache.look_before_step(&waiting);
+            cache.step_starts();
         }
         let red = || mark_needing(req, cache.as_deref_mut(), name);
-        if !run_one(&local, name, (done, progress), (slice, share), red) {
+        let passed = run_one(&local, name, (done, progress), (slice, share), red);
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.step_ends();
+        }
+        if !passed {
             let why = done.reports.last().and_then(|report| report.why.clone());
             return Some((name.clone(), why));
         }

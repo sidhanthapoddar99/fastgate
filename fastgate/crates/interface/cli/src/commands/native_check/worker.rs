@@ -19,7 +19,7 @@ use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Queue};
-use fastgate_schedule::{Class, Request, Wait};
+use fastgate_schedule::{Cap, Class, Request, Wait};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -45,7 +45,7 @@ pub(super) fn run(
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let mut queue = queue::open_for(&home, &loaded.reserve)?;
-    let mut warnings = home.warnings().to_vec();
+    let warnings = home.warnings().to_vec();
     let mut records = Vec::new();
     if ctx.run_worker.is_none() {
         AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
@@ -53,10 +53,9 @@ pub(super) fn run(
             &home, &project, loaded,
         ));
     }
-    let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
-            lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
+            lease.verify_scope(project.as_str(), &repo.top)?;
             let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
             let own = RunId::generate();
             let nested = ctx.run_worker.is_none();
@@ -117,8 +116,6 @@ pub(super) fn run(
                     Err(sampled) => drawn = sampled,
                 }
             }
-            let budget = queue.limits.budget(&queue.machine()?)?;
-            let limit = cap.strictest(checkout_cap).resolved(&budget);
             let jobs = pick.jobs(loaded);
             let has_clippy = jobs.iter().any(|job| job.unit.tool == Tool::Clippy);
             let planned = if has_clippy {
@@ -132,8 +129,7 @@ pub(super) fn run(
             } else {
                 initial
             };
-            let memory =
-                queue.cold_memory_for_run(estimate.min(limit.memory.unwrap_or(u64::MAX)))?;
+            let memory = queue.cold_memory_for_run(estimate)?;
             let units = || jobs.iter().map(|job| job.unit);
             let threads_max = queue.child_thread_share().map_or_else(
                 || standalone_threads_max(units()),
@@ -145,11 +141,11 @@ pub(super) fn run(
                 worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
                 class: Class::Edit,
-                cap,
+                cap: Cap::default(),
                 expected_ms: None,
                 pace: None,
                 builds: None,
-                checkout_cap,
+                checkout_cap: Cap::default(),
                 ask: fastgate_schedule::Ask::resources(threads_max, memory),
             };
             let wait = jobs

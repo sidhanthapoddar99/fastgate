@@ -465,7 +465,6 @@ impl Recipe {
         rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
     ) -> Self {
         // Both ends run the same binary. The tree and resolved config use ordered maps.
-        // Include direct shares because a merged share cannot represent both admission caps.
         let recipe = format!(
             "{:?}",
             (
@@ -473,7 +472,6 @@ impl Recipe {
                 &loaded.file,
                 &loaded.tree,
                 &loaded.config,
-                loaded.shares(),
                 (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
                 limits,
                 rust_scopes,

@@ -36,7 +36,6 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         log: section(top, "log", sink),
         beta: section(top, "beta", sink),
         external: each_in_table(top, "external", sink),
-        share: section(top, "share", sink),
         rust: section(top, "rust", sink),
         typescript: section(top, "typescript", sink),
         python: section(top, "python", sink),

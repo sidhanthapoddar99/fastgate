@@ -4,4 +4,4 @@ uses = ["pkg-ruff_db", "pkg-ruff_formatter"]
 [target.ruff_python_formatter]
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_python_formatter", "--lib", "--bins", "--tests"]
-threads = 4
+parallel = true

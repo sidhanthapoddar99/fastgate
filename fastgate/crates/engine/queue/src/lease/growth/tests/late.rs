@@ -44,7 +44,8 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
         let promised = written(&lease, |record| record.promised_memory = Some(gib * GIB));
         lock(&lease.raises).awaited = Some(gib * GIB);
         if arrives {
-            let raised = promised.raise(gib * GIB, Duration::from_secs(10));
+            let raised =
+                promised.raise(gib * GIB, &mut Default::default(), Duration::from_secs(10));
             assert_eq!(raised, Ok(true));
         }
         look(&events, &lease, gib * GIB, seconds);
@@ -62,7 +63,10 @@ fn a_limit_that_goes_up_late_is_the_runs_at_its_next_look() {
     lending.limits = lending.limits.lending(true);
     let events = lease.subscribe(lending, 2, || {}).unwrap();
     let promised = written(&lease, |record| record.promised_memory = Some(16 * GIB));
-    assert_eq!(promised.raise(16 * GIB, Duration::from_secs(10)), Ok(true));
+    assert_eq!(
+        promised.raise(16 * GIB, &mut Default::default(), Duration::from_secs(10)),
+        Ok(true)
+    );
     lock(&lease.raises).awaited = Some(16 * GIB);
     events.borrowed.store(true, Ordering::Release);
     let now = Use {

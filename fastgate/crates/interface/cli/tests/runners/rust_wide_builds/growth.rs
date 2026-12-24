@@ -335,18 +335,19 @@ fn now() -> f64 {
 
 /// The kernel has the higher limit before the run may use it, and systemd can take its time to say
 /// so. The cases that start meanwhile start as always. When the answer comes too late for the run to
-/// take the memory, the run asks again at its next look, and its cases then spread out.
+/// take the memory, the run hears it at its next look, and its cases then spread out, also when
+/// systemd is slow with every answer after the first.
 #[test]
 fn cases_start_while_the_limit_of_their_run_goes_up() {
     if guard_off() {
         return;
     }
     let slow = [
-        (".slice", 1_000, 14),
-        (".scope", 1_000, 14),
-        (".slice", 2_500, 80),
+        (".slice", 1_000, 0, 14),
+        (".scope", 1_000, 0, 14),
+        (".slice", 2_500, 300, 80),
     ];
-    for (unit, held_ms, count) in slow {
+    for (unit, held_ms, later_ms, count) in slow {
         let held = Arc::new(Mutex::new(None));
         let set = held.clone();
         let raise = Rule::on("SetUnitProperties")
@@ -357,6 +358,8 @@ fn cases_start_while_the_limit_of_their_run_goes_up() {
                     let from = now();
                     std::thread::sleep(Duration::from_millis(held_ms));
                     *first = Some((from, now()));
+                } else {
+                    std::thread::sleep(Duration::from_millis(later_ms));
                 }
             });
         let bus = FakeSystemd::start(vec![raise]).expect("fake bus");

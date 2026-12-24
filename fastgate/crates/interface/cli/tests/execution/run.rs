@@ -166,7 +166,7 @@ fn a_command_gets_the_whole_run_alone_and_the_rest_beside_a_default_leaf() {
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "4"
 
 [target.wide]
@@ -206,7 +206,7 @@ fn a_command_ceiling_can_exceed_the_project_grant() {
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.wide]
@@ -227,7 +227,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 #[test]
 fn command_ceilings_share_the_grant_between_ready_targets() {
     let s = crate::queue::sample();
-    let mut config = String::from("[share]\ncpu = '8'\n");
+    let mut config = String::from("[machine]\ncpu = '8'\n");
     for name in ["first", "second"] {
         config.push_str(&format!(
             r#"
@@ -256,7 +256,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}"
 fn a_lone_unset_command_can_use_its_full_project_cap() {
     let s = crate::queue::sample();
     let config = r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.t]
@@ -276,7 +276,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 fn one_queue_lease_covers_build_and_test() {
     let s = crate::queue::sample();
     let config = r#"
-[share]
+[machine]
 cpu = "2"
 
 [step.build]
@@ -344,7 +344,7 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = crate::queue::sample();
     let config = r#"
-[share]
+[machine]
 cpu = "4"
 
 [step.build]
@@ -821,7 +821,7 @@ fn a_runner_that_exceeds_its_scratch_cap_is_retired_and_cleaned() {
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
-[share]
+[machine]
 memory = "64MiB"
 [target.t]
 runner = "command"
@@ -929,7 +929,7 @@ fn independent_targets_share_one_charged_lease_and_combine_their_results() {
     crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
-[share]
+[machine]
 cpu = "2"
 
 [target.first]
@@ -1021,7 +1021,7 @@ fn changed_recipe(replacement: &str) {
     let root = s.dir.path();
     let config = root.join("fastgate.toml");
     let first = r#"
-[share]
+[machine]
 cpu = "1"
 
 [target.first]
@@ -1036,7 +1036,7 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     .unwrap();
     let mut child = s
         .command()
-        // Keep the checkout CPU share as the barrier between these leaves.
+        // Keep the threads of the machine as the barrier between these leaves.
         .env("FG_TEST_COLD_MEMORY_MIB", "512")
         .args(["run", "first", "second", "--json"])
         .stdout(Stdio::piped())
@@ -1154,7 +1154,7 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
             format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nparallel = true\n")
         })
         .concat();
-    let config = format!("[share]\ncpu = '1'\n{config}");
+    let config = format!("[machine]\ncpu = '1'\n{config}");
     common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
     let (doc, out) = s.json_env(&["run", "--no-cache"], &[common::FIXED_QUEUE]);
     assert_eq!(code(&out), 0, "{doc}");
@@ -1193,7 +1193,7 @@ fn a_narrow_tail_returns_unused_threads_once_the_wide_build_retires() {
     common::cargo::generate_lockfile(s.dir.path());
     let config = format!(
         r#"
-[share]
+[machine]
 cpu = "8"
 
 [target.first]
@@ -1265,7 +1265,7 @@ command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep
             )
         };
         let config = format!(
-            r#"[share]
+            r#"[machine]
 cpu = "8"
 
 [step.prep]

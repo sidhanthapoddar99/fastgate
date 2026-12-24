@@ -17,8 +17,7 @@ use crate::config::keys::project::{
     BoundaryDef, CacheSection, CategorySection, ExternalDef, GeneralSection, GoSection, GroupDef,
     LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
     RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
-    ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection, TypeScriptTypecheckSection,
-    Warnings,
+    StepDef, TargetDef, TestSection, TypeScriptSection, TypeScriptTypecheckSection, Warnings,
 };
 use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
@@ -58,11 +57,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
             "beta" => check_fields::<BetaSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
-            "share" => {
-                check_fields::<ShareSection>(node, name, &sink);
-                let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
-                amounts(node, name, &forms, &mut faults);
-            }
             "rust" => rust_section(node, false, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "skip" => each_element::<SkipDef>(node, name, &sink),
