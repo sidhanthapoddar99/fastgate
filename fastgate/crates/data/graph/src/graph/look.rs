@@ -61,15 +61,24 @@ impl Graph {
         Ok(None)
     }
 
-    pub(crate) fn load(
-        &self,
-        table: Keyed,
-        keys: impl Iterator<Item = u128> + Clone,
-    ) -> Answer<()> {
-        for pack in &self.packs {
-            pack.load_keyed(table, keys.clone())?;
+    /// Brings what the packed files keep under `keys` into memory. An older file is not asked for
+    /// what a newer one has.
+    pub(crate) fn load(&self, table: Keyed, keys: impl Iterator<Item = u128>) -> Answer<()> {
+        let Some((oldest, newer)) = self.packs.split_last() else {
+            return Ok(());
+        };
+        let mut keys: Vec<u128> = keys.collect();
+        for pack in newer {
+            pack.load_keyed(table, keys.iter().copied())?;
+            let mut missing = Vec::new();
+            for key in keys {
+                if pack.keyed(table, key)?.is_none() {
+                    missing.push(key);
+                }
+            }
+            keys = missing;
         }
-        Ok(())
+        oldest.load_keyed(table, keys.into_iter())
     }
 
     /// One thing by its number.

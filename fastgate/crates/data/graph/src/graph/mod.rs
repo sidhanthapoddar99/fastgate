@@ -207,26 +207,30 @@ impl Quiet {
     }
 }
 
-/// The packed files that a log names, or the path of one that is not there.
+/// The packed files that a log stands on, the newest first, or the path of one that is not there.
 fn open_packs(
     folder: &Path,
     head: &Head,
     have: &mut Vec<Pack>,
 ) -> Answer<Result<Vec<Pack>, PathBuf>> {
     let mut packs = Vec::new();
-    for number in [head.middle, head.base] {
+    let mut next = vec![head.base, head.middle];
+    while let Some(number) = next.pop() {
         if number == 0 {
             continue;
         }
-        if let Some(at) = have.iter().position(|pack| pack.number() == number) {
-            packs.push(have.swap_remove(at));
-            continue;
-        }
-        let path = pack_path(folder, number);
-        match Pack::open(&path, head.life, number)? {
-            Some(pack) => packs.push(pack),
-            None => return Ok(Err(path)),
-        }
+        let pack = match have.iter().position(|pack| pack.number() == number) {
+            Some(at) => have.swap_remove(at),
+            None => {
+                let path = pack_path(folder, number);
+                match Pack::open(&path, head.life, number)? {
+                    Some(pack) => pack,
+                    None => return Ok(Err(path)),
+                }
+            }
+        };
+        next.push(pack.below());
+        packs.push(pack);
     }
     Ok(Ok(packs))
 }

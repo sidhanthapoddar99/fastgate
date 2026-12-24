@@ -7,7 +7,7 @@ Owns the run graph of one project: what each piece of work read, found and made,
 | Type or call | What it gives |
 |---|---|
 | `RunGraph` | the calls, as a trait, so another store can stand behind them. In the tests SQLite does, as the judge |
-| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, `wants_fold` and `is_long` say when a fold is worth it, `has_outgrown` says when it takes over 100 times the room of the newest result of each work, beside four times that of the files of each worktree, `size` gives its bytes without opening it, `begin_anew` puts an empty one in its place while nobody is at it, and `while_still` keeps every writer out while its folder is moved |
+| `Graph` | the graph in one folder: `open` makes it when there is none, `start_over` puts a spoiled one aside and begins a new one, `wants_fold` and `is_long` say when a fold is worth it, `has_outgrown` says when it takes over 100 times the room of the newest result of each target and check, beside four times that of the files of the worktrees in use, and reads no more than those, `size` gives its bytes without opening it, `begin_anew` puts an empty one in its place while nobody is at it, and `while_still` keeps every writer out while its folder is moved |
 | `add` | writes one `Piece`: names, sets, details, snapshots, starts, ends, reds, withdrawals and worktrees, as one frame that is there as a whole or not at all |
 | `Graph::waiting`, `Waiting`, `Piece::waited` | a green that waits for the word of another process, such as that a shared service ended well. It goes over as bytes, and its attempt is stopped meanwhile |
 | `open_of` | the attempts of a run that have no end, for a process that outlives the run. It reads every scope |
@@ -29,7 +29,7 @@ A green counts when its attempt started after the last red of its scope and afte
 | File | What it is |
 |---|---|
 | `1-<n>.log` | what came since the last fold, one frame for each piece, with check sums that go over the frame before too |
-| `1-<n>.pack` | a packed file: tables in blocks of a few kilobytes, each with its own check sum. There is a large one and at times a smaller one on top of it |
+| `1-<n>.pack` | a packed file: tables in blocks of a few kilobytes, each with its own check sum. There is a large one and at times a smaller one on top of it. A large one of 256 MiB stays as it is, and the next one stands on it, so a fold never writes much more than that |
 | `1-write`, `1-sync`, `1-fold` | the locks. The system frees one when its holder dies |
 | `1-spoiled/` | the last graph that was put aside |
 

@@ -10,7 +10,7 @@ pub(crate) struct Head {
     /// Drawn when the graph is made. Numbers of another life mean nothing in this one.
     pub(crate) life: u64,
     pub(crate) number: u32,
-    /// The packed files below, 0 for none.
+    /// The packed files below, 0 for none. A large one can stand on others, which its own head says.
     pub(crate) base: u32,
     pub(crate) middle: u32,
     /// What was given out before the first frame.

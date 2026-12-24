@@ -3,6 +3,7 @@
 mod anew;
 mod damage;
 mod disk_image;
+mod layers;
 mod old_rest;
 mod power;
 mod real_disk;

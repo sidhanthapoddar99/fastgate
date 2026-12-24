@@ -3,16 +3,52 @@
 
 use super::damage::read;
 use crate::model::*;
+use crate::tests::before_read;
 use crate::tests::play::make::{self, end, name, outcome, print, starts};
 use crate::{Graph, RunGraph, Trouble};
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
-use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// A result of the work `n` of one name, with a detail of its own of about 3 KB.
-fn result(graph: &mut Graph, n: u64) {
-    let names = make::names(graph, &["test a"]);
+/// The worktree `tree` used `work` last for `name`, and its files are `snapshot`.
+fn stands_on(graph: &mut Graph, tree: u64, snapshot: Snapshot, used: &[(Name, Print)]) {
+    let worktree = Worktree {
+        path: print("tree", tree),
+        snapshot,
+        used: used.to_vec(),
+    };
+    let piece = Piece {
+        worktrees: vec![worktree],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a worktree");
+}
+
+/// A list of `files`, each with the content `text`.
+fn list(graph: &mut Graph, files: &[Name], text: u64) -> Snapshot {
+    let list = NewSnapshot {
+        parent: None,
+        files: files
+            .iter()
+            .map(|name| (*name, print("text", text)))
+            .collect(),
+    };
+    let piece = Piece {
+        snapshots: vec![list],
+        ..Piece::default()
+    };
+    graph.add(&piece).expect("a list").snapshots[0]
+}
+
+/// The newest result of a name, with a detail of its own of about 3 KB. It is of the work `n`, which
+/// the one worktree used last.
+pub(super) fn result(graph: &mut Graph, n: u64) {
+    let empty = list(graph, &[], 0);
+    result_in(graph, n, "test a", empty);
+}
+
+fn result_in(graph: &mut Graph, n: u64, name: &str, snapshot: Snapshot) {
+    let names = make::names(graph, &[name]);
     let reads = make::set(graph, 1, &names);
     let detail = NewDetail {
         print: print("detail", n),
@@ -35,6 +71,7 @@ fn result(graph: &mut Graph, n: u64) {
     outcome.details = vec![(1, details[0])];
     let added = graph.add(&end(attempt, How::Judged(outcome)));
     added.expect("an end");
+    stands_on(graph, 1, snapshot, &[(names[0], print("work", n))]);
 }
 
 fn begun(graph: Graph) -> Graph {
@@ -59,25 +96,24 @@ fn a_graph_that_somebody_is_at_is_not_begun_anew() {
     assert!(known[0].is_some());
 }
 
-/// Wherever the time is up, the look breaks off at once and nobody knows, so nothing goes.
+/// A look whose time grows with the history would be broken off every day from some size on, and
+/// that graph would never begin anew.
 #[test]
-fn a_look_that_is_stopped_never_says_that_a_graph_has_outgrown_its_results() {
-    let folder = tempfile::tempdir().expect("a folder");
+fn a_look_at_a_graph_reads_its_newest_results_and_not_its_history() {
+    let folder = crate::tests::folder();
     let mut graph = Graph::open(folder.path()).expect("a graph");
-    for n in 0..180 {
+    for n in 0..2000 {
         result(&mut graph, n);
+        if n % 100 == 99 {
+            graph.fold(&|| false).expect("a fold");
+        }
     }
-    let looks = Cell::new(0);
-    let mut ends_at = |end: u32| {
-        looks.set(0);
-        let stop = || looks.replace(looks.get() + 1) == end;
-        graph.has_outgrown(&stop).expect("an answer")
-    };
-    assert!(ends_at(u32::MAX));
-    for end in 0..looks.get() {
-        assert!(!ends_at(end), "look {end}");
-        assert_eq!(looks.get(), end + 1);
-    }
+    let mut fresh = Graph::open(folder.path()).expect("the graph");
+    let few = 8 * fresh.packs.len();
+    let look = || fresh.has_outgrown().expect("an answer");
+    let (outgrown, long) = before_read(few, Box::new(|| {}), look);
+    assert!(outgrown);
+    assert!(!long, "it reads more than its newest results take");
 }
 
 /// A large checkout with one small result is no reason to begin anew each day.
@@ -88,33 +124,15 @@ fn what_the_files_of_a_worktree_are_is_no_growth() {
     let files: Vec<String> = (0..9000).map(|n| format!("src/part/file{n}.rs")).collect();
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
     let names = make::names(&mut graph, &files);
-    let files = names.iter().map(|name| (*name, print("text", 1)));
-    let list = NewSnapshot {
-        parent: None,
-        files: files.collect(),
-    };
-    let piece = Piece {
-        snapshots: vec![list],
-        ..Piece::default()
-    };
-    let snapshot = graph.add(&piece).expect("a list").snapshots[0];
+    let files = list(&mut graph, &names, 1);
     result(&mut graph, 1);
     assert!(
-        graph.has_outgrown(&|| false).expect("an answer"),
+        graph.has_outgrown().expect("an answer"),
         "no worktree points at the list"
     );
-    let worktree = Worktree {
-        path: print("tree", 1),
-        snapshot,
-        used: Vec::new(),
-    };
-    let piece = Piece {
-        worktrees: vec![worktree],
-        ..Piece::default()
-    };
-    graph.add(&piece).expect("a worktree");
+    stands_on(&mut graph, 1, files, &[]);
     for when in ["in the log", "folded"] {
-        assert!(!graph.has_outgrown(&|| false).expect("an answer"), "{when}");
+        assert!(!graph.has_outgrown().expect("an answer"), "{when}");
         graph.fold(&|| false).expect("a fold");
     }
 }
@@ -126,27 +144,15 @@ fn a_graph_has_outgrown_a_hundred_times_its_newest_results_and_begins_anew() {
     for n in 0..60 {
         result(&mut graph, n);
     }
-    assert!(
-        !graph.has_outgrown(&|| false).expect("an answer"),
-        "60 versions"
-    );
+    assert!(!graph.has_outgrown().expect("an answer"), "60 versions");
     graph.fold(&|| false).expect("a fold");
-    assert!(
-        !graph.has_outgrown(&|| false).expect("an answer"),
-        "and folded"
-    );
+    assert!(!graph.has_outgrown().expect("an answer"), "and folded");
     for n in 60..180 {
         result(&mut graph, n);
     }
-    assert!(
-        graph.has_outgrown(&|| false).expect("an answer"),
-        "180 versions"
-    );
+    assert!(graph.has_outgrown().expect("an answer"), "180 versions");
     graph.fold(&|| false).expect("a fold");
-    assert!(
-        graph.has_outgrown(&|| false).expect("an answer"),
-        "and folded"
-    );
+    assert!(graph.has_outgrown().expect("an answer"), "and folded");
 
     let mut other = Graph::open(folder.path()).expect("the graph");
     let mut new = begun(graph);

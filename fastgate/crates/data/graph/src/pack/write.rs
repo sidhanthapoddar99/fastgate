@@ -194,8 +194,9 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Writes the directory and the head, and returns when all of it is on the disk.
-    pub(crate) fn finish(mut self, life: u64, number: u32) -> Done {
+    /// Writes the directory and the head, and returns when all of it is on the disk. `below` is the
+    /// number of the packed file that this one stands on.
+    pub(crate) fn finish(mut self, life: u64, number: u32, below: u32) -> Done {
         self.flush()?;
         let directory = self.at;
         for (i, ends) in self.ends.chunks(ENDS).enumerate() {
@@ -215,6 +216,7 @@ impl<'a> Writer<'a> {
         let head = Head {
             life,
             number,
+            below,
             blocks: self.ends.len() as u32,
             directory,
             tables: self.tables,
