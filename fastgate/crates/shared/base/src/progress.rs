@@ -3,6 +3,7 @@
 
 use fastgate_diag::room::ROOM;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 /// A target's display state. The final report determines whether the target passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +32,12 @@ impl State {
             Self::NotRun => "not run",
         }
     }
+}
+
+/// The time left of what usually takes `usual`, `spent` after its start, for every view of a run.
+/// `None` once the usual time is over: from then on nobody knows, and a number would be a guess.
+pub fn time_left(usual: Duration, spent: Duration) -> Option<Duration> {
+    usual.checked_sub(spent).filter(|left| !left.is_zero())
 }
 
 /// `web waits for room to start a command: available memory is …`.

@@ -93,7 +93,7 @@ fn the_board_draws_the_models_numbers_and_says_unknown_without_history() {
     assert_eq!(
         text(&lines),
         "⠋ Running 0/3 targets · 5 cases · 1 failed · 20s · time left unknown\n\
-         \x20 api ━━━━━━━━━━━━━━━─────────────── 5/10 · 1 failed · 20s · ~12s left\n\
+         \x20 api ━━━━━━━━━━━━━━━─────────────── 5/10 · 1 failed · 20s · ~40s left\n\
          \x20 web ────────────────────────────── building · 15s · left unknown\n\
          ✗ api grants::denies_expired src/grants.rs:88 left 3, right 4\n"
     );

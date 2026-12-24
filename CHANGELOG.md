@@ -11,6 +11,7 @@ Changed
 - On the page of a run, the waiting, the start and the end of a run no longer have lines of their own: they are parts of the bar of the whole run, however short they were. More targets fit in the same room.
 - A running run of one target shows the line of that target in its details, as a run of several does.
 - The busy threads of a run are one number everywhere, counted over the time in which it built and tested. The table on the page of a run counted its waiting too, so it showed fewer.
+- **The time left of a run is its usual time less the time so far, and "unknown" once that is over.** Before, `fastgate run` took the pace of the tests that had ended, so one hanging test at the end showed `229ms left`, then `857ms left`, for as long as it hung. The live view goes by the same rule and says how far the run is over its usual time.
 - When a target's writes were not counted, the mouse over its row says why, and what turns the counting on.
 
 ## 0.7.1

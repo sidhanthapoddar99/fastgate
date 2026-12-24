@@ -31,63 +31,62 @@ fn with_no_history_every_estimate_is_unknown_never_zero() {
     assert_eq!(snap.cases.done, 5);
 }
 
+/// The usual time less the time spent, from before the start to the end, whatever its tests do.
 #[test]
-fn with_history_the_median_less_the_time_spent_then_the_measured_rate() {
+fn a_run_with_a_usual_time_counts_down_from_it() {
     let origin = Instant::now();
     let at = |n| origin + secs(n);
     let mut model = Model::new(origin, vec![planned("a", Some(60), Some(10))]);
-    assert_eq!(
-        model.left(at(0)),
-        Some(secs(60)),
-        "queued: its whole median"
-    );
+    assert_eq!(model.left(at(0)), Some(secs(60)), "queued: all of it");
     model.start("a", at(0));
-    assert_eq!(
-        model.left(at(20)),
-        Some(secs(40)),
-        "building: median less spent"
-    );
-    model.case("a", false, at(20));
-    assert_eq!(
-        model.left(at(21)),
-        Some(secs(39)),
-        "one case gives no rate yet"
-    );
-    for n in 1..5 {
+    assert_eq!(model.left(at(20)), Some(secs(40)), "building");
+    // Five tests in 8 s: at this pace the rest would take 10 s.
+    for n in 0..5 {
         model.case("a", n == 3, at(20 + 2 * n));
     }
-    // Five cases ended: four more took 8 s, 2 s each, and five are left.
-    assert_eq!(model.left(at(28)), Some(secs(10)));
+    assert_eq!(model.left(at(28)), Some(secs(32)));
     let snap = model.snapshot(at(28));
     assert_eq!((snap.cases.done, snap.cases.failed), (5, 1));
     assert_eq!(snap.targets[0].state, State::Running);
+    let left = (28..60).map(|n| model.left(at(n)).expect("a time"));
+    assert!(left.is_sorted_by(|a, b| a > b), "it only goes down");
     model.end("a", State::Failed, at(38));
+    assert_eq!(model.left(at(38)), Some(Duration::ZERO), "ended: none left");
+}
+
+/// The pace of the tests that ended says nothing about the one that hangs.
+#[test]
+fn one_hanging_test_at_the_end_is_an_unknown_time_and_no_number_that_creeps() {
+    let origin = Instant::now();
+    let at = |ms| origin + Duration::from_millis(ms);
+    let mut model = Model::new(origin, vec![planned("a", Some(10), Some(1_000))]);
+    model.start("a", at(0));
+    for n in 0..999 {
+        model.case("a", false, at(1_000 + n));
+    }
     assert_eq!(
-        model.left(at(38)),
-        Some(Duration::ZERO),
-        "an ended target has none left"
+        model.left(at(4_000)),
+        Some(secs(6)),
+        "its usual time is not over"
     );
+    for ms in [10_000, 11_000, 60_000, 600_000] {
+        assert_eq!(model.left(at(ms)), None, "{ms}");
+        assert_eq!(model.snapshot(at(ms)).targets[0].left_ms, None, "{ms}");
+    }
 }
 
 #[test]
-fn a_run_slower_than_its_median_says_unknown_until_its_cases_give_a_rate() {
+fn a_run_past_its_usual_time_says_unknown_while_its_tests_go_on() {
     let origin = Instant::now();
     let at = |n| origin + secs(n);
     let mut model = Model::new(origin, vec![planned("a", Some(30), Some(4))]);
     model.start("a", at(0));
     assert_eq!(model.left(at(29)), Some(secs(1)));
-    assert_eq!(model.left(at(30)), None, "past its median: never 0");
-    assert_eq!(model.left(at(45)), None);
-    model.case("a", false, at(46));
-    model.case("a", false, at(50));
-    assert_eq!(model.left(at(50)), Some(secs(8)), "two left at 4 s each");
-    model.case("a", false, at(52));
-    model.case("a", false, at(54));
-    assert_eq!(
-        model.left(at(55)),
-        None,
-        "past its expected count, the rate says nothing about the end"
-    );
+    assert_eq!(model.left(at(30)), None, "never 0");
+    for (done, now) in [46, 50, 52, 54].into_iter().enumerate() {
+        model.case("a", false, at(now));
+        assert_eq!(model.left(at(now)), None, "{done}");
+    }
 }
 
 #[test]
