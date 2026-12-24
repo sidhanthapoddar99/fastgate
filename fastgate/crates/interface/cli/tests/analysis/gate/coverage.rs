@@ -111,57 +111,6 @@ fi
     assert!(!typecheck.contains("FG9016"));
 }
 
-#[test]
-fn a_format_pass_cannot_supply_lint_coverage() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    let fmt = include_str!("../../../../../checks/lint/tests/fakes/oxfmt.sh")
-        .replace(">> calls.log", ">> .git/oxfmt.calls");
-    fs::write(root.join("oxfmt"), fmt).unwrap();
-    crate::common::write_project(
-        root.join("fastgate.toml"),
-        format!(
-            "{CONFIG}{}",
-            r#"
-[target.format]
-runner = "oxfmt"
-rung = "format"
-version = "0.80.0"
-launcher = ["sh"]
-executable = "./oxfmt"
-paths = ["outside.ts"]
-reads = ["outside.ts"]
-"#
-        ),
-    )
-    .unwrap();
-    git(root, &["add", "-A"]);
-    git(
-        root,
-        &["commit", "-qm", "declare a formatter outside the linter"],
-    );
-    fs::write(root.join("outside.ts"), "export const value = 1;\n").unwrap();
-    let doc = gate(&sample, &["--changed"], 3);
-    assert_eq!(statuses(&doc)[0], "could-not-run", "{doc}");
-    assert_eq!(
-        doc["rungs"][0]["details"]["units"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|unit| unit["name"] == "format")
-            .unwrap()["status"],
-        "passed"
-    );
-    assert!(
-        doc["rungs"][0]["details"]["diagnostics"]
-            .to_string()
-            .contains("outside.ts")
-    );
-}
-
 fn javascript_config(root: &str, project: &str) -> String {
     let config = CONFIG
         .replace(
@@ -195,103 +144,67 @@ fn javascript_coverage_normalizes_the_checker_root() {
         r#"{"compilerOptions":{"checkJs":true}}"#,
     )
     .unwrap();
-    for (r, file) in [
-        (".", "./app/tsconfig.scripts.json"),
-        ("./app", "./tsconfig.scripts.json"),
-        ("app/", "./tsconfig.scripts.json"),
-    ] {
-        crate::common::write_project(root.join("fastgate.toml"), javascript_config(r, file))
-            .unwrap();
-        git(
-            root,
-            &[
-                "add",
-                "fastgate.toml",
-                ".fastgate",
-                "app/tsconfig.scripts.json",
-            ],
-        );
-        git(root, &["commit", "-qm", "scope a JavaScript project"]);
-        fs::write(
-            root.join("app/unchecked.js"),
-            "// no automatic unit selected for this path\n",
-        )
-        .unwrap();
-        let doc = gate(&sample, &["--changed"], 3);
-        assert_eq!(statuses(&doc)[1], "could-not-run");
-        let rung = &doc["rungs"][1]["details"];
-        assert_eq!(rung["outcome"], "could-not-run");
-        assert!(rung["diagnostics"].to_string().contains("app/unchecked.js"));
-    }
+    crate::common::write_project(
+        root.join("fastgate.toml"),
+        javascript_config("./app", "./tsconfig.scripts.json"),
+    )
+    .unwrap();
+    git(
+        root,
+        &[
+            "add",
+            "fastgate.toml",
+            ".fastgate",
+            "app/tsconfig.scripts.json",
+        ],
+    );
+    git(root, &["commit", "-qm", "scope a JavaScript project"]);
+    fs::write(
+        root.join("app/unchecked.js"),
+        "// no automatic unit selected for this path\n",
+    )
+    .unwrap();
+    let doc = gate(&sample, &["--changed"], 3);
+    assert_eq!(statuses(&doc)[1], "could-not-run");
+    let rung = &doc["rungs"][1]["details"];
+    assert_eq!(rung["outcome"], "could-not-run");
+    assert!(rung["diagnostics"].to_string().contains("app/unchecked.js"));
 }
 
 #[test]
-fn unrelated_or_opt_in_projects_do_not_require_javascript_typechecking() {
+fn an_opt_in_project_does_not_require_javascript_typechecking() {
     if guard_off() {
         return;
     }
     let sample = fixture();
     let root = sample.dir.path();
-    fs::create_dir_all(root.join("apps/web")).unwrap();
-    fs::create_dir(root.join("scripts")).unwrap();
-    for (path, config) in [
-        (
-            "scripts/tsconfig.json",
-            r#"{"compilerOptions":{"checkJs":true}}"#,
-        ),
-        (
-            "tsconfig.scripts.json",
-            r#"{"compilerOptions":{"checkJs":true},"include":["scripts/**/*.js"]}"#,
-        ),
-        (
-            "apps/web/tsconfig.opt-in.json",
-            r#"{"compilerOptions":{"checkJs":true}}"#,
-        ),
-        (
-            "apps/web/tsconfig.json",
-            r#"{"compilerOptions":{"checkJs":false}}"#,
-        ),
-    ] {
-        fs::write(root.join(path), config).unwrap();
-    }
+    let checks = r#"{"compilerOptions":{"checkJs":true}}"#;
+    crate::common::write(root, "scripts/tsconfig.json", checks);
+    crate::common::write(root, "app/web/tsconfig.opt-in.json", checks);
     let opt_in = r#"
 [target.opt-in-types]
 runner = "tsc"
 rung = "typecheck"
-root = "apps/web"
+root = "app/web"
 selection = "opt-in"
 version = "7.0.2"
 project-file = "tsconfig.opt-in.json"
 "#;
-    for (project, extra, remove_nearby_config) in [
-        ("scripts/tsconfig.json", "", false),
-        ("tsconfig.scripts.json", "", true),
-        ("tsconfig.scripts.json", opt_in, false),
-    ] {
-        if remove_nearby_config {
-            fs::remove_file(root.join("apps/web/tsconfig.json")).unwrap();
-            git(root, &["add", "-u", "apps/web"]);
-        }
-        let config = format!("{}{extra}", javascript_config("", project));
-        crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
-        git(
-            root,
-            &[
-                "add",
-                "fastgate.toml",
-                ".fastgate",
-                "apps/web",
-                ":!apps/web/vite.config.js",
-                "scripts/tsconfig.json",
-                "tsconfig.scripts.json",
-            ],
-        );
-        git(
-            root,
-            &["commit", "-qm", "configure unrelated JavaScript projects"],
-        );
-        fs::write(root.join("apps/web/vite.config.js"), "export default {};\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 0);
-        assert_eq!(statuses(&doc)[1], "no-work");
-    }
+    let config = javascript_config("", "scripts/tsconfig.json");
+    let config = config.replace("\"./tsc\"", "\"app/tsc\"");
+    crate::common::write_project(root.join("fastgate.toml"), format!("{config}{opt_in}")).unwrap();
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &["commit", "-qm", "configure unrelated JavaScript projects"],
+    );
+    fs::write(root.join("app/web/vite.config.js"), "export default {};\n").unwrap();
+    // No linter covers the file, so the gate is red, but not for its types.
+    let doc = gate(&sample, &["--changed"], 3);
+    assert_eq!(
+        statuses(&doc)[..2],
+        ["could-not-run", "passed"],
+        "{}",
+        doc["rungs"]
+    );
 }

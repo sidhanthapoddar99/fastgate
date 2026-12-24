@@ -17,26 +17,36 @@ fn cases(doc: &Value) -> Vec<String> {
 
 #[test]
 fn a_crash_fails_the_case_that_ran() {
-    for (body, said) in [
+    let crashes = [
         (
+            "aborted",
             "syscall.Kill(os.Getpid(), syscall.SIGABRT); select {}",
             "SIGABRT",
         ),
-        ("os.Exit(3)", "the test program ended"),
+        ("exited", "os.Exit(3)", "the test program ended"),
         (
+            "panicked",
             "go func() { panic(\"elsewhere\") }(); select {}",
             "elsewhere",
         ),
-    ] {
-        let sample = project(&format!("{HEAD}func TestDies(t *testing.T) {{ {body} }}\n"));
-        let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-        assert_eq!(exit, 1, "{body}: {doc:#}");
-        assert_eq!(cases(&doc), ["example.test/fixture TestDies: failed"]);
-        assert_eq!(doc["cases"]["passed"], 1, "{body}: {doc:#}");
-        assert!(
-            doc["failures"].to_string().contains(said),
-            "{body}: {doc:#}"
-        );
+    ];
+    let sample = project("package fixture\n");
+    for (package, body, _) in crashes {
+        let source = format!("{HEAD}func TestDies(t *testing.T) {{ {body} }}\n");
+        let path = format!("{package}/dies_test.go");
+        crate::common::write(sample.dir.path(), &path, &source);
+    }
+    let (doc, exit) = run(&sample, sample.dir.path(), &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc:#}");
+    assert_eq!(doc["cases"]["failed"], 3, "{doc:#}");
+    for (package, _, said) in crashes {
+        let case = format!("example.test/fixture/{package} TestDies");
+        let rows = doc["failures"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["case"] == case.as_str());
+        let row = row.unwrap_or_else(|| panic!("{case}: {doc:#}"));
+        assert_eq!(row["why"], "failed", "{row:#}");
+        assert!(row.to_string().contains(said), "{said}: {row:#}");
     }
 }
 

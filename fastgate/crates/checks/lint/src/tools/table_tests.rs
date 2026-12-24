@@ -111,3 +111,13 @@ fn a_banner_another_version_or_a_bare_number_is_refused() {
     assert!(version_in(Tool::Oxlint, "Version: 1.95.0 (bun 1.3)").is_err());
     assert!(version_in(Tool::Tsc, "").is_err());
 }
+
+/// The configs and plugins of these tools can lead to any file. One that no longer counts them all
+/// needs a test for each kind of file that still ends its pass.
+#[test]
+fn every_file_and_what_git_ignores_count_for_the_fast_linters() {
+    for tool in [Tool::Ruff, Tool::Oxlint, Tool::Oxfmt] {
+        let reads = super::pass_reads(tool).expect("its pass is kept");
+        assert!(reads.every && reads.git_ignores, "{tool:?}");
+    }
+}

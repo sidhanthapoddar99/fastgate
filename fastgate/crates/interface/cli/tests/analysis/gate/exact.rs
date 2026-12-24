@@ -43,7 +43,8 @@ fn the_named_commit_alone_is_gated() {
         refused(&doc).contains(&format!("the checkout is at {}", head(root))),
         "{doc:#}"
     );
-    gate(&sample, &["--all", "--exact", &head(root)], 0);
+    let doc = gate(&sample, &["--all", "--exact", &head(root)], 0);
+    assert!(doc.get("rungs_without_unit").is_none(), "{doc:#}");
 }
 
 #[test]

@@ -266,3 +266,48 @@ fn no_unit(row: &Row) -> bool {
         .as_ref()
         .is_some_and(|said| said["no_unit"] == true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::plan::Mode;
+    use super::*;
+    use std::time::Duration;
+
+    /// The verdict line of a person says why a rung checked nothing, and tells what was left out on
+    /// purpose from what the config lacks.
+    #[test]
+    fn the_verdict_line_names_the_rungs_without_a_unit_and_why() {
+        let missing = "the config has no unit there";
+        let left = "`[gate] without` leaves it out";
+        for (rungs, exit, said) in [
+            (
+                [Some(false), Some(false)],
+                3,
+                format!("could not run in full, without lint and typecheck: {missing} (exit 3)"),
+            ),
+            (
+                [Some(true), Some(true)],
+                0,
+                format!("passed, without lint and typecheck: {left} (exit 0)"),
+            ),
+            (
+                [Some(true), Some(false)],
+                3,
+                format!(
+                    "could not run in full, without typecheck: {missing}, without lint: {left} (exit 3)"
+                ),
+            ),
+            ([None, None], 0, "passed (exit 0)".to_owned()),
+        ] {
+            let mut report = Report::new(&Mode::All);
+            for (row, left_out) in report.rungs.iter_mut().zip(rungs) {
+                let details = left_out
+                    .map(|left_out| serde_json::json!({"no_unit": true, "left_out": left_out}));
+                *row = Row::new(Status::NoWork, Duration::ZERO, details, String::new());
+            }
+            let text = report.text(exit, false);
+            let line = format!("fastgate gate {said}");
+            assert!(text.contains(&line), "{line} in {text}");
+        }
+    }
+}

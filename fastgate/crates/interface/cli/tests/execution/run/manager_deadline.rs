@@ -4,7 +4,9 @@ use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-/// systemd has 20 s to make a target's slice, whatever the target's own limit is.
+/// systemd has its own 20 s to make a target's slice, and that wait is none of the target's time: a
+/// target whose limit is over by then still runs, and has work to do for a moment. The slice of the
+/// whole run is asked for with a time limit too, which a stand-in for `busctl` checks.
 #[test]
 fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
     if guard_off() {
@@ -15,7 +17,7 @@ fn a_target_slice_gets_the_time_of_systemd_and_not_of_the_target() {
         crate::common::write_project(
             s.dir.path().join("fastgate.toml"),
             format!(
-                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"{timeout}\"\n"
+                "[target.t]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.3\"]\ntimeout = \"{timeout}\"\n"
             ),
         )
         .expect("config");
@@ -43,26 +45,25 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 
-    // A slice that systemd never makes ends the run, and a shorter limit does not end it sooner.
-    config("4s");
+    config("3s");
     let target = |call: &Call| {
         let unit = call.first.as_deref().unwrap_or_default();
         let own = unit.rsplit('-').next().unwrap_or_default();
         own.starts_with('t') && own.ends_with(".slice")
     };
-    let silent = Rule::on("StartTransientUnit").and(target);
-    let silent = silent.answer(Answer::Hang);
-    let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
+    let late = Rule::on("StartTransientUnit").and(target);
+    let late = late.before(|_| std::thread::sleep(Duration::from_secs(4)));
+    let bus = FakeSystemd::start(vec![late]).expect("fake systemd bus");
     let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &bus.env());
-    let wall = began.elapsed();
-    assert_eq!(code(&out), 3, "{}", stdout(&out));
-    let asked = bus.calls_to("StartTransientUnit");
-    assert!(asked.iter().any(target), "the run asked for {asked:?}");
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert!(
-        (Duration::from_secs(20)..Duration::from_secs(36)).contains(&wall),
-        "{wall:?}"
+        began.elapsed() > Duration::from_secs(4),
+        "the slice was late"
     );
+    let asked = bus.calls_to("StartTransientUnit");
+    let asked = asked.iter().filter(|call| target(call)).count();
+    assert_eq!(asked, 1, "the run asks once: {}", stdout(&out));
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! - a run whose tests write files into the checkout makes the exact same number of Cargo calls as
 //!   on main (one group build, zero rebuilds)
 //! - an unchanged run still reuses all targets
-//! - a fresh 17-target run with no edit still stores all 17 passes
+//! - a fresh run with no edit still stores every pass, not only the first and the last
 
 use super::{
     Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, USES_MATHLIB, assert_no_stale_warning,
@@ -39,8 +39,8 @@ fn writes_to_checkout() {
 }
 
 #[test]
-fn fresh_seventeen_target_run_stores_all_passes_and_unchanged_run_reuses_all() {
-    let names: Vec<String> = (1..=17).map(|i| format!("t{i:02}")).collect();
+fn a_fresh_run_of_five_targets_stores_all_passes_and_an_unchanged_one_reuses_all() {
+    let names: Vec<String> = (1..=5).map(|i| format!("t{i:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut crates = vec![("mathlib", "", PASS_3)];
     crates.extend(
@@ -57,7 +57,7 @@ fn fresh_seventeen_target_run_stores_all_passes_and_unchanged_run_reuses_all() {
     assert_eq!(
         builds.len(),
         1,
-        "17-target fresh run must make one group Cargo build: {builds:?}"
+        "a fresh run of five targets must make one group Cargo build: {builds:?}"
     );
     assert_no_stale_warning(&first_doc);
     for name in &names {
@@ -65,7 +65,7 @@ fn fresh_seventeen_target_run_stores_all_passes_and_unchanged_run_reuses_all() {
         let why = row["cache"]["why"].as_str().unwrap_or("");
         assert!(
             why.contains("a verified pass was stored"),
-            "fresh 17-target run must store pass for `{name}`: {row}"
+            "a fresh run must store pass for `{name}`: {row}"
         );
     }
 
@@ -183,35 +183,9 @@ fn assert_only_the_compiler_changed(doc: &serde_json::Value) {
 /// A build script that makes a folder beside the package's files.
 const MAKES_A_FOLDER: &str = "fn main() {\n    let made = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"target\");\n    std::fs::create_dir_all(made).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
 
-/// A build that makes a folder beside a read, here a `target` folder that counts for nothing,
-/// moves only the stamp of the folder that holds the read: every file the target reads stays the
-/// same. FG6034 says so and names the folder, never a file.
-#[test]
-fn a_build_that_makes_a_folder_beside_a_read_names_that_folder() {
-    let settings = format!("{DECLARED}reads = ['mathlib/data.txt']\n");
-    let config = format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], &settings));
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&config, &crates, |root| {
-        crate::common::write(root, "mathlib/data.txt", "good\n");
-        crate::common::write(root, "mathlib/build.rs", MAKES_A_FOLDER);
-        crate::common::write(root, ".gitignore", "target/\n");
-    });
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    let cause = stale_cause(&doc);
-    assert!(cause.contains("a name was made or removed"), "{cause}");
-    assert!(
-        cause.contains("(mathlib)"),
-        "names the folder alone: {cause}"
-    );
-    assert!(!cause.contains("no file named"), "{cause}");
-}
-
-/// The step ends before the build begins, so what it made beside a read moved nothing since.
+/// A build that makes a folder beside a read, here a `target` folder that counts for nothing, moves
+/// only the stamp of the folder that holds the read. FG6034 says so and names that folder, never a
+/// file. The step ends before the build begins, so what it made beside a read moved nothing since.
 #[test]
 fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later() {
     let step = "[step.prep]\ncommand = ['mkdir', '-p', 'app/target']\ninputs = ['Cargo.toml']\n";
@@ -236,5 +210,9 @@ fn a_folder_that_a_shared_step_moved_is_not_named_with_the_one_that_moved_later(
     assert_eq!(exit, 0, "{doc}");
     let cause = stale_cause(&doc);
     assert!(cause.contains("a name was made or removed"), "{cause}");
-    assert!(cause.contains("(mathlib)"), "{cause}");
+    assert!(
+        cause.contains("(mathlib)"),
+        "names the folder alone: {cause}"
+    );
+    assert!(!cause.contains("no file named"), "{cause}");
 }

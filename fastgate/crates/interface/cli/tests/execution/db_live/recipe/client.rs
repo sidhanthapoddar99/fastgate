@@ -2,12 +2,20 @@
 
 use super::*;
 
+/// Each part takes a copy of its own, so they share one server.
+#[test]
+fn copies_of_one_server_get_names_and_logins_of_their_own_through_any_client() {
+    let server = Generation::sealed("app_a app_b", "CREATE TABLE orders (id int)");
+    only_the_helpers_own_login_is_hashed_once(&server);
+    random_names_do_not_depend_on_ods_lines(&server);
+    copies::a_projects_own_value_takes_the_place_of_the_copys(&server);
+    copies::a_copy_uses_this_machines_psql(&server);
+}
+
 /// The server's password is random, so many hashing rounds protect nothing and every copy would
 /// wait for them. The logins that a project's own client uses keep PostgreSQL's default, because
 /// some clients refuse less.
-#[test]
-fn only_the_helpers_own_login_is_hashed_once() {
-    let server = Generation::sealed("app_a", "CREATE TABLE orders (id int)");
+fn only_the_helpers_own_login_is_hashed_once(server: &Generation) {
     let one = server.copy(1, &[]);
     let rounds = "SELECT string_agg(split_part(split_part(rolpassword, '$', 2), ':', 1), ' '
         ORDER BY rolname) FROM pg_authid WHERE rolpassword IS NOT NULL";
@@ -72,9 +80,7 @@ fn debians_script_in_front_of_psql_is_passed_by() {
 }
 
 /// Systems write a different number of bytes on a line of `od`.
-#[test]
-fn random_names_do_not_depend_on_ods_lines() {
-    let server = Generation::sealed("app_a app_b", "CREATE TABLE orders (id int)");
+fn random_names_do_not_depend_on_ods_lines(server: &Generation) {
     let bin = server.dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let od = bin.join("od");
@@ -85,9 +91,9 @@ fn random_names_do_not_depend_on_ods_lines() {
     )
     .unwrap();
     run(Command::new("chmod").arg("+x").arg(&od));
-    let mut copy = server.copy_command(1, &["copy", "SCHEMAS={schema:0} {schema:1}"]);
+    let mut copy = server.copy_command(2, &["copy", "SCHEMAS={schema:0} {schema:1}"]);
     run(copy.env("PATH", format!("{}:{path}", bin.display())));
-    let one = exports(&server.output(1));
+    let one = exports(&server.output(2));
     let schemas = one["SCHEMAS"].split(' ');
     let names = schemas.map(|name| name.strip_prefix("test_").unwrap());
     let mut names: Vec<&str> = names.chain([one["PGPASSWORD"].as_str()]).collect();

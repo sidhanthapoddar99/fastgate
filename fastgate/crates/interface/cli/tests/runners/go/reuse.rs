@@ -48,27 +48,11 @@ fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
     (!target(&doc, "go")["reused"].is_null(), doc)
 }
 
-#[test]
-fn an_unchanged_module_reuses_its_pass_in_every_worktree() {
-    let sample = reusing(CONFIG);
-    let dir = sample.dir.path();
-    let (first, doc) = reused(&sample, dir, 0);
-    assert!(!first, "{doc}");
-    let (second, doc) = reused(&sample, dir, 0);
-    assert!(second, "{doc}");
-    let beside = tempfile::tempdir().expect("a folder");
-    let tree = beside.path().join("linked");
-    let path = tree.to_str().expect("a plain path");
-    git(dir, &["worktree", "add", "-q", "--detach", path]);
-    write(&tree, "dist/app.txt", "good");
-    let (there, doc) = reused(&sample, &tree, 0);
-    assert!(there, "{doc}");
-}
-
 /// The starter's look at the stored passes keys a Go target as its worker would, so an unchanged
-/// module ends before the queue: it writes no ticket and takes no width.
+/// module ends before the queue: it writes no ticket and takes no width. Go's own saved results see
+/// neither a file that only a child process opens nor one that Git ignores.
 #[test]
-fn an_unchanged_module_is_answered_before_the_queue() {
+fn an_unchanged_module_reuses_its_pass_in_every_worktree_until_a_file_it_reads_changes() {
     let sample = reusing(CONFIG);
     let dir = sample.dir.path();
     let (first, doc) = reused(&sample, dir, 0);
@@ -80,16 +64,15 @@ fn an_unchanged_module_is_answered_before_the_queue() {
     let after = fs::read_to_string(&seq).expect("the queue's numbers");
     assert_eq!(after, before, "the look left the target to a worker: {doc}");
     assert_eq!(doc["width"], 0, "{doc}");
-}
 
-/// Go's own saved results see neither a file that only a child process opens nor, through the
-/// stored pass of the whole target, one that Git ignores.
-#[test]
-fn a_file_that_a_child_process_opens_and_an_ignored_embedded_one_miss() {
-    let sample = reusing(CONFIG);
-    let dir = sample.dir.path();
-    assert!(!reused(&sample, dir, 0).0);
-    assert!(reused(&sample, dir, 0).0);
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    git(dir, &["worktree", "add", "-q", "--detach", path]);
+    write(&tree, "dist/app.txt", "good");
+    let (there, doc) = reused(&sample, &tree, 0);
+    assert!(there, "{doc}");
+
     for path in ["data.txt", "dist/app.txt"] {
         write(dir, path, "bad");
         let (found, doc) = reused(&sample, dir, 1);

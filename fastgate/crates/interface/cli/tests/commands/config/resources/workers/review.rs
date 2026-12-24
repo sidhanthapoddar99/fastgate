@@ -128,21 +128,27 @@ fn a_plain_part_still_owns_the_run_scratch_after_a_resource_part() {
 
 #[test]
 fn missing_identity_uses_admitted_scope_in_both_orders() {
-    for order in ["'web','file'", "'file','web'"] {
-        with_fixture(SERVER, |p, log, env| {
-            fs::write(
-                p.dir.path().join(".fastgate/resources/file.yaml"),
-                PRIVATE.split("ready:").next().unwrap().to_string() + "stop: []\n",
+    with_fixture(SERVER, |p, log, env| {
+        fs::write(
+            p.dir.path().join(".fastgate/resources/file.yaml"),
+            PRIVATE.split("ready:").next().unwrap().to_string() + "stop: []\n",
+        )
+        .unwrap();
+        boundary(p, |s| {
+            let order = |order: &str| format!("\ntimeout='60s'\nresources=[{order}]");
+            s.replace(
+                "[target.a]",
+                &format!("[target.a]{}", order("'web','file'")),
             )
-            .unwrap();
-            boundary(p, |s| {
-                s.replace("['web']", &format!("[{order}]"))
-                    .replace("[target.a]", "[target.a]\ntimeout='60s'")
-            });
-            let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
-            assert!(out.status.success() && log.exists(), "{doc}");
+            .replace(
+                "[target.b]",
+                &format!("[target.b]{}", order("'file','web'")),
+            )
         });
-    }
+        let (doc, out) = p.json(&["run", "a", "b", "--no-cache", "--json"], env);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2, "{doc}");
+    });
 }
 
 #[test]
@@ -169,44 +175,6 @@ fn unavailable_optional_identity_runs_fresh_unless_bound() {
 }
 
 #[test]
-fn plain_flags_remain_visible_and_tokens_stay_masked() {
-    let text = PRIVATE.replace("PRIVATE_TOKEN=", r"READY=1\nPRIVATE_TOKEN=");
-    with_fixture(&text, |p, _, env| {
-        fs::write(
-            p.dir.path().join("client.sh"),
-            "echo ready=$READY token=$PRIVATE_TOKEN",
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "client log");
-        let (doc, out) = p.json(&["run", "a", "--json"], env);
-        assert!(out.status.success(), "{doc}");
-        let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
-        assert!(
-            log.contains("ready=1") && !log.contains("secret-resource-test"),
-            "{log}"
-        );
-    });
-}
-
-#[test]
-fn a_free_command_can_supply_its_own_database_settings() {
-    let text = PRIVATE.replace(
-        "PRIVATE_TOKEN=",
-        r"DATABASE_URL=sqlite:local\nPGSERVICEFILE=local\nPRIVATE_TOKEN=",
-    );
-    with_fixture(&text, |p, _, env| {
-        fs::write(
-            p.dir.path().join("client.sh"),
-            r#"test "$DATABASE_URL" = sqlite:local && test "$PGSERVICEFILE" = local"#,
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "free database");
-        let (doc, out) = p.json(&["run", "a", "--json"], env);
-        assert!(out.status.success(), "{doc}");
-    });
-}
-
-#[test]
 fn loss_of_server_interrupts_readiness() {
     with_fixture(SERVER, |p, log, env| {
         let text=SERVER.replace(" && printf", &format!(" && kill -KILL \"$pid\" && python3 -c \"import signal; signal.alarm(3); signal.pause()\" ; touch {} ; printf",log.display()));
@@ -217,111 +185,8 @@ fn loss_of_server_interrupts_readiness() {
     });
 }
 
-#[test]
-fn only_the_resource_path_selects_its_script_interpreter() {
-    use std::os::unix::fs::PermissionsExt;
-    for other in [true, false] {
-        let bin = tempfile::tempdir().unwrap();
-        let alien = tempfile::tempdir().unwrap();
-        let program = |path: &Path, body: &str| {
-            fs::write(path, body).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-        };
-        let chosen = bin.path().join("seed-tool");
-        program(&chosen, "#!/bin/sh\nexit 0\n");
-        if other {
-            program(&alien.path().join("seed-tool"), "#!/bin/sh\nexit 0\n");
-        }
-        let recipe = PRIVATE.replace(
-            "start:\n",
-            &format!(
-                "start:\n  - run: [./seed]\n    env:\n      PATH: '{}:/usr/bin:/bin'\n",
-                bin.path().display()
-            ),
-        );
-        with_fixture(&recipe, |p, _, env| {
-            program(&p.dir.path().join("seed"), "#!/usr/bin/env seed-tool\n");
-            boundary(p, |s| {
-                s.replace(
-                    "env={LOG=",
-                    &format!("env={{PATH='{}:/usr/bin:/bin',LOG=", alien.path().display()),
-                )
-            });
-            let run = ["run", "a", "--json"];
-            for _ in 0..2 {
-                let (doc, out) = p.json(&run, env);
-                assert!(out.status.success(), "{doc}");
-            }
-            let (doc, _) = p.json(&run, env);
-            common::assert_reused(&doc, &["a"]);
-            program(&chosen, "#!/bin/sh\nexit 9\n");
-            let (doc, out) = p.json(&run, env);
-            assert!(!out.status.success(), "{doc}");
-        });
-    }
-}
-
-#[test]
-fn resource_dynamic_path_does_not_key_the_ambient_interpreter() {
-    use std::os::unix::fs::PermissionsExt;
-    let one = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let exec = |path: &Path, body: &str| {
-        fs::write(path, body).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    };
-    let chosen = one.path().join("seed-tool");
-    exec(&chosen, "#!/bin/sh\nexit 0\n");
-    exec(&other.path().join("seed-tool"), "#!/bin/sh\nexit 0\n");
-    let recipe = PRIVATE.replace(
-        "start:\n",
-        &format!(
-            "start:\n  - run: [./seed]\n    env:\n      PATH: '{}:/usr/bin:/bin:{{dir}}'\n",
-            one.path().display()
-        ),
-    );
-    with_fixture(&recipe, |p, _, env| {
-        exec(&p.dir.path().join("seed"), "#!/usr/bin/env seed-tool\n");
-        common::commit(p.dir.path(), "dynamic search");
-        let mut env = env.to_vec();
-        let decoy = format!(
-            "{}:{}",
-            other.path().display(),
-            std::env::var("PATH").unwrap()
-        );
-        env.push(("PATH", &decoy));
-        let run = ["run", "a", "--json"];
-        let (doc, out) = p.json(&run, &env);
-        assert!(out.status.success(), "{doc}");
-        exec(&chosen, "#!/bin/sh\nexit 9\n");
-        let (doc, out) = p.json(&run, &env);
-        assert!(!out.status.success(), "{doc}");
-    });
-}
-
-#[test]
-fn resource_nontext_optional_probe_allows_only_unbound_fresh_runs() {
-    for required in [false, true] {
-        let recipe = PRIVATE.replace("printf, 'version-1'", r"printf, '\377'");
-        let recipe = if required {
-            recipe
-        } else {
-            recipe.replace("{identity}", "version-1")
-        };
-        with_fixture(&recipe, |p, log, env| {
-            for _ in 0..2 {
-                let (doc, out) = p.json(&["run", "a", "--json"], env);
-                assert_eq!(out.status.success(), !required, "{doc}");
-            }
-            if required {
-                assert!(!log.exists())
-            } else {
-                assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2);
-            }
-        });
-    }
-}
-
+/// A command without a database of fastgate's can get its own settings for one. A plain flag stays
+/// readable in the log, and a token does not.
 #[test]
 fn resource_step_exports_reach_later_commands_and_only_their_test() {
     let recipe = r#"inputs: []
@@ -331,7 +196,7 @@ start:
   - run: [sh, -c, 'test -n "$FASTGATE_ID" && test "$FASTGATE_COPY" = 0 && test "$FASTGATE_IDENTITY" = release && test -n "$FASTGATE_PORT" && test -z "$FG_OUTPUT$FG_ID$FG_DIR" && echo "FIRST=hello" >> "$FASTGATE_ENV"']
   - run: [sh, -c, 'test "$FIRST" = hello && echo "SECOND=world" >> "$FASTGATE_ENV"']
 ready:
-  - run: [sh, -c, 'test "$FIRST $SECOND" = "hello world" && touch "$FASTGATE_DIR/data" && printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=token\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
+  - run: [sh, -c, 'test "$FIRST $SECOND" = "hello world" && touch "$FASTGATE_DIR/data" && printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=secret-resource-test\nREADY=1\nDATABASE_URL=sqlite:local\nPGSERVICEFILE=local\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
 stop: []
 "#;
     with_fixture(recipe, |p, log, env| {
@@ -341,6 +206,8 @@ stop: []
 test "$FIRST $SECOND" = "hello world"
 test -f "$PRIVATE_FILE"
 test -z "$FASTGATE_ENV$FASTGATE_ID$FASTGATE_COPY" || exit 1
+test "$DATABASE_URL $PGSERVICEFILE" = "sqlite:local local"
+echo "ready=$READY token=$PRIVATE_TOKEN"
 echo ok >> "$LOG"
 "#,
         )
@@ -353,5 +220,8 @@ echo ok >> "$LOG"
         boundary(p, |s| s.replace("['web']", "['web','second']"));
         let (doc, out) = p.json(&["run", "a", "--json"], env);
         assert!(out.status.success() && log.exists(), "{doc}");
+        let said = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+        assert!(said.contains("ready=1 token="), "{said}");
+        assert!(!said.contains("secret-resource-test"), "{said}");
     });
 }

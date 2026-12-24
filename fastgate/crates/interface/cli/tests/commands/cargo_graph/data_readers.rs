@@ -83,16 +83,10 @@ impl Project {
 }
 
 #[test]
-fn a_data_file_runs_every_package_until_the_target_says_who_reads_it() {
+fn a_data_file_runs_every_package_while_the_target_does_not_say_who_reads_it() {
     let project = Project::new("");
     project.edit("provider/data/x.txt");
     project.builds(&[]);
-
-    // An empty table says that nothing but Cargo's own graph reads a package's files. The project
-    // is a new one, because a build of the whole workspace that is there already serves its parts.
-    let project = Project::new(READERS);
-    project.edit("provider/data/x.txt");
-    project.builds(&["consumer", "provider"]);
 }
 
 #[test]
@@ -189,8 +183,9 @@ fn an_entry_that_names_what_is_not_there_stops_the_run_and_the_check() {
     }
 }
 
+/// An empty table says that nothing but Cargo's own graph reads a package's files.
 #[test]
-fn an_ignored_file_has_no_reader() {
+fn an_empty_table_runs_the_files_package_and_an_ignored_file_has_no_reader() {
     let project = Project::new(&format!(
         "{READERS}\n[[rule]]\npaths = ['docs/**']\nignore = true\n"
     ));
@@ -200,14 +195,13 @@ fn an_ignored_file_has_no_reader() {
 }
 
 #[test]
-fn one_change_in_a_hundred_runs_every_package_and_says_so() {
+fn one_change_in_a_hundred_says_that_every_package_runs() {
     let project = Project::new(READERS);
     // The path and the text of the file decide it.
     write(project.sample.dir.path(), "provider/data/x.txt", "160\n");
     let (why, _) = project.json(&["why", "workspace", "--changed", "HEAD"]);
     let because = why["explanation"]["selection"]["because"].as_str().unwrap();
     assert!(because.contains("one change in a hundred"), "{because}");
-    project.builds(&[]);
 }
 
 #[test]

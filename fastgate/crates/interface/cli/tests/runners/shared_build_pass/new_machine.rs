@@ -84,17 +84,18 @@ fn managed(manager: &Manager) -> Checkout {
 }
 
 #[track_caller]
-fn assert_all_run_again(checkout: &Checkout) {
+fn assert_all(checkout: &Checkout, state: &str) {
     let (doc, exit) = checkout.run(&LEAVES);
     assert_eq!(exit, 0, "{doc}");
     for name in LEAVES {
-        assert_eq!(target(&doc, name)["cache"]["state"], "fresh", "{doc}");
+        assert_eq!(target(&doc, name)["cache"]["state"], state, "{doc}");
     }
 }
 
-/// The `wrap` leads Cargo to another compiler with `RUSTC`, while the `rustc` on `PATH` stays.
+/// The `wrap` leads Cargo to another compiler with `RUSTC`, while the `rustc` on `PATH` stays. Then
+/// the compiler stays, and only a setting of the `wrap` has another value.
 #[test]
-fn another_compiler_that_the_wrap_names_runs_the_targets_again() {
+fn another_compiler_or_value_that_the_wrap_sets_runs_the_targets_again() {
     let manager = Manager::new("");
     let patched = manager.dir().join("rustc-of-the-wrap");
     let script = |said: &str| {
@@ -106,20 +107,16 @@ fn another_compiler_that_the_wrap_names_runs_the_targets_again() {
             &format!("#!/bin/sh\n'{real}' \"$@\" || exit\n{own}\n"),
         );
     };
+    let sets = |flavour: &str| {
+        manager.sets(&format!("RUSTC='{}'\nFLAVOUR={flavour}", patched.display()));
+    };
     script("one");
-    manager.sets(&format!("RUSTC='{}'", patched.display()));
+    sets("one");
     let checkout = managed(&manager);
     assert_first_run_counts(&checkout, &LEAVES);
     script("two");
-    assert_all_run_again(&checkout);
-}
-
-/// The compiler stays the same, and only the settings of the `wrap` say another value.
-#[test]
-fn another_value_that_the_wrap_sets_runs_the_targets_again() {
-    let manager = Manager::new("FLAVOUR=one");
-    let checkout = managed(&manager);
-    assert_first_run_counts(&checkout, &LEAVES);
-    manager.sets("FLAVOUR=two");
-    assert_all_run_again(&checkout);
+    assert_all(&checkout, "fresh");
+    assert_all(&checkout, "reused");
+    sets("two");
+    assert_all(&checkout, "fresh");
 }

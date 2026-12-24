@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 const LACK: &str = "below the memory floor of";
 
-/// Targets whose commands start only after their step, which ends when the test says so.
-fn project(s: &Sample, targets: &[&str]) {
+/// Targets whose `command` starts only after their step, which ends when the test says so.
+fn project(s: &Sample, targets: &[&str], command: &[&str]) {
     let step = r#"
 [step.held]
 command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
@@ -20,7 +20,7 @@ command = ["sh", "-c", "touch held; until [ -e go ]; do sleep 0.02; done"]
 [target.{name}]
 runner = "command"
 needs = ["held"]
-command = ["sleep", "2"]
+command = {command:?}
 timeout = "4s"
 "#
         )
@@ -56,7 +56,7 @@ fn short_of_memory(s: &Sample, args: &[&str]) -> (std::process::Child, String, u
 #[test]
 fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
     let s = Sample::new();
-    project(&s, &["slow"]);
+    project(&s, &["slow"], &["sleep", "2"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     let mut waits = Value::Null;
     busy::until("the queue tells the wait", || {
@@ -123,7 +123,7 @@ fn a_wait_for_room_is_told_and_is_no_time_of_the_command() {
 #[test]
 fn a_worker_that_waits_for_room_is_told_at_its_target() {
     let s = Sample::new();
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let (run, lease, floor) = short_of_memory(&s, &["run", "--json"]);
     busy::until("the queue tells both waits", || {
         let (doc, _) = s.json_env(&["queue"], &[FIXED_QUEUE]);
@@ -162,7 +162,7 @@ fn on_a_disk() -> (Sample, std::path::PathBuf) {
 #[test]
 fn a_run_starts_no_command_on_a_full_disk() {
     let (s, left) = on_a_disk();
-    project(&s, &["one"]);
+    project(&s, &["one"], &["true"]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
@@ -235,7 +235,7 @@ fn case() {{
 #[test]
 fn a_run_whose_workers_start_below_the_disk_floor_goes_on() {
     let (s, left) = on_a_disk();
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let mut run = s.command();
     run.args(["run", "--json"])
         .envs([FIXED_QUEUE])
@@ -327,7 +327,7 @@ fn a_run_goes_on_below_the_disk_floor_and_says_so_once() {
         "[reserve]\ndisk-floor = '1KiB'\n",
     )
     .expect("a floor");
-    project(&s, &["one", "two"]);
+    project(&s, &["one", "two"], &["true"]);
     let (run, lease) = held(&s, &["run", "--json"]);
     // The sample lies in memory, so the run gets the machine's own disk, and a floor that only an
     // empty one keeps.

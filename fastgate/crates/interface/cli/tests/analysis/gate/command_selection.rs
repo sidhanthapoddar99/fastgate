@@ -52,15 +52,9 @@ fn a_rung_with_only_command_units_runs_them_in_every_mode() {
     let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
     assert_eq!(statuses(&doc)[..2], ["no-work", "failed"], "{doc:#}");
     assert_eq!(commands(&doc, 1), ["app-shapes"], "{doc:#}");
-}
 
-#[test]
-fn a_source_with_no_native_checker_still_fails_coverage() {
-    if guard_off() {
-        return;
-    }
-    let sample = command_only();
-    fs::write(sample.dir.path().join("app/lint.py"), "value = 2\n").unwrap();
+    // A source file still needs a checker of its own.
+    fs::write(root.join("app/lint.py"), "value = 2\n").unwrap();
     let doc = gate(&sample, &["--changed"], 3);
     assert_eq!(statuses(&doc)[0], "could-not-run", "{doc:#}");
 }
@@ -267,15 +261,15 @@ fn a_command_that_follows_a_native_unit_runs_when_only_its_config_changed() {
     if guard_off() {
         return;
     }
-    for extra in ["", "covered-by = [\"app-lint\"]\n"] {
+    let covered = "covered-by = [\"app-lint\"]\n";
+    for (extra, mode) in [("", &["--changed"][..]), (covered, &["--delta", "HEAD~1"])] {
         let sample = with_config_policy(extra);
         let root = sample.dir.path();
         fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 1);
-        assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
-        assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
-        commit(root, "a Ruff setting the policy forbids");
-        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        if mode[0] == "--delta" {
+            commit(root, "a Ruff setting the policy forbids");
+        }
+        let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[0], "failed", "{extra}{doc:#}");
         assert_eq!(commands(&doc, 0), ["ruff-policy"], "{extra}{doc:#}");
     }
@@ -327,7 +321,10 @@ fn a_native_config_change_selects_its_followers_on_every_rung() {
     if guard_off() {
         return;
     }
-    for (rung, index) in [("typecheck", 1), ("check", 3)] {
+    for (rung, index, mode) in [
+        ("typecheck", 1, &["--delta", "HEAD~1"][..]),
+        ("check", 3, &["--changed"]),
+    ] {
         let sample = fixture();
         let root = sample.dir.path();
         let sources = r#"paths = ["verdict.txt", "app/ruff", "app/tsc", "app/*.py", "app/*.ts", "app/*.json"]"#;
@@ -344,11 +341,10 @@ fn a_native_config_change_selects_its_followers_on_every_rung() {
         let name = format!("ruff-policy-{rung}");
 
         fs::write(root.join("app/ruff.toml"), "line-length = 200\n").unwrap();
-        let doc = gate(&sample, &["--changed"], 1);
-        assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
-        assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
-        commit(root, "a Ruff setting the policy forbids");
-        let doc = gate(&sample, &["--delta", "HEAD~1"], 1);
+        if mode[0] == "--delta" {
+            commit(root, "a Ruff setting the policy forbids");
+        }
+        let doc = gate(&sample, mode, 1);
         assert_eq!(statuses(&doc)[index], "failed", "{rung}: {doc:#}");
         assert_eq!(commands(&doc, index), [name.as_str()], "{rung}: {doc:#}");
     }

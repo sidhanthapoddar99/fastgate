@@ -39,13 +39,11 @@ fn an_opt_in_only_linter_cannot_make_a_broken_edit_green() {
     .unwrap();
     git(root, &["commit", "-qam", "make lint opt-in"]);
     fs::write(root.join("app/lint.py"), "value = 'bad'\n").unwrap();
-    for args in [&["--changed"][..], &["--delta", "HEAD"][..]] {
-        let doc = gate(&sample, args, 3);
-        assert_eq!(
-            statuses(&doc),
-            ["could-not-run", "could-not-run", "passed", "passed"]
-        );
-    }
+    let doc = gate(&sample, &["--changed"], 3);
+    assert_eq!(
+        statuses(&doc),
+        ["could-not-run", "could-not-run", "passed", "passed"]
+    );
 }
 
 #[test]

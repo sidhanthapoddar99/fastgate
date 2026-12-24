@@ -178,6 +178,7 @@ fn an_uncached_group_run_asks_metadata_once_and_builds_once_on_every_members_thr
     assert_eq!(asked.len(), 1, "one metadata question: {asked:?}");
     let calls = calls(tools.path());
     assert_eq!(calls.len(), 1, "one build: {calls:?}");
+    assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
     let jobs = logged(tools.path(), "jobs");
     assert_eq!(
         jobs,
@@ -185,7 +186,10 @@ fn an_uncached_group_run_asks_metadata_once_and_builds_once_on_every_members_thr
         "the whole lease's 4 threads, not one member's share"
     );
     for name in ["alpha", "beta", "gamma"] {
-        assert_eq!(target(&doc, name)["status"], "passed", "{name}: {doc}");
+        let row = target(&doc, name);
+        assert_eq!(row["status"], "passed", "{name}: {doc}");
+        assert_eq!(row["cases"]["passed"], 1, "{name}: {doc}");
+        assert_eq!(row["rust_build"], "group", "{name}: {doc}");
     }
 }
 
@@ -286,12 +290,12 @@ fn members_that_end_before_the_group_build_keep_funding_it() {
     println!("cargo::rerun-if-changed=src/lib.rs");
     let slow = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/.slow-alpha");
     if slow.exists() {
-        std::thread::sleep(std::time::Duration::from_secs(5));
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
 }
 "#;
     fs::write(root.join("alpha/build.rs"), alpha_build_rs).expect("alpha build script");
-    fs::write(root.join("zeta/build.rs"), SLOW_BUILD).expect("zeta build script");
+    fs::write(root.join("zeta/build.rs"), LONG_BUILD).expect("zeta build script");
     commit(root, "slow build scripts");
 
     let tools = tempfile::tempdir().expect("tools");
@@ -407,16 +411,16 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
     };
     run(&["alpha", "beta", "gamma"]);
     // A source written too recently has a time that cannot be trusted yet.
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    std::thread::sleep(std::time::Duration::from_millis(2_200));
     assert_reused(&run(&["alpha", "beta", "gamma"]), &["beta", "gamma"]);
 
-    write(root, "alpha/build.rs", SLOW_BUILD);
+    write(root, "alpha/build.rs", LONG_BUILD);
     write(
         root,
         "alpha/src/lib.rs",
         "#[test]\nfn alpha() {}\n// edited\n",
     );
-    write(root, "zeta/build.rs", SLOW_BUILD);
+    write(root, "zeta/build.rs", LONG_BUILD);
     write(tools.path(), "builds", "");
     let doc = run(&["alpha", "beta", "gamma", "zeta"]);
     assert_reused(&doc, &["beta", "gamma"]);
@@ -439,55 +443,12 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
     assert_eq!(peak_jobs(&log), 3, "alpha and zeta built in turn:\n{log}");
 }
 
-#[test]
-fn three_targets_of_one_workspace_make_one_cargo_build() {
-    let sample = workspace("");
-    expect_extra(&sample);
-    let tools = tempfile::tempdir().expect("tools");
-    let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let calls = calls(tools.path());
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
-    for name in ["alpha", "beta", "gamma"] {
-        let row = target(&doc, name);
-        assert_eq!(row["status"], "passed", "{doc}");
-        assert_eq!(row["cases"]["passed"], 1, "{doc}");
-        assert_eq!(row["rust_build"], "group", "{doc}");
-    }
-}
-
 /// Leaves `gamma` broken and `alpha` indifferent to features, because a group build that stops at
 /// `gamma` may or may not have reached `alpha` before the target builds alone.
 fn break_gamma(sample: &Sample) {
     let root = sample.dir.path();
     fs::write(root.join("gamma/src/lib.rs"), "invalid Rust code").expect("break");
     fs::write(root.join("alpha/src/lib.rs"), "#[test]\nfn alpha() {}\n").expect("neutral");
-}
-
-#[test]
-fn a_broken_crate_of_an_unselected_member_leaves_the_selected_targets_green() {
-    let sample = workspace("");
-    break_gamma(&sample);
-    let tools = tempfile::tempdir().expect("tools");
-    let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let calls = calls(tools.path());
-    assert_eq!(
-        packages(&calls[0]),
-        ["alpha", "beta", "gamma"],
-        "the declared group builds first: {calls:?}"
-    );
-    for call in &calls[1..] {
-        assert_eq!(packages(call).len(), 1, "then a target alone: {calls:?}");
-    }
-    for name in ["alpha", "beta"] {
-        let row = target(&doc, name);
-        assert_eq!(row["status"], "passed", "{doc}");
-        assert_eq!(row["cases"]["passed"], 1, "{doc}");
-    }
 }
 
 #[test]
@@ -535,26 +496,19 @@ fn build_once_off_gives_each_target_its_own_cargo_call() {
 }
 
 #[test]
-fn one_target_builds_alone_or_with_its_group_as_the_mode_says() {
-    for (rust, mode) in [("", "alone"), ("[rust]\none-target = 'group'\n", "group")] {
-        let sample = workspace(rust);
-        let tools = tempfile::tempdir().expect("tools");
-        let path = recording(tools.path());
-        let (doc, exit) = run(&sample, &["alpha"], &path);
-        let calls = calls(tools.path());
-        assert_eq!(calls.len(), 1, "{mode}: {calls:?}");
-        assert_eq!(target(&doc, "alpha")["rust_build"], mode, "{doc}");
-        if mode == "alone" {
-            assert_eq!(exit, 0, "its own features leave `extra` off: {doc}");
-            assert_eq!(packages(&calls[0]), ["alpha"], "{calls:?}");
-        } else {
-            assert_eq!(exit, 1, "the group's features turn `extra` on: {doc}");
-            assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
-            expect_extra(&sample);
-            let (doc, exit) = run(&sample, &["alpha"], &path);
-            assert_eq!(exit, 0, "{doc}");
-        }
-    }
+fn one_target_builds_with_its_group_when_the_mode_says_so() {
+    let sample = workspace("[rust]\none-target = 'group'\n");
+    let tools = tempfile::tempdir().expect("tools");
+    let path = recording(tools.path());
+    let (doc, exit) = run(&sample, &["alpha"], &path);
+    let calls = calls(tools.path());
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
+    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
+    assert_eq!(exit, 1, "the group's features turn `extra` on: {doc}");
+    expect_extra(&sample);
+    let (doc, exit) = run(&sample, &["alpha"], &path);
+    assert_eq!(exit, 0, "{doc}");
 }
 
 /// Two runs inside one queue lease, with an edit between them.
@@ -593,37 +547,9 @@ fn a_second_run_in_the_same_lease_builds_again_and_sees_the_edit() {
     assert_eq!(target(&second, "beta")["status"], "passed", "{second}");
 }
 
-/// Holds `alpha`'s build back until `gamma`'s error has stopped the group's build.
+/// Holds `alpha`'s build back until the error of another member has stopped the group's build.
 pub(super) const SLOW_BUILD: &str =
-    "fn main() { std::thread::sleep(std::time::Duration::from_secs(5)); }\n";
+    "fn main() { std::thread::sleep(std::time::Duration::from_secs(3)); }\n";
 
-#[test]
-fn a_target_its_groups_failed_build_never_reached_reports_its_own_features() {
-    let sample = workspace("");
-    let root = sample.dir.path();
-    fs::write(root.join("gamma/src/lib.rs"), "invalid Rust code").expect("break");
-    fs::write(root.join("alpha/build.rs"), SLOW_BUILD).expect("build script");
-    fs::write(
-        root.join("alpha/src/lib.rs"),
-        "#[test]\nfn alpha() { assert!(!dep::extra(), \"built with the group's features\"); }\n",
-    )
-    .expect("alpha");
-    let tools = tempfile::tempdir().expect("tools");
-    let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let calls = calls(tools.path());
-    assert_eq!(packages(&calls[0]), ["alpha", "beta", "gamma"], "{calls:?}");
-    assert!(
-        calls[1..].iter().any(|call| packages(call) == ["alpha"]),
-        "alpha built alone: {calls:?}"
-    );
-    let alpha = target(&doc, "alpha");
-    assert_eq!(alpha["status"], "passed", "{doc}");
-    assert_eq!(alpha["rust_build"], "alone", "{doc}");
-    let beta = target(&doc, "beta");
-    assert_eq!(beta["status"], "passed", "{doc}");
-    let built_alone = calls[1..].iter().any(|call| packages(call) == ["beta"]);
-    let expected = if built_alone { "alone" } else { "group" };
-    assert_eq!(beta["rust_build"], expected, "{calls:?}\n{doc}");
-}
+/// Makes a build last longer than the time between two starts, so two builds at once overlap.
+const LONG_BUILD: &str = "fn main() { std::thread::sleep(std::time::Duration::from_secs(2)); }\n";

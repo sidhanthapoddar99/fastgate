@@ -285,53 +285,35 @@ fn sleepers(count: usize, seconds: u64) -> String {
 /// still has cases waiting when this one is done.
 const AFTER_ONE: &str = "#[test] fn quick() { marks::wait_for(1); }\n";
 
-/// The cases of `busy` could fill every slot for longer than `docs` may take in all. `docs` comes
-/// first in the run's order, so its doctest call gets the next free slot, not one of those cases.
+/// The cases of `busy` wait for every slot. `docs` comes first in the run's order, so its doctest gets
+/// the next free slot, not one of those cases, and `docs` is over once its own cases are. Its report
+/// holds only its own time, and nothing of it stays for the others.
 #[test]
-fn a_targets_doctests_get_a_slot_while_another_still_has_cases() {
-    let busy = sleepers(16, 3);
+fn a_target_gets_a_slot_for_its_doctests_and_ends_while_another_still_has_cases() {
+    let busy = sleepers(16, 1);
+    let docs = "/// ```\n/// marks::mark_and_wait(\"doc\", 1);\n/// ```\npub fn f() {}\n";
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [target.docs]\nrunner = 'rust'\npackages = ['docs']\ntimeout = '15s'\n\
+         [target.docs]\nrunner = 'rust'\npackages = ['docs']\n\
          [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
         &[
-            (
-                "docs",
-                "/// ```\n/// assert_eq!(1, 1);\n/// ```\npub fn f() {}\n\
-                 #[test] fn quick() { std::thread::sleep(std::time::Duration::from_secs(1)); }\n",
-            ),
+            ("docs", &(docs.to_owned() + AFTER_ONE)),
             ("busy", busy.as_str()),
         ],
     );
     let (doc, exit) = run(&sample, &["docs", "busy"]);
     let (docs, busy) = (target(&doc, "docs"), target(&doc, "busy"));
     assert_eq!(exit, 0, "{doc}\n{}", log(docs));
-    assert_eq!(docs["status"], "passed", "{doc}");
-    assert_eq!(
-        docs["cases"]["passed"], 2,
-        "the unit case and the doctest: {doc}"
-    );
+    assert_eq!(docs["cases"]["passed"], 2, "a case and a doctest: {doc}");
     assert_eq!(busy["cases"]["passed"], 16, "{doc}");
-}
-
-/// `quick` is over once its own case is, while `busy` still has many cases waiting, so its report
-/// holds only its own time and nothing of it stays for the others.
-#[test]
-fn a_target_ends_with_its_own_cases_while_another_still_has_some() {
-    let busy = sleepers(16, 2);
-    let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 1\n\
-         [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
-        &[("quick", AFTER_ONE), ("busy", busy.as_str())],
-    );
-    let (doc, exit) = run(&sample, &["quick", "busy"]);
-    let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(busy["cases"]["passed"], 16, "{doc}");
+    let marked = |name: &str| {
+        let mark = sample.dir.path().join("case-marks").join(name);
+        fs::metadata(mark).and_then(|mark| mark.modified()).unwrap()
+    };
+    let last = (0..16).map(|n| marked(&format!("sleep-{n}"))).max();
+    assert!(Some(marked("doc")) < last, "after the last case: {doc}");
     let wall = |row: &Value| row["wall_ms"].as_f64().expect("a wall time");
-    // Once `quick`'s case ended, `busy` has at least eleven cases of two seconds for four slots.
-    assert!(wall(quick) + 4_000.0 <= wall(busy), "{doc}");
+    assert!(wall(docs) + 1_000.0 <= wall(busy), "{doc}");
 }
 
 /// The targets of the run, in the order their workers started.

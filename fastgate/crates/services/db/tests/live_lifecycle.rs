@@ -22,6 +22,7 @@ use std::time::Duration;
 mod broker;
 mod cleanup;
 mod full;
+mod pool;
 mod setup;
 
 const HELPER: &str = "live_lifecycle::helper";
@@ -129,6 +130,20 @@ fn full_live() {
     full::a_run_of_the_whole_server_leaves_room_for_both_its_holds(root);
     full::a_run_beside_one_of_the_whole_server_is_refused_at_once(root);
     full::a_run_killed_as_its_rooms_go_back_takes_none_of_the_next_ones(root);
+}
+
+#[test]
+fn pool_live() {
+    if !common::in_fixture_queue("live_lifecycle::pool_live") {
+        return;
+    }
+    let project = project();
+    let root = project.path();
+    pool::what_a_case_prepared_is_rolled_back_before_its_copy_goes(root);
+    pool::a_ready_copy_on_either_shard_serves_the_next_case(root);
+    pool::a_full_retirement_budget_drops_the_next_copy_at_once(root);
+    pool::a_copy_without_its_marker_never_reaches_a_case(root);
+    pool::a_refused_drop_leaves_the_pools_other_copy_to_go(root);
 }
 
 #[test]
@@ -305,11 +320,14 @@ fn helper() {
                     .is_empty()
                 );
             }
-            let marks = PathBuf::from(std::env::var_os("FG_MARKS").unwrap());
+            let marks = marks();
             if marks.join("collide").exists() {
                 db.execute(&format!("CREATE SCHEMA {schemas}")).unwrap();
             }
             std::fs::write(marks.join("planned"), schemas).unwrap();
+        }
+        Ok("case") if std::env::var("FASTGATE_DB_HOOK").as_deref() == Ok("before-drop") => {
+            pool::change_the_held_row(&marks(), &std::env::var("DATABASE_URL").unwrap());
         }
         Ok("case") => case(),
         Ok("collect") => cleanup::collect(),
@@ -330,7 +348,7 @@ fn helper() {
 /// it is given, until the test lets it go on.
 fn build_pool() {
     let base = std::env::var("FASTGATE_DB_BASE_URL").expect("base url");
-    let marks = PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"));
+    let marks = marks();
     let pool: Vec<_> = (0..3).map(|_| common::connect_as_project(&base)).collect();
     std::fs::write(marks.join("building"), "").unwrap();
     wait_until(
@@ -350,6 +368,13 @@ fn build() {
 }
 
 fn case() {
-    let marks = PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"));
+    let marks = marks();
+    if marks.join("prepare").exists() {
+        pool::leave_prepared(&std::env::var("DATABASE_URL").expect("a copy"));
+    }
     common::hold_case(&marks);
+}
+
+fn marks() -> PathBuf {
+    PathBuf::from(std::env::var_os("FG_MARKS").expect("marks"))
 }

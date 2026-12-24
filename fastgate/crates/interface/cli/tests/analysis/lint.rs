@@ -884,48 +884,31 @@ exec sh "$@"
     );
 }
 
+/// The file lies behind a link out of the checkout, so no line of `.fastignore` is named.
 #[test]
-fn a_stably_unreadable_scan_leaf_gives_the_lint_no_verdict() {
+fn a_stably_unreadable_file_behind_a_link_gives_the_lint_no_verdict() {
     use std::os::unix::fs::PermissionsExt;
 
-    for linked in [false, true] {
-        let sample = fixture();
-        let root = sample.dir.path();
-        let outside = tempfile::tempdir().unwrap();
-        let input = root.join("unreadable.txt");
-        let target = if linked {
-            let file = outside.path().join("target.txt");
-            std::os::unix::fs::symlink(&file, &input).unwrap();
-            file
-        } else {
-            input
-        };
-        fs::write(&target, "a fixture input\n").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
-        fs::write(root.join("app/a.py"), "edited\n").unwrap();
-        let (doc, out) = sample.json(&["lint", "python"]);
-        assert_eq!(code(&out), 3, "{doc}");
-        assert!(doc.to_string().contains("FG9013"), "{doc}");
-        assert!(
-            doc.to_string().contains("scan refused: permission denied"),
-            "{doc}"
-        );
-        let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();
-        assert!(
-            cause.contains("Give the user that runs fastgate read access"),
-            "{doc}"
-        );
-        if linked {
-            assert!(!cause.contains(".fastignore"), "{doc}");
-        } else {
-            assert!(
-                cause.contains("add `/unreadable.txt` to `.fastignore`"),
-                "{doc}"
-            );
-            assert!(cause.contains("`!/unreadable.txt`"), "{doc}");
-        }
-        assert!(doc.to_string().contains(target.to_str().unwrap()), "{doc}");
+    let sample = fixture();
+    let root = sample.dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("target.txt");
+    std::os::unix::fs::symlink(&target, root.join("unreadable.txt")).unwrap();
+    fs::write(&target, "a fixture input\n").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    let (doc, out) = sample.json(&["lint", "python"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    let cause = doc["diagnostics"][0]["cause"].as_str().unwrap();
+    for part in [
+        "scan refused: permission denied",
+        "Give the user that runs fastgate read access",
+        target.to_str().unwrap(),
+    ] {
+        assert!(cause.contains(part), "{part}: {doc}");
     }
+    assert!(!cause.contains(".fastignore"), "{doc}");
 }
 
 #[test]

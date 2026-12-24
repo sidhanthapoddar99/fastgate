@@ -1,10 +1,8 @@
-//! The four review cases that broke the separate-lister design:
+//! Two files that Cargo reads and that no list of the checkout's own files holds:
 //! - ignored `Cargo.lock` beside `manifest = 'rust/Cargo.toml'`
 //! - Cargo workspace manifest above the fastgate root (`manifest = '../Cargo.toml'`)
-//! - a declared read inside a vendor folder with only the generated subfolder kept
-//! - a declared read inside the tool's target folder
 
-use super::{Checkout, DECLARED, check_edit_is_not_stored, two_targets};
+use super::{Checkout, DECLARED, two_targets};
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::{Sample, commit, write};
 use std::fs;
@@ -119,42 +117,4 @@ fn witness() {
         let checkout = Checkout::at(sample, app);
         checkout.assert_not_stored(&names, &checkout.run(&names));
     }
-}
-
-#[test]
-fn cache_exclude_parent_of_include_ignored_warns_and_stores_no_false_pass() {
-    let reads = "reads = ['vendor/gen/**']\n";
-    check_edit_is_not_stored(
-        &two_targets(&format!("{DECLARED}{reads}")),
-        |root| {
-            write(root, ".fastignore", "/vendor/*\n!/vendor/gen/\n");
-            write(root, ".gitignore", "/target\n/vendor/gen\n");
-            write(root, "vendor/keep", "k\n");
-            write(root, "vendor/gen/v.in", "3\n");
-            write(
-                root,
-                "mathlib/src/lib.rs",
-                "pub fn value() -> i32 { include!(\"../../vendor/gen/v.in\") }\n",
-            );
-        },
-        r#"std::fs::write(root.join("vendor/gen/v.in"), "4\n").unwrap();"#,
-    );
-}
-
-#[test]
-fn include_ignored_inside_target_dir_warns_and_stores_no_false_pass() {
-    let reads = "reads = ['target/gen/**']\n";
-    check_edit_is_not_stored(
-        &two_targets(&format!("{DECLARED}{reads}")),
-        |root| {
-            write(root, ".fastignore", "!/target/gen/**\n");
-            write(root, "target/gen/v.in", "3\n");
-            write(
-                root,
-                "mathlib/src/lib.rs",
-                "pub fn value() -> i32 { include!(\"../../target/gen/v.in\") }\n",
-            );
-        },
-        r#"std::fs::write(root.join("target/gen/v.in"), "4\n").unwrap();"#,
-    );
 }

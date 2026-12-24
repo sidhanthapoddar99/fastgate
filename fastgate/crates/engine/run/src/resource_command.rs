@@ -267,3 +267,33 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("; "));
     }
 }
+
+#[cfg(all(test, unix))]
+mod probe_tests {
+    use super::*;
+
+    /// Bytes that are no text, a failure, silence and a second line are all no answer, and none is an
+    /// error of fastgate's own.
+    #[test]
+    fn only_one_line_of_a_probe_that_ends_well_is_an_identity() {
+        if crate::test_process::reran() {
+            return;
+        }
+        let session = fastgate_exec::process::capture::Session::new().unwrap();
+        let limit = std::time::Duration::from_secs(60);
+        for (script, expected) in [
+            ("printf 'version-1\\n'", Ok("version-1")),
+            ("printf 'version-1\\r\\n'", Ok("version-1")),
+            ("printf '\\377'", Err("")),
+            ("echo said; echo why >&2; exit 1", Err("said\nwhy\n")),
+            ("true", Err("")),
+            ("printf 'one\\ntwo\\n'", Err("one\ntwo\n")),
+        ] {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", script]);
+            let said = identity(&command, &session, limit, &|_, _, allow| allow());
+            let expected = expected.map(str::to_owned).map_err(str::to_owned);
+            assert_eq!(said, Ok(expected), "{script}");
+        }
+    }
+}

@@ -13,7 +13,7 @@ fn measured(target: &Value) -> bool {
 
 #[test]
 fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
-    let sample = project(&burning(150, &["burns_one", "burns_two"]));
+    let sample = project(&burning(60, &["burns_one", "burns_two"]));
     let report = run(&sample, 0);
     let target = &report["targets"][0];
     let phases = &target["phases"];
@@ -25,7 +25,7 @@ fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
         "Cargo was watched: {report}"
     );
     let test_ms = phases["test_ms"].as_u64().expect("cases ran");
-    assert!(test_ms >= 1_400, "a case alone took 1.5 s of CPU: {report}");
+    assert!(test_ms >= 550, "a case alone took 0.6 s of CPU: {report}");
     assert_eq!(
         report["phases"], *phases,
         "one target is the whole run: {report}"
@@ -34,9 +34,9 @@ fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
         assert!(target["cpu_ms"].is_null() && phases["build_cpu_ms"].is_null());
         return;
     }
-    // The cases ran outside the target's cgroup; their 3 s count all the same.
+    // The cases ran outside the target's cgroup; their 1.2 s count all the same.
     let cpu = target["cpu_ms"].as_u64().expect("measured CPU");
-    assert!(cpu >= 2_900, "both cases' CPU is counted: {report}");
+    assert!(cpu >= 1_150, "both cases' CPU is counted: {report}");
     let build_cpu = phases["build_cpu_ms"].as_u64().expect("measured build CPU");
     assert!(build_cpu < cpu, "{report}");
     let width = target["effective_width"].as_f64().expect("a width");

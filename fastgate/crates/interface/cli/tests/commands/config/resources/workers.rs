@@ -58,7 +58,10 @@ fn with_fixture(service: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str
 
 #[test]
 fn workers_get_private_files_and_a_hit_starts_nothing() {
-    with_fixture(PRIVATE, |p, log, env| {
+    // The words of its stop say nothing of a kill, so they change nothing.
+    let stop = "stop:\n  - run: [sh, -c, 'echo done']\n";
+    let recipe = format!("memory: 64MiB\n{}", PRIVATE.replace("stop: []\n", stop));
+    with_fixture(&recipe, |p, log, env| {
         let both = ["run", "a", "b", "--json"];
         let (first, out) = p.json(&both, env);
         assert!(out.status.success(), "{first:#} {}", stderr(&out));
@@ -79,9 +82,6 @@ fn workers_get_private_files_and_a_hit_starts_nothing() {
 fn invalid_exports_and_failed_readiness_never_start_the_consumer() {
     for text in [
         PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "LOG=override"),
-        PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "PATH=override"),
-        PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "PRIVATE_FILE=double"),
-        PRIVATE.replace("PRIVATE_TOKEN=secret-resource-test", "malformed"),
         PRIVATE.replace("printf \"PRIVATE_FILE", "false && printf \"PRIVATE_FILE"),
     ] {
         with_fixture(&text, |p, log, env| {

@@ -101,9 +101,7 @@ fn a_variable_and_a_config_of_the_user_count() {
     project
         .env
         .push(("XDG_CONFIG_HOME", home.path().to_owned()));
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
+    project.all(&ALL, "the first check");
     let config = |file: &str, text: &str| {
         let path = home.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -115,15 +113,13 @@ fn a_variable_and_a_config_of_the_user_count() {
         ("ty", "git/ignore"),
     ] {
         config(file, "");
-        project.settled(unit, "a new config of the user");
+        project.all(&[unit], "a new config of the user");
         config(file, "# two\n");
-        project.settled(unit, file);
+        project.all(&[unit], file);
     }
-    project.reused("ts", "a config of another tool");
     project.env.push(("SOME_SETTING", "1".into()));
-    for unit in ALL {
-        project.settled(unit, "another variable");
-    }
+    project.all(&ALL, "another variable");
+    project.all(&[], "nothing changed");
 }
 
 /// A file that Git tracks and one of these files named is a source of ty again once it is not.

@@ -60,13 +60,6 @@ fn a_gate_without_units_cannot_pass_and_names_the_missing_rungs() {
             "{said}"
         );
     }
-    let out = sample.run(&["gate", "--all"]);
-    let said = stdout(&out);
-    assert_eq!(code(&out), 3, "{said}{}", stderr(&out));
-    assert!(
-        said.contains("fastgate gate could not run in full, without lint and typecheck: the config has no unit there (exit 3)"),
-        "{said}"
-    );
 
     // The tests still decide when they fail.
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
@@ -89,8 +82,6 @@ fn one_missing_unit_is_named_alone() {
         ["passed", "could-not-run", "passed", "passed"]
     );
     assert_eq!(doc["rungs_without_unit"], serde_json::json!(["typecheck"]));
-    let whole = gate(&fixture(), &["--all"], 0);
-    assert!(whole.get("rungs_without_unit").is_none(), "{whole:#}");
 }
 
 #[test]
@@ -114,23 +105,11 @@ fn a_rung_left_out_on_purpose_passes_and_the_verdict_says_so() {
             "{details}"
         );
     }
-    let out = sample.run(&["gate", "--all"]);
-    let said = stdout(&out);
-    assert_eq!(code(&out), 0, "{said}{}", stderr(&out));
-    assert!(
-        said.contains("fastgate gate passed, without lint and typecheck: `[gate] without` leaves it out (exit 0)"),
-        "{said}"
-    );
 
     // One rung left out on purpose does not excuse the other.
     let sample = leaving_out(&[], r#"["lint"]"#);
-    let out = sample.run(&["gate", "--all"]);
-    let said = stdout(&out);
-    assert_eq!(code(&out), 3, "{said}{}", stderr(&out));
-    assert!(
-        said.contains(", without typecheck: the config has no unit there, without lint: `[gate] without` leaves it out (exit 3)"),
-        "{said}"
-    );
+    let doc = gate(&sample, &["--all"], 3);
+    assert_eq!(statuses(&doc)[..2], ["no-work", "could-not-run"], "{doc:#}");
 }
 
 #[test]

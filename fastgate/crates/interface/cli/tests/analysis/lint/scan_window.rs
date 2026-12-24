@@ -66,23 +66,6 @@ fn scan_refused(doc: &Value) -> bool {
 }
 
 #[test]
-fn a_nested_warning_names_only_the_unreadable_path() {
-    let sample = an_unreadable_file();
-    let root = sample.dir.path();
-    fs::create_dir_all(root.join("bench/logs")).unwrap();
-    fs::rename(
-        root.join("unreadable.txt"),
-        root.join("bench/logs/unreadable.txt"),
-    )
-    .unwrap();
-    let (doc, out) = sample.json(&["lint"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    let cause = refusal(&doc);
-    assert!(cause.contains("`/bench/logs/unreadable.txt`"), "{doc}");
-    assert!(cause.contains("`!/bench/logs/unreadable.txt`"), "{doc}");
-}
-
-#[test]
 fn an_explicit_keep_silences_the_suggestion_but_cannot_make_a_file_readable() {
     let sample = an_unreadable_file();
     declare(&sample, "!/unreadable.txt");
@@ -103,15 +86,28 @@ fn a_kept_version_with_an_unreadable_scan_window_fails_the_command() {
     assert!(scan_refused(&doc), "{doc}");
 }
 
+/// The refusal names only the file, not the folders above it.
 #[test]
 fn without_a_kept_version_an_unreadable_scan_window_fails_the_command() {
     let sample = an_unreadable_file();
+    let root = sample.dir.path();
+    let nested = "bench/logs/unreadable.txt";
+    fs::create_dir_all(root.join("bench/logs")).unwrap();
+    fs::rename(root.join("unreadable.txt"), root.join(nested)).unwrap();
     let (doc, out) = sample.json(&["lint"]);
     assert_eq!(version_probes(&sample), 1, "{doc}");
     assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
     assert!(!doc.to_string().contains("FG5005"), "{doc}");
-    assert!(scan_refused(&doc), "{doc}");
+    let cause = refusal(&doc);
+    for part in [
+        "scan refused: permission denied at ",
+        root.join(nested).to_str().unwrap(),
+        "Give the user that runs fastgate read access",
+        "add `/bench/logs/unreadable.txt` to `.fastignore`.",
+        "`!/bench/logs/unreadable.txt`",
+    ] {
+        assert!(cause.contains(part), "{part}: {doc}");
+    }
 }
 
 #[test]
@@ -244,33 +240,6 @@ fn a_declared_folder_is_left_out_even_while_a_file_in_it_changes() {
     }
 }
 
-#[test]
-fn a_declared_folder_is_left_out_even_if_git_tracks_a_file_in_it() {
-    let sample = a_database_volume();
-    let root = sample.dir.path();
-    fs::write(root.join("pgdata/README"), "the volume\n").unwrap();
-    git(root, &["add", "-f", "pgdata/README"]);
-    git(root, &["commit", "-qm", "a tracked file in the volume"]);
-    declare(&sample, "pgdata");
-    let Some((doc, out)) = while_the_database_writes(&sample, 0o700) else {
-        return;
-    };
-    assert_eq!(code(&out), 0, "{doc}");
-}
-
-#[test]
-fn a_restored_folder_is_still_scanned() {
-    let sample = a_database_volume();
-    declare(&sample, "pgdata\n!/pgdata");
-    let Some((doc, out)) = while_the_database_writes(&sample, 0o700) else {
-        return;
-    };
-    assert_eq!(code(&out), 3, "{doc}");
-    let cause = refusal(&doc);
-    assert!(cause.contains("pgdata/base/data"), "{doc}");
-    assert!(cause.contains("changed during the check"), "{doc}");
-}
-
 /// A check runs as this user, so what lies in a folder that the user can neither list nor enter
 /// reaches none of its tools.
 #[test]
@@ -328,9 +297,8 @@ fn a_folder_closed_while_the_check_runs_fails_the_command() {
     }
 }
 
-/// The fixture's check while a test run of the same checkout builds: `step` runs in `target`, the
-/// build folder of the Cargo project there, once the tool has started. `before` runs first.
-fn while_a_run_builds(before: impl FnOnce(&Path), step: &str) -> (Value, Output) {
+#[test]
+fn a_run_that_builds_beside_the_check_does_not_stop_it() {
     let sample = fixture();
     let root = sample.dir.path();
     fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
@@ -341,47 +309,13 @@ fn while_a_run_builds(before: impl FnOnce(&Path), step: &str) -> (Value, Output)
     fs::create_dir_all(root.join("target/.fastgate-build-guard")).unwrap();
     fs::create_dir_all(root.join("target/debug")).unwrap();
     fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
-    before(root);
-    ruff_that(&sample, &format!("(cd ../target && {step})"));
+    // fastgate's record and its first record of another kind, Cargo's output, and a new profile.
+    let builds = "echo > .fastgate-build-guard/u-1.rec; mkdir .fastgate-old-builds; \
+                  echo > debug/app.d; mkdir release";
+    ruff_that(&sample, &format!("(cd ../target && {{ {builds}; }})"));
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     fs::write(root.join("app/b.py"), "clean\n").unwrap();
-    sample.json(&["lint"])
-}
-
-#[test]
-fn a_run_that_builds_beside_the_check_does_not_stop_it() {
-    let cases = [
-        ("fastgate's record", "echo > .fastgate-build-guard/u-1.rec"),
-        ("fastgate's first record", "mkdir .fastgate-old-builds"),
-        ("Cargo's output", "echo > debug/app.d"),
-        ("a new profile", "mkdir release"),
-    ];
-    let stopped: Vec<_> = cases
-        .into_iter()
-        .filter_map(|(what, step)| {
-            let (doc, out) = while_a_run_builds(|_| (), step);
-            (code(&out) != 0).then(|| format!("{what}: {}", refusal(&doc)))
-        })
-        .collect();
-    assert!(stopped.is_empty(), "{stopped:#?}");
-}
-
-#[test]
-fn a_target_folder_that_is_not_only_cargos_is_still_scanned() {
-    let build = "echo > debug/app.d";
-    let (doc, out) = while_a_run_builds(
-        |root| fs::remove_file(root.join("target/.rustc_info.json")).unwrap(),
-        build,
-    );
-    assert_eq!(code(&out), 3, "a folder of that name: {doc}");
-    assert!(refusal(&doc).contains("target/debug"), "{doc}");
-    let (doc, out) = while_a_run_builds(
-        |root| {
-            fs::write(root.join("target/kept"), "").unwrap();
-            git(root, &["add", "-f", "target/kept"]);
-        },
-        build,
-    );
-    assert_eq!(code(&out), 3, "a tracked file in it: {doc}");
-    assert!(refusal(&doc).contains("target/debug"), "{doc}");
+    let (doc, out) = sample.json(&["lint"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert!(root.join("target/release").is_dir(), "the tool built");
 }

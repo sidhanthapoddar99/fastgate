@@ -125,3 +125,128 @@ fn quoted(text: &str) -> impl Iterator<Item = &str> {
         (!name.contains('\n') && is_path(name)).then_some(name)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::check::Unit;
+
+    /// Configs that stay in the checkout. What the first imports and what the second loads counts
+    /// too.
+    const IMPORTS: &str = "import rules from './rules.js'\n// it's fine: ['../*', '../../**']\nimport more from './more'\n";
+    const LOADS: &str = r#"{"$schema":"../node_modules/oxlint/schema.json","jsPlugins":["./own"],"rules":{"no-restricted-imports":["error","../*"]}}"#;
+
+    fn write(folder: &Path, file: &str, text: &str) {
+        let file = folder.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    fn oxlint_in_web() -> Unit {
+        Unit {
+            name: "u".into(),
+            tool: Tool::Oxlint,
+            root: "web".into(),
+            paths: vec!["src".into()],
+            launcher: vec![],
+            executable: None,
+            version: "1".into(),
+            project_file: None,
+            args: vec![],
+            clippy: Default::default(),
+            incremental: false,
+        }
+    }
+
+    /// Each file with a text that leads out of the checkout, and the file it leads to there.
+    const OUT: [(&str, &str, &str); 7] = [
+        (
+            "web/tsconfig.json",
+            r#"{"extends":"{out}/base.json"}"#,
+            "base.json",
+        ),
+        (
+            "web/more/index.ts",
+            "export * from '{out}/shared'\n",
+            "shared.ts",
+        ),
+        (
+            "web/more/index.ts",
+            "export * from '{out}/folder'\n",
+            "folder/index.js",
+        ),
+        (
+            "web/more/index.ts",
+            "export * from '{out}/shared.js'\n",
+            "shared.ts",
+        ),
+        (
+            "web/rules.ts",
+            "export * from '{out}/plugin.js'\n",
+            "plugin.js",
+        ),
+        (
+            "web/.oxlintrc.json",
+            r#"{"jsPlugins":["./own",{"name":"it","specifier":"{out}/plugin.js"}]}"#,
+            "plugin.js",
+        ),
+        (
+            "web/own.js",
+            "module.exports = require('{out}/shared')\n",
+            "shared.ts",
+        ),
+    ];
+
+    /// A checkout whose configs stay in it, and a folder outside.
+    fn checkout_and_outside() -> [tempfile::TempDir; 2] {
+        let [dir, outside] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        for (file, text) in [
+            ("web/src/a.ts", "export {}\n"),
+            ("web/oxlint.config.ts", IMPORTS),
+            ("web/.oxlintrc.json", LOADS),
+            ("web/tsconfig.json", r#"{"include":["src"]}"#),
+            ("web/rules.ts", "export default {}\n"),
+            ("web/more/index.ts", "export default {}\n"),
+            ("web/own.js", "module.exports = {}\n"),
+        ] {
+            write(dir.path(), file, text);
+        }
+        for (file, text) in [
+            ("plugin.js", ""),
+            ("base.json", "{}"),
+            ("shared.ts", ""),
+            ("folder/index.js", ""),
+        ] {
+            write(outside.path(), file, text);
+        }
+        [dir, outside]
+    }
+
+    #[test]
+    fn a_place_outside_the_checkout_is_told_however_a_config_leads_to_it() {
+        let [dir, outside] = checkout_and_outside();
+        let root = dir.path();
+        let leads_out = || {
+            let files = ["web/src/a.ts".to_owned()];
+            let configs = crate::inputs::configs::resolve(&oxlint_in_web(), root, &files).unwrap();
+            let places = places(root, &configs);
+            for inside in ["web/rules.ts", "web/more/index.ts", "web/own.js"] {
+                let inside = root.join(inside);
+                let told = places.iter().any(|place| Path::new(place) == inside);
+                assert!(told, "{inside:?} in {places:?}");
+            }
+            let out = |place: &&String| !Path::new(place).starts_with(root);
+            places.iter().find(out).cloned()
+        };
+        assert_eq!(leads_out(), None);
+        for (file, text, to) in OUT {
+            let inside = std::fs::read_to_string(root.join(file)).unwrap();
+            let out = outside.path().display().to_string();
+            write(root, file, &text.replace("{out}", &out));
+            let expected = outside.path().join(to).display().to_string();
+            assert_eq!(leads_out(), Some(expected), "{file}: {text}");
+            write(root, file, &inside);
+        }
+        assert_eq!(leads_out(), None);
+    }
+}

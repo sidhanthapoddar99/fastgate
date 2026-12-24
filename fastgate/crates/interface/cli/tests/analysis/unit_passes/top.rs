@@ -39,37 +39,27 @@ fn at_the_top(unit: &str) -> Project {
 }
 
 #[test]
-fn an_edit_of_a_file_that_the_tool_never_opens_keeps_the_pass() {
-    for unit in ALL {
-        let project = at_the_top(unit);
-        project.settled(unit, "the first check");
-        for file in ["README.md", "src/lib.rs"] {
-            let text = fs::read_to_string(project.root().join(file)).unwrap();
-            project.write(file, &format!("{text}# two\n"));
-            project.reused(unit, file);
-        }
-    }
-}
-
-#[test]
-fn an_edit_of_a_source_or_a_config_ends_the_pass() {
+fn an_edit_of_a_source_or_a_config_ends_the_pass_and_no_other_edit_does() {
     for (unit, files) in [
         ("ts", &["tsconfig.json", "package.json", "a.ts"][..]),
         ("py", &["mypy.ini", "a.py"]),
         ("ty", &["pyproject.toml", "ty.toml", "b.py"]),
     ] {
         let project = at_the_top(unit);
+        let read = |file: &str| fs::read_to_string(project.root().join(file)).unwrap();
         project.settled(unit, "the first check");
+        for file in ["README.md", "src/lib.rs"] {
+            project.write(file, &format!("{}# two\n", read(file)));
+            project.reused(unit, file);
+        }
         for file in files {
-            let place = project.root().join(file);
-            if !place.exists() {
+            if !project.root().join(file).exists() {
                 let empty = [("mypy.ini", "[mypy]\n"), ("package.json", "{}\n")];
                 let empty = empty.iter().find(|(name, _)| name == file);
                 project.write(file, empty.map_or("\n", |(_, text)| text));
                 project.settled(unit, "a new config");
             }
-            let text = fs::read_to_string(&place).unwrap();
-            project.write(file, &format!("{text}\n"));
+            project.write(file, &format!("{}\n", read(file)));
             project.settled(unit, file);
         }
     }
@@ -80,10 +70,8 @@ fn an_edit_of_a_source_or_a_config_ends_the_pass() {
 fn a_patch_counts_for_the_tool_that_reads_the_patched_packages() {
     let project = Project::new();
     project.write("patches/lib+1.0.0.patch", "one\n");
-    for unit in ALL {
-        project.settled(unit, "the first check");
-    }
+    project.all(&ALL, "the first check");
     project.write("patches/lib+1.0.0.patch", "two\n");
-    project.settled("ts", "the patch");
-    project.reused("py", "the patch");
+    project.all(&["ts"], "the patch");
+    project.all(&[], "nothing changed");
 }

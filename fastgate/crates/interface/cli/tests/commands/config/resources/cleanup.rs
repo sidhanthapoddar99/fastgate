@@ -71,22 +71,6 @@ const RUN: &[&str] = &["run", "leaf", "--json"];
 const GC: &[&str] = &["resources", "gc", "--json"];
 
 #[test]
-fn stop_releases_the_instance_and_a_reused_pass_needs_no_new_copy() {
-    fixture(|p, path, env| {
-        let (first, out) = p.json(RUN, env);
-        assert!(out.status.success(), "{first:#}");
-        assert!(!path.join("owner").exists());
-        let (second, out) = p.json(RUN, env);
-        assert!(out.status.success(), "{second:#}");
-        common::assert_reused(&second, &["leaf"]);
-        assert_eq!(
-            fs::read_to_string(path.join("events")).unwrap(),
-            "start\ntest\nstop\n"
-        );
-    });
-}
-
-#[test]
 fn a_partial_start_also_gets_its_stop() {
     fixture(|p, path, env| {
         fs::write(path.join("partial"), "").unwrap();
@@ -98,40 +82,64 @@ fn a_partial_start_also_gets_its_stop() {
     });
 }
 
+/// Each of the changes stands alone, and the stop works once all is as its plan recorded it.
 #[test]
-fn failed_stop_keeps_the_charge_and_recovery_rejects_changed_code_and_foreign_owners() {
+fn failed_stop_keeps_the_charge_and_recovery_rejects_whatever_changed_and_foreign_owners() {
     fixture(|p, path, env| {
+        let root = p.dir.path();
+        let helper = root.join(".fastgate/resources/scripts/private/release.sh");
+        fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        fs::write(&helper, "exit 0").unwrap();
+        let script = root.join("stop.sh");
+        let text = fs::read_to_string(&script).unwrap();
+        let calls = "sh .fastgate/resources/scripts/private/release.sh || exit 1";
+        fs::write(&script, format!("{calls}\n{text}")).unwrap();
+        // `inputs` leave this one out, so only the step names it.
+        common::write_script(&root.join("also.sh"), "#!/bin/sh\nexit 0\n");
+        change(p, |s| {
+            s.replace("inputs: [", "inputs: ['*.sql', ")
+                .replace("stop:\n", "stop:\n  - run: [./also.sh]\n")
+        });
         fs::write(path.join("blocked"), "").unwrap();
         assert!(!p.run(RUN, env).status.success());
-        let owner = fs::read_to_string(path.join("owner")).unwrap();
         let (status, out) = p.json(&["resources", "status", "--json"], env);
         assert!(
             out.status.success() && status["resources"].as_array().unwrap().len() == 1,
             "{status}"
         );
         fs::remove_file(path.join("blocked")).unwrap();
-        let script = p.dir.path().join("stop.sh");
-        let original = fs::read(&script).unwrap();
-        fs::write(&script, "touch unauthorized").unwrap();
-        assert!(!p.run(GC, env).status.success());
-        assert!(!p.dir.path().join("unauthorized").exists());
-        fs::write(&script, original).unwrap();
-        fs::write(path.join("owner"), "other").unwrap();
-        assert!(!p.run(GC, env).status.success());
-        assert_eq!(fs::read_to_string(path.join("owner")).unwrap(), "other");
-        fs::write(path.join("owner"), owner).unwrap();
+        let owner = path.join("owner");
+        let id = fs::read_to_string(&owner).unwrap();
+        let kept = p.home.path().join(".fastgate/resources").join(id.trim());
+        // One byte more, and still the same plan to a reader.
+        let forged = fs::read_to_string(kept.join("stop.json")).unwrap() + " ";
+        for (file, other) in [
+            (&script, "touch unauthorized"),
+            (&helper, "exit 0\n# different code"),
+            (&root.join("also.sh"), "#!/bin/sh\nexit 0\n# different"),
+            (&root.join("change.sql"), "a new member of the glob"),
+            (&kept.join("stop.json"), &forged),
+            (&owner, "other"),
+        ] {
+            let original = fs::read(file).ok();
+            fs::write(file, other).unwrap();
+            let (doc, out) = p.json(GC, env);
+            assert!(!out.status.success(), "{}: {doc}", file.display());
+            assert!(owner.exists(), "{}: {doc}", file.display());
+            assert_eq!(fs::read_to_string(file).unwrap(), other);
+            match original {
+                Some(text) => fs::write(file, text).unwrap(),
+                None => fs::remove_file(file).unwrap(),
+            }
+        }
+        assert!(!root.join("unauthorized").exists());
         let (gc, out) = p.json(GC, env);
         assert!(out.status.success(), "{gc:#}");
-        assert!(!path.join("owner").exists());
+        assert!(!owner.exists());
         let (after, out) = p.json(RUN, env);
         assert!(out.status.success(), "{after:#}");
-        assert_eq!(
-            fs::read_to_string(path.join("events"))
-                .unwrap()
-                .matches("test")
-                .count(),
-            2
-        );
+        let events = fs::read_to_string(path.join("events")).unwrap();
+        assert_eq!(events.matches("test").count(), 2);
     });
 }
 
@@ -170,23 +178,6 @@ fn a_first_stop_step_cannot_replace_the_next_script() {
 }
 
 #[test]
-fn recovery_checks_new_members_of_declared_globs() {
-    fixture(|p, path, env| {
-        change(p, |s| s.replace("inputs: [", "inputs: ['*.sql', "));
-        fs::write(path.join("blocked"), "").unwrap();
-        assert!(!p.run(RUN, env).status.success());
-        fs::remove_file(path.join("blocked")).unwrap();
-        let file = p.dir.path().join("change.sql");
-        fs::write(&file, "new").unwrap();
-        assert!(!p.run(GC, env).status.success());
-        assert!(path.join("owner").exists());
-        fs::remove_file(file).unwrap();
-        let (doc, out) = p.json(GC, env);
-        assert!(out.status.success(), "{doc}");
-    });
-}
-
-#[test]
 fn failed_second_launch_unwinds_both_resources_in_reverse_order() {
     fixture(|p, path, env| {
         let second = format!(
@@ -219,30 +210,6 @@ stop:
             "start\nsecond\nrollback\nstop\n",
             "{doc}"
         );
-    });
-}
-
-#[test]
-fn a_forged_private_plan_cannot_authorize_gc() {
-    fixture(|p, path, env| {
-        fs::write(path.join("blocked"), "").unwrap();
-        assert!(!p.run(RUN, env).status.success());
-        let id = fs::read_to_string(path.join("owner")).unwrap();
-        let plan = p
-            .home
-            .path()
-            .join(".fastgate/resources")
-            .join(id.trim())
-            .join("stop.json");
-        let original = fs::read(&plan).unwrap();
-        let mut tampered = original.clone();
-        tampered.push(b' ');
-        fs::write(&plan, tampered).unwrap();
-        fs::remove_file(path.join("blocked")).unwrap();
-        let (gc, out) = p.json(GC, env);
-        assert!(!out.status.success() && path.join("owner").exists(), "{gc}");
-        fs::write(plan, original).unwrap();
-        assert!(p.run(GC, env).status.success());
     });
 }
 

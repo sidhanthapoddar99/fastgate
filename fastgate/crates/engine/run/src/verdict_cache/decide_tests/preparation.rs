@@ -173,6 +173,16 @@ fn a_new_name_beside_the_reads_that_no_read_counts_stops_no_consumer() {
     keyed(with_a_user_of_the_include(), built, None);
     let route = |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target")).unwrap();
     keyed(with_read_folders("'web/data/target/none.txt'"), route, None);
+    // Python makes its bytecode from the source beside it, and never loads it without that.
+    let mut c = with_read_folders(TREE);
+    put(&c, "web/data/mod.py", "V = 1\n");
+    c.write(
+        ".gitignore",
+        "node_modules/\ntarget/\n.venv/\n__pycache__/\n",
+    );
+    recommit(&mut c);
+    let bytecode = "web/data/__pycache__/mod.cpython-314.pyc";
+    keyed(c, |c| put(c, bytecode, "code"), None);
 }
 
 /// Every change a read counts still stops the consumer: a new file a read matches, one deleted
@@ -410,7 +420,7 @@ fn keyed(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&str>) 
 }
 
 /// The coordinator's look of every consumer, from `dir`.
-fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
+pub(super) fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
     let mut coordinator = c.run(&c.home, dir, languages);
     coordinator.capture_preparation();
     let jobs = c
