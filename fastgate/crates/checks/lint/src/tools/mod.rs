@@ -163,6 +163,8 @@ pub struct PassReads {
     pub own_files: bool,
     /// Whether it is a build, which says what else it read.
     pub builds: bool,
+    /// The endings of its source files, by which a build finds more of them.
+    pub sources: &'static [&'static str],
     /// Whether it leaves out what Git ignores, a file that Git lists all the same too.
     pub git_ignores: bool,
 }

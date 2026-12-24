@@ -1,18 +1,21 @@
-//! What else stood in the checkout's folders when a check began. A folder that Git ignores, such as
-//! `logs/`, can appear beside a check, and then the folder around it changes too. No tool read
-//! what was not there, unless it names a file in it.
+//! What stood in the checkout's folders when a check began. A folder that Git ignores, such as
+//! `logs/`, can appear beside a check, and then the folder around it changes too.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 /// The most entries that are kept. A checkout with more excuses nothing.
 const MOST: usize = 20_000;
 
-/// Every entry that Git does not track and that lies in a folder of tracked files, by its path in
-/// the checkout.
+/// The folders that hold a file that Git tracks, by their path in the checkout.
 #[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
-pub(super) struct Stood(BTreeSet<PathBuf>);
+pub(super) struct Stood {
+    /// How many entries each of them had, `.git` aside.
+    counts: BTreeMap<PathBuf, usize>,
+    /// Their entries that Git does not track.
+    others: BTreeSet<PathBuf>,
+}
 
 impl Stood {
     /// Lists the folders that hold `tracked`, the files of the checkout at `root`. `None` when one
@@ -29,50 +32,65 @@ impl Stood {
             }
         }
         known.extend(&folders);
-        known.insert(Path::new(".git"));
         let folders: Vec<_> = folders.into_iter().collect();
-        let mut stood = BTreeSet::new();
-        for listed in fastgate_base::parallel::ordered(&folders, threads, |folder| {
-            others(root, folder, &known)
-        }) {
-            stood.extend(listed??);
-            if stood.len() > MOST {
+        let listed = fastgate_base::parallel::ordered(&folders, threads, |folder| {
+            entries(root, folder, &known)
+        });
+        let mut stood = Self::default();
+        for (folder, listed) in folders.iter().zip(listed) {
+            let (count, others) = listed??;
+            stood.counts.insert((*folder).to_owned(), count);
+            stood.others.extend(others);
+            if stood.others.len() > MOST {
                 return None;
             }
         }
-        Some(Self(stood))
+        Some(stood)
     }
 
     /// Whether `entry`, which is there now, is new in a folder of tracked files. In any other
     /// folder nothing is known.
     pub(super) fn lacks(&self, entry: &Path) -> bool {
-        !entry.ancestors().any(|path| self.0.contains(path))
+        let known = |folder| self.counts.contains_key(folder);
+        entry.parent().is_some_and(known) && !known(entry) && !self.others.contains(entry)
     }
 
-    /// Whether everything that stood in `folder` `stands` there now.
-    pub(super) fn all_in(&self, folder: &Path, stands: impl Fn(&Path) -> bool) -> bool {
-        let below = self.0.range(folder.to_owned()..);
-        below
+    /// Whether `folder` holds what it held, and `new` entries more. It has `now` entries, and
+    /// `stands` says whether one of them is there. A tracked one that went away changes the number.
+    pub(super) fn grew_by(
+        &self,
+        folder: &Path,
+        (new, now): (usize, usize),
+        stands: impl Fn(&Path) -> bool,
+    ) -> bool {
+        let below = self.others.range(folder.to_owned()..);
+        let mut others = below
             .take_while(|path| path.starts_with(folder))
-            .filter(|path| path.parent() == Some(folder))
-            .all(|path| stands(path))
+            .filter(|path| path.parent() == Some(folder));
+        self.counts.get(folder) == now.checked_sub(new).as_ref() && others.all(|path| stands(path))
     }
 }
 
-/// The entries of `folder` that `known` does not hold. A tracked folder that is gone holds none.
-fn others(root: &Path, folder: &Path, known: &HashSet<&Path>) -> Option<Vec<PathBuf>> {
+/// How many entries `folder` has, and those that `known` does not hold. A tracked folder that is
+/// gone has none.
+fn entries(root: &Path, folder: &Path, known: &HashSet<&Path>) -> Option<(usize, Vec<PathBuf>)> {
     let entries = match root.join(folder).read_dir() {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Some((0, Vec::new())),
         entries => entries.ok()?,
     };
-    let mut others = Vec::new();
+    let (mut count, mut others) = (0, Vec::new());
     for entry in entries {
-        let path = folder.join(entry.ok()?.file_name());
+        let name = entry.ok()?.file_name();
+        if name == ".git" {
+            continue;
+        }
+        count += 1;
+        let path = folder.join(name);
         // A name that is no text cannot be handed to another process.
         path.as_os_str().to_str()?;
         if !known.contains(path.as_path()) {
             others.push(path);
         }
     }
-    Some(others)
+    Some((count, others))
 }

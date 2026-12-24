@@ -10,9 +10,9 @@ Changed
 
 Fixed
 
-- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
-- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. A case that is missing, new or red still ends the pass.
-- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. A file in it that a tool names still counts, and so does every folder that was there before.
+- The PostgreSQL and Docker recipes now say that a server was killed for memory right after the kill. They asked Docker, which can hear of it later than the test does. They now read the kernel's own count. A PostgreSQL server that is kept between runs says it too when it lives on, and only of the runs it served at that moment. Copy `postgres.sh` or `docker.sh` from the skill again to get it.
+- The check of a stored pass by a second run no longer takes a pass away because a case's name moved by itself, such as `test[{'b', 'a'}]` for a set or `<object at 0x7f…>`. Any other part of a name still counts, such as a plain number `0xdeadbeef`. A case that is missing, new or red still ends the pass.
+- A lint or type check no longer ends with `FG9013` when another command makes a folder that Git ignores, such as `logs/`, at the same moment. The folder still counts when it holds something for a tool of the check, such as a source file, a type stub, a config or a package, and so does every folder that was there before.
 
 ## 0.7.1
 

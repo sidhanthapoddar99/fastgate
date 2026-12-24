@@ -57,13 +57,22 @@ kernel_killed() {
   return 1
 }
 
+# Whether Docker saw the kernel kill for memory in container $1, made at $2. It answers up to a time
+# that is not over yet, so that what happened just now is in it.
+saw_kill() {
+  [ -n "$(docker events --since "$2" --until $(($(date +%s) + 1)) --filter "container=$1" \
+    --filter event=oom --format '{{.Action}}' 2> /dev/null)" ]
+}
+
 # Whether one of these containers had a process killed for memory. Docker keeps the answer for one
-# that no longer runs.
+# that no longer runs. Both start anew when Docker restarts a container, so only then its events are
+# asked: a restart alone can have another cause.
 any_killed() {
-  states=$(docker inspect --format '{{.State.OOMKilled}} {{.State.Pid}} {{.Id}}' "$@" 2> /dev/null) || :
-  while read -r known pid id; do
+  states=$(docker inspect --format '{{.State.OOMKilled}} {{.State.Pid}} {{.Id}} {{.RestartCount}} {{.Created}}' "$@" 2> /dev/null) || :
+  while read -r known pid id restarts made; do
     [ "$known" != true ] || return 0
     [ "${pid:-0}" = 0 ] || ! kernel_killed "$id" "$pid" || return 0
+    [ "${restarts:-0}" = 0 ] || ! saw_kill "$id" "$made" || return 0
   done <<STATES
 $states
 STATES

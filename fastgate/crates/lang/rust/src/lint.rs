@@ -186,6 +186,7 @@ impl Language for Rust<'_> {
             endings,
             own_files: true,
             builds: tool == Tool::Clippy,
+            sources: &["rs"],
             ..PassReads::default()
         })
     }
