@@ -134,6 +134,11 @@
               "passed": {
                 "type": "boolean"
               },
+              "started_ms": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "description": "When it started, in milliseconds since the Unix epoch. Null when nobody noted it."
+              },
               "wall_ms": {
                 "type": "number",
                 "minimum": 0
@@ -708,6 +713,7 @@
         },
         "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
         "cache": { "$ref": "#/$defs/verdict_cache" },
+        "proof": { "$ref": "envelope.json#/$defs/proof", "description": "Absent for a target with parts, each of which has its own, and for one that has no result." },
         "shadow": { "$ref": "#/$defs/shadow" },
         "reused": { "$ref": "#/$defs/reused_pass" },
         "skip_list": {
@@ -875,7 +881,8 @@
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "wall_ms": { "type": "number", "minimum": 0 },
         "reused": { "$ref": "#/$defs/reused_pass" },
-        "cache": { "$ref": "#/$defs/verdict_cache" }
+        "cache": { "$ref": "#/$defs/verdict_cache" },
+        "proof": { "$ref": "envelope.json#/$defs/proof" }
       }
     },
     "verdict": {

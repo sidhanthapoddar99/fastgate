@@ -27,7 +27,11 @@ pub enum PartReport {
         skipped: usize,
         reason: Option<StopReason>,
         /// The verified pass it reused, so none of it ran.
-        reused: Option<ReusedPass>,
+        reused: Option<Box<ReusedPass>>,
+        /// As [`TargetReport::build_mode`] of the part.
+        build_mode: Option<&'static str>,
+        /// As [`TargetReport::first_red_ms`] of the part.
+        first_red_ms: Option<u64>,
     },
     Filtered {
         name: String,
@@ -47,7 +51,7 @@ impl PartReport {
 
     pub fn reused(&self) -> Option<&ReusedPass> {
         match self {
-            Self::Result { reused, .. } => reused.as_ref(),
+            Self::Result { reused, .. } => reused.as_deref(),
             _ => None,
         }
     }
@@ -95,7 +99,7 @@ pub(super) fn run(
             req,
             parent.run,
             cache.as_deref_mut(),
-            stage.done,
+            (stage.done, stage.progress),
             parent.slice,
             parent.share,
         )
@@ -279,7 +283,7 @@ fn one(
             req,
             run,
             cache.as_deref_mut(),
-            stage.done,
+            (stage.done, stage.progress),
             part.slice,
             part.share,
         ) {
@@ -432,7 +436,9 @@ fn merge(
             filterable: leaf.filterable,
             skipped: leaf.skipped,
             reason,
-            reused: leaf.reused,
+            reused: leaf.reused.map(Box::new),
+            build_mode: leaf.build_mode,
+            first_red_ms: leaf.first_red_ms,
         }
     }
 }

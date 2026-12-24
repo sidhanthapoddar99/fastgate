@@ -90,6 +90,14 @@ exit: Some(0)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
       }
     }
   ],
@@ -295,6 +303,14 @@ exit: Some(1)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": "red",
+        "checked_why": null,
+        "first_red_ms": <ms>
       }
     }
   ],
@@ -547,6 +563,14 @@ exit: Some(1)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": "red",
+        "checked_why": null,
+        "first_red_ms": <ms>
       }
     },
     {
@@ -599,6 +623,14 @@ exit: Some(1)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
       }
     }
   ],
@@ -858,6 +890,14 @@ exit: Some(0)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": "reused",
+        "checked_why": null,
+        "first_red_ms": null
       }
     }
   ],
@@ -1159,6 +1199,14 @@ exit: Some(0)
         "build_cpu_ms": null,
         "test_ms": null,
         "lock_wait_ms": null
+      },
+      "proof": {
+        "work": null,
+        "build": null,
+        "evidence": null,
+        "checked": null,
+        "checked_why": null,
+        "first_red_ms": null
       }
     }
   ],

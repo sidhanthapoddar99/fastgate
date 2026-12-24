@@ -6,6 +6,7 @@ mod frame;
 mod grant_pressure;
 mod graph_queue;
 mod kept_costs;
+mod kept_records;
 mod killed_run;
 mod learned_memory;
 mod parts;

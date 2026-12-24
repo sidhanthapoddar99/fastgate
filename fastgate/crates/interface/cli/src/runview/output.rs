@@ -3,14 +3,15 @@
 //! names what selection left out and why.
 
 use super::Picked;
+use super::facts::Facts;
 use super::failures::{self, Failure};
 use super::overlap::{self, Ran};
+use super::proof;
 use crate::frame::spec::Outcome;
 use fastgate_base::starter::Starter;
-use fastgate_base::time::millis;
-use fastgate_run::CaseStatus;
 use fastgate_run::judge::said::Folders;
 use fastgate_run::session::{PartReport, Report, ReusedPass, TargetReport};
+use fastgate_run::{CaseStatus, TargetStatus};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -238,8 +239,8 @@ fn overlapping(s: &Shown<'_>) -> overlap::Found {
 
 /// One step in either a coordinator or a worker report.
 pub(crate) fn step(st: &fastgate_run::session::StepReport) -> Value {
-    let mut doc =
-        json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
+    let mut doc = json!({"name": st.name, "passed": st.passed, "started_ms": st.started_ms,
+            "wall_ms": ms(st.wall), "log": st.log});
     if let Some(room) = &st.start_wait {
         doc["start_wait"] = json!(room);
     }
@@ -279,28 +280,6 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
-/// What the target waited for, before and while it ran.
-fn waits(doc: &mut Value, t: &TargetReport, ran: bool) {
-    if let Some(ms) = t.in_run_queue_ms {
-        doc["in_run_queue_ms"] = json!(ms);
-        doc["in_run_queue_reason"] = json!(if ran { "serial" } else { "setup" });
-    }
-    for (key, wait) in [
-        ("others_wait_ms", t.waits.others),
-        ("broker_wait_ms", t.waits.broker),
-    ] {
-        if let Some(wait) = wait {
-            doc[key] = json!(wait.as_millis() as u64);
-        }
-    }
-    if let Some(left) = &t.left_running {
-        doc["left_running"] = json!(left);
-    }
-    if let Some(room) = &t.start_wait {
-        doc["start_wait"] = json!(room);
-    }
-}
-
 fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
     let report = shown.report;
     let mut doc = json!({
@@ -319,7 +298,8 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
-    waits(&mut doc, t, ran);
+    let facts = Facts::of(t, ran);
+    facts.write_waits(&mut doc);
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }
@@ -360,10 +340,17 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         };
         doc["settings"] = json!(report);
     }
-    let cpu = t.busy.map(|b| millis(b.cpu));
-    busy_fields(&mut doc, cpu, t.busy.map(|b| millis(b.waiting)), ms(t.wall));
-    doc["phases"] = super::phases::of(t);
-    if !t.parts.is_empty() {
+    facts.write_used(&mut doc, ms(t.wall));
+    if t.parts.is_empty() {
+        let end = proof::End {
+            note: shown.verdict_notes.get(&t.name),
+            reused: t.reused.is_some(),
+            red: t.status == TargetStatus::Failed,
+            build: t.build_mode,
+            first_red_ms: t.first_red_ms,
+        };
+        doc["proof"] = end.document();
+    } else {
         doc["parts"] = json!(
             t.parts
                 .iter()
@@ -372,32 +359,6 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport, ran: bool) -> Value {
         );
     }
     doc
-}
-
-/// What the target's cgroup measured: its CPU time and the time none of its processes ran, and
-/// from them its effective width, the cores it kept busy on average, and its waiting share of the
-/// wall time. Each is `null` when no cgroup measured it, never 0.
-pub(crate) fn busy_fields(
-    doc: &mut Value,
-    cpu_ms: Option<u64>,
-    waiting_ms: Option<u64>,
-    wall_ms: f64,
-) {
-    let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
-    doc["cpu_ms"] = json!(cpu_ms);
-    doc["idle_ms"] = json!(waiting_ms);
-    // Keep the original name for readers of earlier reports.
-    doc["waiting_ms"] = json!(waiting_ms);
-    doc["effective_width"] = json!(cpu_ms.and_then(of_wall).map(|w| round_to(w, 10.0)));
-    doc["waiting_share"] = json!(
-        waiting_ms
-            .and_then(of_wall)
-            .map(|w| round_to(w.min(1.0), 100.0))
-    );
-}
-
-fn round_to(x: f64, per: f64) -> f64 {
-    (x * per).round() / per
 }
 
 fn part_json(report: &Report, t: &TargetReport, part: &PartReport, shown: &Shown<'_>) -> Value {
@@ -410,6 +371,10 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport, shown: &Shown
         log,
         wall,
         skipped,
+        status,
+        reused,
+        build_mode,
+        first_red_ms,
         ..
     } = part
     else {
@@ -438,9 +403,18 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport, shown: &Shown
     if let Some(reused) = part.reused() {
         doc["reused"] = super::reused::document(&reused.origin, reused.passed as u64);
     }
-    if let Some(note) = shown.verdict_notes.get(name) {
+    let note = shown.verdict_notes.get(name);
+    if let Some(note) = note {
         doc["cache"] = json!(note);
     }
+    let end = proof::End {
+        note,
+        reused: reused.is_some(),
+        red: *status == TargetStatus::Failed,
+        build: *build_mode,
+        first_red_ms: *first_red_ms,
+    };
+    doc["proof"] = end.document();
     doc
 }
 

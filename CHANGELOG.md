@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+Added
+
+- **Each run records what its results rest on,** for the comparisons of runs that later versions make: which targets, parts, linters and type checks did the same work on the same files, how each was built, what the filter asked for, and when the first red result was sure. The JSON report shows it as `proof`. What fastgate does not know is `null` there, and never left out.
+- **A run that you stopped keeps which tests it had and which of them did not pass.** Before, only its times and its reason were kept. Its tests still count for no average.
+- Each run records the scripts that ran for it with their start and time, which target needed which, how long it waited for a free build folder, and which files that Git tracks were saved since the last run in the checkout.
+- The JSON report says when each step started (`steps[].started_ms`).
+
+An older fastgate can still open the store, and the runs that it writes have none of this.
+
 ## 0.7.2
 
 Changed

@@ -163,6 +163,8 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
             grant_bytes: None,
             grant_threads: None,
             picked: selected.picked.targets.clone(),
+            leaves: runview::costs::leaves(&loaded.config, &selected.picked, filter),
+            ended: Default::default(),
             saved: last_save(ctx, checkout),
         });
     }
