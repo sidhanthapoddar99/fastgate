@@ -45,6 +45,7 @@ Fixed
 - When a fresh run contradicts a kept pass (`FG6037`), a run that was already going on can no longer keep its own result from before that.
 - **Improve has suggestions for projects with very many tests too.** With more than 75,000 test times in the last runs of all its targets, such a project got no new suggestion from its runs at all. Now each target's newest runs count first, as far as that limit goes.
 - **What CTest notes of its own calls no longer costs a pass.** Each call of `ctest` writes anew how long the tests took, into `Testing/Temporary/CTestCostData.txt` of the build folder. Behind a step without `inputs`, that file counted, so a command that calls `ctest` ran again each time, also when nothing had changed. fastgate now knows CTest's own files wherever the build folder lies. Any other file in that folder still counts, because tests may write there. `fastgate check --reads` no longer lists them.
+- **A run with a write cap no longer stops because of a disk that it has not used yet.** Until the first byte goes to or from a disk, Linux names that disk without any numbers. fastgate took this for a damaged counter and ended the run with `FG8011`, "write cap cannot be measured". Now such a disk counts as nothing written.
 
 ## 0.8.0
 
