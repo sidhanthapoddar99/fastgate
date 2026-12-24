@@ -655,6 +655,7 @@ impl<'a> Run<'a> {
                 attempt,
                 before,
                 start: Start::Looked,
+                started: None,
                 environment,
                 launched,
             },
