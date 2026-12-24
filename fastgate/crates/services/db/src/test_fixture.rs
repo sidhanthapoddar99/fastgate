@@ -41,6 +41,15 @@ pub fn joined(file: &crate::RunFile) -> fastgate_diag::Result<crate::server::Ser
     crate::server::join(file)
 }
 
+/// Runs `builds` as on an account that has no watch left, for every build of this process.
+pub fn without_watches<T>(builds: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::inputs::UNWATCHED.store(true, Relaxed);
+    let built = builds();
+    crate::inputs::UNWATCHED.store(false, Relaxed);
+    built
+}
+
 pub struct Fixture {
     path: PathBuf,
     token: String,

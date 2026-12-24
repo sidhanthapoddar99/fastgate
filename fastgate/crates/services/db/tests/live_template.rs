@@ -29,8 +29,8 @@ fn db_dir() -> PathBuf {
 
 fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
     let mut build_env = BTreeMap::from([("FG_HELPER".into(), helper.into())]);
-    // Only the builders that edit a migration need its absolute path in their key.
-    if matches!(helper, "edits" | "edits-reverted") {
+    // Only the builders that write in the project need an absolute path in their key.
+    if matches!(helper, "edits" | "edits-reverted" | "beside") {
         let input = root.join("migrations/1.sql").display().to_string();
         build_env.insert("FG_INPUT".into(), input);
     }
@@ -80,6 +80,7 @@ fn templates_live() {
     references_across_schemas_pass_and_a_pinned_procedure_is_repinned(&server);
     an_input_edited_during_the_build_drops_it(&server);
     a_transient_input_edit_prevents_publication(&server);
+    a_build_that_cannot_watch_its_inputs_compares_them(&server);
     a_warm_template_rechecks_the_inputs_after_waiting(&server);
     an_unmarked_final_name_is_preserved(&server);
     build_lock::a_long_build_lock_outlasts_the_socket_timeout(&server);
@@ -210,6 +211,18 @@ fn a_transient_input_edit_prevents_publication(s: &server::Server) {
         std::fs::read_to_string(root.path().join("migrations/1.sql")).unwrap(),
         "one"
     );
+}
+
+/// An account can have no watch left. The template is built and kept all the same, also beside a file
+/// that comes to a folder above the inputs, and an edit that is undone during the build is seen.
+fn a_build_that_cannot_watch_its_inputs_compares_them(s: &server::Server) {
+    fastgate_db::test_fixture::without_watches(|| {
+        let root = project();
+        let (_, ready) = build(s, &database(root.path(), "beside", &["test_one"]));
+        ready.expect("the template is built and kept");
+        assert!(root.path().join("beside").exists(), "the build ran");
+        a_transient_input_edit_prevents_publication(s);
+    });
 }
 
 fn a_warm_template_rechecks_the_inputs_after_waiting(server: &server::Server) {
@@ -510,6 +523,12 @@ fn helper() {
         Ok("edits") => {
             let input = std::env::var("FG_INPUT").expect("input");
             std::fs::write(input, "edited during the build").expect("edit");
+            format!("CREATE TABLE {s}.t (id int);")
+        }
+        Ok("beside") => {
+            let input = std::env::var("FG_INPUT").expect("input");
+            let root = Path::new(&input).ancestors().nth(2).expect("its project");
+            std::fs::write(root.join("beside"), "").expect("written");
             format!("CREATE TABLE {s}.t (id int);")
         }
         Ok("edits-reverted") => {

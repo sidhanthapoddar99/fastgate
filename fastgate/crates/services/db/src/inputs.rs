@@ -9,7 +9,10 @@ use fastgate_diag::{Diagnostic, codes::db as code};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
+mod stamps;
 mod watch;
+#[cfg(feature = "test-fixtures")]
+pub(crate) use watch::UNWATCHED;
 pub(crate) use watch::Watch;
 
 /// Each matched file, relative to the project root with `/` separators, and its content hash, in
