@@ -74,6 +74,10 @@ pub(crate) mod systemd {
         use fastgate_exec::isolation::outcome::{RetirementError, RunError};
         use std::time::Instant;
 
+        /// A question for a higher limit. None is ever asked here.
+        #[derive(Debug, Default)]
+        pub(crate) struct Raising;
+
         /// A lease slice. None can be made here, so every method is unreachable.
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub(crate) struct Slice {
@@ -111,7 +115,12 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn raise_memory(&self, _: u64, _: Instant) -> Result<bool, String> {
+            pub(crate) fn raise_memory(
+                &self,
+                _: u64,
+                _: &mut Raising,
+                _: Instant,
+            ) -> Result<bool, String> {
                 match self.never {}
             }
 

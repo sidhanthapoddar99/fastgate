@@ -129,7 +129,7 @@ fn raises_its_limit(run: &str, high: super::super::MemoryHigh) {
         .expect("a slice");
     let owner = bind_live(&slice, &owner);
     let mut payload = start_payload(&slice);
-    let raised = slice.raise_memory(512 << 20, client::deadline());
+    let raised = slice.raise_memory(512 << 20, &mut Default::default(), client::deadline());
     let kernel = std::fs::read_to_string(slice.dir.join("memory.max"));
     let line = high.verify(&slice.dir);
     let kept = (slice.allows(256 << 20), slice.allows(513 << 20));
@@ -165,7 +165,7 @@ fn a_command_in_the_scope_may_use_the_higher_limit() {
     let holds = "read go; held=$(head -c 160000000 /dev/zero | tr '\\0' x); echo ${#held}";
     let command = ["/bin/bash".into(), "-c".into(), holds.into()];
     let child = start_in_scope(&slice, &command, Some(FIRST));
-    let raised = slice.raise_memory(1 << 30, client::deadline());
+    let raised = slice.raise_memory(1 << 30, &mut Default::default(), client::deadline());
     let scope = std::fs::read_to_string(slice.dir.join(&slice.scope).join("memory.max"));
     let ended = end_with_input(child, b"go\n");
     slice.stop_owned(&owner, false).expect("retire the slice");
