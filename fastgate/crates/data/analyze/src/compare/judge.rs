@@ -85,6 +85,31 @@ impl Verdict {
     pub fn is_clear(self) -> bool {
         matches!(self, Self::Less | Self::More)
     }
+
+    /// `24% less`, `31% more`, `3.2 times as much`, or that there is no clear difference, and
+    /// whether a clear one can be a wait for others. `by` is as [`Change::by`].
+    pub fn said(self, by: Option<f64>, can_be_waiting: bool) -> String {
+        let wait = if can_be_waiting {
+            ", can be a wait"
+        } else {
+            ""
+        };
+        format!("{}{wait}", self.differs(by))
+    }
+
+    fn differs(self, by: Option<f64>) -> String {
+        let word = |by: f64| if by < 0.0 { "less" } else { "more" };
+        match self {
+            Self::NoClearDifference => "no clear difference".to_owned(),
+            Self::TooFewRuns => "no clear difference (too few runs)".to_owned(),
+            Self::Less | Self::More => match by {
+                None => "more".to_owned(),
+                Some(by) if by >= 1.0 => format!("{:.1} times as much", by + 1.0),
+                Some(by) if by.abs() < 0.01 => format!("{:.1}% {}", by.abs() * 100.0, word(by)),
+                Some(by) => format!("{:.0}% {}", by.abs() * 100.0, word(by)),
+            },
+        }
+    }
 }
 
 /// One number on both sides, and whether it differs.
@@ -117,6 +142,11 @@ impl Change {
             verdict,
             can_be_waiting: false,
         }
+    }
+
+    /// The difference in words, as [`Verdict::said`].
+    pub fn said(&self) -> String {
+        self.verdict.said(self.by, self.can_be_waiting)
     }
 
     /// What a clear change comes to over the runs after it: below zero for less. Zero for one that

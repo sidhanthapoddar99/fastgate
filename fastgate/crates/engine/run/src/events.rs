@@ -6,19 +6,23 @@
 //! record this reader does not know, reports a case twice or leaves one running is a [`Fault`],
 //! and a run with a fault never passes. Extra fields are ignored, so a newer reporter can say more.
 
+use crate::running::Running;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use telling::Telling;
 
 mod line;
 #[cfg(test)]
 mod live_tests;
+mod telling;
 #[cfg(test)]
 mod tests;
 
-pub use line::{Case, CaseKey, End, Event, FileEnd, Outcome, Start};
+pub use line::{Case, CaseKey, End, Event, FileEnd, Now, Outcome, Start};
 
 /// The format this reader knows. A reporter raises it when an old reader would misread its lines.
 const VERSION: u32 = 1;
@@ -91,6 +95,8 @@ pub struct Events {
     faults: Vec<String>,
     /// The first broken rule. Nothing after it counts, however whole the rest of the file looks.
     broken: Option<String>,
+    /// Who else hears which cases run.
+    telling: Option<Telling>,
 }
 
 impl Events {
@@ -107,7 +113,14 @@ impl Events {
             failed: false,
             faults: Vec::new(),
             broken: None,
+            telling: None,
         }
+    }
+
+    /// Tells `running` of each case that starts and ends.
+    pub fn telling(mut self, running: &Arc<Running>) -> Self {
+        self.telling = Some(Telling::new(running));
+        self
     }
 
     /// Hands over every whole line written since the last call. A file that is not there yet has
@@ -203,6 +216,9 @@ impl Events {
         let at = |why: String| format!("line {}: {why}", self.lines);
         let event: Event = serde_json::from_slice(line).map_err(|e| at(e.to_string()))?;
         self.phase = self.phase.after(&event).map_err(at)?;
+        if let Some(telling) = &mut self.telling {
+            telling.hear(&event);
+        }
         match &event {
             Event::Begin(key) => {
                 self.open.insert(key.clone());

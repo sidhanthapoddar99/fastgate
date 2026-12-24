@@ -45,10 +45,10 @@ fn a_second_pass_on_the_same_slice_counts_only_its_own_cpu() {
     // keeps the first pass's 4 s when the second starts.
     let counter = AtomicU64::new(0);
     let read = || Sample::from(Reading::Usec(counter.load(Ordering::SeqCst)));
-    let ((), first) = watched(&read, &|| None, || {
+    let ((), first) = watched(&read, &|| None, &|_| {}, || {
         counter.store(4_000_000, Ordering::SeqCst)
     });
-    let ((), second) = watched(&read, &|| None, || {
+    let ((), second) = watched(&read, &|| None, &|_| {}, || {
         counter.store(4_500_000, Ordering::SeqCst)
     });
     let (first, second) = (
@@ -94,7 +94,7 @@ fn a_counter_that_goes_back_is_unknown_and_a_new_cgroup_counts_from_zero() {
 fn a_panic_in_the_work_stops_the_sampler_and_reaches_the_caller() {
     let read = || Sample::from(Reading::Absent);
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        watched(&read, &|| None, || panic!("the work failed"))
+        watched(&read, &|| None, &|_| {}, || panic!("the work failed"))
     }));
     assert!(caught.is_err(), "the panic comes back instead of a hang");
 }
@@ -103,7 +103,7 @@ fn a_panic_in_the_work_stops_the_sampler_and_reaches_the_caller() {
 fn the_watch_reads_while_the_work_runs_and_once_after() {
     let reads = AtomicU64::new(0);
     let read = || Sample::from(Reading::Usec(1_000 * reads.fetch_add(1, Ordering::Relaxed)));
-    let (out, used) = watched(&read, &|| Some(64), || {
+    let (out, used) = watched(&read, &|| Some(64), &|_| {}, || {
         std::thread::sleep(Duration::from_millis(250));
         7
     });
@@ -228,11 +228,11 @@ fn a_second_pass_counts_only_the_cases_that_ended_in_it() {
 #[test]
 fn a_memory_or_a_cpu_that_cannot_be_read_leaves_the_other_known() {
     let there = || Sample::from(Reading::Usec(1));
-    let ((), no_memory) = watched(&there, &|| None, || ());
+    let ((), no_memory) = watched(&there, &|| None, &|_| {}, || ());
     assert!(no_memory.busy.is_some() && no_memory.memory.is_none());
     let unread = || Sample::from(Reading::Unknown);
     let work = || std::thread::sleep(Duration::from_millis(5));
-    let ((), no_cpu) = watched(&unread, &|| Some(3), work);
+    let ((), no_cpu) = watched(&unread, &|| Some(3), &|_| {}, work);
     assert!(no_cpu.busy.is_none());
     assert_eq!(no_cpu.memory.map(Average::bytes), Some(3));
     assert_eq!(no_memory.and(no_cpu), Used::default());

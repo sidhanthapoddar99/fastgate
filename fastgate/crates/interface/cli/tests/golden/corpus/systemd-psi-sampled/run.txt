@@ -195,7 +195,24 @@ exit: Some(0)
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 12,
+        "memory_bytes": 536870912,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  }
 }
 --- stderr
 
@@ -451,7 +468,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 11,
+    "git_processes": 14,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -459,18 +476,35 @@ exit: Some(1)
     "worker_processes": 1,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
-    "input_snapshots": 1,
+    "input_snapshots": 2,
     "files_hashed": <live>,
-    "ignored_inventories": 1,
-    "ignored_walks": 1,
-    "ignored_folder_reads": 2,
+    "ignored_inventories": 2,
+    "ignored_walks": 2,
+    "ignored_folder_reads": 4,
     "ignored_record_reads": 0,
-    "ignored_files_stamped": 1,
+    "ignored_files_stamped": 2,
     "child_processes": <live>,
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 12,
+        "memory_bytes": 536870912,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  }
 }
 --- stderr
 
@@ -774,7 +808,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 13,
+    "git_processes": 16,
     "config_loads": 5,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -782,18 +816,35 @@ exit: Some(1)
     "worker_processes": 3,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
-    "input_snapshots": 1,
+    "input_snapshots": 2,
     "files_hashed": <live>,
-    "ignored_inventories": 1,
-    "ignored_walks": 1,
-    "ignored_folder_reads": 2,
+    "ignored_inventories": 2,
+    "ignored_walks": 2,
+    "ignored_folder_reads": 4,
     "ignored_record_reads": 0,
-    "ignored_files_stamped": 1,
+    "ignored_files_stamped": 2,
     "child_processes": <live>,
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 2,
+        "memory_bytes": 1342177280,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  }
 }
 --- stderr
 
@@ -1000,7 +1051,8 @@ exit: Some(0)
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": null
 }
 --- stderr
 
@@ -1059,7 +1111,8 @@ exit: Some(2)
   },
   "log": null,
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": null
 }
 --- stderr
 
@@ -1115,7 +1168,8 @@ exit: Some(2)
   },
   "log": null,
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": null
 }
 --- stderr
 
@@ -1328,7 +1382,24 @@ exit: Some(0)
     "re_execs": 1
   },
   "short_id": <live>,
-  "fastgate": "<version>"
+  "fastgate": "<version>",
+  "widths": {
+    "entries": [
+      {
+        "kind": "started",
+        "at_ms": <live>,
+        "threads": 12,
+        "memory_bytes": 536870912,
+        "queue_saw": {
+          "granted": 0.0,
+          "busy": null,
+          "starting": null,
+          "others": null
+        }
+      }
+    ],
+    "left_out": 0
+  }
 }
 --- stderr
 

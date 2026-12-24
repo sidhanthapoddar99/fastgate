@@ -237,7 +237,7 @@ cpu = "4"
 
 [target.outer]
 runner = "command"
-threads = 4
+parallel = true
 command = ["python3", "drive.py", {bin}, {receipts}, {projects}]
 timeout = "60s"
 "#

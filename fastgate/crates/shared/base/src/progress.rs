@@ -1,6 +1,10 @@
 //! What a running run does now, as the run writes it for everyone who looks at the
 //! machine's queue: a view draws it, and nothing decides a result by it.
 
+mod late;
+
+pub use late::{Late, far_over, longest_late, ran_until_stop};
+
 use fastgate_diag::room::ROOM;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -40,6 +44,15 @@ pub fn time_left(usual: Duration, spent: Duration) -> Option<Duration> {
     usual.checked_sub(spent).filter(|left| !left.is_zero())
 }
 
+/// What of a run's `targets` has gone on longest far over its usual time, at `now_ms`, in the words
+/// of [`longest_late`].
+pub fn runs_long(targets: &[Target], now_ms: u64, took: impl Fn(u64) -> String) -> Option<String> {
+    let labels: Vec<String> = targets.iter().map(Target::label).collect();
+    let named = labels.iter().zip(targets);
+    let late = named.flat_map(|(label, t)| t.late.iter().map(move |late| (label.as_str(), late)));
+    longest_late(late, now_ms, took)
+}
+
 /// `web waits for room to start a command: available memory is …`.
 pub fn waits_for_room(who: &str, why: &str) -> String {
     format!("{who} waits for {ROOM}: {why}")
@@ -71,6 +84,10 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub name: String,
+    /// The rung of a gate that it is a unit of: `lint`, `typecheck` or `check`. `None` for a test
+    /// target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rung: Option<String>,
     pub state: State,
     /// When it started; `None` while it is queued, and for a pass that was reused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,4 +109,22 @@ pub struct Target {
     /// The names of the steps it needs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// What of it has gone on far longer than it usually does, the longest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub late: Vec<Late>,
+}
+
+impl Target {
+    /// What every view calls it: `web`, or `lint clippy` for a unit of a gate's rung.
+    pub fn label(&self) -> String {
+        label(self.rung.as_deref(), &self.name)
+    }
+}
+
+/// `name` as every view shows it, with the `rung` of a gate that it is a unit of.
+pub fn label(rung: Option<&str>, name: &str) -> String {
+    match rung {
+        Some(rung) => format!("{rung} {name}"),
+        None => name.to_owned(),
+    }
 }

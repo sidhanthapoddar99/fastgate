@@ -13,7 +13,7 @@ command = ["sh", "-c", "echo go test"]
         .into()
     });
     let bin = guard.dir.path().join("bin");
-    let mise = "#!/bin/sh\ntest \"$1\" = config && echo '[]'\n";
+    let mise = "#!/bin/sh\ncase $1 in config) echo '[]';; bin-paths) ;; *) exit 1;; esac\n";
     common::write_script(&bin.join("mise"), mise);
     fs::remove_file(bin.join("go")).unwrap();
     std::os::unix::fs::symlink(bin.join("mise"), bin.join("go")).unwrap();

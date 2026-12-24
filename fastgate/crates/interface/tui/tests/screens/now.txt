@@ -58,8 +58,8 @@
  │ Processor      72% │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Starts       in ~28s at the earliest, by  │
  │ Memory         65% │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              the usual times of what runs │
  │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │              now                          │
- │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │                                           │
- │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ ── Full reason ────────────────────────── │
+ │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ ───────────────────────────────────────── │
+ │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ Full reason                               │
  │ ○ this project     │ │            10 minutes ago      now            │ │ fastgate queue why 1a2417b5d8d-43a99  ⧉ c │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 8 below, J or the wheel ─╯
 
@@ -97,11 +97,11 @@
  │                    │ │ ✓  ● harbor     gate            slot-3    ● Agy        14s   13:31 │ │              3.9 GiB  over its usual time                    │
  │                    │ │ ✗  ● harbor     api             slot-2    ● Claude  2m 31s   13:14 │ │ Starts       in ~28s at the earliest, by the usual times of  │
  │                    │ ╰────────────────────────────────────────────────────────────────────╯ │              what runs now                                   │
- │ Machine            │ ╭ Machine, last 10 minutes ─────────────────── █ fastgate  █ others ─╮ │                                                              │
- │ Processor      72% │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ── Full reason ───────────────────────────────────────────── │
+ │ Machine            │ ╭ Machine, last 10 minutes ─────────────────── █ fastgate  █ others ─╮ │ ──────────────────────────────────────────────────────────── │
+ │ Processor      72% │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ Full reason                                                  │
  │ ━━━━━━━━━━╸━━╸──── │ │ 72% now           ▃▄▂▄▃                     ▂▁▃▄▂▂▂                │ │ fastgate queue why 1a2417b5d8d-43a99  ⧉ c                    │
- │ 18.8/23.1/32       │ │           ┈┈┈┈▂▆▇▄▅▆▆▆▆▄▃▆▂▁┈┈┈┈┈┈┈┈┈┈┈┈▂▄▄▂▄▅▆▆▆▅▄▇▅▄▅ 16 threads │ │                                                              │
- │                    │ │            ▄▇▄▆███████████▆▄▂▄▂▃  ▁  ▃▅▆▄▆███████████▆▇            │ │ ── Last runs of web ──────────────────────────────────────── │
+ │ 18.8/23.1/32       │ │           ┈┈┈┈▂▆▇▄▅▆▆▆▆▄▃▆▂▁┈┈┈┈┈┈┈┈┈┈┈┈▂▄▄▂▄▅▆▆▆▅▄▇▅▄▅ 16 threads │ │ ──────────────────────────────────────────────────────────── │
+ │                    │ │            ▄▇▄▆███████████▆▄▂▄▂▃  ▁  ▃▅▆▄▆███████████▆▇            │ │ Last runs of web                                             │
  │ Memory         65% │ │            ███████████████████▆▅▇▇▃▃▄▆▇████████████████          0 │ │ Usual        58s, at the │                                   │
  │ ━━━━━━━━━━━╸────── │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ 14:24     ✗ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────│     52s  │
  │ 18.6/41.3/64.0 GiB │ │ 65% now    ▁▁                             ▁▁▁▁▁▁▁                  │ │ Fri 16:48 ✓ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────│     52s  │
@@ -153,7 +153,7 @@
  │ ○ this project     │ │            10 minutes ago      now            │ │ Holds up     harbor · web in slot-2 and   │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 3 below, J or the wheel ─╯
 
- ↑↓ select  Enter its runs  / find  s sort  c copy  p project                                         ? explain  q quit
+ ↑↓ select  Enter its runs  / find  s sort  c copy  Tab graph  p project                              ? explain  q quit
 === A finished run is selected, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Now   What is running, and why is something waiting?
@@ -202,11 +202,11 @@
  │ Settings           │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │                                           ▐
  │ In force         8 │ ╰───────────────────────────────────────────────╯ │ Time         58s                          ▐
  │ Global        !1 9 │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Reused       0 of 1                       ▐
- │ Project          · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │                                           ▐
- │ Project local    · │ │ 72% now                                       │ │ ── Run it again ───────────────────────── ▐
+ │ Project          · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ───────────────────────────────────────── ▐
+ │ Project local    · │ │ 72% now                                       │ │ Run it again                              ▐
  │ Export           · │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ fastgate run web  ⧉ c                     ▐
- │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │                                           ▐
- │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ ── What it used ───────────────────────── │
+ │                    │ │           ┈┈┈▅▃▇▇▅▁▁┈┈┈┈┈┈┈▄▃▇▇▅▇▅ 16 threads │ │ ───────────────────────────────────────── ▐
+ │ Help             ? │ │            ▂▇▆█████▃▅    ▁▇▆█████▄            │ │ What it used                              │
  │ Integrations     · │ │            ▃████████▅▇▁▄▄▂████████            │ │ Threads      9.0 of 24 busy on average    │
  │                    │ │            ███████████▄▄▆█████████          0 │ │              ━━━━━━━━━───────────────     │
  │                    │ │ Memory    ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 64.0 GiB   │ │ Idle         62% of the thread time it    │
@@ -215,11 +215,11 @@
  │ Memory         65% │ │           ┈███▆▄▂┈┈┈┈┈▂▃▅▇███████▆ 32.0 GiB   │ │              at most of 24.0 GiB          │
  │ Writes    212 MB/s │ │            ███████▇▇▇█████████████            │ │              ━━━╸━━╸─────────────────     │
  │                    │ │            ▇▆▅▃█████████▁▄▅▇██▇▆▄▂            │ │ Written      1.9 GB to disk               │
- │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │                                           │
- │ ○ this project     │ │            10 minutes ago      now            │ │ ── Why it failed ──────────────────────── │
+ │ fastgate slot-3    │ │            █████▆▄▃▃▃▄▆▇██████████        0   │ │ ───────────────────────────────────────── │
+ │ ○ this project     │ │            10 minutes ago      now            │ │ Why it failed                             │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰────────────── ↓ 18 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project                                  ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project                       ? explain  q quit
 === No usual time, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
@@ -250,11 +250,11 @@
  │ Help             ? │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ Starts       nobody knows: a run that     ▐
  │ Integrations     · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              holds it has no usual time   ▐
  │                    │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              yet                          ▐
- │                    │ ╰───────────────────────────────────────────────╯ │                                           ▐
- │ Machine            │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ ── Full reason ────────────────────────── ▐
+ │                    │ ╰───────────────────────────────────────────────╯ │ ───────────────────────────────────────── ▐
+ │ Machine            │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Full reason                               ▐
  │ Processor      72% │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │ fastgate queue why 1a2417b5d8d-43a99  ⧉ c ▐
- │ Memory         65% │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │                                           ▐
- │ Writes    212 MB/s │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ ── Last runs of web ───────────────────── ▐
+ │ Memory         65% │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │ ───────────────────────────────────────── ▐
+ │ Writes    212 MB/s │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ Last runs of web                          ▐
  │                    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ Usual        58s, at the │                │
  │ fastgate slot-3    │ │            10 minutes ago      now            │ │ 14:24     ✗ ━━━━━━━━━━━━━━━━━━──     52s  │
  │ ○ this project     │ │                                               │ │ Fri 16:48 ✓ ━━━━━━━━━━━━━━━━━━──     52s  │

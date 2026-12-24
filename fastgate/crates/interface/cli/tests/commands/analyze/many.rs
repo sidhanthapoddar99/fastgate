@@ -61,6 +61,30 @@ fn a_store_and_its_export_have_the_same_numbers_in_every_view() {
 }
 
 #[test]
+fn the_core_time_that_nobody_measured_is_one_number_of_targets() {
+    let sample = Sample::new();
+    let (project, root) = (project(&sample), sample.dir.path().display().to_string());
+    let mut lacks = run(&project, &root, "aaaa00000001", 9);
+    lacks.targets[0].cpu = Err("not measured".into());
+    lacks.targets.push(lacks.targets[0].clone());
+    lacks.targets[1].target = "u".into();
+    let whole = |id: &str, minutes| run(&project, &root, id, minutes);
+    let mut kept = vec![lacks];
+    kept.extend([("bbbb00000002", 8), ("cccc00000003", 7)].map(|(id, at)| whole(id, at)));
+    sample.keep(&kept);
+    let text = stdout(&sample.run(&["analyze"]));
+    for part in [
+        "(2 targets unknown)",
+        "of these runs, 2 targets lack their core time",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let read = analyze(&sample, &[])["read"].take();
+    let lacking = json!({"stages": 0, "core": 1, "core_targets": 2, "threads": 0});
+    assert_eq!(read["lacking"], lacking);
+}
+
+#[test]
 fn time_goes_by_day_unless_something_else_is_named() {
     let sample = Sample::new();
     busy(&sample);

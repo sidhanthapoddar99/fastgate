@@ -23,6 +23,10 @@ const IMBALANCE_MAX_PEER_SHARE_BP: u64 = 6_000;
 /// A one-second separation keeps scheduler startup noise out of the result.
 const IMBALANCE_MIN_GAP_MS: u64 = 1_000;
 
+/// The evidence of a long test: its time, and what its target needs for the others.
+pub(super) const MEDIAN: &str = "median_ms";
+pub(super) const PEER_FLOOR: &str = "peer_floor_ms";
+
 type TimedCases<'a> = Vec<(&'a Case, u64)>;
 
 pub(super) fn detect(target: &Target, found: &mut Vec<Insight>) {
@@ -125,8 +129,8 @@ fn pole_insight(target: &Target, pole: Pole<'_>, width: u64, scope: PoleScope<'_
         target.unit(),
         Some(&pole.case.name),
         [
-            ("median_ms", pole.case_ms),
-            ("peer_floor_ms", pole.peer_floor_ms),
+            (MEDIAN, pole.case_ms),
+            (PEER_FLOOR, pole.peer_floor_ms),
             ("width", width),
             (
                 "program_scope",
@@ -161,10 +165,16 @@ fn long_tail(target: &Target, cases: &[(&Case, u64)], total: u64) -> Option<Insi
         [("tail_cases", count(tail)), ("cases", count(cases.len())),
          ("tail_case_ms", case_ms), ("total_case_ms", total), ("share_bp", share)],
         share,
-        format!(
-            "Review the {} slowest cases in {}. They account for {} of measured case time. Split the slow tests or move them to a separate target.",
-            tail, printable(&target.name), percent(share),
-        ),
+        match tail {
+            1 => format!(
+                "Review the slowest case in {}. It accounts for {} of measured case time. Split it or move it to a separate target.",
+                printable(&target.name), percent(share),
+            ),
+            _ => format!(
+                "Review the {} slowest cases in {}. They account for {} of measured case time. Split the slow tests or move them to a separate target.",
+                tail, printable(&target.name), percent(share),
+            ),
+        },
     ))
 }
 

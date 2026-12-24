@@ -15,7 +15,7 @@ fn check(case: &mut Case) -> BTreeMap<String, Check> {
     run.kind = RunKind::Command {
         argv: vec!["cargo".into()],
         junit: false,
-        threads: None,
+        parallel: None,
     };
     let check = Check {
         failed: run.clone(),
@@ -45,7 +45,7 @@ fn ran(
     });
     run.mark("t", Mark::Start);
     if checked.status == TargetStatus::Failed {
-        run.mark_red("t");
+        run.mark_red("t", None);
     }
     let ran = BTreeMap::from([("t".to_owned(), checked)]);
     let note = run.finish_checks(ran, Ok(())).notes.remove("t").unwrap();

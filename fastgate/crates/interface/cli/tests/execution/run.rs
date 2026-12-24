@@ -161,7 +161,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 }
 
 #[test]
-fn a_command_reaches_its_ceiling_alone_and_beside_a_default_leaf() {
+fn a_command_gets_the_whole_run_alone_and_the_rest_beside_a_default_leaf() {
     let s = crate::queue::sample();
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
@@ -171,7 +171,7 @@ cpu = "4"
 
 [target.wide]
 runner = "command"
-threads = 3
+parallel = true
 command = ["sh", "width-proof", "wide"]
 
 [target.default]
@@ -185,10 +185,13 @@ command = ["sh", "width-proof", "default"]
         r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
     );
     let wide = s.dir.path().join("wide");
-    for targets in [&["run", "wide"][..], &["run", "wide", "default"][..]] {
+    for (targets, width) in [
+        (&["run", "wide"][..], "4"),
+        (&["run", "wide", "default"][..], "3"),
+    ] {
         let (doc, out) = s.json(targets);
         assert_eq!(code(&out), 0, "{doc}");
-        assert_eq!(std::fs::read_to_string(&wide).unwrap(), "3");
+        assert_eq!(std::fs::read_to_string(&wide).unwrap(), width);
         std::fs::remove_file(&wide).expect("remove this run's width witness");
     }
     assert_eq!(
@@ -208,7 +211,7 @@ cpu = "2"
 
 [target.wide]
 runner = "command"
-threads = 3
+parallel = true
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 "#,
     )
@@ -230,7 +233,7 @@ fn command_ceilings_share_the_grant_between_ready_targets() {
             r#"
 [target.{name}]
 runner = "command"
-threads = 8
+parallel = true
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS > {name}"]
 "#
         ));
@@ -341,20 +344,23 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = crate::queue::sample();
     let config = r#"
+[share]
+cpu = "4"
+
 [step.build]
 outputs = ["built"]
 command = ["sh", "-ec", 'touch built; echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
 
 [target.small]
 runner = "command"
-threads = 1
+parallel = false
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > small-width"]
 env.CARGO_BUILD_JOBS = "7"
 needs = ["build"]
 
 [target.wide]
 runner = "command"
-threads = 3
+parallel = true
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > wide-width"]
 needs = ["build"]
 "#;
@@ -366,12 +372,12 @@ needs = ["build"]
     assert!(
         build_log
             .lines()
-            .any(|line| line == "build-width:3 3 3 3 3"),
+            .any(|line| line == "build-width:4 4 4 4 4"),
         "{build_log}"
     );
     for (file, expected) in [
         ("small-width", "1 7 1 1 1\n"),
-        ("wide-width", "3 3 3 3 3\n"),
+        ("wide-width", "4 4 4 4 4\n"),
     ] {
         assert_eq!(
             std::fs::read_to_string(s.dir.path().join(file)).unwrap(),
@@ -386,7 +392,7 @@ fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment
     let config = r#"
 [target.t]
 runner = "command"
-threads = 2
+parallel = true
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > width"]
 "#;
     crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
@@ -412,7 +418,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TES
     assert_eq!(passed["exit_code"], 0, "{passed}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
-        "2 2 2 2 2\n"
+        "3 3 3 3 3\n"
     );
 }
 
@@ -1145,7 +1151,7 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     let s = crate::queue::sample();
     let config = ["first", "second"]
         .map(|name| {
-            format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nthreads = 16\n")
+            format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\nparallel = true\n")
         })
         .concat();
     let config = format!("[share]\ncpu = '1'\n{config}");
@@ -1171,7 +1177,7 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     );
 }
 
-/// A capped command starts beside a wide build on its whole cap, because a build holds no slot.
+/// A command of one thread starts beside a wide build, because a build holds no slot.
 /// Once the build retires, the run gives back every thread the command does not hold, while the
 /// command still runs.
 #[test]
@@ -1179,8 +1185,7 @@ fn a_narrow_tail_returns_unused_threads_once_the_wide_build_retires() {
     let s = crate::queue::sample();
     std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
     let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
-    // The tail waits until the run has narrowed to the two threads it holds, then copies the lease
-    // record.
+    // The tail waits until the run has narrowed to the thread it holds, then copies the lease record.
     common::cargo::write_workspace(
         s.dir.path(),
         &[("one", "[lib]\ndoctest=false\n", "#[test] fn works() {}")],
@@ -1195,12 +1200,12 @@ cpu = "8"
 runner = "rust"
 manifest = "Cargo.toml"
 packages = ["one"]
-threads = 8
+parallel = true
 
 [target.tail]
 runner = "command"
-command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
-threads = 2
+command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":1[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
+parallel = false
 "#,
         toml_string(store.root().join("leases").to_str().unwrap())
     );
@@ -1215,7 +1220,7 @@ threads = 2
     assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
     let record: Value =
         serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
-    assert_eq!(record["remaining_threads"], 2, "{record}");
+    assert_eq!(record["remaining_threads"], 1, "{record}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
 }
 
@@ -1254,7 +1259,7 @@ fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
 [target.{name}]
 runner = "command"
 needs = ["prep"]
-threads = 1
+parallel = false
 command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
 "#
             )
@@ -1269,7 +1274,7 @@ command = ["sh", "-c", '{step}', "sh", {leases}]
 
 [target.beside]
 runner = "command"
-threads = 4
+parallel = true
 timeout = "60s"
 command = ["sh", "-c", '{beside}; touch beside.done']
 {}{}"#,

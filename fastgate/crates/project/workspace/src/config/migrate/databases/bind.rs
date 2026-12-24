@@ -12,17 +12,20 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 pub(super) struct Shared {
     all: Vec<String>,
     by_file: BTreeMap<PathBuf, Vec<String>>,
-    threads: Option<Item>,
-    threads_by_file: BTreeMap<PathBuf, Item>,
+    width: Option<Item>,
+    width_by_file: BTreeMap<PathBuf, Item>,
 }
 
 impl Shared {
-    fn threads<'a>(&'a self, target: &'a dyn TableLike, file: &Path) -> Option<&'a Item> {
-        let own = target
-            .get("threads")
-            .or_else(|| self.threads_by_file.get(file));
-        own.or(self.threads.as_ref())
+    fn width<'a>(&'a self, target: &'a dyn TableLike, file: &Path) -> Option<&'a Item> {
+        let own = width(target).or_else(|| self.width_by_file.get(file));
+        own.or(self.width.as_ref())
     }
+}
+
+/// What a table says of the workers: an old number, or whether there may be more than one.
+fn width(table: &dyn TableLike) -> Option<&Item> {
+    table.get("threads").or_else(|| table.get("parallel"))
 }
 
 pub(super) fn boundaries(docs: &[(&Old, DocumentMut)]) -> Result<Shared, String> {
@@ -51,13 +54,11 @@ pub(super) fn boundaries(docs: &[(&Old, DocumentMut)]) -> Result<Shared, String>
         if let Some(all) = doc.get("boundaries").and_then(|all| all.get("resources")) {
             shared.all = names(all, &shown.to_string())?;
         }
-        if let Some(own) = doc.get("threads") {
-            shared
-                .threads_by_file
-                .insert(file.path.clone(), own.clone());
+        if let Some(own) = width(doc.as_table()) {
+            shared.width_by_file.insert(file.path.clone(), own.clone());
         }
-        if let Some(all) = doc.get("boundaries").and_then(|all| all.get("threads")) {
-            shared.threads = Some(all.clone());
+        if let Some(all) = every.and_then(width) {
+            shared.width = Some(all.clone());
         }
     }
     Ok(shared)
@@ -107,8 +108,8 @@ pub(super) fn targets(
         let workers = match target.get("worker-urls-env") {
             None => None,
             Some(variable) => {
-                let threads = shared.threads(target, &file.path);
-                Some(pool(threads, variable, database, &at, pools)?)
+                let width = shared.width(target, &file.path);
+                Some(pool(width, variable, database, &at, pools)?)
             }
         };
         let resource = match workers {
@@ -140,22 +141,28 @@ pub(super) fn targets(
     Ok(copies)
 }
 
-/// The most workers a target starts, whose servers and the runner's become one resource. The target
-/// keeps its `threads`, which caps the workers of a range as it did on the broker.
+/// The most workers that the broker gives a server each.
+const MOST_WORKERS: u32 = 15;
+
+/// The most workers a target starts, whose servers and the runner's become one resource.
 fn pool(
-    threads: Option<&Item>,
+    width: Option<&Item>,
     variable: &Item,
     database: &str,
     at: &str,
     pools: &mut Pools,
 ) -> Result<u32, String> {
-    let count = threads
-        .and_then(Item::as_integer)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|n| *n > 0);
-    let count = count.ok_or_else(|| {
-        format!("{at}: a resource names the most servers it starts; set `threads` to the most workers first")
-    })?;
+    let count = match width.and_then(Item::as_value) {
+        None | Some(Value::Boolean(_)) => {
+            let alone = width.and_then(Item::as_bool) == Some(false);
+            if alone { 1 } else { MOST_WORKERS }
+        }
+        Some(number) => number
+            .as_integer()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("{at}: its `threads` is no number of threads"))?,
+    };
     let variable = variable.as_str().unwrap_or_default().to_owned();
     let held = pools
         .entry((database.to_owned(), count))

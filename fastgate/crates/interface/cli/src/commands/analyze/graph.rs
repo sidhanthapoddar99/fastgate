@@ -30,7 +30,7 @@ pub(super) const DOC: Doc = Doc {
         run: "fastgate analyze graph --since yesterday",
         does: "Exit 2: yesterday is no time; 24h, a day such as 2026-12-19 or a release such as 0.7.0 is",
     }],
-    related: &["analyze", "analyze reuse", "why"],
+    related: &["analyze", "analyze reuse", "projects"],
     exit_codes: &[
         (0, "the runs were read, whatever the graph would have done"),
         (2, "a wrong filter, or a zip that is no export"),

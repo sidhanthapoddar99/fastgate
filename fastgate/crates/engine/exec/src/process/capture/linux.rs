@@ -303,8 +303,7 @@ impl Session {
             cap: Some(limit),
             grace: GRACE,
         };
-        let stop_grace =
-            crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
+        let stop_grace = crate::process::stop_grace(1);
         let begun = launcher(command, slice.as_ref(), &marker).and_then(|mut command| {
             if let Some([out, err]) = streams {
                 command.stdout(out).stderr(err);

@@ -30,12 +30,14 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| graph.state(id) == Some(State::Ready))
             .cloned();
+        let grant = self.service_grant();
         RunServices::new(
             self.work.loaded,
             jobs,
-            self.service_grant().memory(),
+            grant.memory(),
             false,
             self.work.filter,
+            grant.case_copies(),
         )
         .map_err(fault)
     }

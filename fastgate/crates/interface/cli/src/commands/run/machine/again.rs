@@ -38,7 +38,7 @@ type Lease<'a> = (&'a [(String, String)], Stands);
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
     leaves: Vec<Reused>,
-    lease: &[(String, String)],
+    lease: Lease<'_>,
     (root, config, languages): (&Path, &Config, &Languages<'_>),
     (mut verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
 ) -> BTreeMap<String, Moved> {
@@ -48,7 +48,7 @@ pub(in crate::commands::run) fn moved(
     for (leaf, after_steps) in leaves {
         let name = leaf.0.clone();
         if let Some(verdicts) = &mut verdicts
-            && let Some(job) = keyed_leaf(leaf, (lease, Stands::Inside), (root, config, languages))
+            && let Some(job) = keyed_leaf(leaf, lease, (root, config, languages))
         {
             if after_steps.is_some() {
                 verdicts.tell_after_steps(&name, after_steps.map(Ok));
@@ -83,15 +83,15 @@ pub(crate) fn keyed_leaf(
 
 /// Ends the passes of `leaves`, which were red in a run that looked for no pass of them, over files
 /// that count as unknown when they were written after `since`. Each can have one for itself and one
-/// below the steps of every target it is a part of.
+/// below the steps of every target it is a part of. Says whether none of them can answer any more.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
     lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
-    (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
-) {
+    (verdicts, since): (&mut verdict_cache::Run<'_>, SystemTime),
+) -> bool {
     let (asked, unkeyed) = red_jobs(leaves, lease, place);
-    verdicts.failed(asked, &unkeyed, Some(since));
+    verdicts.failed(asked, &unkeyed, Some(since))
 }
 
 /// Every pass that one of `leaves` can have, and the leaves that nothing can key.
@@ -135,7 +135,7 @@ impl Work<'_> {
         home: &Home,
         dir: &Folder,
         leaves: Vec<Reused>,
-        held: Option<&fastgate_queue::Lease>,
+        (held, stands): (Option<&fastgate_queue::Lease>, Stands),
     ) -> BTreeMap<String, Moved> {
         let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
             return BTreeMap::new();
@@ -144,20 +144,32 @@ impl Work<'_> {
         self.deciding(home, dir, args, held, |verdicts, config, languages| {
             let since = since(self.answered, self.run_id);
             let place = (self.loaded.root.as_path(), config, languages);
-            moved(leaves, &lease, place, (verdicts, since))
+            moved(leaves, (&lease, stands), place, (verdicts, since))
         })
     }
 }
 
 impl Work<'_> {
-    /// Those of the run's targets, each answered whole, whose pass no longer matches.
-    pub(in crate::commands::run) fn answers_moved(&self, home: &Home) -> BTreeMap<String, Moved> {
+    /// Whether stored passes answered a part of the run before it asked the queue. Until its grant
+    /// came, a run in another worktree could end one of them.
+    pub(in crate::commands::run) fn waited_with_answers(&self) -> bool {
+        self.answered
+            .is_some_and(|answered| !answered.passes.is_empty())
+    }
+
+    /// Those of the run's targets, each answered whole, whose pass no longer matches. This process
+    /// `stands` outside a lease or inside one.
+    pub(in crate::commands::run) fn answers_moved(
+        &self,
+        home: &Home,
+        stands: Stands,
+    ) -> BTreeMap<String, Moved> {
         let rests_on = |name| self.answered?.passes.get(name)?.pass.after_steps.clone();
         let leaves = self.picked.targets.iter();
         let leaves = leaves.map(|name| ((name.clone(), Vec::new()), rests_on(name)));
         let leaves: Vec<Reused> = leaves.collect();
         match self.looking_from(home) {
-            Some(dir) => self.moved(home, &dir, leaves, None),
+            Some(dir) => self.moved(home, &dir, leaves, (None, stands)),
             None => leaves
                 .into_iter()
                 .map(|((name, _), _)| (name, Moved::default()))
@@ -166,14 +178,16 @@ impl Work<'_> {
     }
 }
 
-/// Takes back each pass in `report` that `look` finds moved, when anything of the run ran.
+/// Takes back each pass in `report` that `look` finds moved, when anything of the run ran or it
+/// `waited` with some of them in its hands.
 pub(in crate::commands::run) fn check(
     config: &Config,
     (report, notes): (&mut Report, &mut Notes),
+    waited: bool,
     look: impl FnOnce(Vec<Reused>) -> BTreeMap<String, Moved>,
 ) {
     let ran = |target: &session::TargetReport| target.reused.is_none();
-    if report.steps.is_empty() && !report.targets.iter().any(ran) {
+    if !waited && report.steps.is_empty() && !report.targets.iter().any(ran) {
         return;
     }
     let leaves = |target: &session::TargetReport| -> Vec<Reused> {
@@ -254,7 +268,7 @@ paths = ['**']
 boundary = 'all'
 runner = 'command'
 command = ['true']
-threads = 4
+parallel = true
 [target.own]
 boundary = 'all'
 runner = 'command'
@@ -264,7 +278,7 @@ env.CARGO_BUILD_JOBS = '3'
 boundary = 'all'
 runner = 'command'
 per-file = { command = ['true', '{file}'], files = ['src/*.rs'] }
-threads = 2
+parallel = true
 [target.crate]
 boundary = 'all'
 runner = 'rust'

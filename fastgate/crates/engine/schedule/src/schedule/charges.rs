@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default)]
 pub(super) struct Charges {
     bytes: u64,
+    /// The part of `bytes` that the measured use of the budget has in it already.
+    used: u64,
     services: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
 }
 
@@ -24,9 +26,18 @@ impl Charges {
             .fold(0u64, |total, (_, bytes)| total.saturating_add(*bytes))
     }
 
-    /// What other commitments already occupy when considering this ticket.
+    /// What other commitments may still take when considering this ticket: all of them, less what
+    /// was seen in use.
     pub(super) fn other(&self, t: &Ticket) -> u64 {
-        self.bytes.saturating_sub(self.covered(t))
+        self.bytes
+            .saturating_sub(self.covered(t))
+            .saturating_sub(self.used)
+    }
+
+    /// As [`Self::take`], for a run that the measured use of the budget holds `used` bytes of.
+    pub(super) fn take_used(&mut self, t: &Ticket, bytes: u64, used: u64) {
+        let debit = self.take(t, bytes);
+        self.used = self.used.saturating_add(used.min(debit));
     }
 
     pub(super) fn take(&mut self, t: &Ticket, bytes: u64) -> u64 {

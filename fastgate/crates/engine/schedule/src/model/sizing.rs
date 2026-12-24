@@ -5,6 +5,12 @@ use super::{Ask, Budget, Cap};
 use fastgate_base::amount::Amount;
 
 impl Ask {
+    /// Asks for no more than `threads`, and waits for no more either.
+    pub fn at_most(&mut self, threads: u32) {
+        self.threads_max = self.threads_max.min(threads);
+        self.threads_min = self.threads_min.min(self.threads_max);
+    }
+
     /// A resource-only ask, before a caller adds tool-specific claims.
     pub fn resources(threads_max: u32, memory: u64) -> Self {
         Self {

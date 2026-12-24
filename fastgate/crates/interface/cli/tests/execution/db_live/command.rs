@@ -296,7 +296,7 @@ fn a_copy_that_is_not_dropped_gives_its_room_back_or_stops_every_wait_for_it() {
     let hooks = "after-copy = { command = [\"sh\", \"copy.sh\"] }\n\
         before-drop = { command = [\"sh\", \"drop.sh\"] }";
     room_for_one(&project, hooks);
-    files_at_once(&project, 1);
+    files_at_once(&project, false);
     commit(dir_of(&project), "hooks on a server with room for one copy");
     let run = |flags: &[&str]| {
         let out = project
@@ -336,10 +336,10 @@ fn a_copy_that_is_not_dropped_gives_its_room_back_or_stops_every_wait_for_it() {
     };
     project.write("drop.sh", "exit 4\n");
     stranded("one file after the other");
-    project.configure("threads = 1", "threads = 2");
+    project.configure("parallel = false", "parallel = true");
     commit(dir_of(&project), "two files at once");
     stranded("a file that waits for the other's room");
-    project.configure("threads = 2", "threads = 1");
+    project.configure("parallel = true", "parallel = false");
     project.write("copy.sh", "exit 5\n");
     commit(dir_of(&project), "a setup that fails");
     stranded("a failed setup");
@@ -429,15 +429,15 @@ fn room_for_one(project: &Project, hooks: &str) {
     std::fs::write(file, limits).unwrap();
 }
 
-/// A per-file target on the database whose files run `threads` at a time.
-fn files_at_once(project: &Project, threads: u32) {
+/// A per-file target on the database whose files run side by side when it is `parallel`.
+fn files_at_once(project: &Project, parallel: bool) {
     project.write("mark.sh", "touch \"$SEEN/ran-$(basename \"$1\")\"\n");
     for file in ["cases/one.txt", "cases/two.txt"] {
         project.write(file, "");
     }
     let target = format!(
         "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
-         threads = {threads}\ntimeout = \"90s\"\n\
+         parallel = {parallel}\ntimeout = \"90s\"\n\
          per-file = {{ files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{{file}}\"] }}\n\n\
          [cache]"
     );

@@ -35,7 +35,10 @@ pub(crate) const OBJECTS: &str = "compiled";
 pub(crate) const USED: &str = "used";
 /// The folder of the passes that test programs keep under their own keys, which every checkout of
 /// the project shares.
-pub(crate) const PASSES: &str = "passes";
+pub(crate) const PASSES: &str = "program-passes";
+/// Where fastgate before 0.7.3 keeps its own. It takes a pass by the key alone, and reads no mark of a
+/// red end.
+pub(crate) const UNMARKED: &str = "passes";
 /// The link to this fastgate, the settings of `fastgate __compile` and the line each of its calls
 /// notes.
 pub(crate) const FASTGATE: &str = "fastgate";

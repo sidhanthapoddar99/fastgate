@@ -53,6 +53,10 @@ impl App {
             Enter::Setting => self.open_setting(None),
             Enter::Choose(key) => self.open_setting(Some(&key)),
             Enter::Copy => self.copy(),
+            Enter::LeftOut => {
+                self.left_out();
+                Vec::new()
+            }
             Enter::CheckUpdates => self.check_updates(),
             Enter::InstallUpdate => self.install_update(),
             Enter::Export => self.start_export(),
@@ -218,9 +222,12 @@ impl App {
         } else if let Some(place) = self.trail.pop() {
             *self.state_mut() = place.onto;
             self.page = place.page;
+            // How a run is drawn is no part of the place.
+            let shape = std::mem::take(&mut self.scope.shape);
             self.scope = place.scope;
+            self.scope.shape = shape;
             self.need = Need::Document;
-        } else if self.scope.project.take().is_some() {
+        } else if self.scope.project_on_mut(self.page).take().is_some() {
             self.need = Need::Person;
         } else {
             self.step(Step::Out);

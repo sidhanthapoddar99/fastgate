@@ -501,10 +501,10 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
         Page::Speed => (5, 13),
         Page::Disk => (4, 16),
         Page::Activity => (3, 12),
-        Page::Improve => (4, 15),
+        Page::Improve | Page::Analytics => (4, 15),
         Page::Vulnerabilities => (5, 13),
         Page::Global | Page::Project | Page::Local | Page::InForce => (2, 4),
-        Page::RemoteCi | Page::Analytics | Page::SlopGuard | Page::CodeQuality => (2, 4),
+        Page::RemoteCi | Page::SlopGuard | Page::CodeQuality => (2, 4),
         Page::Integrations | Page::Export => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10

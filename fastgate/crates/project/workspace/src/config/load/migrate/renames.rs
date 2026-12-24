@@ -1,5 +1,7 @@
 //! Old-to-new config key table and canonical key lookup.
 
+use super::numbers;
+
 /// One renamed key, dotted as a file spells it. No old or new key holds a quoted part.
 pub(in crate::config) struct Rename {
     pub old: &'static str,
@@ -94,16 +96,23 @@ pub(in crate::config) fn older_names(key: &str) -> Vec<String> {
     let testing = key.strip_prefix("test.");
     let testing = testing.map(|rest| format!("testing.{rest}"));
     let moved = moved().filter(|(_, new)| *new == key);
+    let number = key.strip_suffix(numbers::NEW);
+    let number = number.map(|table| format!("{table}{}", numbers::OLD));
     moved
         .map(|(old, _)| old.to_owned())
         .chain(testing)
+        .chain(number.filter(|old| canonical_key(old).as_deref() == Some(key)))
         .collect()
 }
 
 /// Maps a legacy dotted key (or `[testing]` spelling) to its canonical dotted key, when one exists.
 pub(crate) fn canonical_key(key: &str) -> Option<String> {
     if let Some(rest) = key.strip_prefix("testing.") {
-        return Some(format!("test.{rest}"));
+        let key = format!("test.{rest}");
+        return Some(numbers::today(&key).unwrap_or(key));
+    }
+    if let Some(key) = numbers::today(key) {
+        return Some(key);
     }
     if key == "testing" {
         return Some("test".into());

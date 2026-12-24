@@ -5,6 +5,7 @@ use super::rows::failing;
 use super::{CaseStatus, Judged, Why};
 use crate::contract::Listing;
 use crate::judge::evidence::Evidence;
+use crate::running::Long;
 use fastgate_diag::{Code, Diagnostic, codes::run as code};
 
 /// One kind of case that did not pass: its status, the reasons that count (any when empty), and
@@ -98,10 +99,12 @@ pub(super) fn end_faults(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnos
     };
     let own_cap = matches!(cases, [c] if c.result.whole && c.why == Some(Why::TimedOut));
     if end.killed && !own_cap {
-        diags.push(Diagnostic::error(
+        let killed = Diagnostic::error(
             &code::INTERRUPTED,
             format!("target `{t}`: its process tree was killed at its time cap"),
-        ));
+        );
+        let named = Long::ran_until_stop(&e.cut).into_iter();
+        diags.push(named.fold(killed, |killed, line| killed.note(line)));
     }
     let how = end.exit.map_or("was killed by a signal".to_owned(), |c| {
         format!("exited {c}")

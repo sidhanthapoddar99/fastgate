@@ -394,47 +394,7 @@ pub(crate) mod group {
     }
 }
 
-pub(crate) mod signal {
-    use crate::machine::handoff::Payload;
-    use crate::machine::procs::Signal;
-    use fastgate_exec::isolation::Unit;
-    use fastgate_exec::isolation::stop::StopStep;
-    use std::path::Path;
-
-    /// The trees a launcher can signal. No slice exists here, so none can be listed or signalled;
-    /// a run's own tree is the unit the launcher made, which its backend stops.
-    pub(crate) enum Tree<'a> {
-        Slice(&'a Path),
-        Unit(&'a Unit),
-    }
-
-    /// The tree of a launcher that made its run's unit: the unit its payload runs in.
-    pub(crate) fn group_tree(payload: &Payload) -> Option<Tree<'_>> {
-        payload.unit().map(Tree::Unit)
-    }
-
-    /// How many of the tree's processes are left besides the launcher and its exited payload. A
-    /// unit counts its members itself and never holds the launcher.
-    pub(crate) fn others(tree: Tree<'_>) -> Result<usize, String> {
-        match tree {
-            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
-            Tree::Unit(unit) => crate::machine::handoff::members(unit),
-        }
-    }
-
-    /// Sends one step of a stop to the whole tree.
-    pub(crate) fn send(tree: Tree<'_>, sig: Signal) -> Result<(), String> {
-        let step = if sig == Signal::KILL {
-            StopStep::Hard
-        } else {
-            StopStep::Polite
-        };
-        match tree {
-            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
-            Tree::Unit(unit) => unit.stop(step).map(|_| ()),
-        }
-    }
-}
+pub(crate) mod signal;
 
 #[cfg(test)]
 mod tests {

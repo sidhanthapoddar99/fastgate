@@ -72,16 +72,7 @@ fn read(conn: &Connection, id: &str) -> rusqlite::Result<Option<Kept>> {
         "SELECT kind, step, status, start_ns, wall_ns, start_wait_ns FROM command_step
          WHERE command_id = ?1 ORDER BY start_ns, kind, step",
         id,
-        |row| {
-            Ok(StepCost {
-                kind: row.get(0)?,
-                step: row.get(1)?,
-                status: row.get(2)?,
-                start: duration(row, 3)?,
-                wall: duration(row, 4)?.unwrap_or_default(),
-                start_wait: duration(row, 5)?,
-            })
-        },
+        |row| step(row, 0),
     )?;
     records.proofs = all(
         conn,
@@ -101,6 +92,18 @@ fn read(conn: &Connection, id: &str) -> rusqlite::Result<Option<Kept>> {
     )?;
     let silent = records == Records::default() && cases.is_empty();
     Ok((!silent).then_some(Kept { records, cases }))
+}
+
+/// The script whose six columns start at `at`: its kind, name, status, start, time and wait.
+pub(super) fn step(row: &Row<'_>, at: usize) -> rusqlite::Result<StepCost> {
+    Ok(StepCost {
+        kind: row.get(at)?,
+        step: row.get(at + 1)?,
+        status: row.get(at + 2)?,
+        start: duration(row, at + 3)?,
+        wall: duration(row, at + 4)?.unwrap_or_default(),
+        start_wait: duration(row, at + 5)?,
+    })
 }
 
 fn all<T>(

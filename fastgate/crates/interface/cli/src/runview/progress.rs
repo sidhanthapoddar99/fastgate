@@ -2,13 +2,14 @@
 //! run in this process, or sent to the foreground that draws the run when they run in a queue
 //! worker. This process prints nothing of its own while the targets run.
 
+use crate::commands::open_ends::failed;
 use crate::frame::events::worker::Client;
 use crate::frame::events::{Live, seen::Seen};
 use crate::frame::spec::Ctx;
 use fastgate_base::sync::lock;
 use fastgate_exec::process::room::Told;
 use fastgate_run::driver::Event;
-use fastgate_run::verdict_cache;
+use fastgate_run::{running, verdict_cache};
 use std::sync::{Arc, Mutex};
 
 /// The most failures one runner process describes in full; every case still counts.
@@ -46,6 +47,8 @@ pub(crate) struct Progress<'a> {
     out: Arc<Mutex<Out>>,
     failures: usize,
     rerun: &'a str,
+    /// Where a gate finds what failed when it stops this process.
+    failed: Option<failed::Notes<'a>>,
 }
 
 impl<'a> Progress<'a> {
@@ -80,7 +83,13 @@ impl<'a> Progress<'a> {
             out: Arc::new(Mutex::new(out)),
             failures: 0,
             rerun,
+            failed: None,
         }
+    }
+
+    /// Leaves every failure in `notes` too.
+    pub(crate) fn notes(&mut self, notes: failed::Notes<'a>) {
+        self.failed = Some(notes);
     }
 
     /// Sends on what a start tells of its wait, as the wait of the target that runs then.
@@ -91,6 +100,12 @@ impl<'a> Progress<'a> {
             let (target, part) = out.now.clone();
             out.send(Seen::told(told, target, part));
         })
+    }
+
+    /// Sends on which tests have run for a while.
+    pub(crate) fn hears(&self) -> impl Fn(running::Told<'_>) + Send + Sync + use<> {
+        let out = Arc::clone(&self.out);
+        move |told| lock(&out).send(Seen::tests(&told))
     }
 
     /// Sends on what the run waits for while it installs a tool.
@@ -112,6 +127,9 @@ impl<'a> Progress<'a> {
     }
 
     pub(crate) fn event(&mut self, e: Event<'_>) {
+        if let Some(failed) = &mut self.failed {
+            failed.see(&e);
+        }
         if matches!(lock(&self.out).to, To::Nobody) {
             return;
         }

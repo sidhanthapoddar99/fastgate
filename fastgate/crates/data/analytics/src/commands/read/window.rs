@@ -3,7 +3,7 @@
 
 mod keyset;
 
-use super::recent::{columns, command, whole};
+use super::recent::{columns, command, listed};
 use super::today;
 use crate::Reader;
 use crate::commands::Command;
@@ -169,7 +169,7 @@ impl Bounds<'_> {
             .iter()
             .map(|id| statement.query_row([id], command))
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        whole(conn, self.written, heads)
+        listed(conn, self.written, heads)
     }
 }
 

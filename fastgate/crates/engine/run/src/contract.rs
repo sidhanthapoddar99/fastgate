@@ -92,6 +92,10 @@ pub struct RunCtx<'a> {
     pub test_files: Option<&'a [String]>,
     /// How to handle test results saved by the runner itself.
     pub replay: ToolReplay,
+    /// The target that this one is a part of.
+    pub(crate) part_of: Option<&'a str>,
+    /// Hears which of its tests have run for a while.
+    pub(crate) hears: &'a crate::running::Hears<'a>,
 }
 
 /// A runner's test results are independent of its build cache.
@@ -135,7 +139,22 @@ impl Programs {
     }
 }
 
+/// The file in a run's folder that is there once a build of the run in the checkout's own folder has
+/// ended. A run that would build in the same folder waits for it in the queue.
+pub const BUILT: &str = "first-build-ended";
+
 impl RunCtx<'_> {
+    /// Says that a build ended, however it did, so the next run may use the folder. A run that is
+    /// not told starts when this one ends, or when it has waited long enough.
+    pub fn build_ended(&self) {
+        if matches!(
+            self.placement,
+            None | Some(crate::placement::Placement::Disk(_))
+        ) {
+            let _ = std::fs::File::create(self.invocation_folder.path().join(BUILT));
+        }
+    }
+
     /// Ask a tool before the first workload, taking its answer from the target's lookup
     /// only when the question and the whole environment are the same. Without a fallback
     /// timeout this only reads the lookup, leaving the caller to handle a miss.

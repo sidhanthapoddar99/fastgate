@@ -1,10 +1,13 @@
+mod asked_to_end;
 mod dispatch;
 mod elsewhere;
 mod ending;
 mod events;
 mod frame;
+mod gate_memory;
 mod grant_pressure;
 mod graph_queue;
+mod hanging;
 mod kept_costs;
 mod kept_records;
 mod killed_run;

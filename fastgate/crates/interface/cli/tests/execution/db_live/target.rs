@@ -346,7 +346,7 @@ fn a_hook_that_takes_too_long_meets_the_targets_time_limit() {
     let project = Project::new();
     project.configure(
         "run-ignored = \"only\"",
-        "run-ignored = \"only\"\nthreads = 1",
+        "run-ignored = \"only\"\nparallel = false",
     );
     commit(dir_of(&project), "one case at a time");
     project.run(0);

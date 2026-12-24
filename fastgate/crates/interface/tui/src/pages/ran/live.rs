@@ -1,14 +1,14 @@
-//! What each target of a running run does now: its state, the time so far and, where its last
-//! runs say it, the time it usually takes.
+//! What each target of a running run does now, and each unit of a gate's other rungs: its state, the
+//! time so far and, where its last runs say it, the time it usually takes.
 
-use super::{head, names_width, padded};
+use super::{names_width, padded};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::outcome;
 use crate::pages::said::{Said, Tip};
 use crate::theme::Role;
-use crate::widgets::{bar, told};
-use fastgate_base::progress::{State, Target};
+use crate::widgets::{bar, told, wrapped};
+use fastgate_base::progress::{Late, State, Target};
 use fastgate_status::outcome;
 use ratatui::text::{Line, Span};
 
@@ -22,19 +22,24 @@ const ORDER: [State; 6] = [
     State::Passed,
 ];
 
-/// Under their heading, how many targets do what, and a line for each at `now_ms`. `column`: the
-/// cells of the names of the facts.
-pub(crate) fn doing(
+/// How many targets do what, and a line for each at `now_ms`. `column`: the cells of the names of
+/// the facts.
+pub(super) fn listed(
     cx: &Cx<'_>,
     targets: &[Target],
     now_ms: u64,
     (width, column): (u16, u16),
 ) -> Said {
     let mut said = Said::default();
-    said.add(head(cx, "What runs now", width));
-    let all = format!("{}: {}", targets.len(), counts(targets));
-    said.add(told(cx.theme, "Targets", &all, width, column));
-    let names = names_width(targets.iter().map(|t| t.name.as_str()), width);
+    for (name, of_rungs) in [("Targets", false), ("Checks", true)] {
+        let of = || targets.iter().filter(|t| t.rung.is_some() == of_rungs);
+        if of().next().is_some() || (targets.is_empty() && !of_rungs) {
+            let all = format!("{}: {}", of().count(), counts(of));
+            said.add(told(cx.theme, name, &all, width, column));
+        }
+    }
+    let labels: Vec<String> = targets.iter().map(Target::label).collect();
+    let names = names_width(labels.iter().map(String::as_str), width);
     let says: Vec<String> = targets.iter().map(|t| says(t, now_ms)).collect();
     let words = says.iter().map(|s| fmt::cells(s)).max().unwrap_or(0);
     let cells = usize::from(width).saturating_sub(names + words + 4);
@@ -51,7 +56,7 @@ pub(crate) fn doing(
         let mut line = Line::from(vec![
             t.span(role, sign),
             Span::raw(" "),
-            Span::raw(padded(&target.name, names)),
+            Span::raw(padded(&target.label(), names)),
             Span::raw(" "),
         ]);
         let measured = (spent(target, now_ms), target.usual_ms);
@@ -61,8 +66,40 @@ pub(crate) fn doing(
         });
         line.push_span(t.span(Role::Dim, format!(" {says:>words$}")));
         said.told(line, tip(target, now_ms));
+        for line in late(cx, target, now_ms, width) {
+            said.told(line, tip(target, now_ms));
+        }
     }
     said
+}
+
+/// Under a target, what of it has gone on far over its usual time: its tests that have longest, or
+/// the target itself.
+fn late(cx: &Cx<'_>, target: &Target, now_ms: u64, width: u16) -> Vec<Line<'static>> {
+    const TESTS: usize = 3;
+    const SIGN: &str = "  ! ";
+    let said = |late: &Late| match (&late.test, late.not_back) {
+        (Some(test), _) => format!("{test}: {}", late.time(now_ms, fmt::took)),
+        (None, None | Some(0)) => "far over its usual time".to_owned(),
+        (None, Some(n)) => {
+            let tests = fmt::count(n, "test is", "tests are");
+            format!("far over its usual time, and {tests} not back")
+        }
+    };
+    let more = target.late.len().saturating_sub(TESTS);
+    let more = (more > 0).then(|| format!("{more} more far over their usual time"));
+    let said = target.late.iter().take(TESTS).map(said).chain(more);
+    let indent = fmt::cells(SIGN);
+    let room = width.saturating_sub(indent as u16);
+    let lines = said.flat_map(|text| {
+        let lines = wrapped(cx.theme, Role::Warn, &text, room);
+        lines.into_iter().enumerate().map(|(row, mut line)| {
+            let sign = if row == 0 { SIGN } else { "    " };
+            line.spans.insert(0, cx.theme.span(Role::Warn, sign));
+            line
+        })
+    });
+    lines.collect()
 }
 
 /// How long it has gone on, or took.
@@ -99,9 +136,9 @@ fn sign(state: State) -> (&'static str, Role) {
 }
 
 /// `3 running, 2 queued, 6 passed`.
-fn counts(targets: &[Target]) -> String {
+fn counts<'t, T: Iterator<Item = &'t Target>>(targets: impl Fn() -> T) -> String {
     let some = ORDER.iter().filter_map(|state| {
-        let n = targets.iter().filter(|t| t.state == *state).count();
+        let n = targets().filter(|t| t.state == *state).count();
         (n > 0).then(|| format!("{n} {}", state.name()))
     });
     some.collect::<Vec<_>>().join(", ")
@@ -133,9 +170,15 @@ fn whole_seconds(ms: u64) -> u64 {
     if ms < 1000 { ms } else { ms / 1000 * 1000 }
 }
 
-fn tip(target: &Target, now_ms: u64) -> Tip {
+/// All that is known of a target at this moment.
+pub(crate) fn tip(target: &Target, now_ms: u64) -> Tip {
+    let of_rung = target.rung.is_some();
     let means = match target.state {
         _ if reused(target) => "Nothing it reads has changed since it last passed.",
+        State::Queued if of_rung => "It starts when one before it has ended.",
+        State::Building | State::Running if of_rung => "The gate runs it.",
+        State::Passed if of_rung => "It passed.",
+        State::Failed if of_rung => "It failed. The gate says more when it ends.",
         State::Queued => "It starts when the run has room for it.",
         State::Building => "It builds, or its first test has not ended yet.",
         State::Running => "Its tests run.",
@@ -161,9 +204,13 @@ fn tip(target: &Target, now_ms: u64) -> Tip {
     let tests = target
         .tests
         .map(|n| format!("{} in {last}", fmt::number(n)));
-    Tip::new(format!("{} {} {word}", sign(target.state).0, target.name))
-        .fact("Now", means)
-        .maybe(time_name, time)
-        .maybe("Usually", target.usual_ms.map(fmt::took))
-        .maybe("Tests", tests)
+    Tip::new(format!(
+        "{} {} {word}",
+        sign(target.state).0,
+        target.label()
+    ))
+    .fact("Now", means)
+    .maybe(time_name, time)
+    .maybe("Usually", target.usual_ms.map(fmt::took))
+    .maybe("Tests", tests)
 }

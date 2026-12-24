@@ -1,12 +1,12 @@
 //! `fastgate analyze reuse`: what the earlier passes answered, and why the other targets ran.
 
 use super::args::{Asked, filters_but};
+use super::many::Many;
 use super::page::{Column, Page, count, known, maybe, percent, time};
-use super::source::{self, Source, Told};
+use super::source::{self, Told};
 use super::summary::{of_project, part_of, what_was_read};
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{ArgMatches, Command};
-use fastgate_analytics::commands;
 use fastgate_analyze::{Chosen, Read, Reason, Reuse, ReusedOf, share};
 
 pub(super) const DOC: Doc = Doc {
@@ -58,18 +58,15 @@ pub(super) fn command() -> Command {
 }
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let source = Source::open(m)?;
-    let asked = Asked::read(&source, m)?;
-    let runs: Vec<&commands::Command> = asked.runs.iter().collect();
-    let read = Read::of(&runs);
-    let reuse = fastgate_analyze::reuse(&runs, asked.filter.target.as_deref(), asked.top);
-    Ok(Outcome::new()
-        .text(page(&source.told, &asked, &read, &reuse))
-        .field("source", &source.told)
-        .field("period", asked.period)
-        .field("filter", &asked.filter)
-        .field("read", &read)
-        .field("reuse", &reuse))
+    let many = read(m)?;
+    let text = page(&many.source.told, &many.asked, &many.read, &many.found);
+    Ok(many.outcome("reuse", text))
+}
+
+pub(super) fn read(m: &ArgMatches) -> Result<Many<Reuse>, Failure> {
+    Many::of(m, |runs, asked| {
+        fastgate_analyze::reuse(runs, asked.filter.target.as_deref(), asked.top)
+    })
 }
 
 fn page(told: &Told, asked: &Asked, read: &Read, reuse: &Reuse) -> String {

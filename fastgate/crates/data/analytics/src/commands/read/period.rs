@@ -65,7 +65,7 @@ pub fn project_of(reader: &Reader, worktree: &str) -> fastgate_diag::Result<Opti
 
 /// What `read` finds in one snapshot, given the store's schema; `none` for a store that keeps no
 /// commands yet.
-fn asked<T>(
+pub(super) fn asked<T>(
     reader: &Reader,
     none: T,
     read: impl FnOnce(&Connection, u32) -> rusqlite::Result<T>,

@@ -73,7 +73,8 @@ impl<'a> Removal<'a> {
     pub fn finish_stopped(&self, until: Option<Instant>) -> Result<Stopped> {
         let mut stopped = Stopped::default();
         for project in self.home.projects_in(Area::Removed)? {
-            match self.end(&project, until) {
+            let ended = Store::open(self.home).and_then(|store| self.end(store, &project, until));
+            match ended {
                 Ok(true) => stopped.finished.push(project.to_string()),
                 Ok(false) => stopped.more = true,
                 Err(fault) => stopped.failed.push((project.to_string(), *fault)),
@@ -89,39 +90,48 @@ impl<'a> Removal<'a> {
         if let Some(why) = used()? {
             return Ok(Removed::Not(why));
         }
-        self.begin(project)?;
+        let store = self.begin(project)?;
         // Asked again directly before the folders are moved, so a run that begins now is hardly
         // ever missed. One that is missed loses its log and stores no pass.
         if let Some(why) = used()? {
             self.delete_moved(project, None)?;
             return Ok(Removed::Not(why));
         }
-        Ok(match self.take(project, until)? {
+        Ok(match self.take(store, project, until)? {
             true => Removed::Whole,
             false => Removed::Begun,
         })
     }
 
-    /// Leaves the folder that says that the removal began.
-    pub(crate) fn begin(&self, project: &ProjectId) -> Result<()> {
+    /// Leaves the folder that says that the removal began, and gives the store that the rows go
+    /// from. The store is asked first, so a project that it can not let go stays whole.
+    pub(crate) fn begin(&self, project: &ProjectId) -> Result<Store> {
+        let mut store = Store::open(self.home)?;
+        projects::removable(&mut store)?;
         let _ = self.home.project_dir(Area::Removed, project)?;
         let claim = self.moved(project).join(PROJECT_ID_FILE);
         // One that was stopped earlier begins anew, so runs since then are part of it.
         let now = fs::File::options().append(true).open(&claim);
         now.and_then(|file| file.set_modified(SystemTime::now()))
-            .map_err(|e| io_fault(&claim, "changed", &e))
+            .map_err(|e| io_fault(&claim, "changed", &e))?;
+        Ok(store)
     }
 
     /// Says whether all of it is gone.
-    pub(crate) fn take(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
+    pub(crate) fn take(
+        &self,
+        store: Store,
+        project: &ProjectId,
+        until: Option<Instant>,
+    ) -> Result<bool> {
         for area in holds::areas() {
             self.move_out(area, project)?;
         }
-        self.end(project, until)
+        self.end(store, project, until)
     }
 
     /// The part of a removal that comes after the folders are moved.
-    fn end(&self, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
+    fn end(&self, mut store: Store, project: &ProjectId, until: Option<Instant>) -> Result<bool> {
         let dir = self.moved(project);
         // A link would lead the deletion out of the home.
         let _ = entry_dir(&dir)?;
@@ -129,7 +139,6 @@ impl<'a> Removal<'a> {
             let why = format!("{} does not say when it began", dir.display());
             Diagnostic::error(&code::PROJECT_LEFT, why).boxed()
         })?;
-        let mut store = Store::open(self.home)?;
         if !projects::take(&mut store, project.as_str(), began, until)? {
             return Ok(false);
         }

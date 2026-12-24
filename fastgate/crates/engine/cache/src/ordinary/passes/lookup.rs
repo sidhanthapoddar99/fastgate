@@ -2,9 +2,10 @@
 
 use super::super::{Attempt, Results, checkout_id};
 use super::record::Receipt;
+use super::withdraw::of_ours;
 use crate::declared::Stamps;
 use crate::input::{InputStamp, label, verify_input, verify_shared};
-use crate::maintenance::{LockMode, with_ordinary};
+use crate::maintenance::{LockMode, NOT_WRITTEN, with_ordinary};
 use crate::probe::{self, Ended};
 use fastgate_base::bounded_io::read_limit;
 use fastgate_base::fs::regular;
@@ -93,17 +94,20 @@ impl Results {
         let state = with_ordinary(&marker, LockMode::Shared, |locked_marker| {
             if disabled(locked_marker) {
                 return match std::fs::symlink_metadata(locked_marker) {
+                    Ok(_) if of_ours(locked_marker) => refused(Lookup::Miss(NOT_WRITTEN.into())),
                     Ok(_) => refused(Lookup::Disabled),
                     Err(error) => unread(error),
                 };
             }
-            let decision = match candidate {
-                Ok(receipt) => decide(receipt),
-                Err(why) => Lookup::Miss(why),
-            };
             let attempt = Attempt {
                 target: target.into(),
                 marker: marker.clone(),
+                era: self.era(),
+                found: candidate.as_ref().ok().map(Receipt::made),
+            };
+            let decision = match candidate {
+                Ok(receipt) => decide(receipt),
+                Err(why) => Lookup::Miss(why),
             };
             BoundLookup {
                 decision,

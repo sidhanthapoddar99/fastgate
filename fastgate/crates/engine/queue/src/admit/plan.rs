@@ -1,10 +1,12 @@
 //! The queue plan from each reader's view of the waiters and their cgroup limits.
 
+mod limits;
+pub(crate) use limits::above as bounds_above;
+
 use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter};
 use crate::machine;
 use fastgate_schedule::schedule::{self, Patience};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use limits::Read;
 
 /// Why `t` asks for more memory than a cgroup above it may ever hold, or `None`.
 pub(super) fn above_bound(t: &Ticket) -> fastgate_diag::Result<Option<String>> {
@@ -21,35 +23,6 @@ pub(super) fn above_bound(t: &Ticket) -> fastgate_diag::Result<Option<String>> {
         }
     }
     Ok(None)
-}
-
-/// Reads the limit of every cgroup the tickets name, once each.
-fn read_bounds(tickets: &[Ticket]) -> BTreeMap<PathBuf, Option<Bound>> {
-    let mut read = BTreeMap::new();
-    for dir in tickets.iter().flat_map(|t| &t.bounds) {
-        if read.contains_key(dir) {
-            continue;
-        }
-        let bound = match machine::cgroup::memory(dir) {
-            Ok(None) => None,
-            Ok(Some(m)) => Some(Bound {
-                dir: dir.clone(),
-                read: Ok(m),
-            }),
-            Err(d) => Some(Bound {
-                dir: dir.clone(),
-                read: Err(d.cause.clone()),
-            }),
-        };
-        read.insert(dir.clone(), bound);
-    }
-    read
-}
-
-/// The cgroups above `ticket`'s run that limit its memory, as they are now.
-pub(crate) fn bounds_above(ticket: &Ticket) -> Vec<Bound> {
-    let read = read_bounds(std::slice::from_ref(ticket));
-    read.into_values().flatten().collect()
 }
 
 /// The budget this admitter plans with: its own, kept to the strictest reserve of every live lease.
@@ -122,7 +95,8 @@ pub(crate) fn plan_budget(
     caller: Option<Caller<'_>>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
-    let bounds = read_bounds(&tickets);
+    let mut charged: Vec<_> = scan.charged_leases().cloned().collect();
+    let bounds = limits::beside(&tickets, &mut charged);
     let patience = caller.map_or(Patience::Its, |c| c.patience);
     let caller = caller.map(|c| c.run);
     if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
@@ -163,7 +137,6 @@ pub(crate) fn plan_budget(
         });
     }
     reject_crossed_shares(budget, machine, &waiters, caller)?;
-    let charged: Vec<_> = scan.charged_leases().cloned().collect();
     let mut plan = schedule::plan_with_child_rooms(
         budget,
         machine,
@@ -200,10 +173,7 @@ fn reject_crossed_shares(
     Ok(())
 }
 
-fn check_planning_bounds(
-    ticket: &Ticket,
-    bounds: &BTreeMap<PathBuf, Option<Bound>>,
-) -> fastgate_diag::Result<()> {
+fn check_planning_bounds(ticket: &Ticket, bounds: &Read) -> fastgate_diag::Result<()> {
     use fastgate_diag::{Diagnostic, codes::queue as code};
     for bound in ticket.bounds.iter().filter_map(|d| bounds.get(d)?.as_ref()) {
         let m = bound.read.as_ref().map_err(|why| {

@@ -106,30 +106,21 @@ fn every_stop_move_is_in_the_table_and_the_table_is_complete() {
 }
 
 #[test]
-fn both_escalations_count_from_when_the_stop_was_asked() {
+fn each_escalation_counts_from_the_step_before_it() {
     let at = Instant::now();
     let plan = StopPlan::ask(StopReason::Cancel, at)
         .advance(StopEvent::Sent(StopSent::Sent(StopStep::Polite)))
         .expect("polite step");
-    let hard = plan
-        .advance(StopEvent::Tick {
-            now: at + GRACE * 2,
-            grace: GRACE,
-        })
-        .expect("hard step");
-    assert_eq!(
-        hard,
-        StopPlan::HardSent {
-            reason: StopReason::Cancel,
-            at
-        }
-    );
-    let gone = hard
-        .advance(StopEvent::Tick {
-            now: at + GRACE * 2 + Duration::from_millis(1),
-            grace: GRACE,
-        })
-        .expect("give up");
+    // A stop that gives its processes longer to end than a kill needs.
+    let killed = at + GRACE * 5;
+    let tick = |now, grace| StopEvent::Tick { now, grace };
+    let hard = plan.advance(tick(killed, GRACE * 4)).expect("hard step");
+    let reason = StopReason::Cancel;
+    assert_eq!(hard, StopPlan::HardSent { reason, at: killed });
+    let same = hard.advance(tick(killed + GRACE * 2, GRACE));
+    assert_eq!(same.expect("still waiting"), hard);
+    let late = killed + GRACE * 2 + Duration::from_millis(1);
+    let gone = hard.advance(tick(late, GRACE)).expect("give up");
     assert_eq!(gone.reason(), StopReason::Cancel);
     assert!(matches!(gone, StopPlan::Unkillable { .. }));
 }

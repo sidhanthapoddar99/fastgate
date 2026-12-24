@@ -9,7 +9,7 @@ fn warm_cases_obey_the_generation_limit_and_keep_the_server() {
         common::write(
             dir,
             ".fastgate/boundaries/api.toml",
-            &format!("paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=2\n{FILES}"),
+            &format!("paths=['cases/**']\nresources=['web']\n[target.a]\nparallel=true\n{FILES}"),
         );
         for file in ["one", "two", "three"] {
             common::write(dir, &format!("cases/{file}.txt"), file);

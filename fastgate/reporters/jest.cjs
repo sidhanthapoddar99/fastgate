@@ -20,8 +20,9 @@ module.exports = class FastgateReporter {
     this.opened?.safely(() => this.opened.hook.begin(this.opened, config));
   }
 
-  // Jest runs a few files in its own process. A crash there ends this reporter too, so it says
-  // beforehand what runs. A worker's crash is the result of its file.
+  // Says what runs, so a test that hangs has a name. Jest runs a few files in its own process, and a
+  // crash there ends this reporter too, so `own` tells those. A worker's crash is the result of its
+  // file.
   onTestFileStart(test) {
     this.now(test);
   }
@@ -31,9 +32,9 @@ module.exports = class FastgateReporter {
   }
 
   now(test, name) {
-    if (process.env.JEST_WORKER_ID === undefined) return;
+    const own = process.env.JEST_WORKER_ID !== undefined;
     const file = relative(this.root, test.path).replaceAll(sep, "/");
-    this.put("now", { file, project: test.context.config.displayName?.name, name });
+    this.put("now", { file, project: test.context.config.displayName?.name, name, own });
   }
 
   onTestFileResult(test, result) {

@@ -3,10 +3,10 @@
 //! and ends the tree on a cancel, so this side only reads what it wrote.
 
 use super::ack::{Unread, read_ack_until};
-use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
+use super::{Ack, Ended, Finished, GRACE, Interrupt, POLL, Start, Started, ack_name, read_ack};
 use crate::history::Measured;
 use crate::machine;
-use crate::machine::procs::Pinned;
+use crate::machine::procs::{Pinned, Signal};
 use crate::machine::units::Pin;
 use crate::machine::units::systemd::scope::{RetirementError, RetirementStage};
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
@@ -127,6 +127,8 @@ impl std::fmt::Debug for CommandObserver {
     }
 }
 
+/// Asks a coordinator to stop its workers and settle its results. False when it cannot be asked, or
+/// had the time that a run's coordinator gets for that.
 fn delegate_interrupt(command: Option<(u32, u64)>, grace: &mut Option<Instant>) -> bool {
     if let Some(end) = grace {
         return Instant::now() < *end;
@@ -134,11 +136,24 @@ fn delegate_interrupt(command: Option<(u32, u64)>, grace: &mut Option<Instant>) 
     let Some((pid, birth)) = command else {
         return false;
     };
-    if machine::procs::signal_identity(pid, birth, machine::procs::Signal::USR1) == Ok(true) {
-        *grace = Some(Instant::now() + GRACE);
+    if machine::procs::signal_identity(pid, birth, Signal::USR1) == Ok(true) {
+        *grace = Some(Instant::now() + fastgate_exec::process::stop_grace(2));
         return true;
     }
     false
+}
+
+/// How far the user's interrupt got.
+#[derive(Default)]
+struct Asking {
+    /// When it was seen.
+    since: Option<Instant>,
+    /// Until when the coordinator may take, once it was asked.
+    coordinator: Option<Instant>,
+    /// Whether the launcher was asked to end the run.
+    launcher: bool,
+    /// Whether the launcher is still to be told to end the run at once.
+    at_once: bool,
 }
 
 impl Started {
@@ -181,16 +196,16 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fastgate_diag::Result<Finished> {
-        self.wait_with(|| false, |_| {}, false)
+        self.wait_with(&Interrupt::manual(), |_| {}, false)
     }
 
     pub(super) fn wait_with(
         mut self,
-        interrupted: impl Fn() -> bool,
+        interrupt: &Interrupt,
         observe: impl FnMut(&std::path::Path),
         coordinated: bool,
     ) -> fastgate_diag::Result<Finished> {
-        let (status, sampled, startup_end) = match self.poll(&interrupted, observe, coordinated) {
+        let (status, sampled, startup_end) = match self.poll(interrupt, observe, coordinated) {
             Ok(ended) => {
                 fastgate_base::trace::mark_launcher_exit();
                 ended
@@ -214,7 +229,9 @@ impl Started {
             return Ok(self.report(ack, outcome, wall_ms, MemoryReport::default()));
         }
         fastgate_base::bounded_io::within(startup_deadline, || {
-            self.finish(status, sampled, ack, startup_deadline, &interrupted)
+            self.finish(status, sampled, ack, startup_deadline, &|| {
+                interrupt.requested()
+            })
         })
     }
 
@@ -355,16 +372,16 @@ impl Started {
     /// acknowledged its command by the startup deadline cannot keep the caller waiting.
     fn poll(
         &mut self,
-        interrupted: impl Fn() -> bool,
+        interrupt: &Interrupt,
         observe: impl FnMut(&Path),
         coordinated: bool,
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
-        let result = self.poll_launcher(&pidfd, interrupted, observe, coordinated);
+        let result = self.poll_launcher(&pidfd, interrupt, observe, coordinated);
         result.map_err(|fault| {
             // A failed observation leaves the launch charged. Ask the exact supervisor
             // to retire first.
-            match self.signal_launcher(&pidfd) {
+            match self.signal_launcher(Signal::TERM) {
                 Ok(()) => fault,
                 Err(signal) => Box::new((*fault).note(signal.cause)),
             }
@@ -374,7 +391,7 @@ impl Started {
     fn poll_launcher(
         &mut self,
         pidfd: &Pinned,
-        interrupted: impl Fn() -> bool,
+        interrupt: &Interrupt,
         mut observe: impl FnMut(&Path),
         coordinated: bool,
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
@@ -382,17 +399,13 @@ impl Started {
         let opening = self.startup.opening_deadline()?;
         let mut startup = Startup::Opening(opening);
         let memory = self.startup.memory.deadline()?;
-        let mut asked = false;
+        let mut asking = Asking::default();
         let mut command = None;
-        let mut coordinator_grace = None;
         loop {
             self.pin_launcher_scope();
             self.answer_foreground()?;
-            if !asked
-                && interrupted()
-                && !(coordinated && delegate_interrupt(command, &mut coordinator_grace))
-            {
-                asked = self.ask_retirement(pidfd)?;
+            if interrupt.requested() {
+                self.pass_on(interrupt, command.filter(|_| coordinated), &mut asking)?;
             }
             if self.foreground.is_none()
                 && let Some(slice) = &self.slice
@@ -470,16 +483,37 @@ impl Started {
         Ok(())
     }
 
-    fn ask_retirement(&self, pidfd: &Pinned) -> fastgate_diag::Result<bool> {
+    /// Passes the user's interrupt on: first to `coordinator`, which settles its results, else to the
+    /// launcher. Another Ctrl-C has the launcher end the run at once.
+    fn pass_on(
+        &self,
+        interrupt: &Interrupt,
+        coordinator: Option<(u32, u64)>,
+        asking: &mut Asking,
+    ) -> fastgate_diag::Result<()> {
+        let since = *asking.since.get_or_insert_with(Instant::now);
+        asking.at_once |= interrupt.pressed_again(since);
+        if !asking.launcher
+            && (asking.at_once || !delegate_interrupt(coordinator, &mut asking.coordinator))
+        {
+            asking.launcher = self.ask_retirement()?;
+        }
+        if asking.launcher && std::mem::take(&mut asking.at_once) {
+            self.signal_launcher(Signal::USR1)?;
+        }
+        Ok(())
+    }
+
+    fn ask_retirement(&self) -> fastgate_diag::Result<bool> {
         if self.foreground.is_none() {
-            self.request_interrupt(pidfd)?;
+            self.request_interrupt()?;
             return Ok(true);
         }
         if super::ack::launcher_ready(&self.ack, self.registration.seq)
             .map_err(|why| self.unknown(&why.to_string()))?
         {
             // Once the handler is ready, the watcher can stop the launcher without admission.
-            self.signal_launcher(pidfd)?;
+            self.signal_launcher(Signal::TERM)?;
             return Ok(true);
         }
         Ok(false)
@@ -542,10 +576,10 @@ impl Started {
         }
     }
 
-    fn request_interrupt(&self, pidfd: &Pinned) -> fastgate_diag::Result<()> {
+    fn request_interrupt(&self) -> fastgate_diag::Result<()> {
         if !self.owns {
             // An inherited command has its own launcher but shares the parent's registration.
-            return self.signal_launcher(pidfd);
+            return self.signal_launcher(Signal::TERM);
         }
         let _admission = self.store.admission()?;
         self.store.registered_launch(&self.registration)?;
@@ -556,9 +590,9 @@ impl Started {
         Ok(())
     }
 
-    fn signal_launcher(&self, pidfd: &Pinned) -> fastgate_diag::Result<()> {
-        // Let an attached supervisor stop its tree. Killing it could abandon the command.
-        machine::procs::send(pidfd, machine::procs::Signal::TERM)
+    /// Lets an attached supervisor stop its tree. Killing it could abandon the command.
+    fn signal_launcher(&self, signal: Signal) -> fastgate_diag::Result<()> {
+        machine::procs::send(&self.child, signal)
             .map_err(|e| self.unknown(&format!("its launcher could not be interrupted: {e}")))
     }
 
@@ -842,7 +876,7 @@ fn judge_memory(
 
 fn hard_cap_oom(oom: u64) -> Ended {
     Ended::Retired(format!(
-        "an allocation hit the run's hard memory cap (OOM count {oom}). Check the configured memory share or `fastgate queue exec --memory`"
+        "an allocation hit the run's hard memory cap (OOM count {oom}). For a command of `fastgate queue exec`, `--memory` sets that cap"
     ))
 }
 

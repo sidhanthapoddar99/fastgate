@@ -90,10 +90,42 @@ impl crate::Queue {
         let history = self
             .store
             .workload_history(&request.project, key, request.class)?;
-        if let Some(need) = history.needs()
-            && self.child_memory_budget().is_none()
-        {
-            let most = self.most_memory(request)?;
+        self.ask_by(request, &history)?;
+        self.allow_loan(request, &history);
+        request.expected_ms = history.usual_ms();
+        request.pace = history.pace();
+        Ok(history)
+    }
+
+    /// As [`Self::size_from_history`] for a gate. It gets what it got before anything was measured,
+    /// and asks by the recent gates only once one like it was stopped at its own limit.
+    pub fn size_gate_from_history(
+        &self,
+        request: &mut Request,
+        key: &str,
+    ) -> fastgate_diag::Result<WorkloadHistory> {
+        let history = self
+            .store
+            .workload_history(&request.project, key, request.class)?;
+        if history.was_stopped() {
+            self.ask_by(request, &history)?;
+        }
+        self.allow_loan(request, &history);
+        Ok(history)
+    }
+
+    /// Lets `request` ask for what the runs in `history` show that it needs, and for no more threads
+    /// than all of its memory holds.
+    fn ask_by(
+        &self,
+        request: &mut Request,
+        history: &WorkloadHistory,
+    ) -> fastgate_diag::Result<()> {
+        if self.child_memory_budget().is_some() {
+            return Ok(());
+        }
+        let (threads, most) = self.stable_capacity(request)?;
+        if let Some(need) = history.needs() {
             request.ask.memory = request.ask.memory.max(need.min(most));
             let growth = request.ask.grow.get_or_insert(Growth {
                 most,
@@ -102,24 +134,15 @@ impl crate::Queue {
             growth.wanted = history.wants().unwrap_or(0).min(most);
             growth.known = history.least(most);
         }
-        self.allow_loan(request, &history);
-        request.expected_ms = history.usual_ms();
-        request.pace = history.pace();
-        Ok(history)
-    }
-
-    /// Tells `request` only what it may borrow by the recent runs of its workload `key`: it asks for
-    /// and gets the same memory. The caller records the run in the history it gets back.
-    pub fn borrow_from_history(
-        &self,
-        request: &mut Request,
-        key: &str,
-    ) -> fastgate_diag::Result<WorkloadHistory> {
-        let history = self
-            .store
-            .workload_history(&request.project, key, request.class)?;
-        self.allow_loan(request, &history);
-        Ok(history)
+        if let Some(fits) = history.fits(most) {
+            let ask = &mut request.ask;
+            ask.at_most(fits.threads);
+            // Its threads each need this much, and it was stopped for less of it once.
+            let threads = u64::from(ask.threads_max.min(threads));
+            let all = fits.each.map_or(0, |each| each.saturating_mul(threads));
+            ask.memory = ask.memory.max(all.min(most));
+        }
+        Ok(())
     }
 
     /// On a machine that lends, tells `request` what each thread of the runs in `history` used and

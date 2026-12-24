@@ -98,10 +98,11 @@ impl CmakeRunner<'_> {
         let scratch = scratch.map_err(|why| fault(ctx, &why.to_string()))?;
         let ready = self.ready(place, scratch.path(), taken, width)?;
         let _run = fastgate_base::trace::target_span("ctest", ctx.target);
+        let mut heard = Heard::new(place, taken);
         let ended = ctx
             .launcher
             .run(&ready.argv, &quiet(), ctx.target_cap(), &mut |line| {
-                live(line, place, taken, each);
+                heard.line(line, each);
                 true
             })?;
         ctx.launcher.freeze()?;
@@ -134,10 +135,11 @@ impl CmakeRunner<'_> {
         ]));
         let taken: BTreeSet<&CaseId> = first.0.union(second.0).copied().collect();
         let _run = fastgate_base::trace::target_span("ctest", ctx.target);
+        let mut heard = Heard::new(place, &taken);
         let ended = ctx
             .launcher
             .run(&argv, &quiet(), ctx.target_cap(), &mut |line| {
-                live(line, place, &taken, each);
+                heard.line(line, each);
                 true
             })?;
         ctx.launcher.freeze()?;
@@ -192,6 +194,7 @@ impl CmakeRunner<'_> {
             words.extend(["-I".into(), file(CHOSEN)]);
         }
         let argv = self.ctest(built, &words);
+        place.reds.ask(taken);
         Ok(Ready { folder, argv })
     }
 
@@ -232,17 +235,49 @@ impl CmakeRunner<'_> {
     }
 }
 
-/// Gives `each` the result that `line` reports, when it is one of the tests `taken`.
-fn live(
-    line: &str,
-    place: &Place<'_>,
-    taken: &BTreeSet<&CaseId>,
-    each: &mut dyn FnMut(CaseResult),
-) {
-    let row = report::line(line, place.tests);
-    if let Some(row) = row.filter(|row| taken.contains(&row.id)) {
-        place.reds.hear(&row);
-        each(row);
+/// What the lines of a call say of its tests while it runs.
+struct Heard<'a> {
+    place: &'a Place<'a>,
+    /// The tests that the call was asked for.
+    taken: &'a BTreeSet<&'a CaseId>,
+    /// Those that started and have not ended.
+    running: BTreeSet<CaseId>,
+}
+
+impl<'a> Heard<'a> {
+    fn new(place: &'a Place<'a>, taken: &'a BTreeSet<&'a CaseId>) -> Self {
+        Self {
+            place,
+            taken,
+            running: BTreeSet::new(),
+        }
+    }
+
+    /// Gives `each` the result that `line` reports, when it is one of the tests asked for.
+    fn line(&mut self, line: &str, each: &mut dyn FnMut(CaseResult)) {
+        let (tests, running) = (self.place.tests, self.place.ctx.launcher.running());
+        if let Some(id) = report::start(line, tests) {
+            running.began(id.clone());
+            self.running.insert(id.clone());
+            return;
+        }
+        let Some(row) = report::line(line, tests) else {
+            return;
+        };
+        running.ended(&row.id);
+        self.running.remove(&row.id);
+        if self.taken.contains(&row.id) {
+            self.place.reds.hear(&row);
+            each(row);
+        }
+    }
+}
+
+/// The call ended, so a test with no end of its own runs no more.
+impl Drop for Heard<'_> {
+    fn drop(&mut self) {
+        let running = self.place.ctx.launcher.running();
+        self.running.iter().for_each(|id| running.cut(id));
     }
 }
 

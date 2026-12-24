@@ -359,6 +359,21 @@ its `inputs`: a step without them may have read every file. The warning never ch
     next: Some("fastgate run"),
 };
 
+pub const PASS_NOT_WITHDRAWN: Code = Code {
+    id: "FG6047",
+    exit: ExitClass::CouldNotRun,
+    title: "a failure could not end an older pass",
+    explain: "After a failure no older pass of the target over the same files may answer. fastgate \
+writes the failure down before it tells it. Where nothing can be written, such as on a full disk, it \
+deletes the target's stored passes instead. While the store takes no new file, no stored pass answers \
+at all, so each target runs. The message says which of these did not work. When an older pass could \
+not be withdrawn, it can answer again once the store can be written. When the disk did not confirm \
+the failure, only a power cut can lose it. Make room on the disk that holds fastgate's home, and run \
+the target once with `--no-cache` if you do not trust its next pass. The results of this run count, \
+and the warning never changes the exit code.",
+    next: Some("fastgate run --no-cache"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -393,4 +408,5 @@ pub const ALL: &[&Code] = &[
     &BUN_EXTRA_ARGS,
     &OTHER_COMPILER,
     &MAY_NOT_FIT,
+    &PASS_NOT_WITHDRAWN,
 ];

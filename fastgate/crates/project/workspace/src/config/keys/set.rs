@@ -1,8 +1,9 @@
 //! Parsing and validating `--set <key>=<value>` overrides for the flags layer.
 
 use crate::config::keys::test_profile::PACKAGE_PROFILE_FIELDS;
+use crate::config::load::migrate::{self, numbers};
 use crate::config::load::roles::PROJECT_ONLY_RUST_KEYS;
-use crate::config::load::{Layer, LayerKind, migrate};
+use crate::config::load::{Layer, LayerKind};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value};
 use fastgate_diag::{Diagnostic, codes};
@@ -21,12 +22,12 @@ const ALLOWED_KEYS: &[&str] = &[
     "warnings.runtime-watch",
     "test.budget",
     "test.fail-fast",
-    "test.threads",
-    "lint.threads",
-    "format.threads",
-    "typecheck.threads",
-    "rust.threads",
-    "rust.test.threads",
+    "test.parallel",
+    "lint.parallel",
+    "format.parallel",
+    "typecheck.parallel",
+    "rust.parallel",
+    "rust.test.parallel",
     "rust.test.budget",
     "rust.test.build-once",
     "rust.test.one-target",
@@ -40,19 +41,19 @@ const ALLOWED_KEYS: &[&str] = &[
     "rust.test.profile.dependencies.debug",
     "rust.test.profile.dependencies.codegen-units",
     "rust.test.profile.dependencies.split-debuginfo",
-    "rust.lint.threads",
-    "rust.typecheck.threads",
-    "typescript.threads",
-    "typescript.lint.threads",
-    "typescript.format.threads",
-    "typescript.typecheck.threads",
+    "rust.lint.parallel",
+    "rust.typecheck.parallel",
+    "typescript.parallel",
+    "typescript.lint.parallel",
+    "typescript.format.parallel",
+    "typescript.typecheck.parallel",
     "typescript.typecheck.checker",
-    "python.threads",
-    "python.lint.threads",
-    "python.typecheck.threads",
+    "python.parallel",
+    "python.lint.parallel",
+    "python.typecheck.parallel",
     "python.typecheck.mypy.incremental",
-    "go.threads",
-    "go.test.threads",
+    "go.parallel",
+    "go.test.parallel",
     "go.test.budget",
     "cache.env-mode",
 ];
@@ -61,7 +62,7 @@ const ALLOWED_KEYS: &[&str] = &[
 const MACHINE_SECTIONS: &[&str] = &["ram", "reserve", "db", "builds", "stores"];
 
 /// Target fields `--set` may override on an existing target.
-const ALLOWED_TARGET_FIELDS: &[&str] = &["budget", "threads", "timeout"];
+const ALLOWED_TARGET_FIELDS: &[&str] = &["budget", "parallel", "timeout"];
 
 /// Parses one `--set <key>=<value>` string and inserts it into the flags layer tree.
 pub(crate) fn apply(root: &mut Node, raw: &str) -> fastgate_diag::Result<()> {
@@ -163,6 +164,16 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
                 &format!("[{first}] belongs to the machine; set it in the global fastgate.toml"),
             ));
         }
+        // An old thread number is read as the word it became, because scripts and CI hold it.
+        if let [table @ .., last] = segments
+            && last == numbers::OLD
+            && first != "testing"
+            && let Some(new) = migrate::canonical_key(dotted)
+        {
+            let table = table.iter().cloned();
+            let segments: Vec<_> = table.chain([numbers::NEW.to_owned()]).collect();
+            return validate_key(&new, &segments);
+        }
         if let Some(new_name) = migrate::canonical_key(dotted)
             && ALLOWED_KEYS.contains(&new_name.as_str())
         {
@@ -177,7 +188,7 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
             }
             return Err(bad_set(
                 dotted,
-                "`--set` on a target may only change `budget`, `threads` or `timeout` of an existing target",
+                "`--set` on a target may only change `budget`, `parallel` or `timeout` of an existing target",
             ));
         }
         if segments.len() == 6

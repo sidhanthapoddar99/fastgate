@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod need;
+mod width;
+
+pub use width::TooWide;
 
 /// How many recent runs a target keeps.
 pub const KEEP: usize = 20;
@@ -54,9 +57,15 @@ struct Peaks {
     /// The largest hard cap a run was stopped at, until a complete run shows what it needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_at: Option<u64>,
+    /// A run was stopped at its cap. Unlike [`Self::stopped_at`] this never ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    was_stopped: bool,
     /// A run was stopped at its cap and had borrowed threads. This never ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stopped_on_loan: bool,
+    /// The last run that was stopped at its cap with all the memory it may have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    too_wide: Option<TooWide>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
@@ -64,6 +73,7 @@ struct Peaks {
 }
 
 /// Observation awaiting verification of the worker's complete result.
+#[derive(Clone)]
 pub struct MeasuredRun(Sample);
 
 impl MeasuredRun {
@@ -148,7 +158,7 @@ impl WorkloadHistory {
 }
 
 /// Validate the v1 fields even when a writer has added fields we need to preserve.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Sample {
     #[serde(flatten)]
     measured: Measured,

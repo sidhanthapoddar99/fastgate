@@ -51,12 +51,12 @@ Values come in layers. A later one wins:
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
-7. flags, such as `--budget 5s`, `--tier heavy` (the same as `--set general.tier=heavy`) and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. Of the machine's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, which change the reserve for that one command and no pass key (`06_queue-and-status.md` § Limits for one project or target). It refuses any other key with FG2038.
+7. flags, such as `--budget 5s`, `--tier heavy` (the same as `--set general.tier=heavy`) and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, `parallel` and Rust build settings, and `budget`, `parallel` and `timeout` of an existing target, as in `--set target.api.budget=5s`. Of the machine's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, which change the reserve for that one command and no pass key (`06_queue-and-status.md` § Limits for one project or target). It refuses any other key with FG2038.
 
-When several tables set the same option, such as `threads` or `budget`:
+When several tables set the same option, such as `parallel` or `budget`:
 
 1. A key in `[target.<name>]` beats its boundary. A boundary's own key beats the general tables. A target can replace an inherited list with an empty list when the setting allows it.
-2. Among general tables, the higher layer wins, even through a wider table. `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`.
+2. Among general tables, the higher layer wins, even through a wider table. `[test] parallel` in `fastgate.local.toml` beats `[rust.test] parallel` in `fastgate.toml`.
 3. Within one file, the narrowest table wins: `[test]`, then `[rust]`, then `[rust.test]`.
 
 | To see | Run |
@@ -290,7 +290,7 @@ cwd = "services/api"
 In a boundary's file, the boundary's own keys come first and its targets after them, because TOML gives every key below a `[target.<name>]` header to that target. A target there has no `boundary` key, because the file's name already says it. fastgate does not start (FG2053) when the file holds one, when two files define one target, when the file holds a setting of the whole project such as `[cache]` or `[step.<name>]`, or when `.fastgate/boundaries/` holds anything that is not `<name>.toml`.
 
 - Name the file after the code it owns, not after a target in it. A boundary may not share its name with a target or a group (FG2047), so `crates.toml` may hold `[target.rust]`, but `rust.toml` may not.
-- Every key at the top of the file except `paths`, `uses`, `ignore`, `include` and `docs` is copied into each target of the file. A lint or typecheck unit refuses `env`, `wrap`, `needs`, `budget`, `threads`, `features` and `packages` (FG6002), so a unit cannot sit in a file whose top sets one of them. Set those keys on the test targets themselves, or keep the units in a boundary file of their own.
+- Every key at the top of the file except `paths`, `uses`, `ignore`, `include` and `docs` is copied into each target of the file. A lint or typecheck unit refuses `env`, `wrap`, `needs`, `budget`, `parallel`, `features` and `packages` (FG6002), so a unit cannot sit in a file whose top sets one of them. Set those keys on the test targets themselves, or keep the units in a boundary file of their own.
 - Some top-level names mean the boundary's own key here, not the project table of that name. `test` is the Rust list of tests to build, so a `[test]` table with `budget` stops the load (FG2011); write `budget = "1m"` at the top instead. `selection = "opt-in"` makes every target of the file opt-in, which suits a boundary of slow suites. `database = "<name>"` gives every target of the file that database.
 
 An edit under `schema/` reaches both boundaries. Both count it for reuse. An edit under `packages/ui/` reaches the frontend because it uses `shared`. This dependency works in one direction and follows further `uses` links. A shared boundary can have no test target of its own.
@@ -361,11 +361,11 @@ A target is `[target.<name>]` in the file of the boundary it tests. Its `runner`
 |---|---|---|
 | `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `case-prefixes` (whole modules, § Whole modules), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
-| `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
+| `pytest` | the project's own pytest, in groups of test files side by side. Each group keeps the project's own order, also in a run over a change, because a failure counts at once only when the files that ran before its file did so in the last pass too | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process, `database` with `worker-urls-env` for a PostgreSQL server per xdist worker (§ A PostgreSQL server for each pytest-xdist worker) |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
 | `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate`, `test-files` and `bunfig` (Bun), `runtime` (Vitest), `launcher` (words before the tool, or the project's own test command when it ends in `{args}`) |
-| `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
-| `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
+| `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `parallel`, `cwd` |
+| `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `parallel` |
 | `parts` | named opt-in targets in a fixed order, as one target. A change that leads to a part selects this target too. Name each file at the part that reads it, in its boundary, `reads`, rules or step inputs: then a change reruns only the parts that name it. A file that only this target names reruns every part | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | § Lint, format and typecheck units |
 | `unity` | not yet: this version stops the load on a Unity target, because a target that starts no test must never look green. Its key `mode` (`"edit"`, the default, or `"play"`) is reserved for it | |
@@ -410,7 +410,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 ### pytest
 
-- The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
+- The first certain failure shows at once and ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused is not certain: that file runs again first, with the files it last passed with or in the project's own order.
 - `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
 - A suite under pytest-xdist whose tests need PostgreSQL: § A PostgreSQL server for each pytest-xdist worker.
 - Keep the virtual environment out of a folder named `.env` (`python -m venv .env`). fastgate never opens a path that holds `.env`, `.env.<name>` or `.cswap`, because it can hold credentials, so it leaves such a folder out of the `PATH` of every test and of every lint, format and typecheck tool. The run says so once (FG6024 warning) when that folder is inside the checkout. It stops a test target (FG6024, exit 3) when the folder holds the program the target starts first, such as `python3`, `pytest` or a `wrap`'s first word, and when `VIRTUAL_ENV` or `CONDA_PREFIX` names it, rather than start the system's copy. A lint, format or typecheck unit whose tool lies there runs that tool, as your shell does, but keeps no pass and warns (FG9002). Rename the folder to `.venv`, which fastgate finds from `cwd` up.
@@ -671,7 +671,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `[rust.test] build-once` | `true`: targets with the same settings share one Cargo build | `false` gives each target its own build, so you see which one breaks |
 | `[rust.test] one-target` | `"auto"`: a run of one target uses the shared build if it exists, else builds that target alone | `"group"` or `"alone"` fixes the choice, when features differ between the two |
 | `[rust.test] share-builds` | `"auto"`: linked worktrees share build folders in fastgate's home (Linux, Cargo 1.100 or newer) | `false` builds in each checkout's own `target/`. `true` shares in the main checkout too |
-| `[rust.test] threads`, or `threads` on a target | none | its cases share something that only so many can use at once, such as a port or a folder, or you want fewer side by side. It sets the most cases of a target at once. Without it a run can start more cases than it has threads: while they wait for a timer or a server and a whole core is idle, one more starts at a time, as far as the memory goes that the run has or can borrow (`06_queue-and-status.md`; Linux with systemd). None starts so beside a case that failed the last time, or beside a target of another runner |
+| `[rust.test] parallel`, or `parallel` on a target | `true` | its cases share something that only one can use at a time, such as a port or a folder: `false` runs them one after another. Otherwise a run can start more cases than it has threads: while they wait for a timer or a server and a whole core is idle, one more starts at a time, as far as the memory goes that the run has or can borrow (`06_queue-and-status.md`; Linux with systemd). None starts so beside a case that failed the last time, or beside a target of another runner |
 | `target-dir` on a target | what Cargo picks | a test or a tool needs the build at a fixed path. It turns off the shared build folders and builds in memory for that target, it never joins another target's build, and a folder outside the checkout makes every run over a change look the target up. Checkouts that build into one such folder replace each other's programs, so `fastgate check` names it, also when `CARGO_TARGET_DIR` or Cargo's config sets it |
 | `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml`. Use it when your tests call `cargo build` or `cargo run` on this workspace |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
@@ -687,6 +687,8 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 - Plain `cargo` in a worktree builds in that worktree's own `target/`, so its first build compiles everything.
 - The same goes for a test that calls Cargo. In the main checkout it can use fastgate's build with `debug = "project"`. With `--target` in its call, as `snapbox::cmd::compile_example` adds, it builds in a folder of its own, also under plain `cargo test`. That makes the first run slower, not the later ones.
 - A run waits up to 15 minutes for a shared build folder, and then builds in its own. Its output names the run that holds the folder. `fastgate gate` does not wait for one.
+- A project gets one more shared folder, up to four, once its runs waited for the ones it has for as long as filling one took, counted over the last seven days. The machine must have threads and memory for one more run at that moment, and the disk space for one more folder. A worktree waits for a folder that it built in before, because in another one it builds all its own crates again. It moves to a free one once its own waits took as long as that build.
+- Two runs of one checkout that build in its own `target/` take turns: the second waits in the queue without threads until the first build has ended. `fastgate queue` names the run it waits for.
 - Each target's row in `--json` says where it built in `build_placement` (`disk`, `ram`, `lane`, `mixed`), and why in `build_placement_reason`. `lane` is a shared folder.
 
 ### Whole modules: `case-prefixes`
@@ -843,7 +845,7 @@ cases = ["storage::*"]
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
 - A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
 
-`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Keep existing database targets on the broker until the converted recipe proves equivalent isolation, recovery and speed. A hook's `cases` keep working, because its step reads `FASTGATE_CASE`. A hook no longer sees the target's `env` or your shell's variables, so set each one it reads in its step's `env`. A `before-drop` hook becomes a `stop` step, which sees only the files under `inputs`. A pytest target with `worker-urls-env` gets a pool of private servers, `copies: { min: 2, max: <threads + 1> }`. Its `threads` stays and caps the workers, and fastgate starts fewer where the machine has less room, as the broker does. A refusal names what to change first, such as `shards`, a case glob with braces, or a pytest target without `threads`.
+`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Keep existing database targets on the broker until the converted recipe proves equivalent isolation, recovery and speed. A hook's `cases` keep working, because its step reads `FASTGATE_CASE`. A hook no longer sees the target's `env` or your shell's variables, so set each one it reads in its step's `env`. A `before-drop` hook becomes a `stop` step, which sees only the files under `inputs`. A pytest target with `worker-urls-env` gets a pool of private servers, `copies: { min: 2, max: 16 }`, for the 15 workers that the broker gives at most, or for as many as an old `threads` allowed. fastgate starts fewer where the machine has less room, as the broker does. A refusal names what to change first, such as `shards` or a case glob with braces.
 
 The machine's database servers take their size from `[db]` in the global config, which only the user edits, because every project on the machine shares the servers:
 
@@ -874,7 +876,8 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 
 - The `[database.<name>]` needs one shard and no commands around copies.
 - fastgate sets the controller's `DATABASE_URL`, and puts one URL per worker in the named variable, separated by spaces in worker order. The tests pick theirs by the worker's index.
-- fastgate sets the worker count from the run's grant, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
+- fastgate sets the worker count from the run's grant, at most 15, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
+- Another service that the suite shares, such as a storage server that its `wrap` starts, needs room for 15 workers. A smaller fixed limit can pass on a small machine and fail on a larger one.
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
 - Each of these URLs, the controller's `DATABASE_URL` included, sets the search path to its copy's renamed schema with `?options=-c%20search_path%3Dtest_<hex>`, as a copy's `{url}` does, so a plain query finds the tables. A fixture that derives a worker's own database name from the URL, such as `<name>_gw0`, takes the name from the URL's path, before the `?`.
 - The tests must close the databases they create before the controller exits.
@@ -887,8 +890,8 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 
 | Key | Default | What it does |
 |---|---|---|
-| `threads` in `[lint]`, `[format]` or `[typecheck]`, or in a language's table such as `[typescript.lint]` | none | the most threads for oxlint, oxfmt, tsc, Ruff, ty and Clippy, and from 0.6.2 for rustfmt, which then checks its files in that many batches at once. rustfmt reads `[format]` and `[rust]` alone. mypy has no such setting |
-| `threads` in `[test]`, `[rust.test]`, `[go.test]`, `[typescript.test]` or `[python.test]` | none | the most threads for test targets. It never applies to a `command` target |
+| `parallel` in `[lint]`, `[format]` or `[typecheck]`, or in a language's table such as `[typescript.lint]` | `true` | `false` runs oxlint, oxfmt, tsc, Ruff, ty, Clippy and rustfmt on one thread. rustfmt reads `[format]` and `[rust]` alone. mypy has no such setting |
+| `parallel` in `[test]`, `[rust.test]`, `[go.test]`, `[typescript.test]` or `[python.test]` | `true` | `false` runs the tests of each test target one after another. It never applies to a `command` target. For a service that has room for only some workers, give the service more room instead (`06_queue-and-status.md` § Limits for one project or target) |
 | `[typescript.typecheck] checker` | `"bun-check"` | `"tsc"` keeps every `tsc` unit on tsc. § TypeScript: bun check or tsc |
 | `[python.typecheck.mypy] incremental` | `false` | mypy keeps its cache between runs, in fastgate's home. Leave it off where a tool writes files with old times, such as `cp -p` or `rsync -t`, because mypy then misses the change |
 
@@ -964,7 +967,7 @@ reads = ["api/input"]
 | Section | What it does |
 |---|---|
 | `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier`. Only the global config can set `check-updates` (default `true`): look once a day for a newer fastgate, and say so after a run and in the live view |
-| `[test]` | `budget`, `fail-fast`, `threads` |
+| `[test]` | `budget`, `fail-fast`, `parallel` |
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run (§ Preparation steps) |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |

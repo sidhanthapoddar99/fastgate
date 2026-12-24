@@ -256,10 +256,11 @@ impl Tally {
 
 /// Runs `work` while a second thread reads the counters every 100 ms, from a read just before
 /// the work starts to one more when it returns. On the same reads it asks `memory` for the bytes
-/// the slice holds, about once a second. Unknown when no thread could be started.
+/// the slice holds, about once a second, and calls `look`. Unknown when no thread could be started.
 pub fn watched<T>(
     read: &(dyn Fn() -> Sample + Sync),
     memory: &(dyn Fn() -> Option<u64> + Sync),
+    look: &(dyn Fn(Instant) + Sync),
     work: impl FnOnce() -> T,
 ) -> (T, Used) {
     let stop = AtomicBool::new(false);
@@ -278,6 +279,7 @@ pub fn watched<T>(
                     // Once the work ended, the slice holds only what its processes left behind.
                     if !stop.load(Ordering::Acquire) {
                         held.add(at, sample.slice, memory);
+                        look(at);
                     }
                 }
                 (tally, held)

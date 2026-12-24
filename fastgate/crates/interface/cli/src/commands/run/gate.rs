@@ -1,9 +1,10 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
-use super::machine;
 use super::machine::last_round;
+use super::{Stands, machine};
 use crate::commands::gate::{Admission, TARGET};
 use crate::commands::queue::project::Checkout;
+use crate::frame::events::worker::Tells;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -18,6 +19,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
+/// The queue request of a gate, and the history of the gates before it, for what this one teaches.
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
     loaded: &Loaded,
@@ -26,14 +28,26 @@ pub(in crate::commands) fn gate_request(
     run: &RunId,
     admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
-) -> Result<Request, Failure> {
+) -> Result<(Request, Option<WorkloadHistory>), Failure> {
     let opened = Checkout::new(&loaded.root);
     let work = work(loaded, project, picked, run, &opened);
     let mut request = machine::request(queue, &work, warnings)?;
-    let Admission { cap, test_only } = admission;
+    let Admission {
+        cap,
+        test_only,
+        raise,
+    } = admission;
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
     size_suite(queue, &work, &mut request, test_only)?;
+    let width = width(loaded, picked, test_only);
+    let taught = machine::forecast::gate(queue, &work, width, &mut request)?;
+    let (history, narrower) = taught.unzip();
+    // A gate in the place of a stopped one says so itself.
+    match raise {
+        Some(raise) => raise.apply(queue, &mut request)?,
+        None => warnings.extend(narrower.flatten()),
+    }
     crate::commands::db::workers::require_room(
         loaded,
         &picked.targets,
@@ -47,21 +61,15 @@ pub(in crate::commands) fn gate_request(
         request.ask.memory = request.ask.memory.min(memory);
     }
     warnings.extend(queue.fit_shared_default_memory(&mut request)?);
-    Ok(request)
+    Ok((request, history))
 }
 
-/// What gates of the same tests used before, told to `request` when this one may borrow threads.
-pub(in crate::commands) fn gate_history(
-    queue: &Queue,
-    loaded: &Loaded,
-    project: &ProjectId,
-    picked: &Picked,
-    request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
-    let opened = Checkout::new(&loaded.root);
-    let run = request.run.clone();
-    let work = work(loaded, project, picked, &run, &opened);
-    machine::forecast::gate(queue, &work, request)
+/// The most threads that a gate of the tests `picked` can use. Its native checks use any number.
+pub(in crate::commands) fn width(loaded: &Loaded, picked: &Picked, test_only: bool) -> u32 {
+    if !test_only && !loaded.config.checks.is_empty() {
+        return u32::MAX;
+    }
+    machine::width(loaded, &picked.targets)
 }
 
 fn size_suite(
@@ -104,6 +112,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub commit: Option<&'a str>,
     /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
     pub borrows: bool,
+    /// The way to the gate's view for this rung, when somebody reads it.
+    pub tells: Option<Tells<'a>>,
 }
 
 impl Tests<'_> {
@@ -151,6 +161,19 @@ impl Tests<'_> {
         })
     }
 
+    /// Whether each pass in `answered` still holds, for a gate that waited since it read them. A run
+    /// in another worktree ends one when its own test turns red over the same files.
+    pub(in crate::commands) fn still_answered(&self, answered: &Answered) -> bool {
+        let picked = Picked {
+            targets: answered.passes.keys().cloned().collect(),
+            ..self.picked.clone()
+        };
+        let moved = self.with(&picked, Some(answered), |work| {
+            work.answers_moved(self.home, Stands::Outside)
+        });
+        moved.is_empty()
+    }
+
     /// Runs what `answered` leaves of the rung inside the gate's `lease`. `looked` was taken before
     /// `answered` was settled.
     pub(in crate::commands) fn run(
@@ -172,7 +195,7 @@ impl Tests<'_> {
             Default::default()
         } else {
             self.with(self.picked, Some(answered), |work| {
-                work.answers_moved(self.home)
+                work.answers_moved(self.home, Stands::Inside)
             })
         };
         if moved.is_empty() {
@@ -198,7 +221,11 @@ impl Tests<'_> {
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
-            let work = (work, self.borrows);
+            if let Some(tells) = self.tells {
+                tells.answered(answered.passes.keys());
+                tells.left(work.picked.targets.iter().map(String::as_str));
+            }
+            let work = (work, self.borrows, self.tells);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }
@@ -330,7 +357,7 @@ mod tests {
     ) -> (Request, Vec<fastgate_diag::Diagnostic>) {
         let picked = crate::runview::named(loaded, &[]).unwrap();
         let mut warnings = Vec::new();
-        let request = gate_request(
+        let (request, _) = gate_request(
             queue,
             loaded,
             &ProjectId::explicit("fixture").unwrap(),
@@ -339,6 +366,7 @@ mod tests {
             Admission {
                 cap,
                 test_only: false,
+                raise: None,
             },
             &mut warnings,
         )

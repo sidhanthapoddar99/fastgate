@@ -67,6 +67,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &drawn.unwrap_or_default(),
+                tells: None,
             };
             if nested {
                 scope.open_ends().end_at_stop();
@@ -102,6 +103,7 @@ pub(super) fn run(
                 home: &home,
                 project: &project,
                 drawn: &BTreeSet::new(),
+                tells: None,
             };
             let mut drawn = BTreeSet::new();
             if queue.child_memory_budget().is_none() {
@@ -146,6 +148,7 @@ pub(super) fn run(
                 cap,
                 expected_ms: None,
                 pace: None,
+                builds: None,
                 checkout_cap,
                 ask: fastgate_schedule::Ask::resources(threads_max, memory),
             };
@@ -174,8 +177,12 @@ pub(super) fn run(
             if !matches!(exit, Ok(0)) {
                 let left = scope.open_ends().left(matches!(exit, Ok(130)));
                 let lost = left.leaves.iter().map(String::as_str).collect();
-                Ground::failed(loaded, &jobs, observed, scope, repo, (&lost, began));
-                left.settled();
+                let lost = (&lost, began);
+                let (said, ended) = Ground::failed(loaded, &jobs, observed, scope, repo, lost);
+                records.extend(said);
+                if ended {
+                    left.settled();
+                }
             }
             let Settled {
                 report,
@@ -290,7 +297,7 @@ fn start(
         drawn,
         seen: seen.clone(),
     };
-    let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
+    let worker = crate::frame::worker_args(&lease, &plan, None).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease.run_to_end(
         &worker.words,

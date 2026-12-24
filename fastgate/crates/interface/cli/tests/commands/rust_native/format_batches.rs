@@ -41,13 +41,13 @@ fn two_batches_run_at_the_same_time() {
 }
 
 #[test]
-fn batches_report_what_one_call_reports_and_a_threads_ceiling_makes_it_one() {
+fn batches_report_what_one_call_reports_and_one_thread_makes_it_one() {
     let sample = many_files(&[(110, "formatter-fault"), (5, "formatter-fault")]);
-    let ceiling = |threads: u32| {
-        let config = format!("{CONFIG}\n[format]\nthreads = {threads}\n");
+    let side_by_side = |parallel: bool| {
+        let config = format!("{CONFIG}\n[format]\nparallel = {parallel}\n");
         crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     };
-    ceiling(8);
+    side_by_side(true);
     let batches = format(&sample, 1, &[]);
     let files: Vec<_> = batches["findings"]
         .as_array()
@@ -57,7 +57,7 @@ fn batches_report_what_one_call_reports_and_a_threads_ceiling_makes_it_one() {
         .collect();
     assert_eq!(files, ["src/many/f005.rs", "src/many/f110.rs"]);
 
-    ceiling(1);
+    side_by_side(false);
     let meet = sample.home.path().join("meet");
     fs::create_dir(&meet).unwrap();
     fs::write(meet.join("stands-in-for-a-second-call"), "").unwrap();

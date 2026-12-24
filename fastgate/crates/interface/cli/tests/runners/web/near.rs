@@ -66,7 +66,7 @@ fn note(log: &Path, import: &str, name: &str, spend: u32) -> String {
 /// The project with one worker, so the files run in the order the tool sorted them.
 fn one_worker(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
     let sample = project(runner, modules, files);
-    let one = format!("[target.web]\nrunner = '{runner}'\nthreads = 1\n");
+    let one = format!("[target.web]\nrunner = '{runner}'\nparallel = false\n");
     sample.write("fastgate.toml", &crate::common::bounded(one));
     commit(&sample, "one worker");
     sample

@@ -142,6 +142,7 @@ fn repeated<'a>(known: &[Stated<'a>]) -> Option<Found<'a>> {
     Some(Found {
         rule: Rule::Repeated,
         about: None,
+        title: format!("{} ran though already green", count(n, "command")),
         message: Box::new(move |time| {
             format!(
                 "{} ran again after the same command was green at the same commit, with no newer uncommitted file, which took {time}",
@@ -232,6 +233,10 @@ fn never_reused<'a>(runs: &[&'a Command], known: &[Stated<'a>]) -> Vec<Found<'a>
         (times >= FEW).then(|| Found {
             rule: Rule::NeverReused,
             about: Some(About { kind: TEST, target }),
+            title: format!(
+                "{target}: {} though already green",
+                count(n, "run")
+            ),
             message: Box::new(move |time| {
                 format!(
                     "{target} reused no pass, and set the end of {} in which it ran again after it was green: {time} in which nothing else still ran",
@@ -310,6 +315,7 @@ fn red_and_green<'a>(known: &[Stated<'a>]) -> Vec<Found<'a>> {
         Some(Found {
             rule: Rule::RedAndGreen,
             about: Some(about),
+            title: format!("{about}: red and green in the same state"),
             message: Box::new(move |time| {
                 format!(
                     "{about} was red and green for the same command at the same commit, with no newer uncommitted file. It set the end of {n} of its {all}: {time} in which nothing else still ran"

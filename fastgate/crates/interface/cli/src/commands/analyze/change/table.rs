@@ -3,21 +3,16 @@
 use super::super::page::{Column, Page, count, maybe, moment};
 use super::super::source::Told as Origin;
 use super::super::summary::{place, projects_and_gaps};
-use super::compare::Told;
-use super::{Unit, WAITS, rule, runs, said, short};
-use fastgate_analyze::{
-    Alone, Change, Comparison, Counts, Filter, Pair, RunKey, Table, Taken, TargetKey,
-};
+use super::compare::{Held, Told};
+use super::{Unit, WAITS, rule, runs, short};
+use fastgate_analyze::{Alone, Change, Counts, Filter, Pair, RunKey, Table, Taken, TargetKey};
 
 /// What one row of a table is of: its name, and what else tells it from others.
 type Named<K> = fn(&K, bool) -> (String, String);
 
-pub(super) fn text(
-    origin: &Origin,
-    asked: (&Filter, usize),
-    (before, after): (&Told, &Told),
-    found: &Comparison,
-) -> String {
+pub(super) fn text(origin: &Origin, held: &Held) -> String {
+    let (before, after, found) = (&held.before, &held.after, &held.found);
+    let asked = (&held.filter, held.top);
     let mut page = Page::default();
     page.line(format!("Runs of {} against earlier ones", place(origin)));
     side(&mut page, "before", origin, asked, before);
@@ -62,13 +57,8 @@ fn side(page: &mut Page, name: &str, origin: &Origin, asked: (&Filter, usize), s
 fn table<K>(page: &mut Page, title: &str, several: bool, table: &Table<K>, named: Named<K>) {
     page.part(format!("{title}: {}", table.pairs_in_all));
     if table.pairs_in_all > 0 {
-        let numbers = [
-            ("time", &table.time),
-            ("core time", &table.core),
-            ("threads used", &table.threads_used),
-        ];
-        for (name, counts) in numbers {
-            page.line(format!("  {name:<12}  {}", verdicts(counts)));
+        for (name, counts, words) in table.numbers() {
+            page.line(format!("  {name:<12}  {}", verdicts(counts, words)));
         }
         clear(page, table);
         let rows: Vec<_> = (table.pairs.iter())
@@ -92,7 +82,7 @@ fn table<K>(page: &mut Page, title: &str, several: bool, table: &Table<K>, named
     }
 }
 
-fn verdicts(counts: &Counts) -> String {
+fn verdicts(counts: &Counts, [less, more]: [&str; 2]) -> String {
     let none = counts.no_clear_difference + counts.too_few_runs;
     let few = match counts.too_few_runs {
         0 => String::new(),
@@ -103,7 +93,7 @@ fn verdicts(counts: &Counts) -> String {
         waits => format!("; {waits} of the clear ones can be a wait"),
     };
     format!(
-        "{} less, {} more, {none} no clear difference{few}{waits}",
+        "{} {less}, {} {more}, {none} no clear difference{few}{waits}",
         counts.less, counts.more
     )
 }
@@ -176,7 +166,7 @@ fn row(what: String, number: &str, unit: Unit, change: &Change) -> Vec<String> {
         runs(after),
         unit.middle(after),
         unit.spread(after),
-        said(change.verdict, change.by, change.can_be_waiting),
+        change.said(),
     ]
 }
 

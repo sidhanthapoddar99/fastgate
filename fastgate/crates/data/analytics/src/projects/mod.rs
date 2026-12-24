@@ -6,7 +6,7 @@ mod take;
 #[cfg(test)]
 mod tests;
 
-pub use take::take;
+pub use take::{removable, take};
 
 use crate::Reader;
 use fastgate_diag::{Diagnostic, codes::home as code};

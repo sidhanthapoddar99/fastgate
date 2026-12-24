@@ -2,9 +2,11 @@
 
 use super::protocol::{self, Event, Packages};
 use fastgate_run::case::output::Output;
+use fastgate_run::running::Running;
 use fastgate_run::{CaseId, CaseResult, Replay, Reported, contract::ResultSink};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     time::Duration,
 };
 
@@ -41,6 +43,8 @@ pub(super) struct Results {
     replayed: BTreeMap<String, Vec<CaseResult>>,
     failed: BTreeSet<String>,
     output: BTreeMap<CaseId, Output<OUTPUT_LIMIT>>,
+    /// Who else hears which cases run. One that called `t.Parallel` does not, until it goes on.
+    running: Option<Arc<Running>>,
 }
 
 /// A package between its start and its end. Its passes wait for the end, which says whether they
@@ -100,6 +104,14 @@ impl Open {
 }
 
 impl Results {
+    /// Tells `running` of each case that starts and ends.
+    pub(super) fn telling(running: &Arc<Running>) -> Self {
+        Self {
+            running: Some(Arc::clone(running)),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn line(
         &mut self,
         line: &str,
@@ -162,12 +174,17 @@ impl Results {
             "fail" => Reported::Failed,
             "skip" => Reported::Skipped,
             "run" => {
+                self.tell(|running| running.began(id.clone()));
                 let open = self.open.entry(event.package).or_default();
                 open.ran_a_case = true;
                 open.running.insert(id);
                 return Ok(());
             }
             "pause" | "cont" => {
+                self.tell(|running| match event.action.as_str() {
+                    "pause" => running.ended(&id),
+                    _ => running.began(id.clone()),
+                });
                 let open = self.open.entry(event.package).or_default();
                 let (from, to) = match event.action.as_str() {
                     "pause" => (&mut open.running, &mut open.paused),
@@ -189,6 +206,7 @@ impl Results {
         reported: Reported,
         sink: &mut dyn ResultSink,
     ) {
+        self.tell(|running| running.ended(&id));
         let duration = event
             .elapsed
             .and_then(|elapsed| Duration::try_from_secs_f64(elapsed).ok());
@@ -206,6 +224,7 @@ impl Results {
 
     fn package_end(&mut self, event: &Event, sink: &mut dyn ResultSink) -> Result<(), String> {
         let mut open = self.open.remove(&event.package).unwrap_or_default();
+        self.tell(|running| open.running.iter().for_each(|id| running.cut(id)));
         let passed = event.action == "pass";
         let crashed = !passed && self.crashed(&mut open, &event.package, sink);
         if passed && !open.ran_a_case && !open.no_tests {
@@ -273,6 +292,12 @@ impl Results {
         }
         self.take(rows, sink);
         crashed
+    }
+
+    fn tell(&self, what: impl FnOnce(&Running)) {
+        if let Some(running) = &self.running {
+            what(running);
+        }
     }
 
     fn take(&mut self, rows: Vec<CaseResult>, sink: &mut dyn ResultSink) {

@@ -2,6 +2,7 @@
 
 use crate::fmt;
 use crate::model::runs::cases_of;
+use fastgate_diag::blocked::{Blocked, Step};
 use fastgate_status::outcome;
 use fastgate_status::{CommandFailure, CommandRun, TargetCost};
 
@@ -15,6 +16,36 @@ pub(crate) fn first_failure(run: &CommandRun) -> Option<&CommandFailure> {
     };
     // The first of equals, so the order within a target stays the run's own.
     run.failures.iter().filter(own).min_by_key(start)
+}
+
+/// The causes of the failures without a test, each in one text.
+fn causes(run: &CommandRun) -> Vec<String> {
+    let whole = run.failures.iter().filter(|f| f.case_id.is_none());
+    whole.map(|f| f.cause.join("\n")).collect()
+}
+
+/// A step that failed, by its name, and the targets that did not run for it.
+pub(crate) struct Script {
+    pub(crate) name: String,
+    pub(crate) targets: Vec<String>,
+    /// Whether its failure says more than that it failed.
+    pub(crate) has_reason: bool,
+}
+
+/// The step that kept the target of this failure from running. `None` for a failure of its own.
+pub(crate) fn script(run: &CommandRun, failure: &CommandFailure) -> Option<Script> {
+    let own = failure.cause.join("\n");
+    let by = Blocked::read(&own)
+        .filter(|_| failure.case_id.is_none())?
+        .by;
+    let causes = causes(run);
+    let steps = Step::all(causes.iter().map(String::as_str));
+    let step = steps.into_iter().find(|step| step.by.step == by.step)?;
+    Some(Script {
+        name: step.by.step.to_owned(),
+        has_reason: by.why.is_some(),
+        targets: step.targets.into_iter().map(str::to_owned).collect(),
+    })
 }
 
 /// How many tests failed, and of how many. The second is `None` when a target did not count its
@@ -102,10 +133,24 @@ pub(crate) fn broke(run: &CommandRun) -> Option<String> {
         )),
         None => said.push(format!("{} failed", fmt::count(failed, "test", "tests"))),
     }
+    // What a step kept from running has no fault of its own, so the step is said for all of them.
+    let causes = causes(run);
+    let steps = Step::all(causes.iter().map(String::as_str));
+    match steps.as_slice() {
+        [] => {}
+        [one] => said.push(one.said()),
+        [first, more @ ..] => said.push(format!(
+            "{}, and {} failed too",
+            first.said(),
+            fmt::count(more.len() as u64, "other script", "other scripts")
+        )),
+    }
     let whole: Vec<&CommandFailure> = run
         .failures
         .iter()
-        .filter(|f| f.case_id.is_none())
+        .filter(|f| {
+            f.case_id.is_none() && !steps.iter().any(|step| step.targets.contains(&&*f.target))
+        })
         .collect();
     match whole.as_slice() {
         [] => {}

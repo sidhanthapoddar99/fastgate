@@ -237,6 +237,11 @@ impl ResourceGrant for Grant<'_> {
         // The pools' charge covers every count they name, or nothing is funded.
         (self.funded > 0).then_some(count)
     }
+    fn case_copies(&self) -> u32 {
+        // As for the pools: the charge covers the copies it names, or nothing is funded.
+        let work = self.pools.filter(|_| self.funded > 0);
+        work.map_or(1, |work| work.case_copies.get())
+    }
     fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
         self.tickets.get()?.get(name)
     }

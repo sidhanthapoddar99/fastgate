@@ -47,6 +47,12 @@ pub enum RunFact<'v> {
 }
 
 impl Results {
+    /// Stands for `text` in the graph, where nobody may read what can hold a secret.
+    pub fn graph_print(&self, text: impl AsRef<[u8]>) -> String {
+        let digest = Sha256::digest(text);
+        format!("{:?}", first_half(&self.keys.for_graph(&digest.into())))
+    }
+
     /// The facts `all` of a work in the checkout at `root`. Another worktree says the same of the
     /// same value.
     pub fn graph_facts<'v>(
@@ -54,10 +60,7 @@ impl Results {
         root: &Path,
         all: impl IntoIterator<Item = (&'v str, RunFact<'v>)>,
     ) -> Facts {
-        let print = |value: &str| {
-            let digest = Sha256::digest(text_digest(value, root));
-            format!("{:?}", first_half(&self.keys.for_graph(&digest.into())))
-        };
+        let print = |value: &str| self.graph_print(text_digest(value, root));
         let fact = |known| match known {
             RunFact::Open(value) => Fact::Is(value.to_owned()),
             RunFact::Private(value) => Fact::Print(print(value)),

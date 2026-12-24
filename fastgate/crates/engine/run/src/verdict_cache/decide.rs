@@ -22,7 +22,7 @@ use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Stamps};
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, PassKeys, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
+    Lookup, PassKeys, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope,
     VerdictState, Within, ignored,
 };
 use fastgate_workspace::config::{Run as TargetRun, Step};
@@ -182,6 +182,7 @@ impl<'a> Run<'a> {
         };
         let looked = jobs.into_iter().zip(taken);
         let mut matched = self.look_up_all(looked, &lookups, &mut decided.snapshots, multiple);
+        self.tell_no_blocks();
         // Only a pass that a run can repeat is drawn, and none of a target that always runs,
         // because every other gate runs it anyway.
         let others = matched.extract_if(.., |found| {
@@ -485,35 +486,6 @@ impl<'a> Run<'a> {
             // Discard settled probes from a changed snapshot while preserving coordinator records.
             self.answers.discard_confirmation();
         }
-    }
-
-    /// The digest of the parts of `target`'s key that no file holds, `None` when it has no key.
-    pub(super) fn settled_key(
-        &self,
-        target: &str,
-        environment: &BTreeMap<String, String>,
-    ) -> Option<String> {
-        let run = self.loaded.config.runs.get(target)?;
-        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(&self.loaded.config, above, run);
-        let inherits = self.inherits(run, &steps)?;
-        let action = action(
-            self.loaded,
-            (target, run),
-            (&steps, &inherits),
-            Built::Alone,
-        )?;
-        let effective = effective_environment(environment, &run.env);
-        let keyed = KeyedRun {
-            action: &action,
-            settings: &settings(run),
-            environment: &written_environment(self.loaded, target, &effective),
-            configs: &self.configs,
-            inputs: &[],
-            whole: None,
-            facts: &[],
-        };
-        Some(self.store.verdict_key(self.scope(), target, keyed).selector)
     }
 
     /// What `steps` inherit under the own `env` of `run`. Each step's environment is read once per

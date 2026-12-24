@@ -109,7 +109,7 @@ fn the_shipped_recipe_keeps_one_server_for_the_copies_of_two_runs() {
 #[test]
 fn the_shipped_pool_gives_the_runner_and_each_worker_a_server() {
     let each = format!("{HELPER}each, {}", &MIGRATION[1..]);
-    let (sample, _fixture) = project("postgres-workers.yaml", &each, &["a"], "threads = 3\n");
+    let (sample, _fixture) = project("postgres-workers.yaml", &each, &["a"], "parallel = true\n");
     fastgate(&sample, &["run", "a"]);
     let seen = seen(&sample);
     let ports: BTreeSet<_> = seen.iter().map(|(port, _)| port).collect();

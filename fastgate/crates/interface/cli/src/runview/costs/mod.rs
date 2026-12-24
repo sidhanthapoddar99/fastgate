@@ -26,6 +26,7 @@ use fastgate_analytics::commands::{
 use fastgate_analytics::insights::Snapshot;
 use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
+use fastgate_base::widths::Widths;
 use fastgate_store::{Home, ProjectId, logs::started::Started};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,8 @@ pub(crate) struct Origin {
     pub grant_bytes: Option<u64>,
     /// The threads it was granted, once it was.
     pub grant_threads: Option<u32>,
+    /// What a grant of its own held until the command ended, on the boot clock.
+    pub widths: Option<Widths>,
     /// The targets it was to run.
     pub picked: Vec<String>,
     /// The same targets, each part of one by itself.
@@ -71,6 +74,7 @@ impl Origin {
             args: None,
             grant_bytes: None,
             grant_threads: None,
+            widths: None,
             picked: Vec::new(),
             leaves: Vec::new(),
             ended: Ended::default(),
@@ -228,7 +232,7 @@ const STOPPED: u8 = 130;
 /// What `name` cost, or `None` when it had nothing to do, such as a run no change called for.
 pub(crate) fn of(
     name: &str,
-    origin: Origin,
+    mut origin: Origin,
     doc: &Value,
     rungs: &[Rung<'_>],
     (stages, whole, exit): (&Stages, Duration, u8),
@@ -268,6 +272,8 @@ pub(crate) fn of(
     };
     let listed = rungs::targets(Proof::TEST, tests).into_iter();
     let listed = listed.chain(rungs::units(rungs));
+    let whole_boot_ms = u64::try_from(whole.as_millis()).unwrap_or(u64::MAX);
+    let began_ms = fastgate_base::time::boot_ms().saturating_sub(whole_boot_ms);
     let mut costs = Costs {
         beside: listed.filter_map(super::compared::beside).collect(),
         code: rows(doc, "diagnostics")
@@ -307,10 +313,12 @@ pub(crate) fn of(
             edited: asked::edited(doc, tests),
             grant_bytes: origin.grant_bytes,
             grant_threads: origin.grant_threads,
+            widths: origin.widths.take().map(|widths| widths.since(began_ms)),
             failures: failures::all(name, doc, tests, rungs, exit),
             targets,
             reused,
             units: units::all(rungs),
+            graph: None,
         },
         origin,
     };

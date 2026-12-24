@@ -226,7 +226,7 @@ fn a_reply_is_from_before_the_run_wrote_anything_of_that_work() {
         let folder = case.graph.clone();
         let run = case.beside(Duration::from_secs(60), move |_| {
             waits.recv().expect("the test lets it go on");
-            Ok(Some((folder.clone(), 2)))
+            Ok(Some((folder.clone(), RunNumbers::new("2", "2"))))
         });
         run.prepare();
         run.look(case.question("one"));
@@ -245,7 +245,8 @@ fn what_a_graph_said_counts_for_nothing_once_it_was_begun_anew() {
     let case = Case::new();
     case.ran(1, "one", End::Green).unwrap();
     let question = case.question("one");
-    let mut keeper = Keeper::open(case.graph.clone(), 2).expect("the graph");
+    let mut keeper =
+        Keeper::open(case.graph.clone(), RunNumbers::new("two", "two")).expect("the graph");
     let said = keeper.before(&question.work).expect("an answer");
     let Before::Known(known, life) = said else {
         panic!("the graph is there");

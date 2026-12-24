@@ -33,6 +33,8 @@ pub(crate) const DOCS: &str = "docs-site-9a8b7c6d5e4f";
 /// The home folder of the person in the story.
 pub(crate) const HOME: &str = "/home/dev";
 
+pub(crate) use speed::insights;
+
 fn project(name: &str) -> &'static str {
     match name {
         "harbor" => HARBOR,
@@ -145,6 +147,7 @@ fn commands() -> Commands {
     }
 }
 
+pub(crate) use runs::graphs;
 pub(super) use runs::logs;
 
 /// The zip an export of the story writes.

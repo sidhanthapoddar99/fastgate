@@ -4,7 +4,7 @@ use super::told::{Asks, Case};
 use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::Mark;
-use fastgate_cache::ordinary::{Results, Why};
+use fastgate_cache::ordinary::Results;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::TARGET_FAILED;
 use fastgate_graph::{Entry, Graph, NameSet, Print, Proof, RunGraph, State};
@@ -62,7 +62,7 @@ impl Held {
 /// The work of `t` as the files are now. It ends the passes, so that the look finds none.
 fn work_of(case: &Case) -> Print {
     let store = Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap();
-    store.take_back("t", Why::Red("the test")).unwrap();
+    store.end_all("t", "the test").unwrap();
     let mut print = None;
     let look = |run: &mut Run<'_>| {
         let pending = &run.pending["t"];
@@ -182,7 +182,7 @@ fn every_mark_of_a_failure_reaches_the_graph() {
             run.mark("t", Mark::Red { since: None });
         }),
         ("a red end over unknown files", |_, run| {
-            run.mark_red_unknown("t")
+            run.mark_red_unknown("t");
         }),
         ("a run that looked for no pass", |case, run| {
             let names = &case.checkout.names[..1];

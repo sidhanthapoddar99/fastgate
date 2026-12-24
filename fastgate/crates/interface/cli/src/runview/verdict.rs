@@ -157,13 +157,15 @@ fn reason(state: &State, doc: &Value, failure: Option<&Failure>, diagnostic: &Va
         _ => diagnostic["cause"]
             .as_str()
             .filter(|cause| !cause.is_empty())
-            .or_else(|| diagnostic["title"].as_str())
+            .map(|cause| super::faults::Causes::of(doc).say(cause))
+            .or_else(|| diagnostic["title"].as_str().map(Cow::from))
             .unwrap_or_else(|| {
                 if doc["exit_code"] == 130 {
                     "the run was interrupted"
                 } else {
                     "the run did not prove a pass"
                 }
+                .into()
             })
             .into(),
     }

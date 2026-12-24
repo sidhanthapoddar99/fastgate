@@ -87,10 +87,12 @@ fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
         edited: None,
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

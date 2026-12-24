@@ -218,7 +218,7 @@ fn a_failure_that_takes_away_what_the_key_needs_ends_the_pass() {
 #[test]
 fn a_failure_over_unknown_files_ends_the_pass_that_a_run_elsewhere_is_making() {
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}threads = 2\n"));
+    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let beside = tempfile::tempdir().expect("a folder");
     let tree = beside.path().join("linked");
@@ -247,7 +247,7 @@ fn a_run_that_looked_for_no_pass_and_saw_no_failure_leaves_the_pass() {
 #[test]
 fn a_target_stopped_by_the_failure_of_another_one_keeps_its_pass() {
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let bad = "threads = 1\n[target.bad]\nrunner = 'command'\nselection = 'opt-in'\nthreads = 1\n\
+    let bad = "parallel = false\n[target.bad]\nrunner = 'command'\nselection = 'opt-in'\nparallel = false\n\
                command = ['sh', '-c', 'while [ ! -e .git/ready ]; do sleep 0.05; done; exit 1']\n";
     let mut project = project(&format!("{share}{COMMAND}{bad}"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
@@ -387,7 +387,7 @@ fn puts_back(text: &str, file: &str) -> String {
 fn a_green_run_that_began_before_another_one_failed_stores_no_pass() {
     // The share holds both runs at once.
     let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
-    let mut project = project(&format!("{share}{COMMAND}threads = 2\n"));
+    let mut project = project(&format!("{share}{COMMAND}parallel = false\n"));
     project.capacity = Some(crate::common::FIXED_QUEUE);
     let (report, exit) = project.held(|project| {
         fs::remove_file(project.git.join("hold")).expect("removed");

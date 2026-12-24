@@ -10,13 +10,16 @@
 
 use super::{Live, Outside, Reason, charges::Charges, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
+use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod grow;
 mod lend;
+mod shares;
 pub use grow::{live_growth, live_loan, live_width};
 pub use lend::{beside, even_part, lent_width, outside_threads};
+pub use shares::{CpuShares, cpu_shares, saw};
 
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
 /// every task on the machine stalled on memory.
@@ -36,6 +39,9 @@ pub(super) struct Room {
     memory: i64,
     /// Available memory now, less outstanding grants.
     live: i64,
+    /// Available memory once every run and server of fastgate has ended. What other programs hold is
+    /// no part of it.
+    freed: i64,
     floor: i64,
     /// A run that runs alone and holds a lease, granted in this plan or before.
     alone: Option<Registration>,
@@ -47,6 +53,8 @@ pub(super) struct Room {
     children: Children,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
+    /// The build folders whose Cargo a run has now, or soon, with the run.
+    building: BTreeMap<String, RunId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -94,6 +102,7 @@ impl Room {
             over_threads,
             memory: as_i64(budget.memory),
             live: as_i64(machine.memory_available),
+            freed: as_i64(machine.memory_available),
             floor: as_i64(budget.floor),
             alone: None,
             busy: false,
@@ -103,13 +112,30 @@ impl Room {
             children: Children::from_live(leases),
             slots: BTreeMap::new(),
             locks: BTreeMap::new(),
+            building: BTreeMap::new(),
         };
         for l in leases {
+            room.freed = room.freed.saturating_add(room.returned_by(l));
             let debit = room.take(&l.lease.ticket, l.charged_threads(), l.charged(), false);
             // What it holds is gone from the free memory already. The rest is still to come.
             room.live = room.live.saturating_add(debit.min(as_i64(l.held)));
         }
         room
+    }
+
+    /// The most of the machine's memory that the end of `l` gives back, beside the leases before it:
+    /// what its programs hold, and the whole allowance of each server it pays for. Nobody measures
+    /// a server, nor a run without a slice, so either may hold all it is charged for.
+    fn returned_by(&self, l: &Live) -> i64 {
+        let t = &l.lease.ticket;
+        if !self.children.charges_machine(t) {
+            return 0;
+        }
+        let servers = t.ask.external_minimum();
+        let most = l
+            .memory_now
+            .map_or(l.charged(), |_| l.held.saturating_add(servers));
+        as_i64(most.saturating_sub(self.paid.covered(t)))
     }
 
     /// What runs that wait together divide among themselves, before outside load.
@@ -281,10 +307,11 @@ impl Room {
             && self.claims_fit(t).is_ok()
     }
 
+    /// Whether the threads and the memory for `t` can be free at all: all that fastgate's own runs
+    /// take comes back, and what other programs hold does not.
     pub(super) fn attainable(&self, t: &Ticket) -> bool {
-        self.budget.threads >= t.ask.threads_min
-            && self.budget.memory >= t.ask.memory
-            && self.available.saturating_sub(self.floor as u64) >= t.ask.memory
+        let memory = as_i64(self.budget.memory).min(self.freed.saturating_sub(self.floor));
+        self.budget.threads >= t.ask.threads_min && memory >= as_i64(grow::least(t, memory))
     }
 
     /// The threads `t`'s project's share leaves it, unbounded without a cap, or why the share
@@ -370,7 +397,17 @@ impl Room {
                 return Err(Reason::Lock { name: name.clone() });
             }
         }
-        Ok(())
+        let builds = t.builds.as_ref();
+        match builds.and_then(|it| self.building.get(&it.folder)) {
+            Some(run) => Err(Reason::Builds { run: run.clone() }),
+            None => Ok(()),
+        }
+    }
+
+    /// Plans as if each run had a build folder of its own. A run that waits for another one's build
+    /// starts soon after it, so the threads that both share are divided between them.
+    pub(super) fn builds_apart(&mut self) {
+        self.building.clear();
     }
 
     /// Takes a grant out of the room, and says how much of the machine's memory that is. Existing CPU
@@ -412,6 +449,10 @@ impl Room {
             s.0 += i64::from(slot.taken(threads as u32));
             s.1 = s.1.min(i64::from(slot.capacity));
         }
+        if let Some(builds) = &t.builds {
+            let builder = self.building.entry(builds.folder.clone());
+            builder.or_insert_with(|| t.run.clone());
+        }
         for (name, mode) in &t.ask.locks {
             let l = self.locks.entry(name.clone()).or_default();
             match mode {
@@ -449,10 +490,9 @@ pub(super) fn covered(window_ms: Option<u64>, live: &Live) -> bool {
 /// total once, plus only the part of new grants that has not shown up yet.
 fn cpu_charges(machine: &Machine, leases: &[Live]) -> (i64, i64) {
     let window = machine.cpu_window_ms;
-    let shares = super::cpu_shares(leases, window);
+    let shares = cpu_shares(leases, window);
     let (busy, measured) = (machine.busy_threads, shares.measured);
-    // Only what is left after the runs without a counter may consume the reserve.
-    let outside = (busy - measured - shares.unattributed).max(0.0).round() as i64;
+    let outside = shares::outside_cores(machine, &shares).round() as i64;
     let held = if window.is_some() {
         // Round the total once. Several small fractions can add up to a whole thread.
         (busy.max(measured) + shares.starting).round() as i64 - outside

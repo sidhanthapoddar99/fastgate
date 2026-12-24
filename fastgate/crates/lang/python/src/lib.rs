@@ -5,7 +5,6 @@
 mod env;
 mod facts;
 mod groups;
-mod near;
 mod process;
 mod records;
 mod runner;

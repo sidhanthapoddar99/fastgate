@@ -173,6 +173,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         cap: Cap::default(),
         expected_ms: None,
         pace: None,
+        builds: None,
         checkout_cap: Cap::default(),
     }
 }

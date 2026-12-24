@@ -4,7 +4,7 @@
 
 pub(crate) mod bar;
 pub(crate) mod chart;
-mod command;
+pub(crate) mod command;
 pub(crate) mod details;
 pub(crate) mod highlight;
 pub(crate) mod legend;
@@ -12,6 +12,7 @@ pub(crate) mod panel;
 pub(crate) mod popup;
 pub(crate) mod stacks;
 pub(crate) mod strip;
+pub(crate) mod tabs;
 
 use crate::cx::Gap;
 use crate::fmt::{self, UNKNOWN};
@@ -172,12 +173,15 @@ pub(crate) fn filled(line: Line<'static>, width: u16, side: Side) -> Line<'stati
 /// `reading…` for what the next document has, `none yet` where there is nothing to read, else
 /// `unknown`. Why is one key away.
 pub(crate) fn gap(t: &Theme, gap: &Gap) -> Span<'static> {
-    let word = match gap {
+    t.span(Role::Dim, gap_word(gap))
+}
+
+pub(crate) fn gap_word(gap: &Gap) -> &'static str {
+    match gap {
         Gap::Reading => "reading…",
         Gap::Nothing(_) => "none yet",
         Gap::Unknown(_) => UNKNOWN,
-    };
-    t.span(Role::Dim, word)
+    }
 }
 
 /// For a thing that does not exist here.

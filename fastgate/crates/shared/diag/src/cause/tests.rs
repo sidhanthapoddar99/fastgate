@@ -219,3 +219,19 @@ fn deeply_nested_values_are_read_in_one_pass() {
         assert_eq!(of(&[&open]).gist.as_deref(), Some("expected […]"));
     }
 }
+
+#[test]
+fn the_gist_of_a_target_that_a_step_blocked_is_the_step() {
+    let gist = |text: &str| read(&[text.to_owned()], Some("not_run"), None).gist;
+    let failed = "target `api` did not run: step `gen` failed";
+    let log = "; see /h/logs/step.gen.log";
+    assert_eq!(
+        gist(&format!("{failed}{log}")).as_deref(),
+        Some("`gen` failed")
+    );
+    let why = format!("{failed}: it ran past its limit{log}");
+    assert_eq!(
+        gist(&why).as_deref(),
+        Some("`gen` failed: it ran past its limit")
+    );
+}

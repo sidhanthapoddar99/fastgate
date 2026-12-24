@@ -11,6 +11,7 @@ use fastgate_exec::capabilities::Measure;
 use fastgate_exec::isolation::fake::{Driver, Profile, SELECT_ENV};
 use fastgate_exec::producer::FAKE_PEAK;
 use fastgate_workspace::config::{Find, LoadOptions};
+use std::sync::Mutex;
 
 /// Marks a child process of this test binary that runs one scenario.
 const CHILD_ENV: &str = "FG_TEST_RUN_SCENARIO";
@@ -77,6 +78,13 @@ impl Share for Alone {
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         Ok(None)
     }
+}
+
+/// What the run of this process marked and told, in its order.
+static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn say(what: String) {
+    SAID.lock().expect("no test panics here").push(what);
 }
 
 /// Runs `targets` of the project `config` describes under `driver`'s fake, with the guard the
@@ -150,12 +158,18 @@ fn run_with(
         guard,
         fail_fast: false,
         close_on_failure: None,
-        mark: &|_, _| {},
+        mark: &|names, mark| say(format!("{mark:?} {names:?}")),
         queue_job: false,
         prepared: None,
         shares_passes: false,
+        hears: &|_| {},
     };
-    let report = run(&req, &mut |_| {}, None).expect("the run reports");
+    let mut told = |event: Event<'_>| {
+        if let Event::Step(name, Some(passed)) = event {
+            say(format!("{name} {passed}"));
+        }
+    };
+    let report = run(&req, &mut told, None).expect("the run reports");
     (report, runs)
 }
 
@@ -188,6 +202,21 @@ fn one_target_passes_and_reports_what_its_platform_measures() {
     let measured = driver.declared().peak.0 != Measure::Absent;
     assert_eq!(target.peak_bytes, measured.then_some(FAKE_PEAK));
     assert!(!owned::launches_blocked());
+}
+
+/// Whoever is told of the failure may look for a pass at once.
+#[test]
+fn a_failed_step_ends_the_older_passes_before_anyone_is_told() {
+    let name = "session::fake_tests::a_failed_step_ends_the_older_passes_before_anyone_is_told";
+    let Some(driver) = selected() else {
+        return each(name, &PROFILES);
+    };
+    let step = "needs = ['s']\n[step.s]\ncommand = ['/bin/sh', '-c', 'exit 1']\n";
+    let config = format!("{}{step}", one_target("true"));
+    run_project(&driver, &config, &["one"]);
+    let said = SAID.lock().expect("no test panics here");
+    let red = "Red { since: None } [\"one\"]";
+    assert_eq!(said[..2], [red, "s false"], "{said:?}");
 }
 
 #[test]

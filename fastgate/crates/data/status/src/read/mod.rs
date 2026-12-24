@@ -4,6 +4,7 @@ pub(crate) mod activity;
 pub(crate) mod capabilities;
 pub(crate) mod commands;
 pub(crate) mod config;
+mod graph;
 pub(crate) mod history;
 pub(crate) mod label;
 pub(crate) mod machine;

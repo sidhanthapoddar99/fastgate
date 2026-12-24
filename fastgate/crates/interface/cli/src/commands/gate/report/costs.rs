@@ -34,6 +34,7 @@ impl Report {
         let rungs: Vec<Rung<'_>> = self.rungs.iter().filter_map(settled).collect();
         let mut costs = costs::of("gate", origin, &report, &rungs, (&stages, whole, exit))?;
         self.short_id.clone_from(&costs.command.short_id);
+        self.widths.clone_from(&costs.command.widths);
         costs.held.clone_from(&self.insights);
         Some(costs)
     }

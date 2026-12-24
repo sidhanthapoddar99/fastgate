@@ -12,7 +12,7 @@ use std::path::Path;
 
 mod native;
 
-const CONFIG: &str = "[boundary.module]\npaths = ['**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\nthreads = 2\n\
+const CONFIG: &str = "[boundary.module]\npaths = ['**']\n[target.go]\nboundary = 'module'\nrunner = 'go'\nparallel = true\n\
 [target.go.env]\nGOENV = 'off'\nGOFLAGS = ''\nGOTOOLCHAIN = 'local'\nCGO_ENABLED = '1'\n";
 
 /// Package `a` fails unless the data file outside its folder says `ok`.

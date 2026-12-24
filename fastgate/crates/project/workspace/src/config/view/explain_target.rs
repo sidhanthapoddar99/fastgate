@@ -2,15 +2,16 @@
 //! specific target, and every value that lost with its reason.
 
 use crate::config::build::join::{
-    Loser, Place, Resolver, Trail, is_wide_threads_key, names, wide_budget_paths,
-    wide_threads_paths,
+    Loser, Place, Resolver, Trail, is_wide_parallel_key, names, wide_budget_paths,
+    wide_parallel_paths,
 };
 use crate::config::build::settings::{
     PROFILE_PACKAGES, PROFILE_SETTINGS, TargetSetting, reports_cases, trail,
 };
 use crate::config::keys::target::{Rung, Runner, TargetDef};
 use crate::config::keys::test_profile::PACKAGE_PROFILE_FIELDS;
-use crate::config::load::{Loaded, migrate};
+use crate::config::load::Loaded;
+use crate::config::load::migrate::{self, numbers};
 use fastgate_diag::{Diagnostic, codes};
 use serde::Serialize;
 use serde_json::Value;
@@ -50,9 +51,12 @@ pub fn explain_target(
         }
         return Err(diag.into());
     };
-    let shown = migrate::canonical_key(raw_key).unwrap_or_else(|| raw_key.to_owned());
+    let shown = match raw_key {
+        numbers::OLD => numbers::NEW.to_owned(),
+        _ => migrate::canonical_key(raw_key).unwrap_or_else(|| raw_key.to_owned()),
+    };
     let key = match shown.strip_prefix(&format!("target.{target}.")) {
-        Some(own @ ("threads" | "budget" | "tier" | "timeout" | "resources")) => own,
+        Some(own @ ("parallel" | "budget" | "tier" | "timeout" | "resources")) => own,
         _ => &shown,
     };
     if matches!(key, "resources" | "target.resources") {
@@ -127,8 +131,8 @@ fn explanation(
 fn setting_of(key: &str) -> Option<TargetSetting> {
     use TargetSetting as S;
     Some(match key {
-        "threads" | "target.threads" => S::Threads,
-        key if is_wide_threads_key(key) => S::Threads,
+        "parallel" | "target.parallel" => S::Parallel,
+        key if is_wide_parallel_key(key) => S::Parallel,
         "test.budget"
         | "rust.test.budget"
         | "go.test.budget"
@@ -169,7 +173,7 @@ fn refusal(def: &TargetDef, setting: TargetSetting, key: &str, target: &str) -> 
         S::FailFast => runner.tool().is_none(),
         S::MypyIncremental => runner == Runner::Mypy,
         S::RustClippyAllTargets | S::RustClippyNoDeps => runner == Runner::Clippy,
-        S::Threads => return threads_refusal(def, key, target),
+        S::Parallel => return parallel_refusal(def, key, target),
         S::Budget => match key {
             "test.budget" if runner == Runner::Command && !reports_cases(def) => {
                 return Some(format!(
@@ -193,22 +197,22 @@ fn refusal(def: &TargetDef, setting: TargetSetting, key: &str, target: &str) -> 
     }
 }
 
-fn threads_refusal(def: &TargetDef, key: &str, target: &str) -> Option<String> {
+fn parallel_refusal(def: &TargetDef, key: &str, target: &str) -> Option<String> {
     let runner = def.runner;
     if runner == Runner::Mypy {
-        return Some(format!("target {target}: mypy has no thread setting"));
+        return Some(format!("target {target}: mypy runs on one thread"));
     }
     if runner == Runner::Clippy
         && let Some(why) = other_rung(def, key, target)
     {
         return Some(why);
     }
-    let wide = wide_threads_paths(runner, def.rung);
-    let reads = if matches!(key, "threads" | "target.threads") {
+    let wide = wide_parallel_paths(runner, def.rung);
+    let reads = if matches!(key, "parallel" | "target.parallel") {
         match wide.first() {
             Some(path) if runner.tool().is_some() => {
                 return Some(format!(
-                    "target {target}, which takes no threads of its own; its ceiling is {}",
+                    "target {target}, which takes no `parallel` of its own; it reads {}",
                     path.join(".")
                 ));
             }

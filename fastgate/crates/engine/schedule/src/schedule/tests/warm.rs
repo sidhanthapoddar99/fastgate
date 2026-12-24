@@ -181,3 +181,39 @@ fn a_pool_may_settle_padding_beside_a_fully_funded_catalog() {
         assert_eq!(memory, 55 * GIB / 4);
     }
 }
+
+/// A server is not measured, so the 4 GiB of the one that runs share may all come back when they
+/// end. They come back once, however many runs pay for it.
+#[test]
+fn a_starved_run_waits_for_the_memory_of_a_server_once() {
+    let m = Machine::fixed(32, 18 * GIB, 9 * GIB);
+    let now = budget(&m).starve_after_ms;
+    let on = |run: &str, gib| {
+        let mut t = ticket(run, "p", Class::Suite, (1, 1), gib, 0);
+        t.ask.shared_memory.insert("x".into(), 4 * GIB);
+        t
+    };
+    for measured in [true, false] {
+        let busy = ["a", "b"].map(|run| {
+            let mut l = live(on(run, 5), 1);
+            (l.memory_now, l.held) = if measured {
+                (Some(GIB), GIB)
+            } else {
+                (None, 0)
+            };
+            l
+        });
+        // 9 GiB are free, and 6 come back: one from each run, and the server's 4. The floor is 1.5.
+        for (gib, waits) in [(13, true), (14, false)] {
+            let old = ticket("old", "q", Class::Suite, (1, 1), gib, 0);
+            let small = ticket("small", "r", Class::Suite, (1, 1), 1, now);
+            let asks = keeping(&budget(&m), vec![old, small]);
+            let p = plan(&budget(&m), &m, &busy, &asks, now);
+            assert_eq!(
+                granted(&p).is_empty(),
+                waits,
+                "{gib} GiB, {measured}: {p:?}"
+            );
+        }
+    }
+}

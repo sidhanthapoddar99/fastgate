@@ -5,7 +5,7 @@ use super::*;
 use crate::session::TargetReport;
 use crate::verdict_cache::check::Checks;
 use fastgate_cache::ordinary::compared::{Afterwards, Compared, Together};
-use fastgate_cache::ordinary::{Results, VerdictNote, Why};
+use fastgate_cache::ordinary::{Results, VerdictNote};
 use fastgate_store::run_graphs;
 
 /// Switches the graphs of the machine of `case` off, or on again.
@@ -20,7 +20,7 @@ fn keeps_graphs(case: &Case, does: bool) {
 /// Ends every pass of `t` and leaves the graph as it is.
 fn lose_the_passes(case: &Case) {
     let store = Results::open_verdict(&case.checkout.home, &case.checkout.project).unwrap();
-    store.take_back("t", Why::Red("the test")).unwrap();
+    store.end_all("t", "the test").unwrap();
 }
 
 /// The note of a run of `t` that starts it, unless a pass answers it.

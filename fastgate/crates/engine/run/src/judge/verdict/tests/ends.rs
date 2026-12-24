@@ -1,6 +1,7 @@
 //! How a runner's end, a contested report and an unreadable one weigh on the verdict.
 
 use super::*;
+use crate::running::Long;
 
 /// A run fastgate killed at the target's cap, built from `end` so it reads the same on every
 /// shape of `RunEnd`.
@@ -21,6 +22,28 @@ fn an_earlier_case_timeout_never_hides_a_later_kill_of_the_runner() {
     let v = judge(&inputs(&sel, &e, false));
     assert!(codes(&v).contains(&"FG6027"), "{:?}", codes(&v));
     assert_eq!(fastgate_diag::exit_code(&v.diagnostics), 3);
+}
+
+#[test]
+fn a_kill_at_the_cap_notes_the_tests_that_had_not_ended() {
+    let mut e = Evidence::new("t", Listing::Cases(vec![id("a")]), Some(killed_end(None)));
+    let long = |test: &str, ran, usual| Long {
+        test: test.into(),
+        ran: Duration::from_secs(ran),
+        usual,
+        cap: Duration::from_secs(900),
+    };
+    let usual = Some(Duration::from_millis(400));
+    e.cut = vec![long("a::hangs", 842, usual), long("b", 9, None)];
+    let v = decide(&e);
+    let killed = v.diagnostics.iter().find(|d| d.code.id == "FG6027");
+    assert_eq!(
+        killed.expect("the kill").notes,
+        [
+            "ran until the stop: a::hangs, for 14m02s, usually within 400ms",
+            "ran until the stop: b, for 9.0s, with no usual time yet and a limit of 15m00s",
+        ]
+    );
 }
 
 #[test]

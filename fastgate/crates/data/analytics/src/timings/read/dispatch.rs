@@ -1,7 +1,7 @@
 //! Scheduling hints from the same full target runs used by the timing report.
 
 use super::{Reader, nanos, read_error};
-use crate::store::{COMMANDS_SCHEMA, COMPLETION_SCHEMA};
+use crate::store::{CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA};
 use crate::timings::percentile;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -12,6 +12,8 @@ pub struct Dispatch {
     pub wall: Duration,
     /// Average busy cores rounded up across measured full passes.
     pub cpu_share: Option<NonZeroU32>,
+    /// The most tests that one of these runs had. `None` when none of them kept a count.
+    pub cases: Option<NonZeroU32>,
 }
 
 /// Read only the chosen targets, once apiece, with a single prepared query and snapshot.
@@ -37,9 +39,17 @@ pub fn dispatch_stats<'a>(
     } else {
         ("NULL", "")
     };
+    let (cases, counted) = if version >= CASE_SETS_SCHEMA {
+        (
+            "s.cases",
+            "LEFT JOIN case_set s ON s.run_id = t.run_id AND s.target = t.target",
+        )
+    } else {
+        ("NULL", "")
+    };
     let sql = format!(
-        "SELECT t.wall_ns, {cost} FROM target_run t
-        JOIN run r ON r.id = t.run_id {join}
+        "SELECT t.wall_ns, {cost}, {cases} FROM target_run t
+        JOIN run r ON r.id = t.run_id {join} {counted}
         WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
         AND t.wall_ns > 0 AND r.filter IS NULL {complete}"
     );
@@ -59,6 +69,7 @@ pub fn dispatch_stats<'a>(
 fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<Dispatch>> {
     let mut times = Vec::new();
     let (mut busy, mut measured) = (0_u128, 0_u128);
+    let mut cases = None;
     while let Some(row) = rows.next()? {
         let wall: i64 = row.get(0)?;
         times.push(nanos(wall));
@@ -68,6 +79,8 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<Dispatch>>
             busy += cpu as u128;
             measured += wall as u128;
         }
+        let had = u32::try_from(row.get::<_, Option<i64>>(2)?.unwrap_or(0)).unwrap_or(u32::MAX);
+        cases = cases.max(NonZeroU32::new(had));
     }
     if times.is_empty() {
         return Ok(None);
@@ -83,5 +96,6 @@ fn summarize(mut rows: rusqlite::Rows<'_>) -> rusqlite::Result<Option<Dispatch>>
     Ok(Some(Dispatch {
         wall: percentile(&times, 50),
         cpu_share,
+        cases,
     }))
 }

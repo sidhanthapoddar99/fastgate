@@ -1,13 +1,13 @@
-//! Polite stop for a Linux worker's owned slice or subreaped process tree: sends one SIGTERM to
-//! every descendant and waits by kernel events (`cgroup.events` and a `SIGCHLD` pipe), bounded by
-//! the stop grace, with no polling loop.
+//! Polite stop for a Linux worker's owned slice or subreaped process tree: asks it to end and waits
+//! by kernel events (`cgroup.events` and a `SIGCHLD` pipe), bounded by the stop grace, with no
+//! polling loop.
 
-use crate::isolation::group::{members, tree};
+use crate::isolation::group::asking::Asked;
+use crate::isolation::group::tree;
 use crate::isolation::systemd::{cgroup, members as slice_members, scope};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::io::Errno;
-use rustix::process::Signal;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek};
@@ -42,11 +42,12 @@ impl Drop for SigchldPipe {
 /// How soon a look that could not settle whether anything still runs is repeated.
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
-/// Sends one `SIGTERM` to the owned tree and waits up to `grace`, counted from here, for it to
-/// empty on kernel events. Returns `true` when the tree is already empty, or `false` when the
-/// caller must escalate to `SIGKILL`.
-pub(super) fn stop_tree(home: Option<&scope::RunHome>, grace: Duration) -> bool {
-    let deadline = Instant::now() + grace;
+/// Sends one `SIGTERM` to each process of the owned tree and waits up to `grace`, counted from here,
+/// for it to empty on kernel events. Another fastgate in it gets longer, because it gives its own
+/// processes that grace. Returns `true` when the tree is already empty, or `false` when the caller
+/// must escalate to `SIGKILL`.
+pub(super) fn stop_tree(home: Option<&scope::RunHome>, [grace, passed_on]: [Duration; 2]) -> bool {
+    let now = Instant::now();
     super::linux::reap_exited_children();
     if grace.is_zero() {
         return false;
@@ -59,32 +60,38 @@ pub(super) fn stop_tree(home: Option<&scope::RunHome>, grace: Duration) -> bool 
     let mut tree = RunTree {
         events: slices.iter().filter_map(open_events).collect(),
         slices,
-        deadline,
+        end: now + grace,
+        passed_on: now + passed_on,
         sigchld,
+        asked: Asked::default(),
     };
-    fastgate_base::bounded_io::within(Some(deadline), || stop_until(&mut tree, deadline))
+    fastgate_base::bounded_io::within(Some(tree.passed_on), || stop_until(&mut tree))
 }
 
 /// What the stop loop does to a tree.
 trait Tree {
     /// Looks once at what is left, and keeps what it saw in `looks`.
     fn left(&mut self, looks: &mut Looks) -> Left;
-    /// Asks every process of the tree to end.
-    fn ask(&mut self);
+    /// Asks the processes of the tree to end that nobody asked yet. Whether it found one.
+    fn ask(&mut self) -> bool;
+    /// When the wait is over.
+    fn deadline(&self) -> Instant;
     /// Waits for an event, up to `limit`. False when it could not wait.
     fn wait(&mut self, limit: Duration) -> bool;
 }
 
-fn stop_until(tree: &mut impl Tree, deadline: Instant) -> bool {
-    if tree.left(&mut Looks::default()) == Left::Nothing {
-        return true;
-    }
-    tree.ask();
-    // Fresh, because asking can have found a process that the look before it missed.
+fn stop_until(tree: &mut impl Tree) -> bool {
     let mut looks = Looks::default();
     loop {
         let left = tree.left(&mut looks);
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        // Asked after the look, which took the events so far, so a process that ends from here on
+        // and leaves its children to this one ends the wait.
+        if left != Left::Nothing && tree.ask() {
+            // Fresh, because asking can have found a process that the look before it missed.
+            looks = Looks::default();
+            continue;
+        }
+        let remaining = tree.deadline().saturating_duration_since(Instant::now());
         let limit = match left {
             Left::Nothing => return true,
             Left::Unsure => remaining.min(LOOK_AGAIN),
@@ -98,10 +105,13 @@ fn stop_until(tree: &mut impl Tree, deadline: Instant) -> bool {
 
 struct RunTree {
     slices: Vec<scope::RunSlice>,
-    deadline: Instant,
+    /// When the grace is over, and when it is once another fastgate passes the stop on.
+    end: Instant,
+    passed_on: Instant,
     sigchld: SigchldPipe,
     /// The `cgroup.events` of each slice that is still there.
     events: Vec<File>,
+    asked: Asked,
 }
 
 impl Tree for RunTree {
@@ -121,11 +131,22 @@ impl Tree for RunTree {
         if tree::no_children() == Ok(true) {
             return Left::Nothing;
         }
-        looks.settle(tree::look_until(self.deadline))
+        looks.settle(tree::look_until(self.deadline()))
     }
 
-    fn ask(&mut self) {
-        signal_all(&self.slices, self.deadline);
+    fn ask(&mut self) -> bool {
+        let before = self.asked.count();
+        if self.asked.due() {
+            ask(&self.slices, self.deadline(), &mut self.asked);
+        }
+        self.asked.count() > before
+    }
+
+    fn deadline(&self) -> Instant {
+        match self.asked.passed_on() {
+            true => self.passed_on,
+            false => self.end,
+        }
     }
 
     fn wait(&mut self, limit: Duration) -> bool {
@@ -204,66 +225,32 @@ impl Looks {
     }
 }
 
-/// Sends `SIGTERM` once to each process the stop waits for: the slice's, and each live descendant,
-/// such as a database's build script, which runs beside the slice.
-fn signal_all(slices: &[scope::RunSlice], deadline: Instant) {
+/// Asks each process the stop waits for: the slice's, and each live descendant, such as a database's
+/// build script, which runs beside the slice.
+fn ask(slices: &[scope::RunSlice], deadline: Instant, asked: &mut Asked) {
     let direct = super::children();
-    let missed = ask_all(
-        deadline,
-        || running(slices, deadline),
-        |pid| {
-            members::signal_descendants_best_effort([pid], Signal::TERM)
-                .1
-                .is_none()
-        },
-    );
+    let missed = asked.ask(deadline, || running(slices, deadline));
     // A child whose own signal failed is still held by its register, so its ID is its own. The
     // rest of its group is not proved to be this run's.
+    let missed: BTreeSet<u32> = missed.into_iter().map(|(pid, _)| pid).collect();
     for pid in direct {
         if Instant::now() < deadline && u32::try_from(pid).is_ok_and(|pid| missed.contains(&pid)) {
-            super::linux::terminate_child_leader(pid);
+            super::linux::terminate_child(pid);
         }
     }
 }
 
-/// Asks each process `running` lists once, and returns those that `ask` could not reach. A process
-/// asked here can have forked just before, so the search repeats until it finds nobody new. No
-/// search and no signal starts after `deadline`.
-fn ask_all(
-    deadline: Instant,
-    mut running: impl FnMut() -> BTreeSet<u32>,
-    mut ask: impl FnMut(u32) -> bool,
-) -> BTreeSet<u32> {
-    let mut asked = BTreeSet::new();
-    let mut missed = BTreeSet::new();
-    while Instant::now() < deadline {
-        let new: Vec<u32> = running().difference(&asked).copied().collect();
-        if new.is_empty() {
-            break;
-        }
-        for pid in new {
-            if Instant::now() >= deadline {
-                return missed;
-            }
-            if !ask(pid) {
-                missed.insert(pid);
-            }
-            asked.insert(pid);
-        }
-    }
-    missed
-}
-
-fn running(slices: &[scope::RunSlice], deadline: Instant) -> BTreeSet<u32> {
-    let mut pids: BTreeSet<u32> = super::children()
+fn running(slices: &[scope::RunSlice], deadline: Instant) -> Vec<u32> {
+    let mut found: BTreeSet<u32> = super::children()
         .into_iter()
         .filter_map(|pid| u32::try_from(pid).ok())
         .collect();
     for slice in slices {
-        pids.extend(slice_members::members(&slice.dir).into_iter().flatten());
+        found.extend(slice_members::members(&slice.dir).into_iter().flatten());
     }
-    pids.extend(tree::look_until(deadline).live);
-    pids
+    let look = tree::look_until(deadline);
+    found.extend(&look.live);
+    look.parents_first(found)
 }
 
 fn wait_event(sigchld: &SigchldPipe, events: &[File], remaining: Duration) -> bool {

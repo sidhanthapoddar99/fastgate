@@ -16,10 +16,10 @@ Holds everything fastgate knows about pytest, behind the run crate's `Language` 
 | `env` | finds the Python from the variables the tests get, the same for the run and its pass: `executable`, `UV_PROJECT_ENVIRONMENT`, the project's `.venv` or `venv`, Poetry's environment, an active one, then the system's when no lock file is there. It never installs, and names the command that does |
 | `runner/plan`, `groups` | one process, or groups of files over the run's cores: the fewest that end within 5% of the best split. The first group takes every file that no other lists, so a new file still runs |
 | `process` | starts `reporters/pytest/run.py` and reads its private event stream. A process proves something only when its end line, its exit and its cases agree |
+| `runner/stop` | tells a failure the moment it is certain, and ends the run after it unless every case is asked for. In groups a failure is certain when the files that ran before its file in the last pass did so again. So each group keeps the project's own order, also in a run over a change: a file moved to the front would fail sooner, and its red would come later, after a second look |
 | `runner/order` | looks once more, in the project's own order, at a file that failed in its group, and keeps what that shows |
 | `runner/early` | starts that check in the place of the first group that ends with a file in doubt, while other groups still run. A failure in it counts only in a file that began after the last group had ended. After any other failure the check ends at once, and one that runs alone takes its place |
 | `runner/search` | finds the one earlier file that another needs: the last one, then those in its folder, then the rest. The first part that cures the file ends the others |
-| `near` | starts the files nearest the run's change first in each group. A thread from `fastgate_workspace::near` scans the imports of the checkout's Python files while the processes start, and writes how many steps each test file stands from a changed file. Each group's process reads it once it has collected its files and moves those files to the front, the nearest first, in a stable sort: every file still runs, a file the scan cannot place keeps its place, and a process that collects before the answer is there keeps its order. A file that another needs moves with it. One process alone keeps the project's own order, so it is never reordered |
 | `records` | the times and the order of the last run. It places files and spares a second look. It never answers for a test |
 | `facts` | the interpreter, the installed packages and the plugins, for the key of a stored pass |
 
@@ -32,7 +32,7 @@ A file that passes only on its second look is green with a warning, and no pass 
 ## Depends on
 
 - `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the event stream and the process launcher.
-- `fastgate-workspace`, for the typed run config, the files Git lists and the import scan.
+- `fastgate-workspace`, for the typed run config, the files Git lists and which files are tests.
 - `fastgate-exec`, for how a group of processes ended.
 - `fastgate-base`, for atomic file writes.
 - `fastgate-diag`, for the diagnostics a run reports.

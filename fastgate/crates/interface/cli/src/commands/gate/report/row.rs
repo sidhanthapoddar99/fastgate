@@ -104,6 +104,20 @@ impl Row {
         }
     }
 
+    /// Makes the rung a failed one for the targets in `failed`, which `text` names. How long it
+    /// took, and how the rest of it ended, is known only when it had told so.
+    pub(super) fn failed_before_stop(&mut self, text: &str, failed: Value) {
+        self.status = Status::Failed;
+        self.text.push_str(text);
+        let told = self.details.take().and_then(|told| match told {
+            Value::Object(told) => Some(told),
+            _ => None,
+        });
+        let mut details = told.unwrap_or_default();
+        details.insert("failed_before_stop".into(), failed);
+        self.details = Some(Value::Object(details));
+    }
+
     /// The row of `step`, whose own checks ended with `result`.
     pub(in crate::commands::gate) fn outcome(
         step: Step,
@@ -277,7 +291,8 @@ fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
     let mut printed = Printed::new(exit, String::new(), String::new());
     let elapsed_ms = fastgate_base::time::millis(elapsed);
     verdict::add(&mut printed, details, elapsed_ms, None, events::Mode::Agent);
-    events::agent_result(details, events::MAX_OUTPUT, None)
+    // The gate prints no diagnostic of the step anywhere else, and names its log itself.
+    events::agent_result(details, events::MAX_OUTPUT, (None, true))
 }
 
 fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {

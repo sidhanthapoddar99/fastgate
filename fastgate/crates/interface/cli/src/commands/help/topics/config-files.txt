@@ -169,7 +169,8 @@ is the project, a space, and the class and name of the test. The build writes bi
 checkout, as it always does.
 
 A target with cache-inputs = "auto" counts its boundary and its dependencies, the target's
-reads, build inputs, settings and tools. Set cache-inputs = "never" to run it every time.
+reads, build inputs, settings and tools. Set cache-inputs = "never" to run it every time. Only a
+gate that has nothing else to run reuses its green result, for up to 24 hours, and says so.
 
 [cache] reuse = false turns reuse off for the project. --no-cache turns it off for one run.
 The default is true. To reuse only whole targets, set reuse = "whole".

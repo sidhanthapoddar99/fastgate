@@ -83,8 +83,27 @@ pub(super) fn first_half(digest: &[u8; 32]) -> Print {
     Print(*digest.first_chunk().expect("a digest has 16 bytes"))
 }
 
-/// The number that an attempt bears of its run `id`. To ask whether that run lives, make the numbers
-/// of the runs that do.
+/// What stands for a run in the graph.
+#[derive(Debug, Clone, Copy)]
+pub struct RunNumbers {
+    /// Its results bear this one.
+    pub(super) run: u64,
+    /// Its attempts bear that of the run that holds the share of the machine: its own, or that of the
+    /// gate that it works for. Once that one is gone, so is every process below it.
+    pub(super) holder: u64,
+}
+
+impl RunNumbers {
+    pub fn new(run: &str, holder: &str) -> Self {
+        Self {
+            run: run_number(run),
+            holder: run_number(holder),
+        }
+    }
+}
+
+/// The number of the run `id`. To ask whether the run of an attempt lives, make the numbers of the
+/// runs that hold a share of the machine.
 pub fn run_number(id: &str) -> u64 {
     let digest = Sha256::digest(id.as_bytes());
     u64::from_be_bytes(*digest.first_chunk().expect("a digest has 8 bytes"))

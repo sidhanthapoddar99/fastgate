@@ -379,6 +379,7 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
+        let runs_now = ctx.launcher.running().during(&self.id);
         let output = ctx.run_native(
             &self.name,
             super::clock::real(deadline),
@@ -395,6 +396,7 @@ impl Case {
                 pooled: true,
             },
         );
+        drop(runs_now);
         ended.add(Ended::of(&output));
         let output = output.finished?;
         let forced = output.leaked || output.survivors;

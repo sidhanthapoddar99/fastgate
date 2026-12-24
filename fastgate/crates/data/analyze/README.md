@@ -23,6 +23,7 @@ A number that nobody measured is unknown and never zero, and a sum says how many
 | `trend`, `Trend` | one target per day and per version of fastgate, and the days from which it was another one |
 | `findings`, `Finding`, `Rule`, `Sure` | what is worth doing about the time of some runs: at most five findings, the most hours first, each with its evidence, how sure it is, how much of its time an earlier finding counts too, and what shows more. Each file of `src/findings/` says what its rules count |
 | `TargetCosts` | what the suggestions about one target can win, by the same rules, for `fastgate improve` |
+| `advice`, `Advice`, `Suggested`, `left_out`, `to_do` | the findings and the followed suggestions as one list, for `fastgate improve` and the live view's page Improve: one entry for each target and cause, its ways to change it, and which entries the list only counts |
 | `Side`, `Change`, `Verdict`, `FEW` | one number on both sides of a comparison, and the only rule that says when a difference is one (`src/compare/judge.rs`) |
 
 Every answer serializes to the JSON that `fastgate/schemas/commands/analyze*.json` describes.

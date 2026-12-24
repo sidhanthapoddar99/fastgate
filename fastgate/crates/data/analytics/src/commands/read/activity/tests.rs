@@ -92,10 +92,12 @@ fn command(id: &str, started_ms: i64) -> Command {
         edited: None,
         grant_bytes: None,
         grant_threads: None,
+        widths: None,
         targets: Vec::new(),
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

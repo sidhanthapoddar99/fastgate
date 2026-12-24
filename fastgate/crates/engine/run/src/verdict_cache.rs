@@ -18,8 +18,10 @@ mod decide;
 mod filtered;
 mod graph;
 mod handoff;
+mod held;
 mod inside;
 mod key;
+mod known;
 mod left;
 mod mark;
 mod mise;
@@ -29,6 +31,7 @@ mod outside;
 mod permit;
 pub mod preparation;
 pub mod preparation_note;
+mod programs;
 mod proof;
 mod python;
 mod reach;
@@ -56,7 +59,9 @@ pub use checks::{Check, Checked, Coverage, covered};
 pub use decide::{Decided, Reused};
 pub use filtered::Filters;
 pub use handoff::{BeforeHandoff, Handed, SealedFile};
+pub(crate) use held::Held;
 pub use inside::{LeadsBack, answer as answer_inside};
+pub use known::Known;
 pub use mark::Mark;
 pub use miss::{NO_MATCH, NONE_HERE};
 pub use permit::fresh_steps;
@@ -1275,9 +1280,6 @@ impl Run<'_> {
                 self.leaves
                     .retain(|leaf| leaf.name != target || ended_red(leaf));
                 self.above.insert(target.clone(), above.to_vec());
-                if let Some(settled) = self.settled_key(&target, &environment) {
-                    self.settled.insert(target.clone(), settled);
-                }
                 once.push((target, environment));
             } else {
                 self.pending.remove(&target);
@@ -1288,6 +1290,7 @@ impl Run<'_> {
             return Decided::default();
         }
         let mut decided = self.decide_all(&once);
+        self.settle_programs(&once, &decided);
         for (target, _) in &once {
             self.rest_on_steps(target);
         }
@@ -1328,37 +1331,6 @@ impl Run<'_> {
 
     pub(crate) fn inspected(&self, target: &str) -> bool {
         self.pending.contains_key(target)
-    }
-
-    /// What a runner may do with the test programs of `target`, which the run looked up: `None`
-    /// for one it did not, because then no key holds its settings.
-    pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
-        use fastgate_reuse::program::Mode;
-        // A program that does not run is not watched, so the ignored files it reads would be
-        // missing from the new pass while a watch is planned or running.
-        let pending = self.pending.get(target);
-        let watching = pending.is_some_and(|pending| pending.watch.watching());
-        if self.audit || watching || self.filters.on(target).is_some() {
-            return None;
-        }
-        let settled = self.settled.get(target)?.clone();
-        // A run that checks the target's own kept pass runs every test, so no kept test answers.
-        let checking = self
-            .pending
-            .get(target)
-            .is_some_and(|pending| pending.choice.sampled.is_some());
-        let mode = if checking {
-            Mode::Off
-        } else if self.shadow.is_some() {
-            Mode::Shadow
-        } else {
-            Mode::On
-        };
-        Some(crate::contract::Programs::new(
-            mode,
-            settled,
-            decide::first_rate(),
-        ))
     }
 
     /// Keeps why `target` is not looked up.

@@ -189,7 +189,7 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     stage.styled(160, 48);
     stage.press("down down");
     let screen = stage.screen(160, 48);
-    assert!(!stage.screens(160, 48).contains("── Why"), "it passed");
+    assert!(!stage.screens(160, 48).contains("│ Why it "), "it passed");
     assert!(screen.contains("│ Project      notes"), "{screen}");
     assert!(
         line(&screen, "│ Folder ").contains("~/projects/notes"),
@@ -298,7 +298,7 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     }
     assert!(line(&failed, "╭ Details").ends_with("─╮"), "{failed}");
     let told = stage.screens(120, 40);
-    assert!(told.contains("── Why it failed ─"), "{told}");
+    assert!(told.contains("│ Why it failed "), "{told}");
     // The list's row alone, without the detail beside it: its time stands before its hour.
     let pieces = line(&failed, "│▌✗").split("│ │");
     let row = pieces

@@ -6,7 +6,7 @@ pub(super) mod worktree;
 use super::numbers::{Kind, Role, Says};
 use super::question::Written;
 use super::row::{Asked, Row, Things};
-use super::work::{Scope, Work, new_name, print_of};
+use super::work::{RunNumbers, Scope, Work, new_name, print_of};
 use crate::key::feed;
 use fastgate_graph::{
     Added, Answer, Attempt, End, Entry, Found, Graph, How, Name, NewDetail, NewName, NewSet,
@@ -23,8 +23,10 @@ pub(super) const VERSION: u16 = 1;
 pub(super) struct Keeper {
     folder: PathBuf,
     pub(super) graph: Graph,
-    /// The number of the run that makes the attempts.
+    /// The number that the results of this run bear.
     pub(super) run: u64,
+    /// The number that its attempts bear.
+    holder: u64,
     /// How often this process has begun the graph anew. A number of a thing in it says nothing in
     /// the next one.
     pub(super) life: u32,
@@ -36,7 +38,7 @@ pub(super) struct Keeper {
 }
 
 impl Keeper {
-    pub(super) fn open(folder: PathBuf, run: u64) -> Answer<Self> {
+    pub(super) fn open(folder: PathBuf, RunNumbers { run, holder }: RunNumbers) -> Answer<Self> {
         let graph = match Graph::open(&folder) {
             Err(Trouble::Spoiled { .. }) => Graph::start_over(&folder, None)?,
             graph => graph?,
@@ -45,6 +47,7 @@ impl Keeper {
             folder,
             graph,
             run,
+            holder,
             life: 0,
             open: HashMap::new(),
             failed: HashSet::new(),
@@ -80,7 +83,7 @@ impl Keeper {
             work: work.print,
             name,
             scope: work.scope.print,
-            run: self.run,
+            run: self.holder,
         };
         let added = self.graph.add(&Piece {
             starts: vec![start],
@@ -109,6 +112,24 @@ impl Keeper {
         let name = self.number(new_name(Kind::of(check), name.as_bytes()))?;
         self.graph.add(&Piece {
             withdrawn: vec![name],
+            ..Piece::default()
+        })?;
+        Ok(())
+    }
+
+    /// Ends each attempt without an end below the same share of the machine, whose process is gone.
+    /// It was stopped, and no failure was seen before that.
+    pub(super) fn stopped(&mut self) -> Answer<()> {
+        let left = self.graph.open_of(self.holder)?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        let stopped = |attempt| End {
+            attempt,
+            how: How::Stopped,
+        };
+        self.graph.add(&Piece {
+            ends: left.into_iter().map(stopped).collect(),
             ..Piece::default()
         })?;
         Ok(())

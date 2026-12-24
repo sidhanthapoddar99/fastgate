@@ -268,6 +268,30 @@ fn a_green_that_waited_longer_than_its_graph_lived_is_refused() {
     assert_eq!(known.expect("the work").last, None);
 }
 
+/// Whoever outlives a run finds what it left, in the log and in the packs.
+#[test]
+fn a_run_that_is_gone_has_its_open_attempts_and_no_others() {
+    let mut check = Check::new();
+    let packed = check.start(check.full, 7);
+    let of_another = check.start(check.full, 8);
+    let ended = check.start(check.filtered, 7);
+    check.judged(ended, State::Green);
+    check.both.settle();
+    let in_the_log = check.start(check.filtered, 7);
+    let mut left = check.both.graph.open_of(7).expect("an answer");
+    left.sort_by_key(|attempt| attempt.started);
+    assert_eq!(left, [packed, in_the_log]);
+    assert_eq!(
+        check.both.graph.open_of(8).expect("an answer"),
+        [of_another]
+    );
+    check.both.add(&end(packed, How::Stopped)).expect("an end");
+    assert_eq!(
+        check.both.graph.open_of(7).expect("an answer"),
+        [in_the_log]
+    );
+}
+
 #[test]
 fn a_list_that_is_not_known_to_be_whole_proves_nothing() {
     let mut check = Check::new();

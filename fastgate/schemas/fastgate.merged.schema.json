@@ -23,18 +23,18 @@
       }
     },
     "lint": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "Cross-language lint defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "Cross-language lint defaults (`parallel`).",
       "default": {}
     },
     "format": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "Cross-language format defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "Cross-language format defaults (`parallel`).",
       "default": {}
     },
     "typecheck": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "Cross-language typecheck defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "Cross-language typecheck defaults (`parallel`).",
       "default": {}
     },
     "gate": {
@@ -508,27 +508,23 @@
           "description": "Stop the selection after the first failing case, then run its neighbours.",
           "default": true
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per target. Never applies to `command` targets."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether tests may run side by side. Defaults to true. Never applies to `command` targets."
         }
       },
       "description": "`[test]` (also accepted as `[testing]`): cross-language test defaults."
     },
-    "CategoryThreadsSection": {
+    "CategorySection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on the tool's thread parallelism, where the tool has a thread setting."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the tool may use more than one thread at once. Defaults to true."
         }
       },
-      "description": "A category or tool table that takes only a `threads` ceiling (`[lint]`, `[format]`,\n`[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,\n`[python.lint]`)."
+      "description": "A category or tool table that takes only `parallel` (`[lint]`, `[format]`,\n`[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,\n`[python.lint]`)."
     },
     "GateSection": {
       "type": "object",
@@ -926,11 +922,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Rust categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Rust tests and tools may use more than one thread at once. Defaults to true."
         },
         "all-targets": {
           "type": "boolean",
@@ -972,11 +966,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per Rust target."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the cases of a Rust target may run side by side. Defaults to true."
         },
         "budget": {
           "type": "string",
@@ -1228,11 +1220,9 @@
           "type": "boolean",
           "description": "Pass `--no-deps` to Clippy so local path dependencies outside the unit are not linted\n(project file only). Defaults to true."
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on Clippy's `-j` parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Clippy may use more than one thread at once. Defaults to true."
         }
       },
       "description": "`[rust.lint]` and `[rust.typecheck]`: Clippy scope and parallelism settings."
@@ -1246,25 +1236,23 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across TypeScript and JavaScript categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether TypeScript and JavaScript tests and tools may use more than one thread at once.\nDefaults to true."
         },
         "lint": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "oxlint settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "oxlint settings (`parallel`).",
           "default": {}
         },
         "format": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "oxfmt settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "oxfmt settings (`parallel`).",
           "default": {}
         },
         "typecheck": {
           "$ref": "#/$defs/TypeScriptTypecheckSection",
-          "description": "The type check's settings (`threads`, `checker`).",
+          "description": "The type check's settings (`parallel`, `checker`).",
           "default": {}
         },
         "test": {
@@ -1279,11 +1267,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on the checker's thread parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the checker may use more than one thread at once. Defaults to true."
         },
         "checker": {
           "description": "Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later\ncan be found for the project, and tsc otherwise.",
@@ -1311,11 +1297,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per target of this language."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the tests of a target of this language may run side by side. Defaults to true."
         },
         "budget": {
           "type": "string",
@@ -1330,20 +1314,18 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Python categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Python tests and tools may use more than one thread at once. Defaults to true."
         },
         "lint": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "Ruff settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "Ruff settings (`parallel`).",
           "default": {}
         },
         "typecheck": {
           "$ref": "#/$defs/PythonTypecheckSection",
-          "description": "Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).",
+          "description": "Python typecheck settings (`parallel` for ty, `[python.typecheck.mypy]` for mypy).",
           "default": {
             "mypy": {
               "incremental": false
@@ -1362,11 +1344,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on ty's parallelism (`TY_MAX_PARALLELISM`). mypy runs on one thread."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether ty may use more than one thread at once. Defaults to true. mypy runs on one."
         },
         "mypy": {
           "$ref": "#/$defs/PythonMypySection",
@@ -1394,11 +1374,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Go categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Go tests may use more than one thread at once. Defaults to true."
         },
         "test": {
           "$ref": "#/$defs/LanguageTestSection",
@@ -1488,7 +1466,7 @@
         },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
           "default": "auto"
         },
         "path-independent": {
@@ -1683,11 +1661,9 @@
           "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
           "minLength": 1
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
         },
         "split": {
           "type": "boolean",
@@ -2240,7 +2216,7 @@
         },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` runs the target every time.\nOnly a gate with nothing else to run reuses its green result, for up to 24 hours.",
           "default": "auto"
         },
         "path-independent": {
@@ -2435,11 +2411,9 @@
           "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
           "minLength": 1
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "For a command target: the most threads to assign from the shared grant.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the target can use more than one thread at once. A test runner's target can, unless\nthis is `false`: its tests then run one after another. A command can when it reads its number\nof threads from `FASTGATE_LEASE_THREADS`. fastgate sees that where `command`, `env` or `wrap`\nnames the variable, and `true` says it of a script that reads it."
         },
         "split": {
           "type": "boolean",

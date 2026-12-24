@@ -140,7 +140,7 @@ fn case() {
     let root = sample.dir.path();
     write_workspace(root, &[("later", "", later.as_str())]);
     generate_lockfile(root);
-    let config = "[target.first]\nrunner = 'command'\nthreads = 3\ncommand = ['true']\n\
+    let config = "[target.first]\nrunner = 'command'\nparallel = true\ncommand = ['true']\n\
                   [target.later]\nrunner = 'rust'\npackages = ['later']\n";
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     gate(&sample, &["--test-all"], "3500MiB");
@@ -199,9 +199,9 @@ fn project(peer: &str, rust_case: &str) -> Sample {
 
 fn suite_config(peer: &str) -> String {
     let mut config = "[target.a-wide]\nrunner = 'rust'\ntimeout = '45s'\n".to_owned();
-    for (name, width) in [("oracle", 2), ("wrappers", 1)] {
+    for name in ["oracle", "wrappers"] {
         config.push_str(&format!(
-            "\n[target.{name}]\nrunner = 'command'\nthreads = {width}\ncommand = {}\n",
+            "\n[target.{name}]\nrunner = 'command'\ncommand = {}\n",
             serde_json::json!(["/bin/sh", "-ec", peer, "peer", name])
         ));
     }

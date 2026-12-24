@@ -98,6 +98,7 @@ pub struct Start {
     /// What a failure of this work counts for. It is at least as wide as the work: works that ask
     /// the same thing in another way share it. A work keeps its scope.
     pub scope: Print,
+    /// The run whose life is that of the attempt.
     pub run: u64,
 }
 

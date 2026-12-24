@@ -148,6 +148,81 @@ fn a_starved_run_that_freed_room_could_not_start_holds_back_no_one() {
     assert_eq!(granted(&p), vec![("small".into(), 1)], "{p:?}");
 }
 
+/// Whether a younger run that asks for 2 GiB waits behind the starved `old`. The machine has 18 GiB,
+/// of which `free` are free, and keeps 1.5 of them so.
+fn holds_back(free: u64, leases: &[Live], old: Ticket) -> bool {
+    let m = Machine::fixed(32, 18 * GIB, free * GIB);
+    let small = ticket("small", "r", Class::Suite, (1, 1), 2, STARVED - 1);
+    let p = plan_now(&m, leases, keeping(&budget(&m), vec![old, small]), STARVED);
+    assert!(matches!(
+        reason(&p, "old"),
+        Reason::Memory { .. } | Reason::Floor { .. }
+    ));
+    if granted(&p) == [("small".to_owned(), 1)] {
+        return false;
+    }
+    assert_eq!(reason(&p, "small"), behind_starved("old"), "{p:?}");
+    true
+}
+
+/// A run that uses all of its `gib` GiB.
+fn using(gib: u64) -> Live {
+    let mut busy = live(ticket("x", "q", Class::Suite, (4, 4), gib, 0), 4);
+    busy.held = gib * GIB;
+    busy
+}
+
+fn asks(gib: u64) -> Ticket {
+    ticket("old", "p", Class::Suite, (1, 1), gib, 0)
+}
+
+/// 5 GiB are free, and the starved run asks for 6. What fastgate's own run uses is free once it
+/// ends, so that room is the starved run's. What other programs hold is not, and no run waits behind
+/// one that could never start.
+#[test]
+fn a_starved_run_keeps_its_place_while_fastgates_own_runs_use_the_memory() {
+    for (used, waits) in [(10, true), (3, true), (2, false)] {
+        assert_eq!(holds_back(5, &[using(used)], asks(6)), waits, "{used} GiB");
+    }
+    assert!(!holds_back(5, &[], asks(6)));
+    // fastgate itself gives out 14.4 GiB at most.
+    assert!(!holds_back(18, &[], asks(15)));
+}
+
+#[test]
+fn a_nested_run_gives_back_nothing_beside_its_parent() {
+    let outer = using(2);
+    let mut inner = using(2);
+    inner.lease.ticket = ticket("y", "q", Class::Edit, (1, 1), 2, 1);
+    inner.lease.ticket.parent = Some(outer.lease.ticket.registration());
+    assert!(!holds_back(5, &[outer, inner], asks(6)));
+}
+
+/// Nobody can tell what a run without a slice holds, so it may be all that the starved run lacks.
+/// Once it has ended, the free memory says whether that was so.
+#[test]
+fn a_starved_run_keeps_its_place_beside_a_run_that_is_not_measured() {
+    let mut idle = using(3);
+    idle.held = 0;
+    assert!(!holds_back(7, std::slice::from_ref(&idle), asks(6)));
+    idle.memory_now = None;
+    assert!(holds_back(7, &[idle], asks(6)));
+    assert!(!holds_back(7, &[], asks(6)));
+}
+
+/// An ask that fastgate sized itself is the whole budget of 14.4 GiB here, and starts on three
+/// quarters of it.
+#[test]
+fn a_starved_run_that_starts_on_less_than_it_asks_for_keeps_its_place_too() {
+    let mut whole = super::growth::growing("old", (1, 1), 0);
+    whole.ask.memory = budget(&Machine::fixed(32, 18 * GIB, 0)).memory;
+    assert!(holds_back(5, &[using(8)], whole.clone()));
+    assert!(!holds_back(5, &[using(7)], whole.clone()));
+    // A person's own number is never lowered.
+    whole.ask.grow = None;
+    assert!(!holds_back(5, &[using(8)], whole));
+}
+
 #[test]
 fn a_sole_run_can_take_its_claim_past_an_outside_waiter() {
     let m = machine();

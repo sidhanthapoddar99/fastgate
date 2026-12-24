@@ -6,52 +6,61 @@ use fastgate_workspace::config::schema;
 /// thing it changes. None names a rule, a strictness flag, a test filter or a warning level. A new
 /// key must be added here with its effect, so nobody adds one of those by accident.
 const EFFECTS: &[(&str, &str)] = &[
-    ("format.threads", "how many threads a formatter may use"),
+    (
+        "format.parallel",
+        "whether a formatter may use more than one thread",
+    ),
+    ("go.parallel", "-p, -parallel and GOMAXPROCS"),
     (
         "go.test.budget",
         "how long one case may take before it fails",
     ),
-    ("go.test.threads", "-p, -parallel and GOMAXPROCS"),
-    ("go.threads", "-p, -parallel and GOMAXPROCS"),
-    ("lint.threads", "how many threads a linter may use"),
-    ("python.lint.threads", "RAYON_NUM_THREADS"),
+    ("go.test.parallel", "-p, -parallel and GOMAXPROCS"),
+    (
+        "lint.parallel",
+        "whether a linter may use more than one thread",
+    ),
+    ("python.lint.parallel", "RAYON_NUM_THREADS"),
+    (
+        "python.parallel",
+        "RAYON_NUM_THREADS, TY_MAX_PARALLELISM and whether pytest groups run side by side",
+    ),
     (
         "python.test.budget",
         "how long one case may take before it fails",
     ),
-    ("python.test.threads", "how many pytest groups run at once"),
     (
-        "python.threads",
-        "RAYON_NUM_THREADS, TY_MAX_PARALLELISM and how many pytest groups run at once",
+        "python.test.parallel",
+        "whether pytest groups run side by side",
     ),
     (
         "python.typecheck.mypy.incremental",
         "--incremental and a cache folder in place of --no-incremental and a null one",
     ),
-    ("python.typecheck.threads", "TY_MAX_PARALLELISM"),
+    ("python.typecheck.parallel", "TY_MAX_PARALLELISM"),
     (
-        "typecheck.threads",
-        "how many threads a type checker may use",
+        "typecheck.parallel",
+        "whether a type checker may use more than one thread",
     ),
-    ("typescript.format.threads", "oxfmt --threads"),
-    ("typescript.lint.threads", "oxlint --threads"),
+    ("typescript.format.parallel", "oxfmt --threads"),
+    ("typescript.lint.parallel", "oxlint --threads"),
+    (
+        "typescript.parallel",
+        "--threads, --checkers and whether Vitest, Jest and Bun start more than one worker",
+    ),
     (
         "typescript.test.budget",
         "how long one case may take before it fails",
     ),
     (
-        "typescript.test.threads",
-        "how many workers Vitest, Jest and Bun start",
-    ),
-    (
-        "typescript.threads",
-        "--threads, --checkers and how many workers Vitest, Jest and Bun start",
+        "typescript.test.parallel",
+        "whether Vitest, Jest and Bun start more than one worker",
     ),
     (
         "typescript.typecheck.checker",
         "which program checks a tsc target, bun check or tsc",
     ),
-    ("typescript.typecheck.threads", "tsc --checkers"),
+    ("typescript.typecheck.parallel", "tsc --checkers"),
 ];
 
 /// The keys under `node` in the project file's own schema.

@@ -127,11 +127,7 @@ fn tips(
             }
             None => tip.fact("In use", "not read at that moment"),
         };
-        Some(Hint {
-            lines: lines.clone(),
-            cells: cell..cell + 1,
-            tip,
-        })
+        Some(Hint::part(lines.clone(), cell..cell + 1, tip))
     };
     columns.iter().enumerate().filter_map(tip).collect()
 }

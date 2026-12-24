@@ -99,6 +99,8 @@ pub struct Request<'a> {
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
+    /// Hears which tests have run for a while. Nothing the run does depends on it.
+    pub hears: &'a crate::running::Hears<'a>,
 }
 
 /// One target's result.
@@ -809,7 +811,8 @@ fn reused_by(
 }
 
 /// Runs `t` between the marks that end its older passes: one before its first process, whatever
-/// becomes of the run then, and one as soon as it ended red.
+/// becomes of the run then, and one as soon as it ended red. Its block ends them too, from the first
+/// red case on or once this process is gone. A run without a block marks its first red case.
 fn launch(
     req: &Request<'_>,
     t: &target::In<'_>,
@@ -817,7 +820,10 @@ fn launch(
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> target::Leaf {
     let since = Some(SystemTime::now());
+    let block = (cache.as_deref()).and_then(|cache| cache.block(t.name));
+    let held = block.map(verdict_cache::Held::new);
     let looked = (cache.as_deref_mut()).is_some_and(|cache| cache.mark(t.name, Mark::Start));
+    let noted = !looked || held.is_none();
     if !looked {
         (req.mark)(&[t.name], Mark::Start);
     }
@@ -827,11 +833,16 @@ fn launch(
     let mut watched = |event: Event<'_>| {
         if first_red.is_none() && case_failed(&event) {
             first_red = Some(fastgate_base::time::now_ms());
+            // Whoever reads of the red after this can look for a pass at once.
+            if let Some(held) = &held {
+                held.let_go();
+            }
             if let Some(tells_red) = &tells_red {
                 tells_red.tell();
             }
-            if !looked {
-                (req.mark)(&[t.name], Mark::Failing);
+            if noted {
+                let since = since.filter(|_| held.is_none());
+                (req.mark)(&[t.name], Mark::Failing { since });
             }
         }
         progress(event);
@@ -847,13 +858,23 @@ fn launch(
     if looked {
         stage.serial.settled(t.name);
     }
-    let red = Mark::Red { since };
     let ended_red = ended_red(&leaf.report);
     let failed = leaf.report.status == TargetStatus::Failed;
     leaf.report.first_red_ms = first_red.or_else(|| failed.then(fastgate_base::time::now_ms));
-    if ended_red && !cache.is_some_and(|cache| cache.mark(t.name, red)) {
-        (req.mark)(&[t.name], red);
-    } else if !looked {
+    let marked = match (ended_red, held.and_then(verdict_cache::Held::take)) {
+        (true, block) => cache.is_some_and(|cache| cache.mark_red(t.name, block)),
+        (false, Some(block)) => {
+            match leaf.report.status == TargetStatus::Passed {
+                true => block.lift(),
+                false => block.stopped(),
+            }
+            true
+        }
+        (false, None) => true,
+    };
+    if !marked {
+        (req.mark)(&[t.name], Mark::Red { since });
+    } else if noted {
         // A red end is in the store by now, so what the run noted at the start is over.
         (req.mark)(&[t.name], Mark::Kept);
     }

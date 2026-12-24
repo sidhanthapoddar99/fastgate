@@ -60,10 +60,16 @@ pub(super) fn execute(
     let reading = group.reader();
     let read = || busy::Sample::from(reading());
     let memory = group.memory_reader();
-    let (mut batch, used) = busy::watched(&read, &memory, || {
+    let redactor = &req.redactor;
+    let show = |text: &str| redactor.apply(text);
+    let files = group.looks(&show);
+    let look = |at| files.look(at);
+    let (mut batch, used) = busy::watched(&read, &memory, &look, || {
         let _run = fastgate_base::trace::target_span("command_run", target.name);
         group.collect(&selection, &log, progress)
     });
+    // A file that was stopped has a result that says so.
+    let _ = files.end(|_| true);
     let peak = group.peak(batch.peak);
     if matches!(&selection, Listing::Cases(files) if !files.is_empty())
         && let Err(why) = plan.recheck(req.root, settings)

@@ -1,6 +1,6 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
-use super::{Again, Report, Row, Status, Step, timing};
+use super::{Again, Report, Row, Status, Step, rows, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
@@ -15,6 +15,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -116,6 +117,7 @@ impl Report {
         if let Some(short_id) = &self.short_id {
             document["short_id"] = json!(short_id);
             document["fastgate"] = json!(crate::version::shown());
+            document["widths"] = json!(self.widths);
         }
         document["started_by"] = json!(Starter::of_this_process());
         if let Some(root) = &self.root {
@@ -156,14 +158,14 @@ impl Report {
     /// With `whole`, the test step shows every failure, as the log of a run does.
     fn text(&self, exit: u8, whole: bool) -> String {
         let mut text = String::new();
+        let mut warned = BTreeSet::new();
         for rung in self.rungs.iter() {
             timing::rung(&mut text, rung);
-            match &rung.details {
-                Some(tests) if whole && tests["verdict"].is_object() => {
-                    text.push_str(&events::report_text(tests));
-                }
-                _ => text.push_str(&rung.text),
-            }
+            let own = match &rung.details {
+                Some(tests) if whole && tests["verdict"].is_object() => events::report_text(tests),
+                _ => rung.text.clone(),
+            };
+            text.push_str(&said_once(own, rung, &mut warned));
         }
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
@@ -260,6 +262,22 @@ fn no_unit(row: &Row) -> bool {
     row.details
         .as_ref()
         .is_some_and(|said| said["no_unit"] == true)
+}
+
+/// `text` of a rung without the warnings that an earlier rung gave word for word. Each rung reads
+/// the config by itself, so a warning about the config would stand under every one of them.
+fn said_once<'a>(mut text: String, rung: &'a Row, warned: &mut BTreeSet<&'a str>) -> String {
+    for warning in rung.details.iter().flat_map(|own| rows(own, "diagnostics")) {
+        let told = warning["rendered"].as_str();
+        let shown = |told: &&str| warning["severity"] == "warning" && text.contains(*told);
+        let Some(told) = told.filter(shown) else {
+            continue;
+        };
+        if !warned.insert(told) {
+            text = text.replacen(told, "", 1);
+        }
+    }
+    text
 }
 
 #[cfg(test)]

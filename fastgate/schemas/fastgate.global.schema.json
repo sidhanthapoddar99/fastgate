@@ -19,18 +19,18 @@
       }
     },
     "lint": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "This machine's cross-language lint defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "This machine's cross-language lint defaults (`parallel`).",
       "default": {}
     },
     "format": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "This machine's cross-language format defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "This machine's cross-language format defaults (`parallel`).",
       "default": {}
     },
     "typecheck": {
-      "$ref": "#/$defs/CategoryThreadsSection",
-      "description": "This machine's cross-language typecheck defaults (`threads`).",
+      "$ref": "#/$defs/CategorySection",
+      "description": "This machine's cross-language typecheck defaults (`parallel`).",
       "default": {}
     },
     "rust": {
@@ -197,37 +197,31 @@
           "description": "Stop the selection after the first failing case, then run its neighbours.",
           "default": true
         },
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per target. Never applies to `command` targets."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether tests may run side by side. Defaults to true. Never applies to `command` targets."
         }
       },
       "description": "`[test]` (also accepted as `[testing]`): cross-language test defaults."
     },
-    "CategoryThreadsSection": {
+    "CategorySection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on the tool's thread parallelism, where the tool has a thread setting."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the tool may use more than one thread at once. Defaults to true."
         }
       },
-      "description": "A category or tool table that takes only a `threads` ceiling (`[lint]`, `[format]`,\n`[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,\n`[python.lint]`)."
+      "description": "A category or tool table that takes only `parallel` (`[lint]`, `[format]`,\n`[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,\n`[python.lint]`)."
     },
     "GlobalRustSection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Rust categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Rust tests and tools may use more than one thread at once. Defaults to true."
         },
         "test": {
           "$ref": "#/$defs/RustTestSection",
@@ -241,12 +235,12 @@
         },
         "lint": {
           "$ref": "#/$defs/GlobalRustCheckSection",
-          "description": "Machine-wide Clippy lint defaults (`threads`).",
+          "description": "Machine-wide Clippy lint defaults (`parallel`).",
           "default": {}
         },
         "typecheck": {
           "$ref": "#/$defs/GlobalRustCheckSection",
-          "description": "Machine-wide Clippy typecheck defaults (`threads`).",
+          "description": "Machine-wide Clippy typecheck defaults (`parallel`).",
           "default": {}
         }
       },
@@ -256,11 +250,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per Rust target."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the cases of a Rust target may run side by side. Defaults to true."
         },
         "budget": {
           "type": "string",
@@ -504,11 +496,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on Clippy's `-j` parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Clippy may use more than one thread at once. Defaults to true."
         }
       },
       "description": "`[rust.lint]` and `[rust.typecheck]` keys allowed in the global config."
@@ -517,25 +507,23 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across TypeScript and JavaScript categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether TypeScript and JavaScript tests and tools may use more than one thread at once.\nDefaults to true."
         },
         "lint": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "oxlint settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "oxlint settings (`parallel`).",
           "default": {}
         },
         "format": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "oxfmt settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "oxfmt settings (`parallel`).",
           "default": {}
         },
         "typecheck": {
           "$ref": "#/$defs/TypeScriptTypecheckSection",
-          "description": "The type check's settings (`threads`, `checker`).",
+          "description": "The type check's settings (`parallel`, `checker`).",
           "default": {}
         },
         "test": {
@@ -550,11 +538,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on the checker's thread parallelism."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the checker may use more than one thread at once. Defaults to true."
         },
         "checker": {
           "description": "Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later\ncan be found for the project, and tsc otherwise.",
@@ -582,11 +568,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per target of this language."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether the tests of a target of this language may run side by side. Defaults to true."
         },
         "budget": {
           "type": "string",
@@ -601,20 +585,18 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Python categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Python tests and tools may use more than one thread at once. Defaults to true."
         },
         "lint": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "Ruff settings (`threads`).",
+          "$ref": "#/$defs/CategorySection",
+          "description": "Ruff settings (`parallel`).",
           "default": {}
         },
         "typecheck": {
           "$ref": "#/$defs/PythonTypecheckSection",
-          "description": "Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).",
+          "description": "Python typecheck settings (`parallel` for ty, `[python.typecheck.mypy]` for mypy).",
           "default": {
             "mypy": {
               "incremental": false
@@ -633,11 +615,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on ty's parallelism (`TY_MAX_PARALLELISM`). mypy runs on one thread."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether ty may use more than one thread at once. Defaults to true. mypy runs on one."
         },
         "mypy": {
           "$ref": "#/$defs/PythonMypySection",
@@ -665,11 +645,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on threads across Go categories."
+        "parallel": {
+          "type": "boolean",
+          "description": "Whether Go tests may use more than one thread at once. Defaults to true."
         },
         "test": {
           "$ref": "#/$defs/LanguageTestSection",

@@ -46,6 +46,14 @@ pub(super) fn led_by(leader: u32, started: u64) -> impl Fn(u32, &Task) -> Option
     move |pid, task| (pid == leader).then_some(!task.zombie && task.started == started)
 }
 
+/// Whether the process climbed from is one of `these`, or runs below one of them, short of `root`.
+pub(super) fn among(these: impl Fn(u32) -> bool, root: u32) -> impl Fn(u32, &Task) -> Option<bool> {
+    move |pid, task| {
+        let end = (task.parent == root).then_some(false);
+        these(pid).then_some(true).or(end)
+    }
+}
+
 /// Whether the process climbed from, or one above it, runs in the process group `group`.
 pub(super) fn grouped(group: u32) -> impl Fn(u32, &Task) -> Option<bool> {
     move |_, task| (task.group == group as i32).then_some(true)

@@ -88,7 +88,8 @@ fn a_target_that_never_started_used_nothing_and_lacks_nothing() {
 
 #[test]
 fn what_was_read_counts_the_runs_that_lack_a_number() {
-    let (whole, lacking) = (run("a", 3), unmeasured(run("b", 5)));
+    let (whole, mut lacking) = (run("a", 3), unmeasured(run("b", 5)));
+    lacking.targets.push(lacking.targets[0].clone());
     let mut other = run("c", 4);
     other.project = "bakery".into();
     // It ran nothing, so it asked for no threads.
@@ -105,6 +106,9 @@ fn what_was_read_counts_the_runs_that_lack_a_number() {
     assert_eq!(projects, [(super::SHOP, 2), ("bakery", 1)]);
     let lacks = read.lacking;
     assert_eq!((lacks.stages, lacks.core, lacks.threads), (1, 1, 1));
+    // One run, and as many targets as the sum of the core time leaves out.
+    let cost = Cost::of([&whole, &lacking, &other]);
+    assert_eq!((lacks.core_targets, cost.core.unknown()), (2, 2));
 }
 
 #[test]

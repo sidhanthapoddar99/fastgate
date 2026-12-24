@@ -185,6 +185,17 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
         .filter(|d| d["code"] == "FG6025")
         .count();
     assert_eq!(blocked, 2, "one for each blocked target: {doc}");
+    // A person reads the script's failure once, with its log.
+    let said = "`prep` failed, so 2 targets did not run; see ";
+    let reason = doc["verdict"]["reason"].as_str().expect("reason");
+    let log = reason.strip_prefix(said).expect(reason);
+    assert!(std::path::Path::new(log).is_file(), "{log}");
+    let plain = s.run(&["run", "--config", &config]);
+    for out in [plain, s.run(&["last", "--config", &config])] {
+        let text = common::stdout(&out) + &common::stderr(&out);
+        assert!(text.contains(said), "{text}");
+        assert!(!text.contains("did not run: step"), "{text}");
+    }
 }
 
 #[test]
@@ -364,7 +375,7 @@ fn a_target_with_no_needs_runs_beside_the_shared_step() {
             ),
         );
     let independent = format!(
-        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
+        "\n[target.independent]\nrunner = \"command\"\nparallel = false\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
         writes_widths(&s, "independent-widths"),
         fifo.display()
     );

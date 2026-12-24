@@ -84,6 +84,82 @@ fn running_leases_commit_their_full_grant_under_an_ancestor() {
     }
 }
 
+/// A run of 7 GiB below [`CG`], whose slice held `gib` GiB all the while the limit was read.
+fn holding(run: &str, at: u64, gib: u64) -> Live {
+    let mut running = live(ticket(run, "p", Class::Suite, (1, 1), 7, at), 1);
+    running.in_limits = gib * GIB;
+    running.slice = Some(PathBuf::from(CG).join(format!("app-fastgate_{run}.slice")));
+    running
+}
+
+/// The GiB that a limit of 16 leaves beside `leases`, as a run is told that asks for all of them.
+fn left(leases: &[Live], used: u64) -> u64 {
+    let ask = under(ticket("a", "q", Class::Edit, (1, 1), 16, 9), 16, used);
+    match reason(&plan_at(leases, &[ask], 1_000), "a") {
+        Reason::Cgroup { room, .. } => room / GIB,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The use of a cgroup has in it what the runs inside hold, so only the rest of their 7 GiB counts
+/// beside it.
+#[test]
+fn what_a_run_holds_counts_against_a_limit_above_it_once() {
+    // (GiB held, GiB used in the cgroup, GiB left).
+    for (held, used, room) in [
+        (7, 7, 9),
+        (3, 3, 9),
+        (0, 0, 9),
+        (7, 10, 6),
+        // What it gave back meanwhile was not seen, and what it took above its grant is used.
+        (0, 7, 2),
+        (9, 9, 7),
+        (7, 16, 0),
+    ] {
+        let said = left(&[holding("x", 0, held)], used);
+        assert_eq!(said, room, "{held} GiB held, {used} GiB used");
+    }
+    assert_eq!(left(&[holding("x", 0, 7), holding("y", 1, 4)], 11), 2);
+    // What one takes above its grant is no credit for another.
+    assert_eq!(left(&[holding("x", 0, 9), holding("y", 1, 0)], 9), 0);
+    let next = |gib| under(ticket("a", "q", Class::Edit, (1, 1), gib, 9), 16, 7);
+    let starts = |gib| !granted(&plan_at(&[holding("x", 0, 7)], &[next(gib)], 1_000)).is_empty();
+    assert!(starts(9) && !starts(10));
+}
+
+/// A run can be counted against a limit that its slice lies outside of, because its caller is below
+/// it. That limit has nothing of the run in its use.
+#[test]
+fn what_a_run_holds_outside_a_limit_is_no_part_of_its_use() {
+    let mut outside = holding("x", 0, 7);
+    outside.lease.ticket.bounds = vec![PathBuf::from(CG)];
+    assert_eq!(left(std::slice::from_ref(&outside), 7), 9);
+    outside.slice = Some("/sys/fs/cgroup/user.slice/app-fastgate_x.slice".into());
+    assert_eq!(left(&[outside], 7), 2);
+}
+
+#[test]
+fn what_a_nested_run_holds_in_a_cgroup_is_part_of_what_its_parent_holds() {
+    let outer = holding("x", 0, 4);
+    let mut inner = holding("y", 1, 4);
+    inner.lease.ticket.parent = Some(outer.lease.ticket.registration());
+    assert_eq!(left(&[outer, inner], 4), 9);
+}
+
+/// 3 of the 7 GiB of each run are for the server they share, which no slice holds.
+#[test]
+fn the_memory_of_a_shared_server_stays_reserved_beside_a_full_run() {
+    let on = |run, at| {
+        let mut running = holding(run, at, 4);
+        running.memory_now = Some(4 * GIB);
+        let server = ("store".to_owned(), 3 * GIB);
+        running.lease.ticket.ask.shared_memory.extend([server]);
+        running
+    };
+    // Both slices are full, so of the 16 GiB only the server's 3 are still to come.
+    assert_eq!(left(&[on("x", 0), on("y", 1)], 8), 5);
+}
+
 #[test]
 fn a_lease_using_more_than_its_grant_leaves_that_much_less_room() {
     let mut lease = live(ticket("a", "p", Class::Edit, (1, 1), 2, 0), 1);

@@ -1,6 +1,7 @@
 //! Reads and writes the home's `tui.toml`. The view's settings module owns the file's text; this
 //! module finds the file, reads it bounded and without following a link, and replaces it atomically.
 
+use crate::frame::events::Live;
 use fastgate_base::fs::atomic;
 use fastgate_base::fs::io_fault;
 use fastgate_base::fs::regular::{self, Refused};
@@ -16,6 +17,14 @@ pub(crate) fn saved_theme(root: &Path) -> fastgate_diag::Result<Option<String>> 
         return Ok(None);
     };
     settings::saved_theme(bytes).map_err(|why| unusable(&path, &why))
+}
+
+/// The theme that a run's live view draws in, the one `fastgate tui` saved. One that cannot be read
+/// draws violet, because a run's look never stops a run.
+pub(crate) fn theme_of(live: &Live, home: &Home) -> Option<fastgate_tui::Scheme> {
+    let name = live.draws().then(|| saved_theme(home.root()));
+    let name = name?.ok().flatten()?;
+    fastgate_tui::Scheme::named(&name)
 }
 
 /// Saves `name` as the theme in `home`'s settings file and returns the file. Its comments and every

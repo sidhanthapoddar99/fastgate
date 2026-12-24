@@ -85,7 +85,7 @@ const NAMES: usize = 13;
 /// several lines is one, and its lines stand under each other in the column of the values.
 fn why(doc: &Status, page: &str, width: u16) -> (String, Vec<(String, String)>) {
     let lines = lines_in(doc, page, (width, crate::pages::Room::ALL));
-    let is_it = |l: &String| l.starts_with("── Why it ") || l.starts_with("── How far ");
+    let is_it = |l: &String| l.starts_with("Why it ") || l.starts_with("How far ");
     let from = lines.iter().position(is_it);
     let from = from.unwrap_or_else(|| panic!("no such part in {lines:#?}"));
     let mut rows: Vec<(String, String)> = Vec::new();
@@ -152,9 +152,7 @@ fn the_counts_say_what_they_include() {
     let mut stage = stage(&doc, "2", (190, 60));
     let screen = stage.screen(190, 60);
     for name in ["Failed ", "Passed ", "Skipped ", "Not run "] {
-        let from = screen
-            .lines()
-            .position(|l| l.contains("── Why it failed ─"));
+        let from = screen.lines().position(|l| l.contains("│ Why it failed "));
         let mut rows = screen.lines().enumerate().skip(from.expect("the part"));
         let row = rows.find(|(_, l)| l.contains(&format!("│ {name}")));
         let (y, line) = row.unwrap_or_else(|| panic!("no {name}\n{screen}"));
@@ -287,7 +285,7 @@ fn a_run_that_passed_has_no_such_part() {
     });
     for page in PAGES {
         let told = told(&passed, page, (120, 40));
-        assert!(!told.contains("── Why it"), "{told}");
+        assert!(!told.contains("│ Why it "), "{told}");
         assert!(!told.contains("How far it got"), "{told}");
     }
 }
@@ -398,12 +396,14 @@ fn the_time_line_ends_the_details_of_every_run() {
             stage.press(&"J ".repeat(60));
             let screen = stage.screen(size.0, size.1);
             let lines = inside(&screen);
-            let head = lines.iter().rfind(|l| l.starts_with("── "));
-            let head = head.expect("a heading");
-            assert!(
-                head.starts_with("── Time line ─"),
-                "{page} {size:?}\n{screen}"
-            );
+            let head = lines.iter().position(|l| l.starts_with("[Time line] "));
+            let head = head.unwrap_or_else(|| panic!("no time line\n{screen}"));
+            // Under its title a rule stands only before the table and before the whole run.
+            let below = lines[head..].windows(2).filter(|two| is_rule(&two[0]));
+            for two in below {
+                let of_table = two[1].starts_with("Targets") || two[1].starts_with("whole ");
+                assert!(of_table, "{page} {size:?}\n{screen}");
+            }
             let last = lines.iter().rfind(|l| !l.is_empty()).expect("a line");
             assert!(last.starts_with("whole "), "{page} {size:?}\n{screen}");
             let rows: Vec<&str> = screen.lines().collect();
@@ -423,18 +423,26 @@ fn the_time_line_ends_the_details_of_every_run() {
     }
 }
 
+fn is_rule(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(|c| c == '─')
+}
+
 #[test]
-fn an_empty_line_stands_before_every_part() {
+fn a_rule_without_a_word_stands_over_the_name_of_every_part() {
     let stage = stage(&only(|_| ()), "2", (190, 60));
     let lines = inside(&stage.screen(190, 60));
-    let heads: Vec<_> = (0..lines.len())
-        .filter(|at| lines[*at].starts_with("── "))
-        .collect();
-    assert_eq!(heads.len(), 4, "{lines:#?}");
-    assert!(
-        heads.iter().all(|at| lines[at - 1].is_empty()),
-        "{lines:#?}"
-    );
+    let names = [
+        "Run it again",
+        "What it used",
+        "Why it failed",
+        "[Time line]  Graph  v",
+    ];
+    for name in names {
+        let at = lines.iter().position(|l| l == name);
+        let at = at.unwrap_or_else(|| panic!("no {name}: {lines:#?}"));
+        assert!(is_rule(&lines[at - 1]), "{name}: {lines:#?}");
+        assert!(!lines[at - 2].is_empty(), "{name}: {lines:#?}");
+    }
 }
 
 /// A reason of many lines, whose every word can be told from the others.
@@ -459,7 +467,7 @@ fn every_line_of_a_very_long_reason_can_be_read() {
             let word = format!("word-{n:03}");
             assert!(all.contains(&word), "{word} {page} {size:?}\n{all}");
         }
-        let ends = ["word-000", "word-399", "projects.rs:161", "── Time line ─"];
+        let ends = ["word-000", "word-399", "projects.rs:161", "│ [Time line] "];
         in_order(&all, &ends);
     }
 }

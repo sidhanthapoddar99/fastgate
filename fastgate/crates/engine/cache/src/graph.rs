@@ -22,11 +22,11 @@ mod question;
 mod row;
 mod work;
 
-pub use beside::{Beside, Folder, Opens, withdraw_everywhere};
+pub use beside::{Beside, Folder, Opens, stopped_everywhere, withdraw_everywhere};
 pub(crate) use numbers::Role;
 pub use question::{Builds, Files, PassSide, Proved, Question, Reply, Written};
 pub use row::{Asked, Built, End, Facts, Origin, Over, Row, RunFact, Things};
-pub use work::{Scope, Work, run_number};
+pub use work::{RunNumbers, Scope, Work, run_number};
 
 #[cfg(test)]
 mod tests;

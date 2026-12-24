@@ -57,13 +57,13 @@
  │ Machine            │ │                                                                                             │
  │ Processor      72% │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                              │
  │ Memory         65% │ │ Reused       3 of 5                                                                         │
- │ Writes    212 MB/s │ │                                                                                             │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                │
  │ fastgate slot-3    │ │ fastgate gate  ⧉ c                                                                          │
- │ ○ this project     │ │                                                                                             │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 33 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                         ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range              ? explain  q quit
 === a failed gate at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -106,13 +106,13 @@
  │ ━━━━━━━━━━━╸────── │ │                                                                                                                                     │
  │ 18.6/41.3/64.0 GiB │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                                                                      │
  │                    │ │ Reused       3 of 5                                                                                                                 │
- │ Writes    212 MB/s │ │                                                                                                                                     │
- │                    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ Run it again                                                                                                                        │
  │ fastgate slot-3    │ │ fastgate gate  ⧉ c                                                                                                                  │
- │ ○ this project     │ │                                                                                                                                     │
+ │ ○ this project     │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 33 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                 ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                      ? explain  q quit
 === a failed gate at 200 by 46 ===
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
@@ -135,17 +135,17 @@
  │                    │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │                                                                            ▐
  │ Settings           │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             ▐
  │ In force         8 │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ Reused       3 of 5                                                        ▐
- │ Global        !1 9 │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │                                                                            ▐
- │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ ── Run it again ────────────────────────────────────────────────────────── ▐
+ │ Global        !1 9 │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │ ────────────────────────────────────────────────────────────────────────── ▐
+ │ Project          · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ Run it again                                                               ▐
  │ Project local    · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ fastgate gate  ⧉ c                                                         ▐
- │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │                                                                            ▐
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ ── What it used ────────────────────────────────────────────────────────── ▐
+ │ Export           · │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ ────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ What it used                                                               ▐
  │ Help             ? │ │                                                                                              │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average          ▐
  │ Integrations     · │ │                                                                                              │ │ Idle         49% of the thread time it held, 34m 33s in all                ▐
  │                    │ │                                                                                              │ │ Memory       ━━━━━━─────  8.9 GiB on average, 13.1 GiB at most of 24.0 GiB ▐
  │                    │ │                                                                                              │ │ Written      11.4 GB to disk                                               ▐
- │ Machine            │ │                                                                                              │ │                                                                            ▐
- │ Processor      72% │ │                                                                                              │ │ ── Why it failed ───────────────────────────────────────────────────────── ▐
+ │ Machine            │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── ▐
+ │ Processor      72% │ │                                                                                              │ │ Why it failed                                                              ▐
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │ Result       ✗ failed                                                      │
  │ 18.8/23.1/32       │ │                                                                                              │ │ Failed       3 tests                                                       │
  │                    │ │                                                                                              │ │ Passed       1,388 tests                                                   │
@@ -155,11 +155,11 @@
  │                    │ │                                                                                              │ │ Test         projects::rename_returns_200  first of 3                      │
  │ Writes    212 MB/s │ │                                                                                              │ │ Reason       assertion: rename returns 200                                 │
  │                    │ │                                                                                              │ │ Place        crates/api/tests/projects.rs:161                              │
- │ fastgate slot-3    │ │                                                                                              │ │                                                                            │
- │ ○ this project     │ │                                                                                              │ │ ── Time line ───────────────────────────────────────────────────────────── │
+ │ fastgate slot-3    │ │                                                                                              │ │ ────────────────────────────────────────────────────────────────────────── │
+ │ ○ this project     │ │                                                                                              │ │ [Time line]  Graph  v                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────── ↓ 15 below, J or the wheel ─╯
 
- ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  p project  t range                                                                                                         ? explain  q quit
+ ↑↓ select  Enter open  / find  s sort  c copy  i copy ID  Tab graph  p project  t range                                                                                              ? explain  q quit
 === nothing read at 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Runs   How did each run go, and where did its time go?
@@ -245,9 +245,9 @@
  │ Processor      72% │ │ Wrote        unknown                                                                                        │
  │ Memory         65% │ │                                                                                                             │
  │ Writes    212 MB/s │ │ Time         9m 26s                                                                                         │
- │                    │ │                                                                                                             │
- │ fastgate slot-3    │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ │ fastgate slot-3    │ │ Run it again                                                                                                │
  │ ○ this project     │ │ fastgate run long  ⧉ c                                                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
 
- Enter open  c copy  i copy ID  p project  t range                                                                    ? explain  q quit
+ Enter open  c copy  i copy ID  Tab graph  p project  t range                                                         ? explain  q quit

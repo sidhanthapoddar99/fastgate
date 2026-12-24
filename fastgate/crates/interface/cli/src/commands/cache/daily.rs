@@ -214,8 +214,9 @@ impl AfterAnswer {
     }
 
     /// Removes every build that nobody needs, at any time of the day, and waits for a look that
-    /// another command has begun, because that may free enough.
-    fn make_room(&self) -> Vec<String> {
+    /// another command has begun, because that may free enough. While the disk of the home is still
+    /// `low`, lanes go as well that only spare the runs a wait.
+    fn make_room(&self, low: &dyn Fn() -> bool) -> Vec<String> {
         let (cache, mut said) = (self.home.path(Area::Cache), Vec::new());
         if let Some(rule) = self.rule()
             && let Some(mut turn) = Turn::take(&self.home, true)
@@ -223,6 +224,7 @@ impl AfterAnswer {
             every_project(&cache, &mut turn, rule, How::Whole, &mut said);
             turn.write();
             self.own_versions(rule, How::Whole, &mut said);
+            said.extend(spare_lanes(&cache, low));
         }
         said
     }
@@ -243,19 +245,26 @@ impl AfterAnswer {
 }
 
 /// Frees space for a run on `queue` that a disk below its floor would stop: what killed runs left
-/// goes, and every build that nobody needs. Gives the disks as they are then.
+/// goes, every build that nobody needs, and then each project's build lanes but one. Gives the disks
+/// as they are then.
 pub(crate) fn make_room(
     ctx: &Ctx<'_>,
     (queue, worktree): (&Queue, &Path),
     warnings: &mut Vec<Diagnostic>,
 ) -> fastgate_diag::Result<Option<DiskPolicy>> {
-    let policy = queue.disk_policy(worktree)?;
-    if !policy.as_ref().is_some_and(disk::needs_reclamation) {
-        return Ok(policy);
+    let Some(policy) = queue.disk_policy(worktree)? else {
+        return Ok(None);
+    };
+    if !disk::needs_reclamation(&policy) {
+        return Ok(Some(policy));
     }
     Scratch::sweep_only(warnings);
     if let Some(after) = ctx.after_answer.and_then(OnceLock::get) {
-        let _ = after.made_room.set(after.make_room());
+        let cache = after.home.path(Area::Cache);
+        // A disk that cannot be read is not known to be full, so it takes no lane away.
+        let full = || queue.disk_takes(&cache, 0) == Some(false);
+        let low = || disk::needs_reclamation(&policy) && full();
+        let _ = after.made_room.set(after.make_room(&low));
     }
     queue.disk_policy(worktree)
 }
@@ -287,6 +296,33 @@ fn every_project(
     said.extend(folders_line(&all, &shared));
     let folders = projects.iter().flat_map(|it| Builds::at(it).cargo());
     !all.unfinished && old_versions(folders, rule, how, said)
+}
+
+/// Removes build lanes until the disk is no longer `low`, the one unused longest first. Each project
+/// keeps the one that it used last, so its runs wait for each other again instead of not starting.
+fn spare_lanes(cache: &Path, low: &dyn Fn() -> bool) -> Option<String> {
+    let projects = upkeep::folders(cache);
+    let spare = projects.iter().flat_map(|it| Builds::at(it).lanes.spare());
+    let mut spare: Vec<_> = spare.collect();
+    spare.sort();
+    let mut look = Look::new(cache, How::Whole, Notes::default(), now_ms());
+    let rule = upkeep::Rule {
+        all: true,
+        ..upkeep::Rule::OWNED
+    };
+    let mut gone = Pruned::default();
+    for (_, lane) in spare {
+        if !low() {
+            break;
+        }
+        gone.add(upkeep::clean(vec![lane], &rule, &mut look));
+    }
+    let count = gone.folders.len();
+    let bytes = format::bytes(gone.folders.iter().map(|folder| folder.bytes).sum());
+    let lanes = if count == 1 { "lane" } else { "lanes" };
+    (count > 0).then(|| {
+        format!("removed {count} build {lanes} ({bytes}) of projects with several, because the disk has too little space left")
+    })
 }
 
 /// `removed 2 build folders that nobody needs (3.1 GiB)`, or `None` when nothing went.

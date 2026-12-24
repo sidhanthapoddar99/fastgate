@@ -51,7 +51,7 @@ tests = true
 test = ["integration"]
 doc = false
 profile = "verification-native"
-threads = 4
+parallel = true
 selection = "opt-in"
 database = "document"
 

@@ -11,7 +11,7 @@ use crate::model::*;
 use crate::pack::Pack;
 use crate::{Answer, Graph, Trouble};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// All that is stored of a work.
 pub(crate) struct Stored {
@@ -133,6 +133,29 @@ impl Graph {
         }
         open.sort_unstable();
         Ok((last_red, open))
+    }
+
+    /// The attempts of `run` that have not ended, for a process that outlives it. It reads every
+    /// scope, so ask only when a run was lost.
+    pub fn open_of(&mut self, run: u64) -> Answer<Vec<Attempt>> {
+        self.refresh()?;
+        let mut scopes: BTreeSet<u128> = self.news.scopes.keys().copied().collect();
+        for pack in &self.packs {
+            pack.each_keyed(Keyed::Scope, 0..=u128::MAX, |key, _| {
+                scopes.insert(key);
+            })?;
+        }
+        let mut found = Vec::new();
+        for scope in scopes.into_iter().map(Print::from_key) {
+            let (_, open) = self.scope(scope)?;
+            let open = open.into_iter().filter(|open| open.run == run);
+            found.extend(open.map(|open| Attempt {
+                work: open.work,
+                scope,
+                started: open.started,
+            }));
+        }
+        Ok(found)
     }
 
     /// When the proofs of a name were last withdrawn.

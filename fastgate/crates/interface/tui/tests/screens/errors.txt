@@ -17,7 +17,7 @@
  │ 9 !1  │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
  │ ·     │ │ Test      sidebar: keeps its width                               │
  │ ·     │ │ │ timed out after 30s waiting for .sidebar                       │
- │ ·     │ │ ── Run it again ──────────────────────────────────────────────── │
+ │ ·     │ │ Run it again                                                     │
  │ ?     │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its       │
  │ ·     │ │ width'  ⧉ c                                                      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -50,8 +50,8 @@
  │ Project local    · │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ Export           · │ │ Test      sidebar: keeps its width                                                          ▐
  │                    │ │ Kind      failed                                                                            ▐
- │ Help             ? │ │                                                                                             ▐
- │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ timed out after 30s waiting for .sidebar                                                  ▐
  │                    │ │                                                                                             ▐
  │ Machine            │ │ Where     tests/sidebar.spec.ts:31:5 · web                                                  ▐
@@ -76,8 +76,8 @@
  │ Disk             5 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────── ✗ failing ─╮
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      sidebar: keeps its width                       │
  │ Remote CI        · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web      14:24 │ │ Kind      failed                                         │
- │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api      14:02 │ │                                                          │
- │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate      13:48 │ │ ── Why ───────────────────────────────────────────────── │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api      14:02 │ │ ──────────────────────────────────────────────────────── │
+ │ Analytics          │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate      13:48 │ │ Why                                                      │
  │ Analytics        · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate          11:08 │ │ │ timed out after 30s waiting for .sidebar               │
  │ Improve          7 │ │ ~  9 Dec      failed     binds_once          ● lumen · unit        Thu │ │                                                          │
  │ Vulnerable    !2 · │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api        Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web               │
@@ -89,12 +89,12 @@
  │ Global        !1 9 │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Last run  df3b3ede94d5  ⧉ i  by 0.1.230                  │
  │ Project          · │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
  │ Project local    · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │                                                          │
- │                    │ │                                                                        │ │ ── Run it again ──────────────────────────────────────── │
+ │ Export           · │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ ──────────────────────────────────────────────────────── │
+ │                    │ │                                                                        │ │ Run it again                                             │
  │ Help             ? │ │                                                                        │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps   │
  │ Integrations     · │ │                                                                        │ │ its width'  ⧉ c                                          │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ │                    │ │                                                                        │ │ ──────────────────────────────────────────────────────── │
+ │                    │ │                                                                        │ │ Open the run                                             │
  │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3  [open] o opens            │
  │                    │ │                                                                        │ │                                                          │
  │ Machine            │ │                                                                        │ │                                                          │
@@ -139,8 +139,8 @@
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project local    · │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ Export           · │ │ Kind      failed                                                                            ▐
- │                    │ │                                                                                             ▐
- │ Help             ? │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ Why                                                                                         ▐
  │ Integrations     · │ │ │ error[E0425]: cannot find value `limit` in this scope                                     ▐
  │                    │ │ │ |                                                                                         ▐
  │                    │ │ │ 12 | total.min(limit)                                                                     ▐
@@ -181,8 +181,8 @@
  │ Project local    · │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ Export           · │ │ Test      projects::create_returns_201                                                      ▐
  │                    │ │ Kind      assertion                                                                         ▐
- │ Help             ? │ │                                                                                             ▐
- │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ assertion `left == right` failed: create returns 201                                      ▐
  │                    │ │ Compared  left   409                                                                        │
  │ Machine            │ │           right  201                                                                        │
@@ -297,8 +297,8 @@
  │ Project local    · │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Export           · │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result                 ▐
  │                    │ │ Kind      assertion                                                                         ▐
- │ Help             ? │ │                                                                                             ▐
- │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ assertion `left != right` failed: Output {                                                │
  │                    │ │ │   status: ExitStatus(unix_wait_status(0)),                                                │
  │ Machine            │ │ │   stdout:                                                                                 │
@@ -324,8 +324,8 @@
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud ▐
  │ Remote CI        · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            ▐
  │                    │ │                                                                        │ │ Kind      assertion                                      ▐
- │ Analytics          │ │                                                                        │ │                                                          ▐
- │ Analytics        · │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── ▐
+ │ Analytics          │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
+ │ Analytics        · │ │                                                                        │ │ Why                                                      ▐
  │ Improve          7 │ │                                                                        │ │ │ assertion `left != right` failed: Output {             ▐
  │ Vulnerable    !2 · │ │                                                                        │ │ │   status: ExitStatus(unix_wait_status(0)),             ▐
  │ AI slop guard    · │ │                                                                        │ │ │   stdout:                                              ▐
@@ -350,13 +350,13 @@
  │ 18.8/23.1/32       │ │                                                                        │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                  ▐
  │                    │ │                                                                        │ │                                                          ▐
  │ Memory         65% │ │                                                                        │ │ Log       …-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log ▐
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          ▐
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ── Run it again ──────────────────────────────────────── ▐
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ Run it again                                             ▐
  │                    │ │                                                                        │ │ fastgate run --no-fail-fast cli-tests --case             ▐
  │ Writes    212 MB/s │ │                                                                        │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves ▐
  │                    │ │                                                                        │ │ _no_result'  ⧉ c                                         ▐
- │ fastgate slot-3    │ │                                                                        │ │                                                          ▐
- │ ○ this project     │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ │ fastgate slot-3    │ │                                                                        │ │ ──────────────────────────────────────────────────────── ▐
+ │ ○ this project     │ │                                                                        │ │ Open the run                                             │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────── ↓ 1 below, J or the wheel ─╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
@@ -372,8 +372,8 @@
  │ Disk             5 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result         │
  │ Remote CI        · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests            interrupted.rs            1   3 Dec │ │ Kind      assertion                                                                 │
- │                    │ │                                                                                                         │ │                                                                                     │
- │ Analytics          │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Analytics          │ │                                                                                                         │ │ Why                                                                                 │
  │ Analytics        · │ │                                                                                                         │ │ │ assertion `left != right` failed: Output {                                        │
  │ Improve          7 │ │                                                                                                         │ │ │   status: ExitStatus(unix_wait_status(0)),                                        │
  │ Vulnerable    !2 · │ │                                                                                                         │ │ │   stdout:                                                                         │
@@ -397,12 +397,12 @@
  │ Processor      72% │ │                                                                                                         │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                                             │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
  │ 18.8/23.1/32       │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log    │
- │                    │ │                                                                                                         │ │                                                                                     │
- │ Memory         65% │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Memory         65% │ │                                                                                                         │ │ Run it again                                                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │ fastgate run --no-fail-fast cli-tests --case                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'  ⧉ c            │
- │                    │ │                                                                                                         │ │                                                                                     │
- │ Writes    212 MB/s │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Writes    212 MB/s │ │                                                                                                         │ │ Open the run                                                                        │
  │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
@@ -421,8 +421,8 @@
  │ Disk             5 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Activity         6 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      unseen::spelled::a_prefix_matches_its_word                                │
  │ Remote CI        · │ │▌✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │ Kind      assertion                                                                 │
- │                    │ │                                                                                                         │ │                                                                                     │
- │ Analytics          │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Analytics          │ │                                                                                                         │ │ Why                                                                                 │
  │ Analytics        · │ │                                                                                                         │ │ │ assertion `left == right` failed                                                  │
  │ Improve          7 │ │                                                                                                         │ │ Compared  left   ["s"]                                                              │
  │ Vulnerable    !2 · │ │                                                                                                         │ │           right  ["s", "t"]                                                         │
@@ -438,12 +438,12 @@
  │                    │ │                                                                                                         │ │ Last run  0f3c9bedea3c  ⧉ i  by 0.1.230                                             │
  │ Help             ? │ │                                                                                                         │ │                                                                                     │
  │ Integrations     · │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Run it again                                                                        │
  │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast fastgate --case                                         │
  │                    │ │                                                                                                         │ │ 'unseen::spelled::a_prefix_matches_its_word'  ⧉ c                                   │
- │ Machine            │ │                                                                                                         │ │                                                                                     │
- │ Processor      72% │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │ Machine            │ │                                                                                                         │ │ ─────────────────────────────────────────────────────────────────────────────────── │
+ │ Processor      72% │ │                                                                                                         │ │ Open the run                                                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ 18.8/23.1/32       │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -485,8 +485,8 @@
  │ Project local    · │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Export           · │ │ Test      contract::names_no_change                                                         ▐
  │                    │ │ Kind      failed                                                                            ▐
- │ Help             ? │ │                                                                                             ▐
- │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ the committed contract names no change: {                                                 ▐
  │                    │ │ │   "schema_version": 1,                                                                    ▐
  │ Machine            │ │ │   "command": "run",                                                                       │
@@ -526,8 +526,8 @@
  │ Project local    · │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Export           · │ │ Test      config::own_boundaries::this_repository_loads                                     ▐
  │                    │ │ Kind      panic                                                                             ▐
- │ Help             ? │ │                                                                                             ▐
- │ Integrations     · │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Help             ? │ │ ─────────────────────────────────────────────────────────────────────────────────────────── ▐
+ │ Integrations     · │ │ Why                                                                                         ▐
  │                    │ │ │ called `Result::unwrap()` on an `Err` value: [                                            ▐
  │                    │ │ │   Diagnostic {                                                                            ▐
  │ Machine            │ │ │     code: Code { id: "FG2060", exit: Usage },                                             │

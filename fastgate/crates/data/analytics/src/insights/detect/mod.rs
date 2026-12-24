@@ -28,6 +28,8 @@ const SPLIT: &str = "FG6918";
 pub enum Wins {
     /// Its target ends earlier.
     EarlierEnd,
+    /// The same, by no more than [`split_wins`] in one run.
+    SplitTest,
     /// Its target is as fast as it was.
     OldTime,
 }
@@ -36,10 +38,48 @@ pub enum Wins {
 /// targets and not cases, and output or memory near its limit costs no time that they know.
 pub fn wins(code: &str, subject: Option<&str>) -> Option<Wins> {
     match code {
+        LONG_POLE if subject.is_some() => Some(Wins::SplitTest),
         LONG_POLE | LONG_TAIL | CONCENTRATION | IMBALANCE | SPLIT => Some(Wins::EarlierEnd),
         TREND if subject.is_none() => Some(Wins::OldTime),
         _ => None,
     }
+}
+
+/// What the suggestion of this code asks for, in a few words that stand behind the name of its
+/// target. Every suggestion that was ever stored has them, also one that no analysis finds any more.
+pub fn to_do(code: &str, subject: Option<&str>) -> String {
+    let of_target = match code {
+        LONG_POLE => "split its longest case",
+        LONG_TAIL => "review its slowest cases",
+        CONCENTRATION => "move out its largest case group",
+        IMBALANCE => "split it into targets that run side by side",
+        TREND => "find what made it slower",
+        VARIANCE => "find why its time varies",
+        LOGS => "write less output",
+        MEMORY => "review its share of the memory",
+        SPLIT => "split it into smaller targets",
+        // Another version of fastgate stored it.
+        _ => return format!("{code}, which this fastgate does not know"),
+    };
+    let of_case = match code {
+        TREND => "find what made one case slower",
+        VARIANCE => "find why the time of one case varies",
+        LOGS => "write less output in one case",
+        _ => of_target,
+    };
+    match subject {
+        Some(subject) => format!("{of_case}, {}", printable(subject)),
+        None => of_target.to_owned(),
+    }
+}
+
+/// What one run wins at most when the long test that this suggestion names is split: how much longer
+/// it took than its target needs for the other tests. `None` for a suggestion about more than one.
+pub fn split_wins(found: &Insight) -> Option<Duration> {
+    let of = |name| found.evidence.get(name).copied();
+    let (took, others) = of(shape::MEDIAN).zip(of(shape::PEER_FLOOR))?;
+    let is_split = found.code == LONG_POLE;
+    is_split.then(|| Duration::from_millis(took.saturating_sub(others)))
 }
 
 /// Identifies the kind of measured unit, even when two rungs use the same name.

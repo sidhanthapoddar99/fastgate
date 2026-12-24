@@ -155,18 +155,65 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
         vec![plan(Some(100), Some(1203)), plan(Some(40), Some(1))],
     );
     assert_eq!(
-        start_line(&known.snapshot(origin)),
+        start_line("run", &known.snapshot(origin)),
         "fastgate run: 2 targets · about 1,204 cases · about 1m40s"
     );
     let unknown = Model::new(origin, vec![plan(None, None)]);
     assert_eq!(
-        start_line(&unknown.snapshot(origin)),
+        start_line("run", &unknown.snapshot(origin)),
         "fastgate run: 1 target · cases unknown · time unknown"
     );
     assert_eq!(
         heartbeat(&unknown.snapshot(origin + Duration::from_secs(60))),
         "… 1m00s · 0 of 1 targets done · 0 cases · unknown left"
     );
+}
+
+/// What of a gate is no test has a name and a time, and leaves the numbers of the tests alone.
+#[test]
+fn a_gate_names_the_units_that_run_beside_the_numbers_of_its_tests() {
+    let origin = std::time::Instant::now();
+    let at = |s| origin + Duration::from_secs(s);
+    let test = Planned {
+        name: "clippy".into(),
+        filter: None,
+        median: Some(Duration::from_secs(40)),
+        cases: Some(9),
+        needs: Vec::new(),
+    };
+    let units = |tests: Vec<Planned>| {
+        let mut model = Model::new(origin, tests);
+        assert!(model.unit("lint", "clippy") && model.unit("lint", "ruff"));
+        assert!(!model.unit("lint", "ruff"), "it is known");
+        model.start("clippy", at(2));
+        model
+    };
+    let mut model = units(vec![test]);
+    let start = start_line("gate", &model.snapshot(at(2)));
+    assert_eq!(
+        start,
+        "fastgate gate: 1 target · about 9 cases · time unknown"
+    );
+    assert_eq!(
+        heartbeat(&model.snapshot(at(60))),
+        "… 1m00s · 0 of 1 targets done · 0 cases of about 9 · unknown left · \
+         lint clippy runs for 58s"
+    );
+    // The target of the same name starts once its rung has ended.
+    for unit in ["clippy", "ruff"] {
+        model.end(unit, State::Passed, at(61));
+    }
+    model.start("clippy", at(70));
+    assert_eq!(
+        heartbeat(&model.snapshot(at(80))),
+        "… 1m20s · 0 of 1 targets done · 0 cases of about 9 · 30s left"
+    );
+
+    let alone = units(Vec::new());
+    let start = start_line("gate", &alone.snapshot(at(2)));
+    assert_eq!(start, "fastgate gate: no test target · time unknown");
+    let line = heartbeat(&alone.snapshot(at(60)));
+    assert_eq!(line, "… 1m00s · lint clippy runs for 58s");
 }
 
 /// While a start waits for room, each line of the progress says what the machine lacks, and the
@@ -202,11 +249,32 @@ fn the_progress_says_what_a_start_waits_for_until_the_wait_is_over() {
 }
 
 #[test]
+fn the_progress_names_what_has_run_longest_far_over_its_usual_time() {
+    let origin = std::time::Instant::now();
+    let plan = |name: &str| Planned {
+        name: name.into(),
+        filter: None,
+        median: Some(Duration::from_secs(5)),
+        cases: None,
+        needs: Vec::new(),
+    };
+    let mut model = Model::new(origin, ["a", "b"].map(plan).into());
+    let at = |s| origin + Duration::from_secs(s);
+    model.start("a", at(5));
+    model.start("b", at(0));
+    assert_eq!(
+        heartbeat(&model.snapshot(at(30))),
+        "… 30s · 0 of 2 targets done · 0 cases · unknown left · b has run 30s, usually 5.0s; \
+         1 more far over their usual time"
+    );
+}
+
+#[test]
 fn skipped_cases_are_named_beside_the_count() {
     let mut doc = doc("green", Vec::new());
-    assert!(!result(&doc, 30, None).contains("skipped"));
+    assert!(!result(&doc, 30, (None, false)).contains("skipped"));
     doc["cases"]["skipped"] = json!(2);
-    let text = result(&doc, 30, None);
+    let text = result(&doc, 30, (None, false));
     assert!(text.contains(" · 1,203 cases · 2 skipped · "), "{text}");
 }
 
@@ -224,7 +292,7 @@ fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
         "stopped_targets": ["peer", "split"],
         "rerun": "fastgate run --no-fail-fast a b",
     });
-    let text = result(&doc, 30, None);
+    let text = result(&doc, 30, (None, false));
     let want = "\nnot run: a, b, c, d, e and 2 more · fastgate run --no-fail-fast a b\n";
     assert!(text.contains(want), "{text}");
 }
@@ -319,7 +387,7 @@ fn the_end_says_that_a_disk_was_low() {
             {"code": "FG8036", "severity": "warning", "cause": "/ has 1 B free. The run went on"},
         ],
     });
-    let text = result(&doc, 20, Some("/log"));
+    let text = result(&doc, 20, (Some("/log"), true));
     assert!(
         text.contains("\nwarning[FG8036]: / has 1 B free. The run went on\n"),
         "{text}"

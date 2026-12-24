@@ -350,8 +350,8 @@ fn each_page_lists_what_its_file_may_hold_and_what_it_holds() {
         "a boundary is the project's\n{global}"
     );
     // The file's own value, or `·` where it sets none.
-    assert!(line(&project, "threads ").contains(" 8 "), "{project}");
-    assert!(line(&local, "threads ").contains(" · "), "{local}");
+    assert!(line(&project, "parallel ").contains(" no "), "{project}");
+    assert!(line(&local, "parallel ").contains(" · "), "{local}");
     // The project's budget is in its file, but the person's own one wins.
     let budget = line(&project, "budget ");
     assert!(
@@ -408,9 +408,9 @@ fn a_value_from_another_file_of_the_project_is_named_by_it() {
     let entry = catalogue
         .entries
         .iter_mut()
-        .find(|e| e.key == "test.threads");
+        .find(|e| e.key == "test.parallel");
     entry.expect("the story has it").set = vec![Held {
-        value: "6".into(),
+        value: "false".into(),
         from: From::Other,
         file: format!(
             "{}/.fastgate/boundaries/web.toml:2",
@@ -419,7 +419,7 @@ fn a_value_from_another_file_of_the_project_is_named_by_it() {
     }];
     let screen = on_with(catalogue, story(), IN_FORCE, "", (200, 50)).screen(200, 50);
     assert!(
-        line(&screen, "threads ").contains(".fastgate/boundaries/web.to"),
+        line(&screen, "parallel ").contains(".fastgate/boundaries/web.to"),
         "{screen}"
     );
 }

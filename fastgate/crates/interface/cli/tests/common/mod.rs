@@ -36,9 +36,11 @@ pub(crate) fn passes(home: &Path) -> Vec<PathBuf> {
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
+            let name = entry.file_name();
             if entry.file_type().unwrap().is_dir() {
-                folders.push(entry.path());
-            } else if entry.file_name().to_string_lossy().starts_with("pass-") {
+                // The marks have the names of passes.
+                folders.extend((name != "marks").then(|| entry.path()));
+            } else if name.to_string_lossy().starts_with("pass-") {
                 found.push(entry.path());
             }
         }

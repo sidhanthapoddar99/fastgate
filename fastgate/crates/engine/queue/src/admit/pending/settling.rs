@@ -116,6 +116,7 @@ mod tests {
             grown_ms: None,
             memory_now: None,
             held: 0,
+            in_limits: 0,
             promised: None,
             cpu_threads: None,
             remaining_threads: None,

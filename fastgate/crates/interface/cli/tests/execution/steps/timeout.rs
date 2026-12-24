@@ -37,12 +37,12 @@ timeout = "1s"
 runner = "command"
 command = ["true"]
 needs = ["slow"]
-threads = 1
+parallel = false
 [target.second]
 runner = "command"
 command = ["true"]
 needs = ["slow"]
-threads = 1
+parallel = false
 "#;
     common::write_project(&path, config).unwrap();
     let config = path.to_str().unwrap();

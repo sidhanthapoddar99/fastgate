@@ -52,6 +52,9 @@ fn a_pole_must_exceed_the_shared_work_floor_at_the_observed_width() {
     assert_eq!(findings[0].subject.as_deref(), Some("slow"));
     assert_eq!(findings[0].evidence["peer_floor_ms"], 4_250);
     assert_eq!(findings[0].evidence["program_scope"], 0);
+    let split = split_wins(&findings[0]).expect("a time");
+    let took = findings[0].evidence["median_ms"];
+    assert_eq!(split, Duration::from_millis(took - 4_250));
 
     input.targets[0].width = Some(1);
     assert!(only(&input, LONG_POLE).is_empty());
@@ -122,9 +125,23 @@ fn the_top_two_percent_must_account_for_thirty_percent_of_case_time() {
     };
     let findings = only(&input, LONG_TAIL);
     assert_eq!(findings[0].evidence["tail_cases"], 2);
+    assert!(
+        findings[0]
+            .message
+            .starts_with("Review the 2 slowest cases")
+    );
     assert_eq!(findings[0].evidence["share_bp"], 3_000);
     input.targets[0].cases[0].timings_ms[0] -= 1;
     assert!(only(&input, LONG_TAIL).is_empty());
+    input.targets[0].cases = vec![
+        case("slow", 1_800),
+        case("b", 900),
+        case("c", 900),
+        case("d", 900),
+    ];
+    let one = only(&input, LONG_TAIL);
+    assert_eq!(one[0].evidence["tail_cases"], 1);
+    assert!(one[0].message.starts_with("Review the slowest case in"));
 }
 
 #[test]

@@ -277,6 +277,26 @@ fn a_stopped_run_on_a_large_machine_gets_twice_its_cap_too() {
     }
 }
 
+/// What gates used says nothing as long as all of them got through.
+#[test]
+fn a_gate_asks_by_earlier_ones_only_once_one_was_stopped() {
+    let dir = tempfile::tempdir().expect("temp");
+    let queue = queue(dir.path(), 32);
+    let gate = || {
+        let mut request = sized(&queue, dir.path());
+        let history = queue.size_gate_from_history(&mut request, "gate").unwrap();
+        (request.ask.memory, history)
+    };
+    let (first, history) = gate();
+    history.record_whole(used(8 * GIB), Some(6)).unwrap();
+    assert_eq!(gate().0, first);
+    gate().1.record_stop(12 * GIB).unwrap();
+    assert_eq!(gate().0, 12 * GIB);
+    // A whole gate that got through says what is enough, and the later ones keep to that.
+    gate().1.record_whole(used(16 * GIB), Some(6)).unwrap();
+    assert_eq!(gate().0, 20 * GIB);
+}
+
 /// What earlier runs say about a loan is in the ask of a run only where the machine lends, so a queue
 /// that lends nothing holds the same entries as before.
 #[test]
@@ -293,5 +313,38 @@ fn only_a_machine_that_lends_tells_a_run_what_its_threads_used() {
         let entry = serde_json::to_value(&request.ask).unwrap();
         assert_eq!(entry["grow"]["measured"].is_u64(), measured, "{entry}");
         assert_eq!(entry["no_loan"], serde_json::Value::Null);
+    }
+}
+
+/// A run and a gate that had all of their memory get fewer threads next, and as much memory as the
+/// measured ones need for each.
+#[test]
+fn a_run_that_had_all_its_memory_gets_fewer_threads_next() {
+    type Sizes = fn(&Queue, &mut Request, &str) -> fastgate_diag::Result<WorkloadHistory>;
+    let run: Sizes = Queue::size_from_history;
+    let gate: Sizes = Queue::size_gate_from_history;
+    for sizes in [run, gate] {
+        let dir = tempfile::tempdir().expect("temp");
+        let queue = queue(dir.path(), 32);
+        let next = |least: u32| {
+            let mut request = sized(&queue, dir.path());
+            request.ask.threads_min = least;
+            let history = sizes(&queue, &mut request, "work").unwrap();
+            (request, history)
+        };
+        let (first, history) = next(1);
+        let most = queue.most_memory(&first).unwrap();
+        // It had 6 threads, and nearly all of its 25.6 GiB.
+        history.stopped(24 * GIB, false, Some((6, most))).unwrap();
+        let (request, _) = next(4);
+        let ask = &request.ask;
+        assert_eq!((ask.threads_min, ask.threads_max), (3, 3));
+        let lease = queue.admit(request, Wait::No, &mut |_| {}).expect("starts");
+        assert_eq!(lease.threads(), 3);
+        // Each of the three used 4 GiB, so 5 with headroom, and 24 hold four of them.
+        history.record_whole(used(12 * GIB), Some(3)).unwrap();
+        let (request, _) = next(1);
+        assert_eq!(request.ask.threads_max, 4);
+        assert_eq!(request.ask.memory, 20 * GIB, "enough for each of the four");
     }
 }

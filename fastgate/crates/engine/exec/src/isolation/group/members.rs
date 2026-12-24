@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 mod ancestry;
 mod tree;
 
-use ancestry::{climb, grouped, led_by, runs_below};
+use ancestry::{among, climb, grouped, led_by, runs_below};
 pub use tree::{presence, sweep};
 
 pub fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
@@ -120,10 +120,6 @@ fn reap_adopted(exited: Vec<u32>) {
     });
 }
 
-pub fn signal(direct: u32, sig: Signal) -> Result<(), String> {
-    signal_descendants(members(direct)?.into_keys(), sig)
-}
-
 /// A process list supplies candidates only. Read ancestry after opening the pidfd, so even
 /// a list from a replacement cgroup cannot authorize a signal to someone else's process.
 pub fn signal_descendants(
@@ -132,6 +128,36 @@ pub fn signal_descendants(
 ) -> Result<(), String> {
     let (_, err) = signal_descendants_best_effort(candidates, sig);
     err.map_or(Ok(()), Err)
+}
+
+/// Whether process `pid` is one of `these` descendants of this process, or runs below one of them. A
+/// process whose parent ended runs below whoever the kernel gave it to.
+pub(super) fn held_by(pid: u32, these: impl Fn(u32) -> bool) -> Result<bool, String> {
+    climb(pid, look, among(these, std::process::id()))
+}
+
+/// Whether process `pid` is there and still runs something.
+pub(super) fn runs(pid: u32) -> Result<bool, String> {
+    task_of(pid).map(|task| task.is_some_and(|task| task.runs()))
+}
+
+/// Whether process `pid` is another fastgate that catches `SIGTERM`. It catches it only to end what
+/// it started, so a stop leaves that to it. One that is not told apart gets the signal like any other
+/// process, and all below it do too.
+pub(super) fn passes_a_stop_on(pid: u32) -> bool {
+    let status = format!("/proc/{pid}/status");
+    let ours = move || Ok(fastgate_base::own_program::runs_in(pid));
+    bounded_io::text(status.as_ref()).is_ok_and(|status| catches(&status, Signal::TERM))
+        && bounded_io::with_deadline(ours).unwrap_or(false)
+}
+
+/// Whether the process with this `status` file has a handler for `signal`.
+fn catches(status: &str, signal: Signal) -> bool {
+    let caught = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigCgt:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+    caught.is_some_and(|mask| mask >> (signal.as_raw() - 1) & 1 == 1)
 }
 
 /// Signals every eligible descendant in `candidates`, continuing past per-process failures so later
@@ -210,8 +236,20 @@ mod sweep_tests;
 
 #[cfg(test)]
 mod signal_tests {
-    use super::signal_candidates;
+    use super::{Signal, catches, signal_candidates};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn only_a_handler_of_its_own_counts_as_caught() {
+        let term = |status| catches(status, Signal::TERM);
+        assert!(term(
+            "SigIgn:\t0000000000000000\nSigCgt:\t0000000000004002\n"
+        ));
+        assert!(!term(
+            "SigIgn:\t0000000000004000\nSigCgt:\t0000000000000002\n"
+        ));
+        assert!(!term("State:\tZ (zombie)\n"));
+    }
 
     #[test]
     fn a_permission_error_does_not_skip_later_candidates_or_hide_earlier_deliveries() {

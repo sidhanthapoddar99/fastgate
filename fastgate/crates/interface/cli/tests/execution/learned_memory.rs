@@ -20,9 +20,14 @@ fn stop_notes(doc: &Value) -> String {
 }
 
 fn allow(sample: &Sample, memory: &str) {
+    change(sample, "384MiB", memory);
+}
+
+fn change(sample: &Sample, from: &str, to: &str) {
     let path = sample.dir.path().join("fastgate.toml");
     let config = crate::common::project_text(&path).unwrap();
-    crate::common::write_test_project(path, config.replace("384MiB", memory)).unwrap();
+    assert!(config.contains(from), "{config}");
+    crate::common::write_test_project(path, config.replace(from, to)).unwrap();
 }
 
 #[test]
@@ -56,10 +61,39 @@ fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
     let (stopped, out) = sample.json(&["run", "work"]);
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
-    for part in ["already had 384.0 MiB", "fewer threads", "`[share] memory`"] {
+    for part in ["already had 384.0 MiB", "smaller `[reserve] memory`"] {
         assert!(notes.contains(part), "{part}: {notes}");
     }
     assert!(!notes.contains("the next run"), "{notes}");
+}
+
+/// There is no more memory for it, so the next run does less at once, and says why.
+#[test]
+fn a_run_stopped_with_all_it_may_have_gets_half_the_threads_the_next_time() {
+    if guard_off() || fastgate_exec::outside::reran() {
+        return;
+    }
+    let sample = sample();
+    change(&sample, "[share]", "[share]\ncpu = \"4\"");
+    change(&sample, "timeout", "parallel = true\ntimeout");
+    sample.write("asked", "420");
+    let (stopped, out) = sample.json(&["run", "work"]);
+    assert_eq!(code(&out), 3, "{stopped}");
+    let notes = stop_notes(&stopped);
+    let says = "the run already had 384.0 MiB, about the most its limits allow, so the next run gets \
+                at most 2 of its 4 threads";
+    assert!(notes.contains(says), "{notes}");
+    sample.write("asked", "100");
+    for ends in ["at most 2 of 4 threads", ""] {
+        let (passed, out) = sample.json(&["run", "work"]);
+        assert_eq!(code(&out), 0, "{passed}");
+        let found = passed["diagnostics"].as_array().into_iter().flatten();
+        let fewer = found.filter(|item| item["code"] == "FG8039");
+        let fewer: Vec<&str> = fewer.map(|item| item["cause"].as_str().unwrap()).collect();
+        // The first one used so little that the memory holds all four.
+        assert_eq!(fewer.len(), usize::from(!ends.is_empty()), "{passed}");
+        assert!(fewer.iter().all(|why| why.contains(ends)), "{fewer:?}");
+    }
 }
 
 /// Holds 480 MiB under a first cap of 512 MiB, long enough to be sampled.
@@ -119,9 +153,12 @@ fn two_first_runs_at_once_both_start_on_a_small_share() {
             r#"
 [target.{own}]
 runner = "command"
-threads = 2
 timeout = "20s"
-command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; until test -s {other}.granted; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
+command = ["sh", "-c", 'echo > {own}.started; n=0; until test -s {other}.started; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
+
+[target.{own}-too]
+runner = "command"
+command = ["true"]
 "#
         )
     };
@@ -137,7 +174,7 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
         sample
             .command()
             .envs([THREAD_MEMORY, crate::common::FIXED_QUEUE])
-            .args(["run", name, "--json"])
+            .args(["run", name, &format!("{name}-too"), "--json"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -146,10 +183,8 @@ command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; unti
     for run in runs {
         let (doc, exit) = document(&run.wait_with_output().unwrap());
         assert_eq!(exit, 0, "{doc}");
-    }
-    for name in ["left.granted", "right.granted"] {
-        let granted = fs::read_to_string(sample.dir.path().join(name)).unwrap();
-        assert_eq!(granted.trim(), (600 * MIB).to_string(), "{name}");
+        assert_eq!(doc["admission"]["threads"], 2, "{doc}");
+        assert_eq!(doc["admission"]["memory_bytes"], 600 * MIB, "{doc}");
     }
 }
 

@@ -106,7 +106,7 @@ fn a_targets_cases_run_on_every_slot_that_another_target_leaves() {
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
          [target.wide]\nrunner = 'rust'\npackages = ['wide']\n\
-         [target.narrow]\nrunner = 'rust'\npackages = ['narrow']\nthreads = 1\n",
+         [target.narrow]\nrunner = 'rust'\npackages = ['narrow']\nparallel = false\n",
         &[
             (
                 "wide",
@@ -151,7 +151,7 @@ fn alone() {
     );
     let sample = workspace(
         "[share]\ncpu = '4'\n\
-         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n\
+         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nparallel = false\n\
          [target.spare]\nrunner = 'rust'\npackages = ['spare']\n",
         &[
             ("capped", capped.as_str()),
@@ -172,7 +172,7 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     let sample = workspace(
         "[share]\ncpu = '2'\n\
          [target.quick]\nrunner = 'rust'\npackages = ['quick']\nbudget = '30s'\n\
-         [target.slow]\nrunner = 'rust'\npackages = ['slow']\nthreads = 1\nbudget = '1s'\n",
+         [target.slow]\nrunner = 'rust'\npackages = ['slow']\nparallel = false\nbudget = '1s'\n",
         &[
             (
                 "quick",

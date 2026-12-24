@@ -2,6 +2,8 @@
 
 mod absent;
 #[cfg(target_os = "linux")]
+mod blocks;
+#[cfg(target_os = "linux")]
 mod boundaries;
 #[cfg(unix)]
 mod boundary_settings;
@@ -53,6 +55,7 @@ mod stale_guard;
 mod step_context;
 mod step_reads;
 mod unseen;
+mod waited;
 mod whole;
 #[cfg(unix)]
 mod whose;
@@ -501,7 +504,7 @@ boundary = "suite"
 runner = "command"
 command = ["./reporter"]
 junit = true
-threads = 1
+parallel = false
 cache-inputs = "declared"
 path-independent = true
 reads = ["fixture.in", "optional.in", "node_modules/.package-lock.json", "db-image.lock", "migrations/**", "package-lock.json"]

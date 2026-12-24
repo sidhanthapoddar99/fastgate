@@ -2,10 +2,10 @@
 //! exits promptly on the event, while suites that ignore SIGTERM are killed after one grace in
 //! parallel rather than once per sibling.
 
-use crate::common::{LIGHT_JOBS, SHORT_RETIREMENT, Sample, alive, code, commit};
+use crate::common::{FIXED_QUEUE, LIGHT_JOBS, SHORT_RETIREMENT, Sample, alive, code, commit};
 use serde_json::Value;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 fn read_pid(path: &Path) -> i32 {
     std::fs::read_to_string(path)
@@ -15,20 +15,11 @@ fn read_pid(path: &Path) -> i32 {
         .expect("pid")
 }
 
-fn elapsed_since_marker(path: &Path) -> Duration {
-    let written = std::fs::metadata(path)
-        .expect("fail marker metadata")
-        .modified()
-        .expect("fail marker mtime");
-    SystemTime::now()
-        .duration_since(written)
-        .unwrap_or_else(|_| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default();
-            let at = written.duration_since(UNIX_EPOCH).unwrap_or_default();
-            now.saturating_sub(at)
-        })
+/// When the file at `path` was last written or touched.
+fn written(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|found| found.modified())
+        .unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }
 
 fn target_row<'a>(doc: &'a Value, name: &str) -> Option<&'a Value> {
@@ -46,6 +37,8 @@ fn cache_state<'a>(doc: &'a Value, name: &str) -> Option<&'a str> {
     target_row(doc, name)?["cache"]["state"].as_str()
 }
 
+/// The clean-up starts programs of its own, as one that removes a container does. The `sleep` is one
+/// that takes its time: a stop that asks these to end too leaves the clean-up half done.
 #[test]
 fn a_stopped_sibling_runs_its_sigterm_cleanup_and_exits_early() {
     let state = tempfile::tempdir().expect("state dir");
@@ -66,7 +59,7 @@ timeout = "60s"
 command = [
   "sh",
   "-c",
-  'STATE="{state_dir}"; if [ -f "$STATE/allow-pass" ]; then printf fresh > "$STATE/ran-fresh.marker"; exit 0; fi; cleanup() {{ kill "$child" 2>/dev/null; printf cleaned > "$STATE/cleaned.marker.tmp" && mv "$STATE/cleaned.marker.tmp" "$STATE/cleaned.marker"; exit 0; }}; trap cleanup TERM; sleep 60 & child=$!; printf "%s\n" "$$" > "$STATE/sibling.pid"; touch "$STATE/sibling.ready"; wait "$child"',
+  'STATE="{state_dir}"; if [ -f "$STATE/allow-pass" ]; then printf fresh > "$STATE/ran-fresh.marker"; exit 0; fi; cleanup() {{ kill "$child" 2>/dev/null; sleep 0.3 && printf cleaned > "$STATE/cleaned.marker.tmp" && mv "$STATE/cleaned.marker.tmp" "$STATE/cleaned.marker"; exit 0; }}; trap cleanup TERM; sleep 60 & child=$!; printf "%s\n" "$$" > "$STATE/sibling.pid"; touch "$STATE/sibling.ready"; wait "$child"',
 ]
 
 [target.breaker]
@@ -83,7 +76,8 @@ command = [
     .unwrap();
     commit(root, "stop-grace fixture");
 
-    let (doc, out) = sample.json_env(&["run", "sibling", "breaker"], &[LIGHT_JOBS]);
+    let env = [LIGHT_JOBS, FIXED_QUEUE];
+    let (doc, out) = sample.json_env(&["run", "sibling", "breaker"], &env);
     assert_eq!(code(&out), 1, "{doc:#}");
     assert_eq!(
         target_field(&doc, "breaker", "status"),
@@ -106,7 +100,9 @@ command = [
         !alive(read_pid(&state.path().join("sibling.pid"))),
         "sibling process must be dead"
     );
-    let after_fail = elapsed_since_marker(&state.path().join("fail.at"));
+    let after_fail = written(&state.path().join("fail.at"))
+        .elapsed()
+        .unwrap_or_default();
     assert!(
         after_fail < Duration::from_secs(10),
         "sibling exited on SIGTERM, so wait should end on the event rather than the 10s grace: {after_fail:?}"
@@ -155,7 +151,9 @@ fn assert_fresh_then_reused(sample: &Sample, state: &Path) {
     );
 }
 
-/// Seven siblings that would take 3.5 s with a grace of half a second for each.
+/// Seven siblings, and a grace of half a second. One after another, the last would end six graces
+/// after the first. Each touches its own file until it is killed, so what a loaded machine takes for
+/// the rest of the run counts for nothing. The fixed queue lets all run at once on any machine.
 #[test]
 fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
     const SIBLINGS: [&str; 7] = ["a", "b", "c", "d", "e", "f", "g"];
@@ -169,7 +167,8 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
     let mut config = String::from("[share]\ncpu = '8'\nmemory = '1GiB'\n");
     let mut ready = String::from("true");
     for name in SIBLINGS {
-        let ignores = "trap '' TERM; echo $$ > NAME.pid; touch NAME.ready; exec sleep 60";
+        let ignores = "trap '' TERM; echo $$ > NAME.pid; touch NAME.ready; \
+                       while touch NAME.alive; do sleep 0.05; done";
         config.push_str(&target(name, &ignores.replace("NAME", name)));
         ready.push_str(&format!(" && [ -f {name}.ready ]"));
     }
@@ -180,23 +179,28 @@ fn siblings_ignoring_sigterm_are_killed_after_one_grace_in_parallel() {
     config.push_str(&target("breaker", &breaks));
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
 
-    let (doc, out) = sample.json_env(&["run"], &[LIGHT_JOBS, SHORT_RETIREMENT]);
-    let after_fail = elapsed_since_marker(&root.join("fail.at"));
+    let (doc, out) = sample.json_env(&["run"], &[LIGHT_JOBS, FIXED_QUEUE, SHORT_RETIREMENT]);
     assert_eq!(code(&out), 1, "{doc:#}");
     let breaker = target_field(&doc, "breaker", "status");
     assert_eq!(breaker, Some("failed"), "{doc:#}");
-    for name in SIBLINGS {
+    let grace = Duration::from_millis(500);
+    let failed = written(&root.join("fail.at"));
+    let ends = SIBLINGS.map(|name| {
         let state = target_field(&doc, name, "state");
         assert_eq!(state, Some("fail_fast_after_exec"), "{name}: {doc:#}");
         let pid = read_pid(&root.join(format!("{name}.pid")));
         assert!(!alive(pid), "{name} must be killed at the grace");
-    }
+        let end = written(&root.join(format!("{name}.alive")));
+        end.duration_since(failed).unwrap_or_default()
+    });
+    let (first, last) = (ends.iter().min().unwrap(), ends.iter().max().unwrap());
+    // The last touch comes a little before the kill.
     assert!(
-        after_fail >= Duration::from_millis(500),
-        "each sibling gets the whole grace before SIGKILL: {after_fail:?}"
+        *first >= grace / 2,
+        "each sibling gets its grace before SIGKILL: {ends:?}"
     );
     assert!(
-        after_fail < Duration::from_millis(500) * SIBLINGS.len() as u32,
-        "the siblings share one grace: {after_fail:?}"
+        *last - *first < grace * (SIBLINGS.len() as u32 - 1),
+        "the siblings share one grace: {ends:?}"
     );
 }

@@ -3,8 +3,9 @@
 use super::*;
 
 fn shell(name: &str, threads: u32, script: &str) -> String {
+    let parallel = threads > 1;
     format!(
-        "[target.{name}]\nrunner='command'\nthreads={threads}\ntimeout='60s'\n\
+        "[target.{name}]\nrunner='command'\nparallel={parallel}\ntimeout='60s'\n\
          cache-inputs='never'\ncommand=['sh','-c','''{script}''']\n"
     )
 }
@@ -74,7 +75,7 @@ fn a_suite_that_waits_for_a_resource_keeps_no_slot_from_the_target_that_holds_it
             );
         }
         let boundary = format!(
-            "paths=['**']\n[target.a]\nresources=['first']\nthreads=2\n{RUST}{}resources=['second']\n",
+            "paths=['**']\n[target.a]\nresources=['first']\nparallel=true\n{RUST}{}resources=['second']\n",
             shell("wide", 4, "true")
         );
         common::write(root, ".fastgate/boundaries/api.toml", &boundary);

@@ -85,10 +85,12 @@ pub(super) fn run(project: &str, worktree: &str, id: &str, minutes: i64) -> Comm
         edited: None,
         grant_bytes: Some(1 << 30),
         grant_threads: Some(4),
+        widths: None,
         targets: vec![target],
         reused: Vec::new(),
         units: Vec::new(),
         failures: Vec::new(),
+        graph: None,
     }
 }
 

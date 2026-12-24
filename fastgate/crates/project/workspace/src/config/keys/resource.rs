@@ -267,11 +267,11 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
-    /// A native worker takes one place in each private service. Without a
-    /// declared width, an ordinary service reserves one allocation. Warm
-    /// copies use their generation's allocation and its configured limit.
-    pub fn case_limit(&self, run: &crate::config::Run) -> u32 {
-        let cap = run.kind.thread_cap().map(std::num::NonZeroU32::get);
+    /// How many cases of `run` may run at once. Each takes one place in each private service: a kept
+    /// service has the places it is configured for, and `copies` cases can hold a service that
+    /// starts anew for each of them.
+    pub fn case_limit(&self, run: &crate::config::Run, copies: u32) -> u32 {
+        let cap = (!run.kind.parallel()).then_some(1);
         run.resources
             .iter()
             .filter_map(|name| {
@@ -280,13 +280,28 @@ impl crate::config::Loaded {
                     return None;
                 }
                 if spec.release.is_none() {
-                    return Some(cap.unwrap_or(1));
+                    return Some(copies);
                 }
                 spec.max_copies.as_ref().map(|v| v.value.get())
             })
             .chain(cap)
             .min()
             .unwrap_or(u32::MAX)
+    }
+
+    /// The memory of the services that each case of `run` starts anew, or 0 when it starts none or
+    /// runs one case at a time.
+    pub fn case_services(&self, run: &crate::config::Run) -> u64 {
+        if !run.kind.case_resources() || self.case_limit(run, u32::MAX) == 1 {
+            return 0;
+        }
+        let anew = run.resources.iter().filter(|name| {
+            let spec = &self.project.resource[*name].value;
+            spec.share == Share::PerWorker && spec.release.is_none()
+        });
+        anew.fold(0, |sum, name| {
+            u64::saturating_add(sum, self.resource_memory(name))
+        })
     }
 
     /// Fail before cache lookup as well as before launch.

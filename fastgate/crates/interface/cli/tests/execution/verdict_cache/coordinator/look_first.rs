@@ -228,16 +228,16 @@ fn a_target_drawn_for_a_sample_by_the_first_look_runs_fresh_after_the_wait() {
     }
 }
 
-/// Each command's key holds the threads it declares, whatever the run as a whole was granted.
+/// Each command's key holds the word it declares, whatever the run as a whole was granted.
 #[test]
 fn command_targets_are_answered_before_the_queue_too() {
     let project = Sample::new();
     let root = project.dir.path();
     let junit = r#"<testsuite name="s"><testcase name="one" time="0"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>"#;
     write(root, "report.xml", junit);
-    let target = |name: &str, threads: u32| {
+    let target = |name: &str, parallel: bool| {
         format!(
-            "[target.{name}]\nrunner = 'command'\njunit = true\nthreads = {threads}\n\
+            "[target.{name}]\nrunner = 'command'\njunit = true\nparallel = {parallel}\n\
              command = ['sh', '-c', 'cp report.xml \"$FASTGATE_JUNIT\"']\n\
              cache-inputs = 'declared'\npath-independent = true\nreads = ['report.xml']\n"
         )
@@ -245,7 +245,7 @@ fn command_targets_are_answered_before_the_queue_too() {
     write(
         root,
         "fastgate.toml",
-        &crate::common::bounded(target("one", 1) + &target("two", 2)),
+        &crate::common::bounded(target("one", false) + &target("two", true)),
     );
     commit(root, "command fixture");
     let words = ["run", "--cache", "--json", "one", "two"];

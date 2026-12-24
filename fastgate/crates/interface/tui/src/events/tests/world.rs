@@ -52,6 +52,8 @@ pub(super) struct Does {
     pub(super) kept: std::sync::Mutex<Vec<String>>,
     /// Every command that had the terminal. None of them starts here.
     pub(super) ran: std::sync::Mutex<Vec<String>>,
+    /// An analysis ends in a panic.
+    pub(super) analysis_panics: bool,
 }
 
 impl Actions for Does {
@@ -127,6 +129,10 @@ impl Actions for Does {
         _: &[crate::projects::Going],
     ) -> Result<crate::projects::Removal, String> {
         Err("the world keeps no projects".into())
+    }
+    fn analyze(&self, _: &crate::analysis::Ask) -> Result<crate::analysis::Answer, String> {
+        assert!(!self.analysis_panics, "this read ends here on purpose");
+        Err("the world keeps no runs".into())
     }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)

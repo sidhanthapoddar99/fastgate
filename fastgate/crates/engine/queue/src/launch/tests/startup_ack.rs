@@ -36,7 +36,7 @@ fn external_memory_is_carved_once_before_worker_handoff() {
             .workload_history("p", "pool", fastgate_schedule::Class::Suite)
             .unwrap()
     };
-    history().record_runner_stop(&lease, false).unwrap();
+    history().record_runner_stop(&lease, false, None).unwrap();
     assert_eq!(history().needs(), Some(total - EXTERNAL));
     assert_eq!(store.scan().unwrap().leases[0].lease.grant.memory, total);
     let worker = [

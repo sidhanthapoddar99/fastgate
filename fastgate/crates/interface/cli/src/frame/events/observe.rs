@@ -2,19 +2,25 @@
 //! from the store, the queue's place for the run, and each target's and case's observation. Each
 //! is written to the log as it happens, and drawn by the mode's own lines.
 
+mod late;
+
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
-use fastgate_base::progress::{Doing, waits_for_room};
-use fastgate_exec::process::room;
+use fastgate_base::progress::{Doing, Late, waits_for_room};
+use fastgate_exec::process::{owned, room};
 use fastgate_queue::store::Board;
 use fastgate_status::wait::QueueWait;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
 pub(crate) struct Plan {
+    /// The command that shows itself by it: `run`, or a gate, which runs the targets as one rung.
+    pub command: &'static str,
     pub targets: Vec<Planned>,
     /// What was selected and why, in one line.
     pub header: String,
@@ -28,6 +34,8 @@ pub(crate) struct Plan {
 #[derive(Debug, Default)]
 pub(super) struct Progress {
     model: Option<Model>,
+    /// What the lines call the command.
+    command: &'static str,
     /// The estimate the run started with, once it was shown.
     start: Option<Snapshot>,
     log_open: bool,
@@ -45,6 +53,14 @@ pub(super) struct Progress {
     untold: bool,
     /// When the run was first seen waiting for the queue.
     queued_at: Option<Instant>,
+    /// What of each target had gone on far over its usual time at the last look, and when that was.
+    late: Vec<(String, Vec<Late>)>,
+    looked: Option<Instant>,
+    /// What was said of it, each once, until the live view's plain form takes it.
+    pub(super) late_said: Vec<String>,
+    /// Set once someone stops the run, and what ran then.
+    asked_to_stop: Option<Arc<AtomicBool>>,
+    at_stop: Option<Vec<String>>,
 }
 
 impl Progress {
@@ -56,6 +72,24 @@ impl Progress {
 
     pub(super) fn log_fault(&self) -> Option<&str> {
         self.log_fault.as_deref()
+    }
+
+    /// What ran when the run was told to stop, as its report says it. What the stop ends is told
+    /// here as ended, so the first look since then counts.
+    pub(super) fn at_stop(&mut self, now: Instant) -> &[String] {
+        let running = || self.model.as_ref().map(|model| model.still_running(now));
+        self.at_stop
+            .get_or_insert_with(|| running().unwrap_or_default())
+    }
+
+    /// Notes in the document of a stopped run what ran when it was told to stop, at the first
+    /// error, which is the one that every view shows beside the verdict.
+    pub(super) fn name_running(&mut self, doc: &mut Value) {
+        let running = self.at_stop(Instant::now()).to_vec();
+        let errors = doc["diagnostics"].as_array_mut().into_iter().flatten();
+        if let Some(stopped) = { errors }.find(|d| d["severity"] == "error") {
+            crate::frame::render::note_first(stopped, &running);
+        }
     }
 
     /// The model now, once the run has planned.
@@ -136,12 +170,13 @@ fn estimate(start: &Snapshot) -> Value {
 }
 
 impl Live {
-    /// Whether a queue worker should send what its runner sees: a mode draws it, or the log
-    /// keeps it.
+    /// Whether a queue worker should send what its runner sees: a mode draws it, the log keeps it,
+    /// or the queue's readers see it.
     pub(crate) fn observes(&self) -> bool {
         let state = self.lock();
-        state.progress.model.is_some()
-            && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)
+        let p = &state.progress;
+        let drawn = !matches!(self.mode, Mode::Usage | Mode::Json);
+        p.model.is_some() && (drawn || p.log_open || p.shares)
     }
 
     /// The run's plan: the model starts, and the log opens and takes its first lines.
@@ -159,6 +194,7 @@ impl Live {
             ));
             p.theme = plan.theme;
         }
+        p.command = plan.command;
         p.model = Some(Model::new(self.started, plan.targets));
         match plan.log {
             None => {}
@@ -166,14 +202,21 @@ impl Live {
             Some(Ok(place)) => match log::LogFile::open(place) {
                 Ok(file) => {
                     p.log_open = true;
-                    self.logging
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.logging.store(true, Ordering::Relaxed);
                     self.enqueue(Line::OpenLog(Box::new(file)));
-                    self.log(now, format!("fastgate run {run_id}: {}", plan.header));
+                    self.log(
+                        now,
+                        format!("fastgate {} {run_id}: {}", plan.command, plan.header),
+                    );
                 }
                 Err(why) => p.log_fault = Some(why),
             },
         }
+    }
+
+    /// The run is stopped once `asked` is set.
+    pub(crate) fn stopped_by(&self, asked: Arc<AtomicBool>) {
+        self.lock().progress.asked_to_stop = Some(asked);
     }
 
     /// The targets run one after another in one lease.
@@ -225,7 +268,8 @@ impl Live {
         self.announce(state, now);
         match self.mode {
             Mode::Agent => {
-                let line = format!("fastgate run: waiting for {what}: {why}");
+                let command = state.progress.command;
+                let line = format!("fastgate {command}: waiting for {what}: {why}");
                 self.enqueue(Line::Out(line));
             }
             Mode::Live => state.progress.phases.push(super::live::waiting(what, why)),
@@ -241,7 +285,14 @@ impl Live {
         if state.progress.model.is_none() {
             return;
         }
-        state.progress.news = Some(now);
+        let asked = state.progress.asked_to_stop.as_ref();
+        if owned::stopping() || asked.is_some_and(|asked| asked.load(Ordering::Relaxed)) {
+            state.progress.at_stop(now);
+        }
+        // That a test still runs is no news: the look at the late ones says when it is.
+        if !matches!(seen, Seen::Tests { .. }) {
+            state.progress.news = Some(now);
+        }
         if matches!(
             seen,
             Seen::Start { .. } | Seen::Waits { .. } | Seen::Case(_)
@@ -254,6 +305,7 @@ impl Live {
                 self.announce(&mut state, now);
                 self.log(now, format!("start {}", named(&target, part.as_deref())));
             }
+            Seen::Unit { rung, name } => self.update(&mut state, |m| m.unit(&rung, &name)),
             Seen::Tool { why } => self.waiting(&mut state, now, ("a tool", &why)),
             Seen::Around { target, part } => {
                 let text = format!(
@@ -279,6 +331,15 @@ impl Live {
             }
             Seen::Step { name, passed } => {
                 self.update(&mut state, |m| m.step(&name, passed, now));
+            }
+            Seen::Tests {
+                target,
+                part,
+                tests,
+            } => {
+                if let Some(model) = &mut state.progress.model {
+                    model.tests((&target, part.as_deref()), tests, now);
+                }
             }
             Seen::Case(case) => {
                 if let Some(origin) = &mut state.origin {
@@ -329,7 +390,7 @@ impl Live {
             return;
         }
         let snap = self.snapshot(state, now);
-        let line = agent::start_line(&snap);
+        let line = agent::start_line(state.progress.command, &snap);
         if self.mode == Mode::Agent {
             state.progress.printed = Some(now);
             self.enqueue(Line::Out(line.clone()));
@@ -352,7 +413,7 @@ impl Live {
     }
 
     pub(super) fn log(&self, now: Instant, text: String) {
-        if !self.logging.load(std::sync::atomic::Ordering::Relaxed) {
+        if !self.logging.load(Ordering::Relaxed) {
             return;
         }
         self.enqueue(Line::Log(log::stamped(
@@ -384,10 +445,10 @@ pub(super) fn tick(state: &mut State, mode: Mode, started: Instant, now: Instant
     const HEARTBEAT: Duration = Duration::from_secs(60);
     const PROGRESS: Duration = Duration::from_secs(1);
     let p = &mut state.progress;
+    let mut lines = late::look(p, mode, started, now);
     let Some(model) = p.model.as_ref() else {
-        return Vec::new();
+        return lines;
     };
-    let mut lines = Vec::new();
     let since = |at: Option<Instant>| at.map(|at| now.saturating_duration_since(at));
     let news_since_log = match (p.news, p.logged) {
         (Some(news), Some(logged)) => news > logged,

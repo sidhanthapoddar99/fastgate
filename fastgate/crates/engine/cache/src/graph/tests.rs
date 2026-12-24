@@ -12,6 +12,7 @@ use std::time::Duration;
 
 mod asked;
 mod holds;
+mod lost;
 
 struct Case {
     fixture: Fixture,
@@ -39,14 +40,18 @@ impl Case {
     fn run(&self, number: u64) -> Beside {
         let folder = self.graph.clone();
         // A computer that is busy must not turn a test red.
-        let opens = move |_| Ok(Some((folder.clone(), number)));
+        let numbers = RunNumbers {
+            run: number,
+            holder: number,
+        };
+        let opens = move |_| Ok(Some((folder.clone(), numbers)));
         self.beside(Duration::from_secs(60), opens)
     }
 
     fn beside(
         &self,
         patience: Duration,
-        opens: impl FnMut(Folder) -> Result<Option<(PathBuf, u64)>, String> + Send + 'static,
+        opens: impl FnMut(Folder) -> Result<Option<(PathBuf, RunNumbers)>, String> + Send + 'static,
     ) -> Beside {
         let said = Arc::clone(&self.said);
         let says = Box::new(move |line: &str| said.lock().unwrap().push(line.to_owned()));
@@ -484,7 +489,7 @@ fn a_run_waits_once_for_a_graph_that_does_not_answer() {
     let folder = case.graph.clone();
     let run = case.beside(Duration::from_millis(50), move |_| {
         waits.recv().expect("the test lets it go on");
-        Ok(Some((folder.clone(), 1)))
+        Ok(Some((folder.clone(), RunNumbers::new("one", "one"))))
     });
     run.start(&row.work);
     let since = std::time::Instant::now();
@@ -522,42 +527,4 @@ fn a_graph_that_was_begun_anew_gets_the_failures_and_no_results() {
     let written = run.finish(vec![row]).remove(0).kept;
     assert_eq!(written, Err("the run graph does not know its start".into()));
     assert_eq!(case.said(), [""; 0], "nothing is wrong with the graph");
-}
-
-/// A worker that was killed told nothing of its target, and what outlives it knows only the name.
-#[test]
-fn a_lost_run_takes_back_the_results_of_its_targets_in_every_graph_of_the_project() {
-    let mut case = Case::new();
-    let Fixture { home, project, .. } = &case.fixture;
-    let make = |project: &fastgate_store::ProjectId, dir: &str| {
-        let place = fastgate_store::run_graphs::Place {
-            project,
-            common_git_dir: Path::new(dir),
-            prefix: "",
-        };
-        place.make(home).expect("a folder")
-    };
-    let other = fastgate_store::ProjectId::explicit("other").unwrap();
-    let folders = [
-        (make(project, "/one/.git"), false),
-        (make(project, "/clone/.git"), false),
-        (make(&other, "/other/.git"), true),
-    ];
-    let (home, project) = (home.clone(), project.clone());
-    for (folder, _) in &folders {
-        let graph = std::mem::replace(&mut case.graph, folder.clone());
-        case.ran(1, "one", End::Green).unwrap();
-        case.graph = graph;
-    }
-    withdraw_everywhere(&home, &project, &["t".to_owned()].into());
-    for (folder, stays) in folders {
-        case.graph = folder;
-        assert_eq!(!case.answers("one").is_empty(), stays, "{:?}", case.graph);
-    }
-}
-
-#[test]
-fn the_number_of_a_run_is_that_of_its_name_alone() {
-    assert_eq!(run_number("run-1"), run_number("run-1"));
-    assert_ne!(run_number("run-1"), run_number("run-2"));
 }

@@ -128,7 +128,7 @@ fn reuse_opened_was_removed_and_stops_the_load() {
 /// The limits of one language's tests stand in its own table, as Go's do, and reach no other.
 #[test]
 fn a_languages_test_table_sets_no_limit_of_another_language() {
-    let config = "python.test.budget = '9s'\ntypescript.test.threads = 2\n\
+    let config = "python.test.budget = '9s'\ntypescript.test.parallel = false\n\
                   [boundary.lane]\npaths=['**']\n[target.go]\nboundary='lane'\nrunner = 'go'\n";
     let loaded = Setup::new(&[("fastgate.toml", config)], &[])
         .load(&[], &[])
@@ -138,7 +138,7 @@ fn a_languages_test_table_sets_no_limit_of_another_language() {
         ("test.budget", true),
         ("go.test.budget", true),
         ("python.test.budget", false),
-        ("typescript.test.threads", false),
+        ("typescript.test.parallel", false),
         ("budget", true),
     ] {
         let told = explain_target(&loaded, "go", key).expect("explains");

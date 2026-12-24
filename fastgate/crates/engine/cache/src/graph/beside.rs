@@ -3,7 +3,7 @@
 use super::desk::{Await, Desk, Job, Said, Step};
 use super::question::{Question, Reply, Written};
 use super::row::{Over, Row};
-use super::work::{Scope, Work};
+use super::work::{RunNumbers, Scope, Work};
 use fastgate_store::{Home, ProjectId, run_graphs};
 use fastgate_workspace::config::keys::global::RunGraph;
 use fastgate_workspace::config::run_graph;
@@ -20,7 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// Finds the graph when the first step needs it, so a run in which nothing is asked opens none. It
 /// gives the graph's folder and the number of the run. A step that only asks makes no folder, and
 /// gets `None` where there is none.
-pub type Opens = Box<dyn FnMut(Folder) -> Result<Option<(PathBuf, u64)>, String> + Send>;
+pub type Opens = Box<dyn FnMut(Folder) -> Result<Option<(PathBuf, RunNumbers)>, String> + Send>;
 
 /// What a step needs of the graph's folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,21 +167,40 @@ impl Beside {
 /// process that outlives the one that ran them. It knows neither the files that they began with nor
 /// the checkout.
 pub fn withdraw_everywhere(home: &Home, project: &ProjectId, names: &BTreeSet<String>) {
-    if names.is_empty() || run_graph(home.root()) == RunGraph::Off {
+    if names.is_empty() {
+        return;
+    }
+    // No attempt is made here, so no run is named.
+    in_each_graph((home, project), "", |beside| {
+        for name in names {
+            for check in [false, true] {
+                beside.withdraw(check, name);
+            }
+        }
+    });
+}
+
+/// Ends the attempts that were left without an end below the share of the machine that the run
+/// `holder` had, in each graph of `project`. It is for a process that outlives them and knows two
+/// things: they were stopped, and nothing of them had failed. They say nothing then, neither for a
+/// result from before nor against one.
+pub fn stopped_everywhere(home: &Home, project: &ProjectId, holder: &str) {
+    in_each_graph((home, project), holder, |beside| {
+        beside.ask(Step::Stopped);
+    });
+}
+
+fn in_each_graph((home, project): (&Home, &ProjectId), holder: &str, tell: impl Fn(&Beside)) {
+    if run_graph(home.root()) == RunGraph::Off {
         return;
     }
     // A graph that can not be listed or read answers nobody either.
     let graphs = run_graphs::all(home).unwrap_or_default().into_iter();
     for graph in graphs.filter(|graph| graph.project.as_ref().is_none_or(|it| it == project)) {
-        // The run of these is over, and no attempt is made here.
-        let opens = move |_| Ok(Some((graph.folder.clone(), 0)));
-        let Some(beside) = Beside::new(Box::new(opens), Box::new(|_| {})) else {
-            return;
-        };
-        for name in names {
-            for check in [false, true] {
-                beside.withdraw(check, name);
-            }
+        let numbers = RunNumbers::new(holder, holder);
+        let opens = move |_| Ok(Some((graph.folder.clone(), numbers)));
+        if let Some(beside) = Beside::new(Box::new(opens), Box::new(|_| {})) {
+            tell(&beside);
         }
     }
 }

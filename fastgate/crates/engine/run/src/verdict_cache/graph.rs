@@ -13,9 +13,10 @@ use super::{Choice, Pending, Run, compiled::Extras, proof::Proved};
 use crate::CaseResult;
 use crate::session::TargetReport;
 use crate::verdict::{CaseStatus, TargetStatus};
+use fastgate_base::env::LEASE_ENV;
 use fastgate_cache::graph::{
-    Asked, Beside, Built, End, Facts, Folder, Origin, Over, PassSide, Reply, Row, RunFact, Scope,
-    Things, Work, run_number,
+    Asked, Beside, Built, End, Facts, Folder, Origin, Over, PassSide, Reply, Row, RunFact,
+    RunNumbers, Scope, Things, Work,
 };
 use fastgate_cache::ordinary::{CaseNames, VerdictKey, VerdictState};
 use fastgate_store::run_graphs::Place;
@@ -89,7 +90,12 @@ impl Run<'_> {
         }
         let common_git_dir = self.common_git_dir.clone();
         let prefix = self.place.repo.prefix.clone();
-        let run = run_number(self.invocation);
+        // Below a gate its worker is lost with the gate's own share, whose name each process has.
+        let holder = std::env::var(LEASE_ENV);
+        let numbers = RunNumbers::new(
+            self.invocation,
+            holder.as_deref().unwrap_or(self.invocation),
+        );
         let opens = move |of| {
             let place = Place {
                 project: &project,
@@ -101,7 +107,7 @@ impl Run<'_> {
                 return Ok(None);
             }
             let folder = place.make(&home).map_err(|why| why.to_string())?;
-            Ok(Some((folder, run)))
+            Ok(Some((folder, numbers)))
         };
         let log = self.dir.path().join(LOG);
         Beside::new(Box::new(opens), Box::new(move |line| say(&log, line)))
@@ -285,7 +291,8 @@ impl Run<'_> {
         (End::Green, Things::cases(names), complete)
     }
 
-    /// What this run asks of `target`. Entries that skip a case until a day are in its work.
+    /// What this run asks of `target`. Entries that skip a case until a day are in its work. A person
+    /// types a filter, which can hold a secret, so only what stands for it goes into the graph.
     fn asked(&self, target: &str) -> Asked {
         let filter = self.filters.key(target);
         let part = match self.scoped.get(target).map(|run| &run.kind) {
@@ -296,7 +303,8 @@ impl Run<'_> {
             return Asked::All;
         }
         let part = part.map(|build| (&build.packages, &build.features, &build.targets));
-        let words = serde_json::to_vec(&(part, String::from_utf8_lossy(&filter)));
+        let filter = (!filter.is_empty()).then(|| self.store.graph_print(&filter));
+        let words = serde_json::to_vec(&(part, filter));
         Asked::Some(words.expect("lists of text are JSON"))
     }
 

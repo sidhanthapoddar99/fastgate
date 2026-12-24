@@ -10,7 +10,7 @@ use std::fs;
 /// One target of each kind that can set a width, each red while `.git/fail` stands.
 const KINDS: [&str; 4] = ["capped", "crate", "files", "whole"];
 
-const TARGETS: &str = "[target.capped]\nrunner = 'command'\ncommand = ['sh', 'check']\nthreads = 2\nWIDE\
+const TARGETS: &str = "[target.capped]\nrunner = 'command'\ncommand = ['sh', 'check']\nparallel = true\nWIDE\
 [target.crate]\nrunner = 'rust'\nlib = true\nbudget = '30s'\ncache-inputs = 'declared'\nWIDE\
 [target.files]\nrunner = 'command'\nper-file = { command = ['sh', 'check', '{file}'], files = ['src/*.rs'] }\nWIDE\
 [target.whole]\nrunner = 'command'\ncommand = ['sh', 'check']\nWIDE";

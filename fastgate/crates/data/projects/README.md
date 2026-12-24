@@ -15,6 +15,7 @@ Says what fastgate keeps of each project on this machine, and removes it. The li
 
 ## Rules
 
+- A removal first asks the store whether this build can take a project out of it (`fastgate_analytics::projects::removable`). When it can not, such as after a newer fastgate added a table, nothing is moved and the project stays whole.
 - A removal moves the project's folders into `removed/<id>/` in the home, takes its rows out of the store in short writes, and deletes the moved folders last. As long as `removed/<id>/` is there, the removal has not ended, and the next one finishes it.
 - A removal takes what was there when it began, which is when `removed/<id>/.project-id` was changed last. One that is finished later deletes what it had moved and the rows up to that moment, and moves nothing. Rows that say no time stay when a newer run was kept (`fastgate_analytics::projects::Age`).
 - `removed/<id>/` must be a folder. A link there is an error, and nothing is deleted. An area of the home can lie on another disk. There a folder is renamed to `.removed-<name>-<n>` beside itself first, because a deletion that is stopped halfway could keep a pass and lose the failure that cancels it. `removed/<id>/` stands for it as well.

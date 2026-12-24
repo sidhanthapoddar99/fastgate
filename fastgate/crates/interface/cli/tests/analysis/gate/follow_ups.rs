@@ -25,7 +25,10 @@ fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let (doc, text) = last(&[]);
     assert_eq!(doc["last"]["report"]["command"], "gate", "{doc:#}");
-    assert!(text.ends_with(&stdout(&out)), "{text}");
+    let said = stdout(&out);
+    let (progress, result) = said.split_once('\n').expect("its first line");
+    assert!(progress.starts_with("fastgate gate: 1 target · "), "{said}");
+    assert!(text.ends_with(result), "{text}");
     assert!(last(&["--failed"]).0["last"].is_null());
 
     let command = CONFIG.replace("= pass", "= pass || { echo wrong verdict; exit 1; }");
@@ -126,7 +129,7 @@ cpu = "1"
 
 [target.first]
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/sh", "-ec", 'exec 3< .git/release; touch .git/first-ready; cat <&3']
 
 [target.first.env]
@@ -135,7 +138,7 @@ CARGO_TARGET_DIR = {target:?}
 
 [target.second]
 runner = "command"
-threads = 1
+parallel = false
 command = ["/bin/sh", "-ec", 'mkdir -p "$CARGO_BUILD_BUILD_DIR/second" "$CARGO_TARGET_DIR/second"']
 
 [target.second.env]

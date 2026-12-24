@@ -59,7 +59,7 @@ impl DotnetRunner<'_> {
         let project = Project::find(cwd, self.named().0).map_err(stop)?;
         let temp = ctx.scratch.producer();
         let temp = temp.map_err(|e| stop(format!("no folder for its reports: {e}")))?;
-        let width = fastgate_run::width::test_width(self.suite.threads, ctx.width);
+        let width = fastgate_run::width::test_width(self.suite.parallel, ctx.width);
         let mut start = Start::new(ctx, cwd, temp.path(), width);
         let version = start.version()?;
         let (words, no_report) = if starts_modules(cwd, &version).map_err(stop)? {

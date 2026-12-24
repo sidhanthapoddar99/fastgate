@@ -173,9 +173,9 @@ fn clippy_scope_keys_resolve_in_project_and_include() {
     let project = format!(
         "[general]\ninclude = [\"extra-clippy.toml\"]\n\
          [rust]\nall-targets = false\n\
-         [rust.lint]\nno-deps = false\nthreads = 3\n{CLIPPY_TARGETS}"
+         [rust.lint]\nno-deps = false\nparallel = false\n{CLIPPY_TARGETS}"
     );
-    let inc = "[rust.typecheck]\nall-targets = true\nthreads = 2\n";
+    let inc = "[rust.typecheck]\nall-targets = true\nparallel = true\n";
     let s = Setup::new(
         &[("fastgate.toml", &project), ("extra-clippy.toml", inc)],
         &[],
@@ -190,7 +190,7 @@ fn clippy_scope_keys_resolve_in_project_and_include() {
             no_deps: false,
         }
     );
-    assert_eq!(lint.threads, NonZeroU32::new(3));
+    assert!(!lint.parallel);
     assert_eq!(
         types.unit.clippy,
         ClippyOptions {
@@ -198,7 +198,7 @@ fn clippy_scope_keys_resolve_in_project_and_include() {
             no_deps: true,
         }
     );
-    assert_eq!(types.threads, NonZeroU32::new(2));
+    assert!(types.parallel);
 
     let exp_lint = explain_target(&loaded, "rust-lint", "rust.lint.all-targets").unwrap();
     assert!(exp_lint.applies);
@@ -206,10 +206,10 @@ fn clippy_scope_keys_resolve_in_project_and_include() {
     assert!(!exp_lint.in_group_key);
     assert_eq!(exp_lint.value, Some(serde_json::json!(false)));
 
-    let exp_threads = explain_target(&loaded, "rust-lint", "rust.lint.threads").unwrap();
-    assert!(exp_threads.applies);
-    assert!(!exp_threads.in_pass_key);
-    assert_eq!(exp_threads.value, Some(serde_json::json!(3)));
+    let exp_parallel = explain_target(&loaded, "rust-lint", "rust.lint.parallel").unwrap();
+    assert!(exp_parallel.applies);
+    assert!(!exp_parallel.in_pass_key);
+    assert_eq!(exp_parallel.value, Some(serde_json::json!(false)));
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn set_supports_all_new_profile_and_clippy_thread_keys() {
         "rust.test.profile.split-debuginfo=unpacked",
         "rust.test.profile.dependencies.opt-level=2",
         "rust.test.profile.package.api.opt-level=1",
-        "rust.lint.threads=2",
+        "rust.lint.parallel=false",
     ]
     .map(FlagValue::set)
     .to_vec();
@@ -274,10 +274,7 @@ fn set_supports_all_new_profile_and_clippy_thread_keys() {
         prof.package["api"].opt_level,
         Some(ProfileValue::Value(OptLevel::Level(1)))
     );
-    assert_eq!(
-        loaded.config.checks["rust-lint"].threads,
-        NonZeroU32::new(2)
-    );
+    assert!(!loaded.config.checks["rust-lint"].parallel);
 }
 
 #[test]

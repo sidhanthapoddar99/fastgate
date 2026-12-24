@@ -38,9 +38,9 @@ fn killed(project: &Project, words: &[&str], nth: &str) {
 #[test]
 fn a_target_whose_worker_was_killed_ends_its_pass() {
     let target = |name: &str| {
-        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n")
+        format!("[target.{name}]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n")
     };
-    let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nthreads = 1\n";
+    let beside = "[target.b]\nrunner = 'command'\ncommand = ['true']\nparallel = false\n";
     let project = project(SHARE, &format!("{}{beside}", target("t")));
     // Alone, the run's worker runs the target itself. Beside another one, a worker below it does.
     let ways = [(&["t"][..], "1"), (&["t", "b"], "1"), (&["t", "b"], "2")];
@@ -58,7 +58,7 @@ fn a_target_whose_worker_was_killed_ends_its_pass() {
 /// A script can go on after a run that was killed, and end well.
 #[test]
 fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
-    let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n";
+    let target = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n";
     let project = project(SHARE, target);
     let leased = |after: &str| {
         let run = format!("'{PROGRAM}' run --no-cache t{after}");
@@ -87,7 +87,7 @@ fn a_target_whose_run_was_killed_under_a_lease_ends_its_pass() {
 fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
     let unit = |name: &str, rung: &str, words: &str| {
         format!(
-            "[target.{name}]\nrunner = 'command'\nrung = '{rung}'\ncommand = [{words}]\nthreads = 1\n"
+            "[target.{name}]\nrunner = 'command'\nrung = '{rung}'\ncommand = [{words}]\nparallel = false\n"
         )
     };
     let targets = [
@@ -108,8 +108,8 @@ fn a_target_whose_gate_lost_a_worker_ends_its_pass() {
 
 #[test]
 fn a_target_that_a_killed_run_never_started_keeps_its_pass() {
-    let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nthreads = 1\n\
-                 [target.first]\nrunner = 'command'\nthreads = 1\n\
+    let first = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\nparallel = false\n\
+                 [target.first]\nrunner = 'command'\nparallel = false\n\
                  command = ['sh', '-c', 'sh ./kills; sleep 1']\n";
     let project = project("[share]\ncpu = '1'\nmemory = '2GiB'\n", first);
     project.fresh_once("before the kill");
@@ -128,7 +128,7 @@ const FRESH: &str = "run --json --no-cache --no-fail-fast t";
 /// A target of two files. While the folder `GIT/red` is there, the file that comes first is red and
 /// the other one waits. With one thread, that one starts only once the first is known to be red.
 fn two_cases() -> Project {
-    let target = "[target.t]\nrunner = 'command'\nthreads = 1\n\
+    let target = "[target.t]\nrunner = 'command'\nparallel = false\n\
                   per-file = { files = ['cases/*.txt'], command = ['sh', 'case', '{file}'] }\n";
     let project = project(SHARE, target);
     let case = "case $1 in *1.txt) echo run >> 'GIT/ran';; esac\n[ -e 'GIT/red' ] || exit 0\n\
@@ -158,10 +158,19 @@ fn a_run_stopped_while_a_case_is_red_ends_the_pass() {
     }
 }
 
-/// A person sees the red case at once, and by then nothing may answer for it any more.
+/// A person sees the red case at once, and by then nothing may answer for it any more. That holds
+/// for a run that asks for no pass too.
 #[test]
 fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
+    let words = "run --json --no-fail-fast t";
+    for words in [words, FRESH] {
+        red_while_it_runs(words);
+    }
+}
+
+fn red_while_it_runs(words: &str) {
     let project = two_cases();
+    project.fresh_once("the graph is made");
     let case = "if mkdir 'GIT/first'; then touch 'GIT/began'\n\
                 while [ ! -e 'GIT/go' ]; do sleep 0.05; done; exit 1; fi\n\
                 touch 'GIT/ready'\nsleep 60\n";
@@ -179,7 +188,7 @@ fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
     let (mut began, mut red) = (None, None);
     let mut command = project.sample.kept_command();
     command.envs(project.capacity);
-    command.args(["run", "--json", "--no-fail-fast", "t"]);
+    command.args(words.split(' '));
     let out = interrupt_when(&mut command, || {
         if began.is_none() && is_there("began") {
             began = Some(graph());
@@ -191,7 +200,10 @@ fn a_red_case_is_in_the_run_graph_while_its_target_still_runs() {
         red.is_some()
     });
     assert_eq!(out.status.code(), Some(130), "{out:?}");
-    assert!(began.is_some() && began != red, "only the start is there");
+    assert!(
+        began.is_some() && began != red,
+        "{words}: only the start is there"
+    );
 }
 
 /// A script under a lease can stop a run of its own, as `timeout` does, and start the next one.

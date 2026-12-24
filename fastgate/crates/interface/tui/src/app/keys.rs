@@ -119,7 +119,12 @@ pub(crate) const TABLE: &[Key] = &[
         ],
     ),
     key(PAGE, "↑↓", "select a row, also j and k", ROWS),
-    key(OPENED, "↑↓", "move through the log, also j and k", ROWS),
+    key(
+        OPENED,
+        "↑↓",
+        "move through the log, or through the graph that hides it, also j and k",
+        ROWS,
+    ),
     key(&[Where::Help, Where::Typing], "↑↓", "", ROWS),
     key(
         &[
@@ -256,7 +261,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days, and on Activity 92 days",
+        "today, 7 days, 30 days, and on Activity and Analytics 92 days",
         &[(Char('t'), Act::Range)],
     ),
     key(
@@ -274,7 +279,7 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "Tab",
-        "Activity: the next tab, and Shift+Tab the one before, also v and V",
+        "the next tab, on Improve the next way to change the row, on Now and Runs the other picture of a run, and Shift+Tab the one before, also v and V",
         &[
             (Tab, Act::Tab(1)),
             (BackTab, Act::Tab(-1)),
@@ -283,10 +288,28 @@ pub(crate) const TABLE: &[Key] = &[
         ],
     ),
     key(
+        OPENED,
+        "v",
+        "the graph of what led to what, or the time line again; in a short window they hide the log",
+        &[(Char('v'), Act::Shape)],
+    ),
+    key(
+        BOTH,
+        "z",
+        "the graph of a run: each node alone, or the many in one line again",
+        &[(Char('z'), Act::Folds)],
+    ),
+    key(
         PAGE,
         "x",
-        "Improve: set the suggestion's status: in progress, fixed, dropped, open again",
+        "Improve: set the status of the way in view: in progress, fixed, dropped, open again",
         &[(Char('x'), Act::Mark)],
+    ),
+    key(
+        PAGE,
+        "l",
+        "Improve: show or hide what its list leaves out",
+        &[(Char('l'), Act::LeftOut)],
     ),
     key(
         PAGE,
@@ -341,6 +364,18 @@ pub(crate) const TABLE: &[Key] = &[
         "b",
         "Activity: colour the bars by who started them, by project or by result",
         &[(Char('b'), Act::Colour)],
+    ),
+    key(
+        PAGE,
+        "e",
+        "Analytics: read an export from another machine, or this machine's runs",
+        &[(Char('e'), Act::Source)],
+    ),
+    key(
+        PAGE,
+        "w",
+        "Analytics: what Compare holds the runs against, the days before or another version",
+        &[(Char('w'), Act::Against)],
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(
@@ -450,45 +485,4 @@ pub(crate) fn name(at: Where, act: Act) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_key_means_two_things_in_one_place() {
-        for at in [
-            Where::Menu,
-            Where::Page,
-            Where::Opened,
-            Where::Setting,
-            Where::Help,
-            Where::Typing,
-        ] {
-            let mut seen: Vec<KeyCode> = Vec::new();
-            for (code, _) in TABLE
-                .iter()
-                .filter(|k| k.at.contains(&at))
-                .flat_map(|k| k.binds)
-            {
-                assert!(!seen.contains(code), "{at:?}: {code:?}");
-                seen.push(*code);
-            }
-        }
-    }
-
-    #[test]
-    fn letters_digits_and_signs_are_text_in_a_field_and_ctrl_c_still_quits() {
-        for c in ['1', 'q', '?', 'j', '/', 'S'] {
-            let key = KeyEvent::new(Char(c), KeyModifiers::NONE);
-            assert_eq!(act(Where::Typing, key), Some(Act::Type(Edit::Add(c))));
-        }
-        let quit = KeyEvent::new(Char('c'), KeyModifiers::CONTROL);
-        for at in [Where::Page, Where::Typing, Where::Small, Where::Help] {
-            assert_eq!(act(at, quit), Some(Act::Quit));
-            let stop = KeyEvent::new(Char('z'), KeyModifiers::CONTROL);
-            assert_eq!(act(at, stop), cfg!(unix).then_some(Act::Stop));
-        }
-        let word = KeyEvent::new(Char('w'), KeyModifiers::CONTROL);
-        assert_eq!(act(Where::Typing, word), Some(Act::Type(Edit::Word)));
-        assert_eq!(act(Where::Page, word), None);
-    }
-}
+mod tests;

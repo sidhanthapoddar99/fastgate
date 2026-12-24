@@ -167,7 +167,7 @@ fn a_local_file_is_one_persons_layer_over_the_project() {
                 "[test]\nbudget = \"7s\"\n[target.suite]\nselection = \"default\"\n[target.mine]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"m\"]\n",
             ),
             (".fastgate/local/more.toml", "[test]\nfail-fast = true\n"),
-            ("fastgate.local.toml", "[test]\nthreads = 3\n"),
+            ("fastgate.local.toml", "[test]\nparallel = false\n"),
         ],
         &[],
     );
@@ -181,7 +181,7 @@ fn a_local_file_is_one_persons_layer_over_the_project() {
         .iter()
         .filter(|layer| layer.kind == LayerKind::Local);
     assert_eq!(locals.count(), 3);
-    for key in ["fail-fast", "threads"] {
+    for key in ["fail-fast", "parallel"] {
         assert!(l.tree.at(&["test", key]).is_some(), "{key}");
     }
 }

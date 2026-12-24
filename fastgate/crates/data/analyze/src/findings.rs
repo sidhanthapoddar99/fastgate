@@ -17,6 +17,7 @@ use crate::summary::groups;
 pub(crate) use again::{Both, both_ways, red_cases, repeats};
 pub(crate) use cause::{Met, met};
 use fastgate_analytics::commands::{Command, TargetCost};
+use fastgate_analytics::insights::track;
 use fastgate_analytics::local_time::Day;
 use fastgate_base::format::duration;
 use serde::Serialize;
@@ -24,14 +25,14 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// How many findings an answer has at most.
+/// How many findings the answer about many runs has at most.
 pub const MOST: usize = 5;
 /// One part in so many of the time of all the runs is the least that is worth a line.
 const WORTH: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Findings {
-    /// The one with the most hours first, at most [`MOST`].
+    /// The one with the most hours first.
     pub first: Vec<Finding>,
     /// How many more there are, each with fewer hours. One below a hundredth of the time of the
     /// runs is none.
@@ -52,6 +53,8 @@ pub struct Finding {
     pub runs: usize,
     /// How much of the time the findings before this one can count too, at most.
     pub counted_before_ms: u64,
+    /// In a few words what was found, its target first, for a list that shows the time beside it.
+    pub title: String,
     pub message: String,
     pub evidence: String,
     pub sure: Sure,
@@ -86,6 +89,16 @@ pub enum Sure {
     Likely,
 }
 
+impl Sure {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Measured => "measured",
+            Self::AtMost => "at most",
+            Self::Likely => "likely",
+        }
+    }
+}
+
 /// What shows more of a finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
@@ -115,9 +128,9 @@ struct Claim<'a> {
 
 /// The target a finding is about. A lint unit and a test target can have one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct About<'a> {
-    kind: &'a str,
-    target: &'a str,
+pub(crate) struct About<'a> {
+    pub(crate) kind: &'a str,
+    pub(crate) target: &'a str,
 }
 
 impl<'a> About<'a> {
@@ -144,6 +157,7 @@ struct Found<'a> {
     rule: Rule,
     about: Option<About<'a>>,
     claims: Vec<Claim<'a>>,
+    title: String,
     /// What it says, once the time is known.
     message: Box<dyn Fn(&str) -> String + 'a>,
     evidence: String,
@@ -158,8 +172,9 @@ impl Found<'_> {
     }
 }
 
-/// What the rules find in these runs, oldest first. `days` are the local days of the runs.
-pub fn findings(runs: &[&Command], days: &[Day]) -> Findings {
+/// What the rules find in these runs, oldest first, with at most `most` findings told. `days` are
+/// the local days of the runs.
+pub fn findings(runs: &[&Command], days: &[Day], most: usize) -> Findings {
     let mut all: Vec<(String, Found<'_>)> = Vec::new();
     for (project, runs) in groups(runs, |run| run.project.clone()) {
         let found = [
@@ -181,8 +196,8 @@ pub fn findings(runs: &[&Command], days: &[Day]) -> Findings {
         let what = (project.clone(), found.rule, about);
         (Reverse(found.time()), what)
     });
-    let more = all.len().saturating_sub(MOST);
-    all.truncate(MOST);
+    let more = all.len().saturating_sub(most);
+    all.truncate(most);
     let mut counted = HashMap::new();
     let first = all.into_iter();
     Findings {
@@ -212,6 +227,7 @@ fn told<'a>((project, found): (String, Found<'a>), counted: &mut Counted<'a>) ->
         time_ms: time,
         runs: found.claims.len(),
         counted_before_ms: millis(before),
+        title: found.title,
         message: (found.message)(&duration(time)),
         evidence: found.evidence,
         sure: found.sure,
@@ -254,7 +270,22 @@ impl<'a> TargetCosts<'a> {
     /// How much earlier the runs would have ended at most without the target of this kind. `None`
     /// when it did not run in them, or none of them says when.
     pub fn at_the_end(&self, kind: &str, target: &str) -> Option<Duration> {
-        self.ends.time(About { kind, target })
+        self.at_the_end_by(kind, target, Duration::MAX)
+    }
+
+    /// The same when a change wins no more than `most` of one run.
+    pub(crate) fn at_the_end_by(
+        &self,
+        kind: &str,
+        target: &str,
+        most: Duration,
+    ) -> Option<Duration> {
+        if kind != track::GATE {
+            return self.ends.time(About { kind, target }, most);
+        }
+        // A gate knows the names of what it ran and not their kinds.
+        let named = self.ends.abouts().filter(|about| about.target == target);
+        named.filter_map(|about| self.ends.time(about, most)).max()
     }
 
     /// What it cost that the target of this kind is slower than it was, from a day that began by
