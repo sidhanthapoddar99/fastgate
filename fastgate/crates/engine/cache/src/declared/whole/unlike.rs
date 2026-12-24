@@ -1,7 +1,7 @@
 //! Whether the inputs of a target still are what the steps that ran before it may have read.
 
 use super::super::RunInputs;
-use super::{Outputs, Whole};
+use super::{Outputs, Whole, moved_folder};
 use crate::Unkeyable;
 use crate::files::HEAD_LOG;
 use crate::input::InputStamp;
@@ -73,8 +73,9 @@ impl RunInputs {
         again.or_else(|| (between && head).then(|| whole(false)))
     }
 
-    /// Refuses a pass when something wrote a step's output between this look, after which no step
-    /// ran, and the look `now` after the target. The target can have read what was there meanwhile.
+    /// Refuses a pass when something wrote a step's output, or moved a folder that holds one, between
+    /// this look, after which no step ran, and the look `now` after the target. The target can have
+    /// read what was there meanwhile.
     pub fn verify_outputs_kept(
         &self,
         now: &Self,
@@ -83,6 +84,10 @@ impl RunInputs {
     ) -> Result<(), Unkeyable> {
         if !self.whole.made.has_steps() {
             return Ok(());
+        }
+        let (was, is) = (&self.whole.ignored, &now.whole.ignored);
+        if was.moved_read_parents(is).next().is_some() {
+            return Err(moved_folder());
         }
         let files = now.whole.kept.files.moved_since(&self.whole.kept.files);
         let listed = self.whole.listed_moves(&now.whole, files);

@@ -5,7 +5,8 @@ use super::kept::rewrites;
 use crate::Unkeyable;
 use crate::declared::listing::Listing;
 use crate::declared::{Request, explicit};
-use crate::globs::GlobScope;
+use crate::globs::{GlobScope, literal};
+use fastgate_base::path::canonical;
 use fastgate_workspace::select::Pattern;
 use std::path::{Path, PathBuf};
 
@@ -99,6 +100,23 @@ impl Made {
     /// Whether the config names steps, and not the target, as the writers of the file at `path`.
     pub(super) fn by_steps_alone(&self, path: &Path) -> bool {
         self.in_steps(path) && !self.has(&self.rewrites, path)
+    }
+
+    /// Whether a step may make or remove a name in `folder`, because one of its outputs is or lies
+    /// there. The folder is named below the checkout's `top` by its place behind every link, as its
+    /// stamp is, and an output may lead there through one.
+    pub(super) fn steps_make_in(&self, top: &Path, folder: &Path) -> bool {
+        let (Some(steps), Ok(own)) = (&self.steps, folder.strip_prefix(&self.project)) else {
+            return false;
+        };
+        let leads_in = |glob: &String| {
+            let real = canonical(top.join(&self.project).join(literal(glob)));
+            real.is_ok_and(|real| real.starts_with(top.join(folder)))
+        };
+        // Every output lies below the project's own folder.
+        own.as_os_str().is_empty()
+            || steps.can_contain(own)
+            || self.steps_globs.iter().any(leads_in)
     }
 
     pub(super) fn has_steps(&self) -> bool {
