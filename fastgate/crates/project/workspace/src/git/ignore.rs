@@ -2,7 +2,7 @@
 //! The loader reads and verifies the effective bytes separately.
 use super::{
     Repo,
-    run::{git_input, git_with, nul_paths},
+    run::{git_input, git_started, git_with, nul_paths},
 };
 use fastgate_base::fs::inspect::Identity;
 use std::{
@@ -71,41 +71,39 @@ impl Repo {
         Ok(listed)
     }
 
-    /// Include deleted rules from HEAD so a staged removal also withholds a pass.
-    /// The names are relative to this project. Git never scans the work tree.
+    /// The rule files that the index names, and one that is in conflict or that only HEAD still
+    /// has, so a staged removal also withholds a pass. The names are relative to this project.
+    /// Git never scans the work tree. One question for both, with `--with-tree`, has Git sort
+    /// every file of HEAD into its index, which takes longer than these two side by side.
     fn rule_files(&self) -> fastgate_diag::Result<RuleFiles> {
         let root = self.top.join(&self.prefix);
-        let mut listed = RuleFiles::default();
         let pattern = ":(glob)**/.fastignore";
-        let rows = git_with(
-            &root,
-            &[
-                "ls-files",
-                "-t",
-                "-z",
-                "--cached",
-                "--with-tree=HEAD",
-                "--",
-                pattern,
-            ],
-            &[128],
-            self.index.as_deref(),
-        )?;
-        if rows.code == Some(128) {
-            // No commit yet. Only the index can name a rule.
-            listed.files = self
-                .tracked()?
-                .into_iter()
-                .filter(|p| std::path::Path::new(p).ends_with(".fastignore"))
-                .collect();
-            return Ok(listed);
-        }
-        for row in nul_paths(&rows.stdout)? {
+        let removed = [
+            "diff-index",
+            "--cached",
+            "--diff-filter=D",
+            "--name-only",
+            "--relative",
+            "-z",
+            "HEAD",
+            "--",
+            pattern,
+        ];
+        let named = ["ls-files", "-t", "-z", "--cached", "--", pattern];
+        let index = self.index.as_deref();
+        // Without a commit yet, only the index can name a rule.
+        let removed = git_started(&root, &removed, &[128], index)?;
+        let named = git_with(&root, &named, &[], index)?;
+        let mut listed = RuleFiles::default();
+        for row in nul_paths(&named.stdout)? {
             if let Some(name) = row.strip_prefix("M ") {
                 listed.removed = Some(name.to_string());
             } else if let Some((_, name)) = row.split_once(' ') {
                 listed.files.push(name.to_string());
             }
+        }
+        if let Some(name) = nul_paths(&removed()?.stdout)?.pop() {
+            listed.removed = Some(name);
         }
         Ok(listed)
     }

@@ -158,6 +158,31 @@ pub(super) fn git_with(
     settle(args, allowed, asking(|| launch::output(c.args(args))))
 }
 
+/// As [`git_with`], started now and answered when the caller asks, so another question runs beside
+/// it.
+pub(super) fn git_started(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    index: Option<&Path>,
+) -> fastgate_diag::Result<impl FnOnce() -> fastgate_diag::Result<Ran>> {
+    let mut c = command(dir)?;
+    if let Some(index) = index {
+        c.env("GIT_INDEX_FILE", index);
+    }
+    c.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let timer = fastgate_base::trace::span("git");
+    let asked = launch::ask(&mut c);
+    Ok(move || {
+        let out = asked.and_then(launch::Asked::answer);
+        drop(timer);
+        settle(args, allowed, out)
+    })
+}
+
 /// As [`git`], with `input` written to git's standard input, for a batch command that reads its
 /// questions there. git may stop reading early and exit with an error, which its status reports.
 pub(super) fn git_input(

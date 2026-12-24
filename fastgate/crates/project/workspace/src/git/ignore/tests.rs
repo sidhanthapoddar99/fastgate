@@ -83,3 +83,113 @@ fn the_rules_that_ignore_a_config_are_asked_before_the_index() {
         5
     );
 }
+
+/// The rule files of the project at `folder` and the one whose removal withholds a pass, as Git
+/// names them now.
+fn rules(root: &Path, folder: &str) -> (Vec<String>, Option<String>) {
+    let listed = Repo::open(&root.join(folder))
+        .unwrap()
+        .rule_files()
+        .unwrap();
+    (listed.files, listed.removed)
+}
+
+fn named(files: &[&str], removed: Option<&str>) -> (Vec<String>, Option<String>) {
+    let files = files.iter().map(|&file| file.to_owned()).collect();
+    (files, removed.map(str::to_owned))
+}
+
+/// A rule file counts from the moment Git tracks it: a new one on disk does not, also not in a new
+/// folder, and `git add` or a switch of branches brings it at once.
+#[test]
+fn a_rule_file_counts_as_soon_as_the_index_names_it() {
+    let (_dir, root) = checkout(&[
+        (".fastignore", ""),
+        ("a/.fastignore", ""),
+        ("a/b.fastignore", ""),
+    ]);
+    assert_eq!(
+        rules(&root, ""),
+        named(&[".fastignore", "a/.fastignore"], None)
+    );
+
+    write(&root, "b/.fastignore", "");
+    write(&root, "a/new/deep/.fastignore", "");
+    assert_eq!(
+        rules(&root, ""),
+        named(&[".fastignore", "a/.fastignore"], None)
+    );
+    run(&root, &["add", "a/new"]);
+    let with_new = [".fastignore", "a/.fastignore", "a/new/deep/.fastignore"];
+    assert_eq!(rules(&root, ""), named(&with_new, None));
+    run(&root, &["add", "-N", "b"]);
+    let with_both = [&with_new[..], &["b/.fastignore"]].concat();
+    assert_eq!(rules(&root, ""), named(&with_both, None), "announced alone");
+
+    run(&root, &["switch", "-q", "-c", "other"]);
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "two rule files"]);
+    run(&root, &["switch", "-q", "main"]);
+    assert_eq!(rules(&root, ""), named(&with_both[..2], None));
+    run(&root, &["switch", "-q", "other"]);
+    assert_eq!(rules(&root, ""), named(&with_both, None));
+}
+
+/// A removal that is only staged withholds a pass, whether the file is still on disk or not, and
+/// so does a conflict. A commit of the removal ends it, and a project sees only its own folder.
+#[test]
+fn a_staged_removal_and_a_conflict_withhold_a_pass() {
+    let files = [
+        ("p/a/.fastignore", "one\n"),
+        ("p/b/.fastignore", "one\n"),
+        ("c/.fastignore", ""),
+    ];
+    let (_dir, root) = checkout(&files);
+    run(&root, &["rm", "-q", "c/.fastignore"]);
+    assert_eq!(
+        rules(&root, "p"),
+        named(&["a/.fastignore", "b/.fastignore"], None)
+    );
+    run(&root, &["rm", "-q", "--cached", "p/a/.fastignore"]);
+    assert_eq!(
+        rules(&root, "p"),
+        named(&["b/.fastignore"], Some("a/.fastignore"))
+    );
+    assert_eq!(rules(&root, "p/b"), named(&[".fastignore"], None));
+    run(&root, &["add", "-N", "p/a/.fastignore"]);
+    assert_eq!(
+        rules(&root, "p"),
+        named(&["a/.fastignore", "b/.fastignore"], None)
+    );
+    run(&root, &["rm", "-q", "--cached", "p/a/.fastignore"]);
+    run(&root, &["commit", "-q", "-m", "removed"]);
+    assert_eq!(rules(&root, "p"), named(&["b/.fastignore"], None));
+
+    // A rename is a removal too, and the new name counts beside it.
+    run(&root, &["mv", "p/b/.fastignore", "p/.fastignore"]);
+    assert_eq!(
+        rules(&root, "p"),
+        named(&[".fastignore"], Some("b/.fastignore"))
+    );
+    run(&root, &["reset", "-q", "--hard"]);
+
+    run(&root, &["switch", "-q", "-c", "other"]);
+    write(&root, "p/b/.fastignore", "two\n");
+    run(&root, &["commit", "-q", "-am", "two"]);
+    run(&root, &["switch", "-q", "main"]);
+    write(&root, "p/b/.fastignore", "three\n");
+    run(&root, &["commit", "-q", "-am", "three"]);
+    run(&root, &["merge", "-q", "other"]);
+    assert_eq!(rules(&root, "p"), named(&[], Some("b/.fastignore")));
+}
+
+/// Before the first commit, the index alone names the rule files.
+#[test]
+fn a_checkout_without_a_commit_has_the_rule_files_of_its_index() {
+    let (_dir, root) = checkout(&[]);
+    run(&root, &["switch", "-q", "--orphan", "unborn"]);
+    write(&root, "a/.fastignore", "");
+    assert_eq!(rules(&root, ""), named(&[], None));
+    run(&root, &["add", "-A"]);
+    assert_eq!(rules(&root, ""), named(&["a/.fastignore"], None));
+}
