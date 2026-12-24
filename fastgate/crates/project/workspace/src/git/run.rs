@@ -172,9 +172,9 @@ pub(super) fn git_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let _timer = fastgate_base::trace::span("git");
-    let out = asking(|| launch::spawn(&mut c)).and_then(|mut child| {
-        let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
-        let out = child.wait_with_output()?;
+    let out = launch::ask(&mut c).and_then(|mut asked| {
+        let written = asked.stdin().map(|mut stdin| stdin.write_all(input));
+        let out = asked.answer()?;
         match written {
             Some(Err(e)) if e.kind() != ErrorKind::BrokenPipe => Err(e),
             _ => Ok(out),
@@ -191,10 +191,11 @@ fn settle(
 ) -> fastgate_diag::Result<Ran> {
     let shown = format!("git {}", args.join(" "));
     let out = out.map_err(|e| {
-        fail(
-            &codes::git::GIT_FAILED,
-            format!("`{shown}` could not start: {e}"),
-        )
+        let how = match e.kind() {
+            ErrorKind::Interrupted => "was ended with fastgate".to_owned(),
+            _ => format!("could not start: {e}"),
+        };
+        fail(&codes::git::GIT_FAILED, format!("`{shown}` {how}"))
     })?;
     let code = out.status.code();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

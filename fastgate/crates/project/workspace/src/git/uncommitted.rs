@@ -1,9 +1,9 @@
 //! The files that differ from HEAD, listed by one git process that runs beside its caller.
 
 use super::{Repo, run};
-use fastgate_base::{launch, started::asking};
+use fastgate_base::launch;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 
 /// One listed file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub struct Differs {
 
 /// A started listing. [`Uncommitted::files`] waits for it.
 pub struct Uncommitted {
-    git: Child,
+    git: launch::Asked,
     top: PathBuf,
 }
 
@@ -33,7 +33,7 @@ impl Repo {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let git = asking(|| launch::spawn(&mut command))
+        let git = launch::ask(&mut command)
             .map_err(|e| run::fail(&fastgate_diag::codes::git::GIT_FAILED, e.to_string()))?;
         Ok(Uncommitted {
             git,
@@ -45,7 +45,7 @@ impl Repo {
 impl Uncommitted {
     /// The listed files, or `None` when git could not list them.
     pub fn files(self) -> Option<Vec<Differs>> {
-        let out = self.git.wait_with_output().ok()?;
+        let out = self.git.answer().ok()?;
         let listed = run::nul_paths(&out.stdout).ok()?;
         // Each entry is two letters of state, a space and the path.
         let file = |entry: &String| {

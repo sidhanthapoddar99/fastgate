@@ -1,10 +1,10 @@
 //! One program that a run starts beside its targets and waits for, such as the first start of a
 //! tool that its version manager then installs, or a question under a target's `wrap`. A stop of the
-//! run ends it too, with all that it started.
+//! run ends it at once, with all that it started, also where this process goes on to report.
 
-use super::{LAUNCH, hold_if_stopping, os, reap, stopping, with_children};
+use super::{LAUNCH, hold_if_stopping, os, reap, with_children};
 use crate::isolation::poll;
-use fastgate_base::process::ExitWaiter;
+use fastgate_base::process::{ExitWaiter, Woke};
 use fastgate_base::sync::lock;
 use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -17,12 +17,13 @@ static RUN: AtomicUsize = AtomicUsize::new(0);
 
 /// How long a program that was asked to end is given to do so.
 const GRACE: Duration = Duration::from_secs(2);
-/// How often a stop and the caller's own work get a turn.
+/// How often the caller's own work gets a turn.
 const TURN: Duration = Duration::from_millis(200);
 
 /// Starts `command` and waits until it ends: its status, or `None` when it still ran at `end` and
 /// was ended. Whatever it started ends with it. `turn` is called again and again until then. A stop
-/// of the run ends the program, and then this never returns.
+/// of the run ends the program, and is an error of the kind `Interrupted`. Where the stop then ends
+/// this process too, this never returns.
 pub fn aside(
     command: &mut Command,
     end: Instant,
@@ -68,11 +69,14 @@ pub fn answered_aside(
 /// Starts `command` as the leader of a group of its own, as a program that [`ended`] ends.
 fn start(command: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
+    {
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        super::uncaught::ends_programs_first()?;
+    }
     let held = lock(&LAUNCH);
-    if stopping() {
+    if fastgate_base::stop::asked() {
         drop(held);
-        hold_if_stopping();
+        hold();
         return Err(io::ErrorKind::Interrupted.into());
     }
     let child = fastgate_base::launch::spawn(command)?;
@@ -107,18 +111,27 @@ fn ended(
     };
     with_children(|children| children.remove(&pid));
     RUN.fetch_sub(1, Ordering::SeqCst);
-    hold_if_stopping();
+    hold();
     status
 }
 
-/// Whether `child` exits before `end` and before a stop of the run. Its exit stays unread.
+/// Never returns when a stop ends this process.
+fn hold() {
+    hold_if_stopping();
+    #[cfg(unix)]
+    super::uncaught::hold();
+}
+
+/// Whether `child` exits before `end`. Its exit stays unread. A stop of the run before that is an
+/// error.
 fn exits(child: &Child, end: Instant, mut turn: impl FnMut()) -> io::Result<bool> {
     let waiter = ExitWaiter::child(child)?;
-    while !stopping() && Instant::now() < end {
-        if waiter.wait(end.min(Instant::now() + TURN))? {
-            return Ok(true);
+    while Instant::now() < end {
+        match waiter.wait_or_stop(end.min(Instant::now() + TURN))? {
+            Woke::Exited => return Ok(true),
+            Woke::Stop => return Err(io::ErrorKind::Interrupted.into()),
+            Woke::Late => turn(),
         }
-        turn();
     }
     Ok(false)
 }

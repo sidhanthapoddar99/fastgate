@@ -299,8 +299,24 @@ impl ExitWaiter {
 
     /// Waits until the process exits or `deadline` passes, and says whether it exited.
     pub fn wait(&self, deadline: Instant) -> io::Result<bool> {
-        self.0.wait(deadline)
+        Ok(self.0.wait(deadline, false)? == Woke::Exited)
     }
+
+    /// As [`wait`](Self::wait), for a process that only answers a question: the wait also ends once
+    /// somebody asks this process to end ([`crate::stop`]).
+    pub fn wait_or_stop(&self, deadline: Instant) -> io::Result<Woke> {
+        self.0.wait(deadline, true)
+    }
+}
+
+/// What ended a wait. An exit counts first when several came together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Woke {
+    Exited,
+    /// Somebody asked this process to end.
+    Stop,
+    /// The deadline passed.
+    Late,
 }
 
 #[cfg(test)]

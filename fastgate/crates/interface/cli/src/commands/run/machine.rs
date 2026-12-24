@@ -1029,6 +1029,10 @@ fn settle_report<'a>(
         Ended::Cancelled(_) => {
             return Err(Diagnostic::error(&code::CANCELLED, "the run was cancelled").into());
         }
+        // A coordinator that does not catch the request yet ends by its signal.
+        Ended::Exited(status) if interrupted && finished.left == 0 && status.code().is_none() => {
+            130
+        }
         Ended::Exited(status) if finished.left == 0 => status
             .code()
             .and_then(|c| u8::try_from(c).ok())
