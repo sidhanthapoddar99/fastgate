@@ -3,7 +3,6 @@
 
 use fastgate_analytics::commands::Proof;
 use fastgate_cache::ordinary::VerdictNote;
-use fastgate_run::verdict_cache::Told;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ pub(crate) struct End<'a> {
 impl End<'_> {
     /// Its `proof`, in which what nobody knows is `null`.
     pub(crate) fn document(&self) -> Value {
-        let told = self.note.map(Told::of).unwrap_or_default();
+        let told = self.note.map(|note| note.told.clone()).unwrap_or_default();
         let (checked, why) = match (self.reused, self.red, told.kept) {
             (true, ..) => (Some(Proof::REUSED), None),
             (_, true, _) => (Some(Proof::RED), None),

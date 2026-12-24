@@ -1,24 +1,80 @@
-//! What a pass decision knows of a target that a later look at the runs asks for. It decides
-//! nothing itself.
+//! What a run tells of its decision about a target, for a later look at the runs. It decides nothing
+//! itself. It reads no file and asks no tool, because it says only what the decision held anyway.
 
-use fastgate_cache::ordinary::VerdictNote;
+use super::{Pending, Run, compiled::Extras};
+use crate::session::TargetReport;
+use crate::verdict::{CaseStatus, TargetStatus};
+use fastgate_cache::ordinary::{NotStored, VerdictKey};
+use fastgate_diag::codes::run::TARGET_FAILED;
 
-/// `None` is always "not known", as for a target that runs each time and so has no key.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Told {
-    /// One number for its command, tools, settings, variables and input files, the same whatever is
-    /// asked of it, however it is built and whatever became of earlier runs.
-    pub work: Option<i64>,
-    /// One number for the files that its result rests on and that the work does not hold: those its
-    /// build read or made, and those its tests opened.
-    pub evidence: Option<i64>,
-    /// What became of the fresh pass.
-    pub kept: Option<Result<(), String>>,
-}
+impl Run<'_> {
+    /// The work of `target`, whose failure is remembered under the key `failed`. That of a target
+    /// that always runs names no file, so it says nothing of its work.
+    pub(super) fn work(&self, target: &str, failed: &VerdictKey) -> Option<i64> {
+        (!self.always_runs(target)).then(|| self.store.work(failed))
+    }
 
-impl Told {
-    /// What `note`, the decision about a target, tells. No decision says any of it yet.
-    pub fn of(_note: &VerdictNote) -> Self {
-        Self::default()
+    /// Keeps why `target` is not looked up, although the key `failed` says what its work is.
+    pub(super) fn refuse_known(&mut self, target: String, why: String, failed: &VerdictKey) {
+        let work = self.work(&target, failed);
+        let mut note = super::fresh(why);
+        note.told.work = work;
+        self.decisions.insert(target, (None, note));
+    }
+
+    /// Tells what the result of `target` rests on beside the files of its key, which stood still
+    /// while it ran: the `extras` that its build read, and what its tests opened. `proved` says that
+    /// it proved a pass, whose stamps are all of that.
+    pub(super) fn tell_evidence(
+        &mut self,
+        target: &TargetReport,
+        pending: &Pending,
+        (extras, proved): (Option<&Extras>, bool),
+    ) {
+        if !proved && !self.names_all(target, pending) {
+            return;
+        }
+        let built = extras.into_iter().flat_map(|extras| &extras.stamps);
+        let stamps = built.chain(&pending.observed);
+        let evidence = self.store.evidence(&self.loaded.root, stamps);
+        if let Some((_, note)) = self.decisions.get_mut(&target.name) {
+            note.told.evidence = Some(evidence);
+        }
+    }
+
+    /// Whether the report of `target`, which proved no pass, names all that a pass would have
+    /// checked. A build that failed does not say what else it would have read, a check says what it
+    /// read only when it found nothing, and no file that a test opened is read after a red run.
+    fn names_all(&self, target: &TargetReport, pending: &Pending) -> bool {
+        let red = || target.cases.iter().any(|c| c.status == CaseStatus::Failed);
+        let mut said = target.diagnostics.iter();
+        let mut unbuilt = || said.any(|said| said.code.id == TARGET_FAILED.id);
+        !self.checked.contains_key(&target.name)
+            && match target.status {
+                TargetStatus::Passed => true,
+                TargetStatus::Failed => !pending.unread && red() && !unbuilt(),
+                TargetStatus::NotRun | TargetStatus::NoTests => false,
+            }
+    }
+
+    /// Tells what became of the pass of `target`, which ended. `said` is what its note got to say of
+    /// it, and `None` where the run had no look at it to end.
+    pub(super) fn tell_kept(&mut self, target: &TargetReport, said: Option<String>) {
+        let stored = self.stored.contains(&target.name);
+        // Its owner stores the pass once the service that the target borrowed has ended, or not.
+        let awaits = self.resources.deferred.is_some() && self.borrows(&target.name);
+        let Some((_, note)) = self.decisions.get_mut(&target.name) else {
+            return;
+        };
+        let kept = match target.status {
+            TargetStatus::Failed => Err(NotStored::RedHere.why().to_owned()),
+            TargetStatus::Passed if target.reused.is_some() || awaits => return,
+            TargetStatus::Passed if stored => Ok(()),
+            // An earlier end of the same target in this run took the look, and says it for both.
+            TargetStatus::Passed if said.is_none() && note.told.kept.is_some() => return,
+            TargetStatus::Passed => Err(said.unwrap_or_else(|| note.why.clone())),
+            TargetStatus::NotRun | TargetStatus::NoTests => return,
+        };
+        note.told.kept = Some(kept);
     }
 }

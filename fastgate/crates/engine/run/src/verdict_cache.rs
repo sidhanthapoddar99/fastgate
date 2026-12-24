@@ -61,7 +61,6 @@ pub use reach::check_data_names;
 pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
-pub use told::Told;
 pub(crate) use tools::Probes;
 pub(crate) use tools::{NO_ANSWER, ask_managers_within};
 pub use tools::{SharedMetadata, ask_managers, run as ask_tool};
@@ -332,6 +331,9 @@ struct Pending {
     observed: Vec<InputStamp>,
     /// The files that a test opened in this run or for an earlier pass.
     learned: boundary::Recorded,
+    /// Whether the target did not pass and opened a file beside its key, or may have. Only a pass
+    /// is worth reading such a file for.
+    unread: bool,
     attempt: Attempt,
     before: Snapshot,
     /// Where the target itself starts, when its steps wrote files after `before`.
@@ -565,6 +567,9 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                if let Some(Err(why)) = &mut note.told.kept {
+                    *why = redactor.apply(why);
+                }
                 note.compared_with = note.compared_with.map(|at| redactor.apply(&at));
                 note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
@@ -716,15 +721,15 @@ impl<'a> Run<'a> {
                     target.rested()
                 ));
             }
-            if let Some(result) = publication {
+            let said =
+                publication.map(|result| result.map_or_else(|why| why.0, |said| said.into_owned()));
+            if let Some(said) = &said {
                 note.why.push_str(". ");
-                match result {
-                    Ok(reason) => note.why.push_str(&reason),
-                    Err(why) => note.why.push_str(&why.0),
-                }
+                note.why.push_str(said);
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
+            self.tell_kept(target, said);
         }
         let redactor = self.redactor();
         let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
@@ -910,6 +915,7 @@ impl<'a> Run<'a> {
         {
             self.list_compiled(&target.name, &extras.named);
         }
+        self.tell_evidence(target, &pending, (extras.as_ref(), pass.is_some()));
         let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.choice.key,

@@ -92,6 +92,7 @@ impl Run<'_> {
         pending: &mut Pending,
     ) -> Option<Withheld> {
         if target.status != TargetStatus::Passed {
+            pending.unread |= !pending.learned.before.is_empty();
             return None;
         }
         let top = self.place.repo.top.clone();
