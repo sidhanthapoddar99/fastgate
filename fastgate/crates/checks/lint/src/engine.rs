@@ -17,7 +17,7 @@ pub struct Job<'a> {
 
 /// One result per job. An empty result means native evidence found no eligible changed file.
 pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, threads: usize) -> Vec<Option<UnitResult>> {
-    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let available = fastgate_base::threads::own_or_one();
     let threads = threads.clamp(1, available);
     let lanes = jobs.len().clamp(1, threads);
     let share = threads / lanes;

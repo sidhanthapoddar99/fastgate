@@ -1,7 +1,7 @@
 //! Deciding whether targets reuse their verified passes, several at once.
 //!
 //! Snapshots of one decision run side by side on scoped threads (at most
-//! `min(available_parallelism, 8, targets)`, with no thread spawned for one target) sharing one
+//! `min(own threads, 8, targets)`, with no thread spawned for one target) sharing one
 //! look at the checkout so each tool query runs once and each input is stamped once across all
 //! targets. Store lookups, notes, decisions and pending state stay on the calling thread in the
 //! asked order.
@@ -85,9 +85,7 @@ struct Matched {
 }
 
 pub(super) fn snapshot_width(limit: Option<usize>) -> usize {
-    let cores = std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(1);
+    let cores = fastgate_base::threads::own_or_one();
     let default = cores.min(MAX_SNAPSHOT_THREADS);
     limit.map_or(default, |cap| cap.min(default))
 }

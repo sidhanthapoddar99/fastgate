@@ -303,7 +303,7 @@ fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
         };
         return Ok((load, over_full(Some(load), Some(1.0), Some(0.0), Some(0.0))));
     }
-    let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
+    let cpus = fastgate_base::threads::own().map_err(|_| ())?.get() as f64;
     let load = host::loadavg().ok_or(())? / cpus;
     let memory = host::available_memory_share().ok_or(())?;
     let cpu = host::pressure("cpu", "some", &mut files.cpu);

@@ -78,9 +78,10 @@ pub fn busy_threads(window: std::time::Duration) -> fastgate_diag::Result<f64> {
     Ok(busy / total * f64::from(then.cpus))
 }
 
-/// The threads this process may run on, which honours its CPU affinity and a cgroup CPU quota.
+/// The threads this process may run on, which honours its CPU affinity and a cgroup CPU quota as
+/// they were at its first question.
 pub fn own_threads() -> fastgate_diag::Result<u32> {
-    let n = std::thread::available_parallelism()
+    let n = fastgate_base::threads::own()
         .map_err(|e| unreadable(Path::new("/proc/self/status"), &e.to_string()))?;
     Ok(u32::try_from(n.get()).unwrap_or(u32::MAX))
 }

@@ -94,7 +94,7 @@ fn settings(threads: u32) -> String {
 fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    let parallel = std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2);
+    let parallel = fastgate_base::threads::own().is_ok_and(|n| n.get() >= 2);
     write_fixture(dir, if parallel { 2 } else { 1 });
     let env = [("FIXTURE_WAIT_FOR_PEER", "1")];
     let out = fixture::run(

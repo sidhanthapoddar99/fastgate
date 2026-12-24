@@ -27,6 +27,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `format` | `bytes` and `duration`, the one byte formatter and the one duration formatter every view uses: a byte count in the largest binary unit that keeps it at or above 1, with one decimal (`512 B`, `384.0 MiB`, `1.5 GiB`); a duration as `850ms`, `4.2s`, `38s`, `1m02s` or `2h05m` |
 | `glob` | `path`: the one path glob dialect. `/` is a literal separator, and `\` separates folders on Windows and escapes elsewhere; each caller words its own error |
 | `secret` | `is_secret_name`: whether a variable, flag, label or header name marks its value as a secret (one of the secret words, or a `_KEY` ending, with case ignored and `-` read as `_`) |
+| `threads` | `own`, `own_or_one`: the threads this process may run on, by its CPU affinity and its cgroups' CPU limits. The system is asked once, so a limit that changes meanwhile counts from the next command on. `clippy.toml` refuses the standard library's own question |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
 | `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX`, and `ASK_ONLY`, which keeps rustup and mise from installing a toolchain |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |

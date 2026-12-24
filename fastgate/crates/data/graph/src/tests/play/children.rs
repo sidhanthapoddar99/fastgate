@@ -56,7 +56,7 @@ pub(in crate::tests) fn each_seed(test: &str, usual: u64, mut play: impl FnMut(u
         return true;
     }
     // Three tests do this side by side, and others may be at work on the machine too.
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let cores = fastgate_base::threads::own().map_or(4, |n| n.get());
     let shares = cores.min(10).min(seeds(usual).count());
     let share = |i| start(test, &format!("{i}/{shares}"));
     let children: Vec<Kept> = (0..shares).map(share).collect();

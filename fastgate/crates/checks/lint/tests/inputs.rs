@@ -68,7 +68,7 @@ fn a_path_that_starts_with_a_dash_is_never_read_as_an_option() {
 
 #[test]
 fn each_tool_is_held_to_the_cores_it_was_given() {
-    let threads = std::thread::available_parallelism()
+    let threads = fastgate_base::threads::own()
         .expect("fixture CPU allowance")
         .get()
         .min(3);

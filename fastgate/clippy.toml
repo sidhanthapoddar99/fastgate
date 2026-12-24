@@ -1,3 +1,7 @@
 # The lint floor for Rust. The workspace denies `clippy::cognitive_complexity` in Cargo.toml, and
 # this file sets the threshold. `ctl check` fails a Rust app without a clippy.toml.
 cognitive-complexity-threshold = 15
+# On Linux the standard library reads a file in every cgroup up to the root for each such question.
+disallowed-methods = [
+  { path = "std::thread::available_parallelism", reason = "ask fastgate_base::threads::own, which asks the system once" },
+]

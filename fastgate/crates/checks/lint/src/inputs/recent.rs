@@ -82,7 +82,7 @@ impl Window {
         names: &[PathBuf],
         inputs: &[&Path],
     ) -> io::Result<bool> {
-        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        let available = fastgate_base::threads::own_or_one();
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
