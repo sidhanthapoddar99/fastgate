@@ -87,7 +87,7 @@ impl Run {
     }
 
     /// Kills each writer in [`KILLED`] once it finishes a random round one to four past where it is
-    /// when this starts, so it dies in the middle of its loop, which runs far longer than that. All
+    /// when this starts, so it dies in the middle of its loop, which does not end by itself. All
     /// three are watched at once.
     pub(crate) fn kill_writers_mid_loop(&mut self) {
         let mut reached: BTreeMap<u32, u64> = KILLED.iter().map(|&n| (n, 0)).collect();
