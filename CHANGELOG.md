@@ -2,6 +2,10 @@
 
 ## 0.8.0
 
+Several worktrees can test side by side without standing in each other's way. A config no longer holds numbers of threads or memory, because fastgate finds them itself. The live view shows where your time goes and what to change first. And several ways in which a run could stay green from an old pass are closed.
+
+**Before you update:** an old config still works. `threads` and `[share]` bring one warning, and `fastgate config migrate` rewrites them. If you used `[share]` to keep a shared machine free, make `[reserve]` in the global config larger. Each target that had a `threads` number runs once more after the update.
+
 Added
 
 - **The live view's page Analytics shows where the time of your runs went.** Its tabs are Summary, Compare, Waits, Reuse and Failures, and each says what its command says: `fastgate analyze`, and `compare`, `machine`, `reuse` and `failures` after it. `t` changes the days and `p` the project, and `c` copies the command. The page opens at once and reads the runs in the background.
