@@ -250,7 +250,8 @@ impl Doc {
             }
             "failure" | "error" => {
                 self.require_case_child(name, depth)?;
-                let kind = if attr(e, "type")?.is_some_and(|t| t.contains("timeout")) {
+                let late = |of: String| of.contains("timeout") || of == "timedout";
+                let kind = if attr(e, "type")?.is_some_and(late) {
                     if name == "error" {
                         Kind::TimeoutError
                     } else {

@@ -27,17 +27,20 @@ pub(super) fn totals(e: &BytesStart<'_>) -> Result<Totals, String> {
     })
 }
 
-/// The JUnit outcome spellings produced by supported runners. A run/completed
-/// marker describes execution, and leaves the outcome to the testcase child.
+/// The words that runners write for how a case ended, such as `fail` by CTest, `panicked` by Ginkgo
+/// and `hook_error` by behave. A run/completed marker describes execution, and leaves the outcome to
+/// the testcase child.
 pub(super) fn declared_kind(e: &BytesStart<'_>, key: &str) -> Result<Option<Kind>, String> {
     match attr(e, key)?.as_deref() {
         None | Some("run" | "completed") => Ok(None),
         Some("passed" | "pass" | "success" | "ok") => Ok(Some(Kind::Passed)),
-        Some("failed" | "failure") => Ok(Some(Kind::Failed)),
-        Some("error" | "errored") => Ok(Some(Kind::Errored)),
-        Some("timeout" | "timed_out") => Ok(Some(Kind::TimedOut)),
-        Some("skipped" | "ignored" | "suppressed") => Ok(Some(Kind::Skipped)),
-        Some("disabled") => Ok(Some(Kind::Disabled)),
+        Some("failed" | "failure" | "fail") => Ok(Some(Kind::Failed)),
+        Some("error" | "errored" | "panicked" | "interrupted" | "hook_error") => {
+            Ok(Some(Kind::Errored))
+        }
+        Some("timeout" | "timed_out" | "timedout") => Ok(Some(Kind::TimedOut)),
+        Some("skipped" | "ignored" | "suppressed" | "untested") => Ok(Some(Kind::Skipped)),
+        Some("disabled" | "pending") => Ok(Some(Kind::Disabled)),
         Some("notrun" | "not-run" | "not_run") => Ok(Some(Kind::NotRun)),
         Some(other) => Err(format!("a testcase has unknown {key} `{other}`")),
     }
